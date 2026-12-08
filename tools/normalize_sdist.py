@@ -26,8 +26,8 @@ slash is rewritten with it so extractors read it as a directory.
 
 Usage:
 
-    SOURCE_DATE_EPOCH=... uv run --no-project --offline \\
-        --python 3.15.2 python tools/normalize_sdist.py dist/*.tar.gz dist/*.whl
+    SOURCE_DATE_EPOCH=... uv run --no-project --offline --managed-python --python 3.15.2 \
+        python tools/normalize_sdist.py dist/*.tar.gz dist/*.whl
     make build   # runs this after ``uv build``, on the .python-version pin
 """
 
@@ -239,6 +239,14 @@ def normalize_wheel(path: Path, epoch: int) -> None:
                 info.create_system = _ZIP_CREATE_UNIX
                 info.create_version = _ZIP_CREATE_VERSION
                 info.extract_version = _ZIP_CREATE_VERSION
+                # Fresh ZipInfo defaults these to 0/empty; assign explicitly
+                # so a builder-stamped value cannot ride through a stdlib
+                # default change (this normalizer decides the shipped bytes).
+                info.volume = 0
+                info.internal_attr = 0
+                info.flag_bits = 0
+                info.extra = b""
+                info.comment = b""
                 kind = stat.S_IFDIR if is_dir else stat.S_IFREG
                 # Same collapsing rule as the sdist: keep the executable
                 # bit an entry carried, drop every other mode bit that
@@ -267,14 +275,21 @@ def main() -> None:
     )
     args = parser.parse_args()
     epoch_text = os.environ.get("SOURCE_DATE_EPOCH")
-    # ASCII digits in datetime range only (see check_env_source_date_epoch):
-    # ``isdigit`` alone admits non-ASCII digits ``int()`` rejects, and an
-    # unbounded digit string makes tar PAX mtime / ``time.gmtime`` overflow.
+    # ASCII digits in datetime range only (see check_env_source_date_epoch in
+    # config/env.py, mirrored by tools/generate_sbom.py): ``isdigit`` alone
+    # admits non-ASCII digits ``int()`` rejects, and an epoch past year 9999
+    # makes ``time.gmtime`` overflow. One bound everywhere: two tools reading
+    # the same SOURCE_DATE_EPOCH must not disagree on whether it is valid
+    # (the wheel's ZIP clamp below still applies to in-range epochs).
     _significant = epoch_text.lstrip("0") if epoch_text and epoch_text.isascii() else ""
-    if not epoch_text or not (
-        epoch_text.isascii() and epoch_text.isdecimal() and len(_significant) <= 19
+    if (
+        not epoch_text
+        or not epoch_text.isascii()
+        or not epoch_text.isdecimal()
+        or len(_significant) > 12
+        or int(_significant or "0") > 253402300799
     ):
-        raise SystemExit("SOURCE_DATE_EPOCH must be set to a non-negative integer")
+        raise SystemExit("SOURCE_DATE_EPOCH must be set to decimal UTC seconds in 0..253402300799")
     epoch = int(_significant or "0")
     for artifact in args.artifacts:
         if not artifact.is_file():

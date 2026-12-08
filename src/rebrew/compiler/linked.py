@@ -52,7 +52,11 @@ def linked_pad_size(fn_rva: int, section_rva: int) -> int:
 
 def extract_linked_slice(dll_bytes: bytes, text_raw_offset: int, pad: int, size: int) -> bytes:
     """Slice *size* bytes of the linked DLL at the padded function offset."""
+    if pad < 0 or size <= 0:
+        return b""
     start = text_raw_offset + pad
+    if start < 0:
+        return b""
     return dll_bytes[start : start + size]
 
 
@@ -291,36 +295,22 @@ def compile_and_compare_linked(
             linked_info.data, linked_info.text_raw_offset, pad, len(target_bytes)
         )
         if len(linked_bytes) != len(target_bytes):
-            common = min(len(linked_bytes), len(target_bytes))
-            mismatches = (
-                sum(
-                    a != b
-                    for a, b in zip(target_bytes[:common], linked_bytes[:common], strict=True)
-                )
-                if common
-                else 0
-            )
-            return CompareResult(
-                matched=False,
-                status="SIZE_MISMATCH",
-                match_percent=((common - mismatches) / len(target_bytes) * 100)
-                if target_bytes
-                else 0.0,
-                delta=abs(len(linked_bytes) - len(target_bytes)) + mismatches,
-                obj_bytes=linked_bytes,
-                reloc_offsets=None,
-                match_count=common - mismatches,
-                message=(
+            # classify_compare_result recounts mismatches with numpy; a
+            # Python per-byte loop here only re-derived the same count
+            # (and its message) at ~200x the cost on large functions.
+            return classify_compare_result(
+                False,
+                (
                     f"SIZE_MISMATCH: linked slice {len(linked_bytes)}B vs target "
                     f"{len(target_bytes)}B (linked .text too short at pad 0x{pad:x})"
                 ),
+                target_bytes,
+                linked_bytes,
+                None,
+                size_mismatch=True,
             )
         matched = linked_bytes == target_bytes
-        msg = (
-            "LINKED EXACT MATCH (linker-resolved bytes)"
-            if matched
-            else f"LINKED COMPARE: {sum(a != b for a, b in zip(target_bytes, linked_bytes, strict=True))} byte diffs"
-        )
+        msg = "LINKED EXACT MATCH (linker-resolved bytes)" if matched else "LINKED COMPARE"
         return classify_compare_result(matched, msg, target_bytes, linked_bytes, None)
     except ToolchainError as exc:
         return classify_compare_result(

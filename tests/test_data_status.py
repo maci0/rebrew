@@ -25,7 +25,8 @@ def test_data_status_tracks_current_names_by_target(
     def status(*options: str) -> dict[str, Any]:
         result = runner.invoke(app, ["data", "status", "--json", *options])
         assert result.exit_code == 0, result.output
-        return json.loads(result.stdout)
+        parsed: dict[str, Any] = json.loads(result.stdout)
+        return parsed
 
     assert status() == {
         "target": "game",

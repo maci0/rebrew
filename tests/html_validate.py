@@ -45,6 +45,14 @@ def assert_valid(paths: Sequence[Path]) -> None:
         check=False,
     )
     report = result.stdout + result.stderr
+    # A launcher whose jar was never installed (``make vnu`` not run) exits
+    # naming the missing jar, not a validation finding: that is the same
+    # unavailable state as a launcher off PATH, so skip instead of failing.
+    if "Unable to access jarfile" in report:
+        pytest.skip(
+            "SKIPPED-vnu: vnu launcher present but its jar is missing; "
+            "HTML validation not run (install with 'make vnu'; CI installs it)"
+        )
     # The text formatter emits both block headings and file-prefixed diagnostics.
     findings = [
         line

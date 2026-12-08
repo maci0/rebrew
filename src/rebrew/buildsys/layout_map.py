@@ -34,7 +34,7 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.cu_map import classify_gap
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
-lazy from rebrew.utils import TerminalTable, atomic_write_text, untrusted_ident
+lazy from rebrew.utils import TerminalTable, atomic_write_text, try_parse_int, untrusted_ident
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -141,7 +141,7 @@ def _text_functions(registry: dict[int, RegistryEntry], info: BinaryInfo) -> lis
         entry = registry[va]
         if entry.get("is_thunk"):
             continue
-        out.append((va, int(entry.get("canonical_size", 0))))
+        out.append((va, try_parse_int(entry.get("canonical_size", 0)) or 0))
     return out
 
 

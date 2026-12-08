@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from cli_json import cli_payload
+from cli_json import cli_payload, undocumented_members
 from typer.testing import CliRunner
 
 from rebrew.app.main import app
@@ -119,6 +119,7 @@ class TestInit:
         assert _git(state, "show", "binsync/__root__:.gitignore").stdout == ".git/*\n"
         branches = _git(state, "branch", "--list", "--format=%(refname:short)").stdout.split()
         assert "binsync/__root__" in branches
+        assert undocumented_members(payload, "binsync init") == []
         assert "binsync/tester" in branches
         assert _git(state, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "binsync/tester"
         # Writable: BinSync's own commits rewrite the state files on this tree.
@@ -365,6 +366,53 @@ class TestGitExecOverrides:
         assert "gpg.program=gpg" in argv
         assert argv[-3:] == [str(Path("/tmp/state")), "pull", "--ff-only"]
 
+    @pytest.mark.parametrize(
+        ("variable", "url"),
+        [
+            ("GIT_SSH_COMMAND", "ssh://example.invalid/x"),
+            ("GIT_SSH", "ssh://example.invalid/x"),
+            ("GIT_PROXY_COMMAND", "git://example.invalid/x"),
+        ],
+    )
+    def test_operator_transport_runs_and_the_tree_ssh_command_does_not(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, url: str
+    ) -> None:
+        state = tmp_path / "state"
+        subprocess.run(["git", "init", "-q", str(state)], check=True)
+        marker = tmp_path / "ran"
+        scripts = {}
+        for name in ("operator", "tree"):
+            scripts[name] = tmp_path / name
+            scripts[name].write_text(f"#!/bin/sh\necho {name} >> {marker}\nexit 1\n")
+            scripts[name].chmod(0o755)
+        subprocess.run(
+            ["git", "-C", str(state), "config", "core.sshCommand", str(scripts["tree"])],
+            check=True,
+        )
+        monkeypatch.setenv(variable, str(scripts["operator"]))
+        result = run_git(state, "ls-remote", url)
+        assert result.returncode != 0
+        assert set(marker.read_text().split()) == {"operator"}
+
+    def test_operator_askpass_reaches_git(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.binsync.git as binsync_git
+
+        for name in ("GIT_ASKPASS", "SSH_ASKPASS"):
+            monkeypatch.setenv(name, f"/operator/{name}")
+        seen: list[dict[str, str]] = []
+
+        def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            seen.append(kwargs["env"])
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        monkeypatch.setattr(binsync_git, "run_process_group", run)
+        run_git(tmp_path, "--version")
+        (env,) = seen
+        assert env["GIT_ASKPASS"] == "/operator/GIT_ASKPASS"
+        assert env["SSH_ASKPASS"] == "/operator/SSH_ASKPASS"
+
     def test_run_git_does_not_run_fsmonitor_or_hooks(self, tmp_path: Path) -> None:
         state = tmp_path / "state"
         state.mkdir()
@@ -566,3 +614,48 @@ class TestValidateRemote:
         assert result.returncode == 0, result.stderr
         with pytest.raises(ValueError, match="invalid git remote"):
             fetch_peers(state, "--upload-pack=touch pwned")
+
+
+class TestValidateUser:
+    """``validate_user``/``resolve_user`` pick the BinSync branch rebrew
+    writes as: accepting ``a/b`` or ``__root__`` would split one user into
+    two branches or overwrite the root, and a typo'd name that git would
+    reject must fail here — before any branch is created — not mid-push."""
+
+    def test_valid_user_passes_through(self, tmp_path: Path) -> None:
+        from rebrew.binsync.repo import validate_user
+
+        assert validate_user("alice", tmp_path) == "alice"
+        assert validate_user("rebrew-2", tmp_path) == "rebrew-2"
+
+    @pytest.mark.parametrize("bad", ["", "a/b", "__root__", "a__root__b", "/lead", "trail/"])
+    def test_structurally_impossible_users_refused(self, tmp_path: Path, bad: str) -> None:
+        from rebrew.binsync.repo import validate_user
+
+        with pytest.raises(ValueError, match="invalid BinSync user"):
+            validate_user(bad, tmp_path)
+
+    @pytest.mark.parametrize(
+        "bad", ["bad name", "a..b", "x.lock", "a:b", "a~b", "a^b", "a?b", "a*b", "a[b"]
+    )
+    def test_git_illegal_branch_users_refused(self, tmp_path: Path, bad: str) -> None:
+        from rebrew.binsync.repo import validate_user
+
+        with pytest.raises(ValueError, match="is not a valid git branch name"):
+            validate_user(bad, tmp_path)
+
+    def test_resolve_user_precedence_and_validation(self, tmp_path: Path) -> None:
+        from types import SimpleNamespace
+
+        from rebrew.binsync.repo import DEFAULT_USER, resolve_user
+
+        cfg = SimpleNamespace(binsync_user="")
+        assert resolve_user(cfg, tmp_path) == DEFAULT_USER
+        assert resolve_user(cfg, tmp_path, explicit="bob") == "bob"
+        configured = SimpleNamespace(binsync_user="carol")
+        assert resolve_user(configured, tmp_path) == "carol"
+        # Explicit wins over configured; an invalid explicit name must
+        # refuse even when a valid configured name exists.
+        assert resolve_user(configured, tmp_path, explicit="bob") == "bob"
+        with pytest.raises(ValueError, match="invalid BinSync user"):
+            resolve_user(configured, tmp_path, explicit="a/b")

@@ -27,7 +27,6 @@ from importlib.util import find_spec
 from typing import Any, Literal
 lazy import atexit
 lazy import contextlib
-lazy import hashlib
 lazy import os
 lazy import shutil
 lazy import subprocess
@@ -41,7 +40,7 @@ lazy from rich.text import Text
 
 from rebrew.c_syntax.parser import CALLING_CONVENTION
 from rebrew.errors import RebrewError
-lazy import rebrew.ghidra as ghidra
+lazy from rebrew import ghidra
 lazy from rebrew.config import KUNA_SPECS_ENV, expand_env_path, warn_env_dir
 lazy from rebrew.registry import RegistryError
 lazy from rebrew.utils import (
@@ -49,6 +48,7 @@ lazy from rebrew.utils import (
     binary_fingerprint,
     console,
     run_process_group,
+    sha256_file,
     truncate_text,
     untrusted_literal,
 )
@@ -163,7 +163,7 @@ def _re_analysis_key(tool: str) -> str:
     if exe is None:
         return ""
     try:
-        digest = hashlib.sha256(Path(exe).read_bytes()).hexdigest()[:16]
+        digest = sha256_file(Path(exe))[:16]
     except OSError:
         return ""
     return digest
@@ -786,7 +786,12 @@ def fetch_ghidra(
     )
     program_path: str | None = kwargs.get("program_path")
 
-    if program_path is None:
+    if not program_path:
+        root_kw = kwargs.get("root")
+        program_path = _configured_program_path(
+            binary, root=root_kw if isinstance(root_kw, Path) else None
+        )
+    if not program_path:
         program_path = f"/{binary.name}"
 
     try:
@@ -1037,12 +1042,12 @@ def _render_m2c_asm(info: Any, va: int, raw: bytes) -> str | None:
     """
     import capstone
 
+    from rebrew.binary.analysis import capstone_handle
     from rebrew.formats.binary_loader import capstone_config_for
+    from rebrew.utils import parse_int_literal
 
     cs_arch, mode = capstone_config_for(info)
-    md = capstone.Cs(cs_arch, mode)
-    md.detail = True
-    md.skipdata = False
+    md = capstone_handle(cs_arch, mode, detail=True, skipdata=False)
     insns = list(md.disasm(raw, va))
     if not insns:
         return None
@@ -1070,8 +1075,6 @@ def _render_m2c_asm(info: Any, va: int, raw: bytes) -> str | None:
             parts = [part.strip() for part in ops.split(",")]
             for i in range(len(parts) - 1, -1, -1):
                 try:
-                    from rebrew.utils import parse_int_literal
-
                     val = parse_int_literal(parts[i])
                 except ValueError:
                     continue
@@ -1174,7 +1177,8 @@ def fetch_angr(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
     try:
         image = AngrImage(binary)
         addr = image.mapped(va)
-        if not image.project.loader.main_object.contains_addr(addr):  # type: ignore[no-untyped-call]
+        main_object: Any = image.project.loader.main_object
+        if not main_object.contains_addr(addr):
             return None
         cfg = image.cfg
         function = cfg.kb.functions.get(addr)
@@ -1365,6 +1369,24 @@ def cli_backend_state(name: str) -> BackendState:
     return backend_state(name, endpoint=configured_ghidra_endpoint() or ghidra.DEFAULT_MCP_ENDPOINT)
 
 
+def _configured_program_path(binary: Path, root: Path | None = None) -> str:
+    """Configured ``ghidra_program_path`` for *binary*, or ``""`` when unset/unloadable.
+
+    Callers pass a binary path without a loaded config, so resolve through
+    the project at *root* (or *binary*'s parent).  Best-effort: any load
+    failure falls back to the derived ``/<binary name>`` path in
+    :func:`fetch_ghidra`.
+    """
+    from rebrew.config import load_config
+
+    try:
+        cfg = load_config(root=root if root is not None else binary.parent)
+    except Exception:  # Best-effort fallback; caller derives the path
+        return ""
+    configured = getattr(cfg, "ghidra_program_path", "")
+    return configured if isinstance(configured, str) else ""
+
+
 def configured_ghidra_endpoint() -> str | None:
     """The Ghidra MCP endpoint :data:`~rebrew.config.GHIDRA_MCP_ENDPOINT_ENV` names, or ``None``.
 
@@ -1509,6 +1531,8 @@ def fetch_decompilation(
         root: Project root directory.
         endpoint: ReVa MCP endpoint URL (used by ``ghidra`` backend only).
         program_path: Ghidra project path for the binary within ReVa MCP.
+            ``None``/empty falls back to the project config's
+            ``ghidra_program_path`` at *root*, then ``/<binary name>``.
 
     Returns:
         A tuple of ``(decompiled_code, backend_name)`` where backend_name is

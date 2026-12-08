@@ -167,17 +167,20 @@ def build_function_index(
     starts: set[int] = set()
     spans: list[tuple[int, int, str]] = []
     for f in funcs:
-        raw_va = f.get("va")
-        if raw_va is None:
+        # try_parse_int: bare int() truncates a hand-edited float VA/size
+        # (12.9 -> 12) and raises on inf/NaN/str/None; corrupt rows skip.
+        va = try_parse_int(f.get("va"))
+        if va is None:
             continue
-        va = int(raw_va)
         # 16-bit DOS targets address code from segment 0, so VA 0 is legitimate
         # there (min_valid_va_for returns 0); dropping it fired a false W028 on
         # a legitimate function at VA 0.
         if va < min_valid_va_for(cfg):
             continue
         starts.add(va)
-        spans.append((va, va + max(int(f.get("size", 0) or 0), 1), str(f.get("name", ""))))
+        spans.append(
+            (va, va + max(try_parse_int(f.get("size", 0) or 0) or 0, 1), str(f.get("name", "")))
+        )
     spans.sort()
     return starts, spans
 
@@ -368,6 +371,8 @@ def documented_assembly_symbols(
     filepath: Path,
     target_modules: Iterable[str] | None,
     metadata_dir: Path,
+    *,
+    preloaded_provenance: dict[str, list[Any]] | None = None,
 ) -> set[str]:
     """Symbols in *filepath* whose original assembly is documented and current.
 
@@ -385,11 +390,15 @@ def documented_assembly_symbols(
         return set()
     try:
         relative = resolved_path(filepath).relative_to(resolved_path(metadata_dir)).as_posix()
-        records = [
-            record
-            for record in load_source_provenance(metadata_dir)
-            if record.file == relative and record.module in folded
-        ]
+        if preloaded_provenance is not None:
+            candidates = preloaded_provenance.get(relative, ())
+            records = [record for record in candidates if record.module in folded]
+        else:
+            records = [
+                record
+                for record in load_source_provenance(metadata_dir)
+                if record.file == relative and record.module in folded
+            ]
         hashes = function_definition_hashes(source) if records else {}
         return {r.symbol for r in records if hashes.get(r.symbol) == r.source_hash}
     except OSError, ValueError, ImportError:
@@ -446,6 +455,9 @@ def retired_leftover(
         return True
     # An anchor-free leftover is recognised by the definitions it still holds:
     # each name must be one a reviewed change retired from a different file.
+    # One batched pass over the history rows answers every definition;
+    # asking per definition re-validated each row's history and re-resolved
+    # each retired path per name.
     definitions = [name for name, _line in find_c_function_definitions(source)]
     if not definitions:
         # A comment-only leftover has no definitions. Use its retired claim
@@ -459,15 +471,11 @@ def retired_leftover(
                 if previous_file and Path(previous_file).name == filepath.name:
                     return True
         return False
-    for name in definitions:
-        retired = False
-        for entry in entries.values():
-            if retired_source_elsewhere(entry, name, filepath, metadata_dir, project_root):
-                retired = True
-                break
-        if not retired:
-            return False
-    return True
+    from rebrew.metadata.binding_history import retired_names_elsewhere
+
+    return retired_names_elsewhere(
+        entries, metadata_dir, project_root, filepath, definitions
+    ) == set(definitions)
 
 
 def check_E023_naked_asm(
@@ -587,6 +595,8 @@ def check_W020_asm_dump(
     target_module_name: str | None,
     filepath: Path,
     metadata_dir: Path,
+    *,
+    preloaded_provenance: dict[str, list[Any]] | None = None,
 ) -> None:
     """Warn once per undocumented assembly function, using its own target rows.
 
@@ -637,11 +647,16 @@ def check_W020_asm_dump(
     if target_module_name:
         try:
             relative = resolved_path(filepath).relative_to(resolved_path(metadata_dir)).as_posix()
+            source_records = (
+                preloaded_provenance.get(relative, ())
+                if preloaded_provenance is not None
+                else load_source_provenance(metadata_dir)
+            )
+            mod_key = preset_module_key(target_module_name)
             records = [
                 record
-                for record in load_source_provenance(metadata_dir)
-                if record.file == relative
-                and record.module == preset_module_key(target_module_name)
+                for record in source_records
+                if record.file == relative and record.module == mod_key
             ]
             hashes = function_definition_hashes(source) if records else {}
             documented = {r.symbol for r in records if hashes.get(r.symbol) == r.source_hash}
@@ -658,17 +673,19 @@ def check_W020_asm_dump(
                 rows_by_name.setdefault(spelling, []).append(row)
     selected_ids = {id(row) for row in selected_rows}
     definition_starts = [definition[0] for definition in definitions]
+    sorted_fn_headers = sorted(
+        ((int(keys.get("_LINE", "0")), keys) for keys in function_headers),
+        key=lambda item: item[0],
+    )
+    fn_header_lines = [line_no for line_no, _ in sorted_fn_headers]
     seen: set[int] = set()
     for i, code in enumerate(code_lines, start=1):
         if "_emit" not in code and "__asm" not in code:
             continue
         # Definitions are sorted and non-overlapping spans of one file.
         at = bisect.bisect_right(definition_starts, i) - 1
-        start, end, name = (
-            definitions[at]
-            if at >= 0 and definitions[at][0] <= i <= definitions[at][1]
-            else (0, len(code_lines), "")
-        )
+        in_def = at >= 0 and definitions[at][0] <= i <= definitions[at][1]
+        start, end, name = definitions[at] if in_def else (0, len(code_lines), "")
         if start in seen:
             continue
         seen.add(start)
@@ -676,14 +693,13 @@ def check_W020_asm_dump(
             continue
         definition_rows = rows_by_name.get(name, []) if name else []
         own_rows = [row for row in definition_rows if id(row) in selected_ids]
-        previous_end = max((hi for _, hi, _ in definitions if hi < start), default=0)
-        definition_headers = [
-            keys
-            for keys, _ in headers
-            if start
-            and previous_end < int(keys.get("_LINE", "0")) <= start
-            and keys.get("KIND") in {"FUNCTION", "LIBRARY", "STUB"}
-        ]
+        previous_end = definitions[at - 1][1] if (in_def and at > 0) else 0
+        if start:
+            lo_h = bisect.bisect_right(fn_header_lines, previous_end)
+            hi_h = bisect.bisect_right(fn_header_lines, start)
+            definition_headers = [sorted_fn_headers[idx][1] for idx in range(lo_h, hi_h)]
+        else:
+            definition_headers = []
         own_headers = [
             keys
             for keys in definition_headers
@@ -815,7 +831,6 @@ def strip_c_comments_strings(line: str, in_block_comment: bool) -> tuple[str, bo
                 state = _STRIP_CODE
                 break
             continue
-        # state == _STRIP_CODE
         m = _STRIP_CODE_RE.search(line, i)
         if m is None:
             out.append(line[i:])
@@ -840,6 +855,35 @@ def strip_c_comments_strings(line: str, in_block_comment: bool) -> tuple[str, bo
     return "".join(out), state == _STRIP_BLOCK
 
 
+_STRIP_ALL_RE = re.compile(
+    r"//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|\"(?:\\[^\n]?|[^\"\\\n])*\"?|'(?:\\[^\n]?|[^'\\\n])*'?"
+)
+
+
+def _strip_all_match(m: re.Match[str]) -> str:
+    s = m.group(0)
+    c0 = s[0]
+    if c0 == "/":
+        if len(s) > 1 and s[1] == "*":
+            return "\n" * s.count("\n")
+        return ""
+    if "\\" not in s:
+        return " " * len(s)
+    # Match strip_c_comments_strings' exact escape accounting: opening quote,
+    # non-escape chars, and closing quote each emit one space; each backslash
+    # escape pair emits nothing.
+    spaces = 1  # opening quote
+    i = 1
+    n = len(s)
+    while i < n:
+        if s[i] == "\\":
+            i += 2
+        else:
+            spaces += 1
+            i += 1
+    return " " * spaces
+
+
 def strip_all(
     lines: list[str],
     *,
@@ -850,32 +894,64 @@ def strip_all(
     One stateful pass over the whole file.  E023, W020 and W022 read this
     shared view to avoid scanning the same source again.
     """
-    fn = strip_line or strip_c_comments_strings
+    if not lines:
+        return []
+    if strip_line is None or strip_line is strip_c_comments_strings:
+        joined = "\n".join(lines)
+        if '"' not in joined and "'" not in joined and "/" not in joined:
+            return list(lines)
+        return _STRIP_ALL_RE.sub(_strip_all_match, joined).split("\n")
     out: list[str] = []
     in_block = False
     for line in lines:
-        code, in_block = fn(line, in_block)
+        code, in_block = strip_line(line, in_block)
         out.append(code)
     return out
 
 
 def _is_zero_initializer_node(val_node: Any, raw: bytes) -> bool:
     """True when an init_declarator value AST node is ``0`` or ``{ 0 }``."""
-    text = raw[val_node.start_byte : val_node.end_byte].decode("utf-8", errors="surrogateescape")
+    chunk = raw[val_node.start_byte : val_node.end_byte]
+    text = chunk.decode("utf-8", errors="surrogateescape")
+    if "/*" in text or "//" in text:
+        text = strip_all(text.splitlines())[0]
+        text = "\n".join(text) if isinstance(text, list) else text
     compact = "".join(text.split())
     return compact in ("0", "{0}")
 
 
 def check_W022_zero_init_bss(
-    result: LintResult, code_lines: list[str], data_section_names: frozenset[str] = frozenset()
+    result: LintResult,
+    code_lines: list[str],
+    data_section_names: frozenset[str] = frozenset(),
+    *,
+    source: str | None = None,
 ) -> None:
     """Flag file-scope zero initializers (W022) via tree-sitter-c."""
     from rebrew.c_syntax.parser import find_declarator_identifier, mask_msvc_syntax, parse_c_source
 
-    source = "\n".join(code_lines)
-    if "= 0" not in source and "={0}" not in source and "= {" not in source and "=0" not in source:
-        return
-    tree, raw = parse_c_source(mask_msvc_syntax(source))
+    if source is not None:
+        if "=" not in source or "0" not in source:
+            return
+        # File-scope zero initializers only occur at brace depth 0. Skip
+        # tree-sitter parsing when every '=' in stripped code sits inside a
+        # function body (90%+ of translation units).
+        depth = 0
+        has_top_eq = False
+        for line in code_lines:
+            if "=" in line and (depth == 0 or "}" in line):
+                has_top_eq = True
+                break
+            if "{" in line or "}" in line:
+                depth = max(depth + line.count("{") - line.count("}"), 0)
+        if not has_top_eq:
+            return
+        text = source
+    else:
+        text = "\n".join(code_lines)
+        if "= 0" not in text and "={0}" not in text and "= {" not in text and "=0" not in text:
+            return
+    tree, raw = parse_c_source(mask_msvc_syntax(text))
     for child in tree.root_node.named_children:
         if child.type != "declaration":
             continue
@@ -897,13 +973,20 @@ def check_W022_zero_init_bss(
             )
 
 
-def check_W023_default_func_names(result: LintResult, lines: list[str], pedantic: bool) -> None:
+def check_W023_default_func_names(
+    result: LintResult,
+    lines: list[str],
+    pedantic: bool,
+    *,
+    source: str | None = None,
+) -> None:
     """Warn about functions with default names (W023) when --pedantic is used."""
     if not pedantic:
         return
     from rebrew.c_syntax.parser import find_c_function_definitions
 
-    for func_name, line_num in find_c_function_definitions("\n".join(lines)):
+    text = source if source is not None else "\n".join(lines)
+    for func_name, line_num in find_c_function_definitions(text):
         if is_placeholder_name(func_name):
             result.warning(
                 line_num,
@@ -912,7 +995,12 @@ def check_W023_default_func_names(result: LintResult, lines: list[str], pedantic
             )
 
 
-def check_style_rules(result: LintResult, cfg: ProjectConfig | None) -> None:
+def check_style_rules(
+    result: LintResult,
+    cfg: ProjectConfig | None,
+    *,
+    source: str | None = None,
+) -> None:
     """Check code style rules from project config (W024-W027)."""
     if cfg is None:
         return
@@ -923,7 +1011,8 @@ def check_style_rules(result: LintResult, cfg: ProjectConfig | None) -> None:
     if naming != "none":
         from rebrew.c_syntax.parser import find_c_function_definitions
 
-        for func_name, line_num in find_c_function_definitions("\n".join(lines)):
+        text = source if source is not None else "\n".join(lines)
+        for func_name, line_num in find_c_function_definitions(text):
             if naming == "snake_case" and not _SNAKE_CASE_RE.fullmatch(func_name):
                 result.warning(line_num, "W024", f"Function '{func_name}' should be snake_case")
             elif naming == "camelCase" and not _CAMEL_CASE_RE.fullmatch(func_name):
@@ -1026,8 +1115,10 @@ def lint_file(
     seen_globals: dict[str, tuple[str, int, bool]] | None = None,
     preloaded_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
+    preloaded_data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
     preloaded_historical_sources: set[Path] | None = None,
     preloaded_source_files: frozenset[str] | None = None,
+    preloaded_provenance: dict[str, list[Any]] | None = None,
     metadata_directory: Path | None = None,
     function_index: tuple[set[int], list[tuple[int, int, str]]] | None = None,
     pedantic: bool = False,
@@ -1051,20 +1142,23 @@ def lint_file(
                       and initialized ownership for W021. Will be mutated.
         preloaded_metadata: Pre-loaded metadata dict (avoids per-file I/O in batch).
         preloaded_data_metadata: Pre-loaded data metadata dict (avoids per-file I/O in batch).
+        preloaded_data_index: Pre-indexed data rows keyed by normalized relative path.
         preloaded_historical_sources: Resolved retired paths shared by a batch.
         preloaded_source_files: Metadata-root-relative names that hold a
                         source-purpose row, shared by a batch. Without this,
                         every linted file re-reads and stat-walks the store.
+        preloaded_provenance: Pre-indexed mapping of metadata-root-relative
+                        filename to assembly provenance records shared by a batch.
         metadata_directory: Metadata location already resolved by the batch.
         function_index: ``(starts, spans)`` from the target function list
                         (built once per batch); enables the W028
                         annotation-staleness cross-check.
+        pedantic: Enable the pedantic-only W023 (default function name) check.
         section_for_va: Optional callable mapping a VA to its binary section
                         name; enables W016 autofix collection in
                         ``section_hits``.
         section_hits: Optional list collecting :class:`MissingSection` for
                       DATA/GLOBAL bindings whose VA resolves to a section.
-        pedantic: Enable the pedantic-only W023 (default function name) check.
         strip_line: Optional line-stripping callback (used by test hooks).
         retired_leftover_fn: Optional retired-leftover callback (used by test hooks).
 
@@ -1124,6 +1218,8 @@ def lint_file(
                 None,
                 directory,
                 project_root=getattr(cfg, "root", None),
+                function_entries=preloaded_metadata,
+                data_entries=preloaded_data_metadata,
             )
         definition_lines: dict[str, int] = {}
         if any(a.is_function for a in bindings):
@@ -1147,7 +1243,11 @@ def lint_file(
     except ValueError as exc:
         # A leftover of a move can still carry an anchor whose VA now belongs to
         # another claim; that is history, not a conflicting new definition.
-        entries = lazy_metadata_entries(cfg, filepath)
+        entries = (
+            preloaded_metadata
+            if preloaded_metadata is not None
+            else lazy_metadata_entries(cfg, filepath)
+        )
         if entries is not None:
             from rebrew.metadata.functions import resolve_metadata_dir
             from rebrew.workspace.config import walk_up_to_root
@@ -1181,7 +1281,7 @@ def lint_file(
         else load_data_metadata(_metadata_dir, deepcopy=False)
     )
     if not all_headers:
-        from rebrew.metadata.binding_history import historical_source_files
+        from rebrew.metadata.binding_history import historical_source_paths
         from rebrew.metadata.functions import resolve_metadata_dir
         from rebrew.workspace.config import walk_up_to_root
 
@@ -1191,11 +1291,8 @@ def lint_file(
         if (
             resolved in preloaded_historical_sources
             if preloaded_historical_sources is not None
-            else any(
-                resolved in historical_source_files(row, directory, project_root)
-                for row in _metadata_entries.values()
-                if row.get("binding_history", []) != []
-            )
+            else resolved is not None
+            and resolved in historical_source_paths(_metadata_entries, directory, project_root)
         ):
             # Explicitly retired TUs remain reviewable source, outside compilation.
             result.kind_counts["INACTIVE"] += 1
@@ -1260,7 +1357,6 @@ def lint_file(
             _file_modules.add(mod)
         va_str = found_keys.get("VA", "")
 
-        # Populate metadata fields for this source binding.
         _metadata_sourced_keys: set[str] = set()
         _va_int: int | None = None
         _metadata_size: str | None = None
@@ -1402,7 +1498,9 @@ def lint_file(
     code_lines = strip_all(lines, strip_line=strip_line)  # one strip pass shared by E023/W020/W022
     if not _file_modules and _own_module:
         _file_modules.add(_own_module)
-    _documented_assembly = documented_assembly_symbols(text, filepath, _file_modules, directory)
+    _documented_assembly = documented_assembly_symbols(
+        text, filepath, _file_modules, directory, preloaded_provenance=preloaded_provenance
+    )
     check_E023_naked_asm(
         result,
         lines,
@@ -1425,17 +1523,26 @@ def lint_file(
         _own_module,
         filepath,
         directory,
+        preloaded_provenance=preloaded_provenance,
     )
     check_W021_duplicate_globals(result, lines, filepath, seen_globals, bindings, text)
-    check_W022_zero_init_bss(result, code_lines, _data_section_names)
+    check_W022_zero_init_bss(result, code_lines, _data_section_names, source=text)
     if cfg is not None:
-        check_W037_data_definition(result, text, filepath, cfg, directory)
+        check_W037_data_definition(
+            result,
+            text,
+            filepath,
+            cfg,
+            directory,
+            data_entries=preloaded_data_metadata,
+            data_index=preloaded_data_index,
+        )
     check_body_rules(
         result,
         lines,
         metadata_backed or (all_headers[0][1]["has_new"] if all_headers else False),
     )
-    check_W023_default_func_names(result, lines, pedantic)
+    check_W023_default_func_names(result, lines, pedantic, source=text)
     check_W030_va_order(result, all_headers, lines)
-    check_style_rules(result, cfg)
+    check_style_rules(result, cfg, source=text)
     return result

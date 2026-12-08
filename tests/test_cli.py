@@ -29,7 +29,7 @@ from rebrew.config import config_warn
 from rebrew.utils import console as utils_console
 
 # ---------------------------------------------------------------------------
-# error_exit()
+# error_exit helper
 # ---------------------------------------------------------------------------
 
 
@@ -209,6 +209,10 @@ class TestErrorExit:
         with pytest.raises(typer.Exit) as exc_info:
             error_exit("fatal", code=2)
         assert exc_info.value.exit_code == 2
+        assert exc_info.value.message == "fatal"  # type: ignore[attr-defined]
+        captured = capsys.readouterr()
+        assert "fatal" in captured.err
+        assert captured.out == ""
 
     def test_json_mode_stdout(self, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(typer.Exit):
@@ -286,6 +290,33 @@ def _report_then_fail_app(*, use_error_exit: bool = False) -> typer.Typer:
         raise typer.Exit(code=EXIT_ERROR)
 
     return app
+
+
+class TestRunCliResetsNoInput:
+    def test_leaf_no_input_does_not_leak_into_the_next_run(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """An in-process host runs `show --no-input`, then `show`: the second may prompt."""
+        from rebrew.cli import no_input_requested
+
+        app = typer.Typer()
+
+        @app.command()
+        def show() -> None:
+            print(f"no_input={no_input_requested()}")
+
+        @app.command()
+        def other() -> None:
+            """Second command so Typer builds a group."""
+
+        seen = []
+        for argv in (["show", "--no-input"], ["show"]):
+            monkeypatch.setattr(sys, "argv", ["rebrew", *argv])
+            with pytest.raises(SystemExit) as exc_info:
+                run_cli(app)
+            assert exc_info.value.code in (0, None)
+            seen.append(capsys.readouterr().out.strip())
+        assert seen == ["no_input=True", "no_input=False"]
 
 
 class TestRunCliFailureEnvelope:
@@ -393,7 +424,7 @@ class TestRunCliFailureEnvelope:
 
 
 # ---------------------------------------------------------------------------
-# require_config()
+# require_config helper
 # ---------------------------------------------------------------------------
 
 
@@ -422,7 +453,7 @@ class TestRequireConfig:
 
 
 # ---------------------------------------------------------------------------
-# json_print()
+# json_print helper
 # ---------------------------------------------------------------------------
 
 
@@ -453,22 +484,22 @@ class TestJsonPrint:
 
 
 # ---------------------------------------------------------------------------
-# parse_va()
+# parse_va helper
 # ---------------------------------------------------------------------------
 
 
 class TestParseVa:
-    def test_bare_hex(self) -> None:
-        assert parse_va("10003da0") == 0x10003DA0
-
-    def test_prefixed_hex(self) -> None:
-        assert parse_va("0x10003da0") == 0x10003DA0
-
-    def test_uppercase(self) -> None:
-        assert parse_va("0X10003DA0") == 0x10003DA0
-
-    def test_whitespace_stripped(self) -> None:
-        assert parse_va("  0x1000  ") == 0x1000
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("10003da0", 0x10003DA0),
+            ("0x10003da0", 0x10003DA0),
+            ("0X10003DA0", 0x10003DA0),
+            ("  0x1000  ", 0x1000),
+        ],
+    )
+    def test_valid_hex(self, text: str, expected: int) -> None:
+        assert parse_va(text) == expected
 
     def test_invalid_exits(self, capsys: pytest.CaptureFixture[str]) -> None:
         # A bad VA argument is a usage error → EXIT_ERROR (2), distinct from
@@ -493,11 +524,9 @@ class TestParseVa:
         with pytest.raises(typer.Exit):
             parse_va("")
 
-    def test_zero(self) -> None:
-        assert parse_va("0") == 0
-
-    def test_small_value(self) -> None:
-        assert parse_va("ff") == 255
+    @pytest.mark.parametrize(("text", "expected"), [("0", 0), ("ff", 255)])
+    def test_zero_and_small_value(self, text: str, expected: int) -> None:
+        assert parse_va(text) == expected
 
 
 class TestRequirePositiveSize:
@@ -855,7 +884,7 @@ class TestLoadVerifyCacheRaw:
 
 
 # ---------------------------------------------------------------------------
-# resolve_source_arg()
+# resolve_source_arg helper
 # ---------------------------------------------------------------------------
 
 
@@ -876,6 +905,23 @@ class TestResolveSourceArg:
             metadata_fields={"GAME.0x1000": {"kind": "FUNCTION"}},
         )
         assert resolve_source_arg(self._cfg(tmp_path), str(src)) == src
+
+    def test_source_root_relative_path_beats_same_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``sub/foo.c`` names the nested file even when ``foo.c`` sorts first."""
+        root = tmp_path / "src"
+        (root / "sub").mkdir(parents=True)
+        for path, va in ((root / "foo.c", 0x1000), (root / "sub" / "foo.c", 0x2000)):
+            write_source(
+                path,
+                f"/* ADDRESS: GAME 0x{va:x} */\nint f{va:x}(void) {{ return 0; }}\n",
+                encoding="utf-8",
+                metadata_fields={f"GAME.0x{va:x}": {"kind": "FUNCTION"}},
+            )
+        monkeypatch.chdir(tmp_path)  # sub/foo.c does not exist relative to the cwd
+        assert resolve_source_arg(self._cfg(root), "sub/foo.c") == root / "sub" / "foo.c"
+        assert resolve_source_arg(self._cfg(root), "foo.c") == root / "foo.c"
 
     def test_symbol_search_finds_stem_match(self, tmp_path: Path) -> None:
         src = tmp_path / "my_func.c"
@@ -1243,7 +1289,7 @@ class TestResolveCflags:
 
 
 # ---------------------------------------------------------------------------
-# source_exts() / source_glob() / iter_sources()
+# source_exts, source_glob, iter_sources helpers
 # ---------------------------------------------------------------------------
 
 
@@ -1343,6 +1389,9 @@ class TestCliAllExports:
         import rebrew.cli as cli_mod
 
         assert hasattr(cli_mod, "__all__")
+        # Non-vacuity: an emptied __all__ passed the loop without checking
+        # a single export.
+        assert cli_mod.__all__, "rebrew.cli.__all__ is empty"
         for sym in cli_mod.__all__:
             assert hasattr(cli_mod, sym), f"{sym} in __all__ but not in rebrew.cli"
 
@@ -1574,7 +1623,7 @@ class TestConfigWarningEscapes:
 
 
 # ---------------------------------------------------------------------------
-# confirm_abort()
+# confirm_abort helper
 # ---------------------------------------------------------------------------
 
 

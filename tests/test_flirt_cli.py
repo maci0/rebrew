@@ -115,7 +115,7 @@ class TestFlirtCli:
         result = CliRunner().invoke(app, ["--json", str(tmp_path)])
         assert result.exit_code == 0
         data = cli_payload(result)
-        assert data["match_count"] >= 1
+        assert data["match_count"] == 1
         assert data["matches"][0]["names"] == ["printf"]
 
     def test_ambiguous_skipped(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -135,7 +135,7 @@ class TestFlirtCli:
         data = cli_payload(result)
         # 10 names > _MAX_AMBIGUOUS → skipped.
         assert data["match_count"] == 0
-        assert data["skipped_ambiguous"] >= 1
+        assert data["skipped_ambiguous"] == 3
 
     @pytest.mark.parametrize("show_ambiguous", [False, True])
     def test_broad_signature_name_dedup_is_linear(

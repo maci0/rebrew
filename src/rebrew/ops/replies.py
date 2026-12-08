@@ -1383,6 +1383,10 @@ class GlobalVariable(TypedDict):
     link_symbol: str
     generated_owners: list[str]
     annotated: bool
+    #: Set for a global bound to a stored data row: the row's module.
+    module: NotRequired[str]
+    #: The bound source declaration's text, when one was found.
+    declaration: NotRequired[str]
     conflict: NotRequired[bool]
 
 
@@ -1664,6 +1668,8 @@ class SplitResult(TypedDict):
     count: int
     dry_run: bool
     files: list[SplitFile]
+    #: Present (true) when a rerun found the split already applied and wrote nothing.
+    already_split: NotRequired[bool]
 
 
 class ToleratedInclude(TypedDict):

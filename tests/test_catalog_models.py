@@ -4,7 +4,13 @@ import re
 
 import pytest
 
-from rebrew.catalog.models import FunctionEntry, GhidraDataLabel, _parse_int
+from rebrew.catalog.models import (
+    MAX_FUNCTION_NAME_CHARS,
+    FunctionEntry,
+    GhidraDataLabel,
+    _parse_int,
+    function_name_problem,
+)
 
 
 class TestParseInt:
@@ -62,8 +68,32 @@ class TestFunctionEntryFromDict:
         assert e2.name == "t"
 
     def test_empty_dict_raises(self) -> None:
-        with pytest.raises(ValueError):
+        # Pin the message: a bare ValueError also passes if from_dict
+        # starts rejecting empty dicts for an unrelated reason (e.g. a
+        # name check) while the missing-va/size guard is lost.
+        with pytest.raises(ValueError, match=re.escape("must contain 'va' and 'size': got []")):
             FunctionEntry.from_dict({})
+
+
+class TestFunctionNameProblem:
+    """The gate ``read_function_structure`` empties names by."""
+
+    def test_empty_and_typical_names_pass(self) -> None:
+        assert function_name_problem("") is None
+        assert function_name_problem("game_func") is None
+        assert function_name_problem("_ZN3Foo3barEv") is None
+        assert function_name_problem("caf\u00e9") is None
+
+    def test_length_boundary_is_exactly_the_cap(self) -> None:
+        assert function_name_problem("x" * MAX_FUNCTION_NAME_CHARS) is None
+        assert (
+            function_name_problem("x" * (MAX_FUNCTION_NAME_CHARS + 1))
+            == f"longer than {MAX_FUNCTION_NAME_CHARS} characters"
+        )
+
+    @pytest.mark.parametrize("bad", ["bad\nname", "tab\tname", "a\x7fb", "a\x85b", "a\u2028b"])
+    def test_control_or_line_break_is_named(self, bad: str) -> None:
+        assert function_name_problem(bad) == "with a control character or line break"
 
 
 class TestGhidraDataLabelFromDict:

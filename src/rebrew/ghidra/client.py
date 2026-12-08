@@ -7,6 +7,7 @@ and data fetching via ReVa HTTP endpoints.
 from __future__ import annotations
 
 import logging
+import math
 import re
 from typing import Any, Literal, NamedTuple, Protocol, runtime_checkable
 lazy import contextlib
@@ -96,26 +97,37 @@ class McpResponse(Protocol):
     An ``httpx.Response`` satisfies this structurally, and so does a plain
     stand-in with those members.  ``close()`` is absent on purpose:
     :func:`rebrew.utils.close_response` probes for it, so a stand-in that has
-    no connection to release is still a valid reply.  ``iter_bytes`` lets a
-    streamed reply be read under :data:`MAX_MCP_RESPONSE_BYTES` as it
-    arrives; a stand-in without a live stream raises or returns nothing the
-    capped reader can use, and the caller falls back to its buffered text.
+    no connection to release is still a valid reply.  A ``tools/call`` reply
+    comes from ``stream`` and is read through ``iter_bytes`` under
+    :data:`MAX_MCP_RESPONSE_BYTES` as it arrives.
     """
 
     @property
-    def status_code(self) -> int: ...
+    def status_code(self) -> int:
+        """HTTP status code."""
+        ...
 
     @property
-    def headers(self) -> Mapping[str, str]: ...
+    def headers(self) -> Mapping[str, str]:
+        """Response headers (Mcp-Session-Id source)."""
+        ...
 
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """Decoded body text."""
+        ...
 
-    def json(self) -> Any: ...
+    def json(self) -> Any:
+        """Decoded JSON body."""
+        ...
 
-    def raise_for_status(self) -> Any: ...
+    def raise_for_status(self) -> Any:
+        """Raise for a 4xx/5xx status, as ``httpx`` does."""
+        ...
 
-    def iter_bytes(self) -> Any: ...
+    def iter_bytes(self) -> Any:
+        """Stream body chunks for capped reads; absent on buffered stand-ins."""
+        ...
 
 
 @runtime_checkable
@@ -127,9 +139,8 @@ class McpHttpClient(Protocol):
     ones these functions pass (the JSON-RPC ``json=`` body, the ``headers``
     session id, the per-call ``timeout``), so a stand-in is type-checked
     against the calls the implementation really makes.  Every ``client=``
-    parameter in this package is typed against it.  A stand-in that offers
-    only ``post`` (no ``stream``) keeps working: the capped reader probes
-    for ``stream`` and falls back to the buffered ``post`` reply.
+    parameter in this package is typed against it.  ``tools/call`` uses
+    ``stream`` only, so a stand-in must implement it.
     """
 
     def post(
@@ -139,7 +150,9 @@ class McpHttpClient(Protocol):
         json: Any = None,
         headers: Mapping[str, str] | None = None,
         timeout: float | None = None,
-    ) -> McpResponse: ...
+    ) -> McpResponse:
+        """POST a JSON-RPC body and return the reply."""
+        ...
 
     def delete(
         self,
@@ -147,7 +160,9 @@ class McpHttpClient(Protocol):
         *,
         headers: Mapping[str, str] | None = None,
         timeout: float | None = None,
-    ) -> McpResponse: ...
+    ) -> McpResponse:
+        """DELETE *url* (session teardown) and return the reply."""
+        ...
 
     def stream(
         self,
@@ -157,7 +172,9 @@ class McpHttpClient(Protocol):
         json: Any = None,
         headers: Mapping[str, str] | None = None,
         timeout: float | None = None,
-    ) -> Any: ...
+    ) -> Any:
+        """Stream a reply for capped reads; stand-ins may omit it."""
+        ...
 
 
 MCP_HEADERS = {
@@ -228,61 +245,6 @@ def _parse_sse_response(text: str) -> JsonRpcResponse | None:
     return None
 
 
-def _response_within_limit(resp: McpResponse, tool_name: str, request_id: int | str) -> bool:
-    """True when the body is small enough to parse and embed.
-
-    The body has already been read.  The declared ``Content-Length`` is
-    checked first, which refuses an oversized body without encoding it; the
-    encoded text is measured too, because a server that declares nothing (or
-    a chunked reply) still gets a real ceiling.  The ceiling is bytes, so the body is counted
-    as UTF-8: a code-point count would let a body of two- and three-byte
-    characters through at twice to three times the stated limit.
-    """
-    declared_raw = resp.headers.get("content-length") or resp.headers.get("Content-Length")
-    if declared_raw is not None:
-        try:
-            declared = int(declared_raw)
-        except TypeError, ValueError:
-            declared = None
-        if declared is not None and declared > MAX_MCP_RESPONSE_BYTES:
-            logger.warning(
-                "MCP tool %s request %s returned Content-Length %s, over the %d byte limit",
-                tool_name,
-                request_id,
-                declared_raw,
-                MAX_MCP_RESPONSE_BYTES,
-            )
-            return False
-    try:
-        # A well-formed body encodes in one pass.  ``errors="replace"`` would
-        # turn a surrogate in U+DC80..U+DCFF (one decoded byte) into U+FFFD
-        # and over-count it by two, so only a body that fails to encode is
-        # recounted character by character.
-        text = resp.text
-        try:
-            actual = len(text.encode("utf-8"))
-        except UnicodeEncodeError:
-            actual = 0
-            for char in text:
-                code = ord(char)
-                if 0xDC80 <= code <= 0xDCFF:
-                    actual += 1
-                else:
-                    actual += len(char.encode("utf-8", errors="surrogatepass"))
-    except AttributeError, TypeError, ValueError, UnicodeEncodeError:
-        return True
-    if actual > MAX_MCP_RESPONSE_BYTES:
-        logger.warning(
-            "MCP tool %s request %s returned %d bytes, over the %d byte limit",
-            tool_name,
-            request_id,
-            actual,
-            MAX_MCP_RESPONSE_BYTES,
-        )
-        return False
-    return True
-
-
 def _valid_session_id(session_id: str) -> bool:
     """Whether *session_id* is safe to echo as an ``Mcp-Session-Id`` header.
 
@@ -296,54 +258,31 @@ def _valid_session_id(session_id: str) -> bool:
 
 
 def _read_body_capped(resp: Any, limit: int) -> bytes | None:
-    """Read *resp*'s body under *limit* bytes, or ``None`` once it passes.
+    """Read *resp*'s streamed body under *limit* bytes, or ``None`` once it passes.
 
-    A streamed ``httpx.Response`` yields via ``iter_bytes`` with the size
-    policed per chunk, so a hostile endpoint's unbounded body stops at
-    *limit* + one chunk instead of buffering whole.  A buffered stand-in
-    (no ``iter_bytes``, or one that raises) falls back to its ``content`` /
-    ``text``: the size check in :func:`_response_within_limit` has already
-    passed on that text, so the fallback never grows past the caller's
-    in-memory copy.
+    The size is policed per ``iter_bytes`` chunk, so a hostile endpoint's
+    unbounded body stops at *limit* + one chunk instead of buffering whole.
     """
-    declared = resp.headers.get("content-length", "") if hasattr(resp, "headers") else ""
+    declared = resp.headers.get("content-length", "")
     if declared and declared_length_over_limit(str(declared), limit):
         return None
-    iter_bytes = getattr(resp, "iter_bytes", None)
-    if callable(iter_bytes):
-        body: bytearray | None = bytearray()
-        try:
-            for chunk in iter_bytes():
-                if not chunk:
-                    continue
-                body += chunk
-                if len(body) > limit:
-                    return None
-        except Exception as exc:
-            # A mid-stream transport failure (dropped connection, read
-            # timeout) is not a stand-in-without-streaming: discarding the
-            # partial body below and falling back to ``content``/``text``
-            # would resurrect whatever buffered copy the failed stream
-            # still exposes, silently answering with stale or truncated
-            # bytes.  Warn and report over-limit (``None``) so the caller
-            # surfaces a failure instead of trusting a partial body.
-            logger.warning(
-                "MCP streamed body read failed after %d bytes (%s: %s); discarding partial body",
-                0 if body is None else len(body),
-                type(exc).__name__,
-                exc,
-            )
-            return None
-        if body is not None:
-            return bytes(body)
-    content = getattr(resp, "content", None)
-    if isinstance(content, (bytes, bytearray)):
-        return bytes(content) if len(content) <= limit else None
-    text = getattr(resp, "text", "")
-    if isinstance(text, str):
-        encoded = text.encode("utf-8", errors="surrogatepass")
-        return encoded if len(encoded) <= limit else None
-    return None
+    body = bytearray()
+    try:
+        for chunk in resp.iter_bytes():
+            body += chunk
+            if len(body) > limit:
+                return None
+    except Exception as exc:
+        # A mid-stream transport failure (dropped connection, read timeout):
+        # report it as a failure instead of trusting a partial body.
+        logger.warning(
+            "MCP streamed body read failed after %d bytes (%s: %s); discarding partial body",
+            len(body),
+            type(exc).__name__,
+            exc,
+        )
+        return None
+    return bytes(body)
 
 
 def _post_mcp_tool_streamed(
@@ -359,48 +298,14 @@ def _post_mcp_tool_streamed(
 ) -> tuple[str | None, str, str, Any]:
     """Send one tools/call request, returning ``(failure, body_text, content_type, json_loader)``.
 
-    Prefers ``client.stream`` so the body is capped as it arrives
-    (:func:`_read_body_capped`); a client without ``stream`` (the
-    test stand-ins) is driven through ``post`` and checked after the
-    buffered read.  ``failure`` is the caller-facing error string on a
-    non-200 or over-limit reply, else ``None`` with the decoded body.
+    The body is read through ``client.stream`` and capped as it arrives
+    (:func:`_read_body_capped`).  ``failure`` is the caller-facing error
+    string on a non-200 or over-limit reply, else ``None`` with the
+    decoded body.
     """
     import json as _json
 
-    stream = getattr(client, "stream", None)
-    # A MagicMock stand-in auto-vivifies ``stream`` (a mock, not a method);
-    # only a str/bytes-named callable on a real client counts.  Probe by
-    # checking the attribute is not a mock: ``unittest.mock`` objects carry
-    # ``assert_called``; real httpx methods do not.
-    _is_mock_stream = callable(stream) and hasattr(stream, "assert_called")
-    if callable(stream) and not _is_mock_stream:
-        with stream("POST", endpoint, json=payload, headers=headers, timeout=timeout) as resp:
-            if raise_on_http_error:
-                resp.raise_for_status()
-            elif resp.status_code != 200:
-                logger.warning(
-                    "MCP tool %s request %s failed with HTTP %s from %s",
-                    tool_name,
-                    req_label,
-                    resp.status_code,
-                    endpoint,
-                )
-                return f"HTTP {resp.status_code}", "", "", lambda: None
-            raw = _read_body_capped(resp, MAX_MCP_RESPONSE_BYTES)
-            if raw is None:
-                logger.warning(
-                    "MCP tool %s request %s returned a body over the %d byte limit from %s",
-                    tool_name,
-                    req_label,
-                    MAX_MCP_RESPONSE_BYTES,
-                    endpoint,
-                )
-                return "MCP response exceeded the size limit", "", "", lambda: None
-            content_type = str(resp.headers.get("content-type", ""))
-            body_text = decode_http_body(raw, resp.headers)
-            return None, body_text, content_type, lambda: _json.loads(body_text)
-    resp = client.post(endpoint, json=payload, headers=headers, timeout=timeout)
-    try:
+    with client.stream("POST", endpoint, json=payload, headers=headers, timeout=timeout) as resp:
         if raise_on_http_error:
             resp.raise_for_status()
         elif resp.status_code != 200:
@@ -412,12 +317,19 @@ def _post_mcp_tool_streamed(
                 endpoint,
             )
             return f"HTTP {resp.status_code}", "", "", lambda: None
-        if not _response_within_limit(resp, tool_name, req_label):
+        raw = _read_body_capped(resp, MAX_MCP_RESPONSE_BYTES)
+        if raw is None:
+            logger.warning(
+                "MCP tool %s request %s returned a body over the %d byte limit from %s",
+                tool_name,
+                req_label,
+                MAX_MCP_RESPONSE_BYTES,
+                endpoint,
+            )
             return "MCP response exceeded the size limit", "", "", lambda: None
         content_type = str(resp.headers.get("content-type", ""))
-        return None, resp.text, content_type, resp.json
-    finally:
-        close_response(resp)
+        body_text = decode_http_body(raw, resp.headers)
+        return None, body_text, content_type, lambda: _json.loads(body_text)
 
 
 def _post_mcp_tool(
@@ -620,6 +532,42 @@ def _call_mcp_tool(
     return res
 
 
+def _text_items(
+    client: McpHttpClient,
+    endpoint: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+    request_id: int,
+    session_id: str,
+) -> list[Any] | None:
+    res = _call_mcp_tool(client, endpoint, tool_name, arguments, request_id, session_id)
+    if res is None:
+        return None
+    text_items = [it for it in res.content if it.type == "text"]
+    if not text_items:
+        logger.warning(
+            "MCP tool %s request %s returned no text content items",
+            tool_name,
+            request_id,
+        )
+        return None
+    return text_items
+
+
+def _decode_text_items(text_items: list[Any], tool_name: str, request_id: int) -> list[Any]:
+    objects = []
+    for it in text_items:
+        with contextlib.suppress(ValueError):
+            objects.append(msgspec.json.decode(it.text))
+    if not objects:
+        logger.warning(
+            "MCP tool %s request %s returned only invalid JSON text items",
+            tool_name,
+            request_id,
+        )
+    return objects
+
+
 def fetch_mcp_tool(
     client: McpHttpClient,
     endpoint: str,
@@ -632,31 +580,11 @@ def fetch_mcp_tool(
 
     Returns an empty list on HTTP errors or JSON parse failures.
     """
-    res = _call_mcp_tool(client, endpoint, tool_name, arguments, request_id, session_id)
-    if res is None:
+    text_items = _text_items(client, endpoint, tool_name, arguments, request_id, session_id)
+    if text_items is None:
         return []
-    text_items = [it for it in res.content if it.type == "text"]
-    if not text_items:
-        logger.warning(
-            "MCP tool %s request %s returned no text content items",
-            tool_name,
-            request_id,
-        )
-        return []
-    # Multiple text items: each is a separate JSON object
     if len(text_items) > 1:
-        objects = []
-        for it in text_items:
-            with contextlib.suppress(ValueError):
-                objects.append(msgspec.json.decode(it.text))
-        if not objects:
-            logger.warning(
-                "MCP tool %s request %s returned only invalid JSON text items",
-                tool_name,
-                request_id,
-            )
-        return objects
-    # Single text item
+        return _decode_text_items(text_items, tool_name, request_id)
     raw = text_items[0].text
     try:
         parsed = msgspec.json.decode(raw)
@@ -686,35 +614,16 @@ def fetch_mcp_tool_raw(
     the parsed value directly — dict, list, str, or None on failure.  Used by
     the extended pull operations (prototypes, structs, comments).
     """
-    res = _call_mcp_tool(client, endpoint, tool_name, arguments, request_id, session_id)
-    if res is None:
+    text_items = _text_items(client, endpoint, tool_name, arguments, request_id, session_id)
+    if text_items is None:
         return None
-    text_items = [it for it in res.content if it.type == "text"]
-    if not text_items:
-        logger.warning(
-            "MCP tool %s request %s returned no text content items",
-            tool_name,
-            request_id,
-        )
-        return None
-    # Single text item: return parsed JSON directly
     if len(text_items) == 1:
         raw = text_items[0].text
         try:
             return msgspec.json.decode(raw)
         except ValueError:
             return raw
-    # Multiple text items: parse each as JSON, collect into list
-    objects = []
-    for it in text_items:
-        with contextlib.suppress(ValueError):
-            objects.append(msgspec.json.decode(it.text))
-    if not objects:
-        logger.warning(
-            "MCP tool %s request %s returned only invalid JSON text items",
-            tool_name,
-            request_id,
-        )
+    objects = _decode_text_items(text_items, tool_name, request_id)
     return objects if objects else None
 
 
@@ -838,6 +747,9 @@ def _paginate_mcp_list(
     def finish(outcome: str) -> list[dict[str, Any]]:
         """Log the one record this walk produces, then hand back its items."""
         record = logger.warning if outcome != "complete" else logger.info
+        elapsed_s = time.perf_counter() - started
+        if not math.isfinite(elapsed_s) or elapsed_s < 0:
+            elapsed_s = 0.0
         record(
             "MCP %s pull of %s: %s (%d page(s), %d item(s), %.1fs)",
             tool_name,
@@ -845,7 +757,7 @@ def _paginate_mcp_list(
             outcome,
             pages,
             len(items),
-            time.perf_counter() - started,
+            elapsed_s,
         )
         return items
 
@@ -880,7 +792,7 @@ def _paginate_mcp_list(
         items.extend(page)
         pages += 1
 
-        if metadata is None or len(page) == 0:
+        if metadata is None or not page:
             # ``fetch_mcp_tool`` returns an empty list for logged transport,
             # HTTP, size, or parse failures and for a final page. Metadata
             # distinguishes success: a short or empty page with metadata
@@ -1014,6 +926,56 @@ _IDEMPOTENT_OPS = frozenset(
 _OP_VERB_PREFIXES = ("create-", "set-", "parse-")
 
 
+def _op_spellings(name: str) -> frozenset[str]:
+    return frozenset({name, name.replace("-", " "), name.replace("-", "_")})
+
+
+def _op_nouns(name: str, *, segments: bool = False) -> frozenset[str]:
+    """Every way a server may name this op: the slug, its spaced/underscored
+    spellings, and the bare noun after a verb prefix
+    (``create-label`` -> ``label``, ``set-comment`` -> ``comment``).
+
+    With *segments*, also add each hyphen/underscore piece of the bare
+    noun (``parse-c-structure`` -> ``structure``) so THIS op can match
+    short server wordings.  Cross-op rejection must leave *segments*
+    off -- otherwise ``function`` shared by ``create-function`` and
+    ``set-function-prototype`` would false-reject a valid re-apply.
+    """
+    bare = name
+    for prefix in _OP_VERB_PREFIXES:
+        if name.startswith(prefix):
+            bare = name.removeprefix(prefix)
+            break
+    nouns = {
+        name,
+        bare,
+        name.replace("-", " "),
+        name.replace("-", "_"),
+        bare.replace("-", " "),
+        bare.replace("-", "_"),
+    }
+    if segments:
+        nouns.update(
+            part for part in bare.replace("-", " ").replace("_", " ").split() if len(part) > 2
+        )
+    return frozenset(nouns)
+
+
+#: Per-tool cross-op rejection sets, precomputed once: the spellings/nouns of
+#: every *other* idempotent op.  Rebuilding them per error cost ~7us and
+#: allocated a dozen sets on a path hit for every already-exists reply.
+_OTHER_OP_SPELLINGS: dict[str, frozenset[str]] = {}
+_OTHER_OP_NOUNS: dict[str, frozenset[str]] = {}
+for _op in _IDEMPOTENT_OPS:
+    _OTHER_OP_SPELLINGS[_op] = frozenset().union(
+        *(_op_spellings(o) for o in _IDEMPOTENT_OPS - {_op})
+    )
+    _OTHER_OP_NOUNS[_op] = frozenset().union(*(_op_nouns(o) for o in _IDEMPOTENT_OPS - {_op}))
+del _op
+_ALL_OTHER_OP_SPELLINGS: frozenset[str] = frozenset().union(*_OTHER_OP_SPELLINGS.values())
+_ALL_OTHER_OP_NOUNS: frozenset[str] = frozenset().union(*_OTHER_OP_NOUNS.values())
+
+
 def is_idempotent_success(op: dict[str, Any] | None, error_msg: str) -> bool:
     """True when *error_msg* is an idempotent re-apply of *op*, not a failure.
 
@@ -1046,48 +1008,17 @@ def is_idempotent_success(op: dict[str, Any] | None, error_msg: str) -> bool:
     if not text_addrs <= op_addrs:
         return False
 
-    def _op_spellings(name: str) -> set[str]:
-        return {name, name.replace("-", " "), name.replace("-", "_")}
-
-    def _op_nouns(name: str, *, segments: bool = False) -> set[str]:
-        """Every way a server may name this op: the slug, its spaced/underscored
-        spellings, and the bare noun after a verb prefix
-        (``create-label`` → ``label``, ``set-comment`` → ``comment``).
-
-        With *segments*, also add each hyphen/underscore piece of the bare
-        noun (``parse-c-structure`` → ``structure``) so THIS op can match
-        short server wordings.  Cross-op rejection must leave *segments*
-        off — otherwise ``function`` shared by ``create-function`` and
-        ``set-function-prototype`` would false-reject a valid re-apply.
-        """
-        bare = name
-        for prefix in _OP_VERB_PREFIXES:
-            if name.startswith(prefix):
-                bare = name.removeprefix(prefix)
-                break
-        nouns = {
-            name,
-            bare,
-            name.replace("-", " "),
-            name.replace("-", "_"),
-            bare.replace("-", " "),
-            bare.replace("-", "_"),
-        }
-        if segments:
-            for part in re.split(r"[-_]", bare):
-                if len(part) > 2:
-                    nouns.add(part)
-        return nouns
-
     # A different create-op named → the error is about something else.  Check
     # every spelling: a "create function ..." payload must not be accepted for
     # a create-label op just because only the hyphenated slug was matched.
-    other_spellings = set().union(*(_op_spellings(o) for o in _IDEMPOTENT_OPS - {tool}))
+    # Precomputed per tool at module load; tools outside _IDEMPOTENT_OPS
+    # share the union over every idempotent op.
+    other_spellings = _OTHER_OP_SPELLINGS.get(tool) or _ALL_OTHER_OP_SPELLINGS
     if any(s in text for s in other_spellings):
         return False
     # ...and the bare noun: the server may echo "function 0x1000 already
     # exists" for a create-label op, naming the other op without its slug.
-    other_nouns = set().union(*(_op_nouns(o) for o in _IDEMPOTENT_OPS - {tool}))
+    other_nouns = _OTHER_OP_NOUNS.get(tool) or _ALL_OTHER_OP_NOUNS
     if any(n in text for n in other_nouns if n):
         return False
 
@@ -1244,12 +1175,15 @@ def apply_commands_via_mcp(
                     # landed server-side before the transport died):
                     # re-running the full list via a fallback would duplicate
                     # them.  Report progress and let the caller decide.
+                    elapsed_s = time.perf_counter() - started
+                    if not math.isfinite(elapsed_s) or elapsed_s < 0:
+                        elapsed_s = 0.0
                     logger.exception(
                         "MCP apply to %s aborted at op %d/%d after %.1fs: %d applied, %d error(s)",
                         endpoint,
                         i + 1,
                         total,
-                        time.perf_counter() - started,
+                        elapsed_s,
                         success,
                         errors,
                     )
@@ -1305,6 +1239,10 @@ def apply_commands_via_mcp(
     # how long the apply took, how many ops failed, and which op class and
     # reason the console stream stopped printing.
     elapsed_s = time.perf_counter() - started
+    # A backwards/non-finite clock step (fake clocks in tests, exotic
+    # platforms) must not log "nans"/"-1.0s" as the run duration.
+    if not math.isfinite(elapsed_s) or elapsed_s < 0:
+        elapsed_s = 0.0
     if errors:
         logger.error(
             "MCP apply to %s: %d of %d op(s) failed, %d applied, %.1fs",

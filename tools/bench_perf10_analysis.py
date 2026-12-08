@@ -17,17 +17,27 @@ from __future__ import annotations
 lazy import argparse
 lazy import hashlib
 lazy import json
-lazy import math
 lazy import os
 lazy import platform
 lazy import random
-lazy import statistics
 lazy import sys
 lazy import tempfile
-lazy import time
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 lazy from typing import Any
+
+# ``from tools.bench_hotpaths import ...`` below needs the repo root on
+# sys.path when this file runs as ``python tools/<name>.py`` (the documented
+# invocation); pytest and ``python -m`` already put it there.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools.bench_hotpaths import CLOCK as CLOCK
+from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
+from tools.bench_hotpaths import HASH_SEED as HASH_SEED
+from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
+from tools.bench_hotpaths import _clear_parse_caches as _clear_parse_caches
+from tools.bench_hotpaths import git_provenance, refuse_optimized_mode
+from tools.bench_hotpaths import measure as _measure
 
 SEED = 20260629
 REPEAT = 9
@@ -50,6 +60,12 @@ DECOMP_ACCESSES = 24
 DECOMP_TYPES = 12
 
 
+def _output_sha256(value: Any) -> str:
+    """Hash a workload's pinned output (see ``tools.bench_hotpaths``)."""
+    blob = json.dumps(value, sort_keys=True, separators=(",", ":"), default=repr).encode()
+    return hashlib.sha256(blob).hexdigest()
+
+
 def measure(
     fn: Callable[[], Any],
     *,
@@ -57,44 +73,15 @@ def measure(
     repeat: int = REPEAT,
     reset: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """Run *fn* once untimed, then *repeat* timed runs; keep CPU and wall samples.
-
-    *reset* runs untimed before each timed sample, for cold-cache claims;
-    without it a repeat timed run can be a memo hit.
-    """
-    fn()
-    cpu: list[float] = []
-    wall: list[float] = []
-    for _ in range(repeat):
-        if reset is not None:
-            reset()
-        w0 = time.perf_counter_ns()
-        c0 = time.process_time_ns()
-        fn()
-        cpu.append((time.process_time_ns() - c0) / 1e9)
-        wall.append((time.perf_counter_ns() - w0) / 1e9)
-    # A zero/non-finite median means the workload did no work or the clock
-    # failed; a ratio over it reads as infinite. Refuse, as bench_hotpaths does.
-    cpu_median = statistics.median(cpu)
-    wall_median = statistics.median(wall)
-    if (
-        not math.isfinite(cpu_median)
-        or cpu_median <= 0
-        or not math.isfinite(wall_median)
-        or wall_median <= 0
-        or not all(math.isfinite(s) and s > 0 for s in cpu)
-        or not all(math.isfinite(s) and s > 0 for s in wall)
-    ):
-        raise RuntimeError(
-            f"non-positive or non-finite timed median (cpu={cpu_median!r}, wall={wall_median!r}); "
-            "refusing to report a rate"
-        )
+    """``bench_hotpaths.measure`` under this workload's ``cpu_median_seconds`` keys."""
+    timed = _measure(fn, repeat=repeat, reset=reset)
     return {
         "cache_state": cache_state,
-        "cpu_median_seconds": cpu_median,
-        "wall_median_seconds": wall_median,
-        "cpu_samples": cpu,
-        "wall_samples": wall,
+        "cpu_median_seconds": timed["cpu_seconds"],
+        "wall_median_seconds": timed["wall_seconds"],
+        "cpu_samples": timed["cpu_samples"],
+        "wall_samples": timed["wall_samples"],
+        "child_cpu_samples": timed["child_cpu_samples"],
     }
 
 
@@ -134,45 +121,57 @@ def bench_depgraph_build() -> dict[str, Any]:
         root = Path(d)
         funcs, _ = _make_dep_tree(root, rng)
 
-        sink: list[tuple[int, int]] = []
+        sink: list[tuple[tuple[int, int], Any]] = []
 
         def run() -> tuple[int, int]:
             nodes, edges, dispatch = build_graph(root)
             assert not dispatch
             got = (len(nodes), len(edges))
-            sink.append(got)
+            # Sink raw graph only: content digest computed after timing
+            # (see struct_extract_recover). Hashing sorted nodes/edges
+            # inside the window charged harness sort+json+sha256 to
+            # every sample, so a build_graph regression sank under
+            # digest speed. Pinned per run below.
+            sink.append((got, (sorted(nodes), sorted(map(list, edges)))))
             return got
+
+        def _digest_of(entry: tuple[tuple[int, int], Any]) -> str:
+            return _output_sha256(list(entry[1]))
 
         got = run()
         expected = EXPECTED["depgraph_build"]
         assert got == tuple(expected), (got, expected)
+        assert _digest_of(sink[-1]) == EXPECTED_DIGEST["depgraph_build"], sink[-1][1]
 
         def reset() -> None:
-            # Cold per sample: without this, repeats time parse-memo hits
-            # (build_graph re-parses the same bytes; measured 312ms cold vs
-            # 77ms warm) and a parse regression reads as flat. Refuse a build
-            # whose memo clear is absent: a missing clear would silently
-            # time warm memo hits under the cold claim below.
-            from rebrew.c_syntax.parser import clear_parse_caches
-            from rebrew.utils import clear_source_text_memo
-
-            if not callable(clear_parse_caches) or not callable(clear_source_text_memo):
+            # Cold per sample via the shared full clear: parse memos alone
+            # leave the anchor cache (and metadata/source-text memos) warm
+            # across repeats — ``build_graph`` binds anchors from them — so
+            # a regression there read flat under the cold claim (measured
+            # 92ms with the partial clear vs 117ms with the full one).
+            # Refuse a build whose clear is absent: timing warm hits under
+            # the cold claim would pass a regression unseen.
+            if not callable(_clear_parse_caches):
                 raise RuntimeError("cache clear missing: refusing warm-as-cold timing")
-            clear_parse_caches()
-            clear_source_text_memo()
+            _clear_parse_caches()
 
         out = measure(
             run,
             reset=reset,
-            cache_state="cold per sample: parse and source-text memos dropped before every "
-            "timed run; tree-sitter parser and capstone handles stay primed; "
+            cache_state="cold: per sample, parse, anchor, source-text and metadata memos "
+            "dropped before every timed run (bench_hotpaths._clear_parse_caches); "
+            "tree-sitter parser and capstone handles stay primed; "
             "every timed result kept in a sink and counted",
         )
         # One pre-check run above + one warm-up + REPEAT timed runs inside
         # measure. ``>= 2`` passed if every timed repeat skipped the work
         # after a memo shortcut.
         assert len(sink) == REPEAT + 2, "every timed run must reach build_graph"
-        assert all(g == tuple(expected) for g in sink)
+        assert all(
+            g == (tuple(expected), g[1]) and _digest_of(g) == EXPECTED_DIGEST["depgraph_build"]
+            for g in sink
+        )
+        out["output_sha256"] = EXPECTED_DIGEST["depgraph_build"]
         out["dimensions"] = {
             "files": DEP_FILES,
             "functions": funcs,
@@ -239,31 +238,40 @@ def bench_struct_extract_recover() -> dict[str, Any]:
         header = Path(d) / "types.h"
         _make_header(header, rng)
 
-        sink: list[tuple[int, int, int, int]] = []
+        sink: list[tuple[tuple[int, int, int, int], list[str]]] = []
 
         def run() -> tuple[int, int, int, int]:
             structs = list(extract_structs_from_file(header))
             named = 0
             anon = 0
             rendered = 0
+            # Content parts beside the counts (see depgraph_build): counts
+            # alone passed a shortcut returning right-sized numbers over
+            # wrong structs. Synthesized texts are the timed output.
+            # Sink parts raw only: hashing inside the window charged
+            # harness json+sha256 over every part to each sample, so an
+            # extractor regression sank under digest speed. Digest after.
+            parts: list[str] = list(structs)
             for text in decomps:
                 result = parse_decomp_for_structs(text)
                 named += len(result.named)
                 anon += len(result.anonymous)
                 for name, ev in result.named.items():
+                    parts.append(name)
                     if ev.offsets:
                         try:
-                            synthesize_struct(name, ev.offsets)
+                            parts.append(synthesize_struct(name, ev.offsets))
                             rendered += 1
                         except ValueError:
                             pass
             got = (len(structs), named, anon, rendered)
-            sink.append(got)
+            sink.append((got, parts))
             return got
 
         got = run()
         expected = EXPECTED["struct_extract_recover"]
         assert got == tuple(expected), (got, expected)
+        assert _output_sha256(sink[-1][1]) == EXPECTED_DIGEST["struct_extract_recover"]
 
         def reset() -> None:
             # Cold per sample: parse_decomp_for_structs memoizes by text, so
@@ -279,13 +287,18 @@ def bench_struct_extract_recover() -> dict[str, Any]:
         out = measure(
             run,
             reset=reset,
-            cache_state="cold per sample: parse memos dropped before every timed run; "
+            cache_state="cold: per sample, parse memos dropped before every timed run; "
             "tree-sitter parser and compiled regexes stay primed; "
             "every timed result kept in a sink and counted",
         )
         # One pre-check run + one warm-up + REPEAT timed runs (see above).
         assert len(sink) == REPEAT + 2, "every timed run must reach the extractors"
-        assert all(g == tuple(expected) for g in sink)
+        assert all(
+            g[0] == tuple(expected)
+            and _output_sha256(g[1]) == EXPECTED_DIGEST["struct_extract_recover"]
+            for g in sink
+        )
+        out["output_sha256"] = EXPECTED_DIGEST["struct_extract_recover"]
         out["dimensions"] = {
             "header_structs": STRUCT_COUNT,
             "decompilations": DECOMP_FUNCS,
@@ -304,52 +317,68 @@ EXPECTED: dict[str, tuple[int, ...]] = {
     "struct_extract_recover": (400, 600, 300, 600),
 }
 
+# Content digests beside EXPECTED counts (see bench_depgraph_build): counts
+# pass a right-sized shortcut over wrong content; these hash the sorted
+# graph / synthesized struct texts the seeded inputs decide.
+EXPECTED_DIGEST: dict[str, str] = {
+    "depgraph_build": "bb76a5dd135625fbca45309160325702a9d7c936bcfc62bb22034fa0437f9611",
+    "struct_extract_recover": "f56f6046f954e51a01dc3ce439c7c7e11ceb737ebb9e9e51a4ea22ba5667cb1a",
+}
+
 WORKLOADS: dict[str, Callable[[], dict[str, Any]]] = {
     "depgraph_build": bench_depgraph_build,
     "struct_extract_recover": bench_struct_extract_recover,
 }
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
-    if BUILD_MODE != "standard":
-        parser.error(
-            "refusing to benchmark under -O: asserts are stripped, so figures "
-            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
-        )
-    fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    saved: dict[str, Any] | None = None
-    if args.compare:
-        from tools.bench_hotpaths import validate_compare_baseline
+    refuse_optimized_mode(parser, BUILD_MODE)
+    from tools.bench_hotpaths import (
+        apply_compare_verdicts,
+        compare_exit_code,
+        load_compare_baseline,
+        runner_fingerprint,
+        validate_current,
+    )
 
-        before = json.loads(args.compare.read_text(encoding="utf-8"))
-        saved = before.get("workloads") if isinstance(before, dict) else None
-        rows = {
-            name: (
-                row.get("cpu_median_seconds"),
-                row.get("cpu_samples"),
-                row.get("wall_median_seconds"),
-                row.get("wall_samples"),
-            )
-            for name, row in (saved or {}).items()
-            if isinstance(row, dict)
-        }
-        try:
-            validate_compare_baseline(
-                before,
-                fingerprint=fingerprint,
-                workload_names=WORKLOADS,
-                rows=rows,
-            )
-        except ValueError as exc:
-            parser.error(str(exc))
+    fingerprint = runner_fingerprint(Path(__file__))
+    extract = lambda row: (  # noqa: E731
+        row.get("cpu_median_seconds"),
+        row.get("cpu_samples"),
+        row.get("wall_median_seconds"),
+        row.get("wall_samples"),
+    )
+    saved = (
+        load_compare_baseline(
+            parser,
+            args.compare,
+            fingerprint=fingerprint,
+            workload_names=WORKLOADS,
+            extract=extract,
+            outputs=EXPECTED_DIGEST,
+        )
+        if args.compare
+        else None
+    )
     results = {name: fn() for name, fn in WORKLOADS.items()}
+    validate_current(parser, results, extract=extract, outputs=EXPECTED_DIGEST)
     if saved is not None:
-        for name, row in results.items():
-            row["speedup"] = saved[name]["cpu_median_seconds"] / row["cpu_median_seconds"]
+        apply_compare_verdicts(
+            parser,
+            saved,
+            results,
+            cpu_median=lambda row: row["cpu_median_seconds"],
+            verdict_keys=(
+                "cpu_median_seconds",
+                "cpu_samples",
+                "wall_median_seconds",
+                "wall_samples",
+            ),
+        )
     doc = {
         "benchmark_sha256": fingerprint,
         "seed": SEED,
@@ -358,19 +387,36 @@ def main() -> None:
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
         "native_threads": 1,
-        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
+        "hash_randomization": HASH_RANDOMIZATION,
+        "hash_seed": HASH_SEED,
+        "clock": CLOCK,
+        "child_cpu_counted": _child_cpu_counted(),
+        **git_provenance(),
         "workloads": results,
     }
     if args.json:
         print(json.dumps(doc, indent=2, allow_nan=False))
-        return
+        from tools.bench_hotpaths import compare_exit_code
+
+        return compare_exit_code(r.get("verdict") for r in results.values())
     for name, r in results.items():
-        suffix = f"  {r['speedup']:.2f}x" if "speedup" in r else ""
+        suffix = (
+            f"  {r['speedup']:.2f}x"
+            if "speedup" in r and r.get("verdict") == "speedup"
+            else f"  [{r['verdict']}]"
+            if r.get("verdict") == "regression"
+            else "  inconclusive"
+            if r.get("verdict") == "inconclusive"
+            else ""
+        )
         print(
             f"{name:26} cpu {r['cpu_median_seconds'] * 1000:9.2f} ms  "
             f"wall {r['wall_median_seconds'] * 1000:9.2f} ms  [{BUILD_MODE}]{suffix} {r['dimensions']}"
         )
+    from tools.bench_hotpaths import compare_exit_code
+
+    return compare_exit_code(r.get("verdict") for r in results.values())
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

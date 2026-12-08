@@ -290,7 +290,8 @@ def check_ghidra_sync(cfg: ProjectConfig) -> CheckResult:
                 status=WARN,
                 message="ghidra_backend = 'cli' but no ghidra-cli binary found",
                 fix=(
-                    "Install ghidra-cli (cargo install ghidra-cli) or place the "
+                    "Install the pinned ghidra-cli 0.2.1 "
+                    "(cargo install ghidra-cli --version 0.2.1 --locked) or place the "
                     "binary at tools/ghidra-cli."
                 ),
             )
@@ -422,7 +423,11 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
 
         proc = run_git(state_path, "log", "-1", "--format=%ct", timeout=10)
         if proc.returncode == 0 and proc.stdout.strip():
-            last = datetime.fromtimestamp(int(proc.stdout.strip()), tz=UTC)
+            # try_parse_int, not int(): int() reads "1_0" and non-ASCII
+            # digits, spellings %ct never emits.
+            parsed_ts = try_parse_int(proc.stdout.strip())
+            if parsed_ts is not None:
+                last = datetime.fromtimestamp(parsed_ts, tz=UTC)
     # OSError, not ValueError: a %ct outside the platform's range raises
     # [Errno 75] on Windows and musl.  A commit stamped years ahead (a
     # clock-skewed CI commit, GIT_COMMITTER_DATE set forward) reaches that.
@@ -432,12 +437,9 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
         # Absolute elapsed time between UTC instants: DST on the host cannot
         # shrink or stretch the threshold.
         if now is None:
-            from rebrew.config import source_date_epoch
+            from rebrew.utils import wall_clock
 
-            epoch = source_date_epoch()
-            present = (
-                datetime.fromtimestamp(int(epoch), UTC) if epoch is not None else datetime.now(UTC)
-            )
+            present = wall_clock()
         else:
             present = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
         age = present - last
@@ -452,13 +454,14 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
                 "commit with a correct date.",
             )
         if age > _BINSYNC_STALE_AFTER:
-            # ``age.days`` truncates a 14d23h age to "14 days"; report the
-            # whole elapsed days so the message never understates the lag.
+            # Whole days flat-truncate the lag (``age.days`` and
+            # ``total_seconds() // 86400`` both floor a 14d23h age to
+            # 14); report fractional days, like the backup-receipt age.
             return CheckResult(
                 name="BinSync sync",
                 status=WARN,
                 message=f"BinSync state dir {state} has not been committed in "
-                f"{int(age.total_seconds() // 86400)} days — the BinSync Ghidra plugin may not be "
+                f"{age.total_seconds() / 86400:.1f} days — the BinSync Ghidra plugin may not be "
                 "relaying (Ghidra will not see exports)",
                 fix="Check that the BinSync Ghidra plugin is installed and "
                 "watching this state dir.",
@@ -559,12 +562,17 @@ def inventory_spans(cfg: Any) -> list[tuple[int, int]]:
     return spans
 
 
-def _span_at(spans: list[tuple[int, int]], va: int) -> tuple[int, int] | None:
-    for start, size in spans:
+def _span_at(
+    spans: list[tuple[int, int]], va: int, *, starts: list[int] | None = None
+) -> tuple[int, int] | None:
+    from bisect import bisect_right
+
+    keys = starts if starts is not None else [s for s, _ in spans]
+    idx = bisect_right(keys, va) - 1
+    if idx >= 0:
+        start, size = spans[idx]
         if start <= va < start + size:
             return start, size
-        if start > va:
-            break
     return None
 
 
@@ -618,9 +626,10 @@ def library_site_counts(
         return None
     binary = Path(cfg.target_binary)
     matched: dict[int, bool] = {}
+    span_starts = [s for s, _ in spans]
 
     def in_library(va: int) -> bool:
-        span = _span_at(spans, va)
+        span = _span_at(spans, va, starts=span_starts)
         if span is None:
             return False
         start, size = span
@@ -632,7 +641,7 @@ def library_site_counts(
             else:
                 hit = match_bytes(index, data)
                 if not hit and size > prefix_bytes:
-                    hit = match_bytes(index, extract_raw_bytes(binary, start, prefix_bytes))
+                    hit = match_bytes(index, data[:prefix_bytes])
                 if not hit:
                     hit = match_leading_body(index, data)
                 matched[start] = bool(hit)

@@ -304,7 +304,6 @@ def render_terminal(report: StatusReport) -> None:
 
     headline_text, bar = headline(report)
 
-    # --- Status table ---
     show_bytes = bool(report.status_bytes)
     byte_percentages = show_bytes and report.total_text_bytes > 0
     denominator = report.total_text_bytes if byte_percentages else report.total_functions
@@ -334,7 +333,6 @@ def render_terminal(report: StatusReport) -> None:
             *ratio_cells(part, color=color),
         )
 
-    # Other statuses not in the standard order
     other_statuses = sorted(set(report.status_counts) - set(STATUS_ORDER))
     for status in other_statuses:
         count = report.status_counts[status]
@@ -381,7 +379,6 @@ def render_terminal(report: StatusReport) -> None:
                     *ratio_cells(size, color=color),
                 )
 
-    # --- Summary lines ---
     summary_lines: list[str] = []
 
     if proven:
@@ -442,7 +439,6 @@ def render_terminal(report: StatusReport) -> None:
         else "[dim]No functions yet[/dim]"
     )
 
-    # Verify info
     if report.verify_info is not None:
         v = report.verify_info
         verify_color = "green" if v.failed == 0 else "yellow"
@@ -478,7 +474,6 @@ def render_terminal(report: StatusReport) -> None:
                 " — register-allocation-only delta, prove candidates"
             )
 
-    # --- Assemble panel ---
     from rich.console import Group
 
     # The linked file leads. The code account under it is a different measure.

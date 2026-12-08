@@ -70,7 +70,6 @@ from rebrew.cli import (
 from rebrew.errors import RebrewError
 lazy from rebrew.config import (
     DECOMPME_API_ENV,
-    source_date_epoch,
     validate_http_url,
 )
 lazy from rebrew.metadata.locking import file_transaction
@@ -283,14 +282,22 @@ class HttpResponse(Protocol):
     """
 
     @property
-    def status_code(self) -> int: ...
+    def status_code(self) -> int:
+        """HTTP status code."""
+        ...
 
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """Decoded body text."""
+        ...
 
-    def json(self) -> Any: ...
+    def json(self) -> Any:
+        """Decoded JSON body."""
+        ...
 
-    def close(self) -> None: ...
+    def close(self) -> None:
+        """Release the underlying connection, if any."""
+        ...
 
 
 @runtime_checkable
@@ -302,9 +309,13 @@ class HttpClient(Protocol):
     Its replies must satisfy :class:`HttpResponse`.
     """
 
-    def post(self, url: str, **kwargs: Any) -> HttpResponse: ...
+    def post(self, url: str, **kwargs: Any) -> HttpResponse:
+        """POST *url* and return the reply."""
+        ...
 
-    def get(self, url: str, **kwargs: Any) -> HttpResponse: ...
+    def get(self, url: str, **kwargs: Any) -> HttpResponse:
+        """GET *url* and return the reply."""
+        ...
 
 
 class DecompmeError(RebrewError, RuntimeError):
@@ -314,7 +325,10 @@ class DecompmeError(RebrewError, RuntimeError):
 
     - ``kind`` — ``"network"`` / ``"http"`` / ``"validation"`` / ``"protocol"``
     - ``status_code`` — HTTP status when ``kind == "http"``, else ``None``
-    - ``retryable`` — ``True`` for transport blips and transient HTTP codes
+    - ``retryable`` — ``True`` only when re-sending cannot duplicate the
+      scratch: connect-stage failures (``never_sent``) and HTTP 408/425/429/503
+      (``_UNPROCESSED_HTTP``, rejected before commit). Read/connect timeouts
+      mid-create and 500/502/504 stay ``False``.
     """
 
     def __init__(
@@ -677,15 +691,12 @@ def read_uploads(root: Path) -> dict[str, dict[str, str]]:
 
 
 def _uploads_now(now: float | None) -> float:
-    """The ledger instant: *now*, else ``SOURCE_DATE_EPOCH``, else wall clock.
+    """The ledger instant: *now*, else the wall clock.
 
-    One rule for both freshness reads and writes, so a replay under a
-    pinned epoch prunes and reuses exactly what the first run did.
+    Never ``SOURCE_DATE_EPOCH``: it pins build outputs, and the ledger's expiry
+    tracks when decomp.me reclaims a scratch, which is wall-clock time.
     """
-    if now is not None:
-        return now
-    epoch = source_date_epoch()
-    return float(epoch) if epoch is not None else time.time()
+    return time.time() if now is None else now
 
 
 def recorded_upload(
@@ -734,9 +745,7 @@ def record_upload(
 
     *now* overrides the recording instant, so the retention prune and the
     stored timestamp are reproducible instead of a function of when the
-    upload happened to run.  With no *now*, ``SOURCE_DATE_EPOCH`` pins the
-    stamp the same way the other writers do, so one seed plus that epoch
-    replays the ledger byte-for-byte.
+    upload happened to run (tests).  With no *now* it is the wall clock.
     """
     path = _uploads_path(root)
     now = _uploads_now(now)

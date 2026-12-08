@@ -11,6 +11,7 @@ source unchanged if all attempts fail, paired with ``"none"`` when tracking.
 """
 
 import logging
+import math
 import threading
 from functools import lru_cache
 from typing import Literal, overload
@@ -410,10 +411,26 @@ def _mutation_weight_list(
     Positional over ``ALL_MUTATIONS``: call under :data:`_MUTATIONS_LOCK`.
     """
     mapping = dict(weights_items)
-    weights = [mapping.get(getattr(m, "__name__", type(m).__name__), 1.0) for m in ALL_MUTATIONS]
+    # ``rng.choices`` rejects a non-finite total and negative weights
+    # poison the cumulative walk: a NaN/inf/negative configured weight
+    # reads as 0.0 (never drawn), like the all-zero fallback below.
+    weights = [
+        w if _finite_positive_weight(w) else 0.0
+        for w in (mapping.get(getattr(m, "__name__", type(m).__name__), 1.0) for m in ALL_MUTATIONS)
+    ]
     if not any(w > 0 for w in weights):
         return None
     return tuple(weights)
+
+
+def _finite_positive_weight(value: float) -> bool:
+    """True when *value* is a usable ``rng.choices`` weight: finite and > 0."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value > 0
+    )
 
 
 @overload

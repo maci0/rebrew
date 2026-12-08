@@ -1211,6 +1211,7 @@ class TestVerifyCacheHelpers:
         cfg = self._cfg(tmp_path)
         info = load_verify_info(cfg, sources=[])
         assert info is not None and not info.stale
+        assert (info.passed, info.failed, info.total) == (1, 0, 1)
         update_field(tmp_path, 0x1, "cflags", "/Od", "T")
         cache_mtime = (tmp_path / ".rebrew" / "verify_cache.toml").stat().st_mtime_ns
         os.utime(tmp_path / "rebrew-functions.toml", ns=(cache_mtime + 1, cache_mtime + 1))
@@ -1220,7 +1221,11 @@ class TestVerifyCacheHelpers:
 
         monkeypatch.setattr("rebrew.status.collect.iter_sources", no_rescan)
         info = load_verify_info(cfg, sources=[])
+        # Stale must keep the cached verdicts readable: a summary that
+        # flagged stale but dropped the entries (or returned None) would
+        # pass a bare ``is not None and stale`` check.
         assert info is not None and info.stale
+        assert (info.passed, info.failed, info.total) == (1, 0, 1)
 
     def test_source_rewrite_with_restored_mtime_marks_summary_stale(self, tmp_path: Path) -> None:
         """Change time, not only mtime, decides whether the summary is current."""
@@ -2733,6 +2738,50 @@ class TestFileSimilarity:
         matched, span = compare_file_bytes(b"abcdef", b"abXd")
         assert (matched, span) == (3, 6)
 
+    def test_vector_lanes_match_scalar_at_threshold(self) -> None:
+        """At/above 64 KiB shared size ``compare_file_bytes`` counts in NumPy chunks.
+
+        The reference counts equal bytes one at a time. Equal, unequal and
+        boundary lengths must agree exactly -- a chunk seam or tail drift
+        miscounts matched bytes in status accounting.
+        """
+        import random
+
+        rng = random.Random(2)
+        for ref_len, built_len in ((70_000, 70_000), (70_000, 60_000), (65_536, 65_536)):
+            reference = bytes(rng.randrange(4) for _ in range(ref_len))
+            built = bytes(rng.randrange(4) for _ in range(built_len))
+            scalar = sum(a == b for a, b in zip(reference, built, strict=False))
+            assert compare_file_bytes(reference, built) == (
+                scalar,
+                max(ref_len, built_len),
+            ), (ref_len, built_len)
+
+    def test_vector_lanes_match_scalar_across_chunk_seams(self) -> None:
+        """Chunked lanes agree with the scalar count at every 4 MiB seam.
+
+        ``compare_file_bytes`` counts in 4 MiB chunks at/above 64 KiB;
+        the threshold test above stays under one chunk. Flips sit on the
+        seam lanes themselves (and on unequal lengths), so an off-by-one
+        chunk bound drops or double-counts a lane the exact count exposes.
+        """
+        import random
+
+        chunk = 4 * 1024 * 1024
+        rng = random.Random(3)
+        for size in (chunk - 1, chunk, chunk + 1, 2 * chunk + 7):
+            reference = bytearray(rng.randrange(256) for _ in range(size))
+            built = bytearray(reference)
+            for i in (0, chunk - 1, chunk, size - 1):
+                if 0 <= i < size:
+                    built[i] ^= 0xFF
+            scalar = sum(a == b for a, b in zip(reference, built, strict=False))
+            assert compare_file_bytes(bytes(reference), bytes(built)) == (scalar, size), size
+            # Shorter built side: the tail past the shared prefix is unmatched.
+            short = bytes(built[: size - 3])
+            want = sum(a == b for a, b in zip(reference, short, strict=False))
+            assert compare_file_bytes(bytes(reference), short) == (want, size), size
+
     @given(st.binary(max_size=512), st.binary(max_size=512), st.integers(0, 512))
     def test_equal_byte_count_matches_the_byte_by_byte_count(
         self, reference: bytes, built: bytes, shared: int
@@ -2761,6 +2810,62 @@ class TestFileSimilarity:
         body = b"AXAAzzzzBXBB"
         matched, span = linker_produced_match(body, b"AAAAzzzzBBBB", (4, 8))
         assert (matched, span) == (6, 8)
+
+    def test_splice_at_vector_lane_sizes_matches_scalar_count(self) -> None:
+        """The splice cut plus the >=64 KiB NumPy lanes equal a scalar count.
+
+        ``linker_produced_match`` cuts ``[start, end)`` from both buffers
+        and delegates to ``compare_file_bytes``, whose chunked lanes the
+        splice tests above never reach (all under 16 bytes): a cut that
+        lands on a chunk seam, runs past the shorter buffer, or is
+        empty must still count exactly the bytes outside the splice.
+        The reference recomputes the cut and counts matches byte by
+        byte; flips sit on the splice boundaries and the 4 MiB chunk
+        seam so an off-by-one there changes the count.
+        """
+        import random
+
+        rng = random.Random(5)
+        chunk = 4 * 1024 * 1024
+
+        def _scalar(ref: bytes, built: bytes, splice: tuple[int, int]) -> tuple[int, int]:
+            start, end = splice
+
+            def _cut(buf: bytes) -> bytes:
+                if start >= len(buf):
+                    return buf
+                return buf[:start] + buf[min(end, len(buf)) :]
+
+            r, b = _cut(ref), _cut(built)
+            matched = sum(x == y for x, y in zip(r, b, strict=False))
+            return matched, max(len(r), len(b))
+
+        for size, splice in (
+            (70_000, (10, 20)),
+            (70_000, (65_530, 65_540)),
+            (70_000, (69_990, 80_000)),
+            (70_000, (70_000, 70_010)),
+            (70_000, (30, 30)),
+            (chunk + 100, (chunk - 50, chunk + 50)),
+        ):
+            reference = bytearray(rng.randrange(256) for _ in range(size))
+            built = bytearray(reference)
+            start, end = splice
+            for i in (0, start - 1, start, end - 1, end, size - 1):
+                if 0 <= i < size:
+                    built[i] ^= 0xFF
+            ref_b, built_b = bytes(reference), bytes(built)
+            assert linker_produced_match(ref_b, built_b, splice) == _scalar(
+                ref_b, built_b, splice
+            ), (size, splice)
+            # Shorter built side: the cut clamps to its length and the
+            # tail past the shared prefix stays unmatched.
+            short = built_b[: size - 3]
+            assert linker_produced_match(ref_b, short, splice) == _scalar(ref_b, short, splice), (
+                size,
+                splice,
+                "short",
+            )
 
     def test_raw_link_is_the_scored_file(self, tmp_path: Path) -> None:
         build = tmp_path / "build"
@@ -2913,6 +3018,70 @@ class TestNativeTailAccounting:
         claims = merge_claimed([(0, 30), (10, 15), (35, 45), (40, 50), (60, 70)])
         assert claims == [(0, 30), (35, 50), (60, 70)]
         assert unclaimed(20, 60, claims) == [(30, 35), (50, 60)]
+
+    def test_numpy_lanes_match_scalar_on_random_claims(self) -> None:
+        """At/above the numpy threshold ``merge_claimed`` equals the scalar merge.
+
+        ``merge_claimed`` switches at >=4096 claims to argsort plus
+        ``maximum.accumulate`` gap lanes; a drift there miscounts claimed
+        tail bytes in status accounting. Random overlapping, touching,
+        inverted and duplicate claims must agree exactly.
+        """
+        import random
+
+        from rebrew.status.collect import merge_claimed
+
+        def _scalar(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
+            spans = sorted(r for r in claimed if r[1] > r[0])
+            out: list[tuple[int, int]] = []
+            for start, end in spans:
+                if out and start <= out[-1][1]:
+                    out[-1] = (out[-1][0], max(out[-1][1], end))
+                else:
+                    out.append((start, end))
+            return out
+
+        rng = random.Random(4)
+        for n in (4096, 5000, 10000):
+            claimed = [(s := rng.randint(0, 100_000), s + rng.randint(-5, 5000)) for _ in range(n)]
+            claimed += [(0, 10), (10, 20), (5, 5), (20, 15), (0, 10)]
+            assert merge_claimed(claimed) == _scalar(claimed)
+
+    def test_numpy_lanes_forced_when_numpy_imported(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The lane gate needs numpy imported; forcing it must keep the scalar merge.
+
+        ``merge_claimed`` takes the NumPy lanes only when numpy is
+        already in ``sys.modules`` (or at 100k claims), so the threshold
+        test above runs the scalar merge against itself in a worker
+        where nothing imported numpy. Importing numpy first forces the
+        lanes; the scalar oracle must still agree exactly. The import
+        assert proves the lanes ran (a drift in the argsort /
+        prefix-max gap lanes would miscount claimed tail bytes).
+        """
+        import random
+        import sys
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setitem(sys.modules, "numpy", np)
+
+        from rebrew.status.collect import merge_claimed
+
+        def _scalar(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
+            spans = sorted(r for r in claimed if r[1] > r[0])
+            out: list[tuple[int, int]] = []
+            for start, end in spans:
+                if out and start <= out[-1][1]:
+                    out[-1] = (out[-1][0], max(out[-1][1], end))
+                else:
+                    out.append((start, end))
+            return out
+
+        rng = random.Random(41)
+        for n in (4096, 5000, 10000):
+            claimed = [(s := rng.randint(0, 100_000), s + rng.randint(-5, 5000)) for _ in range(n)]
+            claimed += [(0, 10), (10, 20), (5, 5), (20, 15), (0, 10)]
+            assert "numpy" in sys.modules
+            assert merge_claimed(claimed) == _scalar(claimed)
 
     def test_claims_touching_the_span_are_not_inside_it(self) -> None:
         from rebrew.status.collect import merge_claimed, unclaimed

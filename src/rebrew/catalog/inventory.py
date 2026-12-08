@@ -14,9 +14,11 @@ lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.document import stamp_now
 lazy from rebrew.utils import (
     atomic_write_text,
+    file_bytes_equal,
     file_lock,
     parse_int_literal,
     replace_lone_surrogates,
+    sha256_file,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES, canonical_status
 
@@ -164,8 +166,9 @@ def repair_inventory_extents(
     inventory start. Preview creates no files; apply rechecks both full inputs
     under the inventory lock before one atomic publication. Explicit admission
     may add reviewed missing entries, but cannot overlap any retained extent.
-    Replaying a retirement whose row is already absent under a retained
-    covering extent is an already-applied no-op, as with merges below.
+    A retirement inside a retained extent is recorded in that row's
+    extent_history; replaying it is an already-applied no-op only when that
+    record names the address, as with merges below.
 
     A merge pair ``(head, tail)`` is the inverse of a split: when the head row
     is immediately followed by the tail row and the reviewed evidence shows one
@@ -213,13 +216,32 @@ def repair_inventory_extents(
     if not isinstance(add_missing, bool):
         raise ValueError("add_missing must be a Boolean")
     inventory = inventory_path_for(cfg.reversed_dir, cfg)
+    # ``prepare`` runs twice on the write path (preview, then under the lock);
+    # reuse the hash across those calls only while the stat identity holds.
+    # The end-of-prepare check below always re-hashes fresh, so a same-tick
+    # rewrite restoring mtime/ctime cannot slip past on the memo alone.
+    binary_hash_memo: list[tuple[tuple[int, int, int, int], str]] = []
+
+    def _binary_hash(stat_identity: tuple[int, int, int, int]) -> str:
+        if binary_hash_memo and binary_hash_memo[0][0] == stat_identity:
+            return binary_hash_memo[0][1]
+        # Streamed: read_bytes() pinned the whole image in memory only to hash it.
+        digest = sha256_file(cfg.target_binary)
+        binary_hash_memo[:] = [(stat_identity, digest)]
+        return digest
 
     def prepare() -> tuple[list[dict[str, Any]], dict[str, Any]]:
         inventory_stat = inventory.stat()
         binary_stat = cfg.target_binary.stat()
         raw = inventory.read_bytes()
-        binary_raw = cfg.target_binary.read_bytes()
-        binary_hash = hashlib.sha256(binary_raw).hexdigest()
+        binary_hash = _binary_hash(
+            (
+                binary_stat.st_ino,
+                binary_stat.st_size,
+                binary_stat.st_mtime_ns,
+                binary_stat.st_ctime_ns,
+            )
+        )
         inventory_hash = hashlib.sha256(raw).hexdigest()
         # ``replace_lone_surrogates``: a non-UTF-8 path component arrives as
         # surrogateescape code points that ``msgspec`` refuses; the digest
@@ -263,24 +285,19 @@ def repair_inventory_extents(
         for va in sorted(retire_list):
             if va not in rows:
                 # Replayed retirement (retry after lost response, crash-
-                # restart): the row is already gone. Converge as
-                # already-applied instead of failing, matching the merge
-                # replay above. Only when the retirement is not stale:
-                # covered by a retained extent (adjacent resize in the
-                # same reviewed batch widened over the interior row).
-                covering = [
-                    r
-                    for rva, r in rows.items()
-                    if rva < va
-                    and rva
-                    + (
-                        r["size"]
-                        if isinstance(r["size"], int)
-                        else parse_int_literal(str(r["size"]))
+                # restart): converge only when a retained row's
+                # extent_history records retiring this address, so a
+                # mistyped address inside some extent is still refused.
+                if any(
+                    isinstance(history, list)
+                    and any(
+                        isinstance(item, dict)
+                        and isinstance(item.get("retired"), dict)
+                        and item["retired"].get("va") == va
+                        for item in history
                     )
-                    > va
-                ]
-                if covering:
+                    for history in (r.get("extent_history") for r in rows.values())
+                ):
                     retired.append(
                         {
                             "va": f"0x{va:x}",
@@ -310,7 +327,7 @@ def repair_inventory_extents(
                 and section.va <= va
                 and va + size <= section.va + min(section.size, section.raw_size)
                 and section.file_offset >= 0
-                and section.file_offset + (va - section.va) + size <= len(binary_raw)
+                and section.file_offset + (va - section.va) + size <= len(binary.data)
             ]
             return len(sections) == 1
 
@@ -492,12 +509,50 @@ def repair_inventory_extents(
             row["size"] = size
             changed.append({"va": f"0x{va:x}", **event})
 
+        for item in retired:
+            gone = item["row"]
+            if gone is None:
+                continue
+            va = int(item["va"], 16)
+            for rva, row in rows.items():
+                size = (
+                    int(row["size"])
+                    if isinstance(row["size"], int)
+                    else parse_int_literal(str(row["size"]))
+                )
+                if rva < va < rva + size:
+                    history = row.get("extent_history", [])
+                    if not isinstance(history, list) or any(
+                        not isinstance(entry, dict) for entry in history
+                    ):
+                        raise ValueError("extent_history must be an array of evidence tables")
+                    row["extent_history"] = [
+                        *history,
+                        {
+                            "old_size": size,
+                            "new_size": size,
+                            "reason": reason.strip(),
+                            "binary_hash": binary_hash,
+                            "changed_at": changed_at,
+                            "retired": {
+                                "va": va,
+                                "size": int(gone["size"])
+                                if isinstance(gone["size"], int)
+                                else parse_int_literal(str(gone["size"])),
+                                "name": str(gone.get("name") or ""),
+                            },
+                        },
+                    ]
+                    break
+
         def identity(stat: Any) -> tuple[int, int, int, int]:
             return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
+        # Fresh hash here, not the memo: this check must catch a same-tick
+        # rewrite that restored the stat identity during prepare.
         if (
-            inventory.read_bytes() != raw
-            or cfg.target_binary.read_bytes() != binary_raw
+            not file_bytes_equal(inventory, raw)
+            or sha256_file(cfg.target_binary) != binary_hash
             or identity(inventory.stat()) != identity(inventory_stat)
             or identity(cfg.target_binary.stat()) != identity(binary_stat)
         ):

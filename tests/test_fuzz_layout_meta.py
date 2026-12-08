@@ -1,0 +1,62 @@
+"""Property drive-through for the layout-meta Atheris harness.
+
+Same harness body as ``tests/fuzz_layout_meta.py`` (Hypothesis in CI,
+libFuzzer locally).  Generated shapes mirror
+``tests/test_property_layout_meta.py``: the committed ``fuzz.dll`` /
+``truncated.dll`` seeds with drawn byte patches and an optional
+truncation, plus the ``P`` package selector with mutated package bytes,
+so the shared ``run_one_input`` assertions (documented errors only,
+accepted layouts self-consistent and round-tripping) execute over
+generated inputs.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from fuzz_harness import load_run_one_input, mutated_strategy
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
+    from fuzz_layout_meta import run_one_input as _run_one_input
+else:
+    _run_one_input = load_run_one_input("fuzz_layout_meta")
+
+
+_SEEDS = tuple(sorted((Path(__file__).parent / "fixtures" / "layout_meta").glob("*")))
+_MUTATE_SPAN = 8192
+
+
+@st.composite
+def _mutated_images(draw: st.DrawFn) -> bytes:
+    """A seed image with drawn patches and an optional ``P`` selector."""
+    data: bytes = draw(mutated_strategy(_SEEDS, _MUTATE_SPAN)())
+    # Half the draws take the package selector; the rest the bare image.
+    if draw(st.booleans()):
+        return b"P" + data
+    return data
+
+
+@settings(max_examples=50, deadline=None)
+@given(_mutated_images())
+def test_generated_images(data: bytes) -> None:  # type: ignore[misc]
+    """Mutated seeds: documented errors only, accepted layouts consistent."""
+    _run_one_input(data)
+
+
+@settings(max_examples=50, deadline=None)
+@given(st.binary(max_size=1024))
+def test_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
+    """Arbitrary bytes: never raise beyond the documented errors."""
+    _run_one_input(data)
+
+
+def test_seed_corpus_passes() -> None:
+    """Every committed seed runs clean through the harness."""
+    seeds = sorted((Path(__file__).parent / "fixtures" / "layout_meta").glob("*"))
+    assert seeds, "layout_meta seed corpus must not be empty"
+    for seed in seeds:
+        _run_one_input(seed.read_bytes())
+        _run_one_input(b"P" + seed.read_bytes())

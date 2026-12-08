@@ -1070,6 +1070,47 @@ class TestPatchVerifyCacheEntries:
             entry = tomllib.loads(cache_path.read_text(encoding="utf-8"))["entries"]["0x00001000"]
             assert entry["match_percent"] < NEAR_MATCH_THRESHOLD * 100
 
+    def test_patch_rejects_non_int_counts_keeps_cached_percent(self, tmp_path: Path) -> None:
+        """Bool/float/str byte counts must not recompute the percent.
+
+        ``100.0 * True / 3`` read a bool as one matching byte and a float
+        total truncated through the division; both now keep the cached
+        50.0 instead of inventing a measured percent.
+        """
+        cfg = _make_cfg(tmp_path)
+        self._make_cache(tmp_path, cfg, status="STUB")
+        cache_path = tmp_path / ".rebrew" / "verify_cache.toml"
+        for patch in (
+            {"va": 0x1000, "status": "STUB", "match_count": True, "total": 3},
+            {"va": 0x1000, "status": "STUB", "match_count": 30, "total": 3.9},
+            {"va": 0x1000, "status": "STUB", "match_count": "3", "total": 3},
+            {"va": 0x1000, "status": "STUB", "match_count": -1, "total": 3},
+        ):
+            self._patch(cfg, [patch])
+            entry = tomllib.loads(cache_path.read_text(encoding="utf-8"))["entries"]["0x00001000"]
+            assert entry["match_percent"] == 50.0
+
+    def test_patch_huge_int_counts_clamp_not_raise(self, tmp_path: Path) -> None:
+        """Huge int counts clamp by comparison, never float-overflow."""
+        cfg = _make_cfg(tmp_path)
+        self._make_cache(tmp_path, cfg, status="STUB")
+        self._patch(
+            cfg,
+            [
+                {
+                    "va": 0x1000,
+                    "status": "STUB",
+                    "match_count": 10**400,
+                    "total": 3,
+                    "delta": 0,
+                }
+            ],
+        )
+        entry = tomllib.loads(
+            (tmp_path / ".rebrew" / "verify_cache.toml").read_text(encoding="utf-8")
+        )["entries"]["0x00001000"]
+        assert entry["match_percent"] == 100.0
+
     def test_wrong_target_not_patched(self, tmp_path: Path) -> None:
         """A cache written for a different target must not be touched."""
 
@@ -1665,7 +1706,6 @@ class TestIncrementalVerify:
         # First run: promotes status (always-on now, no --fix-status needed)
         first = runner.invoke(app, ["--json"])
         assert first.exit_code == 0, first.output
-        # Verify the output includes match result
         assert "EXACT" in first.output
 
         # Second run: cached, status promotion not re-applied for cached results
@@ -2064,14 +2104,14 @@ class TestHeadersHash:
         vh._HEADERS_HASH_CACHE.clear()
         with_reads = headers_hash(cfg)
 
-        real_read = Path.read_bytes
+        real_open = Path.open
 
-        def _fail_on_types(self: Path) -> bytes:
+        def _fail_on_types(self: Path, *args: object, **kwargs: object) -> object:
             if self.name == "types.h":
                 raise OSError("simulated read failure")
-            return real_read(self)
+            return real_open(self, *args, **kwargs)
 
-        monkeypatch.setattr(Path, "read_bytes", _fail_on_types)
+        monkeypatch.setattr(Path, "open", _fail_on_types)
         vh._HEADERS_HASH_CACHE.clear()
         unreadable = headers_hash(cfg)
         monkeypatch.undo()
@@ -2661,6 +2701,34 @@ class TestCompareLogicHashMembership:
         assert verify_hash._compare_logic_hash() != old
         assert resolved == [package, package]
 
+    def test_slow_walk_does_not_overwrite_fresher_peer(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A walk started before a peer's publish must not clobber it."""
+        import rebrew
+        from rebrew.verify import hash as verify_hash
+
+        package = tmp_path / "__init__.py"
+        package.write_text("# peer\n", encoding="utf-8")
+        monkeypatch.setattr(rebrew, "__file__", str(package))
+        monkeypatch.setattr(verify_hash, "_COMPARE_LOGIC_MEMO", None)
+        fresh = (("fresh",), 2.0)
+        monkeypatch.setattr(verify_hash, "_PACKAGE_FP_MEMO", (None, 0.0))
+        # Our walk starts at t=1.0; the peer publishes at t=2.0 mid-walk.
+        clock = iter((1.0,))
+        monkeypatch.setattr(verify_hash, "time", SimpleNamespace(monotonic=clock.__next__))
+        real_stat = Path.stat
+
+        def stat_after_peer(self: Path, **kwargs: Any) -> Any:
+            if self == package:
+                monkeypatch.setattr(verify_hash, "_PACKAGE_FP_MEMO", fresh)
+            return real_stat(self, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", stat_after_peer)
+        result = verify_hash._package_source_fingerprint()
+        assert result == fresh[0]
+        assert fresh == verify_hash._PACKAGE_FP_MEMO
+
 
 class TestNonUtf8PathText:
     """Path text that is not valid UTF-8 still has to hash.
@@ -2784,14 +2852,21 @@ class TestEntryFingerprint:
             os.utime(aged, ns=(st.st_atime_ns, old_ns))
         entry = SimpleNamespace(filepath="a.c", size=4, cflags="", module="", toolchain="")
         reads: list[Path] = []
+        hashed: list[Path] = []
         scans: list[bool] = []
         read_bytes = Path.read_bytes
         scan = cache.scan_include_closure
+        from rebrew.utils import sha256_file
 
         def counted_read(path: Path) -> bytes:
             if path in (source, header):
                 reads.append(path)
             return read_bytes(path)
+
+        def counted_hash(path: Path) -> str:
+            if path in (source, header):
+                hashed.append(path)
+            return sha256_file(path)
 
         def counted_scan(*args: Any, **kwargs: Any) -> Any:
             scans.append(bool(kwargs.get("msvc_include_parents")))
@@ -2799,6 +2874,7 @@ class TestEntryFingerprint:
 
         monkeypatch.setattr(Path, "read_bytes", counted_read)
         monkeypatch.setattr(cache, "scan_include_closure", counted_scan)
+        monkeypatch.setattr(cache, "sha256_file", counted_hash)
         first = entry_fingerprint(cfg, entry)
         assert first is not None
         assert reads.count(source) == 1
@@ -2806,13 +2882,18 @@ class TestEntryFingerprint:
         assert scans == [False, True]
 
         reads.clear()
+        hashed.clear()
         scans.clear()
         assert entry_fingerprint(cfg, entry) == first
         assert source not in reads
-        assert header in reads
+        # Warm validation re-digests the reached header (streamed by
+        # ``_header_stats``) instead of re-reading it whole; the source body
+        # stays on its stat memo.
+        assert header in hashed
         assert scans == []
 
         reads.clear()
+        hashed.clear()
         path = source if changed == "source" else header
         if operation == "touch":
             st = path.stat()
@@ -2829,7 +2910,7 @@ class TestEntryFingerprint:
             assert scans == ([False, True] if operation == "edit" else [])
         else:
             assert source not in reads
-            assert header in reads
+            assert header in reads or header in hashed
             assert scans == [False, True]
             assert after.source_hash == first.source_hash
             assert (after.headers_fp != first.headers_fp) == (operation == "edit")
@@ -3417,3 +3498,56 @@ class TestCatalogHashUnicode:
 
     def test_lone_surrogate_name_does_not_raise(self) -> None:
         assert catalog_hash({"bad" + chr(0xDC80): 1})
+
+
+class TestPatchPercentExactness:
+    """A fresh percent one floored step from the stored one must overwrite it."""
+
+    def test_near_100_percent_step_not_read_as_in_sync(self, tmp_path: Path) -> None:
+        cfg = _make_cfg(tmp_path)
+        cache_path = tmp_path / ".rebrew" / "verify_cache.toml"
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "version": 2,
+            "compiler_hash": compiler_config_hash(cfg),
+            "headers_hash": headers_hash(cfg),
+            "target": cfg.target_name,
+            "entries": {
+                "0x00001000": {
+                    "source_hash": "abc",
+                    "mtime_ns": 1,
+                    "status": "PROVEN",
+                    "va": "0x00001000",
+                    "filepath": "func_a.c",
+                    "name": "func_a",
+                    "symbol": "_func_a",
+                    "delta": 0,
+                    "match_percent": 99.999999,
+                    "passed": False,
+                    "message": "",
+                    "cflags": "",
+                    "size": 8,
+                }
+            },
+        }
+        cache_path.write_text(cache_text(data), encoding="utf-8")
+        source = cfg.reversed_dir / "func_a.c"
+        if not source.exists():
+            source.write_text("int f(void) { return 1; }\n", encoding="utf-8")
+        from rebrew.verify.cache import patch_verify_cache_entries
+
+        # PROVEN patches skip the inputs check, leaving measured_path None —
+        # the only lane where the in-sync percent comparison gates the write.
+        patch_verify_cache_entries(
+            cfg,
+            [
+                {
+                    "va": 0x1000,
+                    "status": "PROVEN",
+                    "match_percent": 100.0,
+                    "delta": 0,
+                }
+            ],
+        )
+        raw = tomllib.loads(cache_path.read_text())
+        assert raw["entries"]["0x00001000"]["match_percent"] == 100.0

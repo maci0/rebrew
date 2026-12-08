@@ -1,9 +1,9 @@
-.PHONY: help doctor setup clean test test-one platforms lint format format-check check build sbom all pr-check \
+.PHONY: help doctor setup clean test test-one test-failed platforms lint fix format format-check biome-check biome-format check build sbom all pr-check ensure-local-gates \
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check types audit \
-	cli-contract release-check coverage ensure-uv ensure-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
-	warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check c-sanitizer-check \
-	warn-vnu warn-java warn-curl ensure-git \
+	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
+	warn-yamllint warn-biome biome-format-check warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-fast c-compile-cost \
+	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git warn-git warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains \
 	vnu biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
 	smoke-wheel \
@@ -32,14 +32,15 @@ SHELL := /bin/sh
 # so an interrupted build cannot read as up to date on the next run.
 .DELETE_ON_ERROR:
 
-# Lockfile-pinned deps. `make setup` inlines `--locked --all-extras --group similarity`;
+# Lockfile-pinned deps. `make setup` inlines `--locked --all-extras --group similarity --group m2c`;
 # append extras/groups via UV_SYNC_EXTRA (never by overriding the flags).
 # --locked, not --frozen: --frozen only skips the lock update, it never checks
 # that uv.lock still matches pyproject.toml, so a dependency edited without
 # `uv lock` installs the previous set and every gate below then runs against an
 # environment the manifest does not describe.  --locked fails that instead.
 # --group similarity pulls the sibling resembl path dep (not a PyPI extra);
-# --group m2c is opt-in (git-only decompiler) — add it when exercising fetch_m2c.
+# --group m2c is git-only (decompiler) and installed by setup so local
+# `make test` matches CI's test job.
 # Keep in step with the `resembl-ref` / `resembl-sha` / `uv-version` input
 # defaults in .github/actions/uv-env/action.yml (CI's single pin site) and the
 # resembl version recorded in uv.lock (path dep).  `make setup` prints the
@@ -47,20 +48,21 @@ SHELL := /bin/sh
 # RESEMBL_SHA is the commit that tag must resolve to: tags move, and a
 # same-version checkout on another commit passes the version string check
 # while CI clones this commit.
-RESEMBL_REF ?= v6.0.0
-RESEMBL_SHA ?= 453916018b58fd417a0ea89132c23376d389d9e3
-RESEMBL_DIR := $(abspath $(CURDIR)/../resembl)
+# Overridable (like RESEMBL_REF/SHA) so a checkout in another layout -- e.g.
+# a worktree whose sibling already exists at a shared path -- can point at
+# it without re-cloning; a relative override resolves against CURDIR.
+# pyproject pins ../resembl, so ensure-resembl links a non-sibling override
+# there before any locked sync resolves the wrong path (see ensure-resembl).
+RESEMBL_DIR ?= $(abspath $(CURDIR)/../resembl)
+RESEMBL_LINK := $(abspath $(CURDIR)/../resembl)
 # Match the CI uv pin so local sync/audit behavior tracks CI.
-UV_VERSION ?= 0.13.10
-# Match the CI bun pin (.github/workflows/ci.yml bun-version). Bun or
+# Match the CI bun pin (tools/ci_install_bun.sh). Bun or
 # node presence is hard for `make test`, bun version drift only warns,
 # like uv above (the dashboard scripts run under either runtime).
-BUN_VERSION ?= 1.4.5
 # Rust toolchain pin for the python-flirt sdist build (see CONTRIBUTING.md).
 # Keep in step with rust-toolchain.toml at the repo root; `ensure-rust`
 # warns (never hard-fails) on drift, like the uv/bun checks, so a newer
 # toolchain that still builds the sdist does not block `make setup`.
-RUST_VERSION ?= 1.99.1
 # Maturin pin for the same sdist build. python-flirt's sdist pins
 # `maturin==1.15.0` exactly in its [build-system] requires (`uv.lock`
 # records only the dev-extra `maturin>=1.7.4`), and `uv sync` builds in an
@@ -68,22 +70,41 @@ RUST_VERSION ?= 1.99.1
 # `ensure-rust` warns (never hard-fails) on drift, like the uv/bun checks.
 # Keep in step with the sdist's pin; a flirt bump that moves it must move
 # this line too (tests/test_packaging.py pins both to the same value).
-MATURIN_VERSION ?= 1.15.0
+# rustup binary pin for the same install (tools/ci_install_rust.sh). The
+# helper only installs the pinned toolchain channel; rustup itself floats
+# with the runner image, so drift only warns there, like the uv/bun checks.
+# `ensure-rust` warns on rustup drift too, so a local `make setup` names
+# the same floating binary CI's helper names instead of silently
+# resolving the pin through a newer rustup than buildinfo records.
 
 # tests/test_ci_pins.py checks this version against the CI installer and the
 # schema in biome.json. Both CI and make biome use tools/ci_install_biome.sh.
-BIOME_VERSION ?= 2.6.6
+# Toolchain pins above must ignore ambient environment: GNU make takes
+# `?=` from the environment, so an exported RUST_VERSION=1.83.0 (common on
+# distro/container images) silently replaced the pin and was recorded in
+# dist/rebrew.buildinfo as rust-version while rustc reported the real pin.
+# Command-line overrides (make FOO=bar) still win over these plain `=`.
+RESEMBL_REF = v6.0.0
+RESEMBL_SHA = 453916018b58fd417a0ea89132c23376d389d9e3
+UV_VERSION = 0.13.10
+BUN_VERSION = 1.4.5
+RUST_VERSION = 1.99.1
+MATURIN_VERSION = 1.15.0
+RUSTUP_VERSION = 1.29.3
+BIOME_VERSION = 2.6.6
 
 # Single-file / nodeid override for the edit-test loop:
 #   make test-one T=tests/test_annotation_roundtrip.py
 #   make test-one T=tests/test_annotation_roundtrip.py::test_roundtrip_multi_target
-#   make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k roundtrip"
-T ?= tests/test_annotation_roundtrip.py
+#   make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k single_value"
+# No default: bare `make test-one` (or T=) refuses instead of silently
+# running a fixed file the caller did not ask for.
+T ?=
 FLAGS ?=
 
 # `make coverage` fail-under percentage; keep in step with [tool.slipcover]
 # fail_under in pyproject.toml.
-COV_FLOOR ?= 85
+COV_FLOOR = 85
 
 # Build a second copy of the same commit at another path, with different
 # file modes, timezone and locale. The EXIT trap removes the scratch copy.
@@ -118,13 +139,20 @@ BUILD_REPRO_DIR ?= .scratch/rebuild
 # A directory's mtime tracks its created, removed and renamed entries.  The same __pycache__ /
 # egg-info exclusions apply: a test run rewrites those directories constantly
 # and none of it changes a byte of the package.
+# The checked-in cmake/ toolchain files are generated by
+# `rebrew build cmake-toolchain` (buildsys/cmake_tc.py, under src/): editing
+# the generator refreshes them via src/, and editing one by hand must also
+# refresh dist/, or sdist-check/build-repro could verify stale artifacts.
+ifneq ($(filter build sdist-check build-repro verify-dist smoke-wheel pr-check dist/rebrew.buildinfo,$(MAKECMDGOALS)),)
 BUILD_INPUT_DIRS := $(shell find src -type d \
 	-not -path '*/__pycache__*' -not -path '*.egg-info*' | LC_ALL=C sort)
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
-	.python-version rust-toolchain.toml tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py .github/workflows/ci.yml .pre-commit-config.yaml \
+	.python-version .bun-version biome.json rust-toolchain.toml tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_install_vnu.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tests/bin_util.py tests/html_validate.py tests/fixtures/dispatch/rebrew.schema.json tools/c_compile_cost.py tools/c-compile-baseline.json .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
+	cmake/toolchain-msvc-6.0-docker.cmake cmake/toolchain-rebrew-msvc.cmake cmake/rules-rebrew-msvc.cmake \
 	.gitattributes \
 	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
 	$(shell find src -type f -not -path '*/__pycache__/*' -not -path '*.egg-info/*' | LC_ALL=C sort)
+endif
 
 # Reproducible package builds: honor SOURCE_DATE_EPOCH when set; otherwise use
 # the committer timestamp (or 0 for a non-git tree). `make build` rewrites the
@@ -141,7 +169,7 @@ BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.loc
 # sets PYTHONDONTWRITEBYTECODE=1: with .pyc files already beside the sources
 # (a prior test run) setuptools would ship host-compiled bytecode a clean
 # checkout never produces. Every artifact recipe also runs under
-# `env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE
+# `env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE
 # -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES
 # -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT
 # -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE
@@ -151,7 +179,14 @@ BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.loc
 # PYTHONPATH hijacks the isolated backend despite --require-hashes), ambient
 # GIT_* (hooks export them; see .pre-commit-config.yaml) points `git log` /
 # `git archive` at another tree, and a user site-packages can shadow the
-# pinned stdlib. Neutralizing them makes the recorded knobs the whole story.
+# pinned stdlib. The same lines also drop the ambient UV_* config vars
+# (UV_CACHE_DIR, UV_INDEX_URL, UV_PYTHON, UV_BUILD_CONSTRAINT, ...): an
+# exported UV_CACHE_DIR to an empty cache makes `uv build --offline` fail
+# outright, and an index/constraint override would silently change what
+# resolves. `UV_PROJECT_ENVIRONMENT` and `UV_OFFLINE` stay: recipes set
+# them deliberately (smoke-wheel exports the former, every uv line passes
+# `--offline` explicitly). Neutralizing them makes the recorded knobs the
+# whole story.
 # Resolve the timestamp once so repeated expansions reuse the same value
 # throughout the build.  The parse-time `git log` runs under the same
 # `env -u GIT_*` neutralization as the artifact recipes: recipes only
@@ -160,7 +195,13 @@ BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.loc
 # or at nothing, yielding epoch 0 -- while the recipe shells correctly
 # build *this* tree, and `verify-dist`'s SOURCE_DATE_EPOCH check then
 # passes against a stamp the artifacts were not normalized with.
-SOURCE_DATE_EPOCH ?= $(shell env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE git log -1 --pretty=%ct 2>/dev/null)
+# A tree with no `.git` (a `git archive` / release-tarball extract, as
+# `build-repro` builds) has no commit to read: fall back to the tree's
+# own stamp, which an archive extract carries on every file (the commit
+# epoch), so the rebuild normalizes to the shipped epoch instead of 0.
+# Ceiling: a hand-copied tree stamps its copy time; the value is still
+# recorded in buildinfo and still reproducible for identical extracts.
+SOURCE_DATE_EPOCH ?= $(shell env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE git log -1 --pretty=%ct 2>/dev/null || stat -c %Y pyproject.toml 2>/dev/null || stat -f %m pyproject.toml 2>/dev/null)
 override SOURCE_DATE_EPOCH := $(or $(SOURCE_DATE_EPOCH),0)
 
 # The tools/ helpers run on the pinned interpreter, never an ambient one.
@@ -183,27 +224,66 @@ PYTHON_PIN := $(shell cat .python-version)
 UV_RUN_MANAGED := --managed-python --offline
 UV_RUN_TOOLS := uv run --no-project $(UV_RUN_MANAGED) --python $(PYTHON_PIN)
 
+# uv discovers configuration files (uv.toml under $XDG_CONFIG_HOME/uv or
+# ~/.config/uv) even when UV_CONFIG_FILE is unset, so scrubbing that one
+# knob cannot neutralize a user-level uv.toml (index-url, cache-dir, ...).
+# Pin config discovery off for every recipe shell instead: exported here,
+# it reaches every uv invocation and overrides any ambient value. The
+# per-recipe env-u lists therefore no longer name UV_NO_CONFIG.
+export UV_NO_CONFIG := 1
+# Cargo honors $CARGO_HOME/config.toml ([build] rustflags / rustc-wrapper)
+# even when RUSTFLAGS / RUSTC_WRAPPER are unset, and recipes unset
+# CARGO_HOME, so the fallback is $HOME/.cargo/config.toml. Pin the
+# wrappers empty and RUSTFLAGS to one constant remap: a set-but-empty
+# wrapper outranks the config file (cargo precedence env over config),
+# while unset would re-enable it. The remap is the only permitted
+# RUSTFLAGS: without it the python-flirt sdist cargo builds during
+# `make setup` embeds the absolute checkout path (panic/file!() paths)
+# and so varies by clone location under one uv cache key, the same
+# leak BUILD_PATH_PREFIX_MAP closes for C. CARGO_ENCODED_RUSTFLAGS
+# outranks RUSTFLAGS, so scrubs drop it instead.
+export RUSTFLAGS := --remap-path-prefix=$(CURDIR)=.
+export RUSTC_WRAPPER :=
+export RUSTC_WORKSPACE_WRAPPER :=
+# Rustup honors an ambient RUSTUP_TOOLCHAIN over rust-toolchain.toml and
+# `rustup default`, and auto-installs a missing channel it names. Pin the
+# selection to RUST_VERSION and forbid the fetch here, so every recipe
+# (not only tools/ci_uv_sync.sh, which already pins both) builds the
+# python-flirt sdist with the recorded compiler or fails fast. A distro
+# cargo ignoring both variables is unaffected.
+export RUSTUP_TOOLCHAIN := $(RUST_VERSION)
+export RUSTUP_AUTO_INSTALL := 0
+
 help:
 	@printf '%s\n' \
+		'  make help               # this target list' \
 		'  make doctor             # check setup, test and lint prerequisites' \
-		'  make setup              # uv sync (locked + extras + similarity) + pre-commit/pre-push hooks' \
+		'  make setup              # uv sync (locked + extras + similarity + m2c) + pre-commit/pre-push hooks' \
 		'  make add-dep ADD_DEP_SPEC=<spec>  # uv add --bounds major <spec> (pyproject.toml + uv.lock), then the license-table step' \
 		'  make clone-resembl      # clone sibling resembl pin into ../resembl (required for uv sync)' \
 		'  make vnu                # install the pinned W3C validator and print the PATH line for it' \
 		'  make biome              # install the pinned Biome CLI and print the PATH line for it' \
 		'  make rust               # install the pinned Rust toolchain (python-flirt sdist build)' \
 		'  make clean              # remove build/dist artifacts and caches' \
-		'  make test               # full suite (uv, test extras, nasm, bun, GNU patch, cc/pkg-config/json-c; vnu optional)' \
+		'  make test               # full suite + fixture/idempotency gates (CI test job; uv, test extras, nasm, bun, GNU patch, cc/pkg-config/json-c; vnu optional)' \
 		'  make test-one T=<node>  # one file/nodeid, e.g. T=tests/test_annotation_roundtrip.py::test_roundtrip_multi_target (nasm/bun/extras optional)' \
+		'  make test-failed        # rerun only the failures from the last make test/test-one run (--lf)' \
 		'  make coverage           # full suite under slipcover with the COV_FLOOR fail-under gate' \
-		'  make lint               # ruff check .' \
+		'  make lint               # ruff check . + ruff format --check (CI lint job steps)' \
+		'  make fix                # ruff check --fix . + ruff format + biome check --write (auto-fixable lint findings, e.g. unsorted __all__)' \
 		'  make format             # ruff format (writes)' \
 		'  make format-check       # ruff format --check' \
+		'  make biome-check        # biome check on dashboard JS (CI pre-commit hook; warns and skips without biome)' \
+		'  make biome-format       # biome check --write on dashboard JS (writes)' \
+		'  make biome-format-check # biome check on dashboard JS (CI pre-commit job; warns and skips without biome)' \
 		'  make clang-format-check # clang-format on shipped C source (CI lint job; warns and skips without it)' \
 		'  make clang-tidy-check       # clang-tidy the shipped C source (warns and skips without clang-tidy)' \
-		'  make c-unoptimized-check  # cc -O0 syntax-check every shipped C source (warns and skips without cc/json-c)' \
-		'  make c-sanitizer-check  # ASan/UBSan usage run of the unshare runner C helper (warns and skips without gcc/pkg-config/json-c)' \
-		'  make types               # ty (matches CI lint job)' \
+		'  make c-unoptimized-check  # cc -O0 compile every shipped C source to a temp object (warns and skips without cc/json-c)' \
+		'  make c-optimized-check    # cc -O2 shipped-mode compile of every shipped C source, link+usage run of the unshare helper (warns and skips without cc/json-c)' \
+		'  make c-sanitizer-check  # ASan/UBSan compile of every shipped C source, usage run of the unshare helper (warns and skips without gcc/pkg-config/json-c)' \
+		'  make c-fast             # edit loop: -O0 compile (C_SRC=<file>|all) + link/usage smoke when the file is the shipped binary, then one test (default tests/test_unshare.py -k compiler_exit_125_preserved); installs nothing' \
+		'  make c-compile-cost      # per-source C compile CPU/wall at -O0/-O2 to a temp dir (JSON; gate vs tools/c-compile-baseline.json; C_COMPILE_REFRESH=1 refreshes it)' \
+		'  make types              # ty (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
 		'  make cli-contract       # help and schema checks (CI cli-contract job)' \
@@ -214,34 +294,32 @@ help:
 		'  make build-repro        # rebuild HEAD under .scratch/ at another path/mode/TZ/locale and diff the hashes (clean tree)' \
 		'  make verify-dist        # re-check dist/rebrew.buildinfo against the artifacts actually in dist/' \
 		'  make smoke-wheel        # install dist/*.whl into .venv-pkg and smoke-import it (CI package job)' \
-		'  make all                # local mirror of CI lint+test(+coverage floor)+cli-contract gates' \
+		'  make all                # lint+coverage floor+cli-contract+shipped-C gates; fails without clang/biome/cc-json-c tools CI installs (make pr-check adds hooks, platforms, package)' \
 		'  make pr-check           # full local CI verification (all + check + platforms + build + sdist-check + smoke-wheel + build-repro + verify-dist + sbom)' \
 		'  make gen-fixtures       # regenerate tests/fixtures/ from tools/gen_fixtures.py' \
 		'  make gen-fixtures-check # tools/gen_fixtures.py --check' \
 		'  make gen-dispatch-schema # write the closed sets rebrew enforces into the dispatch schema' \
-		'  make gen-dispatch-schema-check # verify the checked-in dispatch schema matches the code (tests/test_ops.py also gates it)' \
+		'  make gen-dispatch-schema-check # verify the checked-in dispatch schema matches the code and DISPATCH_SCHEMA_SHA256 (tests/test_ops.py also gates it)' \
 		'  make gen-skills         # regenerate .agents/skills/ from src/rebrew/agent-skills/' \
 		'  make gen-skills-check   # verify .agents/skills/ matches src/rebrew/agent-skills/' \
-		'  make gen-flags          # re-sync MSVC flag axes from decomp.me (maintainer; needs network, FLAGS_REF=<ref> required: no Commit: stamp is checked in)' \
-		'  make gen-flags-check    # report upstream flag-axis drift (maintainer; needs network, FLAGS_REF=<ref> required)' \
+		'  make gen-flags          # re-sync MSVC flag axes from decomp.me (maintainer; needs network; FLAGS_REF=<ref> required, no Commit: stamp is checked in)' \
+		'  make gen-flags-check    # report upstream flag-axis drift (maintainer; needs network; FLAGS_REF=<ref> required, no Commit: stamp is checked in)' \
 		'  make cycles-check       # tools/detect_cycles.py (also in pre-commit / make check)' \
 		'  make layering-check     # tools/check_layering.py (also in pre-commit / make check)' \
 		'  make idempotency-check  # tools/check_idempotency.py' \
 		'  make release-check      # version/changelog/tag preflight before tagging' \
 		'' \
 		'Bootstrap (clean clone):' \
-		'  0. make doctor          # reports which of the steps below this host is missing' \
+		'  0. make doctor          # read-only: reports this host vs the steps below; exits zero when only step 2/3 outputs are missing' \
 		'  1. Linux x86_64 host (or WSL2 on Windows); native Windows/macOS use the CI platforms pytest only (no make).' \
 		'     Install uv $(UV_VERSION) exactly (CI pin; warn-uv-version rejects drift), Python per .python-version ($(PYTHON_PIN)), nasm + bun on PATH,' \
-		'     Rust toolchain (cargo + rustc; python-flirt sdist build for make setup on non-wheel hosts — glibc 2.28+ Linux x86_64/aarch64 uses a prebuilt wheel),' \
 		'     Bash, GNU patch (vendor tests), cc, pkg-config, json-c headers (native runner tests), and clang (multi-arch fixtures).' \
-		'     Local shellcheck, yamllint, clang-format, clang-tidy, Biome, and Nu checks skip without those tools.' \
-		'     Run make biome and make vnu for the pinned validators and follow their PATH instructions.' \
-		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl' \
-		'     git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git ../resembl' \
-		'     setup fails unless that checkout HEAD is $(RESEMBL_SHA) (CI resembl-sha)' \
-		'  3. make setup && make test-one T=tests/test_annotation_roundtrip.py' \
-		'  Before a PR: make all && make check && make build (or make pr-check)'
+		'     Rust (cargo + rustc, make rust) only where python-flirt builds from its sdist: non-wheel hosts. glibc 2.28+ Linux x86_64/aarch64 installs the prebuilt wheel.' \
+		'     Optional, install only for the gate that needs them: shellcheck/yamllint (pre-commit hooks), clang-format/clang-tidy/gcc (make check, shipped-C gates in make all), Biome (make biome), Nu/vnu (make vnu) — each prints its export PATH= line.' \
+		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl (another layout: RESEMBL_DIR=<path> links it to ../resembl, since pyproject pins that path)' \
+		'     make clone-resembl   # verifies HEAD is $(RESEMBL_SHA) before installing (CI resembl-sha)' \
+		'  3. make setup && make test-one T=tests/test_annotation_roundtrip.py  # day-to-day loop; bare uv sync/run work without ../resembl (default groups only) — use make setup for the full gate' \
+		'  Before a PR: make pr-check  # full local CI mirror (all + check + platforms + package gates)'
 
 # Every recipe below shells out to ``uv run``; without this preflight a
 # contributor who has not run ``make setup`` yet gets ``uv: not found`` from
@@ -250,7 +328,12 @@ ensure-uv:
 	@set -eu; \
 	if ! command -v uv >/dev/null 2>&1; then \
 	  echo "ERROR: uv not on PATH (required for setup/test/lint; CI pins UV_VERSION=$(UV_VERSION))."; \
-	  echo "Install from https://docs.astral.sh/uv/ then re-run make setup."; \
+	  echo "Install uv $(UV_VERSION) exactly (CI pin): download that release (https://github.com/astral-sh/uv/releases/tag/$(UV_VERSION)), verify its checksum, run its installer — not the floating latest installer — then re-run: make doctor"; \
+	  exit 1; \
+	fi; \
+	if ! uv --version >/dev/null 2>&1; then \
+	  echo "ERROR: uv launcher present but broken (required for setup/test/lint; CI pins UV_VERSION=$(UV_VERSION))."; \
+	  echo "Install a working uv $(UV_VERSION) exactly (CI pin): download that release (https://github.com/astral-sh/uv/releases/tag/$(UV_VERSION)), verify its checksum, run its installer — not the floating latest installer — then re-run: make doctor"; \
 	  exit 1; \
 	fi
 
@@ -285,19 +368,32 @@ ensure-resembl: ensure-uv
 	fi; \
 	if [ ! -e "$(RESEMBL_DIR)/pyproject.toml" ]; then \
 	  echo "ERROR: sibling resembl checkout missing at $(RESEMBL_DIR)"; \
-	  echo "uv sync needs it even when you are not using the similarity group,"; \
-	  echo "and uv audit (make audit) resolves the same path dependency."; \
+	  echo "A locked uv sync (make setup) needs it even without the similarity"; \
+	  echo "group, and make audit gates on the same checkout; only frozen syncs"; \
+	  echo "(bare 'uv sync --frozen', day-to-day test-one/lint) run without it."; \
 	  echo "(pyproject.toml [tool.uv.sources] pins path = \"../resembl\")."; \
-	  echo "Run 'make clone-resembl' or clone manually, then re-run make setup:"; \
-	  echo "  git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git $(RESEMBL_DIR)"; \
+	  echo "Run 'make clone-resembl' (verifies HEAD=$(RESEMBL_SHA)), then re-run make setup"; \
 	  exit 1; \
+	fi; \
+	bridge_link=0; \
+	if [ "$(RESEMBL_DIR)" != "$(RESEMBL_LINK)" ]; then \
+	  dir_real=$$(readlink -f "$(RESEMBL_DIR)" 2>/dev/null || echo "$(RESEMBL_DIR)"); \
+	  if [ -e "$(RESEMBL_LINK)" ] || [ -L "$(RESEMBL_LINK)" ]; then \
+	    link_real=$$(readlink -f "$(RESEMBL_LINK)" 2>/dev/null || echo "$(RESEMBL_LINK)"); \
+	    if [ "$$link_real" != "$$dir_real" ]; then \
+	      echo "ERROR: RESEMBL_DIR=$(RESEMBL_DIR) conflicts with existing $(RESEMBL_LINK)"; \
+	      echo "pyproject.toml [tool.uv.sources] resolves ../resembl regardless of RESEMBL_DIR, so a locked sync would read the wrong checkout. Point RESEMBL_DIR at $(RESEMBL_LINK), or replace that checkout/link with this one, then re-run."; \
+	      exit 1; \
+	    fi; \
+	  else \
+	    bridge_link=1; \
+	  fi; \
 	fi; \
 	resembl_ver=$$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$(RESEMBL_DIR)/pyproject.toml" | head -n 1); \
 	want="$(RESEMBL_REF)"; want=$${want#v}; \
 	if [ -z "$$resembl_ver" ] || [ "$$resembl_ver" != "$$want" ]; then \
 	  echo "ERROR: $(RESEMBL_DIR) version '$$resembl_ver' does not match RESEMBL_REF=$(RESEMBL_REF)"; \
-	  echo "Re-clone via 'make clone-resembl' or manually, then re-run make setup:"; \
-	  echo "  git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git $(RESEMBL_DIR)"; \
+	  echo "Re-clone via 'make clone-resembl' (verifies HEAD=$(RESEMBL_SHA)), then re-run make setup"; \
 	  exit 1; \
 	fi; \
 	if command -v git >/dev/null 2>&1 \
@@ -315,6 +411,33 @@ ensure-resembl: ensure-uv
 	else \
 	  echo "WARNING: $(RESEMBL_DIR) is not a git checkout; RESEMBL_SHA=$(RESEMBL_SHA) was not verified."; \
 	  echo "CI refuses a $(RESEMBL_REF) tag that does not resolve to that commit."; \
+	fi; \
+	if [ "$$bridge_link" = "1" ]; then \
+	  link_dir=$$(dirname "$(RESEMBL_LINK)"); \
+	  mkdir -p "$$link_dir"; \
+	  if ! ln -s "$(RESEMBL_DIR)" "$(RESEMBL_LINK)" 2>/dev/null; then \
+	    echo "ERROR: cannot link RESEMBL_DIR=$(RESEMBL_DIR) to pinned sibling $(RESEMBL_LINK)"; \
+	    echo "pyproject.toml [tool.uv.sources] resolves ../resembl only. Run 'make clone-resembl' to clone the pin there instead"; \
+	    exit 1; \
+	  fi; \
+	  echo "Linked RESEMBL_DIR $(RESEMBL_DIR) -> $(RESEMBL_LINK) (pyproject source pin)"; \
+	fi
+
+# Soft counterpart of ensure-resembl for default-group targets: those
+# recipes run sibling-free (see release-check note), so a missing sibling
+# only means the optional similarity features are unavailable, exactly as
+# a missing nasm only warns in test-one. Full gates that resolve the
+# similarity group keep the hard gate.
+warn-resembl: ensure-uv
+	@set -eu; \
+	if [ ! -e "$(RESEMBL_DIR)/pyproject.toml" ]; then \
+	  echo "SKIPPED-resembl: sibling checkout missing at $(RESEMBL_DIR) (optional similarity features unavailable; run 'make clone-resembl' + 'make setup' for the full gate)."; \
+	elif command -v git >/dev/null 2>&1 \
+	  && git -C "$(RESEMBL_DIR)" rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
+	  head_sha=$$(git -C "$(RESEMBL_DIR)" rev-parse HEAD 2>/dev/null || true); \
+	  if [ "$$head_sha" != "$(RESEMBL_SHA)" ]; then \
+	    echo "SKIPPED-resembl: $(RESEMBL_DIR) HEAD '$$head_sha' differs from RESEMBL_SHA=$(RESEMBL_SHA) (CI pin); similarity features may differ — align via 'make clone-resembl' or pass RESEMBL_SHA=$$head_sha."; \
+	  fi; \
 	fi
 
 ensure-nasm:
@@ -322,6 +445,11 @@ ensure-nasm:
 	if ! command -v nasm >/dev/null 2>&1; then \
 	  echo "ERROR: nasm not on PATH (required for asm round-trip tests, same as CI)."; \
 	  echo "Install it, then re-run: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
+	  exit 1; \
+	fi; \
+	if ! nasm --version >/dev/null 2>&1; then \
+	  echo "ERROR: nasm launcher present but broken (required for asm round-trip tests, same as CI)."; \
+	  echo "Install a working nasm, then re-run: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
 	  exit 1; \
 	fi
 
@@ -331,6 +459,9 @@ warn-nasm:
 	if ! command -v nasm >/dev/null 2>&1; then \
 	  echo "SKIPPED-nasm: nasm not on PATH (required for make test, same as CI; asm round-trip tests skip in make test-one)."; \
 	  echo "Install it before running tests: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
+	elif ! nasm --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-nasm: nasm launcher present but broken (required for make test, same as CI; asm round-trip tests skip in make test-one)."; \
+	  echo "Install a working nasm before running tests: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
 	fi
 
 # Soft check for cc, pkg-config and json-c for setup and test-one.
@@ -339,11 +470,16 @@ warn-unshare-build:
 	if ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists json-c; then \
 	  echo "SKIPPED-native-runner: cc, pkg-config and json-c development files not on PATH (native runner tests need them, same as CI; they skip in make test-one)."; \
 	  echo "Install them before running the full suite: apt install build-essential pkg-config libjson-c-dev"; \
+	elif ! cc --version >/dev/null 2>&1 || ! pkg-config --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-native-runner: cc/pkg-config launcher present but broken (native runner tests need them, same as CI; they skip in make test-one)."; \
+	  echo "Install working build-essential/pkg-config before running the full suite: apt install build-essential pkg-config libjson-c-dev"; \
 	fi
 
 # Runner tests require cc, pkg-config and json-c. Probe
-# `unshare --user --map-root-user true` when available. Denial warns because
-# the namespace tests will skip. CI probes after relaxing Ubuntu AppArmor.
+# `unshare --user --map-root-user true`. A missing binary or a denial
+# both fail: the namespace tests would skip, so a green full-suite gate
+# must not read as having run them. CI probes after relaxing Ubuntu
+# AppArmor.
 ensure-unshare-build:
 	@set -eu; \
 	if ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists json-c; then \
@@ -351,12 +487,17 @@ ensure-unshare-build:
 	  echo "Install them, then re-run: apt install build-essential pkg-config libjson-c-dev"; \
 	  exit 1; \
 	fi; \
-	if command -v unshare >/dev/null 2>&1; then \
-	  if ! unshare --user --map-root-user true >/dev/null 2>&1; then \
-	    echo "SKIPPED-unshare: unshare --user --map-root-user failed (native namespace tests will skip)."; \
-	    echo "On Ubuntu 24.04+, check: sysctl kernel.apparmor_restrict_unprivileged_userns"; \
-	    echo "CI relaxes it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (disposable hosted runner only; see docs/TOOLCHAIN.md)."; \
-	  fi; \
+	if ! command -v unshare >/dev/null 2>&1; then \
+	  echo "SKIPPED-unshare: unshare not on PATH (native namespace tests will skip)."; \
+	  echo "ERROR: a green 'make test'/'make coverage' here did not run the native namespace tests; fix the probe above (or iterate with 'make test-one') before trusting that green." >&2; \
+	  exit 1; \
+	fi; \
+	if ! unshare --user --map-root-user true >/dev/null 2>&1; then \
+	  echo "SKIPPED-unshare: unshare --user --map-root-user failed (native namespace tests will skip)."; \
+	  echo "On Ubuntu 24.04+, check: sysctl kernel.apparmor_restrict_unprivileged_userns"; \
+	  echo "CI relaxes it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (disposable hosted runner only; see docs/TOOLCHAIN.md)."; \
+	  echo "ERROR: a green 'make test'/'make coverage' here did not run the native namespace tests; fix the probe above (or iterate with 'make test-one') before trusting that green." >&2; \
+	  exit 1; \
 	fi
 
 # GNU patch is optional for setup and test-one.
@@ -365,6 +506,9 @@ warn-patch:
 	if ! command -v patch >/dev/null 2>&1; then \
 	  echo "SKIPPED-patch: GNU patch not on PATH. The vendor tests and 'rebrew library vendor' require it."; \
 	  echo "Install it before running the full suite: e.g. apt install patch / pacman -S patch / dnf install patch"; \
+	elif ! patch --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-patch: patch launcher present but broken. The vendor tests and 'rebrew library vendor' require it."; \
+	  echo "Install a working GNU patch before running the full suite: e.g. apt install patch / pacman -S patch / dnf install patch"; \
 	fi
 
 # `rebrew library vendor` applies pinned patches with GNU patch.
@@ -374,6 +518,11 @@ ensure-patch:
 	if ! command -v patch >/dev/null 2>&1; then \
 	  echo "ERROR: GNU patch not on PATH. The vendor tests and 'rebrew library vendor' require it."; \
 	  echo "Install it, then re-run: e.g. apt install patch / pacman -S patch / dnf install patch"; \
+	  exit 1; \
+	fi; \
+	if ! patch --version >/dev/null 2>&1; then \
+	  echo "ERROR: patch launcher present but broken. The vendor tests and 'rebrew library vendor' require it."; \
+	  echo "Install a working GNU patch, then re-run: e.g. apt install patch / pacman -S patch / dnf install patch"; \
 	  exit 1; \
 	fi
 
@@ -402,6 +551,7 @@ ensure-rust:
 	      major=$$(printf '%s\n' "$$libc_ver" | awk '{print $$2}' | cut -d. -f1); \
 	      minor=$$(printf '%s\n' "$$libc_ver" | awk '{print $$2}' | cut -d. -f2); \
 	      if [ -n "$$major" ] && { [ "$$major" -gt 2 ] 2>/dev/null || { [ "$$major" -eq 2 ] 2>/dev/null && [ -n "$$minor" ] && [ "$$minor" -ge 28 ] 2>/dev/null; }; }; then \
+	        echo "SKIPPED-rust: wheel-qualified host ($$libc_ver); python-flirt installs its prebuilt wheel, so no Rust toolchain is required"; \
 	        exit 0; \
 	      fi; \
 	    fi ;; \
@@ -429,6 +579,16 @@ ensure-rust:
 	if [ "$$rust_ver" != "$(RUST_VERSION)" ]; then \
 	  echo "WARNING: rustc $$rust_ver differs from pin RUST_VERSION=$(RUST_VERSION) (rust-toolchain.toml). python-flirt usually still builds; upgrade when you can."; \
 	fi; \
+	if command -v rustup >/dev/null 2>&1; then \
+	  if rustup_out=$$(rustup --version 2>&1); then \
+	    rustup_ver=$$(printf '%s\n' "$$rustup_out" | awk '{print $$2}'); \
+	    if [ -n "$$rustup_ver" ] && [ "$$rustup_ver" != "$(RUSTUP_VERSION)" ]; then \
+	      echo "WARNING: rustup $$rustup_ver differs from pin RUSTUP_VERSION=$(RUSTUP_VERSION). rustup usually still installs the pinned channel; upgrade when you can."; \
+	    fi; \
+	  else \
+	    echo "WARNING: rustup on PATH does not run ('$$rustup_out'); 'make setup' builds python-flirt with cargo directly."; \
+	  fi; \
+	fi; \
 	if command -v maturin >/dev/null 2>&1; then \
 	  if maturin_out=$$(maturin --version 2>&1); then \
 	    maturin_ver=$$(printf '%s\n' "$$maturin_out" | awk '{print $$2}'); \
@@ -449,13 +609,17 @@ ensure-bun:
 	@set -eu; \
 	if ! command -v bun >/dev/null 2>&1 && ! command -v node >/dev/null 2>&1; then \
 	  echo "ERROR: bun or node not on PATH (required by the dashboard interaction tests, same as CI)."; \
-	  echo "Install bun $(BUN_VERSION) (CI bun-version) or any Node.js, then re-run: e.g. pacman -S bun (packagers pin it; https://bun.sh/docs/installation for the upstream installer — verify its checksum before piping it to a shell)"; \
+	  echo "Install bun $(BUN_VERSION) (CI pin; 'bash tools/ci_install_bun.sh' installs + verifies it, then put the printed dir on PATH) or any Node.js, e.g. pacman -S bun / apt install nodejs; then re-run. Upstream installer: https://bun.sh/docs/installation (verify its checksum before piping it to a shell)"; \
 	  echo "Or iterate without it: make test-one T=tests/test_annotation_roundtrip.py (dashboard_*.mjs tests skip)."; \
 	  exit 1; \
 	fi; \
 	if command -v bun >/dev/null 2>&1; then \
-	  bun_ver=$$(bun --version); \
-	  if [ "$$bun_ver" != "$(BUN_VERSION)" ]; then \
+	  bun_ver=$$(bun --version 2>/dev/null || true); \
+	  if [ -z "$$bun_ver" ]; then \
+	    echo "ERROR: bun launcher present but broken (required by the dashboard interaction tests, same as CI)."; \
+	    echo "Install a working bun $(BUN_VERSION) ('bash tools/ci_install_bun.sh') or any Node.js, then re-run."; \
+	    exit 1; \
+	  elif [ "$$bun_ver" != "$(BUN_VERSION)" ]; then \
 	    echo "WARNING: bun $$bun_ver differs from CI pin BUN_VERSION=$(BUN_VERSION). Dashboard tests usually still pass; upgrade when you can."; \
 	  fi; \
 	fi
@@ -464,21 +628,31 @@ warn-bun:
 	@set -eu; \
 	if ! command -v bun >/dev/null 2>&1 && ! command -v node >/dev/null 2>&1; then \
 	  echo "SKIPPED-dashboard-js: bun or node not on PATH (required by the dashboard interaction tests; they skip in make test-one)."; \
-	  echo "Install bun $(BUN_VERSION) (CI bun-version) or any Node.js before running the full suite: e.g. pacman -S bun (packagers pin it; https://bun.sh/docs/installation for the upstream installer — verify its checksum before piping it to a shell)"; \
+	  echo "Install bun $(BUN_VERSION) (CI pin; 'bash tools/ci_install_bun.sh' installs + verifies it, then put the printed dir on PATH) or any Node.js before running the full suite, e.g. pacman -S bun / apt install nodejs. Upstream installer: https://bun.sh/docs/installation (verify its checksum before piping it to a shell)"; \
 	elif command -v bun >/dev/null 2>&1; then \
-	  bun_ver=$$(bun --version); \
-	  if [ "$$bun_ver" != "$(BUN_VERSION)" ]; then \
+	  bun_ver=$$(bun --version 2>/dev/null || true); \
+	  if [ -z "$$bun_ver" ]; then \
+	    echo "SKIPPED-dashboard-js: bun launcher present but broken (dashboard interaction tests skip in make test-one)."; \
+	    echo "Install a working bun $(BUN_VERSION) ('bash tools/ci_install_bun.sh') or any Node.js before running the full suite."; \
+	  elif [ "$$bun_ver" != "$(BUN_VERSION)" ]; then \
 	    echo "WARNING: bun $$bun_ver differs from CI pin BUN_VERSION=$(BUN_VERSION). Dashboard tests usually still pass; upgrade when you can."; \
 	  fi; \
 	fi
 
 # The shellcheck hook exits 0 when the binary is absent, so a contributor
 # without it sees `make check` pass and CI (which installs shellcheck) fail.
+# A broken binary on PATH (wrapper stub, missing runtime) reads the same
+# way: `command -v` passes while the hook's real run errors or skips, so
+# probe that it runs, like warn-vnu.
 warn-shellcheck:
 	@set -eu; \
 	if ! command -v shellcheck >/dev/null 2>&1; then \
-	  echo "WARNING: shellcheck not on PATH; the pre-commit shell hook skips itself locally."; \
+	  echo "SKIPPED-shellcheck: shellcheck not on PATH (pre-commit shell hook skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
+	  echo "  apt install shellcheck / pacman -S shellcheck / dnf install shellcheck"; \
+	elif ! shellcheck --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-shellcheck: shellcheck launcher present but broken (pre-commit shell hook skipped; CI installs it)"; \
+	  echo "CI installs a working shellcheck, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install shellcheck / pacman -S shellcheck / dnf install shellcheck"; \
 	fi
 
@@ -486,47 +660,223 @@ warn-shellcheck:
 warn-yamllint:
 	@set -eu; \
 	if ! command -v yamllint >/dev/null 2>&1; then \
-	  echo "WARNING: yamllint not on PATH; the pre-commit YAML hook skips itself locally."; \
+	  echo "SKIPPED-yaml: yamllint not on PATH (pre-commit YAML hook skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
+	  echo "  apt install yamllint / pacman -S yamllint / dnf install yamllint"; \
+	elif ! yamllint --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-yaml: yamllint launcher present but broken (pre-commit YAML hook skipped; CI installs it)"; \
+	  echo "CI installs a working yamllint, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install yamllint / pacman -S yamllint / dnf install yamllint"; \
 	fi
 
-# Multi-arch fixture tests assemble with clang --target=<triple>. Without
-# it they skip silently, so a green local run exercised none of them.
+# Multi-arch fixture tests assemble with clang --target=<triple>, and
+# tests/test_drop_dead_casts.py is whole-module skipped without it
+# (pytestmark skipif on clang). Without clang they skip, so a green
+# local run exercised none of them.
 warn-clang:
 	@set -eu; \
 	if ! command -v clang >/dev/null 2>&1; then \
-	  echo "WARNING: clang not on PATH; multi-arch tests (tests/test_multi_arch_p0.py) skip their fixture assemblies."; \
+	  echo "SKIPPED-clang: clang not on PATH (multi-arch fixture assemblies skip; tests/test_multi_arch_p0.py, tests/test_drop_dead_casts.py)"; \
 	  echo "Install it before running the full suite: apt install clang / pacman -S clang / dnf install clang"; \
+	else \
+	  clang_out=$$(clang --version 2>/dev/null | head -n 1); \
+	  case "$$clang_out" in \
+	    *"Ubuntu clang version 18."*) ;; \
+	    "") echo "SKIPPED-clang: clang launcher present but broken (multi-arch fixture assemblies skip; tests/test_multi_arch_p0.py, tests/test_drop_dead_casts.py)" ;; \
+	    *) echo "WARNING: $$clang_out differs from the CI clang-18 payload (tools/ci_apt_install.sh); fixture assemblies may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	  esac; \
+	fi
+
+# The generated-toolchain tests run a real cmake build and the objdump
+# COFF-parse test shells out to objdump (binutils). Both skip silently
+# without the binary (only the trailing -rs lines name them), so a green
+# local run can have exercised neither while CI (which installs cmake +
+# binutils and probes both) ran them.
+# Warn-level like warn-clang: name the skip before the full suite.
+warn-cmake:
+	@set -eu; \
+	if ! command -v cmake >/dev/null 2>&1; then \
+	  echo "SKIPPED-cmake: cmake not on PATH (generated-toolchain tests skip; tests/test_cmake_tc.py, tests/test_cmake_sources.py, tests/test_cmake_flags.py)"; \
+	  echo "Install it before running the full suite: apt install cmake / pacman -S cmake / dnf install cmake"; \
+	elif ! cmake --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-cmake: cmake launcher present but broken (generated-toolchain tests skip; tests/test_cmake_tc.py, tests/test_cmake_sources.py, tests/test_cmake_flags.py)"; \
+	  echo "Install a working cmake before running the full suite: apt install cmake / pacman -S cmake / dnf install cmake"; \
+	fi
+
+warn-objdump:
+	@set -eu; \
+	if ! command -v objdump >/dev/null 2>&1; then \
+	  echo "SKIPPED-objdump: objdump not on PATH (objdump COFF-parse test skips; tests/test_objdiff_project.py)"; \
+	  echo "Install it before running the full suite: apt install binutils / pacman -S binutils / dnf install binutils"; \
+	elif ! objdump --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-objdump: objdump launcher present but broken (objdump COFF-parse test skips; tests/test_objdiff_project.py)"; \
+	  echo "Install a working binutils before running the full suite: apt install binutils / pacman -S binutils / dnf install binutils"; \
+	fi; \
+	if ! command -v nm >/dev/null 2>&1 || ! command -v strip >/dev/null 2>&1; then \
+	  echo "SKIPPED-strip: nm/strip not on PATH (stripped-ELF discovery test skips; tests/test_discover.py)"; \
+	  echo "Install binutils before running the full suite: apt install binutils / pacman -S binutils / dnf install binutils"; \
+	elif ! nm --version >/dev/null 2>&1 || ! strip --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-strip: nm/strip launcher present but broken (stripped-ELF discovery test skips; tests/test_discover.py)"; \
+	  echo "Install a working binutils before running the full suite: apt install binutils / pacman -S binutils / dnf install binutils"; \
 	fi
 
 # The C check skips itself when clang-format is absent, so a contributor
-# without it sees `make check` pass and CI (which installs it) fail.
+# without it still sees `make check` pass and CI (which installs it) fail.
 warn-clang-format:
 	@set -eu; \
+	case ",$(SKIP),${SKIP:-}," in \
+	*",clang-config,"*) \
+	  echo "SKIPPED-clang-config: clang-format gate not run by 'make check' (SKIP env; lint job / make all owns it)"; \
+	  ;; \
+	*) \
 	if ! command -v clang-format >/dev/null 2>&1; then \
-	  echo "WARNING: clang-format not on PATH; the C format check skips itself locally."; \
+	  echo "SKIPPED-clang-format: clang-format not on PATH (C format check skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install clang-format / pacman -S clang-format / dnf install clang-format"; \
-	fi
+	else \
+	  cf_out=$$(clang-format --version 2>/dev/null | head -n 1); \
+	  case "$$cf_out" in \
+	    *"Ubuntu clang-format version 18."*) ;; \
+	    "") echo "SKIPPED-clang-format: clang-format launcher present but broken (C format check skipped; CI installs it)" ;; \
+	    *) echo "WARNING: $$cf_out differs from the CI clang-format-18 payload (tools/ci_apt_install.sh); C formatting may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	  esac; \
+	fi ;; \
+	esac
 
 # The C analysis check skips itself when clang-tidy is absent, so a
 # contributor without it sees `make check` pass and CI (which installs
 # it) fail.
 warn-clang-tidy:
 	@set -eu; \
+	case ",$(SKIP),${SKIP:-}," in \
+	*",clang-config,"*) \
+	  echo "SKIPPED-clang-config: clang-tidy gate not run by 'make check' (SKIP env; lint job / make all owns it)"; \
+	  ;; \
+	*) \
 	if ! command -v clang-tidy >/dev/null 2>&1; then \
-	  echo "WARNING: clang-tidy not on PATH; the C analysis check skips itself locally."; \
+	  echo "SKIPPED-clang-tidy: clang-tidy not on PATH (C analysis check skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install clang-tidy / pacman -S clang-tidy / dnf install clang-tools-extra"; \
+	else \
+	  ct_out=$$(clang-tidy --version 2>/dev/null | sed -n 's/.*LLVM version //p' | head -n 1); \
+	  case "$$ct_out" in \
+	    18.*) ;; \
+	    "") echo "SKIPPED-clang-tidy: clang-tidy launcher present but broken (C analysis check skipped; CI installs it)" ;; \
+	    *) echo "WARNING: clang-tidy $$ct_out differs from the CI clang-tidy-18 payload (tools/ci_apt_install.sh); C analysis may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	  esac; \
+	fi ;; \
+	esac
+
+# The C sanitizer check compiles with gcc specifically (cc may be clang,
+# which lacks libclang_rt.asan on many hosts), so it skips itself when gcc
+# is absent: name it in doctor/check before the gate, like clang-tidy.
+warn-gcc:
+	@set -eu; \
+	if ! command -v gcc >/dev/null 2>&1; then \
+	  echo "SKIPPED-gcc: gcc not on PATH (C sanitizer check skipped; CI installs it)"; \
+	  echo "CI installs it (build-essential), so a clean 'make check' here can still fail after push:"; \
+	  echo "  apt install gcc / pacman -S gcc / dnf install gcc"; \
+	else \
+	  gcc_out=$$(gcc --version 2>/dev/null | head -n 1); \
+	  case "$$gcc_out" in \
+	    *"13."*) ;; \
+	    "") echo "SKIPPED-gcc: gcc launcher present but broken (C sanitizer check skipped; CI installs it)" ;; \
+	    *) echo "WARNING: $$gcc_out differs from the CI gcc-13 payload (tools/ci_apt_install.sh); sanitizer findings may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	  esac; \
+	fi
+
+# The OMF-to-COFF tests skip without objconv (vendored tools/objconv/objconv
+# is gitignored, so a fresh clone never has it; CI skips too). Doctor names
+# the build once, like warn-clang, instead of leaving it to -rs skip lines.
+warn-objconv:
+	@set -eu; \
+	if ! command -v objconv >/dev/null 2>&1 && [ ! -x tools/objconv/objconv ]; then \
+	  echo "SKIPPED-objconv: objconv not on PATH and no vendored tools/objconv/objconv (OMF-to-COFF tests skip; tests/test_parsers_relocs_full.py)"; \
+	  echo "Build it: clone github.com/gitGNU/objconv, then mkdir -p tools/objconv && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=\$$(git log -1 --pretty=%ct 2>/dev/null || echo 0) g++ -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection -ffile-prefix-map=\$$(pwd)=. -fdebug-prefix-map=\$$(pwd)=. -fmacro-prefix-map=\$$(pwd)=. -fno-ident -Wdate-time -Wl,--build-id=none <objconv-checkout>/src/objconv.cpp -o tools/objconv/objconv"; \
+	  echo "Or install objconv on PATH. See CONTRIBUTING.md prerequisites."; \
+	fi
+
+# Optional host tools whose tests skip silently: name the skip in the
+# full-suite gates (like warn-objconv), not only in the -rs lines, so a
+# green run that never exercised them is visible without reading skips.
+# Presence alone is not the probe: a broken launcher on PATH (wrapper
+# stub, missing runtime) passes ``command -v`` while the gated tests
+# still skip or fail unseen, so each warn- probes that the binary runs,
+# like warn-git/warn-jq.
+warn-pdbutil:
+	@set -eu; \
+	if ! command -v llvm-pdbutil >/dev/null 2>&1; then \
+	  echo "SKIPPED-pdbutil: llvm-pdbutil not on PATH (PDB export tests skip; tests/test_pdb_export.py only — tests/test_pdb_info.py monkeypatches shutil.which and runs regardless)"; \
+	elif ! llvm-pdbutil --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-pdbutil: llvm-pdbutil launcher present but broken (PDB export tests skip; tests/test_pdb_export.py only — tests/test_pdb_info.py monkeypatches shutil.which and runs regardless)"; \
+	fi
+
+warn-kuna:
+	@set -eu; \
+	if ! command -v kuna >/dev/null 2>&1; then \
+	  echo "SKIPPED-kuna: kuna not on PATH (Kuna decompiler tests skip; tests/test_named_snapshot.py, tests/test_decompiler.py, tests/test_ne_decompile.py)"; \
+	elif ! kuna --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-kuna: kuna launcher present but broken (Kuna decompiler tests skip; tests/test_named_snapshot.py, tests/test_decompiler.py, tests/test_ne_decompile.py)"; \
+	fi
+
+warn-mingw:
+	@set -eu; \
+	if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then \
+	  echo "SKIPPED-mingw: i686-w64-mingw32-gcc not on PATH (data-layout MinGW test skips; tests/test_data_layout.py)"; \
+	elif ! i686-w64-mingw32-gcc --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-mingw: i686-w64-mingw32-gcc launcher present but broken (data-layout MinGW test skips; tests/test_data_layout.py)"; \
+	fi; \
+	if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then \
+	  echo "SKIPPED-mingw: x86_64-w64-mingw32-gcc not on PATH (PE64 dispatch test skips; tests/test_native_strict_dispatch.py)"; \
+	elif ! x86_64-w64-mingw32-gcc --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-mingw: x86_64-w64-mingw32-gcc launcher present but broken (PE64 dispatch test skips; tests/test_native_strict_dispatch.py)"; \
+	fi; \
+	if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 || ! command -v x86_64-w64-mingw32-nm >/dev/null 2>&1 || ! command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then \
+	  echo "SKIPPED-mingw: x86_64-w64-mingw32 gcc/nm/strip not all on PATH (MinGW discovery test skips; tests/test_discover.py)"; \
+	elif ! x86_64-w64-mingw32-gcc --version >/dev/null 2>&1 || ! x86_64-w64-mingw32-nm --version >/dev/null 2>&1 || ! x86_64-w64-mingw32-strip --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-mingw: x86_64-w64-mingw32 gcc/nm/strip launcher present but broken (MinGW discovery test skips; tests/test_discover.py)"; \
+	fi
+
+warn-openssl:
+	@set -eu; \
+	if ! command -v openssl >/dev/null 2>&1; then \
+	  echo "SKIPPED-openssl: openssl not on PATH (tests/test_ops.py openssl test skips)"; \
+	elif ! openssl version >/dev/null 2>&1; then \
+	  echo "SKIPPED-openssl: openssl launcher present but broken (tests/test_ops.py openssl test skips)"; \
+	fi
+
+warn-diec:
+	@set -eu; \
+	if ! command -v diec >/dev/null 2>&1; then \
+	  echo "SKIPPED-diec: diec not on PATH (Detect It Easy tests skip; tests/test_toolchain_detect.py)"; \
+	elif ! diec --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-diec: diec launcher present but broken (Detect It Easy tests skip; tests/test_toolchain_detect.py)"; \
+	fi
+
+# The toolchain catalog, vendored MSVC 1.52 and Delphi image cases skip
+# without the sibling recompile-toolchains checkout (or its images).
+# CI clones only resembl, so the CI test job names the same skip up front;
+# local full gates name it here instead of leaving only the -rs lines.
+warn-toolchains:
+	@set -eu; \
+	tc_dir="$${REBREW_TOOLCHAINS_DIR:-../recompile-toolchains}"; \
+	tc_dir=$$(eval echo "$$tc_dir"); \
+	if [ ! -f "$$tc_dir/sources.json" ]; then \
+	  echo "SKIPPED-toolchains: no recompile-toolchains checkout at $$tc_dir (toolchain catalog, MSVC 1.52 and Delphi image tests skip; tests/test_toolchain.py, tests/test_msvc16.py, tests/test_delphi16.py)"; \
 	fi
 
 # The dashboard JavaScript hook skips formatting and lint checks when Biome is absent.
+# A broken binary on PATH passes ``command -v`` while the hook's real run
+# errors, so probe that it runs, like warn-shellcheck.
 warn-biome:
 	@set -eu; \
 	if ! command -v biome >/dev/null 2>&1; then \
-	  echo "WARNING: biome not on PATH; the pre-commit biome hook skips itself locally."; \
-	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
+	  echo "SKIPPED-biome: biome not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
+	  echo "CI's pre-commit job installs it, so a clean 'make check' here can still fail after push:"; \
+	  echo "  make biome    # then eval the line it prints"; \
+	elif ! biome --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-biome: biome launcher present but broken (dashboard-JS hook skipped; CI installs it)"; \
+	  echo "CI installs a working biome, so a clean 'make check' here can still fail after push:"; \
 	  echo "  make biome    # then eval the line it prints"; \
 	fi
 
@@ -553,6 +903,10 @@ warn-vnu:
 	  echo "SKIPPED-vnu: vnu not on PATH; the W3C HTML validation tests skip."; \
 	  echo "CI installs it, so invalid markup passes 'make test' here and fails after push:"; \
 	  echo "  make vnu    # then eval the line it prints"; \
+	elif ! vnu --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-vnu: vnu launcher present but broken; the W3C HTML validation tests skip."; \
+	  echo "CI installs a working validator, so invalid markup passes 'make test' here and fails after push:"; \
+	  echo "  make vnu    # then eval the line it prints"; \
 	fi
 
 # `make vnu` runs the validator jar on `java`; without a JDK the install
@@ -565,6 +919,13 @@ warn-java:
 	if ! command -v java >/dev/null 2>&1; then \
 	  echo "WARNING: java not on PATH; 'make vnu' needs a JDK to run the W3C validator (the HTML tests skip without vnu)."; \
 	  echo "Install a JDK before running make vnu: e.g. apt install default-jdk / pacman -S jdk-openjdk / dnf install java-latest-openjdk"; \
+	else \
+	  java_out=$$(java -version 2>&1 | head -n 1); \
+	  case "$$java_out" in \
+	    *'"21.'*) ;; \
+	    "") echo "WARNING: java launcher present but broken; 'make vnu' cannot run the W3C validator (the HTML tests skip without vnu)." ;; \
+	    *) echo "WARNING: $$java_out differs from the CI openjdk-21 payload (tools/ci_apt_install.sh); 'make vnu' validator behaviour may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	  esac; \
 	fi
 
 # Install the pinned W3C validator into the local cache and print the PATH
@@ -572,7 +933,7 @@ warn-java:
 # sha256 pins are asserted there, and a second copy of them here is the drift
 # the pin exists to prevent.  Nothing is installed implicitly — a contributor
 # opts in by running the target.
-vnu: ensure-bash warn-java warn-curl
+vnu: ensure-bash warn-java warn-curl warn-tar
 	@set -eu; \
 	dir=$$(bash tools/ci_install_vnu.sh); \
 	echo "vnu installed; add this to your shell to run the HTML gate:"; \
@@ -585,7 +946,7 @@ ensure-bash:
 	if ! command -v bash >/dev/null 2>&1; then \
 	  echo "ERROR: bash not on PATH (make clone-resembl and make setup run tools/ci_clone_resembl.sh and tools/ci_uv_sync.sh with it)."; \
 	  echo "Install it: e.g. apk add bash / apt install bash / dnf install bash"; \
-	  echo "Or clone the sibling resembl pin by hand (command below), then re-run make setup."; \
+	  echo "Install bash, then run 'make clone-resembl' (verifies the resembl pin) and re-run make setup."; \
 	  exit 1; \
 	fi
 
@@ -599,6 +960,35 @@ ensure-git:
 	  exit 1; \
 	fi
 
+# The BinSync tests skipif on git (whole-module in test_binsync_cli.py and
+# test_binsync_init.py); without this preflight a green full-suite run
+# never names that the files skipped. Warn only, like warn-clang: a
+# contributor without git still gets the rest of the suite.
+warn-git:
+	@set -eu; \
+	if ! command -v git >/dev/null 2>&1; then \
+	  echo "SKIPPED-git: git not on PATH (BinSync tests skip; tests/test_binsync_cli.py, tests/test_binsync_init.py)"; \
+	  echo "Install it before running the full suite: apt install git / pacman -S git / dnf install git"; \
+	elif ! git --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-git: git launcher present but broken (BinSync tests skip; tests/test_binsync_cli.py, tests/test_binsync_init.py)"; \
+	  echo "Install a working git before running the full suite: apt install git / pacman -S git / dnf install git"; \
+	fi
+
+# One drift-gate case in tests/test_ci_pins.py skips without jq (CI
+# installs it beside gh); without this preflight a green local run
+# never names that the case skipped. Warn only, like warn-git.
+# A broken binary on PATH passes ``command -v`` while the drift-gate
+# case still cannot run jq, so probe that it runs, like warn-git.
+warn-jq:
+	@set -eu; \
+	if ! command -v jq >/dev/null 2>&1; then \
+	  echo "SKIPPED-jq: jq not on PATH (toolchain drift-gate test skips; tests/test_ci_pins.py)"; \
+	  echo "Install it before running the full suite: apt install jq / pacman -S jq / dnf install jq"; \
+	elif ! jq --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-jq: jq launcher present but broken (toolchain drift-gate test skips; tests/test_ci_pins.py)"; \
+	  echo "Install a working jq before running the full suite: apt install jq / pacman -S jq / dnf install jq"; \
+	fi
+
 # curl downloads the pinned biome/vnu validators (make biome / make vnu).
 # Warn only: the installers hard-fail naming curl themselves; this
 # preflight moves the message to the first documented step (doctor/setup).
@@ -607,6 +997,15 @@ warn-curl:
 	if ! command -v curl >/dev/null 2>&1; then \
 	  echo "WARNING: curl not on PATH; 'make biome' and 'make vnu' download the pinned validators with it."; \
 	  echo "Install it before those targets: e.g. apt install curl / pacman -S curl / dnf install curl"; \
+	fi
+
+# `make vnu` extracts the validator tarball with tar; without it the helper
+# fails mid-install. Warn only, like curl: doctor/setup name it up front.
+warn-tar:
+	@set -eu; \
+	if ! command -v tar >/dev/null 2>&1; then \
+	  echo "WARNING: tar not on PATH; 'make vnu' extracts the pinned validator tarball with it."; \
+	  echo "Install it before that target: e.g. apt install tar / pacman -S tar / dnf install tar"; \
 	fi
 
 # Clone sibling resembl pin matching CI and uv.lock into ../resembl
@@ -619,13 +1018,13 @@ clone-resembl: ensure-bash ensure-git
 # GIT_DIR must not change what the locked sync builds (python-flirt compiles
 # from source here), and TZ/LC_ALL/HASHSEED stay pinned so a rebuilt helper
 # cache matches CI's.
-setup: ensure-resembl ensure-bash ensure-git warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-java warn-curl warn-uv-version
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+setup: ensure-resembl ensure-bash ensure-git warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-java warn-curl warn-tar warn-uv-version
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		bash tools/ci_uv_sync.sh --locked --all-extras --group similarity $(UV_SYNC_EXTRA)
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c $(UV_SYNC_EXTRA)
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen pre-commit install
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups pre-commit install
 
 # Add a dependency.  `uv add` is the only way a new one may land: it edits
 # pyproject.toml and uv.lock together, and `make setup` / CI sync with
@@ -649,7 +1048,7 @@ add-dep: warn-uv-version
 	  echo "Wraps 'uv add --bounds major', which writes pyproject.toml and uv.lock together."; \
 	  exit 2; \
 	fi
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv add --bounds major $(ADD_DEP_SPEC)
 	@echo ""
@@ -674,13 +1073,13 @@ add-dep: warn-uv-version
 # missing selected environment is a refusal or warning and is not probed.
 ensure-extras: ensure-uv
 	@if [ -d "$${UV_PROJECT_ENVIRONMENT:-.venv}" ]; then \
-	  env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 	    SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-	    uv run --frozen --no-sync python tools/require_extras.py --context=ty $(RESEMBL_DIR); \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) --no-sync python tools/require_extras.py --context=ty $(RESEMBL_DIR); \
 	else \
-	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra"; \
-	  echo "and the 'similarity' group cannot be checked."; \
-	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run."; \
+	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"; \
+	  echo "extras, 'similarity' and 'm2c' groups cannot be checked."; \
+	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run."; \
 	  exit 1; \
 	fi
 
@@ -689,16 +1088,16 @@ ensure-extras: ensure-uv
 # groups and never the optional extras) has neither group, so the prove and
 # similarity tests skip and `make test` / `make coverage` report a green suite
 # that never exercised the code CI's test job runs.  CI syncs
-# --all-extras --group similarity, so refusing here is parity, not strictness.
+# --all-extras --group similarity --group m2c, so refusing here is parity, not strictness.
 ensure-test-extras: ensure-uv
 	@if [ -d "$${UV_PROJECT_ENVIRONMENT:-.venv}" ]; then \
-	  env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 	    SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-	    uv run --frozen --no-sync python tools/require_extras.py --context=test $(RESEMBL_DIR); \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) --no-sync python tools/require_extras.py --context=test $(RESEMBL_DIR); \
 	else \
-	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra"; \
-	  echo "and the 'similarity' group cannot be checked."; \
-	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run."; \
+	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"; \
+	  echo "extras, 'similarity' and 'm2c' groups cannot be checked."; \
+	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run."; \
 	  exit 1; \
 	fi
 
@@ -707,13 +1106,13 @@ ensure-test-extras: ensure-uv
 # there.  The skip reason the affected tests print names the same fix.
 warn-test-extras: ensure-uv
 	@if [ -d "$${UV_PROJECT_ENVIRONMENT:-.venv}" ]; then \
-	  env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 	    SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-	    uv run --frozen --no-sync python tools/require_extras.py --context=test --soft $(RESEMBL_DIR); \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) --no-sync python tools/require_extras.py --context=test --soft $(RESEMBL_DIR); \
 	else \
-	  echo "WARNING: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra"; \
-	  echo "and the 'similarity' group cannot be checked."; \
-	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run."; \
+	  echo "SKIPPED-extras: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"; \
+	  echo "extras, 'similarity' and 'm2c' groups cannot be checked."; \
+	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run."; \
 	fi
 
 # Whole-environment preflight. Installs nothing and leaves .venv intact.
@@ -721,14 +1120,15 @@ warn-test-extras: ensure-uv
 # Missing ../resembl or venv extras alone exit 0 and name the setup targets.
 doctor:
 	@set -u; \
-	rc=0; setup_rc=0; uv_rc=0; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy warn-vnu warn-java warn-curl ensure-extras; do \
+	rc=0; setup_rc=0; uv_rc=0; resembl_rc=0; extras_rc=0; \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv $(UV_VERSION) on PATH (CI pin)" ;; \
 	    ensure-resembl) label="sibling resembl at $(RESEMBL_DIR)" ;; \
 	    ensure-bash) label='bash on PATH (clone-resembl, setup, smoke-wheel, biome, vnu)' ;; \
 	    ensure-git) label='git on PATH (clone-resembl, build, pr-check)' ;; \
+	    warn-git) label='git on PATH (BinSync tests)' ;; \
 	    ensure-nasm) label='nasm on PATH (make test; optional for test-one)' ;; \
 	    ensure-bun) label="bun $(BUN_VERSION) or node on PATH (CI pin / fallback; dashboard interaction tests; optional for test-one)" ;; \
 	    ensure-unshare-build) label='cc, pkg-config and json-c (native runner tests)' ;; \
@@ -738,12 +1138,25 @@ doctor:
 	    warn-yamllint) label='yamllint on PATH (pre-commit YAML hook)' ;; \
 	    warn-biome) label='biome on PATH (pre-commit dashboard-JS hook)' ;; \
 	    warn-clang) label='clang on PATH (multi-arch fixture assembly)' ;; \
+	    warn-cmake) label='cmake on PATH (generated-toolchain tests)' ;; \
+	    warn-objdump) label='objdump/nm/strip on PATH (binutils; objdump parse + stripped-ELF tests)' ;; \
 	    warn-clang-format) label='clang-format on PATH (C format check, CI lint job; make check)' ;; \
 	    warn-clang-tidy) label='clang-tidy on PATH (C analysis check, CI lint job; make check)' ;; \
+	    warn-gcc) label='gcc on PATH (C sanitizer check, CI lint job; make check)' ;; \
+	    ensure-local-gates) label='all CI gate tools (clang-format/tidy, gcc, biome, shellcheck, yamllint, cc+pkg-config/json-c; required by make all/pr-check)' ;; \
 	    warn-vnu) label='vnu on PATH (W3C validation of the HTML surfaces)' ;; \
 	    warn-java) label='java on PATH (JDK for make vnu)' ;; \
 	    warn-curl) label='curl on PATH (make biome, make vnu downloads)' ;; \
-	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl)" ;; \
+	    warn-tar) label='tar on PATH (make vnu archive extraction)' ;; \
+	    warn-jq) label='jq on PATH (toolchain drift-gate test)' ;; \
+	    warn-objconv) label='objconv on PATH or vendored tools/objconv/objconv (OMF-to-COFF tests)' ;; \
+	    warn-pdbutil) label='llvm-pdbutil on PATH (PDB export tests)' ;; \
+	    warn-kuna) label='kuna on PATH (Kuna decompiler tests)' ;; \
+	    warn-mingw) label='MinGW gcc on PATH (MinGW-dependent tests)' ;; \
+	    warn-openssl) label='openssl on PATH (tests/test_ops.py)' ;; \
+	    warn-diec) label='diec on PATH (Detect It Easy tests; tests/test_toolchain_detect.py)' ;; \
+	    warn-toolchains) label='recompile-toolchains checkout (toolchain catalog, MSVC 1.52, Delphi image tests)' ;; \
+	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl, m2c)" ;; \
 	  esac; \
 	  case $$check in \
 	    ensure-resembl|ensure-extras) bucket=setup ;; \
@@ -756,7 +1169,8 @@ doctor:
 	    warn-uv-version|ensure-resembl|ensure-extras) \
 	      if [ $$uv_rc -ne 0 ]; then \
 	        case $$check in \
-	          ensure-resembl|ensure-extras) setup_rc=1 ;; \
+	          ensure-resembl) setup_rc=1; resembl_rc=1 ;; \
+	          ensure-extras) setup_rc=1; extras_rc=1 ;; \
 	          *) rc=1 ;; \
 	        esac; \
 	        printf 'SKIP  %s (needs uv; re-run make doctor once uv is installed)\n' "$$label"; \
@@ -774,6 +1188,8 @@ doctor:
 	  fi; \
 	  if [ $$st -ne 0 ]; then \
 	    if [ "$$bucket" = host ]; then rc=1; else setup_rc=1; fi; \
+	    if [ $$check = ensure-resembl ]; then resembl_rc=1; fi; \
+	    if [ $$check = ensure-extras ]; then extras_rc=1; fi; \
 	  fi; \
 	done; \
 	if [ $$rc -ne 0 ]; then \
@@ -784,36 +1200,47 @@ doctor:
 	if [ $$setup_rc -ne 0 ]; then \
 	  echo 'host tools ok: the sibling resembl checkout and the venv extras are what the'; \
 	  echo 'bootstrap steps install, so this host is ready for them:'; \
-	  echo "  make clone-resembl    # sibling resembl at $(RESEMBL_DIR)"; \
-	  echo '  make setup            # locked sync (extras + similarity) + pre-commit hooks'; \
+	  if [ "$$resembl_rc" -ne 0 ]; then \
+	    echo "  make clone-resembl    # sibling resembl at $(RESEMBL_DIR)"; \
+	  fi; \
+	  if [ "$$extras_rc" -ne 0 ]; then \
+	    echo '  make setup            # locked sync (extras + similarity + m2c) + pre-commit hooks'; \
+	  fi; \
 	  echo 'Then re-run make doctor, which then reports the host tools alone.'; \
 	else \
-	  echo 'environment ready: run make setup, then make test-one T=tests/test_annotation_roundtrip.py'; \
+	  echo 'environment ready: run make test-one T=<file-or-node-id> (e.g. tests/test_annotation_roundtrip.py); make setup is unnecessary until extras are missing'; \
 	fi
 
 # Run tests.  Match CI: a TTY / FORCE_COLOR / GITHUB_ACTIONS makes Rich/typer
 # emit ANSI, which splits numbers and option names and breaks assertions on
 # help/status text.  The pytest plugin ``pytest_ansi_env`` sets the same
-# trio for bare ``uv run pytest``; export here too so the recipe stays
+# trio for bare ``uv run --frozen pytest``; export here too so the recipe stays
 # self-documenting and covers any non-pytest child processes.  Pin
 # SOURCE_DATE_EPOCH to the Makefile-resolved committer timestamp (or 0):
 # tests that compile C embed `__DATE__`/`__TIME__` expansions whose bytes
 # otherwise depend on the wall clock and the host timezone, so a bare run
-# here would cache different objects than CI's pinned run.
-test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
+# here would cache different objects than CI's pinned run. The CPATH-family
+# scrub (CPATH/C_INCLUDE_PATH/…) matches the c-*-check recipes: an ambient
+# include or compiler-path variable would otherwise leak into the cc
+# subprocesses tests spawn and change the objects they build.
+# The gen-fixtures + idempotency gates run after the suite so a green
+# `make test` matches CI's test job (coverage owns the floor there;
+# `make coverage` still runs only the suite under slipcover).
+test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-cmake warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-git ensure-uv ensure-test-extras
 	mkdir -p build/coverage
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen pytest tests/ -v -rs --tb=short --durations=50 --junitxml=build/coverage/junit-test.xml
+		uv run --frozen --managed-python --python $(PYTHON_PIN) pytest tests/ -v -rs --tb=short --durations=50 --junitxml=build/coverage/junit-test.xml
+	@$(MAKE) --no-print-directory gen-fixtures-check idempotency-check
 
 # Fast edit-test loop: one file or pytest node id.  Only warns about the host
 # deps (nasm, bun, patch, cc/json-c): their tests skip without those binaries,
 # so unrelated files still run. `--durations` plus the kept junit record
 # per-test times as `make test` does (without them a growing test leaves only
-# a log line); the defaults precede $(FLAGS), so a FLAGS `--junitxml=` /
-# `--durations=` still wins (pytest keeps the last value).
+# a log line); $(FLAGS) follows every default, so a FLAGS `--junitxml=` /
+# `--durations=` / `--tb=` / `-q` still wins (pytest keeps the last value).
 TEST_ONE_JUNITXML ?= build/coverage/junit-test-one.xml
-test-one: ensure-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang ensure-uv warn-test-extras
+test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-cmake warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
 	@if [ -z "$(T)" ]; then \
 	  echo "ERROR: make test-one needs a target (empty T would run the full suite)."; \
 	  echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
@@ -825,13 +1252,117 @@ test-one: ensure-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-c
 	  -*) \
 	    echo "ERROR: make test-one T must be a path or nodeid, not a pytest option."; \
 	    echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
-	    echo "Pass pytest options with FLAGS=..., e.g. FLAGS=\"-k roundtrip\"."; \
+	    echo "Pass pytest options with FLAGS=..., e.g. FLAGS=\"-k single_value\"."; \
 	    exit 1 ;; \
-	esac
-	mkdir -p build/coverage
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	esac; \
+	t_items_file=$$(mktemp); \
+	printf '%s\n' '$(T)' > $$t_items_file.input; \
+	while IFS= read -r t_only; do [ -n "$$t_only" ] || continue; \
+	  t_path=$$(printf '%s' "$$t_only" | cut -d: -f1); \
+	  t_suffix=$$(printf '%s' "$$t_only" | sed 's/^[^:]*:://'); \
+	  case "$$t_path" in \
+	    -*|*/*|*.py) \
+	      if [ ! -e "$$t_path" ] && [ -e "tests/$$t_path" ]; then \
+	        t_path="tests/$$t_path"; \
+	      fi; \
+	      if [ ! -e "$$t_path" ]; then \
+	        echo "ERROR: make test-one T='$(T)' does not exist (checked '$$t_path')."; \
+	        echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
+	        echo "       make test-one T=tests/test_dashboard.py::TestSummaryRequests"; \
+	        echo "Find tests with: ls tests/test_*.py, or narrow with FLAGS=\"-k <expr>\"."; \
+	        exit 1; \
+	      fi; \
+	      case "$$t_only" in \
+	        *::*) \
+	          t_head=$$(printf '%s' "$$t_suffix" | cut -d: -f1 | cut -d'[' -f1); \
+	          if ! grep -qE "(^|[[:space:]])(class|def)[[:space:]]+$$t_head([[:space:](:]|$$)" "$$t_path" 2>/dev/null; then \
+	            echo "ERROR: make test-one T='$$t_only' names '$$t_head', which '$$t_path' does not define."; \
+	            echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
+	            echo "       make test-one T=tests/test_dashboard.py::TestSummaryRequests"; \
+	            echo "Find tests with: grep -n '^def test_\\|^class Test' $$t_path, or FLAGS=\"-k <expr>\"."; \
+	            exit 1; \
+	          fi; \
+	          t_item="$$t_path::$$t_suffix" ;; \
+	        *) t_item="$$t_path" ;; \
+	      esac; \
+	      printf '%s\n' "$$t_item" >> $$t_items_file ;; \
+	    *) \
+	      if [ ! -e "$$t_only" ] && [ ! -e "$$t_path" ] && [ ! -e "tests/$$t_path" ]; then \
+	        echo "ERROR: make test-one T='$(T)' does not exist (checked '$$t_path', 'tests/$$t_path')."; \
+	        echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
+	        echo "       make test-one T=tests/test_dashboard.py::TestSummaryRequests"; \
+	        echo "Find tests with: ls tests/test_*.py, or narrow with FLAGS=\"-k <expr>\"."; \
+	        exit 1; \
+	      fi; \
+	      printf '%s\n' "$$t_only" >> $$t_items_file ;; \
+	  esac; \
+	done < $$t_items_file.input; \
+	set --; \
+	while IFS= read -r t_item; do set -- "$$@" "$$t_item"; done < $$t_items_file; \
+	rm -f $$t_items_file $$t_items_file.input; \
+	mkdir -p build/coverage; \
+	set +e; \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen pytest $(T) --durations=20 --junitxml=$(TEST_ONE_JUNITXML) $(FLAGS) -v -rs --tb=short
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev pytest "$$@" --durations=20 --junitxml=$(TEST_ONE_JUNITXML) -v -rs --tb=short $(FLAGS); \
+	pytest_rc=$$?; \
+	set -e; \
+	if [ $$pytest_rc -eq 5 ]; then \
+	  echo "ERROR: make test-one collected no tests (T='$(T)' FLAGS='$(FLAGS)'); the filter named nothing that ran. Re-run with a -k expr matching a test in $(T), or T=<file>::<test>. (junit: $(TEST_ONE_JUNITXML))" >&2; \
+	fi; \
+	exit $$pytest_rc
+
+# Re-run only the failures recorded by the last pytest run (--lf).
+# test-one/test share the default cacheprovider, so .pytest_cache/v/cache/
+# lastfailed names them; with no failures recorded this refuses instead of
+# silently collecting the whole suite. A stale id (renamed/removed test or a
+# parametrize id whose size moved) also refuses: pytest --lf falls back to
+# the whole suite when none of the cached ids match current collection, and
+# nodeids is equally stale, so the recipe re-collects the failing files and
+# refuses when none of the cached ids survives. The final run names the
+# live ids explicitly (pytest would keep the stale tail: its pruning only
+# drops selected ids) and truncates lastfailed first, so a still-failing
+# rerun re-records exactly the live ids instead of the stale ones.
+# FLAGS follows every default, as in test-one, so a caller's
+# --junitxml=/--durations=/--tb=/-q still wins.
+test-failed: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-cmake warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
+	@if [ ! -f .pytest_cache/v/cache/lastfailed ]; then \
+	  echo "ERROR: make test-failed needs a recorded failure (.pytest_cache/v/cache/lastfailed missing)."; \
+	  echo "Run 'make test' or 'make test-one T=<node>' first; test-failed reruns only its failures."; \
+	  exit 1; \
+	fi; \
+	if ! grep -q '"' .pytest_cache/v/cache/lastfailed; then \
+	  echo "ERROR: make test-failed found no recorded failures (lastfailed is empty)."; \
+	  echo "The last pytest run passed; nothing to rerun."; \
+	  exit 1; \
+	fi; \
+	lf_ids=$$(sed -n 's/^[[:space:]]*"\([^"]*\)".*/\1/p' .pytest_cache/v/cache/lastfailed); \
+	lf_files=$$(printf '%s\n' "$$lf_ids" | cut -d: -f1 | sort -u); \
+	lf_collect=$$(mktemp); \
+	env -u CPATH -u PYTHONPATH -u PYTHONHOME -u GIT_DIR -u GIT_WORK_TREE \
+	  uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev \
+	  pytest $$lf_files --collect-only -q >$$lf_collect 2>&1 || true; \
+	lf_stale=""; lf_live=0; \
+	lf_ids_file=$$(mktemp); printf '%s\n' "$$lf_ids" > $$lf_ids_file; lf_items_file=$$(mktemp); : > $$lf_items_file; \
+	while IFS= read -r lf_id; do \
+	  if grep -Fqx "$$lf_id" $$lf_collect; then lf_live=1; printf '%s\n' "$$lf_id" >> $$lf_items_file; else lf_stale="$$lf_stale $$lf_id"; fi; \
+	done < $$lf_ids_file; \
+	set --; while IFS= read -r lf_item; do set -- "$$@" "$$lf_item"; done < $$lf_items_file; \
+	rm -f $$lf_collect $$lf_ids_file $$lf_items_file; \
+	if [ $$lf_live -eq 0 ]; then \
+	  echo "ERROR: make test-failed recorded failures no longer exist (stale lastfailed:$${lf_stale})."; \
+	  echo "'pytest --lf' would fall back to the whole suite; re-run the failing test first"; \
+	  echo "('make test' or 'make test-one T=<node>') to record a fresh failure."; \
+	  exit 1; \
+	fi; \
+	if [ -n "$$lf_stale" ]; then \
+	  echo "SKIPPED-stale-failures:$$lf_stale (renamed or removed since the last run; rerunning the live ones)"; \
+	fi; \
+	mkdir -p build/coverage; \
+	printf '{}' > .pytest_cache/v/cache/lastfailed; \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev pytest "$$@" --durations=20 --junitxml=$(TEST_ONE_JUNITXML) -v -rs --tb=short $(FLAGS)
 
 # Coverage floor (AGENTS.md: ratchet up, never down).  slipcover ignores
 # [tool.slipcover] fail_under, so the floor is passed on the command line.
@@ -839,41 +1370,86 @@ test-one: ensure-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-c
 # pytest process per shard, and merges the results. Slipcover undercounts
 # coverage when pytest uses xdist inside a shard. COVERAGE_TIMINGS_DIR,
 # when CI restored the previous run's junit records there, balances the
-# shards by those times instead of byte size; unset (local) reads and
-# clears the previous run in build/coverage as before.
+# shards by those times instead of byte size; unset (local) reads the
+# previous run in build/coverage (shard records plus `make test`'s
+# junit-test.xml, consumed after reading) and clears the shard ones.
 COVERAGE_TIMINGS_DIR ?=
-coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-cmake warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-git ensure-uv ensure-test-extras
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen python tools/coverage_shards.py --fail-under $(COV_FLOOR) $(if $(COVERAGE_TIMINGS_DIR),--timings-dir $(COVERAGE_TIMINGS_DIR),)
+		uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/coverage_shards.py --fail-under $(COV_FLOOR) $(if $(COVERAGE_TIMINGS_DIR),--timings-dir $(COVERAGE_TIMINGS_DIR),)
 
 # Run linting.  The path is `.` (ruff's default, the same scope the
 # pre-commit `ruff-check` hook resolves filenames against) rather than an
 # explicit src/ tests/ tools/ list: a new top-level Python script would
 # otherwise be invisible to the CI gate while the local hook still flagged it.
 # Gitignored scratch trees are excluded in [tool.ruff] extend-exclude.
-lint: ensure-resembl ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+# Depend on `format-check` so the local gate covers both halves of CI
+# lint job's first step (ruff check, ruff format check) with one command.
+lint: format-check warn-resembl ensure-uv
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen ruff check .
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev ruff check .
+# Apply safe ruff fixes (same scope/flags as `lint`'s check, plus `--fix`),
+# then write formatting: `make lint` is `ruff check` + `ruff format --check`,
+# so fixing only the check half left format drift failing the next `make lint`.
+# Auto-fixable findings like an unsorted `__all__` otherwise need a hand-run
+# `ruff check --fix` that `make help` never mentions. Unsafe fixes stay manual:
+# re-run `make lint`.
+fix: format biome-format warn-resembl ensure-uv
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev ruff check --fix .
 
-# Run formatting.  Same scope as `lint` (`.`), minus docs/: `ruff format .`
-# also reformats the Python snippets inside docs/*.md, which the pre-commit
-# ruff-format hook (types: [python]) never sees, so a docs snippet would be
-# rewritten locally and only fail the gate here.  Excluding docs/ from the
-# path, rather than listing src/ tests/ tools/, keeps the gate over every other
-# Python file, so a new top-level script is formatted and checked by the same
-# commands the local hook runs.
-format: ensure-resembl ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+
+# Run formatting.  Same scope as `lint` (`.`): docs/ is excluded in
+# pyproject.toml's extend-exclude (its Markdown Python snippets are never
+# rewritten, matching the pre-commit ruff-format hook), so a bare
+# `ruff format .` and this target check the same files.  Listing `.`
+# rather than src/ tests/ tools/ keeps a new top-level script in the gate.
+format: warn-resembl ensure-uv
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen ruff format . --exclude docs
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev ruff format .
 
 # Verify formatting without mutating the source tree
-format-check: ensure-resembl ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+format-check: warn-resembl ensure-uv
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen ruff format --check . --exclude docs
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev ruff format --check .
+
+# Dashboard-JS gate (biome.json includes). Mirrors the pre-commit
+# biome-check hook and `make check`'s inline copy: warns and skips
+# without biome (see warn-biome); CI installs the pin so it blocks there.
+# biome-format writes; biome-check only reports. `biome` alone installs
+# the pinned CLI (see below).
+biome-check: warn-biome
+	@set -eu; \
+	if command -v biome >/dev/null 2>&1; then \
+	  biome check; \
+	else \
+	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
+	fi
+
+biome-format: warn-biome
+	@set -eu; \
+	if command -v biome >/dev/null 2>&1; then \
+	  biome check --write; \
+	else \
+	  echo "SKIPPED-biome-format: biome not on PATH (run 'make biome' to install the pin)"; \
+	fi
+
+# Verify every dashboard JS file is biome-clean (same check the
+# biome-check pre-commit hook runs: biome.json selects the includes).
+# Warns and skips when biome is absent, matching the other native
+# gates; CI's pre-commit job installs it so the check is blocking there.
+biome-format-check:
+	@set -eu; \
+	if command -v biome >/dev/null 2>&1; then \
+	  LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) biome check; \
+	else \
+	  echo "SKIPPED-biome: biome not on PATH; dashboard-JS check skipped (see warn-biome; CI's pre-commit job installs it)"; \
+	fi
 
 # Verify every shipped C source is clang-formatted (see .clang-format),
 # derived from `find src -name '*.c' | LC_ALL=C sort` like c-unoptimized-check, so a new
@@ -902,6 +1478,8 @@ clang-tidy-check:
 	  for c_src in "$$@"; do \
 	    env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	      -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	      -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
+	      -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
 	      LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) clang-tidy "$$c_src" -- -std=c11; \
 	  done; \
 	else \
@@ -919,68 +1497,292 @@ clang-tidy-check:
 # -Wvla/-Wwrite-strings/-Wfloat-equal/-Wredundant-decls/-Wunused-macros/
 # -Wmissing-declarations/-Wmissing-prototypes/-Wimplicit-fallthrough/
 # -Wunreachable-code/-Waggregate-return/-Wpadded/-Wpacked/-Wnested-externs/
-# -Woverlength-strings/-Wdate-time verified clean (gcc and clang cc) on the
-# shipped source (2026-12). Only flags both compilers accept without
-# -Werror=unknown-warning-option join: gcc-only options would fail a
+# -Woverlength-strings/-Wdate-time/-Wconversion/-Wsign-conversion/
+# -Wstrict-aliasing=2/-Wtautological-compare/-Wtype-limits/-Wsign-compare/
+# -Wfloat-conversion/-Wmissing-field-initializers/-Wswitch-enum/
+# -Wformat-nonliteral/-Wformat-security/-Wnonnull/-Wsequence-point/
+# -Wduplicate-decl-specifier/-Wempty-body/-Wenum-compare/-Winit-self/
+# -Wmissing-braces/-Wuninitialized/-Wreturn-local-addr/-Wformat-overflow/
+# -Wformat-truncation/-Wswitch/-Wmain/-Wpointer-arith/
+# -Wsizeof-pointer-memaccess/-Wshift-negative-value/-Wmisleading-indentation/
+# -Woverride-init/-Wunused-parameter/-Wunused-variable/-Wunused-function/
+# -Wunused-but-set-variable/-Wunused-but-set-parameter/
+# -Wmissing-format-attribute/-Warray-bounds/-Wshift-overflow/
+# -Wfree-nonheap-object verified
+# clean (gcc and clang cc) on the shipped source (2026-12). Only flags both
+# compilers accept without -Werror=unknown-warning-option join: gcc-only
+# options would fail a
 # clang cc and vice versa.
-# -fsyntax-only installs nothing and leaves the -O2 output untouched.
+# Compile to a temp object, never -fsyntax-only (that stops before
+# code generation, so an -O0 backend error or crash passes unchecked);
+# the temp dir installs nothing and leaves the -O2 output untouched.
 # -U_FORTIFY_SOURCE drops the coupled define; distro specs may still
 # inject fortify, whose #warning is not -Werror here (no -Werror=cpp).
 # Warns and skips without cc/pkg-config/json-c, like the other native
 # gates; CI's test job installs them, so the check is blocking there.
+# Edit loop (`make c-fast`): compile one shipped C source at -O0 to a
+# temp object (same recipe as c-unoptimized-check), link+usage-run it
+# when it is the shipped binary, and run one named test
+# (T=, default the compiler_exit_125_preserved test). `make c-fast
+# C_SRC=src/rebrew/compiler/unshare_runner.c` is the one-file case;
+# `make c-fast C_SRC=all` compiles every shipped source (the gate
+# form). Installs nothing: the cached -O2 helper and every other
+# output stay untouched, and an empty output directory stays empty.
+# -O2/-O1 gates stay in `make all`/CI; this loop is the fast -O0
+# answer, never a shipped-mode figure.
+C_FAST_TEST ?= tests/test_unshare.py
+C_FAST_FLAGS ?= -k compiler_exit_125_preserved
+C_SRC ?= src/rebrew/compiler/unshare_runner.c
+c-fast:
+	@set -eu; \
+	if [ "$(C_SRC)" = "all" ]; then \
+	  $(MAKE) --no-print-directory c-unoptimized-check; \
+	elif ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 \
+	    || ! pkg-config --exists json-c; then \
+	  echo "SKIPPED-c-fast-compile: cc/pkg-config/json-c not available; -O0 compile skipped (see warn-unshare-build; CI installs them)"; \
+	else \
+	  case "$(C_SRC)" in \
+	    src/*.c) ;; \
+	    *) echo "ERROR: C_SRC=$(C_SRC) is not a shipped C source (src/*.c); use C_SRC=all for every shipped source" >&2; exit 1 ;; \
+	  esac; \
+	  [ -f "$(C_SRC)" ] || { echo "ERROR: C_SRC=$(C_SRC) does not exist" >&2; exit 1; }; \
+	  tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	  echo "cc -O0 (unoptimized): $(C_SRC)"; \
+	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	    -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	    -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
+	    -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
+	    LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
+	    cc -O0 -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wdate-time -Wconversion -Wsign-conversion -Wstrict-aliasing=2 -Wtautological-compare -Wtype-limits -Wsign-compare -Wfloat-conversion -Wmissing-field-initializers -Wswitch-enum -Wformat-nonliteral -Wformat-security -Wnonnull -Wsequence-point -Wduplicate-decl-specifier -Wempty-body -Wenum-compare -Winit-self -Wmissing-braces -Wuninitialized -Wreturn-local-addr -Wformat-overflow -Wformat-truncation -Wswitch -Wswitch-default -Wbad-function-cast -Wmain -Wpointer-arith -Wsizeof-pointer-memaccess -Wshift-negative-value -Wmissing-format-attribute -Warray-bounds -Wshift-overflow -Wfree-nonheap-object -Wmisleading-indentation -Woverride-init -Wunused-parameter -Wunused-variable -Wunused-function -Wunused-but-set-variable -Wunused-but-set-parameter -Werror -U_FORTIFY_SOURCE -std=c11 -c \
+	    "$(C_SRC)" -o "$$tmp/$$(basename "$(C_SRC)" .c).o" $$(pkg-config --cflags json-c); \
+	fi
+	@set -eu; \
+	if [ "$(C_SRC)" != "src/rebrew/compiler/unshare_runner.c" ] && [ "$(C_SRC)" != "all" ]; then \
+	  echo "c-fast: $(C_SRC) is compile-only (not the shipped binary); link+usage smoke skipped"; \
+	elif command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
+	    && pkg-config --exists json-c; then \
+	  tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	    -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	    -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
+	    -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
+	    LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
+	    cc -O0 -U_FORTIFY_SOURCE -fno-ident -Wl,--build-id=none -std=c11 -Wall -Wextra -Werror \
+	    -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. \
+	    src/rebrew/compiler/unshare_runner.c -o "$$tmp/runner" \
+	    $$(pkg-config --cflags --libs json-c); \
+	  out=$$("$$tmp/runner" 2>&1) && rc=0 || rc=$$?; \
+	  printf '%s\n' "$$out"; \
+	  [ "$$rc" -eq 125 ] || { echo "ERROR: -O0 helper usage run exited $$rc, want 125" >&2; exit 1; }; \
+	  case "$$out" in *"usage: rebrew-unshare"*) ;; *) echo "ERROR: -O0 helper usage run did not print usage" >&2; exit 1 ;; esac; \
+	else \
+	  echo "SKIPPED-c-fast-link: cc/pkg-config/json-c not available; -O0 link smoke skipped (see warn-unshare-build; CI installs them)"; \
+	fi
+	@$(MAKE) --no-print-directory test-one T="$(C_FAST_TEST)" FLAGS="$(C_FAST_FLAGS)"
+
+# Per-source compile cost: median CPU (child rusage) + wall over 5
+# compiles at -O0 and -O2 to a temp dir (tools/c_compile_cost.py
+# installs nothing). The checked-in baseline
+# (tools/c-compile-baseline.json, measured with the CI runner's gcc;
+# never under gitignored build/, so --check exits 2 on a clean
+# checkout only if the file is deleted)
+# is the gate (the only baseline record): the >25% budget verdicts on
+# every clean checkout. Every row names its cc --version, flags and sample count,
+# and the check refuses a baseline timed by another compiler, flag
+# set or count. It fails on >25% median CPU growth per source;
+# `C_COMPILE_REFRESH=1` regenerates that checked-in file in place
+# for a reviewable baseline update (commit the diff as its own
+# reviewed change);
+# CI then refreshes and diffs it, so a refresh can never launder
+# its own baseline in the same run that checks it.
+# C_COMPILE_BASELINE=<file> overrides the checked-in baseline and
+# checks against another baseline file instead.
+# New/removed sources are
+# listed only. Warns and skips without
+# gcc/cc, pkg-config and json-c, like the other native gates (the tool
+# times gcc, falling back to cc, like the shipped helper). `build/` is
+# gitignored, so a baseline refreshed only there could never be
+# committed and the budget would block nothing.
+C_COMPILE_BASELINE ?= tools/c-compile-baseline.json
+C_COMPILE_REFRESH ?=
+c-compile-cost: warn-resembl ensure-uv
+	@set -eu; \
+	if { command -v gcc >/dev/null 2>&1 || command -v cc >/dev/null 2>&1; } && command -v pkg-config >/dev/null 2>&1 \
+	    && pkg-config --exists json-c; then \
+	  if [ -n "$(C_COMPILE_REFRESH)" ]; then \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --output "$(or $(C_COMPILE_BASELINE),tools/c-compile-baseline.json)"; \
+	  elif [ -n "$(C_COMPILE_BASELINE)" ]; then \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --check "$(C_COMPILE_BASELINE)"; \
+	  else \
+	    echo "SKIPPED-c-compile-cost: no baseline and no refresh requested (set C_COMPILE_REFRESH=1)"; \
+	  fi; \
+	else \
+	  echo "SKIPPED-c-compile-cost: gcc/cc, pkg-config and json-c not available (see warn-unshare-build; CI installs them)"; \
+	fi
+
 c-unoptimized-check:
 	@set -eu; \
 	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
 	    && pkg-config --exists json-c; then \
 	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
 	  [ "$$#" -gt 0 ]; \
+	  tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	  for c_src in "$$@"; do \
 	    echo "cc -O0 (unoptimized): $$c_src"; \
 	    env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	      -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
-	      LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
-	      cc -O0 -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wdate-time -Werror -U_FORTIFY_SOURCE -std=c11 -fsyntax-only \
-	      "$$c_src" $$(pkg-config --cflags json-c); \
+	      -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
+	      -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
+	      LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
+	      cc -O0 -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wdate-time -Wconversion -Wsign-conversion -Wstrict-aliasing=2 -Wtautological-compare -Wtype-limits -Wsign-compare -Wfloat-conversion -Wmissing-field-initializers -Wswitch-enum -Wformat-nonliteral -Wformat-security -Wnonnull -Wsequence-point -Wduplicate-decl-specifier -Wempty-body -Wenum-compare -Winit-self -Wmissing-braces -Wuninitialized -Wreturn-local-addr -Wformat-overflow -Wformat-truncation -Wswitch -Wswitch-default -Wbad-function-cast -Wmain -Wpointer-arith -Wsizeof-pointer-memaccess -Wshift-negative-value -Wmissing-format-attribute -Warray-bounds -Wshift-overflow -Wfree-nonheap-object -Wmisleading-indentation -Woverride-init -Wunused-parameter -Wunused-variable -Wunused-function -Wunused-but-set-variable -Wunused-but-set-parameter -Walloca -Wstack-protector -Werror -U_FORTIFY_SOURCE -std=c11 -c \
+	      "$$c_src" -o "$$tmp/$$(basename "$$c_src" .c).o" $$(pkg-config --cflags json-c); \
 	  done; \
 	else \
 	  echo "SKIPPED-c-unoptimized: cc/pkg-config/json-c not available; unoptimized C check skipped (see warn-unshare-build; CI installs them)"; \
 	fi
 
-# Build the shipped namespace helper with ASan/UBSan and smoke its argument
-# handling, so a memory error in the one shipped C binary is a CI failure
-# rather than a helper crash. gcc, not cc: a clang cc without the sanitizer
-# runtime libraries (libclang_rt.asan) fails the link, while gcc ships its
-# runtime with build-essential. The no-argument run must print usage and
+# Compile every shipped C source in its shipped mode (-O2 with fortify,
+# in compiler/unshare.py) and link+smoke the one shipped binary, so an
+# error only the optimized build hits — a fortify abort, a link or
+# hardening-flag failure, a compiler crash at -O2 — fails a gate instead
+# of the first unshare-backend build that reaches it. The set is derived
+# (`find src -name '*.c' | LC_ALL=C sort`) like c-unoptimized-check, so a
+# new shipped .c enters this gate without a hand-kept list; only
+# unshare_runner.c links and runs (the shipped binary, in a temp dir:
+# this gate installs nothing and leaves any cached helper untouched),
+# every other source compiles to an object in that temp dir.
+# c-unoptimized-check compiles at -O0 without fortify and
+# c-sanitizer-check links at -O1 with sanitizers, so neither compiles the
+# shipped mode; the native unshare tests that would are skipped where
+# namespaces are unavailable. Warns and skips without
+# cc/pkg-config/json-c, like the other native gates; CI's lint job
+# installs them, so the check is blocking there.
+c-optimized-check:
+	@set -eu; \
+	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
+	    && pkg-config --exists json-c; then \
+	  tmp=$$(mktemp -d); \
+	  trap 'rm -rf "$$tmp"' EXIT; \
+	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
+	  [ "$$#" -gt 0 ]; \
+	  for c_src in "$$@"; do \
+	    echo "cc -O2 (optimized, shipped flags): $$c_src"; \
+	    if [ "$$c_src" = "src/rebrew/compiler/unshare_runner.c" ]; then \
+	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	        -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
+	        -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
+	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
+	        cc -O2 -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wconversion -Wsign-conversion -Wstrict-aliasing=2 -Wtautological-compare -Wtype-limits -Wsign-compare -Wfloat-conversion -Wmissing-field-initializers -Wswitch-enum -Wformat-nonliteral -Wformat-security -Wnonnull -Wsequence-point -Wduplicate-decl-specifier -Wempty-body -Wenum-compare -Winit-self -Wmissing-braces -Wuninitialized -Wreturn-local-addr -Wformat-overflow -Wformat-truncation -Wswitch -Wswitch-default -Wbad-function-cast -Wmain -Wpointer-arith -Wsizeof-pointer-memaccess -Wshift-negative-value -Wmissing-format-attribute -Warray-bounds -Wshift-overflow -Wfree-nonheap-object -Wmisleading-indentation -Woverride-init -Wunused-parameter -Wunused-variable -Wunused-function -Wunused-but-set-variable -Wunused-but-set-parameter -Walloca -Wstack-protector -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
+	        -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
+	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. \
+	        -fno-ident -Wdate-time -Wl,--build-id=none -s -std=c11 \
+	        "$$c_src" -o "$$tmp/runner" \
+	        $$(pkg-config --cflags --libs json-c); \
+	      out=$$("$$tmp/runner" 2>&1) && rc=0 || rc=$$?; \
+	      printf '%s\n' "$$out"; \
+	      [ "$$rc" -eq 125 ] || { echo "ERROR: helper usage run exited $$rc, want 125" >&2; exit 1; }; \
+	      case "$$out" in *"usage: rebrew-unshare"*) ;; *) echo "ERROR: helper usage run did not print usage" >&2; exit 1 ;; esac; \
+	    else \
+	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	        -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
+	        -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
+	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
+	        cc -O2 -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wconversion -Wsign-conversion -Wstrict-aliasing=2 -Wtautological-compare -Wtype-limits -Wsign-compare -Wfloat-conversion -Wmissing-field-initializers -Wswitch-enum -Wformat-nonliteral -Wformat-security -Wnonnull -Wsequence-point -Wduplicate-decl-specifier -Wempty-body -Wenum-compare -Winit-self -Wmissing-braces -Wuninitialized -Wreturn-local-addr -Wformat-overflow -Wformat-truncation -Wswitch -Wswitch-default -Wbad-function-cast -Wmain -Wpointer-arith -Wsizeof-pointer-memaccess -Wshift-negative-value -Wmissing-format-attribute -Warray-bounds -Wshift-overflow -Wfree-nonheap-object -Wmisleading-indentation -Woverride-init -Wunused-parameter -Wunused-variable -Wunused-function -Wunused-but-set-variable -Wunused-but-set-parameter -Walloca -Wstack-protector -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection \
+	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. \
+	        -fno-ident -Wdate-time -std=c11 -c \
+	        "$$c_src" -o "$$tmp/$$(basename "$$c_src" .c).o" \
+	        $$(pkg-config --cflags json-c); \
+	    fi; \
+	  done; \
+	else \
+	  echo "SKIPPED-c-optimized: cc/pkg-config/json-c not available; optimized C check skipped (see warn-unshare-build; CI installs them)"; \
+	fi
+
+# Build every shipped C source with ASan/UBSan; link and smoke only the
+# shipped namespace helper's argument handling, so a memory error in the
+# one shipped C binary is a CI failure rather than a helper crash (a new
+# shipped .c enters the compile set via the same `find` derivation as
+# c-unoptimized-check, without a hand-kept list). gcc, not cc: a clang
+# cc without the sanitizer runtime libraries (libclang_rt.asan) fails the
+# link, while gcc ships its runtime with build-essential. The no-argument
+# run must print usage and
 # exit 125 (main's contract) with no sanitizer report; leak detection is
 # off because the usage path exits without freeing and the shipped helper
 # runs to exit(125) on its error paths by design. Warns and skips without
 # gcc/pkg-config/json-c, like the other native gates; CI installs them.
+# The flags mirror the shipped helper in compiler/unshare.py (fortify,
+# stack protector, PIE, full RELRO, noexecstack, CET) plus the same
+# reproducibility knobs (-fno-ident, -Wdate-time, --build-id=none), so the
+# sanitizer run exercises the shipped hardening posture, not a -O1-only
+# build next to it; -O1 stays because fortify needs optimization.
 c-sanitizer-check:
 	@set -eu; \
 	if command -v gcc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
 	    && pkg-config --exists json-c; then \
 	  tmp=$$(mktemp -d); \
 	  trap 'rm -rf "$$tmp"' EXIT; \
-	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u LIBRARY_PATH \
-	    LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
-	    gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 \
-	    src/rebrew/compiler/unshare_runner.c -o "$$tmp/runner" \
-	    $$(pkg-config --cflags --libs json-c); \
-	  out=$$(ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$$tmp/runner" 2>&1) \
-	    && rc=0 || rc=$$?; \
-	  printf '%s\n' "$$out"; \
-	  case "$$out" in *Sanitizer*|*runtime\ error*) echo "ERROR: sanitizer report in helper usage run" >&2; exit 1 ;; esac; \
-	  [ "$$rc" -eq 125 ] || { echo "ERROR: helper usage run exited $$rc, want 125" >&2; exit 1; }; \
+	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
+	  [ "$$#" -gt 0 ]; \
+	  for c_src in "$$@"; do \
+	    echo "gcc -O1 (sanitizer): $$c_src"; \
+	    if [ "$$c_src" = "src/rebrew/compiler/unshare_runner.c" ]; then \
+	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	        -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
+	        -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
+	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
+	        gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wconversion -Wsign-conversion -Wstrict-aliasing=2 -Wtautological-compare -Wtype-limits -Wsign-compare -Wfloat-conversion -Wmissing-field-initializers -Wswitch-enum -Wformat-nonliteral -Wformat-security -Wnonnull -Wsequence-point -Wduplicate-decl-specifier -Wempty-body -Wenum-compare -Winit-self -Wmissing-braces -Wuninitialized -Wreturn-local-addr -Wformat-overflow -Wformat-truncation -Wswitch -Wswitch-default -Wbad-function-cast -Wmain -Wpointer-arith -Wsizeof-pointer-memaccess -Wshift-negative-value -Wmissing-format-attribute -Warray-bounds -Wshift-overflow -Wfree-nonheap-object -Wmisleading-indentation -Woverride-init -Wunused-parameter -Wunused-variable -Wunused-function -Wunused-but-set-variable -Wunused-but-set-parameter -Walloca -Wstack-protector -Werror \
+	        -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
+	        -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
+	        -fno-ident -Wdate-time -Wl,--build-id=none \
+	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. \
+	        "$$c_src" -o "$$tmp/runner" \
+	        $$(pkg-config --cflags --libs json-c); \
+	      out=$$(ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$$tmp/runner" 2>&1) \
+	        && rc=0 || rc=$$?; \
+	      printf '%s\n' "$$out"; \
+	      case "$$out" in *Sanitizer*|*runtime\ error*) echo "ERROR: sanitizer report in helper usage run" >&2; exit 1 ;; esac; \
+	      [ "$$rc" -eq 125 ] || { echo "ERROR: helper usage run exited $$rc, want 125" >&2; exit 1; }; \
+	      case "$$out" in *"usage: rebrew-unshare"*) ;; *) echo "ERROR: helper usage run did not print usage" >&2; exit 1 ;; esac; \
+	    else \
+	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	        -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
+	        -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
+	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
+	        gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wconversion -Wsign-conversion -Wstrict-aliasing=2 -Wtautological-compare -Wtype-limits -Wsign-compare -Wfloat-conversion -Wmissing-field-initializers -Wswitch-enum -Wformat-nonliteral -Wformat-security -Wnonnull -Wsequence-point -Wduplicate-decl-specifier -Wempty-body -Wenum-compare -Winit-self -Wmissing-braces -Wuninitialized -Wreturn-local-addr -Wformat-overflow -Wformat-truncation -Wswitch -Wswitch-default -Wbad-function-cast -Wmain -Wpointer-arith -Wsizeof-pointer-memaccess -Wshift-negative-value -Wmissing-format-attribute -Warray-bounds -Wshift-overflow -Wfree-nonheap-object -Wmisleading-indentation -Woverride-init -Wunused-parameter -Wunused-variable -Wunused-function -Wunused-but-set-variable -Wunused-but-set-parameter -Walloca -Wstack-protector -Werror \
+	        -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
+	        -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
+	        -fno-ident -Wdate-time -Wl,--build-id=none \
+	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. -c \
+	        "$$c_src" -o "$$tmp/$$(basename "$$c_src" .c).o" \
+	        $$(pkg-config --cflags json-c); \
+	    fi; \
+	  done; \
 	else \
 	  echo "SKIPPED-c-sanitizer: gcc/pkg-config/json-c not available; sanitizer check skipped (see warn-unshare-build; CI installs them)"; \
 	fi
 
 # Run pre-commit checks on all files.  Match CI workflow env so Rich/typer
 # ANSI cannot split option names when GITHUB_ACTIONS/FORCE_COLOR is set.
-check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check c-sanitizer-check ensure-resembl ensure-uv
+# The shipped-C compile gates (c-unoptimized/optimized/sanitizer) are not
+# prerequisites here: `make all` owns them (the CI lint job runs each once),
+# and `make pr-check` runs `all` before `check`, so every gate still runs.
+# Keeping them out of `check` stops a `make all && make check` sequence —
+# and the CI lint + pre-commit jobs on one push — from compiling the one
+# shipped .c three times per mode for the same commit.
+# clang-format-check / clang-tidy-check likewise run through the
+# clang-config hook on a .clang-format/.clang-tidy edit (and through
+# `make all` / the CI lint job otherwise), never as prerequisites here:
+# a prerequisite would pay each gate twice on a config edit and judge
+# the shipped C on every unrelated edit.
+check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy warn-gcc warn-resembl ensure-uv
 	@set -eu; \
 	if [ "$${SKIP:-}" ]; then \
 	  echo "SKIPPED-hooks: $$SKIP (from SKIP env; hooks skipped by pre-commit)"; \
+	  echo "SKIPPED-check-hooks: $$SKIP (make check adds no gate for skipped hooks; the owning job or 'make all' runs them)"; \
 	fi; \
 	missing=""; \
 	case ",$${SKIP:-}," in *",pytest,"*) ;; *) missing="pytest";; esac; \
@@ -988,35 +1790,45 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	  if [ "$$missing" ]; then missing="$$missing,idempotency-check"; else missing="idempotency-check"; fi ;; \
 	esac; \
 	if [ "$$missing" ]; then \
-	  echo "SKIPPED-pre-push: $$missing (pre-push hooks not run by 'make check'; run 'make test' to exercise them)"; \
+	  echo "SKIPPED-pre-push: $$missing (pre-push hooks not run by 'make check'; run 'make test' to exercise pytest and 'make idempotency-check' to exercise idempotency-check)"; \
 	fi; \
+	echo "SKIPPED-c-checks: c-unoptimized-check,c-optimized-check,c-sanitizer-check (not run by 'make check'; lint job and 'make all' own them)"; \
 	if ! command -v shellcheck >/dev/null 2>&1; then \
 	  echo "SKIPPED-shellcheck: not on PATH (shell hook skipped; CI installs it)"; \
 	fi; \
 	if ! command -v yamllint >/dev/null 2>&1; then \
 	  echo "SKIPPED-yaml: not on PATH (YAML hook skipped; CI installs it)"; \
+	  echo "SKIPPED-yaml-config: not on PATH (yamllint-config hook skipped; CI installs it)"; \
 	fi; \
 	if ! command -v biome >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI installs it)"; \
+	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
 	fi; \
+	case ",$${SKIP:-}," in *",clang-config,"*) ;; *) \
 	if ! command -v clang-format >/dev/null 2>&1; then \
 	  echo "SKIPPED-clang-format: not on PATH (C format check skipped; CI installs it)"; \
 	fi; \
 	if ! command -v clang-tidy >/dev/null 2>&1; then \
 	  echo "SKIPPED-clang-tidy: not on PATH (C analysis check skipped; CI installs it)"; \
+	fi ;; \
+	esac; \
+	if ! command -v unshare >/dev/null 2>&1; then \
+	  echo "SKIPPED-unshare: unshare not on PATH (native namespace tests will skip in 'make test'; CI probes it)"; \
+	elif ! unshare --user --map-root-user true >/dev/null 2>&1; then \
+	  echo "SKIPPED-unshare: unshare --user --map-root-user failed (native namespace tests will skip in 'make test'; CI relaxes AppArmor and probes it)"; \
 	fi; \
-	if ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 \
-	    || ! pkg-config --exists json-c; then \
-	  echo "SKIPPED-c-unoptimized: cc/pkg-config/json-c unavailable (unoptimized C check skipped; CI installs them)"; \
-	fi; \
-	if ! command -v gcc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 \
-	    || ! pkg-config --exists json-c; then \
-	  echo "SKIPPED-c-sanitizer: gcc/pkg-config/json-c unavailable (sanitizer C check skipped; CI installs them)"; \
-	fi
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	case ",$${SKIP:-}," in *",ty,"*) ;; \
+	*) \
+	  if ! ty_probe=$$($(MAKE) --no-print-directory ensure-resembl ensure-extras 2>&1); then \
+	    printf '%s\n' "$$ty_probe" | grep -v '^make\[[0-9]*\]: \*\*\*'; \
+	    echo "SKIPPED-ty: sibling resembl / venv extras incomplete (see above; run 'make clone-resembl' + 'make setup', then re-run 'make check' to run ty; CI's pre-commit job skips ty the same way and its lint job runs it)"; \
+	    if [ "$${SKIP:-}" ]; then SKIP="$$SKIP,ty"; else SKIP="ty"; fi; \
+	    export SKIP; \
+	  fi ;; \
+	esac; \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen pre-commit run --all-files
+		NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 SKIP="$${SKIP:-}" \
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev pre-commit run --all-files
 
 # CLI help and schema contract (CI cli-contract job). Same ANSI guards as
 # make test so a local TTY / GITHUB_ACTIONS export cannot break the greps.
@@ -1026,22 +1838,22 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 # Same pinned POSIX/ambient env as `make test` (see test_test_targets_pin_*):
 # the help greps and the clispec bytes must not depend on the caller's
 # locale, timezone, hash seed, or PYTHONPATH/GIT_* shadow.
-cli-contract: ensure-resembl ensure-uv
+cli-contract: warn-resembl ensure-uv
 	mkdir -p build/coverage
 	@set -eu; \
 	export SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1; \
-	unset PYTHONPATH PYTHONHOME PYTHONSTARTUP GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_SHALLOW_FILE; \
+	unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS LDFLAGS CXXFLAGS CCACHE_DISABLE CC CXX CPP AR LD NM RANLIB PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR TARGET_CC TARGET_CXX TARGET_AR HOST_CC HOST_CXX HOST_AR CMAKE_ARGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONOPTIMIZE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_SHALLOW_FILE UV_BUILD_CONSTRAINT UV_CACHE_DIR UV_CONFIG_FILE UV_CONSTRAINT UV_DEFAULT_INDEX UV_EXCLUDE_NEWER UV_EXTRA_INDEX_URL UV_FIND_LINKS UV_FORK_STRATEGY UV_INDEX UV_INDEX_STRATEGY UV_INDEX_URL UV_LINK_MODE UV_MANAGED_PYTHON UV_NO_BINARY UV_NO_BINARY_PACKAGE UV_NO_BUILD UV_NO_BUILD_ISOLATION UV_NO_BUILD_PACKAGE UV_NO_CACHE UV_NO_MANAGED_PYTHON UV_NO_SOURCES UV_NO_SOURCES_PACKAGE UV_NO_VERIFY_HASHES UV_PRERELEASE UV_PROJECT UV_PYTHON UV_PYTHON_DOWNLOADS UV_REQUIRE_HASHES UV_RESOLUTION UV_SYSTEM_CERTS UV_WORKING_DIR UV_BREAK_SYSTEM_PACKAGES UV_COMPILE_BYTECODE UV_ENV_FILE UV_EXCLUDE UV_FROZEN UV_INSECURE_HOST UV_ISOLATED UV_KEYRING_PROVIDER UV_LOCKED UV_NO_DEV UV_NO_EDITABLE UV_NO_ENV_FILE UV_NO_GROUP UV_NO_INSTALL_LOCAL UV_NO_INSTALL_PROJECT UV_NO_INSTALL_WORKSPACE UV_NO_PROGRESS UV_NO_PROJECT UV_NO_SYNC UV_OFFLINE UV_OVERRIDE UV_PYTHON_INSTALL_DIR UV_SYSTEM_PYTHON UV_TORCH_BACKEND UV_VENV_CLEAR UV_VENV_SEED UV_DEV UV_NO_DEFAULT_GROUPS UV_PYTHON_PREFERENCE UV_VENV_RELOCATABLE; \
 	help=$$(NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
-		uv run --frozen rebrew build round-trip --help); \
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups rebrew build round-trip --help); \
 	printf '%s\n' "$$help" | grep -- '--strict-catalog' >/dev/null; \
 	help=$$(NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
-		uv run --frozen rebrew verify --help); \
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups rebrew verify --help); \
 	printf '%s\n' "$$help" | grep -- '--compare' >/dev/null; \
 	help=$$(NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
-		uv run --frozen rebrew prove --help); \
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups rebrew prove --help); \
 	printf '%s\n' "$$help" | grep 'NEAR_MATCHING' >/dev/null; \
 	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
-		uv run --frozen pytest -q -rs --tb=short --durations=20 --junitxml=build/coverage/junit-clispec.xml tests/test_clispec.py; \
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev pytest -q -rs --tb=short --durations=20 --junitxml=build/coverage/junit-clispec.xml tests/test_clispec.py; \
 	echo 'cli-contract OK'
 
 # CI platforms job, spelled as a target so the local command matches the
@@ -1052,11 +1864,11 @@ cli-contract: ensure-resembl ensure-uv
 # count reads as a full run), and `--durations` plus the kept
 # junit-platforms.xml record the per-test times instead of discarding them
 # with the log, as `make test` already does for the full suite.
-platforms: ensure-resembl ensure-uv
+platforms: warn-resembl ensure-uv
 	mkdir -p build/coverage
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen python -m pytest tests/test_platforms.py -v -rP -rs --tb=short --durations=20 --junitxml=build/coverage/junit-platforms.xml -p no:xdist
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev python -m pytest tests/test_platforms.py -v -rP -rs --tb=short --durations=20 --junitxml=build/coverage/junit-platforms.xml -p no:xdist
 
 # Clean build artifacts, distribution packages, and local tool/test caches.
 # .sdist-check is the scratch tree sdist-check builds the comparison wheel in;
@@ -1118,26 +1930,25 @@ clean:
 # than inside an `echo` argument, where a failing command substitution only
 # blanks the line and the manifest ships a hole.
 build: warn-uv-version
-	@umask 022 && mkdir -p dist
-	@rm -f dist/*.whl dist/*.tar.gz dist/*.buildinfo dist/*.cdx.json
-	@rm -rf build rebrew.egg-info src/rebrew.egg-info
+	@set -eu; umask 022 && mkdir -p dist; rm -f dist/*.whl dist/*.tar.gz dist/*.buildinfo dist/*.cdx.json; rm -rf build rebrew.egg-info src/rebrew.egg-info
 	@umask 022; set -eu; \
 	st=$$(sed -n 's/^requires = \["setuptools==\([0-9.][0-9.]*\)"\]/\1/p' pyproject.toml | head -n 1); \
 	if [ -z "$$st" ] || ! grep -q "^setuptools==$$st " build-constraints.txt; then \
 	  echo "ERROR: pyproject.toml [build-system] setuptools pin '$$st' missing or not in build-constraints.txt"; \
 	  exit 1; \
 	fi
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv build --sdist --managed-python --python $(PYTHON_PIN) --offline --no-sources --no-create-gitignore --out-dir dist --build-constraints build-constraints.txt --require-hashes
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv build --wheel --managed-python --python $(PYTHON_PIN) --offline --no-sources --no-create-gitignore --out-dir dist --build-constraints build-constraints.txt --require-hashes
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/normalize_sdist.py dist/*.tar.gz dist/*.whl
+	umask 022 && env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json
 	@rm -rf build rebrew.egg-info src/rebrew.egg-info
 	@umask 022; set -eu; \
-	for v in PYTHONPATH PYTHONHOME PYTHONSTARTUP GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_SHALLOW_FILE; do unset "$$v"; done; \
+	for v in CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS LDFLAGS CXXFLAGS CCACHE_DISABLE CC CXX CPP AR LD NM RANLIB PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR TARGET_CC TARGET_CXX TARGET_AR HOST_CC HOST_CXX HOST_AR CMAKE_ARGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONOPTIMIZE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_SHALLOW_FILE UV_BUILD_CONSTRAINT UV_CACHE_DIR UV_CONFIG_FILE UV_CONSTRAINT UV_DEFAULT_INDEX UV_EXCLUDE_NEWER UV_EXTRA_INDEX_URL UV_FIND_LINKS UV_FORK_STRATEGY UV_INDEX UV_INDEX_STRATEGY UV_INDEX_URL UV_LINK_MODE UV_MANAGED_PYTHON UV_NO_BINARY UV_NO_BINARY_PACKAGE UV_NO_BUILD UV_NO_BUILD_ISOLATION UV_NO_BUILD_PACKAGE UV_NO_CACHE UV_NO_MANAGED_PYTHON UV_NO_SOURCES UV_NO_SOURCES_PACKAGE UV_NO_VERIFY_HASHES UV_PRERELEASE UV_PROJECT UV_PYTHON UV_PYTHON_DOWNLOADS UV_REQUIRE_HASHES UV_RESOLUTION UV_SYSTEM_CERTS UV_WORKING_DIR UV_BREAK_SYSTEM_PACKAGES UV_COMPILE_BYTECODE UV_ENV_FILE UV_EXCLUDE UV_FROZEN UV_INSECURE_HOST UV_ISOLATED UV_KEYRING_PROVIDER UV_LOCKED UV_NO_DEV UV_NO_EDITABLE UV_NO_ENV_FILE UV_NO_GROUP UV_NO_INSTALL_LOCAL UV_NO_INSTALL_PROJECT UV_NO_INSTALL_WORKSPACE UV_NO_PROGRESS UV_NO_PROJECT UV_NO_SYNC UV_OFFLINE UV_OVERRIDE UV_PYTHON_INSTALL_DIR UV_SYSTEM_PYTHON UV_TORCH_BACKEND UV_VENV_CLEAR UV_VENV_SEED UV_DEV UV_NO_DEFAULT_GROUPS UV_PYTHON_PREFERENCE UV_VENV_RELOCATABLE; do unset "$$v"; done; \
 	st=$$(sed -n 's/^requires = \["setuptools==\([0-9.][0-9.]*\)"\]/\1/p' pyproject.toml | head -n 1); \
 	ver=$$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' src/rebrew/__init__.py | head -n 1); \
 	[ -n "$$ver" ] || { echo "ERROR: no __version__ in src/rebrew/__init__.py"; exit 1; }; \
@@ -1155,6 +1966,8 @@ build: warn-uv-version
 	lksum=$$(sha uv.lock); \
 	wheelsum=$$(sha "$$1"); \
 	sdistsum=$$(sha "dist/rebrew-$$ver.tar.gz"); \
+	[ -f dist/rebrew.cdx.json ] || { echo "ERROR: no dist/rebrew.cdx.json in dist/ (found: $$(ls -1 dist))"; exit 1; }; \
+	sbomsum=$$(sha dist/rebrew.cdx.json); \
 	dirty=$$(if git rev-parse --git-dir >/dev/null 2>&1; then \
 	  if [ -n "$$(git status --porcelain)" ]; then echo yes; else echo no; fi; \
 	  else echo n/a; fi); \
@@ -1165,6 +1978,10 @@ build: warn-uv-version
 	trap 'rm -f "$$tmpinfo"' EXIT; \
 	uv_ver=$$(uv --version); \
 	py_ver=$$("$$(uv python find --managed-python --offline $(PYTHON_PIN))" --version); \
+	rust_ver=$$(rustc --version 2>/dev/null || echo n/a); \
+	cargo_ver=$$(cargo --version 2>/dev/null || echo n/a); \
+	rustup_ver=$$(rustup --version 2>/dev/null || echo n/a); \
+	maturin_ver=$$(maturin --version 2>/dev/null || echo n/a); \
 	{ \
 	  echo "name=rebrew"; \
 	  echo "version=$$ver"; \
@@ -1176,17 +1993,26 @@ build: warn-uv-version
 	  echo "PYTHONDONTWRITEBYTECODE=1"; \
 	  echo "PYTHONNOUSERSITE=1"; \
 	  echo "BUILD_PATH_PREFIX_MAP=<build-dir>=."; \
-	  echo "ambient-env=neutralized (env -u PYTHONPATH PYTHONHOME PYTHONSTARTUP GIT_*)"; \
+	  echo "RUSTFLAGS=--remap-path-prefix=<build-dir>=."; \
+	  echo "UV_NO_CONFIG=1"; \
+	  echo "ambient-env=neutralized (env -u PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONOPTIMIZE GIT_*)"; \
 	  echo "uv=$$uv_ver"; \
 	  echo "uv-version=$(UV_VERSION)"; \
 	  echo "python=$$py_ver"; \
 	  echo "python-version=$(PYTHON_PIN)"; \
 	  echo "python-managed=true"; \
 	  echo "setuptools=$$st"; \
+	  echo "rustc=$$rust_ver"; \
+	  echo "rust-version=$(RUST_VERSION)"; \
+	  echo "cargo=$$cargo_ver"; \
+	  echo "rustup=$$rustup_ver"; \
+	  echo "maturin=$$maturin_ver"; \
+	  echo "maturin-version=$(MATURIN_VERSION)"; \
 	  echo "build-constraints-sha256=$$bsum"; \
 	  echo "uv-lock-sha256=$$lksum"; \
 	  echo "wheel-sha256=$$wheelsum"; \
 	  echo "sdist-sha256=$$sdistsum"; \
+	  echo "sbom-sha256=$$sbomsum"; \
 	  echo "source-commit=$$(git rev-parse HEAD 2>/dev/null || echo n/a)"; \
 	  echo "source-dirty=$$dirty"; \
 	} > "$$tmpinfo"; \
@@ -1205,9 +2031,9 @@ build: warn-uv-version
 # from uv.lock and tools/licenses.py rather than from the archive bytes, so it
 # needs no normalizer and no second knob set, but it did need the loop to name
 # it.  `make sbom` runs in both trees here: the phony target regenerates the
-# main tree's BOM (the `build` above already cleared dist/*.cdx.json, so this
-# leaves dist/ more complete than it found it, never less) and the later CI
-# step rewrites the same bytes.
+# main tree's BOM with the same bytes `build` already recorded an
+# `sbom-sha256` for (a later CI step rewrites those same bytes), so this
+# leaves dist/ no less complete than it found it.
 #
 # This check compares against a `git archive HEAD` copy. Commit first, as
 # CI does. A dirty checkout would compare two different source trees.
@@ -1247,6 +2073,7 @@ build: warn-uv-version
 # The CI package job runs this target; do not re-inline the recipe there.
 build-repro: dist/rebrew.buildinfo
 	@set -eu; \
+	unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_SHALLOW_FILE; \
 	repro="$(BUILD_REPRO_DIR)"; \
 	if git rev-parse --git-dir >/dev/null 2>&1 && [ -n "$$(git status --porcelain)" ]; then \
 	  echo "ERROR: build-repro rebuilds HEAD, so an uncommitted tree cannot be compared." >&2; \
@@ -1262,10 +2089,10 @@ build-repro: dist/rebrew.buildinfo
 	rm -rf "$$repro"; \
 	rm -f "$$archive"; \
 	mkdir -p "$$repro"; \
-	git archive --format=tar --output="$$archive" HEAD; \
+	git archive --worktree-attributes --format=tar --output="$$archive" HEAD; \
 	tar --no-same-owner --no-same-permissions -x -C "$$repro" -f "$$archive"; \
 	rm -f "$$archive"; \
-	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=Asia/Tokyo LC_ALL=C.UTF-8 \
+	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=Asia/Tokyo LC_ALL=C.UTF-8 PYTHONHASHSEED=0 \
 		$(MAKE) -C "$$repro" build sbom; \
 	$(MAKE) sbom; \
 	if command -v sha256sum >/dev/null 2>&1; then \
@@ -1345,6 +2172,9 @@ verify-dist: require-dist ensure-uv
 	}; \
 	rec wheel-sha256; check wheel-sha256 "$$RECORDED" "$$(sha "$$wheel")"; \
 	rec sdist-sha256; check sdist-sha256 "$$RECORDED" "$$(sha "$$sdist")"; \
+	rec sbom-sha256; \
+	[ -f dist/rebrew.cdx.json ] || { echo "ERROR: sbom-sha256 recorded but dist/rebrew.cdx.json missing" >&2; exit 1; }; \
+	check sbom-sha256 "$$RECORDED" "$$(sha dist/rebrew.cdx.json)"; \
 	rec build-constraints-sha256; check build-constraints-sha256 "$$RECORDED" "$$(sha build-constraints.txt)"; \
 	rec uv-lock-sha256; check uv-lock-sha256 "$$RECORDED" "$$(sha uv.lock)"; \
 	rec SOURCE_DATE_EPOCH; check SOURCE_DATE_EPOCH "$$RECORDED" "$(SOURCE_DATE_EPOCH)"; \
@@ -1353,11 +2183,18 @@ verify-dist: require-dist ensure-uv
 	if [ -n "$$pyproject_pin" ]; then check setuptools "$$RECORDED" "$$pyproject_pin"; fi; \
 	rec python-version; check python-version "$$RECORDED" "$(PYTHON_PIN)"; \
 	rec uv-version; check uv-version "$$RECORDED" "$(UV_VERSION)"; \
+	rec rust-version; check rust-version "$$RECORDED" "$(RUST_VERSION)"; \
+	rec maturin-version; check maturin-version "$$RECORDED" "$(MATURIN_VERSION)"; \
+	rec rustup; \
+	rustup_recorded_ver=$$(printf '%s' "$$RECORDED" | awk '{print $$2}'); \
+	if [ -n "$$rustup_recorded_ver" ] && [ "$$rustup_recorded_ver" != n/a ] && [ "$$rustup_recorded_ver" != "$(RUSTUP_VERSION)" ]; then \
+	  echo "ERROR: rustup: buildinfo records $$rustup_recorded_ver, pin RUSTUP_VERSION=$(RUSTUP_VERSION)" >&2; exit 1; \
+	fi; \
 	rec uv; \
-	installed_uv=$$(uv --version | awk '{print $$2}'); \
-	recorded_uv_ver=$$(printf '%s' "$$RECORDED" | awk '{print $$2}'); \
+	installed_uv=$$(uv --version | cut -d' ' -f2); \
+	recorded_uv_ver=$$(printf '%s' "$$RECORDED" | cut -d' ' -f2); \
 	[ "$$recorded_uv_ver" = "$$installed_uv" ] || { echo "ERROR: uv: buildinfo records $$recorded_uv_ver, installed uv reports $$installed_uv" >&2; exit 1; }; \
-	echo "dist provenance OK: $${wheel##*/} and $${sdist##*/} match dist/rebrew.buildinfo"
+	echo "dist provenance OK: $${wheel##*/}, $${sdist##*/} and the SBOM match dist/rebrew.buildinfo"
 
 # CycloneDX 1.5 SBOM from the committed lock (no network).  Writes
 # dist/rebrew.cdx.json so package CI / release consumers share one inventory.
@@ -1367,7 +2204,7 @@ verify-dist: require-dist ensure-uv
 # than left to the caller's umask (Path.write_text applies it).
 sbom: warn-uv-version
 	@umask 022 && mkdir -p dist
-	umask 022 && env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json
+	@set -eu; umask 022 && env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json
 
 # Prove the sdist carries every runtime file the wheel ships.  The wheel is
 # smoke-installed; nothing else exercises the sdist, and its file list comes
@@ -1419,10 +2256,10 @@ sdist-check: ensure-uv dist/rebrew.buildinfo
 	wheel=$$1; \
 	rm -rf .sdist-check; mkdir .sdist-check; \
 	trap 'rm -rf .sdist-check' EXIT; \
-	umask 022 && env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+	umask 022 && env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	  uv build --wheel --managed-python --python $(PYTHON_PIN) --offline --no-sources --no-create-gitignore --out-dir .sdist-check --build-constraints build-constraints.txt \
 	  --require-hashes "$$sdist"; \
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/check_sdist_wheel.py "$$wheel" .sdist-check/*.whl
 
 # Install the existing wheel into a throwaway venv. Check package assets
@@ -1445,7 +2282,10 @@ sdist-check: ensure-uv dist/rebrew.buildinfo
 # dist/rebrew.buildinfo, and a host with 3.15 ahead of the pin read the gate as
 # coverage it does not give.  Same .python-version pin `build` and
 # $(UV_RUN_TOOLS) already require, so this adds no prerequisite the build did
-# not have.
+# not have. The venv creation runs under the same ambient-env scrub as the
+# sync/install lines below: bare `uv venv` still read UV_PYTHON / UV_CACHE_DIR
+# from the caller's shell, so an ambient uv config could create the smoke
+# venv with a different interpreter than the pin names.
 smoke-wheel: require-dist ensure-uv ensure-bash
 	@set -eu; \
 	for f in dist/*.whl; do set -- "$$@" "$$f"; done; \
@@ -1462,14 +2302,15 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 	[ -n "$$RECORDED" ] || { echo "ERROR: dist/rebrew.buildinfo has no wheel-sha256 line" >&2; exit 1; }; \
 	[ "$$RECORDED" = "$$(sha "$$wheel")" ] || { echo "ERROR: wheel-sha256: buildinfo records $$RECORDED, the wheel on disk hashes to $$(sha "$$wheel")" >&2; exit 1; }; \
 	rm -rf .venv-pkg; \
-	uv venv --managed-python --offline --python $(PYTHON_PIN) .venv-pkg; \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+	  uv venv --managed-python --offline --python $(PYTHON_PIN) .venv-pkg; \
 	export UV_PROJECT_ENVIRONMENT=.venv-pkg; \
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 bash tools/ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project; \
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 bash tools/ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project; \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	  uv pip install --python .venv-pkg --no-deps --no-index "$$wheel"; \
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	  .venv-pkg/bin/python tools/smoke_wheel_install.py; \
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	  .venv-pkg/bin/rebrew --help >/dev/null
 
 # Run all non-mutating verification gates (mirrors CI lint + test +
@@ -1481,67 +2322,104 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # runs).  For full hook parity (hygiene + skills validate) also run
 # `make check` before a PR.
 # `all` checks .agents/skills/ directly. CI covers test_skills_sync.py via make
-# coverage, and the pre-commit pytest hook covers it only on push.
-all: format-check clang-format-check clang-tidy-check c-unoptimized-check c-sanitizer-check lint types audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
+# coverage, and the pre-commit pytest hook covers it only on push. `all` is
+# the sole owner of the shipped-C compile modes (-O0 unoptimized, -O2 shipped,
+# ASan/UBSan): CI's lint job runs each once and `test` builds the helper at
+# runtime, so no other target repeats them (`check` intentionally omits them).
+all: ensure-local-gates warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build warn-biome format-check biome-format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-compile-cost lint types audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
+
+# `all`/`pr-check` claim full local CI verification, but clang-format,
+# clang-tidy, gcc+pkg-config/json-c, cc+pkg-config/json-c and biome each
+# warn-and-skip (exit 0) when absent, so a clean clone without them read
+# green in `make all` and failed in CI's lint/pre-commit jobs after push.
+# `all` is the parity gate (unlike `make check`/`test-one`, which keep
+# warn-and-skip for a partial loop), so it fails naming every missing
+# tool and its install; hooks that self-skip (`make check`) stay soft.
+ensure-local-gates:
+	@set -eu; \
+	missing=""; \
+	for tool in clang-format clang-tidy gcc biome shellcheck yamllint; do \
+	  if ! command -v $$tool >/dev/null 2>&1 || ! $$tool --version >/dev/null 2>&1; then \
+	    if [ "$$missing" ]; then missing="$$missing,$$tool"; else missing="$$tool"; fi; \
+	  fi; \
+	done; \
+	if ! command -v cc >/dev/null 2>&1 || ! cc --version >/dev/null 2>&1; then \
+	  if [ "$$missing" ]; then missing="$$missing,cc"; else missing="cc"; fi; \
+	fi; \
+	if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists json-c; then \
+	  if [ "$$missing" ]; then missing="$$missing,pkg-config/json-c"; else missing="pkg-config/json-c"; fi; \
+	fi; \
+	if [ "$$missing" ]; then \
+	  echo "ERROR: 'make all'/'make pr-check' need the CI gate tools ($$missing) on PATH; without them the C/biome/shell/YAML gates skip locally and fail in CI after push." >&2; \
+	  echo "Install: apt install clang-format clang-tidy build-essential pkg-config libjson-c-dev / pacman -S clang gcc pkgconf json-c / dnf install clang-tools-extra gcc pkgconfig json-c-devel, and 'make biome' for biome; then re-run." >&2; \
+	  echo "For a partial loop without the C gates use 'make lint' / 'make test-one T=<node>'." >&2; \
+	  exit 1; \
+	fi
 
 # Mirror CI locally. `sdist-check` and `build-repro` depend on the
 # dist/rebrew.buildinfo file rule. `smoke-wheel` installs the built wheel,
 # then `build-repro` checks reproducibility and `verify-dist` checks dist/.
-# Generate the final SBOM last because `build` clears dist/*.cdx.json.
+# Regenerate the SBOM last: `build` already writes it and records its digest,
+# so a trailing `make sbom` rewrites the same bytes and leaves dist/ complete.
 pr-check: all check platforms build sdist-check smoke-wheel build-repro verify-dist sbom
 
 # Regenerate checked-in binary fixtures (run after editing tools/gen_fixtures.py).
 # Same ambient-env neutralization as `build`/`sbom`: these generators write
 # checked-in bytes, so an ambient PYTHONPATH shadow or GIT_* redirect must
 # not change what lands (and PYTHONDONTWRITEBYTECODE keeps .pyc residue out).
-gen-fixtures: ensure-resembl ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+gen-fixtures: warn-resembl ensure-uv
+	@set -eu;
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen python tools/gen_fixtures.py
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups python tools/gen_fixtures.py
 
 # Fixture freshness: checked-in fixtures match the generator (CI test job).
 # Same pinned env as gen-fixtures above: the generator runs under the same
 # locale/timezone/hash seed it regenerates with, so a drift verdict cannot
 # depend on the caller's shell.
-gen-fixtures-check: ensure-resembl ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+gen-fixtures-check: warn-resembl ensure-uv
+	@set -eu;
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen python tools/gen_fixtures.py --check
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups python tools/gen_fixtures.py --check
 
 # Write the closed sets the code enforces as enums into the dispatch schema
 # (tests/test_ops.py fails when the checked-in schema differs).
-gen-dispatch-schema: ensure-resembl ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+gen-dispatch-schema: warn-resembl ensure-uv
+	@set -eu;
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen python tools/gen_dispatch_schema.py
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups python tools/gen_dispatch_schema.py
 
 # Fixture freshness: checked-in dispatch schema matches the generator
 # (tests/test_ops.py also gates it in the full suite).
-gen-dispatch-schema-check: ensure-resembl ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+gen-dispatch-schema-check: warn-resembl ensure-uv
+	@set -eu;
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen python tools/gen_dispatch_schema.py --check
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups python tools/gen_dispatch_schema.py --check
 
 # Regenerate rendered agent skills from src/rebrew/agent-skills/ (target bench).
 # tools/render_skills.py substitutes deterministically and names failing files.
 # The old `cp -r` + `sed -i` pipeline depended on GNU sed, find order, and every step succeeding.
-gen-skills: ensure-resembl ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+gen-skills: warn-resembl ensure-uv
+	@set -eu;
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen python tools/render_skills.py
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups python tools/render_skills.py
 
 # Verify rendered agent skills match packaged source (same as tests/test_skills_sync.py).
 # `-rs` names every skip reason and `--durations` plus the kept
 # junit-skills.xml record per-test times, as `make test` already does;
 # without them a skipped skills test reads as a full run in the log alone.
-gen-skills-check: ensure-resembl ensure-uv
+gen-skills-check: warn-resembl ensure-uv
 	mkdir -p build/coverage
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen python tools/render_skills.py --check
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups python tools/render_skills.py --check
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen pytest tests/test_skills_sync.py -v -rs --tb=short --durations=20 --junitxml=build/coverage/junit-skills.xml
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev pytest tests/test_skills_sync.py -v -rs --tb=short --durations=20 --junitxml=build/coverage/junit-skills.xml
 
 # Re-sync the MSVC flag axes from decomp.me. This maintainer target reads
 # a remote repository, so it needs
@@ -1556,58 +2434,60 @@ gen-skills-check: ensure-resembl ensure-uv
 # date, so the run is reproducible without the caller remembering to export
 # it (sync_decomp_flags.py refuses an unset epoch rather than falling back
 # to the wall clock).
-FLAGS_REF ?= $(shell sed -n 's/^Commit: \([0-9a-f]\{7,40\}\)$$/\1/p' src/rebrew/flag_data.py | head -n 1)
-gen-flags: ensure-resembl ensure-uv
+FLAGS_REF ?= $(shell sed -n 's/^Commit: \([0-9a-f]\{40\}\)$$/\1/p' src/rebrew/flag_data.py | head -n 1)
+gen-flags: warn-resembl ensure-uv
+	@set -eu;
 	@if [ -z "$(FLAGS_REF)" ]; then \
 	  echo "ERROR: no FLAGS_REF and no Commit: stamp in src/rebrew/flag_data.py;" >&2; \
-	  echo "       pass FLAGS_REF=<decomp.me commit-or-tag> explicitly." >&2; \
+	  echo "       pass FLAGS_REF=<40-hex decomp.me commit> explicitly." >&2; \
 	  exit 1; \
 	fi
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen python tools/sync_decomp_flags.py --ref $(FLAGS_REF)
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups python tools/sync_decomp_flags.py --ref $(FLAGS_REF)
 
 # Upstream drift check for the checked-in flag axes, same maintainer-only
 # posture as gen-flags: it clones decomp.me, so it costs network.  The
 # comparison masks the `Synced:` date line, so running it on another day still
 # reports "current" when only the clock moved.
-gen-flags-check: ensure-resembl ensure-uv
+gen-flags-check: warn-resembl ensure-uv
+	@set -eu;
 	@if [ -z "$(FLAGS_REF)" ]; then \
 	  echo "ERROR: no FLAGS_REF and no Commit: stamp in src/rebrew/flag_data.py;" >&2; \
-	  echo "       pass FLAGS_REF=<decomp.me commit-or-tag> explicitly." >&2; \
+	  echo "       pass FLAGS_REF=<40-hex decomp.me commit> explicitly." >&2; \
 	  exit 1; \
 	fi
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen python tools/sync_decomp_flags.py --check --ref $(FLAGS_REF)
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups python tools/sync_decomp_flags.py --check --ref $(FLAGS_REF)
 
 # Module-level import cycles (pre-commit import-cycles hook / CI pre-commit job).
 # Same pinned env as gen-fixtures: these tools read/write checked-in trees, so
 # ambient PYTHONPATH/GIT_* must not change verdicts or outputs.
-cycles-check: ensure-resembl ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+cycles-check: warn-resembl ensure-uv
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-	uv run --frozen python tools/detect_cycles.py
+	uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups python tools/detect_cycles.py
 
 # Import direction (pre-commit import-layering hook / CI pre-commit job).
-layering-check: ensure-resembl ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+layering-check: warn-resembl ensure-uv
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-	uv run --frozen python tools/check_layering.py
+	uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups python tools/check_layering.py
 
 # Idempotency sweep: run fixture commands twice (CI test job).
-idempotency-check: ensure-resembl ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+idempotency-check: warn-resembl ensure-uv
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-	uv run --frozen python tools/check_idempotency.py --fixture-dir .scratch/rebrew-idem
+	uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups python tools/check_idempotency.py --fixture-dir .scratch/rebrew-idem
 
 # Type check (CI lint job). Same pinned env as gen-fixtures: ty reads
 # ambient PYTHONPATH/GIT_* the same way the other tools do, so a hook-exported
 # GIT_DIR or a shadow module must not change the verdict CI reports.
 types: ensure-resembl ensure-extras ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-	uv run --frozen ty check
+	uv run --frozen --managed-python --python $(PYTHON_PIN) ty check
 
 # Dependency advisory gate (CI lint job).  PYSEC-2026-2447 (diskcache
 # unsafe-pickle) is ignored with --ignore-until-fixed, so a fixed diskcache
@@ -1621,15 +2501,28 @@ types: ensure-resembl ensure-extras ensure-uv
 # recipe), so the sibling is a hard requirement of this gate; the preflight
 # turns that into the named message and clone line.  CI always has the
 # checkout (the uv-env action clones it), so only local runs hit this.
-# Every project `uv run` target carries ensure-resembl for the same reason:
-# without it a fresh clone's first `make lint`/`make test-one` dies inside uv
-# (path-dep resolution, or a half-created default-groups .venv) naming
-# neither the sibling nor `make clone-resembl`/`make setup`.  The exceptions
-# are the `--no-project`/`--no-sources` artifact targets (build, sbom,
-# sdist-check, smoke-wheel, verify-dist) and `add-dep` (warn-uv-version):
-# they run sibling-free by construction.
+# Targets that never resolve the similarity group run sibling-free by
+# construction: their recipes pass `--no-default-groups`, so uv never
+# resolves the `../resembl` path dep (verified on a clean archive without
+# the sibling: bare `uv run --frozen pytest`, bare `uv sync --frozen`, and
+# `make test-one` all pass there; only full-lock resolution such as
+# `uv audit` or `make setup` needs the sibling). Use `make setup` for
+# the full gate (extras + similarity + m2c).
+# Gates whose binary lives in the dev group (ruff, pre-commit, pytest)
+# spell `--no-default-groups --group dev`, mirroring `test-one`: without
+# it a clean clone with no `.venv` from `make setup` yet fails inside uv
+# with "Failed to spawn: ruff/pytest" (or "No module named pytest"),
+# naming neither the missing venv nor the fix. CI never sees it because
+# its sync steps install the default groups first.
+# Those carry the soft `warn-resembl` (SKIPPED-resembl) instead of the hard
+# gate, exactly as missing nasm only warns in test-one.  The hard
+# `ensure-resembl` stays on the targets that resolve the similarity group
+# or the full lock (`setup`, `audit`, `types`, `test`, `coverage`,
+# `release-check`); artifact targets (`build`, `sbom`, `sdist-check`,
+# `smoke-wheel`, `verify-dist`) and `add-dep` run `--no-project`/
+# `--no-sources` and need neither gate.
 audit: ensure-resembl ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv audit --locked --ignore-until-fixed PYSEC-2026-2447
 
@@ -1640,6 +2533,6 @@ audit: ensure-resembl ensure-uv
 # `make release-check` before tagging. Keep it manual because ordinary CI
 # pushes retain the last released __version__.
 release-check: ensure-resembl ensure-uv
-	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-	uv run --frozen python tools/release_check.py
+	uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/release_check.py

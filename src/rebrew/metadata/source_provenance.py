@@ -32,6 +32,7 @@ lazy from rebrew.metadata.document import (
 lazy from rebrew.metadata.source_schema import (
     AssemblyProvenance,
     SourceFilePurpose,
+    nfc_source_section,
     validate_identity_file,
     validate_source_document,
     validate_source_files,
@@ -47,6 +48,7 @@ lazy from rebrew.utils import (
     is_safe_c_ident,
     preset_module_key,
     read_source_text,
+    resolved_path,
 )
 
 __all__ = [
@@ -59,6 +61,7 @@ __all__ = [
     "function_definition_hashes",
     "load_source_files",
     "load_source_provenance",
+    "metadata_write_lock",
     "move_definition_provenance",
     "move_source_provenance",
     "plan_source_rehome",
@@ -123,6 +126,97 @@ def clear_source_read_cache() -> None:
         _PATHS_CACHE.clear()
 
 
+_SOURCE_CACHE_VERSION = 1
+_SOURCE_CACHE_PAYLOAD_TYPE: Any = None
+
+
+def _source_cache_file(path: Path) -> Path:
+    """Validated source-section sidecar beside the project metadata cache."""
+    return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.source.json"
+
+
+def _source_cache_payload_type() -> Any:
+    global _SOURCE_CACHE_PAYLOAD_TYPE
+    cached = _SOURCE_CACHE_PAYLOAD_TYPE
+    if cached is not None:
+        return cached
+    import msgspec
+
+    class _SourceCachePayload(msgspec.Struct):
+        version: int
+        store_name: str
+        store_root: str
+        fingerprint: list[Any]
+        digest: str
+        definitions: list[tuple[str, str, str, str, str]]
+        files: list[tuple[str, str, str]]
+
+    with _READ_CACHE_LOCK:
+        if _SOURCE_CACHE_PAYLOAD_TYPE is None:
+            _SOURCE_CACHE_PAYLOAD_TYPE = _SourceCachePayload
+        return _SOURCE_CACHE_PAYLOAD_TYPE
+
+
+def _read_source_sidecar(
+    store: MetadataStore,
+    fingerprint: Fingerprint,
+    digest: str | None,
+) -> tuple[tuple[AssemblyProvenance, ...], tuple[SourceFilePurpose, ...]] | None:
+    if digest is None:
+        return None
+    cache_path = _source_cache_file(store.path)
+    try:
+        raw = cache_path.read_bytes()
+    except OSError:
+        return None
+    import msgspec
+
+    try:
+        payload = msgspec.json.decode(raw, type=_source_cache_payload_type())
+    except ValueError, TypeError, msgspec.DecodeError:
+        return None
+    if (
+        payload.version != _SOURCE_CACHE_VERSION
+        or payload.store_name != store.name
+        or payload.store_root != str(store.root)
+        or payload.digest != digest
+        or payload.fingerprint != [list(part) for part in fingerprint]
+    ):
+        return None
+    defs = tuple(AssemblyProvenance(*row) for row in payload.definitions)
+    files = tuple(SourceFilePurpose(*row) for row in payload.files)
+    return defs, files
+
+
+def _write_source_sidecar(
+    store: MetadataStore,
+    fingerprint: Fingerprint,
+    digest: str | None,
+    result: tuple[tuple[AssemblyProvenance, ...], tuple[SourceFilePurpose, ...]],
+) -> None:
+    if digest is None:
+        return
+    import msgspec
+
+    from rebrew.utils import atomic_write_bytes
+
+    cache_path = _source_cache_file(store.path)
+    defs, files = result
+    payload = {
+        "version": _SOURCE_CACHE_VERSION,
+        "store_name": store.name,
+        "store_root": str(store.root),
+        "fingerprint": [list(part) for part in fingerprint],
+        "digest": digest,
+        "definitions": [[r.file, r.symbol, r.module, r.source_hash, r.evidence] for r in defs],
+        "files": [[r.file, r.module, r.purpose] for r in files],
+    }
+    try:
+        atomic_write_bytes(cache_path, msgspec.json.encode(payload), durable=False)
+    except OSError:
+        return
+
+
 def _read(
     store: MetadataStore, fingerprint: Fingerprint
 ) -> tuple[tuple[AssemblyProvenance, ...], tuple[SourceFilePurpose, ...]]:
@@ -131,6 +225,14 @@ def _read(
         cached = _READ_CACHE.get(key)
     if cached is not None:
         return cached
+    digest = store.digest()
+    sidecar = _read_source_sidecar(store, fingerprint, digest)
+    if sidecar is not None:
+        with _READ_CACHE_LOCK:
+            if key not in _READ_CACHE and len(_READ_CACHE) >= 16:
+                _READ_CACHE.pop(next(iter(_READ_CACHE)))
+            _READ_CACHE[key] = sidecar
+        return sidecar
     document = store.read("source metadata")
     parse_metadata_doc(
         document,
@@ -138,9 +240,11 @@ def _read(
         source=str(store.path),
         version=FUNCTION_FORMAT_VERSION,
         deepcopy=False,
+        validate_source=False,
     )
     source = document.get("source", {"definitions": {}, "files": {}})
     result = validate_source_document(source)
+    _write_source_sidecar(store, fingerprint, digest, result)
     with _READ_CACHE_LOCK:
         if key not in _READ_CACHE and len(_READ_CACHE) >= 16:
             _READ_CACHE.pop(next(iter(_READ_CACHE)))
@@ -203,6 +307,7 @@ def document_assembly(
     with metadata_write_lock(directory, SOURCE_PROVENANCE_FILENAME):
         store = load_metadata_for_write(path, "function metadata", known_fields=_FUNCTION_FIELDS)
         doc = store.setdefault("source", {"definitions": {}, "files": {}})
+        nfc_source_section(doc)
         definitions = doc.setdefault("definitions", {})
         modules = definitions.get(relative, {}).get(symbol, {})
         if modules.get(module) == entry:
@@ -253,6 +358,7 @@ def _source_paths(path: Path, version: int) -> tuple[frozenset[str], frozenset[s
         current, known_fields=_FUNCTION_FIELDS, source=str(path), version=version, deepcopy=False
     )
     source = current.get("source", {"definitions": {}, "files": {}})
+    nfc_source_section(source)
     result = frozenset(source["definitions"]), frozenset(source["files"])
     if fingerprint and reader.fingerprint() == fingerprint:
         with _READ_CACHE_LOCK:
@@ -280,11 +386,15 @@ def rename_source_provenance(
         edit_paths = {
             resolved.relative_to(directory).as_posix()
             for file in edits
-            if (resolved := file.resolve()).is_relative_to(directory)
+            if (resolved := resolved_path(file)).is_relative_to(directory)
         }
-        move_path = move[0].resolve().relative_to(directory).as_posix() if move else None
-        if move:
-            move[1].resolve().relative_to(directory)
+        # Resolve the move pair once: it is re-read for the early-exit check,
+        # the files remap, each edit's destination test, and the pure-move
+        # definitions remap below.
+        resolved_move = (resolved_path(move[0]), resolved_path(move[1])) if move else None
+        move_path = resolved_move[0].relative_to(directory).as_posix() if resolved_move else None
+        if resolved_move:
+            resolved_move[1].relative_to(directory)
         if not (
             edit_paths.intersection(definition_paths)
             or (move_path and move_path in file_paths)
@@ -293,11 +403,12 @@ def rename_source_provenance(
             return
         store = load_metadata_for_write(path, "function metadata", known_fields=_FUNCTION_FIELDS)
         doc = store.setdefault("source", {"definitions": {}, "files": {}})
+        nfc_source_section(doc)
         definitions = doc["definitions"]
         changed = False
-        if move:
-            old_relative = move[0].resolve().relative_to(directory).as_posix()
-            new_relative = move[1].resolve().relative_to(directory).as_posix()
+        if move and resolved_move is not None:
+            old_relative = resolved_move[0].relative_to(directory).as_posix()
+            new_relative = resolved_move[1].relative_to(directory).as_posix()
             files = doc["files"]
             if old_relative != new_relative and old_relative in files:
                 if new_relative in files:
@@ -305,14 +416,14 @@ def rename_source_provenance(
                 files[new_relative] = files.pop(old_relative)
                 changed = True
         for file, (before, after) in edits.items():
-            file = file.resolve()
+            file = resolved_path(file)
             if not file.is_relative_to(directory):
                 continue
             relative = file.relative_to(directory).as_posix()
             records = definitions.get(relative)
             if not records:
                 continue
-            destination = move[1].resolve() if move and file == move[0].resolve() else file
+            destination = resolved_move[1] if resolved_move and file == resolved_move[0] else file
             new_relative = destination.relative_to(directory).as_posix()
             if new_relative != relative and new_relative in definitions:
                 raise ValueError(f"source provenance already exists for {new_relative}")
@@ -342,12 +453,12 @@ def rename_source_provenance(
                 del definitions[relative]
                 definitions[new_relative] = records
                 changed = True
-        if move and not edits:
+        if move and not edits and resolved_move is not None:
             # A pure move keeps the definitions and their hashes; only the
             # path key changes.  Without this the documented evidence stays
             # filed under a path nobody reads any more.
-            old_relative = move[0].resolve().relative_to(directory).as_posix()
-            new_relative = move[1].resolve().relative_to(directory).as_posix()
+            old_relative = resolved_move[0].relative_to(directory).as_posix()
+            new_relative = resolved_move[1].relative_to(directory).as_posix()
             if old_relative != new_relative and old_relative in definitions:
                 if new_relative in definitions:
                     raise ValueError(f"source provenance already exists for {new_relative}")
@@ -392,7 +503,7 @@ def _move_source_provenance(
         return
     relative: list[tuple[str, str | None, tuple[str, str] | None]] = []
     for move in moves:
-        old_path, new_path = move[0].resolve(), move[1].resolve()
+        old_path, new_path = resolved_path(move[0]), resolved_path(move[1])
         if not old_path.is_relative_to(directory):
             continue  # no record can be filed under it
         relative.append(
@@ -418,6 +529,7 @@ def _move_source_provenance(
             return
         store = load_metadata_for_write(path, "function metadata", known_fields=_FUNCTION_FIELDS)
         doc = store.setdefault("source", {"definitions": {}, "files": {}})
+        nfc_source_section(doc)
         files, definitions = doc["files"], doc["definitions"]
         refused: list[str] = []
         changed = False
@@ -479,6 +591,7 @@ def set_source_file(directory: Path, file: str, module: str, purpose: str) -> No
     with metadata_write_lock(directory, SOURCE_PROVENANCE_FILENAME):
         store = load_metadata_for_write(path, "function metadata", known_fields=_FUNCTION_FIELDS)
         doc = store.setdefault("source", {"definitions": {}, "files": {}})
+        nfc_source_section(doc)
         modules = doc["files"].setdefault(file, {})
         if modules.get(preset_module_key(module)) == {"purpose": purpose}:
             return
@@ -495,7 +608,9 @@ def remove_source_files(directory: Path, entries: Sequence[tuple[str, str]]) -> 
     path = directory / SOURCE_PROVENANCE_FILENAME
     with metadata_write_lock(directory, SOURCE_PROVENANCE_FILENAME):
         store = load_metadata_for_write(path, "function metadata", known_fields=_FUNCTION_FIELDS)
-        files = store.get("source", {}).get("files", {})
+        source = store.get("source", {})
+        nfc_source_section(source)
+        files = source.get("files", {})
         removed = 0
         for file, module in entries:
             modules = files.get(file)

@@ -156,18 +156,18 @@ class TestReportCli:
         assert "#e2e8f0" not in index
         assert "#64748b" not in index  # no raw Tailwind slate chrome
         assert "text-transform:uppercase" not in index
-        assert "prefers-reduced-motion" in index
+        assert "prefers-reduced-motion" not in index  # nothing animates
         assert "@media print" in index  # print shows every deferred row (1.4.10)
         assert "forced-colors" in index
         assert "text-decoration:underline" in index  # nav links not color-only (1.4.1)
         assert "max-width:40rem" in index  # narrow-viewport reflow (1.4.10)
         # The dashboard's narrow-viewport card rule, verbatim: one card per row
         # pushed a seven-card summary seven rows down a phone before the table.
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
 
         rule = ".card{min-width:0;flex:1 1 6rem;padding:.4rem .6rem}"
         assert rule in index
-        assert rule in _INDEX_HTML
+        assert rule in INDEX_HTML
         assert "content-visibility:auto" in index  # defer rendering off-screen rows
         # Skip-link target lands clear of the viewport edge (WCAG 2.4.11).
         assert "html{scroll-padding-block-start:1rem}" in index
@@ -177,21 +177,21 @@ class TestReportCli:
         # blank icon.  Linked, not inlined: a data URI would put 443 B of
         # percent-encoded payload in every page and could not be cached apart.
         assert (
-            "<link rel='icon' href='favicon.svg' type='image/svg+xml' sizes='16x16' fetchpriority='low'>"
+            "<link rel='icon' href='favicon.svg' type='image/svg+xml' sizes='any' fetchpriority='low'>"
             in index
         )
         assert "data:image/svg+xml," not in index
         from rebrew.theme import TOKENS
 
         assert f"<meta name='theme-color' content='{TOKENS['ink']}'>" in index
-        # Link previews speak in the mark's voice and name the verdicts,
+        # The description speaks in the mark's voice and names the verdicts,
         # not a stock "welcome" description a crawler invents from the H1.
+        # No og/twitter block: its og:image was a relative URL, which scrapers
+        # ignore, so every byte of it was dead weight on every report page.
         assert "<meta name='description' content='0x " in index
-        assert "<meta property='og:title' content='0x " in index
-        assert "Byte-matched function verdicts" in index
-        assert "<meta name='twitter:card' content='summary_large_image'>" in index
-        assert "<meta property='og:image' content='og.svg'>" in index
-        assert "<meta name='twitter:image' content='og.svg'>" in index
+        assert "byte-matched function verdicts" in index
+        assert "property='og:" not in index
+        assert "name='twitter:" not in index
         assert (site / "favicon.svg").read_text(encoding="utf-8") == FAVICON_SVG
         assert (site / "og.svg").read_text(encoding="utf-8") == SOCIAL_SVG
         # Dark-header link colors must not reach the pager nav on the light
@@ -599,9 +599,11 @@ class TestReportPayloadShape:
     def test_writes_precompressed_gzip_sidecars(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Static pages ship .gz/.zst sidecars so servers can skip per-request compression."""
+        """Static pages ship .gz/.br/.zst sidecars so servers can skip per-request compression."""
         import gzip
         from compression.zstd import decompress as zstd_decompress
+
+        import brotli
 
         _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
         monkeypatch.chdir(tmp_path)
@@ -611,15 +613,20 @@ class TestReportPayloadShape:
         for name in ("index.html", "strings.html", "imports.html", "graph.html", "favicon.svg"):
             plain = site / name
             gz_path = Path(str(plain) + ".gz")
+            br_path = Path(str(plain) + ".br")
             zst_path = Path(str(plain) + ".zst")
             assert gz_path.is_file(), name
+            assert br_path.is_file(), name
             assert zst_path.is_file(), name
             raw = plain.read_bytes()
             gzipped = gz_path.read_bytes()
+            brotli_blob = br_path.read_bytes()
             zstd = zst_path.read_bytes()
             assert len(gzipped) < len(raw)
+            assert len(brotli_blob) < len(raw)
             assert len(zstd) < len(raw)
             assert gzip.decompress(gzipped) == raw
+            assert brotli.decompress(brotli_blob) == raw
             assert zstd_decompress(zstd) == raw
 
     def test_large_function_table_paginates(
@@ -733,10 +740,14 @@ class TestReportPayloadShape:
         path = tmp_path / "page.html"
         declared: dict[str, Any] = {}
         _write_static(path, "function index row " * 40, ("none",), declared)
-        assert declared == dict.fromkeys(("page.html", "page.html.gz", "page.html.zst"), ("none",))
+        assert declared == dict.fromkeys(
+            ("page.html", "page.html.gz", "page.html.br", "page.html.zst"), ("none",)
+        )
         gz_path = Path(str(path) + ".gz")
+        br_path = Path(str(path) + ".br")
         zst_path = Path(str(path) + ".zst")
         assert gz_path.is_file()
+        assert br_path.is_file()
         assert zst_path.is_file()
         assert int.from_bytes(gz_path.read_bytes()[4:8], "little") == 0
         declared.clear()
@@ -744,6 +755,7 @@ class TestReportPayloadShape:
         assert declared == {"page.html": ("none",)}
         assert path.read_text(encoding="utf-8") == "x"
         assert not gz_path.exists()
+        assert not br_path.exists()
         assert not zst_path.exists()
 
     def test_regenerate_removes_pages_it_no_longer_writes(
@@ -762,11 +774,14 @@ class TestReportPayloadShape:
         stale = [
             site / "index-p2.html",
             site / "index-p2.html.gz",
+            site / "index-p2.html.br",
             site / "index-p2.html.zst",
             site / "import-stubs.html",
             site / "import-stubs.html.gz",
+            site / "import-stubs.html.br",
             site / "callgraph.mmd",
             site / "callgraph.mmd.zst",
+            site / "callgraph.mmd.br",
         ]
         for path in stale:
             path.write_bytes(b"stale previous report")
@@ -1149,10 +1164,10 @@ class TestStatusLegend:
         error_group = next(
             statuses
             for statuses, color in status_mark_groups()
-            if color == STATUS_HEX["SIZE_MISMATCH"]
+            if color == STATUS_HEX["COMPILE_ERROR"]
         )
+        # SIZE_MISMATCH compiled: it keeps its own mark, apart from the machine errors.
         assert set(error_group) == {
-            "SIZE_MISMATCH",
             "COMPILE_ERROR",
             "EXTRACT_ERROR",
             "MISSING_FILE",
@@ -1174,9 +1189,8 @@ class TestStatusLegend:
         unknown = next(line for line in lines if ".s-UNKNOWN" in line)
         assert "font-weight" not in unknown
         assert all("font-weight: 600;" in line for line in lines if ".s-UNKNOWN" not in line)
-        error_line = next(line for line in lines if ".s-SIZE_MISMATCH" in line)
+        error_line = next(line for line in lines if ".s-COMPILE_ERROR" in line)
         for status in (
-            "COMPILE_ERROR",
             "EXTRACT_ERROR",
             "MISSING_FILE",
             "MISSING_SIZE",
@@ -1327,6 +1341,11 @@ class TestChromeTokens:
         assert "pre.mermaid{" in graph
         assert ".mermaid-scroll{" in graph
         assert ".table-scroll" not in graph
+        # The graph body renders no h3, note, or code element (its failure
+        # placeholder takes the note stylesheet), so those rules go too.
+        assert "h3{" not in graph
+        assert ".note{" not in graph
+        assert "code{" not in graph
 
     def test_plain_table_and_note_stylesheets_drop_unmatched_rules(self) -> None:
         """Strings/imports and note pages carry only rules their body matches.
@@ -1344,6 +1363,11 @@ class TestChromeTokens:
 
         plain_table = _stylesheet(plain_table=True)
         assert ".cards" not in plain_table
+        # The function-table cell classes ride only the index function
+        # rows, so plain tables never match them (19 gzip B measured).
+        assert "td.file{" not in plain_table
+        assert "td.blocker{" not in plain_table
+        assert "h3{" not in plain_table
         assert ".legend" not in plain_table
         assert ".s-EXACT" not in plain_table
         assert "table{" in plain_table
@@ -1352,14 +1376,22 @@ class TestChromeTokens:
         assert ".note{" in plain_table
 
         note_only = _stylesheet(note_only=True)
+        assert "h3{" not in note_only
         assert ".cards" not in note_only
         assert "table{" not in note_only
         assert ".pager{" not in note_only
         assert ".note{" in note_only
         assert "code{" in note_only
+        # The bare ``td{...}`` rule matches no cell on graph/note bodies
+        # (94 raw B, ~27-30 gzip B per page); ``code{`` keeps its half of
+        # the shared ``td.mono,code`` comma rule on both variants.
+        assert "td{" not in note_only
+        assert "td{" not in _stylesheet(graph_only=True)
 
         continuation = _stylesheet(continuation=True)
         assert ".cards" not in continuation
+        assert "h3{" not in continuation
+        assert ".note{" not in continuation
         assert ".legend" in continuation
         assert ".s-EXACT" in continuation
 
@@ -1377,8 +1409,7 @@ class TestChromeTokens:
         reveal, and the 2.75rem touch-target floor (WCAG 2.5.8) must
         survive in the graph, plain-table, note-only, and continuation
         variants alike; ``_stylesheet`` also fails the build on any
-        unclassified selector loss, and the graph variant keeps the
-        ``code`` half of the ``td.mono,code`` comma list.
+        unclassified selector loss.
         """
         from rebrew.coverage.report import _stylesheet
 
@@ -1393,7 +1424,6 @@ class TestChromeTokens:
             assert ":focus-visible{outline:3px solid" in variant
             assert ".skip-link:focus-visible{" in variant
             assert "min-height:2.75rem" in variant
-        assert "code{" in variants[1]
 
     def test_legend_stacks_on_narrow_viewports_on_both_surfaces(self) -> None:
         """At phone width the status reference is one column on both shells.
@@ -1403,21 +1433,27 @@ class TestChromeTokens:
         readable beside its token on the narrow viewport both surfaces
         already reflow for.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
+        from rebrew.coverage.dashboard_assets import VIEWS_JS_WIRE
         from rebrew.coverage.report import _stylesheet
 
-        for shell in (_stylesheet(), _INDEX_HTML):
-            narrow = shell[shell.find("@media (max-width:40rem)") :]
-            assert ".legend dl{grid-template-columns:1fr" in narrow
+        report = _stylesheet()
+        report_narrow = report[report.find("@media (max-width:40rem)") :]
+        assert ".legend dl{grid-template-columns:1fr" in report_narrow
+        # Dashboard: the open-contents rules ride the lazy chunk with the
+        # meanings; the cold shell keeps only the closed chrome.
+        assert ".legend dl{" not in INDEX_HTML
+        assert ".legend dl{display:grid" in VIEWS_JS_WIRE
+        assert "@media (max-width:40rem){.legend dl{grid-template-columns:1fr" in VIEWS_JS_WIRE
 
     def test_tokens_resolve_in_the_report_css(self) -> None:
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.coverage.report import _stylesheet
         from rebrew.theme import TOKENS
 
-        for shell in (_stylesheet(), _INDEX_HTML):
+        for shell in (_stylesheet(), INDEX_HTML):
             assert "var(--rb-" not in shell
-        both = _stylesheet() + _INDEX_HTML
+        both = _stylesheet() + INDEX_HTML
         for value in TOKENS.values():
             # The served copy is squeezed, so a multi-part token (the font
             # stacks) renders without the spaces after its commas.
@@ -1433,13 +1469,13 @@ class TestChromeTokens:
         """
         import re
 
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.coverage.report import _stylesheet
         from rebrew.status_style import STATUS_HEX
         from rebrew.theme import TOKENS
 
         allowed = set(TOKENS.values()) | set(STATUS_HEX.values())
-        for name, shell in (("report", _stylesheet()), ("dashboard", _INDEX_HTML)):
+        for name, shell in (("report", _stylesheet()), ("dashboard", INDEX_HTML)):
             literals = set(re.findall(r"#[0-9a-fA-F]{3,8}\b", shell)) | set(
                 re.findall(r"font-size:([0-9][0-9a-z.]*)", shell)
             )
@@ -1452,7 +1488,7 @@ class TestChromeTokens:
         whitespace or a stray quote would paint the cell with a mark it does
         not name. The dashboard validates its token the same way.
         """
-        from rebrew.coverage.dashboard import _APP_JS_WIRE
+        from rebrew.coverage.dashboard import APP_JS_WIRE
         from rebrew.coverage.report import _function_rows_html
 
         def row(status: str) -> dict[str, object]:
@@ -1471,7 +1507,7 @@ class TestChromeTokens:
         assert "class='st'" in unknown
         assert "s-FOO" not in unknown
         # The served client keeps the same rule for the dashboard tables.
-        assert "/^[A-Z][A-Z0-9_]*$/" in _APP_JS_WIRE
+        assert "/^[A-Z][A-Z0-9_]*$/" in APP_JS_WIRE
 
 
 def _strings_page() -> str:
@@ -1558,7 +1594,13 @@ class TestGeneratedMarkup:
         )
 
         pages = sorted(site.glob("*.html"))
-        assert len(pages) >= 6, [page.name for page in pages]
+        page_names = {page.name for page in pages}
+        # >=6 alone passes if e.g. strings.html vanished but pagination added
+        # a page; every primary shape must be present by name.
+        assert {"index.html", "strings.html", "imports.html", "graph.html"} <= page_names, sorted(
+            page_names
+        )
+        assert any(name.startswith("index-p") for name in page_names), sorted(page_names)
         # The shapes the other cases only assert on, so the validator above
         # really did see them.
         index = (site / "index.html").read_text(encoding="utf-8")
@@ -1633,3 +1675,122 @@ class TestSiteDataKinds:
 
         with pytest.raises(ValueError, match="kinds"):
             _write_static(tmp_path / "page.html", "x", kinds, {})
+
+
+def _site_snapshot(site: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(site.iterdir()) if p.is_file()}
+
+
+def test_report_write_pool_matches_one_worker_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Banded report writes must equal the one-worker bytes, job for job.
+
+    ``generate_report`` fans page writes over a pool sized by
+    ``_available_cpus`` (capped at 8) and merges each worker's declared
+    kinds back on the main thread.  A dropped, duplicated, or misrouted
+    write -- or a worker-local ``declared`` dict leaking across bands --
+    would leave a stale or missing page while the summary still looked
+    plausible.  Both runs target pre-filled sites (noise in every owned
+    file, so an unwritten row shows), compare every output byte, and
+    require the banded run to really use worker threads (else it compares
+    the one-worker path with itself).
+    """
+    import threading
+
+    from rebrew.config import load_config
+    from rebrew.coverage import report as report_mod
+
+    _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
+    monkeypatch.chdir(tmp_path)
+    cfg = load_config(tmp_path)
+
+    snapshots: dict[int, dict[str, bytes]] = {}
+    worker_threads: set[int] = set()
+    lock = threading.Lock()
+    real_write_static = report_mod._write_static
+
+    def _recording_write_static(path, content, kinds, declared, **kw):
+        with lock:
+            worker_threads.add(threading.get_ident())
+        return real_write_static(path, content, kinds, declared, **kw)
+
+    monkeypatch.setattr(report_mod, "_write_static", _recording_write_static)
+    main_thread = threading.get_ident()
+    for workers, label in ((1, "serial"), (4, "banded")):
+        site = tmp_path / label
+        site.mkdir()
+        # Pre-filled noise: an unwritten file keeps these bytes and fails.
+        for name in ("index.html", "strings.html", "imports.html", "graph.html"):
+            (site / name).write_bytes(b"STALE-NOISE-" + name.encode())
+        monkeypatch.setattr(report_mod, "_available_cpus", lambda _w=workers: _w)
+        worker_threads.clear()
+        report_mod.generate_report(cfg, site)
+        if label == "banded":
+            assert worker_threads - {main_thread}, "banded run used no worker threads"
+        snapshots[workers] = _site_snapshot(site)
+
+    serial, banded = snapshots[1], snapshots[4]
+    assert set(banded) == set(serial)
+    for name in sorted(serial):
+        assert banded[name] == serial[name], name
+        assert not banded[name].startswith(b"STALE-NOISE-"), name
+
+
+def test_report_write_pool_caps_workers_at_available_cpus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report writer pool sizes from affinity, not host CPU count."""
+    import concurrent.futures
+
+    from rebrew.config import load_config
+    from rebrew.coverage import report as report_mod
+
+    _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(report_mod, "_available_cpus", lambda: 1)
+
+    seen: list[int] = []
+
+    class _RecordingPool(concurrent.futures.ThreadPoolExecutor):
+        def __init__(self, max_workers: int = 1, **kw: Any) -> None:
+            seen.append(max_workers)
+            super().__init__(max_workers=max_workers, **kw)
+
+    # generate_report imports ThreadPoolExecutor from concurrent.futures
+    # locally; patch there so the recording pool observes the call.
+    monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", _RecordingPool)
+    report_mod.generate_report(load_config(tmp_path), tmp_path / "site")
+    assert seen == [1]
+
+
+def test_available_cpus_falls_through_zero_and_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every rung of the affinity ladder falls through on 0 or ``None``.
+
+    ``utils.available_cpus`` (the single sizing source for the report
+    writer pool and the warm-sessions pool) tries
+    ``os.process_cpu_count()``, then ``os.sched_getaffinity``, then
+    ``os.cpu_count``.  A 0 from the first rung must not read as "no
+    CPUs", and a raising ``sched_getaffinity`` must not mask the host
+    count.
+    """
+    import os as _os
+
+    from rebrew.utils import available_cpus
+
+    monkeypatch.setattr(_os, "cpu_count", lambda: 16)
+    monkeypatch.setattr(_os, "process_cpu_count", lambda: 0)
+    monkeypatch.setattr(_os, "sched_getaffinity", lambda pid: {0, 1})
+    assert available_cpus() == 2
+    monkeypatch.setattr(_os, "process_cpu_count", lambda: None)
+
+    def _raising(pid: int) -> set[int]:
+        raise OSError("no affinity")
+
+    monkeypatch.setattr(_os, "sched_getaffinity", _raising)
+    assert available_cpus() == 16
+    monkeypatch.setattr(_os, "sched_getaffinity", lambda pid: set())
+    assert available_cpus() == 16
+    monkeypatch.delattr(_os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(_os, "cpu_count", lambda: None)
+    assert available_cpus() == 1

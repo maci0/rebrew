@@ -48,12 +48,14 @@ needs another cache home sets ``XDG_CACHE_HOME`` itself.
 from __future__ import annotations
 
 import gc
+import logging
 import os
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Any
-lazy from collections.abc import Iterator
+from typing import Any, override
+lazy import time
+lazy from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -69,12 +71,34 @@ os.environ["REBREW_OPS_STRICT_REPLIES"] = "1"
 os.environ["TERM"] = "dumb"
 os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
+# ``python -O`` / ``PYTHONOPTIMIZE=1`` strips every ``assert`` from the
+# suite (and ``__debug__``-guarded production checks): a green run checks
+# nothing. Refuse it here, where every gate loads this plugin, instead of
+# letting `make test`, `make coverage` or a bare `uv run --frozen pytest` pass
+# vacuously. ``--collect-only`` stays allowed: listing names no result.
 _SERIAL_FLAGS = frozenset({"--collect-only", "--pdb", "--trace"})
 
 #: Match the young-generation GC threshold used by ``rebrew.app.main``.
 #: In a full ``-n auto`` run, the threshold and freeze reduced user-space
 #: instructions from 2,437 G to 2,380 G. The freeze alone took 2,391 G.
 _GC_YOUNG_THRESHOLD = 20_000
+
+
+def pytest_configure(config: Any) -> None:
+    """Refuse an optimized (`-O`) run: its asserts are stripped, so green is vacuous."""
+    import sys
+
+    if sys.flags.optimize and "--collect-only" not in (config.invocation_params.args or ()):
+        pytest.exit(
+            "ERROR: refusing to run tests under python -O (asserts stripped;"
+            " re-run without -O / PYTHONOPTIMIZE)",
+            returncode=2,
+        )
+    _refuse_lief_bytes()
+    _warn_missing_test_extras(config)
+    os.environ["NO_COLOR"] = "1"
+    os.environ["TERM"] = "dumb"
+    os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
 
 def pytest_collection_finish() -> None:
@@ -127,22 +151,53 @@ def _isolated_cache_home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[N
 
 
 def _forget_decompiler_states() -> None:
-    from rebrew import decompiler
+    import sys
 
+    decompiler = sys.modules.get("rebrew.decompiler")
+    if decompiler is None:
+        return
     with decompiler._states_lock:
         decompiler._states.clear()
 
 
-def pytest_runtest_setup(item: Any) -> None:
+#: Root handlers' formatters as the running test found them, and each
+#: formatter's clock and date format, which ``configure_logging`` also sets.
+_log_formatters: list[tuple[logging.Handler, logging.Formatter | None]] = []
+_log_clocks: list[
+    tuple[logging.Formatter, Callable[[float | None], time.struct_time], str | None]
+] = []
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
     """Start every test with no decompiler probe cached; see the module docstring."""
     del item
     _forget_decompiler_states()
+    _log_formatters[:] = [(handler, handler.formatter) for handler in logging.root.handlers]
+    _log_clocks[:] = [
+        (formatter, formatter.converter, formatter.datefmt)
+        for _handler, formatter in _log_formatters
+        if formatter is not None
+    ]
 
 
-def pytest_runtest_teardown(item: Any, nextitem: Any) -> None:
-    """Leave no decompiler probe a test faked to the next one."""
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> None:
+    """Leave no decompiler probe and no CLI log formatter to the next test.
+
+    ``rebrew.cli.configure_logging`` swaps every root handler's formatter for
+    the redacting one. pytest's capture handlers live for the session, so the
+    swap would redact ``/home/<user>`` out of every later test's ``caplog``.
+    """
     del item, nextitem
     _forget_decompiler_states()
+    for handler, formatter in _log_formatters:
+        handler.setFormatter(formatter)
+    for formatter, converter, datefmt in _log_clocks:
+        formatter.converter = converter
+        formatter.datefmt = datefmt
+    _log_formatters.clear()
+    _log_clocks.clear()
 
 
 #: LIEF's entry points that take a path or a buffer, by module attribute path.
@@ -157,16 +212,16 @@ _LIEF_ENTRY_POINTS = (
     ("", "is_macho"),
 )
 
+_LIEF_WRAPPED = False
 
-def _refuse_lief_bytes() -> None:
-    """Guard selected LIEF functions when the immediate caller is in Rebrew.
 
-    Tests can still pass fixture bytes directly.
-    """
+def _wrap_lief_module(lief: Any) -> None:
+    global _LIEF_WRAPPED
+    if _LIEF_WRAPPED:
+        return
+    _LIEF_WRAPPED = True
     import sys
     from pathlib import Path
-
-    import lief
 
     import rebrew
 
@@ -189,10 +244,83 @@ def _refuse_lief_bytes() -> None:
         setattr(module, name, guarded)
 
 
+def _refuse_lief_bytes() -> None:
+    """Guard selected LIEF functions when the immediate caller is in Rebrew.
+
+    Tests can still pass fixture bytes directly.  Defers importing ``lief``
+    until a test actually imports it, saving ~635 ms on every non-LIEF pytest
+    process while applying the identical guard before any call runs.
+    """
+    import importlib.abc
+    import sys
+
+    loaded = sys.modules.get("lief")
+    if loaded is not None:
+        _wrap_lief_module(loaded)
+        return
+
+    class _LiefGuardFinder(importlib.abc.MetaPathFinder):
+        @override
+        def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
+            if fullname != "lief":
+                return None
+            sys.meta_path.remove(self)
+            spec = importlib.util.find_spec(fullname)
+            if spec is None or spec.loader is None:
+                return spec
+            orig_loader = spec.loader
+
+            class _WrappingLoader(importlib.abc.Loader):
+                @override
+                def create_module(self, spec: Any) -> Any:
+                    return orig_loader.create_module(spec)
+
+                @override
+                def exec_module(self, module: Any) -> None:
+                    orig_loader.exec_module(module)
+                    _wrap_lief_module(module)
+
+            spec.loader = _WrappingLoader()
+            return spec
+
+    if not any(type(f).__name__ == "_LiefGuardFinder" for f in sys.meta_path):
+        import importlib.util
+
+        sys.meta_path.insert(0, _LiefGuardFinder())
+
+
 #: Missing-extra groups by the module a gated test probes for.
 _MISSING_GROUPS: tuple[tuple[str, str, str], ...] = (
     ("angr", "'prove' extra (angr)", "SKIPPED-prove: prove tests not run"),
+    ("declib", "'binsync' extra (declib)", "SKIPPED-binsync: binsync tests not run"),
     ("resembl", "'similarity' group (resembl)", "SKIPPED-similarity: similarity tests not run"),
+    ("m2c", "'m2c' group (m2c)", "SKIPPED-m2c: m2c end-to-end test not run"),
+    # Core dependency (not an extra): ``make test`` installs it with the
+    # default groups, but a bare ``uv run --no-default-groups pytest``
+    # venv lacks it and ``test_drift`` then collects zero tests. Named
+    # here so that skip prints like the extra gates instead of reading
+    # as a full green run; the fix line below still applies (``make
+    # setup`` restores the default groups).
+    (
+        "capstone",
+        "core 'capstone' (no-default-groups venv)",
+        "SKIPPED-capstone: capstone tests not run",
+    ),
+    # Optional fuzzy-hash backends no declared gate ships (user-installed
+    # PyPI distributions; ``test_package_metadata`` records them that way):
+    # only ``test_fingerprints`` reads the branch, and it says so when a
+    # bare run lacks them instead of reading a bundle without the
+    # tlsh/ssdeep keys as the full branch coverage CI does not run either.
+    (
+        "tlsh",
+        "optional fuzzy backend 'tlsh' (user-installed, no gate ships it)",
+        "SKIPPED-fuzzy: tlsh fingerprint branch not run",
+    ),
+    (
+        "ppdeep",
+        "optional fuzzy backend 'ppdeep' (user-installed, no gate ships it)",
+        "SKIPPED-fuzzy: ssdeep fingerprint branch not run",
+    ),
 )
 
 
@@ -240,14 +368,14 @@ def _warn_missing_test_extras(config: Any) -> None:
         return
     by_module = {module: (label, skip) for module, label, skip in _MISSING_GROUPS}
     fix = (
-        "Run 'make setup' (or 'uv sync --locked --all-extras --group similarity'),"
+        "Run 'make setup' (or 'uv sync --locked --all-extras --group similarity --group m2c'),"
         " then re-run; 'make test' refuses this venv instead of warning."
     )
     if _full_suite(config):
         print(
-            "WARNING: full-suite pytest without "
+            "SKIPPED-tests: full-suite pytest without "
             + ", ".join(label for _mod, label in missing)
-            + ": those tests skip, so a green run here is not CI coverage. "
+            + " (those tests skip, so a green run here is not CI coverage). "
             + fix
         )
         return
@@ -283,17 +411,41 @@ _GATED_FILES: dict[str, frozenset[str]] = {
             "test_decompiler",
         }
     ),
+    # Whole-module ``importorskip("declib")`` files collect zero tests
+    # without the extra, so ``-rs`` stays silent; ``test_doctor`` and
+    # ``test_binsync_state`` gate only some tests on it, named here so a
+    # bare run says so.
+    "declib": frozenset(
+        {
+            "test_binsync_cli",
+            "test_binsync_diff",
+            "test_binsync_export",
+            "test_binsync_import",
+            "test_binsync_overlay",
+            "test_binsync_reconcile",
+            "test_binsync_roundtrip",
+            "test_binsync_state",
+            "test_property_binsync_serial",
+            "test_doctor",
+        }
+    ),
     "resembl": frozenset({"test_scoring", "test_verify_extended"}),
+    # ``test_m2c_end_to_end`` skipif-gates on the m2c group, which no gate
+    # installed: it skipped in every run, CI included, with only its ``-rs``
+    # reason naming it. The CI test job syncs the group now; a bare run
+    # without it names the skip here instead.
+    "m2c": frozenset({"test_decompiler"}),
+    # Whole-module ``importorskip("capstone")`` in ``test_drift`` collects
+    # zero tests without it, so ``-rs`` stays silent on a bare run;
+    # ``test_cu_map`` gates only some tests on it, named here so a bare
+    # run says so.
+    "capstone": frozenset({"test_drift", "test_cu_map"}),
+    # ``test_fingerprints`` probes ``tlsh``/``ppdeep`` via ``find_spec`` and
+    # passes with the keys absent; named here so a bare run says the fuzzy
+    # branch did not execute (its stub-backend halves run either way).
+    "tlsh": frozenset({"test_fingerprints"}),
+    "ppdeep": frozenset({"test_fingerprints"}),
 }
-
-
-def pytest_configure(config: Any) -> None:
-    """Re-assert guards if an earlier plugin cleared them."""
-    _refuse_lief_bytes()
-    _warn_missing_test_extras(config)
-    os.environ["NO_COLOR"] = "1"
-    os.environ["TERM"] = "dumb"
-    os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
 
 def _explicit_workers(args: list[str]) -> bool:
@@ -328,6 +480,11 @@ def _full_suite(early_config: Any) -> bool:
     return True
 
 
+def _cpu_count() -> int:
+    """Logical CPUs visible to this process (0 when the count is unknown)."""
+    return os.cpu_count() or 0
+
+
 def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str]) -> None:
     """Inject ``-n auto --dist worksteal`` for the full suite once xdist has registered ``-n``.
 
@@ -335,6 +492,9 @@ def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str
     normalize to ``tests``. Selection by ``-k`` or ``-m`` can still qualify.
     Skip workers, SlipCover runs, explicit worker options or xdist disablement,
     and invocations with ``--collect-only``, ``--pdb`` or ``--trace``.
+    A full-suite run that stays serial for a machine reason (no xdist, or
+    fewer than two CPUs) names that skip: a silent serial run reads as the
+    parallel full suite while taking the serial wall time.
     """
     del parser
     if os.environ.get("PYTEST_XDIST_WORKER") or os.environ.get("SLIPCOVER_ENABLED"):
@@ -346,6 +506,17 @@ def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str
     if not _full_suite(early_config):
         return
     if not early_config.pluginmanager.has_plugin("xdist"):
+        print(
+            "SKIPPED-xdist: xdist not available; full suite runs serially"
+            " (install the dev group for the parallel run)"
+        )
+        return
+    cpus = _cpu_count()
+    if 0 < cpus < 2:
+        print(
+            f"SKIPPED-xdist: only {cpus} CPU visible; full suite runs serially"
+            " (worksteal injection needs at least 2 CPUs)"
+        )
         return
     # Leading, so a --dist the caller passes still wins.
     args[:0] = ["-n", "auto", "--dist", "worksteal"]

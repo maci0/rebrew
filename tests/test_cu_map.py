@@ -412,6 +412,9 @@ class TestClusterFunctions:
         clusters = cluster_functions(registry, info, None)  # type: ignore[arg-type]
         all_vas = [va for c in clusters for va in c.functions]
         assert 0x1004 not in all_vas
+        # Sole negative check passes if clustering drops everything:
+        # the non-zero sibling must still cluster.
+        assert 0x1000 in all_vas
 
     def test_outside_text_excluded(self) -> None:
         """Functions outside .text should be excluded."""
@@ -494,6 +497,23 @@ class TestClusterToDict:
         assert d["functions"][0]["gap_after"] == "padding"
         assert d["functions"][1]["gap_after"] is None
 
+    @pytest.mark.parametrize("bad_size", [12.9, float("inf"), float("nan"), True])
+    def test_non_integral_size_reads_unknown_not_truncated(self, bad_size: Any) -> None:
+        """``int(12.9)`` truncated to 12 and ``int(inf)`` raised; both are
+        unknown sizes (0), feeding gap math only integral extents."""
+        registry = {0x1000: {**_make_entry(0x1000, 42, "MyFunc"), "canonical_size": bad_size}}
+        cluster = TUCluster(
+            cluster_id=0,
+            functions=[0x1000],
+            gap_classes=[],
+            confidence=0.80,
+            evidence=[],
+        )
+
+        d = cluster_to_dict(cluster, registry)
+        assert d["functions"][0]["size"] == 0
+        assert d["va_end"] == "0x00001000"
+
     def test_function_fields(self) -> None:
         registry = {0x1000: _make_entry(0x1000, 42, "MyFunc")}
         cluster = TUCluster(
@@ -574,6 +594,7 @@ class TestClusterFunctionsEdge:
         }
         clusters = cluster_functions(registry, info, None)  # type: ignore[arg-type]
         assert len(clusters) == 1
+        assert clusters[0].functions == [0x1000, 0x1004]
 
     def test_extract_failure_gap_is_unknown_no_boundary(
         self, monkeypatch: pytest.MonkeyPatch
@@ -633,3 +654,47 @@ class TestClusterFunctionsEdge:
         assert len(clusters) == 1
         # A callee called only from within the cluster boosts confidence.
         assert any("static-function signal" in e for c in clusters for e in c.evidence)
+
+    def test_boost_combination_floors_not_bankers_rounds(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A half-hundredth score must floor, not banker's-round to 1.0."""
+        import rebrew.cu_map as cu_map
+
+        text_va = 0x1000
+        info = _make_binary_info(text_va, 16, b"\x90" * 16)
+        registry = {
+            0x1000: _make_entry(0x1000, 4, "A"),
+            0x1004: _make_entry(0x1004, 4, "B"),
+        }
+        monkeypatch.setattr(cu_map, "scan_call_targets", lambda *a, **k: {0x1000: {0x1004}})
+        monkeypatch.setattr(cu_map, "_contiguity_score", lambda gaps: (0.995, []))
+        monkeypatch.setattr(cu_map, "_call_graph_boost", lambda vas, caller_map: (0.0, []))
+        clusters = cluster_functions(registry, info, None)  # type: ignore[arg-type]
+        assert len(clusters) == 1
+        assert clusters[0].confidence == 0.99
+
+    def test_boost_combination_keeps_exact_hundredths(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """0.57/0.58/0.29 must not drop a point via ``int(score * 100)``.
+
+        ``int(0.57 * 100)`` is 56 and ``int(0.29 * 100)`` is 28: the binary
+        products land a hair below the exact hundredth. Flooring in decimal
+        keeps the exact value while 0.995 still floors to 0.99.
+        """
+        import rebrew.cu_map as cu_map
+
+        text_va = 0x1000
+        info = _make_binary_info(text_va, 16, b"\x90" * 16)
+        registry = {
+            0x1000: _make_entry(0x1000, 4, "A"),
+            0x1004: _make_entry(0x1004, 4, "B"),
+        }
+        monkeypatch.setattr(cu_map, "scan_call_targets", lambda *a, **k: {0x1000: {0x1004}})
+
+        for score, expected in [(0.57, 0.57), (0.58, 0.58), (0.29, 0.29), (0.995, 0.99)]:
+            monkeypatch.setattr(cu_map, "_contiguity_score", lambda gaps, s=score: (s, []))
+            monkeypatch.setattr(cu_map, "_call_graph_boost", lambda vas, caller_map: (0.0, []))
+            clusters = cluster_functions(registry, info, None)  # type: ignore[arg-type]
+            assert clusters[0].confidence == expected

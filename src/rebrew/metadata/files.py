@@ -7,7 +7,7 @@ lazy import os
 lazy import tomllib
 lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
-lazy from typing import Any
+lazy from typing import Any, cast
 
 lazy import tomlkit
 lazy from tomlkit import TOMLDocument
@@ -26,6 +26,7 @@ lazy from rebrew.utils import (
     is_racy_stat,
     load_toml_for_write_strict,
     read_toml_text,
+    sha256_file,
     unlink_readonly,
 )
 
@@ -82,7 +83,7 @@ def metadata_fingerprint(
         )
         if is_racy_stat(stat.st_mtime_ns):
             try:
-                main_entry = (*main_entry, hashlib.sha256(path.read_bytes()).hexdigest())
+                main_entry = (*main_entry, sha256_file(path))
             except OSError as exc:
                 logger.debug("metadata fingerprint: cannot hash %s: %s", path, exc)
                 main_entry = (*main_entry, "unreadable")
@@ -113,7 +114,7 @@ def metadata_fingerprint(
                     try:
                         member = (
                             *member,
-                            hashlib.sha256(Path(entry.path).read_bytes()).hexdigest(),
+                            sha256_file(Path(entry.path)),
                         )
                     except OSError as exc:
                         logger.debug("metadata fingerprint: cannot hash %s: %s", entry.path, exc)
@@ -144,8 +145,55 @@ def metadata_bytes(path: Path) -> bytes | None:
 
 def metadata_digest(path: Path) -> str | None:
     """Hash every file and its name; ``None`` means the whole store is absent."""
-    content = metadata_bytes(path)
-    return hashlib.sha256(content).hexdigest() if content is not None else None
+    paths = metadata_paths(path)
+    if not paths:
+        return None
+    if paths == (path,):
+        return sha256_file(path)
+    # Same byte stream as metadata_bytes(), folded into the hash one
+    # fragment at a time: a sharded store's joined copy pins every
+    # fragment in memory again just to answer a digest question.
+    digest = hashlib.sha256()
+    digest.update(b"rebrew metadata collection\0")
+    for member in paths:
+        name = member.relative_to(path.parent).as_posix().encode("utf-8", errors="surrogateescape")
+        content = member.read_bytes()
+        digest.update(str(len(name)).encode())
+        digest.update(b":")
+        digest.update(name)
+        digest.update(str(len(content)).encode())
+        digest.update(b":")
+        digest.update(content)
+    return digest.hexdigest()
+
+
+def metadata_cache_digest(path: Path) -> str | None:
+    """Fast internal content token for cache/sidecar validation (blake2b-128).
+
+    Public :func:`metadata_digest` stays SHA-256; cache layers only need a
+    collision-resistant token to detect same-stat rewrites of an aged store.
+    ``hashlib.file_digest`` hashes directly in C without pinning the file.
+    """
+    paths = metadata_paths(path)
+    if not paths:
+        return None
+    if paths == (path,):
+        with path.open("rb") as fh:
+            return hashlib.file_digest(fh, lambda: hashlib.blake2b(digest_size=16)).hexdigest()
+    digest = hashlib.blake2b(digest_size=16)
+    digest.update(b"rebrew metadata collection\0")
+    for member in paths:
+        name = member.relative_to(path.parent).as_posix().encode("utf-8", errors="surrogateescape")
+        digest.update(str(len(name)).encode())
+        digest.update(b":")
+        digest.update(name)
+        size = member.stat().st_size
+        digest.update(str(size).encode())
+        digest.update(b":")
+        with member.open("rb") as fh:
+            while chunk := fh.read(1024 * 1024):
+                digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _set_record(doc: Any, keys: tuple[str, ...], value: Any) -> None:
@@ -199,7 +247,11 @@ def _load_member(path: Path, raw: bytes | None = None) -> dict[str, Any]:
 
 
 def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[str, Any]:
-    """Reuse parsed input; callers receive copies and still run every validator."""
+    """Reuse parsed input; callers receive copies and still run every validator.
+
+    The cached parse is never handed out: concurrent readers validating or
+    mutating their own copy must not race mutation of the shared cache entry.
+    """
     # Same-size rewrite inside one stat tick shares this fingerprint, and an
     # aged file's stat cannot tell a rewrite with a restored mtime from the
     # bytes the cached parse was made from.  Hash the content on every read
@@ -213,9 +265,13 @@ def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[s
     key = (path, fingerprint, content)
     cached = _PARSED_MEMBERS.get(key)
     if cached is not None:
-        return cached
+        return cast("dict[str, Any]", clone_plain(cached))
     document = _load_member(path, raw)
-    return _PARSED_MEMBERS.replace_where(key, document, lambda k: k[0] == path)
+    retained = _PARSED_MEMBERS.replace_where(key, document, lambda k: k[0] == path)
+    # ``replace_where`` returns the retained object (ours, or a peer's when a
+    # concurrent parse won).  Hand out a copy either way so the caller can
+    # never mutate the cache entry another thread is validating through.
+    return cast("dict[str, Any]", clone_plain(retained))
 
 
 def _load_roundtrip(
@@ -273,6 +329,7 @@ def load_metadata_collection(
     *,
     validate: Callable[[Any], Any] | None = None,
     roundtrip: bool = True,
+    clone: bool = True,
 ) -> dict[str, Any]:
     """Merge validated records, refusing duplicates rather than hiding durable state."""
     paths = metadata_paths(path)
@@ -288,22 +345,30 @@ def load_metadata_collection(
         if roundtrip:
             return _load_roundtrip(paths[0], description, validate)
         doc = load(paths[0])
-        # The parsed-member cache must not be handed out: callers (and the
-        # validator callback in load_metadata_doc) retain or mutate the result.
-        # Clone once before validate so load_metadata_doc skips a second copy.
-        plain: dict[str, Any] = clone_plain(doc)
+        if not clone:
+            if validate is not None:
+                validate(doc)
+            return doc
+        # ``_parsed_member`` already returned an owned copy, so validating it
+        # directly lets load_metadata_doc skip a second copy.
         if validate is not None:
-            validate(plain)
-        return plain
-    merged: dict[str, Any] = tomlkit.document() if roundtrip else {}
+            validate(doc)
+        return doc
+    # For split .d/ collections (len(paths) > 1), write_metadata_collection
+    # diffs the merged mapping against original_records and lazily opens only
+    # modified drop-ins via _roundtrip_member; eager tomlkit.parse on every
+    # drop-in is pure waste.
+    merged: dict[str, Any] = {}
     owners: dict[tuple[str, ...], Path] = {}
     for member in paths:
-        doc = load(member)
+        stat = member.stat()
+        fingerprint = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
+        doc = _parsed_member(member, fingerprint)
         if validate is not None:
             validate(doc)
         for container in ("definitions", "files", "types"):
             if container in doc and container not in merged:
-                merged[container] = tomlkit.table() if roundtrip else {}
+                merged[container] = {}
         if "source" in doc:
             merged.setdefault("source", {"definitions": {}, "files": {}})
         if "format" in doc:
@@ -569,15 +634,29 @@ def _write_changed_records(path: Path, content: str) -> bool:
             parts.append(raw)
         text = "".join(parts)
         try:
-            values = rendered_toml.loads(text)
             wanted = {key: rendered_toml.loads(raw) for key, raw in changes.items() if raw}
         except tomllib.TOMLDecodeError:
             return False
-        kept = set(head) | {key for key, raw in zip(keys[member], raws[member], strict=True) if raw}
-        if set(values) != kept or any(
-            list(record) != [key] or values[key] != record[key] for key, record in wanted.items()
-        ):
+        if any(list(record) != [key] or key in head for key, record in wanted.items()):
             return False
+        # Untouched chunks already came from split_records(texts[member]); if
+        # every changed non-empty chunk begins a standalone table header ('[')
+        # on its own line, the concatenated file is guaranteed to parse to the
+        # exact union of untouched + wanted records without re-parsing the full
+        # 25+ MB document.
+        standalone = all(raw.lstrip(" \t\r\n").startswith("[") for raw in changes.values() if raw)
+        if not standalone:
+            try:
+                values = rendered_toml.loads(text)
+            except tomllib.TOMLDecodeError:
+                return False
+            kept = set(head) | {
+                key for key, raw in zip(keys[member], raws[member], strict=True) if raw
+            }
+            if set(values) != kept or any(
+                values[key] != record[key] for key, record in wanted.items()
+            ):
+                return False
         rendered.append((member, text))
     # raw member bytes captured above serve rollback; no second read per member.
     _publish(
@@ -653,10 +732,11 @@ class TomlStore:
         *,
         validate: Callable[[Any], Any] | None = None,
         roundtrip: bool = False,
+        clone: bool = True,
     ) -> dict[str, Any]:
         """Read the current document, validating every fragment and the combined view."""
         doc = load_metadata_collection(
-            self.path, description, validate=validate, roundtrip=roundtrip
+            self.path, description, validate=validate, roundtrip=roundtrip, clone=clone
         )
         if validate is not None and len(metadata_paths(self.path)) > 1:
             validate(doc)
@@ -700,7 +780,7 @@ class TomlStore:
             else:
                 atomic_write_locked(self.path, content)
 
-    def provisioned(self) -> bool:
+    def provisioned(self) -> bool:  # noqa: PLR6301
         """Return true for the TOML backend, even when this collection is absent."""
         return True
 
@@ -758,6 +838,10 @@ class TomlStore:
     def digest(self) -> str | None:
         """Hash the complete input snapshot."""
         return metadata_digest(self.path)
+
+    def cache_digest(self) -> str | None:
+        """Fast internal content token for cache/sidecar validation."""
+        return metadata_cache_digest(self.path)
 
     @contextlib.contextmanager
     def transaction(self) -> Generator[None]:

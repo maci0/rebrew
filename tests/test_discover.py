@@ -319,6 +319,64 @@ class TestDiscovererPlugins:
         assert threaded.functions == serial.functions  # type: ignore[attr-defined]
         assert threaded.sources == serial.sources  # type: ignore[attr-defined]
 
+    def test_concurrent_pool_caps_at_available_cpus_and_runs_each_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The provider pool must not exceed affinity, and start each job once.
+
+        ``discover_functions`` sizes its pool from
+        ``utils.available_cpus`` (affinity-aware), capped at the three
+        concurrent providers.  A pinned process (one CPU) must run a
+        one-worker pool yet still start every provider exactly once —
+        dropping the cap check would let a second thread run on a core
+        the process may not use, and a dropped ``submit`` would silently
+        lose a provider's candidates from the merge.
+        """
+        import threading
+
+        import rebrew.binary.discover as disc
+
+        max_workers_seen: list[int] = []
+        real_pool = disc.ThreadPoolExecutor
+
+        class _RecordingPool(real_pool):  # type: ignore[misc, valid-type]
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                max_workers_seen.append(int(kwargs.get("max_workers", 0)))  # type: ignore[arg-type]
+                super().__init__(*args, **kwargs)
+
+        calls: list[str] = []
+        lock = threading.Lock()
+
+        def _counter(name: str):
+            def _run(binary: Path) -> list[tuple[int, int, str]]:
+                with lock:
+                    calls.append(name)
+                return []
+
+            return _run
+
+        names = list(disc._CONCURRENT_PROVIDERS)
+        monkeypatch.setattr(disc, "ThreadPoolExecutor", _RecordingPool)
+        monkeypatch.setattr(disc, "available_cpus", lambda: 1)
+        monkeypatch.setattr(
+            disc,
+            "_DISCOVERER_MAP",
+            {name: _counter(name) for name in names},
+        )
+        monkeypatch.setattr("rebrew.binary.discover.load_binary", lambda b: _mk_info(b""))
+        monkeypatch.setattr(
+            "rebrew.binary.discover._validate_and_refine", lambda info, funcs: funcs
+        )
+        monkeypatch.setattr("rebrew.formats.binary_loader.iat_slot_vas", lambda b: [])
+        monkeypatch.setattr("rebrew.formats.import_table.find_import_stubs", lambda b: set())
+        monkeypatch.setattr("rebrew.binary.discover.find_import_stubs", lambda b: set())
+
+        disc.discover_functions(Path("x.exe"), min_size=1)
+
+        assert max_workers_seen == [1]
+        assert sorted(calls) == sorted(names)
+        assert len(calls) == len(names)
+
     def test_broken_plugin_skipped(self, monkeypatch) -> None:
         import rebrew.binary.discover as disc
 
@@ -393,14 +451,15 @@ class TestDiscoverMZ:
 
         fixture = Path(__file__).parent / "fixtures" / "tc16_hello.exe"
         d = discover_functions(fixture)
-        assert "mz sweep" in d.sources
-        assert len(d.functions) > 0
+        assert d.sources == {"mz sweep": 43}
+        assert len(d.functions) == 43
         vas = {va for va, _size, _name in d.functions}
         # The CS:IP entry is always a candidate — the fixture's tiny-model
         # header has e_cs=0 (entry at image start), so its entry VA is 0.
         assert 0 in vas
-        # The cdecl prologue pattern (push bp; mov bp,sp) must fire somewhere.
-        assert len(vas) > 3
+        assert (0, 348, "fcn.0000") in d.functions
+        assert all(size > 0 for _va, size, _name in d.functions)
+        assert len(vas) == 43
 
 
 class TestInteriorFalsePositiveDrop:
@@ -898,8 +957,11 @@ def test_elf_defined_symbols_preserve_extents_without_rizin(tmp_path: Path, monk
     if not cc:
         pytest.skip("needs a C compiler")
     source = tmp_path / "symbols.c"
+    # printf forces a PLT stub; without it this binary has no .plt and
+    # the PLT-exclusion assert below never runs.
     source.write_text(
-        "__attribute__((noinline)) int checksum(int a) { return a * 17 + 3; }\nint main(void) { return checksum(2); }\n"
+        "#include <stdio.h>\n__attribute__((noinline)) int checksum(int a) { return a * 17 + 3; }\n"
+        'int main(void) { printf("%d", checksum(2)); return 0; }\n'
     )
     binary = tmp_path / "symbols"
     subprocess.run([cc, "-O0", "-no-pie", "-o", str(binary), str(source)], check=True)
@@ -916,10 +978,10 @@ def test_elf_defined_symbols_preserve_extents_without_rizin(tmp_path: Path, monk
     found = {name: (va, size) for va, size, name in discover.discover_functions(binary).functions}
     assert {name: found.get(name) for name in expected} == expected
     plt = elf.get_section(".plt")
-    if plt is not None:
-        assert not any(
-            plt.virtual_address <= va < plt.virtual_address + plt.size for va, _ in found.values()
-        )
+    assert plt is not None, "printf call must produce a .plt section"
+    assert not any(
+        plt.virtual_address <= va < plt.virtual_address + plt.size for va, _ in found.values()
+    )
 
 
 def test_a_stripped_x64_pe_is_discovered_from_its_pdata(tmp_path: Path) -> None:
@@ -1211,5 +1273,56 @@ class TestDiscoveryCliInputs:
         monkeypatch.setattr(discover, "discover_functions", _unexpected)
         result = CliRunner().invoke(discover.app, ["--output", str(output), "--json"])
         assert result.exit_code == 2, result.output
-        assert "target binary missing" in cli_payload(result)["error"]
+        # The refused run writes no functions file.
         assert not output.exists()
+        assert "target binary missing" in cli_payload(result)["error"]
+
+
+class TestRunProvidersStartedFutures:
+    """Concurrent providers run once; results bind by name, not completion."""
+
+    def test_started_futures_run_exactly_once(self, tmp_path: Path) -> None:
+        import threading
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        from rebrew.binary.discover import Discovery, _run_providers
+
+        binary = tmp_path / "x.bin"
+        binary.write_bytes(b"\x90" * 16)
+        lock = threading.Lock()
+        calls: list[str] = []
+
+        def _provider(name: str, rows: list[tuple[int, int, str]], delay: float):
+            def _fn(_binary: Path) -> list[tuple[int, int, str]]:
+                with lock:
+                    calls.append(name)
+                time.sleep(delay)
+                return rows
+
+            return _fn
+
+        providers = {
+            "rizin aaa": _provider("rizin aaa", [(0x1000, 16, "_a")], 0.05),
+            "rizin aa;aap": _provider("rizin aa;aap", [(0x2000, 16, "_b")], 0.0),
+            "eh_frame": _provider("eh_frame", [(0x3000, 16, "_c")], 0.0),
+        }
+        names = ["rizin aaa", "rizin aa;aap", "eh_frame"]
+        pool = ThreadPoolExecutor(max_workers=2)
+        try:
+            started = {
+                name: pool.submit(providers[name], binary) for name in ("rizin aaa", "rizin aa;aap")
+            }
+            d = Discovery()
+            out = _run_providers(names, binary, d, providers=providers, started=started)
+        finally:
+            pool.shutdown(wait=True)
+        # The slow first provider still binds to its own name; the serial
+        # provider runs inline once; nobody runs twice.
+        assert out == {
+            "rizin aaa": [(0x1000, 16, "_a")],
+            "rizin aa;aap": [(0x2000, 16, "_b")],
+            "eh_frame": [(0x3000, 16, "_c")],
+        }
+        assert sorted(calls) == sorted(names)
+        assert d.sources == {"rizin aaa": 1, "rizin aa;aap": 1, "eh_frame": 1}

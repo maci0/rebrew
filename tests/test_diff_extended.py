@@ -588,11 +588,17 @@ class TestRunDiff:
         assert "Would update BLOCKER" in captured.out + captured.err
         assert "register allocation" in captured.out + captured.err
 
-    def test_structural_diffs_exit_mismatch(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_structural_diffs_exit_mismatch(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         summary = _summary(summary={"structural": 2, "total": 4, "exact": 2})
         with pytest.raises(typer.Exit) as exc:
             _call_run_diff(monkeypatch, summary=summary)
         assert exc.value.exit_code == EXIT_MISMATCH
+        # The exit must come from the structural count, not an early error:
+        # the human summary line naming 2 structural diffs is printed first.
+        captured = capsys.readouterr()
+        assert "2 structural diff(s)" in captured.out + captured.err
 
     def test_clean_diff_no_exit(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -844,7 +850,7 @@ class TestMissingGlobalHints:
 
 
 class TestResolveGlobalNames:
-    def test_rewrites_known_addresses(self) -> None:
+    def test_rewrites_known_addresses(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.compare.diff import _resolve_global_names
 
         cfg = SimpleNamespace(
@@ -861,11 +867,16 @@ class TestResolveGlobalNames:
             }
         ]
         # build_name_to_va needs a real data scan; patch the map builder.
+        # monkeypatch restores it: a bare assignment leaked the fake map
+        # into every later test in the worker.
         import rebrew.compare.diff as diff_mod
 
-        diff_mod._global_name_map = lambda cfg: {0x10027078: "g_log_level_table"}
+        monkeypatch.setattr(
+            diff_mod, "_global_name_map", lambda cfg: {0x10027078: "g_log_level_table"}
+        )
         _resolve_global_names(rows, cfg)
         assert rows[0]["target"]["disasm"] == "mov eax, dword ptr [g_log_level_table]"
+        assert rows[0]["candidate"]["disasm"] == "mov eax, dword ptr [0]"
 
 
 class TestFixBlockerTargetsDiffedVa:

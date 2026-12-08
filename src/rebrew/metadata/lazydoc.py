@@ -18,7 +18,7 @@ lazy from tomlkit import TOMLDocument
 lazy from tomlkit.items import Item
 
 lazy from rebrew.metadata import rendered_toml
-lazy from rebrew.utils import clone_plain
+lazy from rebrew.utils import BARE_TOML_KEY_CHARS, clone_plain
 
 #: Below this size a full tomlkit parse is cheap and keeps the plain path.
 LAZY_MIN_CHARS = 256 * 1024
@@ -29,7 +29,6 @@ LAZY_MIN_CHARS = 256 * 1024
 # `[name]` after one is comment text, not a header.
 _LINE_BREAKS = "\n\r"
 _HEADER_BODY = re.compile(r"\[\[?([^" + _LINE_BREAKS + "]*)")
-_BARE_KEY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
 
 #: A document split at its top-level records: preamble text, preamble values and
 #: ``(key, record text, value)`` per record, in document order.
@@ -64,6 +63,21 @@ class _Chunk:
         if self.doc is None:
             self.doc = tomlkit.parse(self.raw)
         return self.doc
+
+
+_PLAIN_TOML_SCALARS = (str, int, float, bool)
+
+
+def _is_plain_toml_value(value: Any) -> bool:
+    """True when *value* contains only plain Python TOML types safe for ``rtoml.dumps``."""
+    vtype = type(value)
+    if vtype in _PLAIN_TOML_SCALARS:
+        return True
+    if vtype is dict:
+        return all(type(k) is str and _is_plain_toml_value(v) for k, v in value.items())
+    if vtype is list:
+        return all(_is_plain_toml_value(item) for item in value)
+    return False
 
 
 class LazyDocument(MutableMapping[str, Any]):
@@ -103,16 +117,44 @@ class LazyDocument(MutableMapping[str, Any]):
             # tomlkit places a new scalar before the first table.
             self._preamble[key] = value
         else:
-            # tomlkit appends a new table after the last item; parsing the last
-            # record with it reproduces the separator tomlkit would choose.
-            if not self._chunks:
-                self._chunks.append(_Chunk("", key))
-                self._chunks[-1].doc = tomlkit.document()
+            # Give each newly inserted table its own chunk so batch inserts do
+            # not build one giant tail TOMLDocument (O(N^2) tomlkit AST/dumps).
+            # Trailing blank lines belong to the preceding chunk/preamble so
+            # every chunk begins at '[' and _rendered_chunks hits the split cache.
+            prev_live: _Chunk | None = None
+            for cand in reversed(self._chunks):
+                if cand.keys:
+                    prev_live = cand
+                    break
+            if prev_live is not None:
+                if prev_live.doc is None:
+                    if prev_live.raw and not prev_live.raw.endswith("\n"):
+                        prev_live.raw += "\n\n"
+                    elif prev_live.raw and not prev_live.raw.endswith("\n\n"):
+                        prev_live.raw += "\n"
+                else:
+                    prev_text = tomlkit.dumps(prev_live.doc)
+                    if prev_text and not prev_text.endswith("\n\n"):
+                        prev_live.doc.add(tomlkit.nl())
+            elif self._preamble:
+                pre_text = tomlkit.dumps(self._preamble)
+                if pre_text and not pre_text.endswith("\n\n"):
+                    self._preamble.add(tomlkit.nl())
+            if type(value) is dict and _is_plain_toml_value(value):
+                import rtoml
+
+                piece = rtoml.dumps({key: value})
+                chunk = _Chunk(piece, key)
+                self._chunks.append(chunk)
+                self._index[key] = chunk
+                self._plain[key] = clone_plain(value)
             else:
-                self._chunks[-1].keys.append(key)
-            tail = self._chunks[-1]
-            tail.parsed()[key] = value
-            self._index[key] = tail
+                chunk = _Chunk("", key)
+                doc = tomlkit.document()
+                doc[key] = value
+                chunk.doc = doc
+                self._chunks.append(chunk)
+                self._index[key] = chunk
 
     @override
     def __delitem__(self, key: str) -> None:
@@ -124,13 +166,17 @@ class LazyDocument(MutableMapping[str, Any]):
         if chunk.keys:
             del chunk.parsed()[key]
         else:
-            self._chunks.remove(chunk)
+            # Tombstone in O(1) instead of O(N) list.remove; live chunks are
+            # compacted on render() and empty chunks yield nothing in __iter__.
+            chunk.raw = ""
+            chunk.doc = None
 
     @override
     def __iter__(self) -> Iterator[str]:
         yield from self._preamble
         for chunk in self._chunks:
-            yield from chunk.keys
+            if chunk.keys:
+                yield from chunk.keys
 
     @override
     def __len__(self) -> int:
@@ -154,11 +200,14 @@ class LazyDocument(MutableMapping[str, Any]):
         the whole document again.
         """
         preamble = tomlkit.dumps(self._preamble)
+        live_chunks = [chunk for chunk in self._chunks if chunk.keys]
+        if len(live_chunks) != len(self._chunks):
+            self._chunks = live_chunks
         pieces = [
-            chunk.raw if chunk.doc is None else tomlkit.dumps(chunk.doc) for chunk in self._chunks
+            chunk.raw if chunk.doc is None else tomlkit.dumps(chunk.doc) for chunk in live_chunks
         ]
         text = preamble + "".join(pieces)
-        chunks = _rendered_chunks(preamble, self._chunks, pieces)
+        chunks = _rendered_chunks(preamble, live_chunks, pieces)
         if chunks is not None:
             split = _records(preamble, chunks)
             if split is not None:
@@ -194,7 +243,7 @@ def _first_key(header: str) -> str | None:
         except tomllib.TOMLDecodeError:
             return None
     end = 0
-    while end < len(text) and text[end] in _BARE_KEY_CHARS:
+    while end < len(text) and text[end] in BARE_TOML_KEY_CHARS:
         end += 1
     return text[:end] or None
 

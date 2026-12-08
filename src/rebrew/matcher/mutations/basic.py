@@ -8,13 +8,13 @@ reshaping, and expression-level rewrites.
 from __future__ import annotations
 
 import re
-lazy import difflib
 lazy import logging
 lazy import random
 lazy from collections.abc import Callable
 lazy from typing import Any
 
 lazy import tree_sitter as ts
+lazy from rapidfuzz.distance import LCSseq
 
 lazy from rebrew.matcher.ast_engine import (
     decode_source,
@@ -98,6 +98,7 @@ lazy from rebrew.matcher.mutations.runtime import (
     cap_bytes,
     capture,
     commute_operands,
+    decode_changed,
     find_function_body_insert_pos,
     first_caps,
     operand_bytes,
@@ -123,8 +124,7 @@ def mut_flip_eq_zero(s: str, rng: random.Random) -> str | None:
             return b"!" + left
         return b"!!" + left
 
-    res = apply_query_once(b_source, QUERY_EQ_ZERO, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_EQ_ZERO, _repl, rng), s)
 
 
 def mut_flip_lt_ge(s: str, rng: random.Random) -> str | None:
@@ -136,8 +136,7 @@ def mut_flip_lt_ge(s: str, rng: random.Random) -> str | None:
         right = cap_bytes(b_source, captures, "right")
         return b"!(" + left + b" >= " + right + b")"
 
-    res = apply_query_once(b_source, QUERY_FLIP_LT_GE, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_FLIP_LT_GE, _repl, rng), s)
 
 
 def mut_add_redundant_parens(s: str, rng: random.Random) -> str | None:
@@ -187,8 +186,7 @@ def mut_reassociate_add(s: str, rng: random.Random) -> str | None:
         c = cap_bytes(b_source, captures, "c")
         return a + b" + (" + b + b" + " + c + b")"
 
-    res = apply_query_once(b_source, QUERY_REASSOCIATE, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_REASSOCIATE, _repl, rng), s)
 
 
 def mut_swap_or_operands(s: str, rng: random.Random) -> str | None:
@@ -208,8 +206,7 @@ def mut_toggle_bool_not(s: str, rng: random.Random) -> str | None:
     def _repl(captures: dict[str, ts.Node]) -> bytes:
         return cap_bytes(b_source, captures, "ident")
 
-    res = apply_query_once(b_source, QUERY_DOUBLE_NOT, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_DOUBLE_NOT, _repl, rng), s)
 
 
 def mut_return_to_goto(s: str, rng: random.Random) -> str | None:
@@ -218,15 +215,10 @@ def mut_return_to_goto(s: str, rng: random.Random) -> str | None:
         return None  # already has the label
 
     b_source = encode_source(s)
-    tree = parse_c_ast(b_source)
-    cursor = query_cursor(QUERY_RETURN_FALSE)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_RETURN_FALSE, rng)
+    if caps is None:
         return None
 
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
     ret_node = caps["expr"]
 
     goto_pos = ret_node.start_byte
@@ -306,8 +298,7 @@ def mut_swap_if_else(s: str, rng: random.Random) -> str | None:
         # flipping branch outcomes.
         return b"if (" + negated_cond + b") " + brace_block(alt) + b" else " + brace_block(cons)
 
-    res = apply_query_once(b_source, QUERY_IF_ELSE, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_IF_ELSE, _repl, rng), s)
 
 
 def mut_add_cast(s: str, rng: random.Random) -> str | None:
@@ -341,11 +332,7 @@ def mut_add_cast(s: str, rng: random.Random) -> str | None:
 
         return cast + ident
 
-    res = apply_query_once(b_source, QUERY_RHS_IDENT, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_RHS_IDENT, _repl, rng), s)
 
 
 def mut_remove_cast(s: str, rng: random.Random) -> str | None:
@@ -355,8 +342,7 @@ def mut_remove_cast(s: str, rng: random.Random) -> str | None:
     def _repl(captures: dict[str, ts.Node]) -> bytes:
         return cap_bytes(b_source, captures, "val")
 
-    res = apply_query_once(b_source, QUERY_REMOVE_CAST, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_REMOVE_CAST, _repl, rng), s)
 
 
 def mut_toggle_volatile(s: str, rng: random.Random) -> str | None:
@@ -374,11 +360,7 @@ def mut_toggle_volatile(s: str, rng: random.Random) -> str | None:
 
         return decl
 
-    res = apply_query_once(b_source, QUERY_DECLARATION, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_DECLARATION, _repl, rng), s)
 
 
 def mut_volatile_access(s: str, rng: random.Random) -> str | None:
@@ -403,11 +385,7 @@ def mut_volatile_access(s: str, rng: random.Random) -> str | None:
             return expr.replace(b"volatile ", b"", 1)
         return expr.replace(ty, b"volatile " + ty, 1)
 
-    res = apply_query_once(b_source, QUERY_VOLATILE_ACCESS, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_VOLATILE_ACCESS, _repl, rng), s)
 
 
 def mut_add_register_keyword(s: str, rng: random.Random) -> str | None:
@@ -420,11 +398,7 @@ def mut_add_register_keyword(s: str, rng: random.Random) -> str | None:
             return b"register " + decl
         return decl
 
-    res = apply_query_once(b_source, QUERY_DECLARATION, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_DECLARATION, _repl, rng), s)
 
 
 def mut_remove_register_keyword(s: str, rng: random.Random) -> str | None:
@@ -437,11 +411,7 @@ def mut_remove_register_keyword(s: str, rng: random.Random) -> str | None:
             return decl.replace(b"register ", b"")
         return decl
 
-    res = apply_query_once(b_source, QUERY_DECLARATION, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_DECLARATION, _repl, rng), s)
 
 
 def mut_if_false_to_bitand(s: str, rng: random.Random) -> str | None:
@@ -454,17 +424,18 @@ def mut_if_false_to_bitand(s: str, rng: random.Random) -> str | None:
 
         return var + b" &= " + cond + b";"
 
-    res = apply_query_once(b_source, QUERY_IF_FALSE_BITAND, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_IF_FALSE_BITAND, _repl, rng), s)
 
 
 def mut_reorder_elseif(s: str, rng: random.Random) -> str | None:
     """Swap two branches in an else-if chain.
 
-    ``if (a) A else if (b) B else C`` → ``if (b && !(a)) B else if (a) A else C``.
+    ``if (a) A else if (b) B else C`` → ``if ((b) && !(a)) { B } else if (a) { A } else C``.
     The second branch must be guarded with ``!(a)`` (a plain swap runs B when
     both hold, changing the result) and any trailing ``else`` must be
-    preserved (a bare swap silently dropped it).
+    preserved (a bare swap silently dropped it).  Both conditions keep their
+    parentheses (``b || c`` would bind to ``&&``) and both branches are
+    braced (an inner ``if`` in B would take the ``else``).
     """
     b_source = encode_source(s)
 
@@ -476,15 +447,15 @@ def mut_reorder_elseif(s: str, rng: random.Random) -> str | None:
 
         replacement = (
             b"if ("
-            + cond2[1:-1]
+            + cond2
             + b" && !"
             + cond1
             + b") "
-            + cons2
+            + brace_block(cons2)
             + b" else if "
             + cond1
             + b" "
-            + cons1
+            + brace_block(cons1)
         )
         tail = captures.get("tail")
         if tail is not None:
@@ -492,8 +463,7 @@ def mut_reorder_elseif(s: str, rng: random.Random) -> str | None:
             replacement += b" else " + tail_text
         return replacement
 
-    res = apply_query_once(b_source, QUERY_ELSE_IF, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_ELSE_IF, _repl, rng), s)
 
 
 def mut_bitand_to_if_false(s: str, rng: random.Random) -> str | None:
@@ -506,8 +476,7 @@ def mut_bitand_to_if_false(s: str, rng: random.Random) -> str | None:
 
         return b"if (!(" + expr + b"))\n            " + var + b" = 0;"
 
-    res = apply_query_once(b_source, QUERY_BITAND, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_BITAND, _repl, rng), s)
 
 
 def mut_introduce_temp_for_call(s: str, rng: random.Random) -> str | None:
@@ -516,15 +485,9 @@ def mut_introduce_temp_for_call(s: str, rng: random.Random) -> str | None:
     C89-safe: hoists 'BOOL tmp;' to the top of the function body.
     """
     b_source = encode_source(s)
-    tree = parse_c_ast(b_source)
-    cursor = query_cursor(QUERY_CALL_ASSIGN)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    single_captures = pick_match(b_source, QUERY_CALL_ASSIGN, rng)
+    if single_captures is None:
         return None
-
-    _, captures = rng.choice(matches)
-    single_captures = first_caps(captures)
 
     target_node = capture(single_captures, "expr")
     if not target_node:
@@ -556,16 +519,9 @@ def mut_introduce_temp_for_call(s: str, rng: random.Random) -> str | None:
 def mut_remove_temp_var(s: str, rng: random.Random) -> str | None:
     """Remove a temp variable usage: 'tmp = expr; var = tmp;' -> 'var = expr;'."""
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_TEMP_VAR)
-
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    captures = pick_match(b_source, QUERY_TEMP_VAR, rng)
+    if captures is None:
         return None
-
-    match = rng.choice(matches)
-    captures = first_caps(match[1])
 
     stmt1 = captures["stmt1"]
     stmt2 = captures["stmt2"]
@@ -589,11 +545,7 @@ def mut_toggle_signedness(s: str, rng: random.Random) -> str | None:
             return decl.replace(b"unsigned ", b"")
         return b"unsigned " + decl
 
-    res = apply_query_once(b_source, QUERY_DECLARATION, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_DECLARATION, _repl, rng), s)
 
 
 def _swap_decl_pair(s: str, query: ts.Query | LazyQuery, rng: random.Random) -> str | None:
@@ -662,16 +614,9 @@ def mut_split_declaration_init(s: str, rng: random.Random) -> str | None:
 def mut_merge_declaration_init(s: str, rng: random.Random) -> str | None:
     """Merge 'TYPE var; ... var = expr;' into 'TYPE var = expr;'."""
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_MERGE_DECL)
-
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    captures = pick_match(b_source, QUERY_MERGE_DECL, rng)
+    if captures is None:
         return None
-
-    match = rng.choice(matches)
-    captures = first_caps(match[1])
 
     d1 = captures["d1"]
     d2 = captures["d2"]
@@ -694,8 +639,7 @@ def mut_while_to_dowhile(s: str, rng: random.Random) -> str | None:
         body = cap_bytes(b_source, captures, "body")
         return b"if " + cond + b" {\n    do " + body + b" while " + cond + b";\n    }"
 
-    res = apply_query_once(b_source, QUERY_WHILE, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_WHILE, _repl, rng), s)
 
 
 def mut_dowhile_to_while(s: str, rng: random.Random) -> str | None:
@@ -707,8 +651,7 @@ def mut_dowhile_to_while(s: str, rng: random.Random) -> str | None:
         body = cap_bytes(b_source, captures, "body")
         return b"while " + cond + b" " + body
 
-    res = apply_query_once(b_source, QUERY_DO_WHILE, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_DO_WHILE, _repl, rng), s)
 
 
 def mut_early_return_to_accum(s: str, rng: random.Random) -> str | None:
@@ -731,8 +674,7 @@ def mut_early_return_to_accum(s: str, rng: random.Random) -> str | None:
         var = b"retcode" if b"retcode" in b_source else b"ret"
         return var + b" &= " + expr + b";"
 
-    res = apply_query_once(b_source, QUERY_EARLY_RETURN, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_EARLY_RETURN, _repl, rng), s)
 
 
 def mut_accum_to_early_return(s: str, rng: random.Random) -> str | None:
@@ -743,8 +685,7 @@ def mut_accum_to_early_return(s: str, rng: random.Random) -> str | None:
         expr = cap_bytes(b_source, captures, "expr")
         return b"if (!(" + expr + b"))\n        return 0;"
 
-    res = apply_query_once(b_source, QUERY_ACCUM, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_ACCUM, _repl, rng), s)
 
 
 def _retarget_param(s: str, rng: random.Random, query: LazyQuery, new_type: bytes) -> str | None:
@@ -754,8 +695,7 @@ def _retarget_param(s: str, rng: random.Random, query: LazyQuery, new_type: byte
         var = cap_bytes(b_source, captures, "var")
         return new_type + var
 
-    res = apply_query_once(b_source, query, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, query, _repl, rng), s)
 
 
 def mut_pointer_to_int_param(s: str, rng: random.Random) -> str | None:
@@ -1015,8 +955,7 @@ def mut_change_array_index_order(s: str, rng: random.Random) -> str | None:
         idx = operand_bytes(b_source, captures, "idx")
         return idx + b"[" + arr + b"]"
 
-    res = apply_query_once(b_source, QUERY_ARRAY_INDEX, _repl, rng)
-    return decode_source(res) if res is not None else None
+    return decode_changed(apply_query_once(b_source, QUERY_ARRAY_INDEX, _repl, rng), s)
 
 
 def mut_struct_vs_ptr_access(s: str, rng: random.Random) -> str | None:
@@ -1028,8 +967,7 @@ def mut_struct_vs_ptr_access(s: str, rng: random.Random) -> str | None:
         field = cap_bytes(b_source, captures, "field")
         return b"(*" + ptr + b")." + field
 
-    res = apply_query_once(b_source, QUERY_PTR_ARROW, _repl, rng)
-    return decode_source(res) if res is not None else None
+    return decode_changed(apply_query_once(b_source, QUERY_PTR_ARROW, _repl, rng), s)
 
 
 def mut_change_return_type(s: str, rng: random.Random) -> str | None:
@@ -1044,8 +982,7 @@ def mut_change_return_type(s: str, rng: random.Random) -> str | None:
             return encode_source(current)
         return encode_source(rng.choice(candidates))
 
-    res = apply_query_once(b_source, QUERY_RETURN_TYPE, _repl, rng)
-    return decode_source(res) if res is not None else None
+    return decode_changed(apply_query_once(b_source, QUERY_RETURN_TYPE, _repl, rng), s)
 
 
 def mut_combine_ptr_arith(s: str, rng: random.Random) -> str | None:
@@ -1117,8 +1054,7 @@ def mut_change_param_order(s: str, rng: random.Random) -> str | None:
         params_text[i], params_text[j] = params_text[j], params_text[i]
         return b"(" + b", ".join(params_text) + b")"
 
-    res = apply_query_once(b_source, QUERY_PARAM_ORDER, _repl, rng)
-    return decode_source(res) if res is not None else None
+    return decode_changed(apply_query_once(b_source, QUERY_PARAM_ORDER, _repl, rng), s)
 
 
 def mut_toggle_calling_convention(s: str, rng: random.Random) -> str | None:
@@ -1145,8 +1081,7 @@ def mut_toggle_calling_convention(s: str, rng: random.Random) -> str | None:
         conv = rng.choice([b"__cdecl", b"__stdcall"])
         return t + b" " + conv
 
-    res = apply_query_once(b_source, QUERY_NO_CALL_CONV, _repl_insert, rng)
-    return decode_source(res) if res is not None else None
+    return decode_changed(apply_query_once(b_source, QUERY_NO_CALL_CONV, _repl_insert, rng), s)
 
 
 def mut_toggle_char_signedness(s: str, rng: random.Random) -> str | None:
@@ -1191,8 +1126,7 @@ def mut_comparison_boundary(s: str, rng: random.Random) -> str | None:
             return left + b" < 1"
         return cap_bytes(b_source, captures, "expr")
 
-    res = apply_query_once(b_source, QUERY_CMP_BOUNDARY, _repl, rng)
-    return decode_source(res) if res is not None else None
+    return decode_changed(apply_query_once(b_source, QUERY_CMP_BOUNDARY, _repl, rng), s)
 
 
 def mut_insert_noop_block(s: str, rng: random.Random) -> str | None:
@@ -1421,6 +1355,17 @@ def compute_population_diversity(pop: list[str]) -> float:
     return len(set(pop)) / len(pop)
 
 
+def _is_last_statement_of_function(node: ts.Node) -> bool:
+    """True when *node* is the last statement of its function's body (comments aside)."""
+    body = node.parent
+    if body is None or body.type != "compound_statement":
+        return False
+    if body.parent is None or body.parent.type != "function_definition":
+        return False
+    statements = [c for c in body.named_children if c.type != "comment"]
+    return statements[-1].start_byte == node.start_byte
+
+
 def _early_exit_return(b_source: bytes, ref_byte: int) -> bytes:
     """Early-exit return statement matching the enclosing function's return type.
 
@@ -1455,7 +1400,7 @@ def crossover(parent1: str, parent2: str, rng: random.Random) -> str:
 
     The child is a prefix of *parent1*'s body joined to a suffix of
     *parent2*'s at a cut where the two bodies align (inside or at the edge
-    of a run of identical lines, per ``difflib``).  Cutting both at the same
+    of a run of identical lines, per rapidfuzz ``LCSseq``). Cutting both at the same
     line index instead drops or repeats lines whenever a mutation changed
     the line count: a lost ``return``, or a damaged sibling function.
     Returns *parent1* when no cut yields a third source, and *parent2* when
@@ -1467,15 +1412,30 @@ def crossover(parent1: str, parent2: str, rng: random.Random) -> str:
     # re-split a literal the preamble split kept intact.
     lines1 = split_source_lines(p1_body)
     lines2 = split_source_lines(p2_body)
-    blocks = difflib.SequenceMatcher(None, lines1, lines2, autojunk=False).get_matching_blocks()
-    # (0, 0) and (len1, len2) reproduce a parent.
-    ends = {(0, 0), (len(lines1), len(lines2))}
-    cuts = sorted(
-        {(i + k, j + k) for i, j, n in blocks for k in range(n + 1)} - ends,
-    )
-    if not cuts:
+    blocks = LCSseq.opcodes(lines1, lines2).as_matching_blocks()
+    # (0, 0) and (len1, len2) reproduce a parent.  Matching blocks are strictly
+    # increasing and non-adjacent, so counting valid cut indices per block lets
+    # us sample one uniform cut in O(#blocks) without materializing O(N) tuples.
+    n1, n2 = len(lines1), len(lines2)
+    ranges: list[tuple[int, int, int, int]] = []
+    total = 0
+    for i, j, n in blocks:
+        lo = 1 if (i == 0 and j == 0) else 0
+        hi = n - 1 if (i + n == n1 and j + n == n2) else n
+        count = hi - lo + 1
+        if count > 0:
+            ranges.append((i + lo, j + lo, count, total + count))
+            total += count
+    if total == 0:
         return parent1
-    cut1, cut2 = rng.choice(cuts)
+    pick = rng.randrange(total)
+    cut1 = cut2 = 0
+    for i0, j0, count, cum in ranges:
+        if pick < cum:
+            offset = pick - (cum - count)
+            cut1 = i0 + offset
+            cut2 = j0 + offset
+            break
     child_body = "\n".join(lines1[:cut1] + lines2[cut2:])
     if child_body == p1_body:
         return parent1
@@ -1499,41 +1459,41 @@ def mut_extract_else_body(s: str, rng: random.Random) -> str | None:
 
     Changes:  if (c) { A } else { B }  ->  if (!(c)) { B; <early return>; } A
     where <early return> matches the function type (``return;`` for void,
-    ``return NULL;`` for pointers, ``return 0;`` otherwise).
+    ``return NULL;`` for pointers, ``return 0;`` otherwise).  A B that ends
+    in ``return`` needs no added return.  Otherwise the added return skips
+    whatever follows the ``if``, so the rewrite applies only when the ``if``
+    is the last statement of the function body.
     """
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_IF_BODY_RETURN)
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_IF_BODY_RETURN, rng)
+    if caps is None:
         return None
 
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
-
-    cond = b_source[caps["cond"].start_byte + 1 : caps["cond"].end_byte - 1]
     if_body = b_source[caps["if_body"].start_byte + 1 : caps["if_body"].end_byte - 1]
     else_body = b_source[caps["else_body"].start_byte + 1 : caps["else_body"].end_byte - 1]
 
-    cond_stripped = cond.strip()
-    if cond_stripped.startswith(b"!") and not cond_stripped.startswith(b"!="):
-        neg_cond = cond_stripped[1:].strip()
-        if neg_cond.startswith(b"(") and neg_cond.endswith(b")"):
-            neg_cond = neg_cond[1:-1]
+    cond = caps["cond"].named_children[0]
+    argument = cond.child_by_field_name("argument")
+    if cond.type == "unary_expression" and argument is not None and cond.children[0].type == "!":
+        if argument.type == "parenthesized_expression":
+            argument = argument.named_children[0]
+        neg_cond = b_source[argument.start_byte : argument.end_byte]
     else:
-        neg_cond = b"!(" + cond_stripped + b")"
+        neg_cond = b"!(" + b_source[cond.start_byte : cond.end_byte] + b")"
 
-    replacement = (
-        b"if ("
-        + neg_cond
-        + b") {"
-        + else_body
-        + b"\n        "
-        + _early_exit_return(b_source, caps["expr"].start_byte)
-        + b"\n    }"
-        + if_body
-    )
+    else_statements = caps["else_body"].named_children
+    if else_statements and else_statements[-1].type == "return_statement":
+        early_exit = b""
+    elif _is_last_statement_of_function(caps["expr"]):
+        early_exit = b"\n        " + _early_exit_return(b_source, caps["expr"].start_byte)
+    else:
+        return None
+
+    replacement = b"if (" + neg_cond + b") {" + else_body + early_exit + b"\n    }" + if_body
+    parent = caps["expr"].parent
+    if parent is not None and parent.type != "compound_statement":
+        # An ``else if`` arm or a bare loop body: unbraced, A would leave it.
+        replacement = brace_block(replacement)
     result = b_source[: caps["expr"].start_byte] + replacement + b_source[caps["expr"].end_byte :]
     return decode_source(result)
 
@@ -1544,15 +1504,9 @@ def mut_for_to_while(s: str, rng: random.Random) -> str | None:
     Changes:  for (i=0; i<n; i++) { body }  ->  i=0; while (i<n) { body i++; }
     """
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_FOR_LOOP)
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_FOR_LOOP, rng)
+    if caps is None:
         return None
-
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
 
     init = b_source[caps["init"].start_byte : caps["init"].end_byte] if "init" in caps else b""
     cond = b_source[caps["cond"].start_byte : caps["cond"].end_byte] if "cond" in caps else b""
@@ -1597,8 +1551,7 @@ def mut_while_to_for(s: str, rng: random.Random) -> str | None:
             cond_inner = cond_inner[1:-1]
         return b"for (; " + cond_inner.strip() + b"; ) " + body
 
-    res = apply_query_once(b_source, QUERY_WHILE, _repl, rng)
-    return decode_source(res) if res is not None else None
+    return decode_changed(apply_query_once(b_source, QUERY_WHILE, _repl, rng), s)
 
 
 def mut_if_to_ternary(s: str, rng: random.Random) -> str | None:
@@ -1642,15 +1595,9 @@ def mut_ternary_to_if(s: str, rng: random.Random) -> str | None:
     Changes:  x = c ? a : b;  ->  if (c) x = a; else x = b;
     """
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_TERNARY)
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_TERNARY, rng)
+    if caps is None:
         return None
-
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
 
     var = b_source[caps["var"].start_byte : caps["var"].end_byte]
     cond = b_source[caps["cond"].start_byte : caps["cond"].end_byte]
@@ -1766,7 +1713,6 @@ def mut_swap_adjacent_stmts(s: str, rng: random.Random) -> str | None:
     if not matches:
         return None
 
-    # Filter: only swap assignment statements, check no dependencies
     valid = []
     for match in matches:
         caps = first_caps(match[1])
@@ -1796,6 +1742,10 @@ def mut_swap_adjacent_stmts(s: str, rng: random.Random) -> str | None:
     return decode_source(result)
 
 
+#: ``!name``, ``!p->f`` or ``!s.f``: a condition whose ``!`` covers all of it.
+_RE_NEGATED_NAME = re.compile(rb"!\s*\w+(?:(?:->|\.)\w+)*")
+
+
 def mut_guard_clause(s: str, rng: random.Random) -> str | None:
     """Extract guard clause.
 
@@ -1814,10 +1764,8 @@ def mut_guard_clause(s: str, rng: random.Random) -> str | None:
     ret_true = m.group(4).strip()
     ret_false = m.group(5).strip()
 
-    if cond.startswith(b"!"):
-        neg = cond[1:].strip().lstrip(b"(").rstrip(b")")
-    else:
-        neg = b"!(" + cond + b")"
+    # The regex keeps ``)`` out of the condition, so only ``!name`` is a whole negation.
+    neg = cond[1:].strip() if _RE_NEGATED_NAME.fullmatch(cond) else b"!(" + cond + b")"
 
     replacement = (
         indent
@@ -1841,20 +1789,15 @@ def mut_guard_clause(s: str, rng: random.Random) -> str | None:
 def mut_invert_loop_direction(s: str, rng: random.Random) -> str | None:
     """Reverse loop iteration: for(i=0;i<n;i++) -> for(i=n-1;i>=0;i--)."""
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_FOR_COUNT_UP)
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_FOR_COUNT_UP, rng)
+    if caps is None:
         return None
-
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
 
     var = b_source[caps["var"].start_byte : caps["var"].end_byte]
     limit = b_source[caps["limit"].start_byte : caps["limit"].end_byte]
     body = b_source[caps["body"].start_byte : caps["body"].end_byte]
 
+    limit = operand_bytes(b_source, caps, "limit")
     replacement = (
         b"for (" + var + b" = " + limit + b" - 1; " + var + b" >= 0; " + var + b"--) " + body
     )
@@ -1866,12 +1809,10 @@ def mut_compound_assign_toggle(s: str, rng: random.Random) -> str | None:
     """Toggle between x = x + n and x += n."""
     b_source = encode_source(s)
 
-    # Try expanding compound (x += n -> x = x + n)
     expand_cursor = query_cursor(QUERY_COMPOUND_ASSIGN)
     tree = parse_c_ast(b_source)
     expand_matches = [(m, "expand") for m in expand_cursor.matches(tree.root_node)]
 
-    # Try shortening expanded (x = x + n -> x += n)
     short_cursor = query_cursor(QUERY_EXPANDED_COMPOUND)
     short_matches = []
     for m in short_cursor.matches(tree.root_node):
@@ -1896,14 +1837,11 @@ def mut_compound_assign_toggle(s: str, rng: random.Random) -> str | None:
         base_op = op.rstrip(b"=").strip()
         if not base_op:
             base_op = b"+"
-        # Safety: reject subtraction with multi-term RHS
-        if base_op == b"-" and (b"+" in rhs or b"-" in rhs):
-            return None
+        rhs = operand_bytes(b_source, caps, "rhs")
         replacement = var + b" = " + var + b" " + base_op + b" " + rhs + b";"
     else:
+        # The right operand of the binary already binds tighter than its operator.
         base_op = b_source[caps["op"].start_byte : caps["op"].end_byte]
-        if base_op == b"-" and (b"+" in rhs or b"-" in rhs):
-            return None
         replacement = var + b" " + base_op + b"= " + rhs + b";"
 
     target = capture(caps, "expr") or capture(caps, "stmt")

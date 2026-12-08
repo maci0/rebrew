@@ -68,6 +68,8 @@ def _parse_annotations(
     min_va: int = 0x1000,
     min_size: int = 0,
     target_name: str | None = None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[StubInfo]:
     """Parse annotations with configurable status and delta filters.
 
@@ -89,11 +91,22 @@ def _parse_annotations(
         ignored = set()
     meta_dir = metadata_dir if metadata_dir is not None else filepath.parent
 
-    entries = read_source_bindings(filepath, target_name=target_name, metadata_dir=meta_dir)
+    entries = read_source_bindings(
+        filepath,
+        target_name=target_name,
+        metadata_dir=meta_dir,
+        function_entries=function_entries,
+        data_entries=data_entries,
+    )
     if not entries:
         return []
 
-    if has_skip_annotation(filepath, metadata_dir=meta_dir, annotations=entries):
+    if has_skip_annotation(
+        filepath,
+        metadata_dir=meta_dir,
+        annotations=entries,
+        function_entries=function_entries,
+    ):
         return []
 
     stubs: list[StubInfo] = []
@@ -197,6 +210,16 @@ def _find_by_status(
     md = cfg.metadata_dir if cfg is not None else None
     min_va = min_valid_va_for(cfg)
     module = target_module(cfg) if cfg is not None else None
+    # One read-only store snapshot shared by every file in the tree, instead
+    # of re-resolving/fingerprinting it per source.
+    function_entries = None
+    data_entries = None
+    if md is not None:
+        from rebrew.metadata.data import load_data_metadata
+        from rebrew.metadata.functions import load_metadata
+
+        function_entries = load_metadata(md, deepcopy=False, slim=True)
+        data_entries = load_data_metadata(md, deepcopy=False)
 
     def parse(cfile: Path) -> list[StubInfo]:
         return _parse_annotations(
@@ -208,6 +231,8 @@ def _find_by_status(
             min_va=min_va,
             min_size=min_size,
             target_name=module,
+            function_entries=function_entries,
+            data_entries=data_entries,
         )
 
     return _collect_with_dedup(
@@ -247,10 +272,8 @@ def find_near_miss(
     min_size: int = 0,
 ) -> list[StubInfo]:
     """Find NEAR_MATCHING functions with small byte deltas, sorted by delta ascending."""
-    return _find_by_status(
+    return find_all_matching(
         reversed_dir,
-        {"NEAR_MATCHING"},
-        attrgetter("delta", "size"),
         ignored=ignored,
         cfg=cfg,
         warn_duplicates=warn_duplicates,
@@ -265,6 +288,7 @@ def find_all_matching(
     cfg: ProjectConfig | None = None,
     warn_duplicates: bool = True,
     min_size: int = 0,
+    max_delta: int | None = None,
 ) -> list[StubInfo]:
     """Find all NEAR_MATCHING functions, sorted by byte delta then size."""
     return _find_by_status(
@@ -275,6 +299,7 @@ def find_all_matching(
         cfg=cfg,
         warn_duplicates=warn_duplicates,
         min_size=min_size,
+        max_delta=max_delta,
     )
 
 

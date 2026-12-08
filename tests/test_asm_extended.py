@@ -68,10 +68,15 @@ class TestHexMode:
         from rebrew.binary.asm import _run_hex_mode
 
         cfg = _cfg(tmp_path)
+        # _hex_view checks the binary exists before extracting; without this
+        # file the test passes on "Binary not found", never reaching the
+        # empty-extract branch it names.
+        cfg.target_binary.write_bytes(b"MZ")
         monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", lambda *a, **k: b"")
         with pytest.raises(typer.Exit) as exc:
             _run_hex_mode(0x99999999, 16, cfg, False, False)
         assert exc.value.exit_code == 2
+        assert "No code at VA 0x99999999" in exc.value.message  # type: ignore[attr-defined]
 
 
 @requires_nasm
@@ -79,14 +84,21 @@ class TestDisassembleToNasm:
     def test_roundtrip_simple(self) -> None:
         src, stats = disassemble_to_nasm(_CODE, 0x1000, "my_func")
         assert stats["total_instructions"] == 6
-        assert stats["nasm_ok"] >= 5  # most instructions survive NASM
+        # Exact split for this corpus on the pinned nasm: `mov ebp, esp`
+        # (0x8bec) is the one db fallback; the other five emit as NASM.
+        assert stats["nasm_ok"] == 5
+        assert stats["db_fallbacks"] == 1
+        # Every instruction is accounted for as NASM or a db fallback —
+        # a dropped instruction (neither emitted) passes the >= check.
+        assert stats["nasm_ok"] + stats["db_fallbacks"] == stats["total_instructions"]
         assert "bits 32" in src
         assert "org 0x00001000" in src
 
     def test_verify_roundtrip(self) -> None:
         src, _ = disassemble_to_nasm(_CODE, 0x1000)
         passed, msg = verify_roundtrip(src, _CODE)
-        assert passed, msg
+        assert passed is True, msg
+        assert msg == f"PASS: {len(_CODE)} bytes identical"
 
 
 class TestGenerateInlineC:
@@ -308,7 +320,12 @@ class TestGenerateInlineC:
         )
         out = tmp_path / "naked"
         batch_extract_nasm(cfg, out, stubs_only=True, inline_c=True)
-        assert len(list(out.glob("*.c"))) == 1  # only the STUB one
+        # Only the STUB one: count alone also passes if stubs_only is
+        # inverted and the EXACT f is written instead of g.
+        files = sorted(out.glob("*.c"))
+        assert [p.name for p in files] == ["g.c.10002000.c"]
+        assert "0x10002000" in files[0].read_text(encoding="utf-8")
+        assert "0x10001000" not in files[0].read_text(encoding="utf-8")
 
 
 class TestParseAnnotations:
@@ -403,7 +420,10 @@ class TestBatchExtractNasm:
         # not an empty/truncated placeholder a broken extractor could leave.
         text = out_file.read_text(encoding="utf-8")
         assert "bits 32" in text
-        assert "push ebp" in text or "push    ebp" in text
+        # ``push ebp`` alone would pass with every remaining instruction
+        # missing; the file must carry the whole extracted function.
+        for mnemonic in ("push ebp", "sub esp", "mov eax", "leave", "ret"):
+            assert mnemonic in text, mnemonic
 
     def test_batch_skips_stubs_only_filter(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

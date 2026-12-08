@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable, Iterable
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 lazy import contextlib
 lazy import io
@@ -74,7 +75,7 @@ lazy from rebrew.config import (
 )
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.pe_headers import find_section, pe_layout, pe_lfanew, sections_at
-lazy from rebrew.utils import atomic_write_bytes
+lazy from rebrew.utils import atomic_write_bytes, file_bytes_equal
 lazy from rebrew.workspace import walk_up_to_root
 
 # ---------------------------------------------------------------------------
@@ -328,18 +329,44 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
         text = _built_raw_section(built, info_b, ".text")
         moved = 0
         skipped = 0
-        for off in range(text.file_offset + 2, text.file_offset + text.raw_size - 3):
-            v = struct.unpack_from("<I", built, off)[0]
-            slot = v - info_b.image_base
-            if slot not in remap:
-                continue
-            # Rewrite only remapped slot addresses preceded by FF 15 (indirect
-            # call) or FF 25 (indirect jump) in the x86 byte stream.
-            if built[off - 2] != 0xFF or built[off - 1] not in (0x15, 0x25):
-                skipped += 1
-                continue
-            struct.pack_into("<I", built, off, remap[slot] + info_b.image_base)
-            moved += 1
+        scan_start = text.file_offset + 2
+        scan_end = text.file_offset + text.raw_size - 3
+        if scan_end > scan_start:
+            img_base = info_b.image_base
+            if scan_end - scan_start >= 4096:
+                import numpy as np
+
+                min_va = min(remap) + img_base
+                max_va = max(remap) + img_base
+                sub = memoryview(built)[scan_start : scan_end + 3]
+                sub_len = len(sub)
+                cand_offs: list[int] = []
+                for align in range(4):
+                    n_words = (sub_len - align) // 4
+                    if n_words <= 0:
+                        continue
+                    view = np.frombuffer(sub, dtype="<u4", count=n_words, offset=align)
+                    hits = np.flatnonzero((view >= min_va) & (view <= max_va))
+                    if hits.size:
+                        cand_offs.extend(scan_start + align + idx * 4 for idx in hits.tolist())
+                cand_offs.sort()
+                candidates: Iterable[int] = cand_offs
+            else:
+                candidates = range(scan_start, scan_end)
+            for off in candidates:
+                if off >= scan_end:
+                    continue
+                v = struct.unpack_from("<I", built, off)[0]
+                slot = v - img_base
+                if slot not in remap:
+                    continue
+                # Rewrite only remapped slot addresses preceded by FF 15 (indirect
+                # call) or FF 25 (indirect jump) in the x86 byte stream.
+                if built[off - 2] != 0xFF or built[off - 1] not in (0x15, 0x25):
+                    skipped += 1
+                    continue
+                struct.pack_into("<I", built, off, remap[slot] + img_base)
+                moved += 1
         report.stats["slot_operands_rewritten"] = moved
         report.stats["slot_operands_skipped"] = skipped
         report.changed = report.changed or moved > 0
@@ -454,7 +481,7 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     def in_range(rva: int) -> bool:
         return lo_r <= rva < hi_r or lo_d <= rva < hi_d
 
-    # ---- 1. absolute data operands (sparse map: every position where the
+    # ---- 1. Absolute data operands (sparse map: every position where the
     # reference holds an image-relative address; only differing positions are
     # rewritten; a position past the end of the built image is skipped, as
     # map_coverage skips it) ----
@@ -476,18 +503,23 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     # ---- 2. E8/E9 relative call/jump targets (context-matched via the map) ----
     rel32 = 0
     skipped = 0
+    text_off = text.file_offset
+    built_len = len(built)
+    u32 = struct.Struct("<I")
+    u32_unpack = u32.unpack_from
+    u32_pack = u32.pack_into
     for off_rel, (val, pre, suf, opcode) in meta.calls.items():
-        off = text.file_offset + off_rel
+        off = text_off + off_rel
         # Old packages cannot prove whether this site was a call or a jump.
-        if opcode is None or off < 3 or off + 6 > len(built) or built[off - 1] != opcode:
+        if opcode is None or off < 3 or off + 6 > built_len or built[off - 1] != opcode:
             skipped += 1
             continue
-        if struct.unpack_from("<I", built, off)[0] == val:
+        if u32_unpack(built, off)[0] == val:
             continue
-        if bytes(built[off - 3 : off - 1]) == pre.to_bytes(2, "big") and bytes(
-            built[off + 4 : off + 6]
-        ) == suf.to_bytes(2, "big"):
-            struct.pack_into("<I", built, off, val)
+        if ((built[off - 3] << 8) | built[off - 2]) == pre and (
+            (built[off + 4] << 8) | built[off + 5]
+        ) == suf:
+            u32_pack(built, off, val)
             rel32 += 1
         else:
             skipped += 1
@@ -730,7 +762,12 @@ FIXER_ORDER: tuple[str, ...] = ("imports", "data", "pe-metadata")
 #: rewrite skips values outside .rdata/.data and the call rewrite checks the
 #: E8/E9 opcode plus two bytes of context either side — so without this check a
 #: misaligned .text is padded to the reference's VirtualSize and shipped.
-MIN_LAYOUT_MAP_COVERAGE = 0.9
+#: Exact decimal gate (9/10), not the float ``0.9``: callers cross-multiply
+#: ``ok * denominator >= total * numerator`` in integers, so a coverage one
+#: entry below the floor can never round up to it in binary floating point.
+# Exact fraction, not the float 0.9: gate compares cross-multiply in
+# integers, so a share a hair below 9/10 can never round up to the floor.
+MIN_LAYOUT_MAP_COVERAGE = Fraction(9, 10)
 
 
 def map_coverage(
@@ -799,16 +836,24 @@ def check_text_alignment(built: bytes, meta: LayoutMetadata, info_b: BinaryInfo)
     if total == 0:
         return
     ok = op_ok + call_ok
-    coverage = ok / total
-    if coverage >= MIN_LAYOUT_MAP_COVERAGE:
+    # Exact integer cross-multiplication: ok/total in float can round a
+    # just-below-9/10 share up to the floor at huge map sizes.
+    if ok * MIN_LAYOUT_MAP_COVERAGE.denominator >= MIN_LAYOUT_MAP_COVERAGE.numerator * total:
         return
+    # Floored hundredth like every other progress figure: ``:.1f`` on the
+    # float share rounds 8/9 to 88.9% (exact 88.888...) in a gate message
+    # that elsewhere floors counts.
+    from rebrew.utils import floor_pct
+
+    coverage_pct = floor_pct(ok, total, 1)
+    minimum_pct = MIN_LAYOUT_MAP_COVERAGE.numerator * 100 // MIN_LAYOUT_MAP_COVERAGE.denominator
 
     text_b = _built_section(info_b, ".text")
     text_m = _meta_section(meta, ".text")
     raise ValueError(
         "built .text is not position-aligned with the reference — "
-        f"only {ok}/{total} layout-map entries validate ({100 * coverage:.1f}%, "
-        f"minimum {100 * MIN_LAYOUT_MAP_COVERAGE:.0f}%). "
+        f"only {ok}/{total} layout-map entries validate ({coverage_pct:.1f}%, "
+        f"minimum {minimum_pct:.0f}%). "
         f".text VirtualSize built 0x{text_b.size:x} vs reference 0x{text_m.vs:x}. "
         "The layout package patches by .text-relative offset, so every function "
         "must link at the reference's VA. Compare the built .text against the "
@@ -1019,7 +1064,7 @@ def main(
         elif not (
             target.is_file()
             and target.stat().st_size == len(patched)
-            and target.read_bytes() == patched
+            and file_bytes_equal(target, patched)
         ):
             error_exit(
                 f"refusing to overwrite configured raw_link for target {owner!r}: {target}",

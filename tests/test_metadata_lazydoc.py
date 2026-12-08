@@ -324,6 +324,8 @@ def test_loads_parses_a_document_no_write_split(
 def test_small_documents_use_a_full_parse() -> None:
     doc = parse_roundtrip('format = 3\n\n["GAME.0x1000"]\nname = "a"\n')
     assert isinstance(doc, tomlkit.TOMLDocument)
+    # Type alone passes on an empty or wrongly-parsed document: pin content.
+    assert doc.unwrap() == {"format": 3, "GAME.0x1000": {"name": "a"}}
 
 
 def test_peek_reads_untouched_records_without_parsing_them(store: str) -> None:
@@ -394,9 +396,12 @@ def test_a_comment_line_end_toml_does_not_know_splits_no_record(separator: str) 
     # large store must fail here, not skip the parity check.
     assert split is not None
     assert {key: value for key, _raw, value in split[2]} == whole
-    assert lazydoc.segment_records(text) is None or "b" not in dict(
-        lazydoc.segment_records(text)[1]
-    )
+    segmented = lazydoc.segment_records(text)
+    # Unguarded: split_records succeeding above proves the text segments
+    # exactly, so segment_records must too; the `or ... is None` escape
+    # passed even if segmentation regressed to None for this store.
+    assert segmented is not None
+    assert "b" not in dict(segmented[1])
     assert lazydoc.loads(text) == whole
     seen: list[dict[str, Any]] = []
     doc = parse_roundtrip(text, validate=lambda plain: seen.append(dict(plain)))

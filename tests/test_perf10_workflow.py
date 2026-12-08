@@ -3,6 +3,7 @@
 import json
 import random
 from typing import Any
+lazy from pathlib import Path
 
 import pytest
 
@@ -14,36 +15,101 @@ from rebrew.todo.collectors import collect_active_functions
 from tools import bench_perf10_workflow as bench
 
 
-def test_main_refuses_optimized_mode(
+def test_main_refuses_current_row_with_unrecomputable_median(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # ``-O`` strips asserts, so timings there cannot stand in for the
-    # shipped (standard) interpreter; the runner must refuse.
-    monkeypatch.setattr(bench, "BUILD_MODE", "optimized")
+    def fake() -> dict[str, Any]:
+        return {
+            "cpu_median_seconds": 0.01,
+            "cpu_samples": [10.0, 10.0, 10.0],
+            "wall_median_seconds": 0.01,
+            "wall_samples": [10.0, 10.0, 10.0],
+            "output_sha256": bench.EXPECTED["todo_rank"]["digest"],
+        }
+
+    monkeypatch.setattr(bench, "WORKLOADS", {"todo_rank": fake})
+    monkeypatch.setattr(bench, "EXPECTED", {"todo_rank": bench.EXPECTED["todo_rank"]})
     with pytest.raises(SystemExit) as exc:
-        bench.main([])
+        bench.main(["--json"])
     assert exc.value.code == 2
-    assert "refusing to benchmark under -O" in capsys.readouterr().err
+    assert "samples do not recompute its median" in capsys.readouterr().err
+
+
+def test_main_compare_exits_nonzero_on_planted_slowdown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Planted slowdown end to end: baseline tight at 1s, current row
+    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
+    # its verdicts to exit 0 would pass a doubled median unseen.
+    import hashlib
+    import platform as _platform
+    import sys
+
+    tight_old = [0.9, 1.0, 1.1]
+    tight_new = [1.9, 2.0, 2.1]
+    output = bench.EXPECTED["todo_rank"]["digest"]
+
+    def fake() -> dict[str, Any]:
+        return {
+            "cpu_median_seconds": 2.0,
+            "cpu_samples": tight_new,
+            "wall_median_seconds": 2.0,
+            "wall_samples": tight_new,
+            "child_cpu_samples": [0.0] * len(tight_new),
+            "output_sha256": output,
+            "cache_state": "cold: test stub",
+        }
+
+    monkeypatch.setattr(bench, "WORKLOADS", {"todo_rank": fake})
+    monkeypatch.setattr(bench, "EXPECTED", {"todo_rank": bench.EXPECTED["todo_rank"]})
+    own = Path(bench.__file__ or "")
+    fp = hashlib.sha256()
+    fp.update(own.read_bytes())
+    fp.update(own.with_name("bench_hotpaths.py").read_bytes())
+    baseline = {
+        "benchmark_sha256": fp.hexdigest(),
+        "build_mode": bench.BUILD_MODE,
+        "native_threads": 1,
+        "hash_randomization": bench.HASH_RANDOMIZATION,
+        "hash_seed": bench.HASH_SEED,
+        "child_cpu_counted": bench._child_cpu_counted(),
+        "clock": bench.CLOCK,
+        "platform": _platform.platform(),
+        "python": sys.version,
+        "workloads": {
+            "todo_rank": {
+                "cpu_median_seconds": 1.0,
+                "cpu_samples": tight_old,
+                "wall_median_seconds": 1.0,
+                "wall_samples": tight_old,
+                "child_cpu_samples": [0.0] * len(tight_old),
+                "output_sha256": output,
+            }
+        },
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(json.dumps(baseline), encoding="utf-8")
+    assert bench.main(["--compare", str(report)]) == 1
 
 
 def test_measure_refuses_negative_cpu_median(monkeypatch: pytest.MonkeyPatch) -> None:
     # A backwards clock gave a negative median that ``not cpu_median``
     # accepted, so a rate over it read as a speedup. Refuse whole.
-    cpu = iter([100, 0])
-    wall = iter([0, 10])
+    cpu = iter([100, 0, 0, 0, 0, 0])
+    wall = iter([0, 10, 10, 10, 10, 10])
     monkeypatch.setattr(bench.time, "process_time_ns", lambda: next(cpu))
     monkeypatch.setattr(bench.time, "perf_counter_ns", lambda: next(wall))
     with pytest.raises(RuntimeError, match="refusing to report a rate"):
-        bench.measure(lambda: None, cache_state="x", repeat=1)
+        bench.measure(lambda: None, cache_state="x", repeat=3)
 
 
 def test_measure_refuses_nonpositive_wall_median(monkeypatch: pytest.MonkeyPatch) -> None:
-    cpu = iter([0, 10])
-    wall = iter([10, 10])
+    cpu = iter([0, 10, 10, 10, 10, 10])
+    wall = iter([10, 10, 10, 10, 10, 0])
     monkeypatch.setattr(bench.time, "process_time_ns", lambda: next(cpu))
     monkeypatch.setattr(bench.time, "perf_counter_ns", lambda: next(wall))
     with pytest.raises(RuntimeError, match="refusing to report a rate"):
-        bench.measure(lambda: None, cache_state="x", repeat=1)
+        bench.measure(lambda: None, cache_state="x", repeat=3)
 
 
 def _measure_once(fn: Any, **kwargs: Any) -> dict[str, Any]:
@@ -205,6 +271,26 @@ class TestBenchmarkInputs:
 
         monkeypatch.setattr(todo_mod, "rank_by_impact", fake)
         with pytest.raises(AssertionError, match="timed repeat ranking differs"):
+            bench.bench_todo_rank()
+
+    def test_todo_rank_rejects_canned_on_every_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Canned from call 1: repeats compared to the pre-check run's own
+        # summary made the canned ranking the reference; pinning timed
+        # repeats to EXPECTED refuses it.
+        import rebrew.todo as todo_mod
+
+        monkeypatch.setattr(bench, "REPEAT", 1)
+        monkeypatch.setattr(bench, "measure", _measure_once)
+        orig = todo_mod.rank_by_impact
+
+        def fake(items: Any, *args: Any, **kwargs: Any) -> Any:
+            result = orig(items, *args, **kwargs)
+            for item in result:
+                item.description = "canned"
+            return result
+
+        monkeypatch.setattr(todo_mod, "rank_by_impact", fake)
+        with pytest.raises(AssertionError):
             bench.bench_todo_rank()
 
     def test_data_inventory_rejects_shortcut_on_timed_repeats_only(

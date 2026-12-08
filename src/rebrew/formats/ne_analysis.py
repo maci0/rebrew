@@ -43,6 +43,15 @@ class NeImage:
     """Physical NE image. Segment indices here are zero-based, selectors are one-based."""
 
     def __init__(self, path: Path) -> None:
+        # Same 512 MiB cap as ``BinaryInfo.data``: ``WindowIndex`` keeps
+        # fixed-width position lanes over the image, and an unbounded read
+        # here let a >4 GiB file wrap those lanes into wrong matches
+        # (and pull gigabytes into memory) instead of refusing.
+        from rebrew.formats.binary_model import MAX_BINARY_SIZE
+
+        size = path.stat().st_size
+        if size > MAX_BINARY_SIZE:
+            raise NeParseError(f"NE image too large ({size} bytes): {path}")
         self._load(path, path.read_bytes())
 
     @classmethod
@@ -134,11 +143,30 @@ def _window_keys(image: bytes, window: int, bases: tuple[int, int]) -> np.ndarra
     for base, prime in zip(bases, _WINDOW_HASH_PRIMES, strict=True):
         p = np.uint64(prime)
         # sum(d[k] * base**-k) over a window, scaled by base**(i + window - 1), is the window's
-        # hash sum(d[i + m] * base**(window - 1 - m)); the running sum stays below 2**64.
+        # hash sum(d[i + m] * base**(window - 1 - m)); the running sum stays below 2**64
+        # while len(image) * prime < 2**64 (terms are residues below each prime).
+        # Past that the uint64 cumsum wraps and window sums read wrong, so
+        # reduce periodically instead of letting the wrap stand.
         running = _powers(pow(base, -1, prime), len(image), prime)
         running *= data
         running %= p
-        np.cumsum(running, out=running)
+        if len(image) * prime >= 2**64:
+            # Chunk the cumsum: reduce each block modulo p before it can
+            # wrap, carrying the residue forward. Block bound keeps every
+            # partial sum below 2**64 with room for the carry.
+            block = max(1, (2**64 - 1) // (2 * prime))
+            carry = np.uint64(0)
+            for off in range(0, len(running), block):
+                chunk = running[off : off + block]
+                np.cumsum(chunk, out=chunk)
+                chunk += carry
+                chunk %= p
+                carry = chunk[-1].copy()
+            # ``running`` now holds prefix sums modulo p; window differences
+            # below are taken modulo p as well, so wrap-around differences
+            # (negative in integers) reduce correctly.
+        else:
+            np.cumsum(running, out=running)
         sums = running[window - 1 :].copy()
         sums[1:] -= running[: count - 1]
         del running
@@ -175,11 +203,17 @@ class WindowIndex:
         self._bases = _WINDOW_HASH_BASES
         count = len(image) - window + 1
         if count < 1:
-            self._order = self._ranked = np.empty(0, dtype=np.uint64)
+            self._order = np.empty(0, dtype=np.uint64)
+            self._ranked = np.empty(0, dtype=np.uint64)
         else:
             keys = _window_keys(image, window, self._bases)
-            # uint32 positions: an image is far below 4 GiB (the worker downloads at most 256 MiB).
-            self._order = np.argsort(keys, kind="stable").astype(np.uint32)
+            # uint64 positions, not uint32: ``NeImage`` reads are capped at
+            # 512 MiB, but ``WindowIndex`` also takes raw ``bytes`` from
+            # callers with no cap (fuzz/catalog lanes), where a >4 GiB image
+            # would wrap uint32 positions onto the wrong windows. The wider
+            # lane costs one extra word per window and never wraps below
+            # 2**64 bytes.
+            self._order = np.argsort(keys, kind="stable").astype(np.uint64)
             self._ranked = keys[self._order]
             del keys
         run_starts, run_lengths = _equal_runs(np.frombuffer(image, dtype=np.uint8))
@@ -195,12 +229,14 @@ class WindowIndex:
         if count < 1:
             return b""
         found = np.zeros(count, dtype=np.uint8)
-        if len(self._ranked) == 0:
+        if self._ranked.size == 0:
             return found.tobytes()
         raw = np.frombuffer(data, dtype=np.uint8)
         # changes[k]: how many of raw[1..k] differ from the byte before; a window with
         # none inside is one repeated byte c, and occurs iff the image has a run of c that long.
-        changes = np.zeros(len(raw), dtype=np.int32)
+        # int64, not int32: a batch past 2 GiB wrapped the counter negative,
+        # so a non-constant window read as constant (and vice versa).
+        changes = np.zeros(len(raw), dtype=np.int64)
         np.cumsum(raw[1:] != raw[:-1], out=changes[1:])
         constant = changes[window - 1 : window - 1 + count] == changes[:count]
         del changes
@@ -332,21 +368,25 @@ def relocation_census(ne: NeImage) -> tuple[collections.Counter[int], collection
 def score_region(data: bytes, windows: WindowIndex) -> dict[str, int | None]:
     """Measure a bounded reference range against exact windows anywhere in a rebuild."""
     window, rebuilt = windows.window, windows.image
-    covered = matched = runs = longest = longest_at = run = end = 0
-    previous = -2
+    covered = matched = runs = longest = longest_at = 0
     total = max(0, len(data) - window + 1)
-    starts = windows.starts(data)
-    for start in range(total):
-        if not starts[start]:
-            continue
-        matched += 1
-        covered += start + window - max(start, end)
-        end = start + window
-        run = run + 1 if start == previous + 1 else 1
-        runs += run == 1
-        if run > longest:
-            longest, longest_at = run, start - run + 1
-        previous = start
+    if total > 0:
+        starts = windows.starts(data)
+        arr = np.frombuffer(starts, dtype=np.uint8, count=total)
+        matched = int(np.count_nonzero(arr))
+        if matched:
+            covered = _covered(starts, window, _gap_pattern(window, starts), 0, len(data))
+            padded = np.empty(total + 2, dtype=np.int8)
+            padded[0] = 0
+            padded[1:-1] = arr
+            padded[-1] = 0
+            edges = np.flatnonzero(np.diff(padded))
+            run_starts = edges[0::2]
+            run_lens = edges[1::2] - run_starts
+            runs = int(run_starts.size)
+            best_idx = int(np.argmax(run_lens))
+            longest = int(run_lens[best_idx])
+            longest_at = int(run_starts[best_idx])
     position = rebuilt.find(data) if data else -1
     return {
         "bytes": len(data),

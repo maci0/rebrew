@@ -9,7 +9,6 @@ lazy import dataclasses
 lazy import hashlib
 lazy import ipaddress
 lazy import os
-lazy import re
 lazy import shutil
 lazy import tempfile
 lazy from collections.abc import Generator
@@ -288,21 +287,11 @@ def download_file(config: WorkerConfig, url: str, wanted: str, into: Path) -> No
                 ):
                     opened.set("http.response.status_code", response.status_code)
                     if response.status_code != 200:
-                        # Redirects are never followed (follow_redirects=False): a
-                        # Location naming a private/link-local host must not become
-                        # an SSRF pivot even if a future client follows them, so a
-                        # redirect target is validated before it is refused here.
-                        if 300 <= response.status_code < 400:
-                            location = response.headers.get("Location", "")
-                            if location:
-                                target = urlsplit(location)
-                                if target.scheme == "https" and target.hostname:
-                                    check_download_host(target.hostname)
-                                # Details never carry the URL (query is a credential).
-                                raise OpsError(f"url answered HTTP {response.status_code}")
-                        # Upstream 5xx is a server failure the caller cannot fix by
-                        # changing the request (retry later), not a 400 client error.
-                        if response.status_code >= 500:
+                        # Redirects are never followed (follow_redirects=False) and
+                        # their Location is never resolved. The backend presigns the
+                        # url, so any 3xx, like an upstream 5xx, is a server failure
+                        # the caller cannot fix by changing the request.
+                        if 300 <= response.status_code < 400 or response.status_code >= 500:
                             raise OpsError(f"url answered HTTP {response.status_code}")
                         raise invalid_request(f"url answered HTTP {response.status_code}")
                     declared = response.headers.get("Content-Length", "")
@@ -454,24 +443,28 @@ def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclus
     for path in sorted(paths):
         parts = path.split("/")
         parent = next(
-            ("/".join(parts[:i]) for i in range(1, len(parts)) if "/".join(parts[:i]) in paths),
+            (p for i in range(1, len(parts)) if (p := "/".join(parts[:i])) in paths),
             None,
         )
         if parent is not None:
             raise invalid_request(
                 f"retained source manifest names a file and a path below it: {parent}, {path}"
             )
+    created_dirs: set[Path] = set()
     for entry in files:
         if (
             entry.size < 0
             or entry.size > max_file_bytes
-            or not re.fullmatch(r"[0-9a-f]{64}", entry.digest)
+            or SHA256_RE.fullmatch(entry.digest) is None
         ):
             raise invalid_request("invalid retained source manifest entry")
         if ENGINE_STATE_DIRS.intersection(entry.path.split("/")):
             raise invalid_request("retained source manifest names engine state")
         dest = inside_dir(root, entry.path, "source file", "snapshot")
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        parent_dir = dest.parent
+        if parent_dir not in created_dirs:
+            parent_dir.mkdir(parents=True, exist_ok=True)
+            created_dirs.add(parent_dir)
         if exclusive:
             with (
                 binary_file(config, entry.key, entry.url, entry.digest, "key") as src,
@@ -490,7 +483,16 @@ def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclus
                 data = inp.read(entry.size + 1)
             if len(data) != entry.size or hashlib.sha256(data).hexdigest() != entry.digest:
                 raise invalid_request("source does not match retained manifest")
-            dest.write_bytes(data)
+            # Atomic publish: an in-place write_bytes leaves a torn file for
+            # a concurrent reader (or a crash) between truncate and close.
+            handle, name = tempfile.mkstemp(prefix=".stage-", dir=dest.parent)
+            try:
+                with os.fdopen(handle, "wb") as out:
+                    out.write(data)
+                os.replace(name, dest)
+            except BaseException:
+                Path(name).unlink(missing_ok=True)
+                raise
 
 
 def stage_retained_binary(
@@ -506,7 +508,29 @@ def stage_retained_binary(
                 raise invalid_request("retained target binary conflicts with snapshot")
         else:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(binary, destination)
+            # Publish atomically with no clobber: a concurrent staging of the
+            # same root must not tear the copy or overwrite after the exists
+            # check.  Hard-link the temp copy in; the loser rechecks the
+            # winner's bytes and refuses on conflict instead of clobbering.
+            handle, name = tempfile.mkstemp(prefix=".binary-", dir=destination.parent)
+            os.close(handle)
+            staged = Path(name)
+            try:
+                shutil.copyfile(binary, staged)
+                try:
+                    os.link(staged, destination)
+                except FileExistsError:
+                    if not destination.is_file() or sha256_file(destination) != sha256:
+                        raise invalid_request(
+                            "retained target binary conflicts with snapshot"
+                        ) from None
+                except OSError:
+                    # No hardlinks (cross-device temp, restricted FS): fall
+                    # back to rename; the exists check above already ran and
+                    # the post-copy hash below refuses a clobbered winner.
+                    os.replace(staged, destination)
+            finally:
+                staged.unlink(missing_ok=True)
         resolved = target_binary(root, target)
         if (
             resolved is None

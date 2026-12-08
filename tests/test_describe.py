@@ -358,11 +358,16 @@ class TestDescribeCli:
             "unread",
         }
         assert data["unread"] == []
-        assert isinstance(data["va"], int)
-        assert isinstance(data["name"], str)
-        assert data["status"] is None or isinstance(data["status"], str)
-        assert data["size"] is None or isinstance(data["size"], int)
-        assert data["cflags"] is None or isinstance(data["cflags"], str)
+        # Exact values, not just types: the fixture pins every field, so a
+        # stale-status or wrong-size dossier must fail here too, not only
+        # in test_known_function_dossier.
+        assert data["va"] == PROBE_VA
+        assert data["name"] == "my_func"
+        assert data["status"] == "EXACT"
+        assert data["size"] == 22
+        assert data["cflags"] is None
+        assert data["pattern"] is None
+        assert data["convention"] == "cdecl"
         # The loops below only run on a populated list, so pin the fixture's
         # cardinality first: an empty dossier would skip every shape check.
         assert data["callers"] == [{"from_va": 0x401017, "name": "caller_fn"}]
@@ -628,6 +633,32 @@ class TestMalformedInventoryEntry:
         assert "never_reached" not in names
         # The entry before the bad one is kept, not discarded with the rest.
         assert names[0x1000] == "good"
+
+    def test_float_size_is_malformed_not_truncated(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """``int(12.9)`` invented a 12-byte range; the entry must be rejected."""
+        import logging
+
+        import rebrew.binary.describe as describe_mod
+        from rebrew.binary.describe import _build_lookup
+
+        monkeypatch.setattr(describe_mod, "_collect_annotations", lambda cfg: [])
+        monkeypatch.setattr(
+            describe_mod,
+            "cached_function_list",
+            lambda cfg: [
+                {"va": 0x1000, "size": 12.9, "name": "float_size"},
+                {"va": 0x2000, "size": 0x20, "name": "never_reached"},
+            ],
+        )
+
+        with caplog.at_level(logging.WARNING, logger="rebrew.binary.describe"):
+            names, ranges = _build_lookup(None)[1:]
+
+        assert "malformed" in caplog.text
+        assert "float_size" not in names
+        assert ranges == []
 
 
 class TestDecoratedLookupName:

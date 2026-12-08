@@ -308,12 +308,30 @@ def matched_byte_count(
         return 0
     # ``match_percent`` came from ``count / total * 100`` in float, so the
     # exact product can land a hair below the integer it encodes (1/3 of 3
-    # reconstructs as 0.999...). Nudge by a relative epsilon well under one
-    # byte so only that representation error is absorbed; a true fraction
-    # (94.5% of 10) still floors and never credits a byte.
+    # reconstructs as 0.999...). Nudge by a relative epsilon capped below
+    # half a byte so only that representation error is absorbed: uncapped,
+    # at >= 1e12 compared bytes the relative term alone exceeds one byte
+    # and floors a just-below-100% share up to a phantom full-length
+    # match. A true fraction (94.5% of 10) still floors.
     exact = match_percent / 100.0 * compared_len
-    exact += max(1e-9, abs(exact) * 1e-12)
+    exact += min(0.25, max(1e-9, abs(exact) * 1e-12))
     return max(0, min(compared_len, math.floor(exact)))
+
+
+def floored_match_percent(matching: int, total: int) -> float:
+    """``100 * matching / total`` floored to 6dp in integers; 0.0 when empty.
+
+    Float ``matching / total * 100`` rounds a share one byte short of
+    whole up to ``100.0`` past 2**53 (``(2**54 - 1) / 2**54 * 100``),
+    and ``matched_byte_count`` then credits the missing byte back.
+    Integer scaling keeps an imperfect share below 100.0 at any
+    magnitude; six places match the floored-score convention elsewhere.
+    """
+    if total <= 0 or matching <= 0:
+        return 0.0
+    if matching >= total:
+        return 100.0
+    return (matching * 100_000_000 // total) / 1_000_000
 
 
 def comparison_counts(cmp: CompareResult, target_size: int) -> tuple[int, int, int]:
@@ -494,7 +512,7 @@ def classify_compare_result(
             diff_mask &= ~reloc_mask
         mismatches = int(np.count_nonzero(diff_mask))
         matching_bytes = cmp_len - mismatches
-        match_percent = (matching_bytes / target_len) * 100 if target_len else 0.0
+        match_percent = floored_match_percent(matching_bytes, target_len)
         # size_delta is the pre-truncation length diff callers pass for a
         # SIZE_MISMATCH; the abs() term covers untruncated calls. Count the
         # length diff once: max, not sum, or a truncated 10B-vs-5B compare

@@ -783,7 +783,10 @@ class TestToolchainDownloadHint:
         from rebrew.doctor.checks import toolchain_download_hint
 
         hint = toolchain_download_hint("tools/watcom/binl/wcc386")
-        assert "watcom" in hint.lower()
+        assert hint == (
+            " Download (Watcom C/C++): "
+            "https://github.com/archaic-toolchains/watcom1x/releases/download/2026-11-10/wcc11.0.tar.gz"
+        )
 
     def test_msvc_6_0_3_before_msvc_6_0_order(self) -> None:
         from rebrew.doctor.checks import toolchain_download_hint

@@ -57,6 +57,7 @@ jobs:
         # python-flirt builds from its sdist; cargo links with cc. The Rust
         # toolchain is pinned (RUST_VERSION in tools/ci_install_rust.sh,
         # rust-toolchain.toml) rather than taken from the runner image.
+        shell: bash
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh build-essential
@@ -67,43 +68,89 @@ jobs:
         # reports phantom unused-ignore / Any-subclass errors).
         # --group similarity installs the sibling resembl path dep (not a
         # PyPI extra — see pyproject.toml [dependency-groups]).
-        run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
       # Gates call the Makefile targets so local `make all` and CI run the
       # same command lines (the audit ignore list lives only there).
-      - name: Ruff lint
-        run: make lint
-      - name: Ruff format check
-        run: make format-check
-      - name: C format check
+      # One step, not two: `make lint` depends on `format-check`, so a
+      # separate format-check step re-ran the whole-tree check verbatim
+      # (same verdict, second wall time on the critical chain) — and
+      # `make all` already dedups it as one prerequisite. The format
+      # verdict still gates here, inside `make lint`; renaming the step
+      # keeps both halves named in the log.
+      - name: Ruff lint and format check
+        shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_apt_install.sh clang-format
+          make lint
+      - name: Install C gate host tools
+        # One apt round trip for every C gate below: the helper refreshes
+        # the package lists before each install, so a call per step paid
+        # a list refresh per step for one job's tools. clang-tidy parses
+        # unshare_runner.c, which includes <json-c/json.h>; without
+        # libjson-c-dev it stops at a missing-header compiler error.
+        # The three compile modes warn and skip without cc/pkg-config/
+        # json-c, so this install (with build-essential above providing
+        # cc/gcc) is what keeps every mode running in CI.
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_apt_install.sh clang-format clang-tidy pkg-config libjson-c-dev
+          # Probe both binaries: the C gates warn-and-skip without them, so
+          # an install that left neither on PATH would read green having
+          # never run (same posture as the nasm/cc probes in the test job).
+          clang-format --version
+          clang-tidy --version
+          # Probe the compile inputs too: the three compile modes
+          # warn-and-skip without gcc/pkg-config/json-c, so an install
+          # leaving any of them missing would read green (same probes
+          # the test job carries).
+          gcc --version
+          pkg-config --modversion json-c
+      - name: C format check
+        shell: bash
+        run: |
+          set -euo pipefail
           make clang-format-check
       - name: C analysis check
-        # unshare_runner.c includes <json-c/json.h>; without libjson-c-dev
-        # clang-tidy stops at a missing-header compiler error.
+        shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_apt_install.sh clang-tidy libjson-c-dev
           make clang-tidy-check
       - name: C unoptimized check
-        # `make c-unoptimized-check` warns and skips without cc/pkg-config/
-        # json-c, so this step installs the latter two (build-essential
-        # above already provides cc) or the gate never runs in CI.
+        shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_apt_install.sh pkg-config libjson-c-dev
           make c-unoptimized-check
-      - name: C sanitizer check
-        # `make c-sanitizer-check` warns and skips without gcc/pkg-config/
-        # json-c, so install them (build-essential above provides gcc) or
-        # the ASan/UBSan build of the shipped helper never runs in CI.
+      - name: C optimized check
+        shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_apt_install.sh pkg-config libjson-c-dev
+          make c-optimized-check
+      - name: C sanitizer check
+        shell: bash
+        run: |
+          set -euo pipefail
           make c-sanitizer-check
+      - name: C compile cost check
+        # Check the checked-in baseline first (blocks >25% median CPU
+        # growth), then refresh it and diff: any drift the 25% budget
+        # tolerated still fails here until a reviewed refresh lands.
+        # The refresh writes the same checked-in tools/ path, never
+        # the gitignored build/ scratch default.
+        shell: bash
+        run: |
+          set -euo pipefail
+          make c-compile-cost
+          make c-compile-cost C_COMPILE_REFRESH=1
+          git diff --exit-code -- tools/c-compile-baseline.json
       - name: ty type check
-        run: make types
+        shell: bash
+        run: |
+          set -euo pipefail
+          make types
       - name: Dependency vulnerability audit
         # Blocking gate: `uv audit` exits 1 on known-vulnerable packages, so
         # CI audits the checked-in lock.  diskcache's
@@ -111,7 +158,10 @@ jobs:
         # unfixed (--ignore-until-fixed in the Makefile): the cache
         # stores only compiled .obj bytes, never untrusted input, and a
         # fixed release flips this step red to force the upgrade.
-        run: make audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          make audit
 
   test:
     runs-on: ubuntu-24.04
@@ -147,25 +197,109 @@ jobs:
         # step below runs the W3C validator jar on this JDK. The Rust
         # toolchain is pinned (RUST_VERSION in tools/ci_install_rust.sh,
         # rust-toolchain.toml) rather than taken from the runner image.
+        shell: bash
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh default-jdk build-essential
           bash tools/ci_install_rust.sh
       - name: Install dependencies
-        run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
+        # --group m2c: test_m2c_end_to_end skipif-gates on it and no gate
+        # installed the group, so the real-subprocess decompiler path ran
+        # nowhere while the job stayed green.
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c
       - name: Install native test prerequisites
         # apt mirrors flake under load; the helper retries update and install
         # (same posture as the resembl clone) instead of failing the job.
+        # cmake and binutils (objdump/nm/strip) are probed too: the
+        # generated-toolchain tests, the objdump COFF-parse test and the
+        # stripped-ELF discovery test skip when their binary is absent, so
+        # an install that left any off PATH would read green having never
+        # run them (same posture as nasm/cc above; locally warn-objdump
+        # names the same three).
+        # clang is probed for the same reason: the multi-arch cross-compile
+        # tests skip on `shutil.which("clang")`, so an install that left it
+        # off PATH (or at the wrong pin) would read green having never run.
+        shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_apt_install.sh nasm patch build-essential pkg-config libjson-c-dev clang
+          bash tools/ci_apt_install.sh nasm patch build-essential pkg-config libjson-c-dev clang cmake binutils openssl
+          openssl version
           nasm -v
           patch --version
           cc --version
           pkg-config --modversion json-c
+          clang --version
+          cmake --version
+          objdump --version
+          nm --version
+          strip --version
+          # objconv converts the OMF fixtures for test_parsers_relocs_full.py.
+          # No apt package carries it and tools/objconv/ is gitignored, so CI
+          # has neither: name the skip here, not only in the -rs lines.
+          if ! command -v objconv >/dev/null 2>&1 && [ ! -x tools/objconv/objconv ]; then
+            echo "SKIPPED-objconv: objconv not on PATH and no vendored"
+            echo "tools/objconv/objconv; OMF-to-COFF tests"
+            echo "(tests/test_parsers_relocs_full.py) skip in this job"
+          fi
+          # Same posture for the other optional host tools the suite
+          # skipif-gates on: none is installed above (no apt package is
+          # pinned for llvm-pdbutil/kuna, MinGW gcc is not in the install
+          # list; diec has no apt package in the install above), so name
+          # each absence here, not only in the -rs lines. openssl is
+          # installed and probed above (pinned in ci_apt_install.sh), so
+          # its absence now fails this step instead of skipping its test.
+          if ! command -v llvm-pdbutil >/dev/null 2>&1; then
+            echo "SKIPPED-pdbutil: llvm-pdbutil not on PATH and not installed;"
+            echo "PDB export tests (tests/test_pdb_export.py) skip in this job"
+          fi
+          if ! command -v kuna >/dev/null 2>&1; then
+            echo "SKIPPED-kuna: kuna not on PATH and not installed;"
+            echo "Kuna decompiler tests skip in this job"
+          fi
+          # One line per MinGW-dependent test (see warn-mingw): the
+          # i686 gcc, the x86_64 gcc and the x86_64 gcc+nm+strip trio
+          # gate different tests, so a joint "no gcc" line stayed
+          # silent when one gcc was present and another test skipped.
+          if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then
+            echo "SKIPPED-mingw: i686-w64-mingw32-gcc not on PATH and not installed;"
+            echo "data-layout MinGW test (tests/test_data_layout.py) skips in this job"
+          fi
+          if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+            echo "SKIPPED-mingw: x86_64-w64-mingw32-gcc not on PATH and not installed;"
+            echo "PE64 dispatch test (tests/test_native_strict_dispatch.py) skips in this job"
+          fi
+          if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 \
+            || ! command -v x86_64-w64-mingw32-nm >/dev/null 2>&1 \
+            || ! command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then
+            echo "SKIPPED-mingw: x86_64-w64-mingw32 gcc/nm/strip not all on PATH and not installed;"
+            echo "MinGW discovery test (tests/test_discover.py) skips in this job"
+          fi
+          if ! command -v diec >/dev/null 2>&1; then
+            echo "SKIPPED-diec: diec not on PATH and not installed;"
+            echo "Detect It Easy tests (tests/test_toolchain_detect.py)"
+            echo "skip in this job"
+          fi
+          # Same posture for the sibling recompile-toolchains checkout and
+          # its Docker images: this job clones only resembl, so the
+          # toolchain-catalog cases (tests/test_toolchain.py), the vendored
+          # MSVC 1.52 compile cases (tests/test_msvc16.py) and the Delphi
+          # image case (tests/test_delphi16.py) skip here. Name them up
+          # front, not only in the -rs lines, so a green job cannot read
+          # as having run them.
+          if [ ! -f ../recompile-toolchains/sources.json ]; then
+            echo "SKIPPED-toolchains: no sibling recompile-toolchains checkout;"
+            echo "toolchain catalog, MSVC 1.52 and Delphi image tests"
+            echo "(tests/test_toolchain.py, tests/test_msvc16.py,"
+            echo "tests/test_delphi16.py) skip in this job"
+          fi
+
       - name: Enable native namespace tests
         # Ubuntu's AppArmor userns restriction blocks the real helper. Change
         # only this disposable runner and fail if namespaces still cannot run.
+        shell: bash
         run: |
           set -euo pipefail
           if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
@@ -176,12 +310,19 @@ jobs:
         # tests/dashboard_*.mjs run through `bun` (node fallback in
         # test_dashboard.py), and test_dashboard.py skips them when
         # neither is present, so a job without it would report green
-        # having never exercised the dashboard JS.
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.5
-      # The nine steps below are gated to the pinned 3.15.2 leg (eight plain
-      # gates plus the timings upload's `always() &&` gate). On any other
+        # having never exercised the dashboard JS. The helper pins the
+        # release zip by version and sha256 (SHASUMS256.txt) and verifies
+        # the extracted binary's version before installing it, like the
+        # biome/vnu helpers; oven-sh/setup-bun verified neither.
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin_dir="$(bash tools/ci_install_bun.sh)"
+          printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
+          "$bin_dir/bun" --version
+      # The eleven steps below are gated to the pinned 3.15.2 leg (ten
+      # plain gates, including the vnu cache-result report, plus the
+      # timings upload's `always() &&` gate). On any other
       # leg they are skipped by the runner before a job starts, which prints
       # nothing: name the skip and its reason here so a widened matrix cannot
       # read as having run the coverage gate.
@@ -189,15 +330,17 @@ jobs:
         if: matrix.python-version != '3.15.2'
         env:
           MATRIX_PYTHON_VERSION: ${{ matrix.python-version }}
+        shell: bash
         run: |
           set -euo pipefail
-          echo "SKIPPED-CI-COVERAGE-GATE: nine steps gated to python 3.15.2"
-          echo "(vnu cache and install, jq install and per-test timings lookup,"
-          echo "make coverage, per-test timings upload, fixture freshness,"
-          echo "idempotency sweep)"
+          echo "SKIPPED-CI-COVERAGE-GATE: eleven steps gated to python 3.15.2"
+          echo "(vnu cache, its report and install, jq install and per-test timings lookup,"
+          echo "timings restore and its report, make coverage, per-test timings"
+          echo "upload, fixture freshness, idempotency sweep)"
           echo "do not run on python"
           echo "${MATRIX_PYTHON_VERSION}; the 3.15.2 leg runs them"
       - name: Cache vnu
+        id: cache-vnu
         # The archive is ~66 MB and the helper is idempotent, so a warm cache
         # turns the install step into a no-op.  Keyed on the helper rather
         # than the workflow: the pin lives in the script, and a key that
@@ -214,6 +357,26 @@ jobs:
           # keeps the fallback on this OS only.
           restore-keys: |
             vnu-${{ runner.os }}-
+      - name: Report vnu cache result
+        # actions/cache prints hit/miss only as a post-job notice; name it in
+        # the step log so a never-hit cache (key drift) reads as a miss here,
+        # not as a warm install that skipped the download check.
+        if: matrix.python-version == '3.15.2'
+        env:
+          CACHE_HIT: ${{ steps.cache-vnu.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-vnu.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-vnu.outputs.cache-primary-key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "CACHE-HIT-vnu: restored ~/.cache/rebrew/vnu (exact key); install step re-verifies version+sha256"
+          elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
+            echo "CACHE-PARTIAL-vnu: restored via restore-keys prefix (matched key differs from primary)"
+            echo "install step re-verifies version+sha256 and replaces a mismatched tree"
+          else
+            echo "CACHE-MISS-vnu: no exact cache entry; install step downloads or replaces a stale restore"
+          fi
       - name: Install vnu (W3C validation of the HTML surfaces)
         # tests/html_validate.py skips when `vnu` is absent, and the runner
         # image does not ship it, so without this step the dashboard shell and
@@ -225,22 +388,27 @@ jobs:
         # key: a republished asset fails the job rather than changing what
         # the gate validates, and the message names both fields to bump.
         if: matrix.python-version == '3.15.2'
+        shell: bash
         run: |
           set -euo pipefail
           bin_dir="$(bash tools/ci_install_vnu.sh)"
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/vnu" --version
-      - name: Install jq (coverage-timings lookup)
+      - name: Install jq and gh (coverage-timings lookup)
         # `gh api` carries its own jq (--jq below), but the resolve step
-        # also pins this host tool explicitly: assuming the runner image
-        # keeps shipping it is the failure mode toolchain-sync already
-        # refuses, and a missing binary here would degrade the timings
-        # restore to byte-size balancing on every run with no red step.
+        # also pins these host tools explicitly: assuming the runner image
+        # keeps shipping them is the failure mode toolchain-sync already
+        # refuses (for jq), and a missing binary here would degrade the
+        # timings restore to byte-size balancing on every run with no red
+        # step. gh was the one lookup tool still taken from the runner
+        # image unpinned and uninstalled when absent.
         if: matrix.python-version == '3.15.2'
+        shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_apt_install.sh jq
+          bash tools/ci_apt_install.sh jq gh
           jq --version
+          gh --version
       - name: Resolve previous coverage-timings run
         # The restore below needs the last run on this branch that
         # uploaded coverage-timings; no API lookup means the first-party
@@ -253,10 +421,10 @@ jobs:
         # query value; `--argjson` binds the run id as a number, not
         # script text. A failed API lookup degrades to an empty id: the
         # report step names the skip and shards balance by size. A
-        # missing gh/jq fails the step instead: jq is installed pinned
-        # above, and gh ships with the runner, so either going missing
-        # means the image changed underneath this job — silently
-        # degrading every run to size balancing would hide that.
+        # missing gh/jq fails the step instead: both are installed pinned
+        # above through the apt helper, so either going missing means the
+        # install did not land — silently degrading every run to size
+        # balancing would hide that.
         if: matrix.python-version == '3.15.2'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -264,27 +432,36 @@ jobs:
           CURRENT_RUN_ID: ${{ github.run_id }}
           GH_REPO: ${{ github.repository }}
           WORKFLOW_NAME: ${{ github.workflow }}
+        shell: bash
         run: |
           set -euo pipefail
           if ! command -v gh >/dev/null 2>&1; then
-            echo "ERROR: gh not on PATH (the runner image ships it); cannot resolve the previous run" >&2
+            echo "ERROR: gh not on PATH (installed pinned above); cannot resolve the previous run" >&2
             exit 1
           fi
           if ! command -v jq >/dev/null 2>&1; then
             echo "ERROR: jq not on PATH (installed pinned above); cannot resolve the previous run" >&2
             exit 1
           fi
-          prev="$(gh api "repos/${GH_REPO}/actions/workflows/${WORKFLOW_NAME}/runs" \
+          lookup_error="$(mktemp)"
+          if prev="$(gh api "repos/${GH_REPO}/actions/workflows/${WORKFLOW_NAME}/runs" \
             -X GET -f "head_branch=${HEAD_BRANCH}" -f status=completed -f per_page=10 \
             --jq "[.workflow_runs[] | select(.id != \$current) | .id] | first // empty" \
             --argjson current "$CURRENT_RUN_ID" \
-            2>/dev/null || true)"
-          printf 'PREVIOUS_RUN_ID=%s\n' "${prev:-}" >> "$GITHUB_ENV"
-          if [ -n "${prev:-}" ]; then
-            echo "previous-run: $prev"
+            2>"$lookup_error")"; then
+            printf 'PREVIOUS_RUN_ID=%s\n' "${prev:-}" >> "$GITHUB_ENV"
+            if [ -n "${prev:-}" ]; then
+              echo "previous-run: $prev"
+            else
+              echo "previous-run: none found (first completed run on this branch)"
+            fi
           else
-            echo "previous-run: none found (first run, or lookup unavailable)"
+            echo "SKIPPED-coverage-timings-lookup: previous-run lookup failed; shards balanced by byte size alone" >&2
+            echo "lookup error:" >&2
+            cat "$lookup_error" >&2
+            printf 'PREVIOUS_RUN_ID=\n' >> "$GITHUB_ENV"
           fi
+          rm -f "$lookup_error"
       - name: Restore previous per-test timings
         # A fresh runner has no previous run beside build/coverage, so
         # coverage_shards.py would balance this run's shards by byte size
@@ -301,7 +478,10 @@ jobs:
         # an empty run-id downloads the current run's artifacts (none
         # yet, so nothing lands and the report step names the skip).
         # A failed download only loses that balance, so it never fails the job.
+        # The report step below reads this step's outcome: continue-on-error
+        # alone left a failed download reading as a first run in its log.
         if: matrix.python-version == '3.15.2'
+        id: restore-coverage-timings
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -311,6 +491,9 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Report coverage timings restored
         if: matrix.python-version == '3.15.2'
+        env:
+          RESTORE_OUTCOME: ${{ steps.restore-coverage-timings.outcome }}
+        shell: bash
         run: |
           set -euo pipefail
           # Check every restored record, not just the first find hit:
@@ -339,7 +522,11 @@ jobs:
           else
             echo "SKIPPED-coverage-timings: no previous per-test timings"
             echo "found; shards balanced by byte size alone"
-            echo "(first run, or the upload was lost)"
+            if [ "$RESTORE_OUTCOME" = "failure" ]; then
+              echo "(timings download failed; see the restore step above)"
+            else
+              echo "(first run, or the upload was lost)"
+            fi
           fi
       - name: Run tests under the coverage floor
         # Same suite as `make test`, plus the COV_FLOOR fail-under gate
@@ -351,7 +538,10 @@ jobs:
           COVERAGE_TIMINGS_DIR: >-
             ${{ hashFiles('.scratch/coverage-timings/junit-*.xml') != ''
             && '.scratch/coverage-timings' || '' }}
-        run: make coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          make coverage
       - name: Upload per-test timings
         # coverage_shards.py writes build/coverage/junit-*.xml (per-test
         # times) even for a failed shard; without this the gate's only timing
@@ -383,10 +573,16 @@ jobs:
           retention-days: 14
       - name: Fixture freshness (checked-in fixtures match the generator)
         if: matrix.python-version == '3.15.2'
-        run: make gen-fixtures-check
+        shell: bash
+        run: |
+          set -euo pipefail
+          make gen-fixtures-check
       - name: Idempotency sweep (read-only commands and the write commands, run twice)
         if: matrix.python-version == '3.15.2'
-        run: make idempotency-check
+        shell: bash
+        run: |
+          set -euo pipefail
+          make idempotency-check
 
   # Import every Rebrew module and check that `rebrew ops serve` answers on
   # Linux, macOS and Windows. The full test job runs on Linux.
@@ -411,14 +607,46 @@ jobs:
         uses: ./.github/actions/uv-env
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install pinned Rust (Linux leg)
+        # The sync below builds python-flirt from its sdist whenever the
+        # prebuilt wheel does not qualify (cold cache, sdist fallback);
+        # without the pin that build takes the runner image's rustup.
+        # Linux-only: the helper probes rustup/cc on Debian/Ubuntu, and
+        # the macos/windows legs take flirt wheels, never cargo.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_install_rust.sh
+      - name: Report pinned Rust skipped on this leg
+        # The runner skips the Linux-gated step above before either
+        # platform leg starts and prints nothing for it; name the skip
+        # and its reason so a green macOS/Windows leg cannot read as
+        # having installed the pin (same posture as the coverage-gate
+        # and attestation reports).
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "SKIPPED-rust: pinned-Rust install is Linux-only (helper probes"
+          echo "rustup/cc on Debian/Ubuntu); macos/windows legs take flirt"
+          echo "wheels, never cargo, so no toolchain is installed here"
       - name: Install dependencies
         shell: bash
-        run: bash tools/ci_uv_sync.sh --locked
+        run: |
+          set -euo pipefail
+          bash tools/ci_uv_sync.sh --locked
       - name: Run the platform tests
         # Spelled out rather than `make`: the Windows runner has no make.
-        # Keep in step with `make platforms`: `-rs` names every skip reason
-        # and `--durations` plus the kept junit record the per-test times
-        # instead of discarding them with the log (see the Makefile note).
+        # Keep in step with `make platforms`, including the uv flags:
+        # `--managed-python --python <pin>` runs the pinned interpreter
+        # (`.python-version`, the uv-env action's python-version) instead of
+        # whatever the runner's default resolves to, and
+        # `--no-default-groups --group dev` matches the local gate so the
+        # sibling-free local run and this job cannot drift into different
+        # dependency sets. `-rs` names every skip reason and `--durations`
+        # plus the kept junit record the per-test times instead of
+        # discarding them with the log (see the Makefile note).
         # shell: bash on every leg: the Windows default is pwsh, which
         # cannot parse `set -euo pipefail`/`export` — the step would fail
         # before pytest on windows-2025 while ubuntu/macos (bash default)
@@ -433,8 +661,43 @@ jobs:
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
           export PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb
           export _TYPER_FORCE_DISABLE_TERMINAL=1
+          unset PYTHONOPTIMIZE
+          unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH
+          unset GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH
+          unset GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS
+          unset LDFLAGS CXXFLAGS CCACHE_DISABLE CC CXX CPP AR LD NM RANLIB
+          unset PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR
+          unset TARGET_CC TARGET_CXX TARGET_AR HOST_CC HOST_CXX HOST_AR CMAKE_ARGS
+          unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
+          unset CARGO_ENCODED_RUSTFLAGS
+          unset CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME
+          unset PYTHONPATH PYTHONHOME PYTHONSTARTUP
+          unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+          unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX GIT_CONFIG
+          unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_GRAFT_FILE
+          unset GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE
+          unset GIT_SHALLOW_FILE
+          unset UV_BUILD_CONSTRAINT UV_CACHE_DIR UV_CONFIG_FILE UV_CONSTRAINT
+          unset UV_DEFAULT_INDEX UV_EXCLUDE_NEWER UV_EXTRA_INDEX_URL UV_FIND_LINKS
+          unset UV_FORK_STRATEGY UV_INDEX UV_INDEX_STRATEGY UV_INDEX_URL UV_LINK_MODE
+          unset UV_MANAGED_PYTHON UV_NO_BINARY UV_NO_BINARY_PACKAGE UV_NO_BUILD
+          unset UV_NO_BUILD_ISOLATION UV_NO_BUILD_PACKAGE UV_NO_CACHE
+          unset UV_NO_MANAGED_PYTHON UV_NO_SOURCES UV_NO_SOURCES_PACKAGE
+          unset UV_NO_VERIFY_HASHES UV_PRERELEASE UV_PROJECT UV_PYTHON
+          unset UV_PYTHON_DOWNLOADS UV_REQUIRE_HASHES UV_RESOLUTION UV_SYSTEM_CERTS
+          unset UV_WORKING_DIR UV_BREAK_SYSTEM_PACKAGES UV_COMPILE_BYTECODE
+          unset UV_ENV_FILE UV_EXCLUDE UV_FROZEN UV_INSECURE_HOST UV_ISOLATED
+          unset UV_KEYRING_PROVIDER UV_LOCKED UV_NO_DEV UV_NO_EDITABLE UV_NO_ENV_FILE
+          unset UV_NO_GROUP UV_NO_INSTALL_LOCAL UV_NO_INSTALL_PROJECT
+          unset UV_NO_INSTALL_WORKSPACE UV_NO_PROGRESS UV_NO_PROJECT UV_NO_SYNC UV_OFFLINE
+          unset UV_OVERRIDE UV_PYTHON_INSTALL_DIR UV_SYSTEM_PYTHON UV_TORCH_BACKEND
+          unset UV_VENV_CLEAR UV_VENV_SEED UV_DEV UV_NO_DEFAULT_GROUPS
+          unset UV_PYTHON_PREFERENCE UV_VENV_RELOCATABLE
+          export UV_NO_CONFIG=1  # pin off uv.toml discovery (see Makefile)
           export BUILD_PATH_PREFIX_MAP="$PWD=."
-          uv run --frozen python -m pytest tests/test_platforms.py -v -rP -rs \
+          export RUSTFLAGS="--remap-path-prefix=$PWD=."
+          uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev \
+            python -m pytest tests/test_platforms.py -v -rP -rs \
             --tb=short --durations=20 \
             --junitxml=build/coverage/junit-platforms.xml -p no:xdist
       - name: Upload per-test timings (platforms)
@@ -465,46 +728,86 @@ jobs:
         uses: ./.github/actions/uv-env
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install pinned Rust
+        # The sync below builds python-flirt from its sdist on a cold
+        # cache; without the pin that build takes the runner image's
+        # rustup instead of the recorded channel (lint/test posture).
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_install_rust.sh
       - name: Install dependencies
         # Install default groups. File hygiene, SKILL.md validation, AST
         # import checks, shellcheck, yamllint and Biome need no extras.
         # The lint job runs ty with the prove extra. --locked still
         # checks that pyproject.toml and uv.lock agree.
-        run: bash tools/ci_uv_sync.sh --locked
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_uv_sync.sh --locked
       - name: Cache pre-commit hook environments
+        id: cache-pre-commit
         # Remote hook repos (pre-commit-hooks) are cloned and installed on
-        # first use; the key changes whenever a `rev:` pin does.
+        # first use; the key changes whenever a `rev:` pin does.  It also
+        # hashes .python-version: hook envs embed the interpreter that
+        # built them, so a Python bump must miss instead of restoring
+        # venvs for the previous interpreter.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pre-commit
-          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml', '.python-version') }}
+          # Fall back to the newest prior entry: a config edit misses
+          # the exact key, and the hooks step rebuilds any missing env
+          # on first use, so a stale restore costs a check, not a
+          # trust.  The prefix keeps the fallback on this OS only.
           restore-keys: |
             pre-commit-${{ runner.os }}-
+      - name: Report pre-commit cache result
+        # Name hit/miss in the step log: actions/cache alone leaves a
+        # never-hit env cache indistinguishable from a warm restore.
+        # A restore-keys prefix hit reports cache-hit=false yet restores
+        # a tree, so branch on cache-matched-key vs cache-primary-key
+        # like the vnu/biome reports, instead of reading a prefix
+        # restore as a cold miss.
+        env:
+          CACHE_HIT: ${{ steps.cache-pre-commit.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-pre-commit.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-pre-commit.outputs.cache-primary-key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "CACHE-HIT-pre-commit: restored ~/.cache/pre-commit (exact key)"
+          elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
+            echo "CACHE-PARTIAL-pre-commit: restored via restore-keys prefix (matched key differs from primary)"
+            echo "hooks step rebuilds any missing environment on first use"
+          else
+            echo "CACHE-MISS-pre-commit: no exact cache entry; hook environments rebuild on first use"
+          fi
       - name: Install shellcheck
         # The shellcheck hook exits 0 when the binary is absent, so the gate
         # only exists if this step runs. Install explicitly rather than
         # trusting the runner image to keep carrying it, through the same
         # retrying helper the test job installs nasm with.
-        run: bash tools/ci_apt_install.sh shellcheck
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_apt_install.sh shellcheck
+          shellcheck --version
       - name: Install yamllint
         # Same reason as shellcheck: the yamllint hook skips itself when the
         # binary is missing, so the YAML gate exists only if this runs.
-        run: bash tools/ci_apt_install.sh yamllint
-      - name: Install clang-tidy
-        # `make check` runs clang-tidy-check, which warns and skips when
-        # the binary is absent (same posture as clang-format). The lint
-        # job installs it for its own step; this job needs it too or its
-        # `make check` reports green having never run the C analysis gate.
-        # clang-tidy needs the json-c headers unshare_runner.c includes, and
-        # `make check`'s c-unoptimized-check skips without pkg-config/json-c.
-        run: bash tools/ci_apt_install.sh clang-tidy pkg-config libjson-c-dev
-      - name: Install clang-format
-        # `make check` runs clang-format-check, which warns and skips when
-        # the binary is absent (same posture as the hooks above). The lint
-        # job installs it for its own step; this job needs it too or its
-        # `make check` reports green having never run the C format gate.
-        run: bash tools/ci_apt_install.sh clang-format
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_apt_install.sh yamllint
+          yamllint --version
+      # No clang-format/clang-tidy install here: the clang-config hook
+      # (the only consumer) is SKIPPED below because the lint job runs
+      # both C gates. Installing them anyway paid apt time for binaries
+      # no step in this job executed.
       - name: Cache biome
+        id: cache-biome
         # The binary is ~92 MB and the helper is idempotent, so a warm cache
         # turns the install step into a no-op.  Keyed on the helper rather
         # than the workflow: the pin lives in the script, and a key that
@@ -522,26 +825,56 @@ jobs:
           # The prefix keeps the fallback on this OS only.
           restore-keys: |
             biome-${{ runner.os }}-
+      - name: Report biome cache result
+        # Name hit/miss in the step log: a never-hit biome cache would
+        # otherwise read as a verified no-op install every run.
+        env:
+          CACHE_HIT: ${{ steps.cache-biome.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-biome.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-biome.outputs.cache-primary-key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "CACHE-HIT-biome: restored ~/.cache/rebrew/biome (exact key); install step re-verifies version+sha256"
+          elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
+            echo "CACHE-PARTIAL-biome: restored via restore-keys prefix (matched key differs from primary)"
+            echo "install step re-verifies version+sha256 and replaces a mismatched tree"
+          else
+            echo "CACHE-MISS-biome: no exact cache entry; install step downloads or replaces a stale restore"
+          fi
       - name: Install biome
         # Same reason as shellcheck/yamllint: the biome hook skips itself
         # when the binary is missing, so the dashboard-JS gate exists only
         # if this step runs.  The helper pins the release binary by version
         # and sha256 and bundles no Node.js/npm (biome has no apt package);
         # the version must match biome.json's schema pin.
+        shell: bash
         run: |
           set -euo pipefail
           bin_dir="$(bash tools/ci_install_biome.sh)"
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/biome" --version
       - name: Run pre-commit hooks
-        # SKIP drops ruff/ty because the lint job runs them. pre-commit
+        # SKIP drops ruff/ty/clang-config because the lint job runs
+        # them. pre-commit
         # reports a skipped hook only under --verbose, so echo the skip
         # and its reason first: an unrecorded SKIP reads as every hook ran.
+        # `make check` no longer depends on the shipped-C compile gates
+        # (c-unoptimized/optimized/sanitizer): the lint job runs each once,
+        # so compiling them here too paid three builds per mode per push
+        # for no new verdict. Name that skip the same way.
         env:
-          SKIP: ruff-check,ruff-format,ty
+          SKIP: ruff-check,ruff-format,ruff-config,ty,clang-config
+        shell: bash
         run: |
           set -euo pipefail
-          echo "SKIPPED-hooks: ruff-check,ruff-format,ty (lint job runs them; see Lint job)"
+          echo "SKIPPED-hooks: ruff-check,ruff-format,ruff-config,ty (lint job runs them; see Lint job)"
+          echo "SKIPPED-check-hooks: ruff-check,ruff-format,ruff-config,ty,clang-config"
+          echo "(make check adds no gate for skipped hooks; the lint job runs them)"
+          echo "SKIPPED-clang-config: lint job runs clang-format-check and clang-tidy-check (see Lint job)"
+          echo "SKIPPED-c-checks: c-unoptimized-check,c-optimized-check,c-sanitizer-check"
+          echo "(lint job runs each once; make all owns them)"
           make check
 
   # Package build: prove sdist/wheel build from a clean tree, install the wheel
@@ -592,6 +925,7 @@ jobs:
         # Use the contributor targets for building and checking dist/. This
         # step and the reproducibility step each export the commit timestamp
         # as SOURCE_DATE_EPOCH.
+        shell: bash
         run: |
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
@@ -605,6 +939,7 @@ jobs:
         # .git, so the original commit timestamp comes from the environment.
         # Compare the wheel, sdist and CycloneDX SBOM byte for byte, plus
         # dist/rebrew.buildinfo excluding source-commit and source-dirty.
+        shell: bash
         run: |
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
@@ -614,12 +949,18 @@ jobs:
         # Use the contributor recipe to install the existing wheel in dist/
         # with runtime dependencies from uv.lock. The `require-dist` check
         # keeps this step from rebuilding the artifacts it inspects.
-        run: make smoke-wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          make smoke-wheel
       - name: Verify the sdist ships what the wheel ships
         # Build a wheel from the sdist with the same pinned constraints and
         # compare its members and payloads with the source-tree wheel. This
         # catches runtime files lost through MANIFEST.in or normalization.
-        run: make sdist-check
+        shell: bash
+        run: |
+          set -euo pipefail
+          make sdist-check
       - name: Generate CycloneDX SBOM from uv.lock
         # Offline inventory for consumers/scanners.  `make sbom` owns the
         # command line (`uv run --no-project --offline`): no prior
@@ -631,13 +972,20 @@ jobs:
         # from tools/licenses.py, fails the job here instead of shipping a BOM
         # that reads as clean.
         #
-        # Generate the final SBOM after the build gates because `make build`
-        # clears dist/*.cdx.json. `test -s` requires the SBOM itself before
-        # upload, which can otherwise succeed when its other globs match.
+        # Regenerate after the build gates: `make build` already writes the
+        # SBOM and records sbom-sha256, so this rewrites the same bytes for
+        # the attested set. `test -s` requires the SBOM itself before upload,
+        # which can otherwise succeed when its other globs match, and
+        # `make verify-dist` re-checks the regenerated bytes against the
+        # recorded sbom-sha256 before attestation, so a regen that drifted
+        # (clock/locale) cannot ship an attested BOM the buildinfo does not
+        # name.
+        shell: bash
         run: |
           set -euo pipefail
           make sbom
           test -s dist/rebrew.cdx.json
+          make verify-dist
       # Attest before upload: an upload-first order published the dist/
       # bytes under rebrew-dist-<sha> even when the Sigstore attestation
       # then failed, so the release steps could fetch an unsigned artifact
@@ -671,6 +1019,7 @@ jobs:
             dist/rebrew.buildinfo
       - name: Report attestation skipped on a fork PR
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        shell: bash
         run: |
           set -euo pipefail
           echo "SKIPPED-attest: fork PRs get read-only tokens, so no OIDC/Sigstore"
@@ -714,19 +1063,48 @@ jobs:
         uses: ./.github/actions/uv-env
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install pinned Rust
+        # The sync below builds python-flirt from its sdist on a cold
+        # cache; without the pin that build takes the runner image's
+        # rustup instead of the recorded channel (lint/test posture).
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_install_rust.sh
       - name: Install package
-        run: bash tools/ci_uv_sync.sh --locked
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_uv_sync.sh --locked
       - name: CLI contract (round-trip / verify flags)
         # The Makefile target owns the greps so local `make all` and CI agree.
-        run: make cli-contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          make cli-contract
+      - name: Skills sync check
+        # test_skills_sync.py runs in the test job's full suite, but its
+        # dedicated junit-skills.xml record (per-test times from
+        # `make gen-skills-check`, which `make all` runs) had no CI step
+        # keeping it: it died with the runner while the sibling
+        # junit-clispec/platform records are uploaded under always().
+        # Run the check here so the record exists and a growing or
+        # skipped skills test stays visible in CI.
+        shell: bash
+        run: |
+          set -euo pipefail
+          make gen-skills-check
       - name: Upload per-test timings (cli-contract)
         # junit-clispec.xml is per-test times; without this upload it died
         # with the runner and a growing clispec test was invisible.
+        # Same for junit-skills.xml from the skills step above.
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-clispec
-          path: build/coverage/junit-clispec.xml
+          path: |
+            build/coverage/junit-clispec.xml
+            build/coverage/junit-skills.xml
           if-no-files-found: error
           overwrite: true
           retention-days: 14

@@ -15,6 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from fuzz_harness import mutated_strategy
 from hypothesis import event, given, settings
 from hypothesis import strategies as st
 
@@ -32,24 +33,7 @@ _MUTATE_SPAN = 0x800
 _MAX_PARSED_ENTRIES = 65536
 
 
-@st.composite
-def _mutated_image(draw: st.DrawFn) -> bytes:
-    """The PE fixture with drawn byte patches and an optional truncation."""
-    data = bytearray(_SEED)
-    span = min(_MUTATE_SPAN, len(data))
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
-            ),
-            max_size=10,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return bytes(data)
+_mutated_image = mutated_strategy([_SEED], _MUTATE_SPAN)
 
 
 def _parse(
@@ -62,9 +46,28 @@ def _parse(
         return None
 
 
+def test_seed_fixture_parses_to_its_known_shape() -> None:
+    """The unmutated seed parses exactly — anchors the mutated properties.
+
+    Each property below returns early when ``_parse`` rejects, so a
+    ``parse_pe`` that rejected every input would pass them all while
+    checking nothing.  The seed through the same helper must succeed
+    with its known section and import.
+    """
+    parsed = _parse(_SEED)
+    assert parsed is not None
+    sections, exports, imports, pe = parsed
+    assert [s.name for s in sections] == [".text"]
+    assert exports == []
+    assert [(i.dll, i.name, i.ordinal) for i in imports] == [("KERNEL32.dll", "GetTickCount", None)]
+    assert pe["e_lfanew"] == 128
+    assert pe["image_base"] == 4194304
+    assert pe["header_size"] == 416
+
+
 @settings(max_examples=200, deadline=None)
 @given(_mutated_image())
-def test_parse_pe_mutated_fixture_is_self_consistent(blob: bytes) -> None:
+def test_parse_pe_mutated_fixture_is_self_consistent(blob: bytes) -> None:  # type: ignore[misc]
     parsed = _parse(blob)
     event("parsed" if parsed is not None else "rejected")
     if parsed is None:
@@ -103,7 +106,7 @@ def test_parse_pe_mutated_fixture_is_self_consistent(blob: bytes) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(_mutated_image())
-def test_derive_link_options_is_deterministic_and_flag_shaped(blob: bytes) -> None:
+def test_derive_link_options_is_deterministic_and_flag_shaped(blob: bytes) -> None:  # type: ignore[misc]
     parsed = _parse(blob)
     if parsed is None:
         return
@@ -117,7 +120,7 @@ def test_derive_link_options_is_deterministic_and_flag_shaped(blob: bytes) -> No
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=1024))
-def test_parse_pe_random_bytes_rejected_or_consistent(blob: bytes) -> None:
+def test_parse_pe_random_bytes_rejected_or_consistent(blob: bytes) -> None:  # type: ignore[misc]
     parsed = _parse(blob)
     if parsed is None:
         return

@@ -79,8 +79,10 @@ _XVFB_DISPLAY_RANGE = range(90, 200)
 #: first compile of a batch; without the lock, two threads can pass the
 #: "no display yet" checks simultaneously, pick the same free display, and
 #: both spawn an Xvfb (the loser dies with "server already active", leaking
-#: a zombie child and racing the winner's socket probe).
-_XVFB_INIT_LOCK = threading.Lock()
+#: a zombie child and racing the winner's socket probe).  RLock because
+#: :func:`_reap_dead_xvfb` takes it itself while ``_ensure_xvfb_locked``
+#: (called under it) invokes the reap.
+_XVFB_INIT_LOCK = threading.RLock()
 
 #: Socket dir X servers bind (patchable in tests).  Xvfb binds under
 #: ``TMPDIR`` (falling back to ``/tmp``), so :func:`_xvfb_socket_dir` reads
@@ -489,11 +491,18 @@ def _reap_dead_xvfb() -> None:
     ``poll`` is the reap: a server whose process is gone is collected here
     instead of lingering as a zombie. Remove its process-owned Xauthority
     cookie file after the server exits.
+
+    The snapshot, the poll, and the splice are one section under
+    ``_XVFB_INIT_LOCK``: spawning appends under the same lock, so a peer
+    that spawned while this sweep polled would otherwise be spliced out
+    of the list -- live, yet unregistered, so the atexit reaper never
+    shut it down and its cookie was unlinked under it.
     """
-    dead = [entry for entry in _owned_xvfb if entry[0].poll() is not None]
-    if dead:
-        retiring = set(dead)
-        _owned_xvfb[:] = [entry for entry in _owned_xvfb if entry not in retiring]
+    with _XVFB_INIT_LOCK:
+        dead = [entry for entry in _owned_xvfb if entry[0].poll() is not None]
+        if dead:
+            retiring = set(dead)
+            _owned_xvfb[:] = [entry for entry in _owned_xvfb if entry not in retiring]
     for entry in dead:
         _drop_cookie(entry[1])
 

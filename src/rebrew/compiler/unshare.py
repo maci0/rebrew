@@ -42,6 +42,7 @@ lazy from rebrew.utils import (
     file_lock,
     kill_process_group,
     run_process_group,
+    sha256_file,
 )
 
 __all__ = [
@@ -68,8 +69,12 @@ class UnshareError(RebrewError, RuntimeError):
 @lru_cache(maxsize=1)
 def backend_identity() -> str:
     """Identify the native setup code and Python profile builder in cache keys."""
-    digest = hashlib.sha256(_SOURCE.read_bytes() + Path(__file__).read_bytes()).hexdigest()
-    return f"experimental-unshare-{_CACHE_ABI}-{digest}"
+    hasher = hashlib.sha256()
+    for path in (_SOURCE, Path(__file__)):
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(65536), b""):
+                hasher.update(chunk)
+    return f"experimental-unshare-{_CACHE_ABI}-{hasher.hexdigest()}"
 
 
 def _cache_root() -> Path:
@@ -214,6 +219,16 @@ def _helper(root: Path) -> Path:
         if cc_ver.returncode == 0 and cc_ver.stdout
         else "unknown"
     )
+    # The resolved binary's digest, not just its path and --version line: an
+    # in-place compiler upgrade that keeps the same first --version line
+    # (a distro rebuild of the same release) changes the helper bytes while
+    # both recorded lines stay put, so the hit check below would reuse a
+    # stale helper.  An unreadable binary records no digest, which never
+    # matches on the hit path and so always rebuilds (and fails there).
+    try:
+        cc_digest = sha256_file(Path(cc).resolve())
+    except OSError:
+        cc_digest = ""
     # The json-c flags are build inputs on par with cc/epoch: a PKG_CONFIG_PATH
     # switch (or a json-c upgrade changing --cflags) changes the helper bytes
     # without changing either recorded line, so recompute them before the
@@ -223,7 +238,7 @@ def _helper(root: Path) -> Path:
     pkg_flags = (flags.stdout or "").strip()
     if helper.is_file() and manifest.is_file():
         recorded = manifest.read_text(encoding="utf-8").strip().splitlines()
-        if recorded and hashlib.sha256(helper.read_bytes()).hexdigest() == recorded[0]:
+        if recorded and sha256_file(helper) == recorded[0]:
             # A manifest written before the cc-version line existed has no
             # provenance; rebuild once to record it.  A manifest whose cc,
             # epoch or pkg flags no longer match the current toolchain is
@@ -235,10 +250,15 @@ def _helper(root: Path) -> Path:
                 and recorded[3] == f"pkg={pkg_flags}"
                 and len(recorded) >= 5
                 and recorded[4] == f"path={cc}"
+                and len(recorded) >= 6
+                and recorded[5] == f"ccsha256={cc_digest}"
+                and bool(cc_digest)
             ):
                 return helper
-            if len(recorded) == 2:
-                return helper
+            # A 2-line manifest predates the provenance lines: it proves
+            # only the helper digest, not cc/epoch/pkg/path, so reuse
+            # would let a flags/toolchain change ride a stale helper.
+            # Fall through to rebuild (rewrites a full manifest).
         else:
             raise UnshareError(f"experimental helper failed its digest check; remove {directory}")
     # Reproducible helper build: honor SOURCE_DATE_EPOCH (gcc uses it for
@@ -259,25 +279,87 @@ def _helper(root: Path) -> Path:
         # epoch already validated above via source_date_epoch().
         from rebrew.compiler.toolchain import native_compiler_env
 
-        build_env = native_compiler_env(os.environ)
+        build_env = native_compiler_env(os.environ, workdir=Path.cwd())
         build_env.update(
             {
                 "SOURCE_DATE_EPOCH": epoch,
                 "TZ": "UTC",
                 "LC_ALL": "C",
-                "ZERO_AR_DATE": "1",
             }
         )
         # ``-D_FORTIFY_SOURCE=2`` needs ``-O``: glibc turns fortify without
         # optimization into a ``-Werror`` failure (features.h), so keep the
         # two coupled; dropping ``-O2`` alone breaks the helper build
         # instead of making it faster (measured: 0.21 s at -O2 here).
+        # Warning set mirrors c-unoptimized-check, which verifies each flag
+        # clean (gcc and clang cc) on the shipped source.
         build = _command(
             [
                 cc,
                 "-O2",
                 "-Wall",
                 "-Wextra",
+                "-Wshadow",
+                "-Wformat=2",
+                "-Wpedantic",
+                "-Wdouble-promotion",
+                "-Wstrict-prototypes",
+                "-Wold-style-definition",
+                "-Wnull-dereference",
+                "-Wcast-align",
+                "-Wstrict-overflow=5",
+                "-Wvla",
+                "-Wwrite-strings",
+                "-Wfloat-equal",
+                "-Wredundant-decls",
+                "-Wunused-macros",
+                "-Wmissing-declarations",
+                "-Wmissing-prototypes",
+                "-Wimplicit-fallthrough",
+                "-Wunreachable-code",
+                "-Waggregate-return",
+                "-Wpadded",
+                "-Wpacked",
+                "-Wnested-externs",
+                "-Woverlength-strings",
+                "-Wconversion",
+                "-Wsign-conversion",
+                "-Wstrict-aliasing=2",
+                "-Wtautological-compare",
+                "-Wtype-limits",
+                "-Wsign-compare",
+                "-Wfloat-conversion",
+                "-Wmissing-field-initializers",
+                "-Wswitch-enum",
+                "-Wformat-nonliteral",
+                "-Wformat-security",
+                "-Wnonnull",
+                "-Wsequence-point",
+                "-Wduplicate-decl-specifier",
+                "-Wempty-body",
+                "-Wenum-compare",
+                "-Winit-self",
+                "-Wmissing-braces",
+                "-Wuninitialized",
+                "-Wreturn-local-addr",
+                "-Wformat-overflow",
+                "-Wformat-truncation",
+                "-Wswitch",
+                "-Wswitch-default",
+                "-Wbad-function-cast",
+                "-Wmain",
+                "-Wpointer-arith",
+                "-Wsizeof-pointer-memaccess",
+                "-Wshift-negative-value",
+                "-Wmisleading-indentation",
+                "-Woverride-init",
+                "-Wunused-parameter",
+                "-Wunused-variable",
+                "-Wunused-function",
+                "-Wunused-but-set-variable",
+                "-Wunused-but-set-parameter",
+                "-Walloca",
+                "-Wstack-protector",
                 "-Werror",
                 "-fstack-protector-strong",
                 "-D_FORTIFY_SOURCE=2",
@@ -293,6 +375,8 @@ def _helper(root: Path) -> Path:
                 "-ffile-prefix-map=" + str(Path.cwd()) + "=.",
                 "-fdebug-prefix-map=" + str(_SOURCE.parent) + "=.",
                 "-fdebug-prefix-map=" + str(Path.cwd()) + "=.",
+                "-fmacro-prefix-map=" + str(_SOURCE.parent) + "=.",
+                "-fmacro-prefix-map=" + str(Path.cwd()) + "=.",
                 "-fno-ident",
                 "-Wdate-time",
                 # The binary carries no build-id: a GNU build-id is a hash of
@@ -311,13 +395,14 @@ def _helper(root: Path) -> Path:
         )
         _require_success(build, "could not build experimental namespace helper")
         partial.chmod(0o700)
-        digest = hashlib.sha256(partial.read_bytes()).hexdigest()
+        digest = sha256_file(partial)
         partial.replace(helper)
         # newline="": LF manifest bytes must stay LF on every platform; the
         # reader at line ~217 strips, but a Windows CRLF write would still
         # make the on-disk digest record platform-dependent.
         manifest.write_text(
-            f"{digest}\ncc={cc_version}\nepoch={epoch}\npkg={pkg_flags}\npath={cc}\n",
+            f"{digest}\ncc={cc_version}\nepoch={epoch}\npkg={pkg_flags}\npath={cc}\n"
+            f"ccsha256={cc_digest}\n",
             encoding="utf-8",
             newline="",
         )
@@ -1167,9 +1252,23 @@ class _SessionPool:
         finally:
             with self._changed:
                 self._starting -= 1
-                if started is not None:
-                    self._busy.add(started)
+                if started is not None and self._closed:
+                    # close() ran while this worker was being built: it is
+                    # past its interrupt sweep, so handing the worker out
+                    # would strand it busy forever (close() already returned,
+                    # or waits out _starting and never sees it). Stop it
+                    # outside the lock and refuse the acquire instead.
+                    refused = started
+                    started = None
+                else:
+                    refused = None
+                    if started is not None:
+                        self._busy.add(started)
                 self._changed.notify_all()
+        if refused is not None:
+            with contextlib.suppress(BaseException):
+                refused.stop()
+            raise UnshareError("warm sessions are shutting down")
         return started
 
     def release(self, worker: _SessionWorker, *, reusable: bool) -> None:

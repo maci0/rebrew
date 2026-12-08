@@ -62,7 +62,9 @@ runs:
         RESEMBL_REF: ${{ inputs.resembl-ref }}
         RESEMBL_SHA: ${{ inputs.resembl-sha }}
         GH_TOKEN: ${{ inputs.github-token }}
-      run: bash tools/ci_clone_resembl.sh ../resembl
+      run: |
+        set -euo pipefail
+        bash tools/ci_clone_resembl.sh ../resembl
 
     # The runner applies `clone-resembl: "false"` before any step starts and
     # prints nothing for it; name the skip so a job that later resolves the
@@ -77,10 +79,26 @@ runs:
         echo "is never resolved)"
 
     - name: Set up uv
+      id: setup-uv
       uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         version: ${{ inputs.uv-version }}
         enable-cache: true
+        # setup-uv's cache key covers uv.lock and pyproject.toml but not the
+        # Rust toolchain: python-flirt compiles from its sdist with cargo
+        # during `uv sync`, so a RUST_VERSION bump (tools/ci_install_rust.sh,
+        # rust-toolchain.toml, Makefile) must miss the cache or the old
+        # flirt build is restored under the new pin. Fold the pin files in.
+        # The resembl checkout is a path dependency whose source uv builds
+        # and caches too, but its pin lives only in this action's inputs (the
+        # Makefile mirrors it), so a resembl-ref/sha bump must miss as well:
+        # fold both inputs in beside the python/uv versions.
+        cache-credential-key: >-
+          ${{ inputs.cache-suffix }}-rust-${{ hashFiles('tools/ci_install_rust.sh',
+          'tools/ci_uv_sync.sh',
+          'rust-toolchain.toml', 'Makefile', '.python-version', 'build-constraints.txt') }}-${{
+          inputs.python-version }}-${{ inputs.uv-version }}-${{
+          inputs.resembl-ref }}-${{ inputs.resembl-sha }}
         cache-suffix: ${{ inputs.cache-suffix }}
         # Also cache the managed CPython itself (cache-python, off by default).
         # The interpreter is pinned to an exact patch, so the cached install is
@@ -89,12 +107,79 @@ runs:
         cache-python: true
         python-version: ${{ inputs.python-version }}
 
+    # setup-uv reports hit/miss only as step outputs, which no step log
+    # names: a cache key that stopped matching would read as a warm
+    # restore while every job re-downloaded. Name both caches here, in
+    # the shared action, so every job's log carries the verdict. A
+    # restore-keys prefix hit reports cache-hit=false yet restores a
+    # tree, so the partial branch names it instead of reading as a
+    # cold miss; setup-uv exposes no matched/primary key outputs, so
+    # the partial message names the restore without claiming exactness.
+    - name: Report uv cache result
+      shell: bash
+      env:
+        CACHE_HIT: ${{ steps.setup-uv.outputs.cache-hit }}
+        PYTHON_CACHE_HIT: ${{ steps.setup-uv.outputs.python-cache-hit }}
+      run: |
+        set -euo pipefail
+        if [ "$CACHE_HIT" = "true" ]; then
+          echo "CACHE-HIT-uv: restored uv cache (exact key); sync reuses downloaded and source-built artifacts"
+        else
+          echo "CACHE-MISS-uv: no exact uv cache entry (cold miss or restore-keys prefix restore)"
+          echo "sync downloads and rebuilds source artifacts"
+        fi
+        if [ "$PYTHON_CACHE_HIT" = "true" ]; then
+          echo "CACHE-HIT-python: restored managed CPython (exact key); pinned-python install below is a no-op check"
+        else
+          echo "CACHE-MISS-python: no exact managed-CPython cache entry (cold miss or restore-keys prefix restore)"
+          echo "pinned-python install below re-verifies the interpreter"
+        fi
+
     # setup-uv only sets UV_PYTHON: the interpreter comes from the
     # cache-python restore or uv's on-demand download. On a cold cache key the
     # package job's first uv call, `uv build --offline`, can do neither.
-    # A no-op when the restore already provided it.
+    # A no-op when the restore already provided it. The explicit
+    # --managed-python pin records the flavor (see the Makefile's
+    # UV_RUN_MANAGED rationale: a system 3.15.2 reports the same version
+    # string but carries a different zlib).
+    # Block form + fail-fast + ambient scrub like every sibling step: a
+    # single-line `run:` gets GitHub's `bash -e` only (no pipefail), and a
+    # workflow-exported UV_* / PYTHON* / GIT_* knob (an index override, a
+    # shadow UV_PYTHON_INSTALL_DIR) would silently change which managed
+    # interpreter lands while every later step records only the pin.
     - name: Install the pinned Python
       shell: bash
       env:
         PYTHON_VERSION: ${{ inputs.python-version }}
-      run: uv python install "$PYTHON_VERSION"
+      run: |
+        set -euo pipefail
+        env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+          -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+          -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS \
+          -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CARGO_ENCODED_RUSTFLAGS \
+          -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
+          -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
+          -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR \
+          -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY \
+          -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG \
+          -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE \
+          -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE \
+          -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE \
+          -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL \
+          -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL \
+          -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE \
+          -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE \
+          -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES \
+          -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT \
+          -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION \
+          -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES \
+          -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN \
+          -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV \
+          -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL \
+          -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS \
+          -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR \
+          -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR \
+          -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE \
+          -u UV_VENV_RELOCATABLE \
+          UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER= \
+            uv python install --managed-python "$PYTHON_VERSION"

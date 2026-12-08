@@ -80,19 +80,54 @@ def disasm_signature(
     return {"histogram": mnemonics, "calls": calls, "branches": branches, "size": len(code)}
 
 
-def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
-    """Cosine similarity between two mnemonic histograms (0.0-1.0)."""
-    from rebrew.binary.similarity import score_matrix
+def clean_count(value: Any) -> float:
+    """One signature count as a finite float > 0, or 0.0 when it is not.
 
-    # Zero both count terms (ratio(0, 1) == 0.0) so score_matrix computes
-    # 60.0 * cosine via the shared vectorised numpy path.
-    scaled = float(
-        score_matrix(
-            [{"histogram": hist_a, "calls": 0, "branches": 0}],
-            [{"histogram": hist_b, "calls": 1, "branches": 1}],
-        )[0, 0]
-    )
-    return _unscale_cosine(scaled)
+    Single reading shared by the scalar lane here and the vectorised
+    ``score_matrix`` in binary similarity: bools, non-finite floats and
+    negative counts read as zero, and a huge int past float range
+    saturates to 0.0 instead of raising ``OverflowError``.
+    """
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        cleaned = float(value)
+    except OverflowError, TypeError, ValueError:
+        return 0.0
+    return cleaned if math.isfinite(cleaned) and cleaned > 0 else 0.0
+
+
+def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
+    """Cosine similarity between two mnemonic histograms (0.0-1.0).
+
+    Scalar lane for the single-pair caller (``similarity_score``): building
+    a 1x1 numpy score matrix per call cost ~60us vs ~4us here (measured),
+    and callers score one candidate at a time in loops. Batch callers keep
+    the vectorised ``score_matrix`` path in :func:`similarity_scores`.
+    Counts are read via :func:`clean_count`, matching ``score_matrix``'s
+    cleaning, its per-row max scale (which cancels in the cosine and keeps
+    huge counts finite), and its zero-norm -> 0.0 rule.
+    """
+    clean_a = {m: c for m, v in hist_a.items() if (c := clean_count(v)) > 0}
+    clean_b = {m: c for m, v in hist_b.items() if (c := clean_count(v)) > 0}
+    if not clean_a or not clean_b:
+        return 0.0
+    # Scale by each side's max like score_matrix: an unscaled 1e308 count
+    # overflows the dot/norm to inf, where the vectorised path reads 1.0
+    # for identical histograms. The scale cancels in the cosine.
+    scale_a = max(clean_a.values())
+    scale_b = max(clean_b.values())
+    if len(clean_a) <= len(clean_b):
+        dot = sum((va / scale_a) * (clean_b.get(m, 0.0) / scale_b) for m, va in clean_a.items())
+    else:
+        dot = sum((vb / scale_b) * (clean_a.get(m, 0.0) / scale_a) for m, vb in clean_b.items())
+    if not dot > 0.0:
+        return 0.0
+    norm_a = math.sqrt(sum((c / scale_a) ** 2 for c in clean_a.values()))
+    norm_b = math.sqrt(sum((c / scale_b) ** 2 for c in clean_b.values()))
+    if not (norm_a > 0.0 and norm_b > 0.0):
+        return 0.0
+    return min(1.0, max(0.0, dot / (norm_a * norm_b)))
 
 
 def _unscale_cosine(scaled: float) -> float:
@@ -125,16 +160,20 @@ def _ratio(a: int, b: int) -> float:
         if a == 0 or b == 0:
             return 0.0
         try:
-            return a / b if a < b else b / a
+            ratio = a / b if a < b else b / a
         except OverflowError:
             return 0.0
+        # Unequal counts can still divide to 1.0 past 2**53
+        # ((2**54 - 1) / 2**54 rounds to 1.0): 1.0 is the equal-counts
+        # reading, so cap at the largest float below it.
+        return math.nextafter(1.0, 0.0) if ratio >= 1.0 else ratio
 
-    def _clean(v: float) -> float | int:
-        if isinstance(v, bool):
-            return 0
-        if isinstance(v, float) and not math.isfinite(v):
-            return 0
-        return max(v, 0)
+    def _clean(v: float) -> float:
+        # Mirror ``clean_count`` (the vectorised lane's reading): a
+        # non-numeric count (a string/None from a corrupt signature)
+        # reads as zero instead of raising TypeError out of ``max``,
+        # and a numeric string counts the way ``clean_count`` counts it.
+        return clean_count(v)
 
     a_f, b_f = _clean(a), _clean(b)
     if a_f == b_f:
@@ -142,10 +181,13 @@ def _ratio(a: int, b: int) -> float:
     if a_f == 0 or b_f == 0:
         return 0.0
     try:
-        return min(a_f, b_f) / max(a_f, b_f)
+        ratio = min(a_f, b_f) / max(a_f, b_f)
     except OverflowError:
         # Huge ints past float range: the smaller share is ~0.
         return 0.0
+    # Same cap as the int lane: unequal sides dividing to 1.0 read as
+    # the equal-counts term this function reserves 1.0 for.
+    return math.nextafter(1.0, 0.0) if ratio >= 1.0 else ratio
 
 
 def similarity_score(
@@ -164,9 +206,10 @@ def similarity_score(
     no size to hand. If either resolved size is unavailable or zero, use
     60% histogram, 20% call count, and 20% branch count.
 
-    The score keeps six decimals: callers gate on it (``--min-score``,
-    ``rebrew source import-related``'s 95.0 default), and rounding to one
-    decimal let a 94.96 through as 95.0.  Display rounds it, not this value.
+    The score keeps six decimals, floored: callers gate on it
+    (``--min-score``, ``rebrew source import-related``'s 95.0 default),
+    and rounding to nearest — at one decimal, or at six — let a
+    just-below-95 score through as 95.0.  Display rounds it, not this value.
     """
     if sig_a is None or sig_b is None:
         return 0.0
@@ -221,8 +264,30 @@ def _weighted_score(
     branches = _ratio(sig_a["branches"], sig_b["branches"]) * 100.0
     if size_a and size_b:
         size = _ratio(size_a, size_b) * 100.0
-        return round(0.5 * hist + 0.15 * calls + 0.15 * branches + 0.2 * size, 6)
-    return round(0.6 * hist + 0.2 * calls + 0.2 * branches, 6)
+        return _floor_score(0.5 * hist + 0.15 * calls + 0.15 * branches + 0.2 * size)
+    return _floor_score(0.6 * hist + 0.2 * calls + 0.2 * branches)
+
+
+def _floor_score(score: float) -> float:
+    """*score* floored to six decimals, like every gated percent in rebrew.
+
+    Rounding to nearest let a 94.99999996 through a ``>= 95.0`` gate as
+    95.0. The inner ``round(..., 6)`` absorbs float noise (a true 57.3
+    computes as 57299999.999... scaled) without crossing a real sixth
+    decimal, mirroring ``utils.floor_pct``.
+
+    A non-finite score reads as 0.0: ``math.floor`` raises on NaN/inf,
+    so a corrupt cosine/count term reaching here crashed the ranking
+    instead of scoring the pair as unrelated.
+    """
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return 0.0
+    if isinstance(score, float) and not math.isfinite(score):
+        return 0.0
+    try:
+        return math.floor(round(score * 1_000_000, 6)) / 1_000_000
+    except OverflowError:
+        return 0.0
 
 
 def similarity_scores(query: dict[str, Any], candidates: list[dict[str, Any]]) -> Iterator[float]:
@@ -291,12 +356,22 @@ def find_similar(
         return []
 
     candidates: list[tuple[int, int, str, dict[str, Any]]] = []
+    # Size contributes 20.0 * min(q, c) / max(q, c) while all other terms sum to
+    # at most 80.0 (see ``_weighted_score``: 50 hist + 15 calls + 15 branches);
+    # when min_score > 80.0, candidates outside the feasible size
+    # ratio band cannot possibly qualify and skip Capstone disassembly entirely.
+    min_size_ratio = (min_score - 80.0) / 20.0 if min_score > 80.0 and query_size > 0 else 0.0
     for va, cand in registry.items():
         if va == query_va:
             continue
         cand_size = cand["canonical_size"]
         if not cand_size:
             continue
+        if min_size_ratio > 0.0:
+            lo = min(cand_size, query_size)
+            hi = max(query_size, cand_size)
+            if lo / hi + 1e-9 < min_size_ratio:
+                continue
         sig = signature(va, cand_size)
         if sig is None:
             continue
@@ -323,8 +398,14 @@ def find_similar(
         if score >= min_score:
             results.append({"va": f"0x{va:08x}", "size": cand_size, "name": name, "score": score})
 
-    results.sort(key=lambda r: r["score"], reverse=True)
-    return results[:top]
+    if top <= 0:
+        return []
+    if len(results) <= top:
+        results.sort(key=lambda r: r["score"], reverse=True)
+        return results
+    import heapq
+
+    return heapq.nlargest(top, results, key=lambda r: r["score"])
 
 
 def submatch_report(
@@ -502,8 +583,8 @@ def main(
         if other is None:
             error_exit("--submatch needs --other <VA>", json_mode=json_output)
         if min_run < 1:
-            # difflib ends every match list with a zero-length block; a run
-            # of 0 instructions would report it and crash on its first item.
+            # LCS alignment ends every match list with a zero-length block; a
+            # run of 0 instructions would report it and crash on its first item.
             error_exit(
                 f"--min-run must be at least 1, got {min_run}", json_mode=json_output, kind="usage"
             )

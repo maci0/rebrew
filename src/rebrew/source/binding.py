@@ -42,9 +42,11 @@ lazy from rebrew.source.rename_ops import RenameError
 lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
     detect_source_encoding,
+    file_bytes_equal,
     preset_module_key,
     read_json_text,
     read_source_text,
+    resolved_path,
     split_source_lines,
 )
 
@@ -144,32 +146,65 @@ def _is_call_target(binary: Path, va: int) -> bool:
     Non-x86 or unreadable images answer False.
     """
     import capstone
-    from capstone import x86
+    import numpy as np
 
+    from rebrew.binary.analysis import capstone_handle
     from rebrew.formats.binary_loader import capstone_config_for, load_binary
 
     try:
         info = load_binary(binary)
     except OSError, ValueError:
         return False
-    if not str(info.arch).startswith("x86"):
+    arch_str = str(info.arch)
+    if not arch_str.startswith("x86"):
         return False
-    md = capstone.Cs(*capstone_config_for(info))
-    md.detail = True
+    cs_arch, cs_mode = capstone_config_for(info)
+    is_16 = cs_mode == capstone.CS_MODE_16
+    addr_mask = 0xFFFFFFFFFFFFFFFF if cs_mode == capstone.CS_MODE_64 else 0xFFFFFFFF
+    va_masked = va & addr_mask
+    md = capstone_handle(cs_arch, cs_mode, detail=False)
+    chunk_size = 65536
+
     for section in info.sections.values():
         if not section.is_code_section:
             continue
-        data = info.data[
-            section.file_offset : section.file_offset + min(section.raw_size, section.size)
-        ]
-        for ins in md.disasm(data, section.va):
-            if (
-                ins.id == x86.X86_INS_CALL
-                and len(ins.operands) == 1
-                and ins.operands[0].type == x86.X86_OP_IMM
-                and ins.operands[0].imm == va
-            ):
-                return True
+        sec_len = min(section.raw_size, section.size)
+        if sec_len < 3:
+            continue
+        data = info.data[section.file_offset : section.file_offset + sec_len]
+        if not is_16:
+            if sec_len < 5:
+                continue
+            arr = np.frombuffer(data, dtype=np.uint8)
+            e8_pos = np.flatnonzero(arr[:-4] == 0xE8)
+            if e8_pos.size == 0:
+                continue
+            # Compute rel32 target for every 0xE8 byte in C/NumPy.
+            rel_bytes = np.lib.stride_tricks.sliding_window_view(arr, 4)[e8_pos + 1]
+            rels = rel_bytes.copy().view("<i4").ravel().astype(np.int64)
+            targets = (section.va + e8_pos.astype(np.int64) + 5 + rels) & addr_mask
+            if not np.any(targets == va_masked):
+                continue
+        # Verify at true instruction boundaries via chunked disasm_lite (bounded RAM).
+        mv = memoryview(data)
+        pos = 0
+        while pos < sec_len:
+            end = min(pos + chunk_size, sec_len)
+            is_final = end >= sec_len
+            next_pos = end
+            for addr, size, mnem, op_str in md.disasm_lite(mv[pos:end], section.va + pos):
+                off = int(addr) - section.va
+                if not is_final and off + 15 > end:
+                    next_pos = off
+                    break
+                if mnem == "call" and op_str.startswith("0x"):
+                    try:
+                        if int(op_str, 16) == va:
+                            return True
+                    except ValueError:
+                        pass
+                next_pos = off + int(size)
+            pos = end if next_pos <= pos else next_pos
     return False
 
 
@@ -197,7 +232,7 @@ def _refuse_generated_name_of_another_function(cfg: ProjectConfig, va: int, name
     if match is None or int(match.group(1), 16) == va:
         return
     named = int(match.group(1), 16)
-    rows = load_metadata(cfg.metadata_dir, deepcopy=False)
+    rows = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     known = (
         (target_module(cfg) or "", named) in rows
         or any(
@@ -341,22 +376,24 @@ def _obsolete_body(
         return None
     root = cfg.root if current.get("kind") == "LIBRARY" else cfg.metadata_dir
     old: Path = (root / current["file"]).absolute()
-    resolved = old.resolve()
+    resolved = resolved_path(old)
     if resolved == source or old.is_symlink() or not old.is_file():
         return None
-    if not resolved.is_relative_to(cfg.root.resolve()):
+    if not resolved.is_relative_to(resolved_path(cfg.root)):
         return None
     rows = [
         row
-        for (module, address), row in load_metadata(cfg.metadata_dir, deepcopy=False).items()
+        for (module, address), row in load_metadata(
+            cfg.metadata_dir, deepcopy=False, slim=True
+        ).items()
         if (module, address) != (target_module(cfg), va)
     ] + list(load_data_metadata(cfg.metadata_dir, deepcopy=False).values())
     for row in rows:
         base = cfg.root if row.get("kind") == "LIBRARY" else cfg.metadata_dir
-        if row.get("file") and (base / row["file"]).resolve() == resolved:
+        if row.get("file") and resolved_path(base / row["file"]) == resolved:
             return None
     if any(
-        (cfg.metadata_dir / row.file).resolve() == resolved
+        resolved_path(cfg.metadata_dir / row.file) == resolved
         for row in load_source_files(cfg.metadata_dir)
     ):
         return None
@@ -397,20 +434,24 @@ def _change(
     replacement_text = ""
     replacement_encoding = ""
 
+    # Discovered sources, scanned once: the replacement check below and the
+    # reference walk further down both need the same inventory.
+    discovered_sources: list[Path] | None = None
+
     def pin(path: Path, parsed_text: str | None = None) -> None:
         raw = path.read_bytes()
         if parsed_text is not None:
             text = raw.decode(detect_source_encoding(raw), errors="replace")
-            if text != parsed_text or path.read_bytes() != raw:
+            if text != parsed_text or not file_bytes_equal(path, raw):
                 raise ValueError(f"binding review input changed while parsing: {path}")
         digest = hashlib.sha256(raw).hexdigest()
-        if inputs.setdefault(path.resolve(), digest) != digest:
+        if inputs.setdefault(resolved_path(path), digest) != digest:
             raise ValueError(f"binding review input changed while parsing: {path}")
 
     pin(cfg.target_binary)
     if source is not None:
-        source = source.resolve()
-        if not source.is_relative_to(cfg.root.resolve()):
+        source = resolved_path(source)
+        if not source.is_relative_to(resolved_path(cfg.root)):
             raise ValueError("replacement source must be inside the project")
         replacement_text, replacement_encoding = read_source_text(source)
         text = replacement_text
@@ -426,7 +467,8 @@ def _change(
             or (history[-1]["previous"].get("kind") if history else None)
             or "FUNCTION"
         )
-        game_source = source in {path.resolve() for path in iter_sources(cfg.reversed_dir, cfg)}
+        discovered_sources = list(iter_sources(cfg.reversed_dir, cfg))
+        game_source = any(resolved_path(p) == source for p in discovered_sources)
         if kind == "LIBRARY" and not current.get("kind") and game_source:
             # A retired library claim rebound to the target's own source is game code.
             kind = "FUNCTION"
@@ -485,14 +527,14 @@ def _change(
         local = any(item.static for item in definitions(ParsedSource.parse(text), name))
         if not local:
             for (other_module, other_va), other in load_metadata(
-                cfg.metadata_dir, deepcopy=False
+                cfg.metadata_dir, deepcopy=False, slim=True
             ).items():
                 if other_va == va or preset_module_key(other_module) != module_key:
                     continue
                 if not other.get("file") or other.get("symbol") != identity["symbol"]:
                     continue
                 other_root = cfg.root if other.get("kind") == "LIBRARY" else cfg.metadata_dir
-                other_path = (other_root / other["file"]).resolve()
+                other_path = resolved_path(other_root / other["file"])
                 if other_path == source:
                     if other.get("name") == name or other.get("symbol") == identity["symbol"]:
                         raise ValueError(
@@ -510,24 +552,26 @@ def _change(
                     )
     old_name = str(current.get("name") or "")
     references = []
-    sources = list(iter_sources(cfg.reversed_dir, cfg))
+    sources = (
+        discovered_sources
+        if discovered_sources is not None
+        else list(iter_sources(cfg.reversed_dir, cfg))
+    )
     # A file bound only to another target declares that target's function; the
     # same placeholder name there is not this binding's caller. Only the
     # prototype check below reads it, and it runs for a replacement alone.
     foreign_paths: set[Path] = set()
     if new_key is not None:
         _own, foreign = collect_target_sources(cfg, module, sources=sources)
-        foreign_paths = {path.resolve() for path in foreign}
+        foreign_paths = {resolved_path(path) for path in foreign}
     for path in sources:
         text, _ = read_source_text(path)
-        resolved_path = path.resolve()
-        if (
-            new_key is not None
-            and identity is not None
-            and resolved_path != source
-            and resolved_path not in foreign_paths
-        ):
-            _refuse_conflicting_prototype(text, identity["name"], new_key, path, cfg)
+        # ``resolved_path`` memoizes on lstat; the prototype check is
+        # the only consumer, so resolve only on the replacement path.
+        if new_key is not None and identity is not None:
+            resolved = resolved_path(path)
+            if resolved != source and resolved not in foreign_paths:
+                _refuse_conflicting_prototype(text, identity["name"], new_key, path, cfg)
         if not old_name or old_name not in text:
             continue
         parsed = ParsedSource.parse(text)
@@ -544,7 +588,7 @@ def _change(
         other = get_entry(cfg.metadata_dir, counterpart_va, module)
         if other.get("file"):
             root = cfg.root if other.get("kind") == "LIBRARY" else cfg.metadata_dir
-            counterpart = (root / other["file"]).resolve()
+            counterpart = resolved_path(root / other["file"])
             text, _ = read_source_text(counterpart)
             if str(other.get("name") or "") not in function_definition_hashes(text):
                 raise ValueError("counterpart no longer has its recorded unique definition")
@@ -628,8 +672,8 @@ def _change(
         from rebrew.source.discovery import iter_sources_and_headers
         from rebrew.source.rename_ops import check_rename_inputs
 
-        discovered = {p.resolve() for p in iter_sources_and_headers(cfg.reversed_dir, cfg)}
-        expected_discovery = discovered - ({removed.resolve()} if removed else set())
+        discovered = {resolved_path(p) for p in iter_sources_and_headers(cfg.reversed_dir, cfg)}
+        expected_discovery = discovered - ({resolved_path(removed)} if removed else set())
 
         def validate() -> None:
             if retarget_plan is not None:
@@ -640,13 +684,13 @@ def _change(
                 if path.name in managed_metadata_filenames():
                     continue
                 if input_digest(path) != coordinated.get(
-                    str(path.resolve())
+                    str(resolved_path(path))
                 ) or path_identity_digest(path) != coordinated.get(
                     "path-identity:" + str(path.absolute())
                 ):
                     raise ValueError(f"binding input changed during publication: {path}")
             if {
-                p.resolve() for p in iter_sources_and_headers(cfg.reversed_dir, cfg)
+                resolved_path(p) for p in iter_sources_and_headers(cfg.reversed_dir, cfg)
             } != expected_discovery:
                 raise ValueError("binding source discovery changed during publication")
 

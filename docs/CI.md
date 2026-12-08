@@ -20,7 +20,7 @@ outage.
 
 | Job | Dependency install |
 | --- | --- |
-| Lint and test | `uv sync --locked --all-extras --group similarity`, with a dedicated uv cache for the all-extras build |
+| Lint and test | `uv sync --locked --all-extras --group similarity` (test job also `--group m2c`, for `test_m2c_end_to_end`), with a dedicated uv cache for the all-extras build |
 | Platforms, pre-commit and CLI contract | `uv sync --locked`, with the sibling checkout present for resolution |
 | Package | `make smoke-wheel` uses `uv sync --frozen --no-dev --no-default-groups --no-install-project` in `.venv-pkg`, then installs the wheel with `--no-deps`. This job skips the sibling clone. |
 
@@ -32,10 +32,10 @@ hashes reject wrong bytes on every attempt.
 
 [`tools/ci_apt_install.sh`](../tools/ci_apt_install.sh) checks for existing
 tools and retries apt failures. Lint and test install `build-essential`
-for the python-flirt sdist build; lint also installs `clang-format` and `clang-tidy`. The test job adds `default-jdk` for vnu and
-`nasm`, `patch`, `pkg-config`, and `libjson-c-dev` for assembly, vendor, and
-native runner tests. Its disposable runner enables unprivileged user
-namespaces and probes them before testing. It also installs `jq` for the
+for the python-flirt sdist build; lint's one consolidated C-gate install adds `clang-format`, `clang-tidy`, `pkg-config`, and `libjson-c-dev`. The test job adds `default-jdk` for vnu and
+`nasm`, `patch`, `pkg-config`, `libjson-c-dev`, `clang`, `cmake`, `binutils`, and `openssl` for assembly, vendor,
+native runner, generated-toolchain, and objdump tests. Its disposable runner enables unprivileged user
+namespaces and probes them before testing. It also installs `jq` and `gh` for the
 previous-run lookup that restores per-test timings. Rebrew leaves host policy
 changes to the operator on local machines.
 
@@ -57,8 +57,14 @@ directly.
   `--fixture-dir` when the existing directory lacks its ownership marker.
 - The lint job runs `make audit` against the lock. See the
   [security policy](../SECURITY.md) for the scope of dependency checks.
-- The lint job also runs `make clang-format-check`, `make clang-tidy-check`, and
-  `make c-unoptimized-check` (-O0 syntax check) on the shipped C source.
+- The lint job also runs `make clang-format-check`, `make clang-tidy-check`,
+  `make c-unoptimized-check` (-O0 compile of every shipped C source to a temp object),
+  `make c-optimized-check` (shipped `-O2` compile of every shipped C source,
+  link+usage run of the unshare helper), and `make c-sanitizer-check`
+  (ASan/UBSan compile of every shipped C source, usage run of the helper).
+  `make all` owns the three compile modes; `make check`
+  runs only the format/tidy pair, so a push compiles the shipped C once
+  per mode (lint job) instead of again in the pre-commit job.
 - Help and shell-output assertions use consistent terminal settings.
   `make test`, `make check`, and `make cli-contract` disable forced ANSI
   output, and the pytest plugin applies the same settings to
@@ -154,5 +160,5 @@ With a missing or incompatible baseline, any failed function fails the run.
 Reports carry a `schema_version` for:
 
 - `rebrew verify --json` → `2`, plus a `provenance` field
-- `rebrew build round-trip --json` → `1`
+- `rebrew build round-trip --json` → `2`
 - `rebrew prove --json` / `rebrew prove --all --json` → `1`

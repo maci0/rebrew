@@ -2,11 +2,11 @@
 
 import unicodedata
 
-from rebrew.depgraph import _focus_graph, _register_spellings
+from rebrew.depgraph import NodeInfo, _focus_graph, _register_spellings
 from rebrew.utils import fold_ident
 
 
-def _nodes(*names):
+def _nodes(*names: str) -> dict[str, NodeInfo]:
     return {
         n: {"status": "EXACT", "va": 0x1000 + i, "size": 0, "file": "", "symbol": n}
         for i, n in enumerate(names)

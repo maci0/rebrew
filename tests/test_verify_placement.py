@@ -47,6 +47,44 @@ def test_data_shift_scores_prefers_zero_on_equal_tails() -> None:
     assert best["matches"] == len(tail)
 
 
+def test_data_shift_scores_vector_lanes_match_scalar() -> None:
+    """At/above 256 B both buffers take the NumPy lanes; below, the scalar loop.
+
+    The reference counts each shift with the plain loop. Unequal lengths
+    (short batch on either side), boundary width 256, and
+    positive/negative shifts must agree exactly -- a lane drift in the
+    shift window invents or drops matching bytes in placement scoring.
+    """
+    import random
+
+    from rebrew.verify.placement import data_shift_scores
+
+    def _scalar(reference: bytes, built: bytes, step: int, shifts: int) -> list[dict[str, int]]:
+        width = len(reference)
+        out: list[dict[str, int]] = []
+        for delta in range(-shifts * step, shifts * step + 1, step):
+            if delta < 0:
+                ref_b = reference[-delta:]
+                cand_b = built[: width + delta]
+            else:
+                ref_b = reference[: width - delta]
+                cand_b = built[delta : delta + len(ref_b)]
+            limit = min(len(ref_b), len(cand_b))
+            out.append(
+                {"shift": delta, "matches": sum(ref_b[i] == cand_b[i] for i in range(limit))}
+            )
+        return out
+
+    rng = random.Random(1)
+    for ref_len, built_len in ((300, 300), (300, 250), (256, 1000), (1000, 256), (257, 257)):
+        reference = bytes(rng.randrange(4) for _ in range(ref_len))
+        built = bytes(rng.randrange(4) for _ in range(built_len))
+        for step, shifts in ((1, 3), (4, 2), (7, 1)):
+            assert data_shift_scores(reference, built, step=step, shifts=shifts) == _scalar(
+                reference, built, step, shifts
+            ), (ref_len, built_len, step, shifts)
+
+
 def _project(tmp_path: Path) -> Path:
     """A project whose active target's build output is ``build/server``."""
     root = tmp_path
@@ -277,6 +315,27 @@ class TestVerifyPlacement:
         result = CliRunner().invoke(app, [])
         assert result.exit_code == 1
         assert "mean delta -0.50B" in result.output
+
+    def test_huge_expected_va_saturates_mean_delta(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.verify.placement import app
+
+        monkeypatch.chdir(_project(tmp_path))
+        # Hand-edited metadata VA past float range: delta_sum / misplaced
+        # OverflowErrors; the report must saturate, not abort.
+        _patch_layout(
+            monkeypatch,
+            objects=[(16, {"sym_a": 0})],
+            expected={"sym_a": 10**400, "sym_b": 0x3020},
+        )
+        result = CliRunner().invoke(app, ["--json"])
+        assert result.exit_code == 1, result.output
+        payload = cli_payload(result)
+        assert payload["per_object"][0]["mean_delta"] < 0
+        import math as _math
+
+        assert _math.isfinite(payload["per_object"][0]["mean_delta"])
 
     def test_json_fields_selects_row_keys(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

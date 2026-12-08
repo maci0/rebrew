@@ -193,6 +193,8 @@ def backup_cmd(
     from rebrew.metadata.sqlite import backup_metadata_database, backup_metadata_toml
 
     cfg = require_config(target=target, json_mode=json_output)
+    if keep is not None and keep < 1:
+        error_exit("--keep must be at least 1", json_mode=json_output)
     try:
         if cfg.metadata_backend == "pgsql":
             raise ValueError(
@@ -214,8 +216,6 @@ def backup_cmd(
         error_exit(str(exc), json_mode=json_output)
     pruned: list[Path] = []
     if keep is not None:
-        if keep < 1:
-            error_exit("--keep must be at least 1", json_mode=json_output)
         from rebrew.metadata.sqlite import prune_backup_generations
 
         published_dir = dest if backend != "sqlite" else dest.parent

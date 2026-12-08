@@ -56,7 +56,8 @@ from .models import (
     PROVE_MAX_FUNC_BYTES,
     TodoItem,
     calculate_roi,
-    caller_boost,
+    caller_boost_for_count,
+    caller_count,
     caller_counts,
     caller_suffix,
     item_domain,
@@ -267,14 +268,13 @@ def collect_active_functions(
             v_delta = None
             v_match = None
 
-        # If verify says it compiled and size changed, or we don't have verify, fallback to metadata parsing
         calc_delta = v_delta
         if calc_delta is None and status in FUZZY_STATUSES and not unmeasured:
             raw_bd = info.get("blocker_delta", "")
-            try:
-                calc_delta = int(raw_bd) if raw_bd else parse_byte_delta(blocker)
-            except ValueError:
-                calc_delta = parse_byte_delta(blocker)
+            # try_parse_int: bare int() truncates 12.9, raises OverflowError
+            # (uncaught) on inf, and reads True as 1.
+            parsed_bd = try_parse_int(raw_bd) if raw_bd else None
+            calc_delta = parsed_bd if parsed_bd is not None else parse_byte_delta(blocker)
 
         zero_delta = calc_delta == 0
         if zero_delta:
@@ -371,24 +371,19 @@ def collect_active_functions(
             # A near-diag STRUCTURAL verdict means the diff is control-flow
             # layout, not a flag/padding quick-win, so demote it rather than
             # offering it as one.
-            if "STRUCTURAL" in blocker:
+            structural = "STRUCTURAL" in blocker
+            if structural:
                 category = CAT_IMPROVE_MATCH
                 desc = f"Needs implementation/fixing — Blocked: {truncate_text(blocker, 70)}"
-                cmd = f"rebrew diff 0x{va:08x}"
             elif blocker:
                 desc += f" — Blocked: {truncate_text(blocker, 60)}"
-                if calc_delta <= 4:
-                    # Use the VA instead of a reversed_dir-relative path: rebrew diff calls
-                    # resolve_source_arg from the project root.
-                    cmd = f"rebrew diff 0x{va:08x}"
-                else:
-                    cmd = f"rebrew match flags 0x{va:08x}"
-            elif calc_delta <= 4:
-                # Use the VA instead of a reversed_dir-relative path: rebrew diff calls
-                # resolve_source_arg from the project root.
-                cmd = f"rebrew diff 0x{va:08x}"
-            else:
-                cmd = f"rebrew match flags 0x{va:08x}"
+            # Use the VA instead of a reversed_dir-relative path: rebrew diff calls
+            # resolve_source_arg from the project root.
+            cmd = (
+                f"rebrew diff 0x{va:08x}"
+                if structural or calc_delta <= 4
+                else f"rebrew match flags 0x{va:08x}"
+            )
 
         else:
             category = CAT_IMPROVE_MATCH
@@ -412,15 +407,16 @@ def collect_active_functions(
             # resolve_source_arg from the project root.
             cmd = f"rebrew diff 0x{va:08x}"
 
+        callers = caller_count(name, caller_counts_map)
         items.append(
             TodoItem(
                 category=category,
-                roi_score=score + caller_boost(name, caller_counts_map),
+                roi_score=score + caller_boost_for_count(callers),
                 va=va,
                 name=name,
                 size=size,
                 filename=filename,
-                description=caller_suffix(desc, name, caller_counts_map),
+                description=caller_suffix(desc, name, caller_counts_map, callers=callers),
                 command=cmd,
                 byte_delta=calc_delta,
                 status=status,
@@ -505,9 +501,35 @@ def collect_prover_candidates(
                 match_pct = 100.0
             else:
                 match_pct = float(match_pct)
-            est_diff = size * (100.0 - match_pct) / 100.0
-            if est_diff > PROVE_MAX_DIFF_BYTES:
-                continue
+            # Exact integer gate when the cached counts survive: the float
+            # percent carries representation error across the cap (2/3*100
+            # on a 24B function estimates 8.000000000000002 diff bytes and
+            # skipped a function at exactly the 8-byte cap). Cross-multiply
+            # ``size * miss / total > cap``; fall back to the float estimate
+            # for percent-only rows. A count above total reads as no miss,
+            # like the clamped percent above.
+            _mc_gate = getattr(cached, "match_count", None) if cached else None
+            _tot_gate = getattr(cached, "total", None) if cached else None
+            if (
+                isinstance(_mc_gate, int)
+                and not isinstance(_mc_gate, bool)
+                and isinstance(_tot_gate, int)
+                and not isinstance(_tot_gate, bool)
+                and _tot_gate > 0
+                and match_pct > 0.0
+            ):
+                _miss = max(0, _tot_gate - _mc_gate)
+                if size * _miss > PROVE_MAX_DIFF_BYTES * _tot_gate:
+                    continue
+            else:
+                est_diff = size * (100.0 - match_pct) / 100.0
+                # Tolerance for the stored float percent's representation
+                # error: ``2/3`` of 24B stores as ``66.66666666666666``,
+                # estimating 8.000000000000002 diff bytes and skipping a
+                # function at exactly the cap. A genuine over-cap estimate
+                # from a rational percent clears the cap by far more.
+                if est_diff > PROVE_MAX_DIFF_BYTES + 1e-9:
+                    continue
 
         # Exact integer threshold when the cached counts survive: the float
         # percent rounds a just-below-3/5 ratio up to 60.0 (the classifier's
@@ -636,15 +658,27 @@ def collect_new_functions(
 
     lib_probe_warned = False
 
+    binary_info = load_target_binary(cfg)
+
     def _library_match(probe: int, probe_size: int) -> list[tuple[str, str]]:
         """Candidate symbols when *probe* is linked library code."""
         nonlocal lib_probe_warned
         if lib_index is None or match_bytes_fn is None:
             return []
-        from rebrew.formats.binary_loader import extract_raw_bytes
+        from rebrew.formats.binary_loader import extract_bytes_at_va, extract_raw_bytes
 
+        want_size = probe_size or 64
         try:
-            data = extract_raw_bytes(cfg.target_binary, probe, probe_size or 64)
+            if (
+                binary_info is not None
+                and extract_raw_bytes.__module__ == "rebrew.formats.binary_loader"
+            ):
+                extracted = extract_bytes_at_va(binary_info, probe, want_size, trim_padding=False)
+                if extracted is None:
+                    raise ValueError(f"VA 0x{probe:08x} not in binary")
+                data = extracted
+            else:
+                data = extract_raw_bytes(cfg.target_binary, probe, want_size)
         except (OSError, ValueError, RuntimeError) as exc:
             # An unreadable target disables the filter for every probe; say so
             # once instead of recommending library code as new work silently.
@@ -657,22 +691,23 @@ def collect_new_functions(
             return []
         return list(match_bytes_fn(lib_index, data))
 
-    binary_info = load_target_binary(cfg)
+    import heapq
 
     items: list[TodoItem] = []
     # Largest first: the lane is ranked by affected extent, so the cap keeps
-    # the 50 largest candidates, not the first 50 by address.
-    for func in sorted(ghidra_funcs, key=lambda f: (-f.size, f.va)):
-        if len(items) >= 50:
-            break
+    # the 50 largest eligible candidates, not the first 50 by address.
+    eligible = [
+        func
+        for func in ghidra_funcs
+        if func.va not in existing
+        and func.va not in iat_set
+        and func.va not in pseudo_vas
+        and (func.name or f"FUN_{func.va:08x}") not in ignored
+    ]
+    for func in heapq.nsmallest(50, eligible, key=lambda f: (-f.size, f.va)):
         va = func.va
         size = func.size
         name = func.name or f"FUN_{va:08x}"
-
-        if va in existing or va in iat_set or name in ignored:
-            continue
-        if va in pseudo_vas:
-            continue
         lib = _library_match(va, size)
         if lib:
             # Not new work, but not done either: no library_*.h attributes it
@@ -833,7 +868,11 @@ def collect_data_drift(
     collects start-data loads it once for both lanes.
     """
     from rebrew.data.layout import data_symbol_size
-    from rebrew.metadata.data import load_data_metadata, module_visible_to_target
+    from rebrew.metadata.data import (
+        load_data_metadata,
+        module_visible_in_scope,
+        target_scope,
+    )
 
     items: list[TodoItem] = []
     copied = copied_ranges_fn(cfg) if copied_ranges_fn is not None else []
@@ -841,8 +880,9 @@ def collect_data_drift(
     is_copied = span_is_copied_fn or (lambda va, size, _copied: copied_contains(va, size))
     if data_entries is None:
         data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+    scope = target_scope(cfg)
     for (module, va), fields in data_entries.items():
-        if not module_visible_to_target(module, cfg):
+        if not module_visible_in_scope(module, scope):
             continue
         verdict = str(fields.get("status") or "").upper()
         if verdict not in ("DRIFT", "DISPLACED"):
@@ -873,7 +913,7 @@ def collect_data_drift(
 
 
 def zero_fill_tail_checker(cfg: ProjectConfig) -> Callable[[dict[str, Any]], bool]:
-    """Return a predicate: does this metadata symbol live in a zero-fill tail?
+    """Return a predicate: whether this metadata symbol lives in a zero-fill tail.
 
     A section's bytes past ``raw_size`` exist in memory but not in the file, so
     the loader zero-fills them and ``section_symbol_bytes`` deliberately skips
@@ -915,7 +955,7 @@ def zero_fill_tail_checker(cfg: ProjectConfig) -> Callable[[dict[str, Any]], boo
         offset = int(address) - int(sec.va)
         if offset < 0 or offset >= int(sec.size or sec.raw_size):
             return False
-        return bool(offset + size > int(sec.raw_size))
+        return offset + size > int(sec.raw_size)
 
     return in_tail
 
@@ -948,16 +988,18 @@ def collect_start_data(
     from rebrew.metadata.data import (
         data_status_bucket,
         load_data_metadata,
-        module_visible_to_target,
+        module_visible_in_scope,
+        target_scope,
     )
 
     in_zero_fill_tail = zero_fill_tail_checker(cfg)
     items: list[TodoItem] = []
     if data_entries is None:
         data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+    scope = target_scope(cfg)
     for (module, va), fields in data_entries.items():
         # Scope the shared store to modules visible to the selected target.
-        if not module_visible_to_target(module, cfg):
+        if not module_visible_in_scope(module, scope):
             continue
         # Same unchecked bucket as ``rebrew status``, including a hand-edited
         # spelling the writer would have rejected.
@@ -1010,7 +1052,7 @@ def postlink_rewritten_checker(
     *,
     find_built_image_fn: Callable[[Path, str, Path | None], Path | None] | None = None,
 ) -> Callable[[int, int], bool]:
-    """Return a predicate: did a postlink fixer rewrite this span's bytes?
+    """Return a predicate: whether a postlink fixer rewrote this span's bytes.
 
     True when the shipped image's bytes at ``[va, va + size)`` differ from the
     pre-postlink ``raw_link`` image, i.e. the deliverable carries bytes the
@@ -1108,7 +1150,10 @@ def collect_postlink_rewritten(
 
 
 def collect_missing_bindings(
-    cfg: ProjectConfig, existing: dict[int, dict[str, str]]
+    cfg: ProjectConfig,
+    existing: dict[int, dict[str, str]],
+    *,
+    metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[TodoItem]:
     """Keep missing managed definitions visible without claiming source coverage."""
     from rebrew.c_syntax.parser import function_signatures
@@ -1121,7 +1166,12 @@ def collect_missing_bindings(
     items: list[TodoItem] = []
     # Derived symbols for one existing file stay fixed for this collect.
     symbols_by_path: dict[Path, set[str]] = {}
-    for (module, va), row in load_metadata(cfg.metadata_dir, deepcopy=False).items():
+    entries = (
+        metadata
+        if metadata is not None
+        else load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+    )
+    for (module, va), row in entries.items():
         stored = str(row.get("file") or "")
         if (
             va in existing
@@ -1133,7 +1183,8 @@ def collect_missing_bindings(
             continue
         path = cfg.root / stored.replace("\\", "/")
         # A valid definition outside the normal source walk is not missing.
-        if path.is_file():
+        is_file = path.is_file()
+        if is_file:
             symbols = symbols_by_path.get(path)
             if symbols is None:
                 definitions = function_signatures(read_source_text(path)[0])
@@ -1150,7 +1201,7 @@ def collect_missing_bindings(
                 name=str(row.get("symbol") or row.get("name") or f"FUN_{va:08x}"),
                 size=try_parse_int(row.get("size")) or 0,
                 filename=rel_display_path(path, cfg.reversed_dir),
-                description=f"Managed source {'definition' if path.is_file() else 'file'} missing: {stored}",
+                description=f"Managed source {'definition' if is_file else 'file'} missing: {stored}",
                 command=f"rebrew test 0x{va:08x}",
                 status="EXTRACT_ERROR",
                 blocker=str(row.get("blocker") or ""),
@@ -1167,6 +1218,7 @@ def collect_all(
     exclude_vas: set[int] | None = None,
     *,
     scanned: Sequence[Path] | None = None,
+    metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     effective_status_fn: Callable[[str, str | None], str] | None = None,
     prover_available_fn: Callable[[], bool] | None = None,
     infer_module_fn: Callable[[str, str], str] | None = None,
@@ -1184,7 +1236,7 @@ def collect_all(
 
     # Setup steps for fresh/incomplete projects (scored highest)
     items.extend(collect_setup_steps(cfg, ghidra_funcs, existing))
-    items.extend(collect_missing_bindings(cfg, existing))
+    items.extend(collect_missing_bindings(cfg, existing, metadata=metadata))
 
     size_by_va: dict[int, int] = {f.va: f.size for f in ghidra_funcs}
     name_by_va: dict[int, str] = {f.va: f.name or "" for f in ghidra_funcs}

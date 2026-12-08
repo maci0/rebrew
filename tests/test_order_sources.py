@@ -278,3 +278,24 @@ class TestFileVaModule:
             first_va={"one/a.c": 0x3000, "two/a.c": 0x1000, "mid.c": 0x2000},
         )
         assert ordered == [second, mid, first]
+
+    def test_first_va_path_into_a_dot_directory_names_its_file(self, tmp_path: Path) -> None:
+        """A key's leading ``./`` goes, a directory's leading dot stays:
+        ``.cfg/a.c`` must not turn into ``cfg/a.c`` and miss its file."""
+        import json
+
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app
+
+        (tmp_path / ".cfg").mkdir()
+        (tmp_path / "lib").mkdir()
+        hidden = _write(tmp_path / ".cfg" / "a.c", "int a;\n")
+        lib = _write(tmp_path / "lib" / "a.c", "int b;\n")
+        mid = _write(tmp_path / "mid.c", "int m;\n")
+        args = ["build", "order-sources", str(hidden), str(lib), str(mid), "--json"]
+        for entry in ("./.cfg/a.c=0x3000", "lib/a.c=0x1000", "mid.c=0x2000"):
+            args += ["--first-va", entry]
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["ordered"] == [str(lib), str(mid), str(hidden)]

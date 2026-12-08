@@ -40,6 +40,10 @@ def test_bytes_to_pat_line_structure(code: list[bytes]) -> None:
 
 @given(st.binary(min_size=0, max_size=40), st.integers(min_value=0, max_value=7))
 def test_bytes_to_pat_line_reloc_masking(code: bytes, reloc_byte: int) -> None:
+    # Draw the masked byte from inside the body as well as past its end
+    # (and past the 32-byte lead on long bodies): the unmasked branch is
+    # pinned too, so a mask applied at the wrong offset or to every byte
+    # fails instead of passing on the draws that never entered the guard.
     relocs = {reloc_byte} if reloc_byte < len(code) else set()
     line = bytes_to_pat_line("_f", code, relocs)
     lead = line.split()[0]
@@ -47,6 +51,25 @@ def test_bytes_to_pat_line_reloc_masking(code: bytes, reloc_byte: int) -> None:
     if reloc_byte < min(len(code), 32):
         idx = reloc_byte * 2
         assert lead[idx : idx + 2] == ".."
+    else:
+        # Out-of-lead relocs mask nothing: the lead keeps its full hex
+        # form (uppercase; an empty body still emits one zero byte).
+        assert len(lead) == 2 * max(min(len(code), 32), 1)
+        assert all(char in "0123456789ABCDEF" for char in lead)
+        assert ".." not in lead
+
+
+def test_bytes_to_pat_line_reloc_masking_deterministic() -> None:
+    # Fixed anchor for the property above: byte 1 of a 4-byte body is
+    # masked, its neighbours are not, and a reloc past the 32-byte lead
+    # on a long body masks nothing.
+    line = bytes_to_pat_line("_f", b"\x00\x11\x22\x33", {1})
+    lead = line.split()[0]
+    assert lead == "00..2233"
+    long_body = bytes(range(40))
+    long_lead = bytes_to_pat_line("_f", long_body, {35}).split()[0]
+    assert ".." not in long_lead
+    assert len(long_lead) == 64
 
 
 # ---------------------------------------------------------------------------
@@ -337,14 +360,20 @@ def test_rel32_target_roundtrip(disp: int, fn_va: int, b0: int) -> None:
 @settings(max_examples=50, deadline=None)
 @given(st.binary(max_size=64), st.integers(min_value=0, max_value=2**31))
 def test_rel32_target_bounds(blob: bytes, fn_va: int) -> None:
-    """A field past the end returns None; a complete field decodes to an int."""
+    """A field past the end returns None; a complete field decodes to the
+    absolute target ``fn_va + 4 + disp`` (next-IP-relative signed disp)."""
+    import struct as _struct
+
     from rebrew.matching.round_trip import _rel32_target
 
     result = _rel32_target(blob, 0, fn_va)
     if len(blob) < 4:
         assert result is None  # the 4-byte field lies past the end
     else:
-        assert isinstance(result, int)
+        # A bare ``isinstance(result, int)`` passes with the sign flipped,
+        # the +4 dropped, or the disp read big-endian: pin the exact value.
+        disp = _struct.unpack("<i", blob[:4])[0]
+        assert result == fn_va + 4 + disp
 
 
 # ---------------------------------------------------------------------------
@@ -420,7 +449,7 @@ def test_parse_va_invalid_rejects(raw: str) -> None:
 
 # ---------------------------------------------------------------------------
 # round_trip COFF .obj extraction helpers — structure-aware fuzz
-# (_extract_local_labels, _extract_string_symbols)
+# helpers: _extract_local_labels, _extract_string_symbols
 # ---------------------------------------------------------------------------
 
 
@@ -543,7 +572,7 @@ def test_obj_helpers_robust_on_malformed(
     data: tuple[bytes, str, int, list[tuple[str, int]]],
 ) -> None:
     """Fuzz: truncated/corrupted .obj blobs must never make the extraction
-    helpers raise, and whatever they return keeps the documented shape:
+    helpers raise, and whatever they return keeps the documented shape.
 
     - every string key is one the caller asked for;
     - string content is non-empty with at most one NUL, at the end (the
@@ -881,19 +910,28 @@ def _omf16_record_stream(draw: st.DrawFn) -> bytes:
 
 
 def _assert_omf16_module_shape(mod: Any) -> None:
-    """Invariants on a successfully decoded Omf16Module."""
+    """Invariants on a successfully decoded Omf16Module.
+
+    Beyond types: the parser only keeps printable-ASCII names (a name
+    carrying a control byte would garble the symbol table downstream),
+    public offsets are 16-bit, and the 0xC2 records form the tail of
+    ``code`` (``parse_omf16`` appends them after any 0xA0 code), so a
+    decoder that dropped or reordered a record fails here instead of
+    passing on ``isinstance`` alone.
+    """
     assert isinstance(mod.code, (bytes, bytearray))
     assert isinstance(mod.publics, dict)
     assert isinstance(mod.names, list)
     assert isinstance(mod.code_records, list)
     for name, off in mod.publics.items():
-        assert isinstance(name, str)
-        assert isinstance(off, int)
-        assert off >= 0
+        assert isinstance(name, str) and name.isascii() and name.isprintable(), name
+        assert isinstance(off, int) and not isinstance(off, bool)
+        assert 0 <= off <= 0xFFFF, off
     for name in mod.names:
-        assert isinstance(name, str)
+        assert isinstance(name, str) and name.isascii() and name.isprintable(), name
     for rec in mod.code_records:
         assert isinstance(rec, (bytes, bytearray))
+    assert bytes(mod.code).endswith(b"".join(bytes(r) for r in mod.code_records))
 
 
 @settings(max_examples=200, deadline=None)
@@ -962,6 +1000,27 @@ def test_parse_omf16_fixture_mutation_no_crash(fixture_idx: int, noise: bytes) -
 # ---------------------------------------------------------------------------
 
 
+def _assert_yaml_tree(val: Any) -> None:
+    """Root is dict/list; keys are str; scalars are YAML scalars only.
+
+    Mirrors ``test_splat_config._assert_yaml_subset_value``: a bare
+    ``isinstance(out, (dict, list))`` passes for ``{}``/``[]`` from a
+    parser that dropped every key/value, so the tree shape is pinned.
+    """
+    assert type(val) in (dict, list), f"root must be dict/list, got {type(val).__name__}: {val!r}"
+    stack = [val]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            for k, v in cur.items():
+                assert isinstance(k, str), f"non-str key {k!r}"
+                stack.append(v)
+        elif isinstance(cur, list):
+            stack.extend(cur)
+        else:
+            assert cur is None or type(cur) in (str, int, float, bool), f"bad scalar {cur!r}"
+
+
 @settings(max_examples=200, deadline=None)
 @given(st.text(max_size=300))
 def test_parse_yaml_subset_random_text_no_crash(text: str) -> None:
@@ -973,7 +1032,20 @@ def test_parse_yaml_subset_random_text_no_crash(text: str) -> None:
 
     with suppress(ValueError):
         out = parse_yaml_subset(text)
-        assert isinstance(out, (dict, list))
+        _assert_yaml_tree(out)
+
+
+def test_parse_yaml_subset_known_text_parses_exactly() -> None:
+    """Anchor: a known mapping parses to its exact values.
+
+    The fuzz above returns silently on ``ValueError`` and only checks
+    the container type, so a parser returning ``{}`` for every input
+    would pass it.  This pins the accepted path to exact values.
+    """
+    from rebrew.buildsys.splat_config import parse_yaml_subset
+
+    assert parse_yaml_subset("a: 1\nb: [x, y]\n") == {"a": 1, "b": ["x", "y"]}
+    assert parse_yaml_subset("") == {}
 
 
 @settings(max_examples=150, deadline=None)
@@ -1003,7 +1075,7 @@ def test_parse_yaml_subset_line_shaped_no_crash(raw_lines: list[str]) -> None:
     text = "\n".join(lines)
     with suppress(ValueError):
         out = parse_yaml_subset(text)
-        assert isinstance(out, (dict, list))
+        _assert_yaml_tree(out)
 
 
 # ---------------------------------------------------------------------------
@@ -1075,15 +1147,27 @@ def test_build_cells_preserve_segment_state(
 
 
 def _assert_symbol_row_shape(row: Any) -> None:
+    """Invariants on a row ``parse_symbol_addrs`` accepted from arbitrary text.
+
+    Beyond types: the parser strips the name/kind/detail it keeps, so a
+    row still carrying surrounding whitespace means a branch stopped
+    stripping (the name would not round-trip through ``format_symbol``);
+    ``va``/``size`` must be real ints, not bools, and non-negative (a
+    negative VA parses as ``None`` and the line is dropped upstream).
+    """
     from rebrew.symbol_addrs import SymbolRow
 
     assert isinstance(row, SymbolRow)
-    assert row.va is None or (isinstance(row.va, int) and row.va >= 0)
-    assert isinstance(row.name, str) and row.name
-    assert isinstance(row.kind, str) and row.kind
+    assert row.va is None or (
+        isinstance(row.va, int) and not isinstance(row.va, bool) and row.va >= 0
+    )
+    assert isinstance(row.name, str) and row.name and row.name == row.name.strip(), row.name
+    assert isinstance(row.kind, str) and row.kind and not any(c.isspace() for c in row.kind), (
+        row.kind
+    )
     if row.size is not None:
-        assert isinstance(row.size, int) and row.size >= 0
-    assert isinstance(row.detail, str)
+        assert isinstance(row.size, int) and not isinstance(row.size, bool) and row.size >= 0
+    assert isinstance(row.detail, str) and row.detail == row.detail.strip(), row.detail
 
 
 @settings(max_examples=200, deadline=None)
@@ -1091,12 +1175,19 @@ def _assert_symbol_row_shape(row: Any) -> None:
 def test_parse_symbol_addrs_random_text_no_crash(text: str) -> None:
     """Arbitrary text (Unicode, truncations, control chars) must never raise;
     every accepted row has a well-typed shape."""
-    from rebrew.symbol_addrs import parse_symbol_addrs
+    from rebrew.symbol_addrs import SymbolRow, parse_symbol_addrs
 
     rows = parse_symbol_addrs(text)
     assert isinstance(rows, list)
     for row in rows:
         _assert_symbol_row_shape(row)
+    # Non-vacuity: random text may yield no rows, leaving the shape loop
+    # above vacuous. A planted well-formed pair must come back exactly.
+    planted = parse_symbol_addrs("foo = 0x00001000; // type:func size:0x2A\n0x00002000,bar\n")
+    assert planted == [
+        SymbolRow(va=0x1000, name="foo", kind="func", size=0x2A),
+        SymbolRow(va=0x2000, name="bar", kind="func", size=None),
+    ]
 
 
 _SYMBOL_KIND_NAME = st.sampled_from(["func", "u32", "u8", "u16", "ptr", "ascii"])

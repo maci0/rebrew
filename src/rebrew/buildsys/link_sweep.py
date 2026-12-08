@@ -147,8 +147,8 @@ def _candidates(pe: dict[str, Any]) -> list[_Candidate]:
     opts, _ = derive_link_options(pe)
 
     def plus(*extra: str) -> list[str]:
-        # append, dropping any base option with the same /PREFIX: so a probe
-        # cleanly replaces rather than duplicates
+        # Append, dropping any base option with the same /PREFIX: so a probe
+        # cleanly replaces rather than duplicates.
         out = list(opts)
         for e in extra:
             prefix = e.split(":", 1)[0]

@@ -20,6 +20,7 @@ from rebrew.config import (
 )
 from rebrew.errors import RebrewError
 lazy from rebrew.metadata.storage import metadata_store
+lazy from rebrew.utils import try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ class CheckResult:
     fix: str = ""
 
     def to_dict(self) -> dict[str, str]:
-        """Serialize to a plain dict for JSON output."""
+        """JSON shape of this check; ``fix`` appears only when set."""
         d: dict[str, str] = {
             "name": self.name,
             "status": self.status,
@@ -118,7 +119,7 @@ class DoctorReport:
         return sum(1 for c in self.checks if c.status == SKIP)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize to a plain dict for JSON output."""
+        """JSON shape of the report, with per-status counts in ``summary``."""
         return {
             "target": self.target,
             "passed": self.passed,
@@ -934,7 +935,12 @@ def check_function_list(cfg: ProjectConfig) -> CheckResult:
     try:
         funcs = cached_function_list(cfg)
         min_va = min_valid_va_for(cfg)
-        valid = sum(1 for f in funcs if (va := f.get("va")) is not None and int(va) >= min_va)
+        # try_parse_int: bare int() truncates 12.9 -> 12 (counting a corrupt
+        # VA as valid) and raises on inf/NaN/str, which the except below
+        # would misreport as an unreadable inventory.
+        valid = sum(
+            1 for f in funcs if (va := try_parse_int(f.get("va"))) is not None and va >= min_va
+        )
         if valid == 0:
             return CheckResult(
                 name="Function inventory",

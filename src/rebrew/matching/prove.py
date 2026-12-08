@@ -90,7 +90,13 @@ lazy from rebrew.metadata.bindings import (
     resolve_symbol,
 )
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import parse_int_literal, safe_shlex_split, try_parse_int, untrusted_ident
+lazy from rebrew.utils import (
+    parse_int_literal,
+    safe_shlex_split,
+    try_parse_int,
+    untrusted_ident,
+    warnings_filters_locked,
+)
 lazy from rebrew.workspace.status import NEAR_MATCH_CANDIDATE_STATUSES
 
 log = logging.getLogger(__name__)
@@ -361,6 +367,20 @@ _ARG_KEY_RE = re.compile(r"arg(\d+)$")
 _STDCALL_SYMBOL_RE = re.compile(r"^_[^@]+@(\d{1,5})$")
 _MAX_STDCALL_ARG_BYTES = 0xFFFF
 
+_FIXED_WIDTH_INT_RE = re.compile(r"(u?)int(8|16|32|64)_t")
+_SCOPED_NAME_RE = re.compile(r"(?:[A-Za-z_]\w*::)+")
+
+#: ``esp`` at function entry; the incoming arguments sit above it.
+_STACK_TOP = 0x7FFF0000
+#: Lowest stack address: the default 1 MiB Win32 stack reserve below the top.
+_STACK_FLOOR = _STACK_TOP - 0x100000
+#: Most addresses one symbolic store may reach before the memory a stub can
+#: read counts as unbounded.
+_MAX_WRITE_TARGETS = 64
+#: ``state.globals`` key of the ``(address, width)`` ranges the function
+#: stored to, or None once a store could not be bounded.
+_WRITTEN_KEY = "rebrew_prove_written"
+
 
 def _extract_func_declarator(declarator: Any) -> tuple[Any | None, bool]:
     """Walk *declarator* to find the function's own ``function_declarator``.
@@ -441,7 +461,7 @@ def _integer_type(text: str) -> _Scalar:
         raise ValueError("plain char signedness depends on compiler flags")
     if text and base in widths:
         return _Scalar(widths[base], not unsigned)
-    fixed = re.fullmatch(r"(u?)int(8|16|32|64)_t", text)
+    fixed = _FIXED_WIDTH_INT_RE.fullmatch(text)
     if fixed:
         return _Scalar(int(fixed[2]), not fixed[1])
     if text in ("size_t", "uintptr_t", "ptrdiff_t", "intptr_t"):
@@ -486,7 +506,7 @@ def _proof_signature(proto: str) -> _Signature:
     # The C parser recovers a C++ qualified name as an ERROR before the declarator.
     errors = [c for c in stmt.named_children if c.type == "ERROR"]
     scoped = len(errors) == 1 and bool(
-        re.fullmatch(r"(?:[A-Za-z_]\w*::)+", node_text(errors[0], masked_bytes))
+        _SCOPED_NAME_RE.fullmatch(node_text(errors[0], masked_bytes))
     )
     if (stmt.has_error and not scoped) or param_list.has_error:
         raise ValueError("malformed function prototype")
@@ -534,11 +554,6 @@ def _proof_signature(proto: str) -> _Signature:
     if cc == "thiscall" and not scoped and (not args or not args[0].pointer):
         raise ValueError("unqualified thiscall requires an explicit receiver pointer")
     return _Signature(cc, args, result, scoped)
-
-
-# ---------------------------------------------------------------------------
-# Core equivalence prover
-# ---------------------------------------------------------------------------
 
 
 def _mem_value(state: Any, va: int) -> Any:
@@ -864,6 +879,59 @@ def _fingerprint_args(solver: Any, args: tuple[Any, ...]) -> str:
     return "|".join(parts)
 
 
+def _record_write(state: Any) -> None:
+    """``mem_write`` breakpoint: add the store's byte range to the state's record."""
+    written = state.globals.get(_WRITTEN_KEY, ())
+    event = state.inspect.attrs
+    condition = event.mem_write_condition
+    if written is None or (condition is not None and state.solver.is_false(condition)):
+        return
+    length = event.mem_write_length
+    if length is None:
+        length = len(event.mem_write_expr) // state.arch.byte_width
+    address = event.mem_write_address
+    widths = [length] if isinstance(length, int) else state.solver.eval_upto(length, 2)
+    targets = (
+        [address]
+        if isinstance(address, int)
+        else state.solver.eval_upto(address, _MAX_WRITE_TARGETS + 1)
+    )
+    if len(widths) != 1 or len(targets) > _MAX_WRITE_TARGETS:
+        state.globals[_WRITTEN_KEY] = None
+        return
+    state.globals[_WRITTEN_KEY] = written + tuple((t, widths[0]) for t in targets)
+
+
+def _fingerprint_memory(state: Any, args: tuple[Any, ...]) -> str | None:
+    """Fingerprint the stored bytes a stub called with *args* could read.
+
+    Memory nothing stored to is the initial state, the same in both
+    functions, so only stored bytes can differ: every store outside the
+    stack, and the live frame above the return address when an argument
+    may point into it (a symbolic one counts when any of its values may)
+    or a store outside the stack could hold such a pointer. The dead stack
+    below the call is never read. None when a store could not be bounded
+    or ``esp`` is symbolic.
+    """
+    written = state.globals.get(_WRITTEN_KEY, ())
+    if written is None or state.regs.esp.symbolic:
+        return None
+    live = state.solver.eval(state.regs.esp) + 4
+    stored = {(address + i) & 0xFFFFFFFF for address, width in written for i in range(width)}
+    outside = [b for b in stored if b < _STACK_FLOOR]
+
+    may_reach_frame = any(state.solver.max(arg) >= live for arg in args)
+    frame = [b for b in stored if b >= live] if outside or may_reach_frame else []
+    runs: list[tuple[int, int]] = []
+    for b in sorted(outside + frame):
+        if runs and runs[-1][0] + runs[-1][1] == b:
+            runs[-1] = (runs[-1][0], runs[-1][1] + 1)
+        else:
+            runs.append((b, 1))
+    contents = tuple(state.memory.load(start, width) for start, width in runs)
+    return f"{runs!r}:{_fingerprint_args(state.solver, contents)}"
+
+
 def prove_equivalence(
     original_bytes: bytes,
     compiled_bytes: bytes,
@@ -904,10 +972,6 @@ def prove_equivalence(
             functions, whose EAX at exit is undefined junk.  When False, at
             least one ``watched_vas`` is required — otherwise the proof has
             nothing to compare and is refused (it would be trivially true).
-        write_observations: Collect observed destinations without issuing a proof verdict.
-        clock: Time source for both sides' step budgets (the default is the
-            monotonic wall clock), so a replayed proof is bounded by virtual
-            time and lands on the same path coverage on every run.
         watched_vas: Optional list of virtual addresses whose first 4 bytes must
             also compare equal across state pairs (memory side effects).  VAs
             unmapped in both states are skipped; unmapped in one is a difference.
@@ -922,6 +986,10 @@ def prove_equivalence(
             table-driven dispatch terminates instead of dead-ending the CFG at
             address 0.  Adds no stub for an address inside the blob itself (an
             intra-function data reference, not a thunk).
+        write_observations: Collect observed destinations without issuing a proof verdict.
+        clock: Time source for both sides' step budgets (the default is the
+            monotonic wall clock), so a replayed proof is bounded by virtual
+            time and lands on the same path coverage on every run.
 
     Returns:
         (proven, message), with True when the modeled observations agree.
@@ -1025,7 +1093,6 @@ def prove_equivalence(
         and registers to prevent symbolic pollution from globals, statics, and
         scratch registers.
         """
-        STACK_TOP = 0x7FFF0000
         convention = cc_cls(proj.arch)
         state: angr.SimState[Any, Any] = proj.factory.call_state(  # type: ignore[no-untyped-call]
             0,
@@ -1033,7 +1100,7 @@ def prove_equivalence(
             cc=convention,
             prototype=arg_proto,
             ret_addr=_RETURN_SENTINEL,
-            stack_base=STACK_TOP,
+            stack_base=_STACK_TOP,
             add_options={
                 angr.options.ZERO_FILL_UNCONSTRAINED_MEMORY,
                 angr.options.ZERO_FILL_UNCONSTRAINED_REGISTERS,
@@ -1043,7 +1110,7 @@ def prove_equivalence(
         if widened:
             locations = convention.arg_locs(arg_proto)
             for i, word in widened.items():
-                locations[i].refine(4, arch=proj.arch).set_value(state, word, stack_base=STACK_TOP)
+                locations[i].refine(4, arch=proj.arch).set_value(state, word, stack_base=_STACK_TOP)
         state.regs.ebp = state.regs.esp
         return state
 
@@ -1071,7 +1138,7 @@ def prove_equivalence(
     #
     # Pair the original blob's direct external (E8) calls with compiled relocated calls only
     # when counts match. Both sides then have the same external calls in execution order. Route
-    # call #k on each side to the same stub so the logical call observes the same return value.
+    # call number k on each side to the same stub so the logical call observes the same return value.
     #
     # On a count mismatch, refuse proof as INCONCLUSIVE. The old fallback wrote compiled offsets
     # into the original blob and proved corrupted bytes. A REL32 displacement inside a push
@@ -1109,8 +1176,8 @@ def prove_equivalence(
                 arg_bytes = int(stdcall[1]) if stdcall else -1
                 if 0 <= arg_bytes <= _MAX_STDCALL_ARG_BYTES and arg_bytes % 4 == 0:
                     stub_arg_words[stub_addr] = arg_bytes // 4
-                # REL32: target = (offset + 4) + displacement
-                # => displacement = stub_addr - (offset + 4)  (mod 2^32)
+                # REL32 target equals offset+4 plus displacement; displacement equals
+                # stub_addr minus (offset+4), mod 2^32
                 disp = (stub_addr - (offset + 4)) & 0xFFFFFFFF
                 patched_comp[offset : offset + 4] = struct.pack("<I", disp)
                 if (
@@ -1149,7 +1216,6 @@ def prove_equivalence(
                 addend = struct.unpack("<I", compiled_bytes[offset : offset + 4])[0]
                 patched_comp[offset : offset + 4] = struct.pack("<I", (va + addend) & 0xFFFFFFFF)
 
-    # Slice to target range if specified
     if end_offset > 0 or start_offset > 0:
         eff_end = end_offset if end_offset > 0 else len(patched_orig)
         eff_end_comp = end_offset if end_offset > 0 else len(patched_comp)
@@ -1167,7 +1233,6 @@ def prove_equivalence(
             )
         patched_orig = bytearray(patched_orig[start_offset:eff_end])
         patched_comp = bytearray(patched_comp[start_offset:eff_end_comp])
-        # Filter and adjust reloc_offsets to only include relocations within the slice
         if reloc_offsets:
             adjusted_relocs: dict[int, str] = {}
             for off, sym in reloc_offsets.items():
@@ -1191,13 +1256,18 @@ def prove_equivalence(
     # which needs the callee's argument size: only a stdcall ``_Name@N``
     # symbol states it.  Any other call returns a fresh value in each
     # function, like an import, since a key without the arguments would equate
-    # calls that pass different ones (D-engines10-045).
-    shared_stub_returns: dict[tuple[int, str], Any] = {}
+    # calls that pass different ones (D-engines10-045).  Equal arguments are
+    # not enough: two calls passing the same buffer address with different
+    # contents may return different values, so the key also holds the stored
+    # memory the callee could read (:func:`_fingerprint_memory`), and a call
+    # whose readable memory cannot be bounded returns a fresh value
+    # (D-engines14-805).
+    shared_stub_returns: dict[tuple[int, str, str], Any] = {}
 
     class SharedReturnStub(angr.SimProcedure):
-        """SimProcedure returning a shared 32-bit BV per (stub, stack arguments).
+        """SimProcedure returning a shared 32-bit BV per (stub, stack arguments, memory).
 
-        Concrete args hash by value, symbolic ones by formula structure
+        Concrete values hash by value, symbolic ones by formula structure
         (:func:`_fingerprint_args`).
         """
 
@@ -1212,7 +1282,10 @@ def prove_equivalence(
                 self.state.memory.load(esp + 4 * (1 + i), 4, endness="Iend_LE")
                 for i in range(stub_arg_words[stub_addr])
             )
-            key = (stub_addr, _fingerprint_args(self.state.solver, stack_args))
+            memory = _fingerprint_memory(self.state, stack_args)
+            if memory is None:
+                return self.state.solver.BVS("external_ret", 32)
+            key = (stub_addr, _fingerprint_args(self.state.solver, stack_args), memory)
             bv = shared_stub_returns.get(key)
             if bv is None:
                 bv = claripy.BVS(f"shared_ret_0x{stub_addr:x}", 32)
@@ -1256,7 +1329,7 @@ def prove_equivalence(
         else:
             ret_proc_orig = SharedReturnStub()
             ret_proc_comp = SharedReturnStub()
-        with warnings.catch_warnings():
+        with warnings_filters_locked(), warnings.catch_warnings():
             warnings.simplefilter("ignore")
             try:
                 proj_comp.hook(stub_addr, ret_proc_comp, length=1)
@@ -1267,7 +1340,7 @@ def prove_equivalence(
     # Hook the return sentinel address so states that reach it land in
     # deadended (clean termination) instead of unconstrained.
     _path_terminator = angr.SIM_PROCEDURES["stubs"]["PathTerminator"]
-    with warnings.catch_warnings():
+    with warnings_filters_locked(), warnings.catch_warnings():
         warnings.simplefilter("ignore")
         try:
             proj_comp.hook(_RETURN_SENTINEL, _path_terminator(), length=0)
@@ -1300,6 +1373,16 @@ def prove_equivalence(
 
     if write_observations is not None:
         write_observations.attach(state_orig, state_comp)
+    if stub_arg_words:
+        # After the setup stores, which both states share, so only the
+        # function's own stores are recorded.  Before the store, as in
+        # prove_writes: after it angr may have pinned a symbolic address.
+        for state in (state_orig, state_comp):
+            state.inspect.b(
+                angr.state_plugins.inspect.EventType.MEM_WRITE,
+                when=angr.BP_BEFORE,
+                action=_record_write,
+            )
 
     try:
         states_orig, incomplete_orig = _run_simulation(
@@ -1481,7 +1564,6 @@ def main(
         functools.partial(angr_logger.setLevel, angr_logger.level)
     )
     angr_logger.setLevel(logging.CRITICAL)
-    # Guard angr import early
     try:
         _require_angr()
     except ImportError as e:
@@ -1633,7 +1715,9 @@ def main(
     if effective_status == "STUB" and not (blocker or blocker_delta):
         from rebrew.metadata.functions import load_metadata
 
-        stored = load_metadata(cfg.metadata_dir, deepcopy=False).get((ann.module, ann.va), {})
+        stored = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True).get(
+            (ann.module, ann.va), {}
+        )
         blocker = stored.get("blocker", "") or ""
         blocker_delta = stored.get("blocker_delta", 0) or 0
     blocker_documented = effective_status == "STUB" and bool(blocker or blocker_delta)
@@ -1700,7 +1784,6 @@ def main(
     arg_constraints = inputs.arg_constraints
     prototype = inputs.prototype
 
-    # Run the prover
     if not json_output:
         console.print(
             f"[bold]Proving equivalence:[/bold] {untrusted_ident(source_path.name)} "
@@ -2289,7 +2372,9 @@ def _clear_prove_counterexample(cfg: Any, ann: Any) -> None:
     try:
         from rebrew.metadata.functions import load_metadata, remove_field
 
-        existing = load_metadata(cfg.metadata_dir, deepcopy=False).get((ann.module, ann.va), {})
+        existing = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True).get(
+            (ann.module, ann.va), {}
+        )
         if str(existing.get("note", "")).startswith("prove: "):
             remove_field(cfg.metadata_dir, ann.va, "note", module=ann.module)
     except Exception:  # best-effort; never fail the prove flow
@@ -2316,7 +2401,9 @@ def _record_prove_counterexample(cfg: Any, ann: Any, message: str) -> None:
     try:
         from rebrew.metadata.functions import load_metadata, update_field
 
-        existing = load_metadata(cfg.metadata_dir, deepcopy=False).get((ann.module, ann.va), {})
+        existing = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True).get(
+            (ann.module, ann.va), {}
+        )
         if existing.get("note"):
             return
         update_field(
@@ -2363,7 +2450,6 @@ def _run_all_batch(
     sources = list(iter_sources(cfg.reversed_dir, cfg))
     tm = target_module(cfg)
 
-    # Collect all eligible annotations
     candidates: list[tuple[Path, Any]] = []
     all_annos: list[Any] = []
     metadata_dir = cfg.metadata_dir
@@ -2372,7 +2458,7 @@ def _run_all_batch(
 
     # Read the store once per walk. Otherwise read_source_bindings repeats
     # resolution and fingerprinting per source.
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     for src in sources:
         try:
             annos = read_source_bindings(
@@ -2538,7 +2624,7 @@ def _run_all_batch(
         )
     else:
         console.print()
-        console.print("[bold]━━━ Prove Summary ━━━[/bold]")
+        console.print("[bold]Prove Summary[/bold]")
         matching = sum(1 for _, a in candidates if a.status == "NEAR_MATCHING")
         console.print(f"  [bold]{matching} NEAR_MATCHING[/bold] functions tested")
         if proven_count:

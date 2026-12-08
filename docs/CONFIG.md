@@ -72,9 +72,9 @@ for supported combinations, migrations, and backups.
 | `project_name` | `[project].name` | Project name (informational; defaults to `""`) |
 | `module` | `[targets.<name>].module` | Target namespace. See [module defaults and validation](#target-module-module). |
 | `target_binary` | `[targets.<name>].binary` | Resolved path to the target executable/DLL |
-| `default_jobs` | `[project].jobs` | Default parallelism for batch commands (default `4`) |
+| `default_jobs` | `[project].jobs` | Default parallelism for batch commands (default `4`, clamped at load to CPUs available to this process; an explicit `--jobs` is not clamped) |
 | `output_dir` | `[project].output_dir` | Default output directory for generated artifacts (`output`) |
-| `image_base` | Auto-detected from PE | `0x10000000` for example DLL |
+| `image_base` | Auto-detected from PE header (0 when undetected) | — |
 | `text_va` | Auto-detected from PE | `.text` section virtual address |
 | `reversed_dir` | `[targets.<name>].reversed_dir` | Source directory (default: `src/<target>`) |
 | `bin_dir` | `[targets.<name>].bin_dir` | Build artifact directory (default: `bin/<target>`) |
@@ -105,6 +105,14 @@ for supported combinations, migrations, and backups.
 | `compiler_profile` | `[compiler].profile` | Selects the toolchain's docker image and flag-sweep axes |
 | `compiler_includes` | `[compiler].includes` | Resolved path to include dir |
 
+A malformed entry fails the config load with `ConfigError` (exit 2 for every
+command), where 6.116.0 warned and dropped the entry: an `external_ranges`
+band that is not `"0xLO-0xHI"` or ends before it starts, an `iat_thunks` or
+`r2_bogus_vas` entry that is not an integer (a boolean, a float, unparseable
+text), a `dll_exports` key that is not hex or a value that is not a string,
+and a `size_limit_mib` under `[cache]` that is not an integer (see
+[Compile Cache Backend](#compile-cache-backend)). Correct or remove the entry.
+
 Every target's `reversed_dir` and the enabled `[project].shared_dir` must
 resolve inside the selected `metadata_dir`. This includes inactive targets and
 symlink destinations. A retained store under `src/` cannot serve a shared source
@@ -123,7 +131,7 @@ broken profiles or partial configurations.
 
 | Arch | Capstone | Pointer Size | Padding |
 |------|----------|-------------|---------|
-| `xtensa` | `CS_ARCH_XTENSA, CS_MODE_LITTLE_ENDIAN` | 4 | `0x00` |
+| `xtensa` | `CS_ARCH_XTENSA, CS_MODE_LITTLE_ENDIAN` (preset only; decode uses `xt-objdump`) | 4 | `0x00` |
 | `x86_16` | `CS_ARCH_X86, CS_MODE_16` | 2 | `0x90, 0x00` |
 | `x86_32` | `CS_ARCH_X86, CS_MODE_32` | 4 | `0xCC, 0x90` |
 | `x86_64` | `CS_ARCH_X86, CS_MODE_64` | 8 | `0xCC, 0x90` |
@@ -134,14 +142,18 @@ broken profiles or partial configurations.
 | `ppc32` | `CS_ARCH_PPC, CS_MODE_32 \| CS_MODE_BIG_ENDIAN` | 4 | `0x60, 0x00, 0x00, 0x00` (`nop`) |
 | `ppc64` | `CS_ARCH_PPC, CS_MODE_64 \| CS_MODE_BIG_ENDIAN` | 8 | `0x60, 0x00, 0x00, 0x00` (`nop`) |
 | `sh2` | `CS_ARCH_SH, CS_MODE_SH2 \| CS_MODE_BIG_ENDIAN` | 4 | `0x00` |
-| `alpha` | `CS_ARCH_ALPHA, CS_MODE_LITTLE_ENDIAN` (layout only)* | 8 | `0x00` |
+| `alpha` | `CS_ARCH_ALPHA, CS_MODE_LITTLE_ENDIAN` (layout only)* | 4 | `0x00` |
 | `alpha64` | `CS_ARCH_ALPHA64, CS_MODE_LITTLE_ENDIAN` (layout only)* | 8 | `0x00` |
 | `ia64` | `CS_ARCH_IA64, CS_MODE_LITTLE_ENDIAN` (layout only)* | 8 | `0x00` |
 
-\* PE-only arches Capstone cannot disassemble: the preset carries pointer
-size and padding only, so a detected Alpha/IA64 image is sized like its
-siblings instead of falling back to x86 defaults. `capstone_arch` raises
-`NotImplementedError` for them; disassembly needs another backend.
+\* PE-only arches the installed Capstone cannot disassemble: the preset
+carries pointer size and padding only, so a detected Alpha/IA64 image is
+sized like its siblings instead of falling back to x86 defaults.
+Disassembly raises `NotImplementedError` for them
+(`ProjectConfig.capstone_arch` and `capstone_config_for`); it needs another
+backend. The same applies to `xtensa` when the installed Capstone lacks
+`CS_ARCH_XTENSA`; its decoder uses the profile image's `xt-objdump` instead
+(see [Xtensa](XTENSA.md)).
 
 `x86_16` targets are 16-bit binaries: Windows 3.x NE executables (Borland Delphi 1.0 /
 MSVC 16-bit) or plain DOS MZ; `rebrew intake` sets `format = "ne"` (or `"mz"`) +
@@ -343,13 +355,26 @@ profile = "msvc-7.0"
 | `libs` | `string` | `"toolchain/msvc/6.0-win32/source/VC98/Lib"` | Path to compiler lib directory (empty is valid; the compile-only mirrors ship no `Lib/`) |
 | `cflags` | `string` | `""` | Default compiler flags. When the key is absent, resolution falls back to `/O2 /Gd` for MSVC-style profiles and no flags for POSIX-style profiles; an explicit `cflags = ""` disables that fallback |
 | `base_cflags` | `string` | `"/nologo /c /MT"` | Always-on flags prepended to every compile. Every profile whose spec has `flags_style = "posix"` (gcc, clang, mingw, ido, watcom, borland and more; `rebrew toolchain list --json` shows each profile's style) omits the MSVC glue, and the loader default is `""` for them. `rebrew init` writes `base_cflags = "-c"` for the Borland and 16-bit Watcom profiles, which need it spelled out; that spelling is the project file's own value, not the loader's |
-| `execution_backend` | `string` | `"docker"` | Local compiler execution with `docker`, `podman`, or experimental `unshare`, `edera`, or `sbx`. Explicit project and target values override `REBREW_CONTAINER_RUNTIME`, which defaults to Docker. See [compile backends](TOOLCHAIN.md#compile-backends) for runtime prerequisites. |
+| `execution_backend` | `string` | `""` | Local compiler execution with `docker`, `podman`, or experimental `unshare`, `edera`, or `sbx`. Unset inherits `REBREW_CONTAINER_RUNTIME`, which defaults to Docker, so the effective backend is Docker; explicit project and target values override the environment. See [compile backends](TOOLCHAIN.md#compile-backends) for runtime prerequisites. |
 | `runner` | `string` | `""` | Win32 PE runner (`wine`, `wibo`, `zine`, or empty; `REBREW_RUNNER` accepts the same three names). Auto-detected from `command` if not set explicitly. Under docker-only execution the runner is empty for image-backed profiles; `rebrew init --install-wibo` writes `tools/wibo` only for native (non-image) profiles: it is ignored for docker-backed ones. A relative runner path resolves against the project root and needs a `command` without the runner prefix |
-| `recompile_url` | `string` | `""` | Base URL of the recompile compile service (e.g. `http://localhost:8000`). When set (or `REBREW_RECOMPILE_URL`), every compile routes through `POST /api/v1/compile` instead of local docker images: the same pinned images, with optional assembly output |
-| `recompile_emit_assembly` | `bool` | `false` | Request assembly output on remote compiles. Off by default; when on, every remote compile sends it (`rebrew match run --collect-pairs` is unrelated). Current Recompile treats training consent separately. A non-boolean value is refused by `rebrew cfg set` and warned about by the loader |
+| `recompile_url` | `string` | `""` | Base URL of the recompile compile service (e.g. `http://localhost:8000`). When set (or `REBREW_RECOMPILE_URL`), every compile routes through `POST /api/v1/compile` instead of the local backend (docker by default): the same pinned images, with optional assembly output |
+| `recompile_emit_assembly` | `bool` | `false` | Request assembly output on remote compiles. Off by default; when on, every remote compile sends it (`rebrew match run --collect-pairs` is unrelated). Current Recompile treats training consent separately. A non-boolean value is refused by `rebrew cfg set` and raises `ConfigError` at load |
 | `recompile_retries` | `integer` | `2` | Number of ordinary retry attempts, clamped to 20. Capacity waits have a separate deadline. |
-| `recompile_concurrency` | `integer` | `2` | Maximum remote compiles in flight per process (minimum 1). |
+| `recompile_concurrency` | `integer` | `2` | Maximum remote compiles in flight per process (minimum 1; clamped at load to CPUs available to this process). |
 | `timeout` | `integer` | `60` | Compile subprocess timeout in seconds |
+
+`command`, `cflags` and `base_cflags` split into arguments with shell
+quoting. A string holding a Windows-style path (a drive letter, a UNC prefix,
+a `.\` or `..\` segment) splits by MSVC rules instead: the MS C runtime rule
+cl.exe parses its own arguments with, where 2n backslashes before `"` give n
+backslashes and the quote groups, 2n+1 give n and a literal `"`
+(`/I..\inc -DSTR=\"hello\"` passes `-DSTR="hello"`), and any other backslash is
+kept, with one departure from that rule: inside double quotes, `\\` not before
+`"` becomes one `\` (the C runtime keeps both; Windows reads a doubled path
+separator as one). Otherwise a backslash
+before a quote, `$`, a backtick, `\`, space or tab is an escape, as in a POSIX
+shell (`-DSTR=\"hello\"` passes `-DSTR="hello"`), and any other backslash is
+kept as a path separator (`/I inc\sub`).
 
 A nonempty effective `recompile_url` conflicts with `unshare`, `edera`, and
 `sbx`, including a shim selected by `REBREW_CONTAINER_RUNTIME`. Set
@@ -454,7 +479,8 @@ size_limit_mib = 500    # on-disk cap; entries are LRU-evicted past it (0 = 500 
 ```
 
 `size_limit_mib` applies to the project and is part of the cache instance
-identity. Different limits in one process use separate handles.
+identity. Different limits in one process use separate handles. A value that
+is not an integer, or is negative, fails the config load.
 
 The **keying** is deliberately NOT pluggable: what makes a cache hit valid
 (source/flags/toolchain/include digests) is shared semantics every backend
@@ -484,7 +510,7 @@ timeout = 90                              # per-request HTTP budget, seconds (5.
 |-----|------|---------|-------------|
 | `endpoint` | `string` | `""` | Base URL of the chat-completions endpoint. See [URL validation](#validation). With an API key, plain HTTP requires a loopback host, including when the project endpoint is opted in. |
 | `api_key` | `string` | `""` | Optional bearer token. Prefer the process environment. `rebrew cfg set` refuses a nonempty token because it would appear in argv and shell history. |
-| `model` | `string` | `"gpt-4o-mini-2024-07-18"` | Model identifier. Invalid spellings and the exact aliases `latest`, `auto`, and `default` raise `ConfigError`. Other identifiers need no date. |
+| `model` | `string` | `""` | Model identifier; unset (`""` in `rebrew cfg effective`) seeds with `gpt-4o-mini-2024-07-18`. Invalid spellings and the exact aliases `latest`, `auto`, and `default` (any case) raise `ConfigError`. Other identifiers need no date. |
 | `max_requests` | `integer` | `32` | Process-wide request ceiling, including calls from watch mode. `0` disables calls. Values above 10000 clamp with a warning. |
 | `max_tokens` | `integer` | `500000` | Process-wide token budget. `0` lifts the limit. Values above 100000000 clamp with a warning. |
 | `timeout` | `integer` | `90` | Whole-request HTTP budget in seconds, including reading the response body. Values below 5 raise `ConfigError`. Values above 1800 clamp with a warning. A timeout yields no seeds. |
@@ -505,8 +531,8 @@ endpoint produces a warning and disables seeding. See
 
 Optional style rules consumed by `rebrew lint` (W024–W027).  The three style enums
 default to `none`. `max_line_length` defaults to 200 and `0` disables W027.
-The loader warns about unknown keys and enum values. Unknown enum values
-fall back to `none`.
+The loader warns about unknown keys. An unknown enum value raises
+`ConfigError` at load.
 
 ```toml
 [project.lint]
@@ -629,12 +655,15 @@ by the CLI layer and win for that invocation.
   reply holds a member `rebrew.ops.replies` does not declare fails (500 `engine-error`)
   instead of dropping it and logging a warning. Unset in a deployment.
 - `REBREW_OPS_TOKEN`: bearer token `rebrew ops serve` requires on every
-  request. Provide at least 32 UTF-8 bytes after trimming whitespace. Give the backend the
-  same value (`RELUMEA_DISPATCH_REBREW_TOKEN` there).
+  request. Provide at least 32 UTF-8 bytes and at least eight distinct
+  characters after trimming whitespace, with no control or bidi-format
+  characters. Give the backend the same value
+  (`RELUMEA_DISPATCH_REBREW_TOKEN` there).
 - `REBREW_JOB_TOKEN`: bearer token the Go `rebrew-jobs` owner
   ([Relumea repository](https://github.com/relumea/rebrew-jobs)) requires on every request except the liveness probes;
-  it refuses to start with a token shorter than 32 bytes. Distinct from
-  `REBREW_OPS_TOKEN`.
+  it refuses to start with a token shorter than 32 bytes, with fewer than
+  eight distinct characters, or with control or bidi-format characters.
+  Distinct from `REBREW_OPS_TOKEN`.
 - `REBREW_JOBS_ADDR`: bind `host:port` for `rebrew-jobs`. Default
   `127.0.0.1:8089`. Only a loopback `host:port` (an IP-literal loopback
   address or `localhost`) is accepted; a non-loopback or malformed value
@@ -706,11 +735,18 @@ rebrew receives.
   download a presigned `url` binary from a private/loopback host.  Unset or
   `0`/`false`/`no`/`off` keeps the SSRF refusal; any other value is a
   `ConfigError` reported by `rebrew cfg effective` before a request runs.
-- `REBREW_OTLP_ENDPOINT`: OTLP/HTTP collector base URL (`http(s)://host:4318`, no
-  credentials). `rebrew ops serve` exports one server span per POST, named
-  `POST /<op>`, continuing the caller's `traceparent`, plus a client span
-  `recompile.compile` whose `traceparent` the recompile request carries. Unset
-  exports nothing; an invalid value stops `serve` at start.
+- `REBREW_OTLP_ENDPOINT`: OTLP/HTTP collector base URL (`https://host:4318`, or
+  `http://` to `localhost`, `127.0.0.1` or `::1`; no credentials). `rebrew ops
+  serve` exports one server span per POST, named `POST /<op>`, continuing the
+  caller's `traceparent`, plus a client span `recompile.compile` whose
+  `traceparent` the recompile request carries. Unset exports nothing; an invalid
+  value, or plain `http://` to any other host without
+  `REBREW_OTLP_ALLOW_HTTP`, stops `serve` at start (exit 2).
+- `REBREW_OTLP_ALLOW_HTTP`: set to `1` to accept `REBREW_OTLP_ENDPOINT` as plain
+  `http://` to a non-loopback host, for an in-cluster collector behind a network
+  policy (`http://otelcol:4318`). Spans then travel unencrypted; `serve` logs one
+  warning naming the endpoint at start. Unset or `0`/`false`/`no`/`off` keeps
+  the refusal; any other value is a `ConfigError`.
 - `TRACEPARENT`: W3C trace-context header (`00-<32 hex>-<16 hex>-<2 hex>`,
   non-zero ids) a caller sets so `rebrew ops serve` continues its trace.
   `rebrew cfg effective` reports a malformed value the runtime would
@@ -724,8 +760,8 @@ rebrew receives.
   mistyped one before the first download fails inside `ssl`.
 - `REBREW_CONTAINER_RUNTIME` selects the container CLI (`docker` by default,
   `podman`, or `nerdctl`). Set it to `edera` or `sbx` to use the
-  corresponding containerd shim through nerdctl. An executable path selects a
-  custom frontend.
+  corresponding containerd shim through nerdctl. An absolute executable path
+  selects a custom frontend; a relative path is refused.
 - `REBREW_OCI_RUNTIME`: optional runtime name registered with that frontend,
   such as `runc`, `crun`, or `youki`. Rebrew passes it as `--runtime=NAME`
   for local container runs. Unset uses the frontend's default.
@@ -769,11 +805,12 @@ rebrew receives.
   `rebrew build warm-sessions`, set for the command it runs. Unshare CMake
   bridge runs send their tool runs there; when nothing listens they warn and
   use a fresh sandbox. Do not set it yourself.
-- `REBREW_COMPILER_RUNNER`: host PE runner path/name the matcher prepends to
-  the compile argv.  Written by `msvc_env` from `[compiler] runner`; an ambient
-  value is dropped on every compile path, because a shell export would run a
-  different program than the project configures.  Pin the runner in
-  `rebrew-project.toml` (`[compiler] runner = "wibo"`), not in the environment.
+- `REBREW_COMPILER_RUNNER`: host PE runner path/name `msvc_env` writes into
+  the compile subprocess env from `[compiler] runner`. The matcher ignores
+  this env copy entirely — the runner in the compile argv comes from
+  `[compiler] runner` via the compiler command — so an ambient value has no
+  effect. Pin the runner in `rebrew-project.toml`
+  (`[compiler] runner = "wibo"`), not in the environment.
 - `REBREW_RUNNER`: choose `wine`, `wibo`, or `zine` inside PE toolchain
   images on any backend. It also switches a configured host PE loader.
   Unset keeps the profile default. See [PE loaders](TOOLCHAIN.md#pe-loaders).
@@ -787,20 +824,22 @@ rebrew receives.
   rather than in a retyped flag. A set-but-empty value reads as unset; a
   non-empty one must be an http(s) URL with a host, and
   `rebrew cfg effective` reports a malformed value.
-- `REBREW_PROJECTS_ROOT`: root directory scanned by `tools/audit_projects.py`  (default: parent of this install).
-- `REBREW_BIOME_DIR` / `REBREW_VNU_DIR`: install destination for
-  `tools/ci_install_biome.sh` / `tools/ci_install_vnu.sh` (the explicit
-  positional argument wins). Defaults: `~/.cache/rebrew/biome` resp.
-  `~/.cache/rebrew/vnu`. The value must end in `/biome` resp. `/vnu` and
-  must not be `/` or `$HOME`; anything else is refused before the script's
-  `rm -rf` replacement. Only the CI/`make biome`/`make vnu` installers read
-  these; the `rebrew` package binary never does.
+- `REBREW_PROJECTS_ROOT`: root directory scanned by `tools/audit_projects.py` (default: parent of this install).
+- `REBREW_BIOME_DIR` / `REBREW_BUN_DIR` / `REBREW_VNU_DIR`: install
+  destination for `tools/ci_install_biome.sh` / `tools/ci_install_bun.sh` /
+  `tools/ci_install_vnu.sh` (explicit positional argument wins). Defaults:
+  `~/.cache/rebrew/biome`, `~/.cache/rebrew/bun`, and `~/.cache/rebrew/vnu`
+  respectively. The value must end in `/biome`, `/bun`, or `/vnu` and must
+  not be `/` or `$HOME`; anything else is refused before the script's
+  `rm -rf` replacement. Only the CI/`make biome`/`make vnu` installers
+  read these (bun is CI-only; there is no `make bun` target); the `rebrew`
+  package binary never does.
 - `REBREW_LOG_LEVEL`: base log level for a run that passes no `-v` / `-q`:
   `debug`, `info`, `warning`, `error`, or `critical` (default: `warning`).  An
   explicit `-v` / `-q` outranks it.  An unknown name warns and keeps the
   default, so a typo is reported by `cfg effective` rather than aborting the
   run that would have named it.
-- `_REBREW_COMPLETE`: click's shell-completion mode marker, set by the completion scripts `rebrew init --write-completions` writes. Rebrew never reads it itself, and there is no `completion` subcommand.
+- `_REBREW_COMPLETE`: click's shell-completion mode marker, set by the completion scripts `rebrew init --write-completions` writes. When set, the CLI registers Typer's shell-completion classes so the completion entry point resolves; there is no `completion` subcommand.
 - `KUNA_SPECS`: a SLEIGH specs root the host `kuna` binary reads in place of
   the specs it carries (the directory holding `Ghidra/Processors`; kuna
   v1.993+ rejects anything else, such as its `x86/data/languages`
@@ -843,15 +882,17 @@ The config loader fail-fasts on missing/invalid structure:
 - A `defines` entry that is not `NAME` or `NAME=value` (no whitespace).
 - A `[link]` integer outside `0..0xFFFFFFFF`, or `stack_commit` greater than
   `stack_reserve` when both are set.
+- A non-boolean value for a boolean key (`recompile_emit_assembly`,
+  `check_known_bindings`, `link.tsaware`), a non-string `[link]` version
+  (`linker_version = 6.0` unquoted), or a `[project.lint]` enum value outside
+  its known set.
 
 It emits warnings (and applies safe defaults) if:
 - Unrecognized keys are found in top-level, project, global compiler, target,
   per-target compiler, `[llm]`, `[cache]`, `[link]`, or `[project.lint]` tables (likely typos).
 - `[llm].api_key` is set in the TOML (prefer `REBREW_LLM_API_KEY`) or is set
   without an endpoint.
-- `[project.lint]` enum fields are not in their known set (falls back to `none`).
-- String/bool fields have non-string/non-bool types (e.g. `recompile_emit_assembly = "false"`
-  would otherwise become `True` via Python `bool()`). A bool in a `[link]`
+- String fields have non-string types. A bool in a `[link]`
   integer field (`stack_reserve = true`) is ignored the same way: `True` is
   an `int` in Python and would otherwise become `1`.
 - The target binary is missing: `image_base`/`text_va` auto-detection is skipped

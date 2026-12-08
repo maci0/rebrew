@@ -776,6 +776,11 @@ class TestCliRegistry:
 
     def test_stub_fallback_for_broken_plugin(self, monkeypatch: pytest.MonkeyPatch) -> None:
         fresh = typer.Typer()
+
+        @fresh.command(name="dummy")
+        def _dummy() -> None:
+            """Keep the app a multi-command group so the stub body runs."""
+
         monkeypatch.setattr(
             "rebrew.registry.entry_points",
             _fake_entry_points(**{"rebrew.commands": [("broken", "rebrew.no_such_module")]}),
@@ -784,7 +789,10 @@ class TestCliRegistry:
         names = [c.name for c in fresh.registered_commands]
         assert "broken" in names
         result = CliRunner().invoke(fresh, ["broken"])
-        assert result.exit_code == 2  # EXIT_ERROR — stub reports the missing dep
+        # Exit 2 alone also passes a Typer usage error; pin the stub body.
+        assert result.exit_code == 2, result.output  # EXIT_ERROR
+        assert "could not load 'rebrew.no_such_module'" in result.output
+        assert "No module named 'rebrew.no_such_module'" in result.output
 
     def test_registry_error_at_import_degrades_to_stub(
         self, monkeypatch: pytest.MonkeyPatch
@@ -801,13 +809,24 @@ class TestCliRegistry:
         )
 
         fresh = typer.Typer()
+
+        @fresh.command(name="dummy")
+        def _dummy() -> None:
+            """Keep the app a multi-command group so the stub body runs."""
+
         console = Console(stderr=True)
         ctx = Context()
         ctx.provide(CLI_SERVICE, fresh)
         ctx.provide(CONSOLE_SERVICE, console)
 
+        import importlib as _il
+
+        real_import_module = _il.import_module
+
         def _boom(name: str, *args: object, **kwargs: object) -> object:
-            raise RegistryError("duplicate toolchain registration 'x'")
+            if name in {"rebrew.diagnose", "rebrew.library.cli"}:
+                raise RegistryError("duplicate toolchain registration 'x'")
+            return real_import_module(name, *args, **kwargs)
 
         monkeypatch.setattr("rebrew.registry.importlib.import_module", _boom)
         activate(
@@ -828,8 +847,19 @@ class TestCliRegistry:
             ],
             ctx,
         )
-        assert CliRunner().invoke(fresh, ["somecmd"]).exit_code == 2
-        assert CliRunner().invoke(fresh, ["somegroup"]).exit_code == 2
+        # The patch must be gone for invocation: a global ``import_module``
+        # replacement breaks CliRunner's lazy resolution, so the stub never
+        # ran standalone (exit 1, RegistryError escaping) and this test only
+        # passed behind earlier tests that had imported the commands.
+        monkeypatch.undo()
+        cmd = CliRunner().invoke(fresh, ["somecmd"])
+        assert cmd.exit_code == 2, cmd.output
+        assert "could not load 'rebrew.diagnose'" in cmd.output
+        assert "duplicate toolchain registration" in cmd.output
+        grp = CliRunner().invoke(fresh, ["somegroup"])
+        assert grp.exit_code == 2, grp.output
+        assert "could not load 'rebrew.library.cli'" in grp.output
+        assert "duplicate toolchain registration" in grp.output
 
     def test_duplicate_does_not_shadow_builtin(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A colliding plugin must NOT replace the packaged command.
@@ -842,12 +872,12 @@ class TestCliRegistry:
 
         @fresh.command(name="test")
         def _packaged_test() -> None:
-            """packaged command"""
+            """Packaged command."""
             ran.append("packaged")
 
         @fresh.command(name="other")
         def _other() -> None:
-            """keeps the app a multi-command group"""
+            """Keeps the app a multi-command group."""
 
         monkeypatch.setattr(
             "rebrew.registry.entry_points",
@@ -865,6 +895,11 @@ class TestCliRegistry:
         """A module:attr plugin of the wrong kind (non-callable single
         command) degrades to a stub instead of bricking registration."""
         fresh = typer.Typer()
+
+        @fresh.command(name="dummy")
+        def _dummy() -> None:
+            """Keep the app a multi-command group so the stub body runs."""
+
         _install_fake_module(monkeypatch, "wrong_kind_plugin", not_a_command=42)
         monkeypatch.setattr(
             "rebrew.registry.entry_points",
@@ -876,13 +911,20 @@ class TestCliRegistry:
         names = [c.name for c in fresh.registered_commands]
         assert "wrongkind" in names
         result = CliRunner().invoke(fresh, ["wrongkind"])
-        assert result.exit_code == 2
+        assert result.exit_code == 2, result.output
+        assert "could not load 'wrong_kind_plugin'" in result.output
+        assert "bad CLI plugin 'wrongkind'" in result.output
 
     def test_multi_wrong_kind_plugin_degrades_to_stub(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A non-Typer-app object in rebrew.multicommands degrades to a stub."""
         fresh = typer.Typer()
+
+        @fresh.command(name="dummy")
+        def _dummy() -> None:
+            """Keep the app a multi-command group so the stub body runs."""
+
         _install_fake_module(monkeypatch, "wrong_kind_multi", not_an_app=42)
         monkeypatch.setattr(
             "rebrew.registry.entry_points",
@@ -892,7 +934,9 @@ class TestCliRegistry:
         )
         _activate_cli_plugins(fresh)
         result = CliRunner().invoke(fresh, ["wrongmulti"])
-        assert result.exit_code == 2
+        assert result.exit_code == 2, result.output
+        assert "could not load 'wrong_kind_multi'" in result.output
+        assert "bad CLI plugin 'wrongmulti'" in result.output
 
 
 class TestFlagSetRegistry:
@@ -1102,7 +1146,8 @@ class TestFlagSetRegistry:
         finally:
             lock.release()
         assert done.wait(5.0), "snapshot never returned after the lock was released"
-        reader.join()
+        reader.join(timeout=5)
+        assert not reader.is_alive(), "snapshot reader thread still running"
         assert returned[0] == ({"genprofile": []}, {"genprofile": {"quick": []}})
 
     def test_bad_provider_skipped(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2413,6 +2458,64 @@ class TestConcurrentEntryPoints:
             assert registry._entry_points_snapshot is not None
         finally:
             registry._entry_points_snapshot = old
+
+    def test_slow_scan_does_not_overwrite_fresh_listing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A scan paused across a plugin install must not publish its stale listing."""
+        import os
+        import threading
+        import time
+
+        from thread_util import join_all
+
+        from rebrew import registry
+
+        (tmp_path / "a-1.dist-info").mkdir()
+        monkeypatch.setattr(sys, "path", [str(tmp_path)])
+        with registry._IMPORT_DIRECTORY_LOCK:
+            registry._IMPORT_DIRECTORY_CONTENTS.clear()
+        real_scandir = os.scandir
+        paused = threading.Event()
+        release = threading.Event()
+        first = [True]
+
+        def slow_scandir(path: Any) -> Any:
+            entries = list(real_scandir(path))
+            if first[0] and str(path) == str(tmp_path):
+                first[0] = False
+                paused.set()
+                release.wait(timeout=10)
+
+            class _Ctx:
+                def __enter__(self) -> Any:
+                    return iter(entries)
+
+                def __exit__(self, *args: object) -> bool:
+                    return False
+
+            return _Ctx()
+
+        monkeypatch.setattr(registry.os, "scandir", slow_scandir)
+        result: dict[str, Any] = {}
+
+        def _reader() -> None:
+            result["fp"] = registry._sys_path_fingerprint()
+
+        thread = threading.Thread(target=_reader, daemon=True)
+        thread.start()
+        assert paused.wait(timeout=10)
+        (tmp_path / "b-2.dist-info").mkdir()
+        # Nudge the directory mtime past the slow scan's stamp tick.
+        future = time.time_ns() + 2_000_000_000
+        os.utime(tmp_path, ns=(future, future))
+        fresh = registry._sys_path_fingerprint()
+        assert "b-2.dist-info" in [m[0] for m in fresh[0][2]]
+        release.set()
+        join_all([thread])
+        assert "b-2.dist-info" in [m[0] for m in result["fp"][0][2]]
+        again = registry._sys_path_fingerprint()
+        assert "b-2.dist-info" in [m[0] for m in again[0][2]]
 
 
 def test_project_outputs_do_not_rescan_installed_distributions(

@@ -29,6 +29,7 @@ __all__ = [
     "rank_source_candidates",
     "registry",
     "same_va_preview_rows",
+    "score_gap_at_least",
     "signature_for",
     "sizeless_dest_vas",
     "sizeless_warning",
@@ -81,6 +82,19 @@ def cross_match(
     }
 
 
+def score_gap_at_least(top: float, other: float, gap: float) -> bool:
+    """``top - other >= gap`` in decimal, not binary float subtraction.
+
+    Scores are floored decimals (6dp); their binary difference can land a
+    hair below an exact gap (9.99983 - 4.99983 is 4.999999999999999 in
+    float), flipping a matched verdict to ambiguous. Subtracting the
+    shortest-repr decimals keeps an exact gap at the gate.
+    """
+    from decimal import Decimal
+
+    return Decimal(repr(top)) - Decimal(repr(other)) >= Decimal(repr(gap))
+
+
 def rank_source_candidates(
     dest_sigs: dict[int, dict[str, Any]],
     src_sigs: dict[int, dict[str, Any]],
@@ -107,7 +121,9 @@ def rank_source_candidates(
         verdict = "no-match"
         if ranked and ranked[0][0] >= min_score:
             second = ranked[1][0] if len(ranked) > 1 else -1.0
-            verdict = "matched" if ranked[0][0] - second >= min_gap else "ambiguous"
+            verdict = (
+                "matched" if score_gap_at_least(ranked[0][0], second, min_gap) else "ambiguous"
+            )
         yield d_va, ranked, verdict
 
 
@@ -164,7 +180,7 @@ def annotations_by_va(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
     Status comes from the metadata overlay (``rebrew-functions.toml`` via
     ``cfg.metadata_dir``); filepath is relative to ``cfg.reversed_dir``.
     """
-    from rebrew.metadata.bindings import read_source_bindings
+    from rebrew.metadata.bindings import iter_source_bindings
     from rebrew.metadata.functions import load_metadata
 
     out: dict[int, tuple[str, str]] = {}
@@ -172,15 +188,16 @@ def annotations_by_va(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
     module_name = target_module(cfg)
     project_root = getattr(cfg, "root", None)
     function_entries = load_metadata(metadata_dir, deepcopy=False)
-    for path in iter_sources(cfg.reversed_dir, cfg):
-        for ann in read_source_bindings(
-            path,
-            target_name=module_name,
-            base_dir=cfg.reversed_dir,
-            metadata_dir=metadata_dir,
-            project_root=project_root,
-            function_entries=function_entries,
-        ):
+    for _path, annos in iter_source_bindings(
+        list(iter_sources(cfg.reversed_dir, cfg)),
+        target=module_name,
+        base_dir=cfg.reversed_dir,
+        metadata_dir=metadata_dir,
+        project_root=project_root,
+        inventory_only=True,
+        function_entries=function_entries,
+    ):
+        for ann in annos:
             out[ann.va] = (getattr(ann, "status", "") or "", getattr(ann, "filepath", "") or "")
     return out
 
@@ -199,16 +216,23 @@ def target_bytes_by_va(cfg: ProjectConfig, vas: dict[int, int]) -> dict[int, byt
     Raises ``OSError`` / ``ValueError`` when the binary itself is missing or
     unparseable; only a VA whose own extraction fails is skipped.
     """
-    from rebrew.formats.binary_loader import extract_raw_bytes, load_binary
+    from rebrew.formats.binary_loader import extract_bytes_at_va, extract_raw_bytes, load_binary
 
     out: dict[int, bytes] = {}
-    if vas:
-        load_binary(cfg.target_binary)
+    if not vas:
+        return out
+    info = load_binary(cfg.target_binary)
+    use_fast = extract_raw_bytes.__module__ == "rebrew.formats.binary_loader"
     for va, size in vas.items():
-        try:
-            out[va] = extract_raw_bytes(cfg.target_binary, va, size)
-        except ValueError:
-            continue
+        if use_fast:
+            raw = extract_bytes_at_va(info, va, size, trim_padding=False)
+            if raw is not None:
+                out[va] = raw
+        else:
+            try:
+                out[va] = extract_raw_bytes(cfg.target_binary, va, size)
+            except ValueError:
+                continue
     return out
 
 
@@ -256,7 +280,7 @@ def sizeless_dest_vas(
         va
         for va, reg in entries.items()
         if (only_va is None or va == only_va)
-        and not int(reg.get("canonical_size") or 0)
+        and not (try_parse_int(reg.get("canonical_size") or 0) or 0)
         and eligible(va)
     ]
     return disasm_sizes(cfg, sizeless)
@@ -356,7 +380,7 @@ def library_vas(cfg: ProjectConfig) -> set[int]:
     bodies in GOLDTL's ``0x5e0000-0x64ffff`` band against GOLD's copies before
     this filter existed.
     """
-    from rebrew.metadata.bindings import library_inventory_bindings, read_source_bindings
+    from rebrew.metadata.bindings import library_bindings_for_file, library_inventory_bindings
     from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import iter_library_headers
 
@@ -364,23 +388,26 @@ def library_vas(cfg: ProjectConfig) -> set[int]:
     if reversed_dir is None:
         return set()
     modules = {preset_module_key(str(m)) for m in (getattr(cfg, "external_libs", None) or ())}
-    # Read the store once per header walk. Otherwise read_source_bindings repeats
-    # resolution and fingerprinting per header.
+    # Read the store once per header walk. Otherwise each header repeats
+    # resolution and fingerprinting.
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
     project_root = getattr(cfg, "root", None)
     out: set[int] = set()
     for path in iter_library_headers(reversed_dir, cfg):
-        for ann in read_source_bindings(
+        for ann in library_bindings_for_file(
             path,
             metadata_dir=cfg.metadata_dir,
             project_root=project_root,
             function_entries=function_entries,
+            inventory_only=True,
         ):
             kind = str(getattr(ann, "kind", "") or "").upper()
             module = preset_module_key(str(getattr(ann, "module", "") or ""))
             if kind == "LIBRARY" or module in modules:
                 out.add(ann.va)
-    for ann in library_inventory_bindings(cfg.metadata_dir, reversed_dir):
+    for ann in library_inventory_bindings(
+        cfg.metadata_dir, reversed_dir, function_entries=function_entries
+    ):
         out.add(ann.va)
     # ``library bind-source`` rows can name a vendored file outside reversed_dir
     # (references/zlib/deflate.c), which neither scan above reaches.
@@ -433,10 +460,12 @@ def unmatched_dest_bytes(
     if only_va is not None:
         entries = {only_va: entries.get(only_va, {})}
     candidates = {va: entry for va, entry in entries.items() if eligible(va)}
+    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12);
+    # a non-integral size falls back to the disassembly-derived extent below.
     vas = {
-        va: int(reg["canonical_size"])
+        va: size
         for va, reg in candidates.items()
-        if reg.get("canonical_size")
+        if (size := try_parse_int(reg.get("canonical_size") or 0) or 0) > 0
     }
     missing = list(candidates.keys() - vas.keys())
     if missing:
@@ -507,12 +536,13 @@ def same_va_preview_rows(
                 }
             )
         return rows, hashlib.sha256(b"").hexdigest()
-    from rebrew.formats.relocations import relocation_spans
+    from rebrew.formats.relocations import relocation_spans, spans_in_range
 
     try:
         spans = relocation_spans(dst_info)
     except NotImplementedError, ValueError:
         spans = []
+    span_starts = [address for address, _width in spans]
     for va in sorted(set(vas)):
         src_va = source_vas.get(va, va)
         src_code = src_bytes.get(src_va)
@@ -551,13 +581,7 @@ def same_va_preview_rows(
             verdict = "exact"
             message = "byte-identical at the same VA"
         else:
-            offsets = sorted(
-                {
-                    off - va
-                    for address, width in spans
-                    for off in range(max(va, address), min(va + size, address + width))
-                }
-            )
+            offsets = spans_in_range(spans, span_starts, va, size)
             if (
                 spans
                 and offsets

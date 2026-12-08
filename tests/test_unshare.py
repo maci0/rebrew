@@ -12,7 +12,7 @@ import subprocess
 import tarfile
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import pytest
 from session_cache import build_once
@@ -52,7 +52,7 @@ def _fake_execution(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[dic
     calls: list[dict[str, Any]] = []
 
     def command(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        profile = json.loads(Path(args[1]).read_text())
+        profile = json.loads(Path(args[1]).read_text(encoding="utf-8"))
         calls.append(profile)
         return subprocess.CompletedProcess(args, 0, "compiled", "")
 
@@ -229,7 +229,12 @@ class TestUnshareProfile:
         result = unshare.run_unshare(
             _IMAGE_ID, [], entrypoint=None, workdir=tmp_path, mounts=[], env={}, timeout=5
         )
+        # Exit 125 alone is also the helper's setup-failure code; the
+        # compiler's own stdout must survive untouched to prove this 125
+        # came from the compiler, not from a setup error reclassified.
         assert result.returncode == 125
+        assert result.stdout == "compiler failed"
+        assert result.stderr == ""
 
     def test_invalid_pin_precedes_preparation(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def unexpected() -> None:
@@ -324,12 +329,24 @@ class TestUnshareArchive:
 
 
 class TestHelperCacheProvenance:
-    """`_helper` records cc/epoch/json-c flags; a mismatch in any rebuilds."""
+    """`_helper` records cc/epoch/json-c flags; a mismatch in any rebuilds.
+
+    The manifest also records the resolved compiler binary's digest: an
+    in-place compiler rebuild keeping the same `--version` first line
+    changes the helper bytes, so path+version alone would reuse them.
+    """
 
     def _fake_toolchain(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, flags: list[str]
     ) -> list[list[str]]:
         builds: list[list[str]] = []
+        # A real file at the fake gcc path: `_helper` hashes the resolved
+        # compiler binary into its manifest, so the digest must be readable.
+        fake_bin = tmp_path / "fake-bin"
+        fake_bin.mkdir(exist_ok=True)
+        (fake_bin / "gcc").write_bytes(b"fake-gcc-v1")
+        (fake_bin / "cc").write_bytes(b"fake-gcc-v1")
+        (fake_bin / "pkg-config").write_bytes(b"fake-pkg-config")
 
         def command(args: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
             if args[1:2] == ["--version"]:
@@ -341,7 +358,7 @@ class TestHelperCacheProvenance:
             out.write_bytes(b"runner-bytes")
             return subprocess.CompletedProcess(args, 0, "", "")
 
-        monkeypatch.setattr(shutil, "which", lambda name: f"/fake/{name}")
+        monkeypatch.setattr(shutil, "which", lambda name: str(fake_bin / name))
         monkeypatch.setattr(unshare, "_command", command)
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
         monkeypatch.setattr(unshare, "backend_identity", lambda: "test-identity")
@@ -357,8 +374,10 @@ class TestHelperCacheProvenance:
         helper = unshare._helper(tmp_path)
         manifest = helper.parent / "sha256"
         digest = hashlib.sha256(b"runner-bytes").hexdigest()
+        gcc_path = tmp_path / "fake-bin" / "gcc"
+        cc_digest = hashlib.sha256(gcc_path.read_bytes()).hexdigest()
         assert manifest.read_text(encoding="utf-8") == (
-            f"{digest}\ncc=cc 1.0\nepoch=0\npkg={flags[0]}\npath=/fake/gcc\n"
+            f"{digest}\ncc=cc 1.0\nepoch=0\npkg={flags[0]}\npath={gcc_path}\nccsha256={cc_digest}\n"
         )
         # Same provenance: cache hit, no rebuild.
         assert unshare._helper(tmp_path) == helper
@@ -367,10 +386,29 @@ class TestHelperCacheProvenance:
         flags[0] = "-I/other/json-c -ljson-c"
         assert unshare._helper(tmp_path) == helper
         assert len(builds) == 2
-        assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\npath=/fake/gcc\n")
+        assert manifest.read_text(encoding="utf-8").endswith(
+            f"path={gcc_path}\nccsha256={cc_digest}\n"
+        )
+        # Compiler binary replaced in place (same path, same --version
+        # line): the digest mismatch alone must rebuild.
+        gcc_path.write_bytes(b"fake-gcc-v2")
+        assert unshare._helper(tmp_path) == helper
+        assert len(builds) == 3
+        cc_digest = hashlib.sha256(b"fake-gcc-v2").hexdigest()
+        assert manifest.read_text(encoding="utf-8").endswith(f"ccsha256={cc_digest}\n")
 
-    def test_three_line_manifest_without_pkg_rebuilds(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    @pytest.mark.parametrize(
+        "legacy_manifest",
+        [
+            "{digest}\ncc=cc 1.0\nepoch=0\n",
+            "{digest}\nlegacy\n",  # pre-provenance form: must not short-circuit
+            # Full pre-digest provenance: path+version match, but with no
+            # ccsha256 line the hit check must still rebuild once.
+            "{digest}\ncc=cc 1.0\nepoch=0\npkg={flags}\npath={gcc_path}\n",
+        ],
+    )
+    def test_legacy_manifest_without_pkg_rebuilds(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, legacy_manifest: str
     ) -> None:
         import hashlib
 
@@ -379,10 +417,17 @@ class TestHelperCacheProvenance:
         helper = unshare._helper(tmp_path)
         manifest = helper.parent / "sha256"
         digest = hashlib.sha256(b"runner-bytes").hexdigest()
-        manifest.write_text(f"{digest}\ncc=cc 1.0\nepoch=0\n", encoding="utf-8")
+        gcc_path = tmp_path / "fake-bin" / "gcc"
+        manifest.write_text(
+            legacy_manifest.format(digest=digest, flags=flags[0], gcc_path=gcc_path),
+            encoding="utf-8",
+        )
         assert unshare._helper(tmp_path) == helper
         assert len(builds) == 2
-        assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\npath=/fake/gcc\n")
+        cc_digest = hashlib.sha256(gcc_path.read_bytes()).hexdigest()
+        assert manifest.read_text(encoding="utf-8").endswith(
+            f"path={gcc_path}\nccsha256={cc_digest}\n"
+        )
 
 
 class TestUnshareCacheIdentity:
@@ -687,13 +732,31 @@ class TestUnshareNative:
             invoke(first, ["sleep"], timeout=1)
         # A child that called setsid must also stop: PID-namespace teardown,
         # rather than the caller's process-group kill alone, owns its lifetime.
+        # A single 0.1s sleep is flaky both ways: too short to prove the
+        # writer (20ms appends) is dead, and the heartbeat file may not
+        # have been flushed/created yet when first statted.  Poll for
+        # stability over several intervals, requiring growth was possible
+        # before the timeout (the sleep invoke above already ran 1s).
         heartbeat = first / "heartbeat"
         assert heartbeat.exists()
         import time
 
-        previous = heartbeat.stat().st_size
-        time.sleep(0.1)
-        assert heartbeat.stat().st_size == previous
+        size = heartbeat.stat().st_size
+        stable_checks = 0
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            time.sleep(0.2)
+            current = heartbeat.stat().st_size
+            if current == size:
+                stable_checks += 1
+                if stable_checks >= 3:
+                    break
+            else:
+                stable_checks = 0
+                size = current
+        assert stable_checks >= 3, (
+            f"heartbeat still growing after timeout kill: {heartbeat.stat().st_size}"
+        )
         assert list((cache / "rebrew/tmp").iterdir()) == []
 
 
@@ -794,7 +857,7 @@ class TestExecutionBackendConfig:
             commands.append(args)
             if "run" in args:
                 if "--cidfile" in args:
-                    Path(args[args.index("--cidfile") + 1]).write_text("c" * 64)
+                    Path(args[args.index("--cidfile") + 1]).write_text("c" * 64, encoding="utf-8")
                 raise subprocess.TimeoutExpired(args, 1)
             return subprocess.CompletedProcess(args, 0, "", "")
 
@@ -961,11 +1024,28 @@ class TestUnshareParentDeath:
                     signal.SIGINT if victim == "interrupt" else signal.SIGKILL,
                 )
                 caller.wait(timeout=_NATIVE_RUN_TIMEOUT)
-                # Detached descendants would continue appending after either parent died.
-                time.sleep(0.2)
+                # Detached descendants would continue appending after either
+                # parent died.  Two fixed 0.2s sleeps flakes on a loaded
+                # runner (a live writer just hasn't been scheduled) and
+                # proves little if it has.  Poll until the size is stable
+                # across three 0.2s intervals (writer appends every 20ms
+                # while alive), with a bounded deadline.
                 size = heartbeat.stat().st_size
-                time.sleep(0.2)
-                assert heartbeat.stat().st_size == size
+                stable_checks = 0
+                deadline = time.monotonic() + _NATIVE_RUN_TIMEOUT
+                while time.monotonic() < deadline:
+                    time.sleep(0.2)
+                    current = heartbeat.stat().st_size
+                    if current == size:
+                        stable_checks += 1
+                        if stable_checks >= 3:
+                            break
+                    else:
+                        stable_checks = 0
+                        size = current
+                assert stable_checks >= 3, (
+                    f"detached descendant still appending after parent death: {heartbeat.stat().st_size}"
+                )
             finally:
                 if caller.poll() is None:
                     caller.kill()
@@ -1397,6 +1477,61 @@ class TestSessionPoolReleaseRace:
             assert evicted not in pool._idle
             assert evicted not in pool._busy
 
+    def test_close_during_start_stops_the_started_worker(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import threading
+        import time
+
+        pool = unshare._SessionPool(1)
+        stopped: list[str] = []
+        started = threading.Event()
+        finish = threading.Event()
+        worker = unshare._SessionWorker.__new__(unshare._SessionWorker)
+        worker.key = object()  # type: ignore[assignment]
+        worker.stop = lambda: stopped.append("stop")  # type: ignore[method-assign]
+
+        def _construct(_key: object) -> unshare._SessionWorker:
+            started.set()
+            assert finish.wait(timeout=5)
+            return worker
+
+        monkeypatch.setattr(unshare, "_SessionWorker", _construct)
+        outcome: dict[str, Any] = {}
+
+        def _acquire() -> None:
+            try:
+                pool.acquire(object(), time.monotonic() + 30)  # type: ignore[arg-type]
+            except BaseException as exc:
+                outcome["error"] = exc
+
+        thread = threading.Thread(target=_acquire)
+        thread.start()
+        assert started.wait(timeout=5)
+        # close() runs while the worker is still being constructed: it must
+        # not return leaving that worker registered busy but never stopped
+        # (its helper process and bundle would outlive the pool).
+        close_done = threading.Event()
+
+        def _close() -> None:
+            pool.close()
+            close_done.set()
+
+        closer = threading.Thread(target=_close)
+        closer.start()
+        # close() waits out the in-flight start, so it cannot finish first.
+        assert not close_done.wait(timeout=0.2)
+        finish.set()
+        thread.join(timeout=5)
+        closer.join(timeout=5)
+        assert not thread.is_alive()
+        assert not closer.is_alive()
+        assert isinstance(outcome.get("error"), unshare.UnshareError)
+        assert stopped == ["stop"]
+        with pool._changed:
+            assert worker not in pool._busy
+            assert worker not in pool._idle
+
 
 class TestDecodeRequestTimeout:
     """A warm-session peer must not pin a worker with an unbounded timeout."""
@@ -1634,6 +1769,30 @@ class TestWarmSessions:
         scratch = Path(os.environ["XDG_CACHE_HOME"]) / "rebrew" / "tmp"
         assert list(scratch.glob("rebrew_sessions_*")) == []
 
+    def test_default_workers_reads_process_cpu_count_not_host_cpu_count(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Unset ``--workers`` sizes from CPUs the process may run on.
+
+        ``os.cpu_count()`` ignores affinity (taskset/cgroup cpuset): a process
+        pinned to fewer CPUs would mint warm sandboxes it can never run
+        concurrently.  ``_default_warm_workers`` reads
+        ``os.process_cpu_count()`` first, then ``sched_getaffinity``, falling
+        back to ``cpu_count`` only when both report nothing.
+        """
+        from rebrew.buildsys import cmake_tc
+
+        monkeypatch.setattr(os, "cpu_count", lambda: 16)
+        monkeypatch.setattr(os, "process_cpu_count", lambda: 2)
+        assert cmake_tc._default_warm_workers() == 2
+        monkeypatch.setattr(os, "process_cpu_count", lambda: None)
+        monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1})
+        assert cmake_tc._default_warm_workers() == 2
+        monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+        assert cmake_tc._default_warm_workers() == 16
+        monkeypatch.setattr(os, "cpu_count", lambda: None)
+        assert cmake_tc._default_warm_workers() == 1
+
     @pytest.mark.parametrize("compiler", ["", 'execution_backend = "docker"\n'])
     def test_refused_outside_an_unshare_project(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, compiler: str
@@ -1645,6 +1804,52 @@ class TestWarmSessions:
         result = CliRunner().invoke(app, ["build", "warm-sessions", "--", "true"])
         assert result.exit_code == 2
         assert 'execution_backend = "unshare"' in result.output
+
+    def test_default_workers_follow_affinity_not_machine_cpus(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A pinned process must not warm a full-machine set of sandboxes.
+
+        ``os.cpu_count()`` ignores affinity, so ``taskset -c 0-1`` still
+        defaulted to every CPU on the box. The default must come from the
+        CPUs this process may run on.
+        """
+        from rebrew.app.main import app
+
+        (tmp_path / "rebrew-project.toml").write_text('[compiler]\nexecution_backend = "unshare"\n')
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(os, "cpu_count", lambda: 32)
+        monkeypatch.delattr(os, "process_cpu_count", raising=False)
+        monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1})
+        seen: list[int] = []
+
+        def _serve(command: list[str], *, workers: int) -> int:
+            seen.append(workers)
+            return 0
+
+        monkeypatch.setattr("rebrew.compiler.unshare.serve_sessions", _serve)
+        result = CliRunner().invoke(app, ["build", "warm-sessions", "--", "true"])
+        assert result.exit_code == 0, result.output
+        assert seen == [2]
+
+    def test_explicit_workers_override_affinity(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from rebrew.app.main import app
+
+        (tmp_path / "rebrew-project.toml").write_text('[compiler]\nexecution_backend = "unshare"\n')
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1})
+        seen: list[int] = []
+
+        def _serve(command: list[str], *, workers: int) -> int:
+            seen.append(workers)
+            return 0
+
+        monkeypatch.setattr("rebrew.compiler.unshare.serve_sessions", _serve)
+        result = CliRunner().invoke(app, ["build", "warm-sessions", "--workers", "3", "--", "true"])
+        assert result.exit_code == 0, result.output
+        assert seen == [3]
 
 
 @pytest.mark.parametrize("mode", [0o755, 0o555], ids=["writable", "readonly"])
@@ -1689,7 +1894,7 @@ def test_wineprefix_seed_uses_native_runner_and_waits(
     calls = []
 
     def command(args, **kwargs):
-        profile = json.loads(Path(args[1]).read_text())
+        profile = json.loads(Path(args[1]).read_text(encoding="utf-8"))
         calls.append(profile)
         assert profile["process"]["args"] == [
             "/bin/sh",
@@ -2087,10 +2292,10 @@ class TestAnswerReceiveTimeout:
         calls: list[float | None] = []
 
         class _WedgedSocket:
-            def __enter__(self) -> _WedgedSocket:
+            def __enter__(self) -> Self:
                 return self
 
-            def __exit__(self, *args: Any) -> None:
+            def __exit__(self, *args: object) -> None:
                 return None
 
             def settimeout(self, value: float | None) -> None:
@@ -2113,7 +2318,7 @@ class TestAnswerReceiveTimeout:
         with pytest.raises(unshare.UnshareError, match="did not accept"):
             unshare._run_in_session("/tmp/fake.sock", request)
         # settimeout ran before connect, so the connect itself is bounded.
-        assert calls and calls[0] is not None and calls[0] > 7
+        assert calls == [7 + unshare._SESSION_ANSWER_GRACE_S]
 
 
 class TestMemfdFile:

@@ -17,7 +17,7 @@ Contributor environments from `make setup` include the extra. The
 | Task | Route |
 | --- | --- |
 | Preview and exchange fields with a local BinSync state directory | [`rebrew sync`](CLI.md#rebrew-sync) |
-| Exchange a Git-backed state directory with collaborators | [`rebrew binsync push` and `pull`](#umbrella-rebrew-binsync-pushpullsummaryinitdiffoverlay) |
+| Exchange a Git-backed state directory with collaborators | [`rebrew binsync push`](CLI.md#rebrew-binsync-push) and [`pull`](CLI.md#rebrew-binsync-pull) |
 | Read, write, or compare raw state files | [`rebrew binsync`](CLI.md#rebrew-binsync) export, import, and diff |
 
 ## Init: `rebrew binsync init <state-dir>`
@@ -26,8 +26,9 @@ Creates the git envelope upstream BinSync's `Client` requires. rebrew writes
 BinSync-format files, but upstream resolves the state root from a git repo
 whose `binsync/__root__` branch root commit carries `.gitignore` (`.git/*`)
 and `binary_hash` (the target binary's MD5), plus a `binsync/<user>` branch
-created from that root. Without it, `_get_or_init_binsync_repo` raises "not a
-BinSync repo".
+created from that root. Without it, `is_binsync_repo` in
+`rebrew.binsync.repo` is false and rebrew treats the directory as a plain
+(unversioned) state tree.
 
 ```bash
 rebrew binsync init ./binsync_state
@@ -98,6 +99,14 @@ rebrew binsync overlay ./binsync_state       # apply related-target evidence
   metadata untouched.
 
 `init`, `push`, and `pull` accept `--user NAME` using the precedence above.
+
+Every git child rebrew runs for BinSync inherits the operator's environment, so
+a deploy key passed as `GIT_SSH_COMMAND="ssh -i key"` or `GIT_SSH`, an askpass
+helper (`GIT_ASKPASS`, `SSH_ASKPASS`) or `GIT_PROXY_COMMAND` reaches
+`push --git-push` and `pull`. What a received state directory can set is pinned
+on the command line (`core.sshCommand=ssh`, hooks, fsmonitor) or refused (other
+config keys, `info/attributes`); `GIT_SSH` rides as the equivalent
+`GIT_SSH_COMMAND` because the `core.sshCommand` pin outranks it.
 `pull` also accepts `--create-missing`, `--accept-binsync`, and `--accept-local`
 with the same meanings as raw import.
 
@@ -462,7 +471,7 @@ CONFLICT 0x10001000: local=_OldName vs binsync=_NewName
 ### Examples
 
 For a catalog-known VA with no local binding, a meaningful incoming name is
-eligible for `proposed_missing`. Pass `--create-missing` to materialize a `STUB`.
+eligible for a `new_function` row in import's `proposed` list. Pass `--create-missing` to materialize a `STUB`.
 
 ```bash
 # Preview what would be imported
@@ -552,7 +561,7 @@ for divergence, blocked reconciliation, or deletions requiring resolution.
 - **Prototypes**: BinSync `[header].type` vs local prototype (whitespace-normalized)
 - **Globals**: `global_vars.toml` labels missing or renamed locally
 - **New in BinSync**: catalog-known functions with meaningful incoming names
-  and no local binding, also reported by import as `proposed_missing`
+  and no local binding, also reported by import as `new_function` rows in `proposed`
 - **Types, locals, comments, and deletions**: shared field rules identify incoming, outgoing, and conflicting changes
 - **Freshness**: manifest schema/input/artifact digests and canonical origin/verification freshness in JSON `health`
 
@@ -568,8 +577,10 @@ rebrew binsync diff ./state --module SERVER    # one module only
 
 This table covers `rebrew binsync export`, `import`, `diff`, and `overlay`.
 `diff` is read-only and takes `--target`, `--module`, and `--json`. For
-`init`, `push`, and `pull` options, see the
-[Git-backed commands](#umbrella-rebrew-binsync-pushpullsummaryinitdiffoverlay).
+`init`, `push`, and `pull` options, see
+[`rebrew binsync init`](CLI.md#rebrew-binsync-init),
+[`push`](CLI.md#rebrew-binsync-push), and
+[`pull`](CLI.md#rebrew-binsync-pull).
 
 | Flag | Effect |
 |---|---|
@@ -579,11 +590,11 @@ This table covers `rebrew binsync export`, `import`, `diff`, and `overlay`.
 | `--json` | Machine-readable output |
 | `--git` (export only) | Stage + `git commit` the state directory after writing |
 | `--clean` (export only) | Delete orphan `functions/<hex>.toml` no longer in the catalog/annotations |
-| `--user NAME` (export only) | Set the BinSync state user |
+| `--user NAME` | Set the BinSync state user (export, init, push, pull) |
 | `--from`, `--fields` (overlay only) | Select the source target and field categories |
-| `--min-score`, `--min-gap` (overlay only) | Require a minimum structural score and lead over the runner-up (defaults 95 and 5) |
-| `--create-missing` (import only) | Create STUB files for catalog-known BinSync functions with no local annotation |
-| `--accept-binsync`, `--accept-local` (import, overlay) | Resolve field conflicts using BinSync or local values |
+| `--min-score`, `--min-gap` (overlay only) | Require a minimum structural score and lead over the runner-up (defaults 95.0 and 5.0) |
+| `--create-missing` | Create STUB files for catalog-known BinSync functions with no local annotation (import, pull) |
+| `--accept-binsync`, `--accept-local` | Resolve field conflicts using BinSync or local values (import, pull, overlay) |
 
 ---
 
@@ -643,7 +654,7 @@ graph TD
 - **Catalog-only functions**: `rebrew binsync diff` health lists their `name`
   and `size` as pending push, because its local view holds annotations only.
   A meaningful incoming name can appear in `new_in_binsync`. Import proposes
-  it in `proposed_missing` until `--create-missing` creates a `STUB`.
+  it as a `new_function` row in `proposed` until `--create-missing` creates a `STUB`.
 - **Struct layouts** with unknown members, conflicting definitions or unresolved
   scope are omitted from outgoing state (see [Structs](#structs)); existing
   remote layouts and shared history are preserved.

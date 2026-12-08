@@ -320,8 +320,15 @@ def parse_import_table(binary_path: Path) -> dict[int, str]:
 
 def find_import_stubs(binary_path: Path) -> dict[int, str]:
     """``{stub_va: api_name}`` for the import stubs :func:`find_import_stub_slots` finds."""
+    # One table parse shared with the slot scan: ``find_import_stub_slots``
+    # re-reads the same cached records, but each ``parse_imports`` copies
+    # every record; on a multi-MB image with hundreds of imports that was
+    # paid twice per call (plus once more in ``parse_import_table``).
     table = parse_import_table(binary_path)
-    return {va: table[slot] for va, slot in find_import_stub_slots(binary_path).items()}
+    return {
+        va: table[slot]
+        for va, slot in _find_import_stub_slots_with_table(binary_path, table).items()
+    }
 
 
 def find_import_stub_slots(binary_path: Path) -> dict[int, int]:
@@ -347,7 +354,11 @@ def find_import_stub_slots(binary_path: Path) -> dict[int, int]:
     The slot, not the name, identifies the import: every import by ordinal
     is named ``ordinal_<N>``, so ordinal N of two DLLs shares one name.
     """
-    table = parse_import_table(binary_path)
+    return _find_import_stub_slots_with_table(binary_path, parse_import_table(binary_path))
+
+
+def _find_import_stub_slots_with_table(binary_path: Path, table: dict[int, str]) -> dict[int, int]:
+    """``find_import_stub_slots`` over a caller-parsed import *table*."""
     if not table:
         return {}
     from rebrew.formats.binary_loader import load_binary
@@ -437,15 +448,14 @@ def _disasm_x86_plt_stubs(
     import capstone
     from capstone.x86 import X86_INS_JMP, X86_OP_MEM, X86_REG_EBX, X86_REG_RIP
 
-    from rebrew.formats.binary_loader import capstone_config_for
+    from rebrew.formats.binary_loader import capstone_config_for, capstone_handle
 
     if info.arch:
         cs_arch, cs_mode = capstone_config_for(info)
     else:
         cs_arch = capstone.CS_ARCH_X86
         cs_mode = capstone.CS_MODE_64 if info.pointer_size == 8 else capstone.CS_MODE_32
-    cs = capstone.Cs(cs_arch, cs_mode)
-    cs.detail = True
+    cs = capstone_handle(cs_arch, cs_mode, detail=True)
     stubs: dict[int, int] = {}
     endbr_va: int | None = None
     endbr_end = 0
@@ -484,7 +494,6 @@ def _disasm_mips_plt_stubs(
     valid_slots: set[int],
 ) -> dict[int, int]:
     """Disassemble a MIPS ``.MIPS.stubs`` / ``.plt`` section for GOT slot targets."""
-    import capstone
     from capstone.mips import (
         MIPS_INS_ADDIU,
         MIPS_INS_JALR,
@@ -497,11 +506,10 @@ def _disasm_mips_plt_stubs(
         MIPS_REG_GP,
     )
 
-    from rebrew.formats.binary_loader import capstone_config_for
+    from rebrew.formats.binary_loader import capstone_config_for, capstone_handle
 
     cs_arch, cs_mode = capstone_config_for(info)
-    cs = capstone.Cs(cs_arch, cs_mode)
-    cs.detail = True
+    cs = capstone_handle(cs_arch, cs_mode, detail=True)
     gp_val = _elf_gp_value(binary_path, info)
     stubs: dict[int, int] = {}
     hi_regs: dict[int, tuple[int, int]] = {}

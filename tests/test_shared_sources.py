@@ -22,6 +22,18 @@ from rebrew.config import ConfigWarning, ProjectConfig
 CC = b"\xcc"
 
 
+def _fake_run_factory(captured: dict[str, Any]):
+    mini_obj = (Path(__file__).parent / "fixtures" / "mini.obj").read_bytes()
+
+    def _fake_run(cmd, **kw):
+        captured["cmd"] = cmd
+        cwd = Path(kw.get("cwd", "."))
+        (cwd / "cand.obj").write_bytes(mini_obj)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    return _fake_run
+
+
 def _image_built(profile: str) -> bool:
     """True when the profile's docker image is built locally (the tests below
     run real compiles through the image)."""
@@ -388,17 +400,9 @@ class TestDefinesCompile:
         from rebrew.matcher.compiler import build_candidate_obj_only
 
         captured: dict[str, list[str]] = {}
-        mini_obj = (Path(__file__).parent / "fixtures" / "mini.obj").read_bytes()
-
-        def _fake_run(cmd, **kw):
-            captured["cmd"] = cmd
-            import pathlib
-
-            cwd = pathlib.Path(kw.get("cwd", "."))
-            (cwd / "cand.obj").write_bytes(mini_obj)
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-        monkeypatch.setattr("rebrew.matcher.compiler.run_process_group", _fake_run)
+        monkeypatch.setattr(
+            "rebrew.matcher.compiler.run_process_group", _fake_run_factory(captured)
+        )
 
         cfg = SimpleNamespace(defines=["V2"], root=tmp_path)
         build_candidate_obj_only(
@@ -460,14 +464,17 @@ class TestDefinesCompile:
             profile="hostcc",
             cfg=SimpleNamespace(defines=[], root=tmp_path),
         )
-        assert "-I" not in captured["cmd"] or not any(f in {"-I", "/I"} for f in captured["cmd"])
+        assert captured.get("cmd"), "raw-path compile never invoked the compiler"
+        # Joined forms count too: production emits `-I<dir>` as one argv
+        # element, so an exact-element check passes on `-I/tmp/...`.
+        assert not any(f.startswith(("-I", "/I")) for f in captured["cmd"]), captured["cmd"]
 
     def test_flag_sweep_refused_for_posix(self) -> None:
         """The flag sweep needs a registered flag database for the profile —
         a posix-style plugin toolchain without one would get the MSVC combo
         fallback (every combo invalid for that compiler); it must refuse
         loudly instead of silently wasting compiles.  (gcc/clang/mingw-16.2.0 now
-        sweep normally — they ship posix flag axes.)"""
+        sweep normally — they ship posix flag axes.)."""
         import pytest
 
         from rebrew.matcher.compiler import flag_sweep
@@ -707,17 +714,9 @@ class TestSharedLibraryHeaderCoverage:
         from rebrew.matcher.compiler import build_candidate_obj_only
 
         captured: dict[str, list[str]] = {}
-        mini_obj = (Path(__file__).parent / "fixtures" / "mini.obj").read_bytes()
-
-        def _fake_run(cmd, **kw):
-            captured["cmd"] = cmd
-            import pathlib
-
-            cwd = pathlib.Path(kw.get("cwd", "."))
-            (cwd / "cand.obj").write_bytes(mini_obj)
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-        monkeypatch.setattr("rebrew.matcher.compiler.run_process_group", _fake_run)
+        monkeypatch.setattr(
+            "rebrew.matcher.compiler.run_process_group", _fake_run_factory(captured)
+        )
 
         shared = tmp_path / "src" / "shared"
         shared.mkdir(parents=True)

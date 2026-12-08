@@ -1,23 +1,23 @@
 """Build source fixtures with address anchors and explicit canonical metadata."""
 
-from typing import Any, SupportsIndex, override
+from typing import Any, Self, SupportsIndex, override
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
 import pytest
 
-from rebrew.c_syntax.parser import find_c_function_definitions, find_extern_variables
-from rebrew.metadata.anchors import parse_address_anchors
-from rebrew.metadata.bindings import derive_c_symbol
-from rebrew.metadata.data import record_data_rows, set_data_fields_batch
-from rebrew.metadata.document import parse_metadata_key, qualified_key
-from rebrew.metadata.functions import (
+lazy from rebrew.c_syntax.parser import find_c_function_definitions, find_extern_variables
+lazy from rebrew.metadata.anchors import parse_address_anchors
+lazy from rebrew.metadata.bindings import derive_c_symbol
+lazy from rebrew.metadata.data import record_data_rows, set_data_fields_batch
+lazy from rebrew.metadata.document import parse_metadata_key, qualified_key
+lazy from rebrew.metadata.functions import (
     get_entry,
     identity_file,
     record_function_rows,
     update_statuses_batch,
 )
-from rebrew.workspace.config import walk_up_to_root
+lazy from rebrew.workspace.config import walk_up_to_root
 
 _pytest_basetemp: Path | None = None
 
@@ -171,7 +171,7 @@ class SourceFixture(str):
 
     metadata_fields: dict[str, dict[str, Any]]
 
-    def __new__(cls, text: str, metadata_fields: dict[str, dict[str, Any]]) -> SourceFixture:
+    def __new__(cls, text: str, metadata_fields: dict[str, dict[str, Any]]) -> Self:
         instance = super().__new__(cls, text)
         instance.metadata_fields = metadata_fields
         return instance

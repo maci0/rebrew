@@ -25,11 +25,12 @@ def review_pairs(
         raise AngrAnalysisError(
             f"BinDiff could not compare {source} and {destination}: {exc}"
         ) from exc
-    src_obj, dst_obj = src.project.loader.main_object, dst.project.loader.main_object
+    src_obj: Any = src.project.loader.main_object
+    dst_obj: Any = dst.project.loader.main_object
     pairs = {
         s: d
         for s, d in diff.function_matches
-        if src_obj.contains_addr(s) and dst_obj.contains_addr(d)  # type: ignore[no-untyped-call]
+        if src_obj.contains_addr(s) and dst_obj.contains_addr(d)
     }
     by_dst = {d: s for s, d in pairs.items()}
     src_graph = src.project.kb.functions.callgraph

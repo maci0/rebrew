@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from parse_util import assert_scan_parses_once
 
 from rebrew.metadata.functions import PROVENANCE_TAGS
 
@@ -66,22 +67,7 @@ def _stamped_tags() -> set[str]:
 class TestProvenanceVocabulary:
     def test_tag_scan_parses_each_file_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A second call does not parse. The count does not move with load."""
-        _stamped_tags.cache_clear()
-        parses = 0
-        real_parse = ast.parse
-
-        def counting(source: str, *args: Any, **kwargs: Any) -> ast.AST:
-            nonlocal parses
-            parses += 1
-            tree: ast.AST = real_parse(source, *args, **kwargs)
-            return tree
-
-        monkeypatch.setattr(ast, "parse", counting)
-        first = _stamped_tags()
-        once = parses
-        assert once > 0
-        assert _stamped_tags() is first
-        assert parses == once
+        assert_scan_parses_once(monkeypatch, _stamped_tags)
 
     def test_every_stamped_tag_is_declared(self) -> None:
         """A writer may not stamp a tag ``rebrew lint`` would report against."""
@@ -193,17 +179,19 @@ class TestStampTimezone:
         aware = datetime(2026, 1, 2, 5, 4, 5, tzinfo=timezone(timedelta(hours=2)))
         assert stamp_now(aware) == "2026-01-02T03:04:05+00:00"
 
-    def test_source_date_epoch_pins_the_default_stamp(
+    def test_the_default_stamp_ignores_the_build_epoch(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # The metadata seam must honor the same reproducible-builds epoch as
-        # utc_now_iso, or a replayed write lands a fresh wall-clock updated_at.
+        # updated_at records when the write happened; the build epoch pins
+        # build outputs only.
+        from datetime import UTC, datetime
+
         from rebrew.metadata.document import stamp_now
 
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
-        assert stamp_now(None, timespec="seconds") == "1970-01-01T00:00:00+00:00"
-        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1767225600")
-        assert stamp_now(None, timespec="seconds") == "2026-01-01T00:00:00+00:00"
+        before = datetime.now(UTC).replace(microsecond=0)
+        stamped = datetime.fromisoformat(stamp_now(None, timespec="seconds"))
+        assert stamped.timestamp() >= before.timestamp()
 
 
 class TestUtcFromEpochNs:

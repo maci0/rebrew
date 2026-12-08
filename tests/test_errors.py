@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from parse_util import assert_scan_parses_once
 from stmt_walk import iter_statements
 
 from rebrew.compiler.recompile_client import RecompileError
@@ -54,7 +55,10 @@ def _exception_classes() -> list[tuple[Path, ast.ClassDef]]:
     """
     all_classes: list[tuple[Path, ast.ClassDef]] = []
     for path in sorted(_package_root().rglob("*.py")):
-        tree = ast.parse(path.read_text(), filename=str(path))
+        text = path.read_text()
+        if "class " not in text:
+            continue
+        tree = ast.parse(text, filename=str(path))
         for node in iter_statements(tree):
             if isinstance(node, ast.ClassDef):
                 all_classes.append((path, node))
@@ -153,22 +157,7 @@ class TestHierarchyCoverage:
 
     def test_exception_scan_parses_each_file_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A second call does not parse. The count does not move with load."""
-        _exception_classes.cache_clear()
-        parses = 0
-        real_parse = ast.parse
-
-        def counting(source: str, *args: Any, **kwargs: Any) -> ast.AST:
-            nonlocal parses
-            parses += 1
-            tree: ast.AST = real_parse(source, *args, **kwargs)
-            return tree
-
-        monkeypatch.setattr(ast, "parse", counting)
-        first = _exception_classes()
-        once = parses
-        assert once > 0
-        assert _exception_classes() is first
-        assert parses == once
+        assert_scan_parses_once(monkeypatch, _exception_classes)
 
     def test_no_public_error_escapes_rebrew_error(self) -> None:
         classes = _exception_classes()
@@ -246,6 +235,9 @@ class TestSerializationRoundTrip:
     def test_every_public_error_class_round_trips(self) -> None:
         import rebrew.errors as err_mod
 
+        # Non-vacuity: an emptied _LAZY_ERRORS passed the loop without
+        # round-tripping a single error class.
+        assert err_mod._LAZY_ERRORS, "_LAZY_ERRORS is empty"
         for name in err_mod._LAZY_ERRORS:
             cls = getattr(err_mod, name)
             original = cls("boom", **_REQUIRED_KEYWORDS.get(name, {}))
@@ -310,6 +302,31 @@ class TestSerializationRoundTrip:
         # list of ``str`` on a rebuilt error (the declared ``list[Path]``
         # describes the raised one). Both name the same sources.
         assert [str(f) for f in rebuilt.files] == ["src/a.c", "src/b.c"]
+
+    def test_a_nonfinite_float_field_serializes_as_absent(self) -> None:
+        """``to_dict`` is JSON-safe: inf/nan (unrepresentable in JSON) read
+        as ``None`` so a strict ``allow_nan=False`` dumps cannot raise."""
+        from rebrew.compiler.recompile_client import RecompileError
+
+        original = RecompileError(
+            "throttled", kind="http", retry_after=float("inf"), error_code="slow_down"
+        )
+        payload = original.to_dict()
+
+        # Non-finite reads as unmeasured: the constructor drops it to None
+        # and to_dict omits None fields, so the key is absent (or None).
+        assert original.retry_after is None
+        assert payload.get("retry_after") is None
+        assert json.dumps(payload, allow_nan=False)
+
+    def test_ops_retry_after_caps_hostile_waits(self) -> None:
+        """A child reply naming 1e308 s caps at one day, not a 309-digit header."""
+        from rebrew.ops.core import RETRY_AFTER_MAX_SECONDS, OpsError
+
+        for wait in (1e308, 10**400, RETRY_AFTER_MAX_SECONDS + 1):
+            assert OpsError("x", retry_after=wait).retry_after == RETRY_AFTER_MAX_SECONDS
+        assert OpsError("x", retry_after=30.2).retry_after == 31
+        assert OpsError("x", retry_after=0).retry_after is None
 
     def test_a_registry_conflict_keeps_its_origin(self) -> None:
         from rebrew.registry import RegistryError

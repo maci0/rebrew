@@ -12,6 +12,7 @@ rows and keeps the existing ``source`` table.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -24,7 +25,6 @@ lazy import typing
 lazy import unicodedata
 lazy from collections.abc import Callable
 lazy from datetime import UTC, datetime
-lazy from itertools import chain
 
 lazy import tomlkit
 
@@ -37,6 +37,7 @@ lazy from rebrew.metadata.document import (
     build_metadata_doc,
     build_metadata_key_index,
     clear_metadata_doc_cache,
+    delete_metadata_entries,
     load_metadata_doc,
     load_metadata_for_write,
     parse_stamp,
@@ -180,11 +181,6 @@ __all__ = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 def resolve_metadata_dir(directory: Path | str | Any) -> Path:
     """Resolve *directory* to a :class:`pathlib.Path`, extracting ``cfg.metadata_dir`` if given config."""
     if isinstance(directory, Path):
@@ -233,6 +229,7 @@ def load_metadata(
     directory: Path | str | Any,
     *,
     deepcopy: bool = True,
+    slim: bool = False,
 ) -> dict[tuple[str, int], dict[str, Any]]:
     """Load ``rebrew-functions.toml`` and its ``.d/*.toml`` fragments from *directory*.
 
@@ -249,9 +246,15 @@ def load_metadata(
     Pass ``deepcopy=False`` only for read-only consumers that must not
     mutate the returned mapping (or any nested entry dict).
 
+    When *slim* is True, inventory-only callers that never read
+    ``verification`` or ``status_history`` may be served from the compact
+    ``.slim.json`` projection sidecar unless the full table is already warm
+    in memory.
+
     Args:
         directory: The metadata root directory (``cfg.metadata_dir``), path string, or config.
         deepcopy: Isolate the returned mapping from the process cache.
+        slim: Allow reading the compact projection omitting ``verification``/``status_history``.
 
     """
     dir_path = resolve_metadata_dir(directory)
@@ -269,6 +272,7 @@ def load_metadata(
         deepcopy=deepcopy,
         known_fields=_KNOWN_METADATA_FIELDS,
         resolved=True,
+        slim=slim,
     )
 
 
@@ -298,7 +302,7 @@ def save_metadata(
     path = (dir_path / METADATA_FILENAME).resolve()
     safe = {key: {f: toml_safe(v) for f, v in entry.items()} for key, entry in data.items()}
     with metadata_write_lock(dir_path, METADATA_FILENAME):
-        if expected_hash != "":
+        if expected_hash:
             current = metadata_store(path).digest()
             if current != expected_hash:
                 raise ValueError(f"{path} changed since its rows were reviewed")
@@ -332,7 +336,7 @@ def get_entry(directory: Path | str | Any, va: int, module: str) -> dict[str, An
 
     """
     entry = load_metadata(directory, deepcopy=False).get((unicodedata.normalize("NFC", module), va))
-    return copy.deepcopy(entry) if entry else {}
+    return clone_plain(entry) if entry else {}
 
 
 def _require_module(module: str) -> None:
@@ -430,77 +434,97 @@ SYNC_FIELD_RULES: dict[str, dict[str, tuple[str, str]]] = {
 }
 
 
+# ``SYNC_FIELD_RULES`` is the live table plugins/tests mutate; caching its
+# flattening at import pins origins validation to import-time rules and
+# races concurrent mutation. Derive per call from the current table.
+def _origin_fields() -> frozenset[str]:
+    return frozenset(name for rules in SYNC_FIELD_RULES.values() for name in rules)
+
+
+_VERIF_REQUIRED: frozenset[str] = frozenset({"status", "writer", "input_hash"})
+_VERIF_COUNT_FIELDS: tuple[str, ...] = (
+    "aligned_pairs",
+    "target_instructions",
+    "candidate_instructions",
+    "hunks",
+)
+_VERIF_NON_STR: frozenset[str] = frozenset({"similarity", *_VERIF_COUNT_FIELDS})
+_VERIF_WRITERS: frozenset[str] = frozenset({"test", "verify"})
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
+# Fast-path for already-canonical UTC ISO-8601 timestamps (days 01..28 never
+# depend on month length or leap years; days 29..31 fall through to parse_stamp).
+_UTC_ISO_FAST_RE = re.compile(
+    r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00\Z"
+)
+_ALL_VERIF_STATUSES: frozenset[str] | None = None
+_ALL_VERIF_STATUSES_LOCK = threading.Lock()
+_METADATA_FIELDS_LOWER: frozenset[str] = frozenset(f.lower() for f in METADATA_FIELDS)
+
+
 def validate_provenance_table(key: str, value: Any) -> Any:
     """Validate durable evidence or per-field external origins at the write boundary."""
+    global _ALL_VERIF_STATUSES
     if not isinstance(value, dict):
         raise ValueError(f"{key} must be a table")
     if key == "origins":
-        origin_fields = {name for rules in SYNC_FIELD_RULES.values() for name in rules}
+        origin_fields = _origin_fields()
         for field, origin in value.items():
             if not isinstance(field, str) or field not in origin_fields:
                 raise ValueError(f"unknown origin field {field!r}")
-            if not isinstance(origin, dict) or any(
-                not isinstance(k, str) or not isinstance(v, str) for k, v in origin.items()
-            ):
+            if not isinstance(origin, dict):
                 raise ValueError(f"origin for {field!r} must contain string facts")
+            for k, v in origin.items():
+                if not isinstance(k, str) or not isinstance(v, str):
+                    raise ValueError(f"origin for {field!r} must contain string facts")
     elif key == "verification":
-        required = {"status", "writer", "input_hash"}
-        if not required <= value.keys() or any(
-            not isinstance(v, str)
-            for k, v in value.items()
-            if k
-            not in {
-                "similarity",
-                "aligned_pairs",
-                "target_instructions",
-                "candidate_instructions",
-                "hunks",
-            }
-        ):
+        if not value.keys() >= _VERIF_REQUIRED:
             raise ValueError("verification requires string status, writer and input_hash")
+        for k, v in value.items():
+            if k not in _VERIF_NON_STR and not isinstance(v, str):
+                raise ValueError("verification requires string status, writer and input_hash")
         if "similarity" in value:
             validate_metadata_field("similarity", value["similarity"])
-        for count in ("aligned_pairs", "target_instructions", "candidate_instructions", "hunks"):
+        for count in _VERIF_COUNT_FIELDS:
             # isinstance, not type(): rows read through tomlkit hold int subclasses.
-            if count in value and (
-                isinstance(value[count], bool)
-                or not isinstance(value[count], int)
-                or value[count] < 0
-            ):
-                raise ValueError(f"verification {count} must be a non-negative int")
-        if len(value["input_hash"]) != 64 or any(
-            c not in "0123456789abcdef" for c in value["input_hash"]
-        ):
+            if count in value:
+                cval = value[count]
+                if isinstance(cval, bool) or not isinstance(cval, int) or cval < 0:
+                    raise ValueError(f"verification {count} must be a non-negative int")
+        if _HEX64_RE.match(value["input_hash"]) is None:
             raise ValueError("verification input_hash must be a SHA256 digest")
-        if value["writer"] not in {"test", "verify"}:
+        if value["writer"] not in _VERIF_WRITERS:
             raise ValueError("verification evidence is produced only by test/verify")
-        # Evidence describes the row's STATUS, and readers compare the two
-        # spellings for equality (current_similarity, lint similarity check),
-        # so persist the same canonical vocabulary: alias-folded and known
-        # to one of the two stores (function KNOWN_STATUSES or data
-        # DATA_STATUSES, which share no owner here).  Local import: data
-        # imports this module's field types.
-        evidence_status = workspace_canonical_status(value["status"])
-        if not evidence_status:
-            raise ValueError("verification requires a non-empty status")
-        from rebrew.metadata.data import DATA_STATUSES
+        raw_status = value["status"]
+        if _ALL_VERIF_STATUSES is None:
+            with _ALL_VERIF_STATUSES_LOCK:
+                if _ALL_VERIF_STATUSES is None:
+                    from rebrew.metadata.data import DATA_STATUSES
 
-        if evidence_status not in KNOWN_STATUSES | DATA_STATUSES:
-            raise ValueError(
-                f"unknown verification STATUS {evidence_status!r} "
-                f"(expected one of {sorted(KNOWN_STATUSES | DATA_STATUSES)})"
-            )
-        if evidence_status != value["status"]:
+                    _ALL_VERIF_STATUSES = KNOWN_STATUSES | DATA_STATUSES
+        if raw_status in _ALL_VERIF_STATUSES:
+            evidence_status = raw_status
+        else:
+            evidence_status = workspace_canonical_status(raw_status)
+            if not evidence_status:
+                raise ValueError("verification requires a non-empty status")
+            if evidence_status not in _ALL_VERIF_STATUSES:
+                raise ValueError(
+                    f"unknown verification STATUS {evidence_status!r} "
+                    f"(expected one of {sorted(_ALL_VERIF_STATUSES)})"
+                )
+        if evidence_status != raw_status:
             value = {**value, "status": evidence_status}
         if "linked_image" in value and not portable_path_parts(value["linked_image"]):
             raise ValueError("verification linked_image must be a path inside the project")
         if "measured_at" in value:
-            # A zone-less or offset spelling names a different instant (or
-            # none) to every reader that compares stamps as text, so only an
-            # aware stamp survives the write boundary, normalized to UTC
-            # like status_history changed_at.
-            stamp = parse_stamp(str(value["measured_at"]), field="verification measured_at")
-            value = {**value, "measured_at": stamp.astimezone(UTC).isoformat()}
+            measured_at = value["measured_at"]
+            if not (isinstance(measured_at, str) and _UTC_ISO_FAST_RE.match(measured_at)):
+                # A zone-less or offset spelling names a different instant (or
+                # none) to every reader that compares stamps as text, so only an
+                # aware stamp survives the write boundary, normalized to UTC
+                # like status_history changed_at.
+                stamp = parse_stamp(str(measured_at), field="verification measured_at")
+                value = {**value, "measured_at": stamp.astimezone(UTC).isoformat()}
     return value
 
 
@@ -529,7 +553,7 @@ def record_verification(
     return True
 
 
-def validate_metadata_field(key: str, value: Any) -> Any:
+def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False) -> Any:
     """Validate *value* for lower-case TOML *key*; return the value to store.
 
     Raises :class:`ValueError` on an unknown key or a wrongly-typed value.
@@ -538,27 +562,36 @@ def validate_metadata_field(key: str, value: Any) -> Any:
     passes other spellings through (the merge layer treats them as unknown).
     Callers may pass mixed-case keys; they are normalized to lower-case for
     the type table (stored keys are always lower-case).
+    Pass ``validate_only=True`` for read-only linters that discard the return
+    value and do not need deep copies or history normalization.
     """
-    # casefold, not lower: this is a case-insensitive comparison against a
-    # fixed ASCII vocabulary, and lower() misses spellings casefold folds
-    # (``ſtatus`` -> ``status``; lower() leaves U+017F intact, so the key
-    # reads as unknown).  Stored keys stay the ASCII table spelling.
-    key = key.casefold()
-    if key.upper() not in METADATA_FIELDS:
-        raise ValueError(
-            f"unknown metadata field {key!r} (expected one of {sorted(METADATA_FIELDS)})"
-        )
+    # Fast-path already-canonical lowercase keys; otherwise casefold so
+    # non-ASCII spellings (``ſtatus`` -> ``status``) still fold.
+    if key not in _METADATA_FIELDS_LOWER:
+        key = key.casefold()
+        if key not in _METADATA_FIELDS_LOWER:
+            raise ValueError(
+                f"unknown metadata field {key!r} (expected one of {sorted(METADATA_FIELDS)})"
+            )
     if key == "similarity":
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
             raise ValueError("similarity must be a numeric percentage between 0 and 100")
         return value
     if key == "status_history":
+        if validate_only:
+            _validate_status_history_readonly(value)
+            return value
         return _merge_status_history(value, [])
     if key == "native_identity":
         from rebrew.metadata.native_identity import validate_native_identity
 
         return validate_native_identity(value)
     if key == "binding_history":
+        if validate_only:
+            from rebrew.metadata.binding_history import validated_history
+
+            validated_history({"binding_history": value})
+            return value
         from rebrew.metadata.binding_history import validate_binding_history
 
         return validate_binding_history(value)
@@ -581,6 +614,8 @@ def validate_metadata_field(key: str, value: Any) -> Any:
     if key == "status":
         if not isinstance(value, str):
             raise ValueError(f"status must be str, got {type(value).__name__}")
+        if value == "" or value in KNOWN_STATUSES:
+            return value
         # Persisted STATUS is canonical: upper-case, alias-folded, and in
         # KNOWN_STATUSES — same gate update_statuses_batch applies to
         # new_status and validate_data_field applies to data rows.  Without
@@ -888,27 +923,70 @@ _HISTORY_RETENTION = 10000
 _HISTORY_REPLAY_WINDOW_SECONDS = 300
 
 
+_HISTORY_EVENT_KEYS: frozenset[str] = frozenset(
+    {"old_status", "new_status", "changed_at", "updated_by"}
+)
+_HISTORY_STATUSES: frozenset[str] = KNOWN_STATUSES | {"UNKNOWN"}
+
+
+def _validate_status_history_readonly(value: Any) -> None:
+    """Validate *value* as a status_history list without copying, sorting, or formatting."""
+    if not isinstance(value, list):
+        raise ValueError("status_history must be an array")
+    keys_expected = _HISTORY_EVENT_KEYS
+    valid_statuses = _HISTORY_STATUSES
+    for row in value:
+        if not isinstance(row, dict) or row.keys() != keys_expected:
+            raise ValueError(
+                "status history requires old_status, new_status, changed_at and updated_by"
+            )
+        old_s = row["old_status"]
+        new_s = row["new_status"]
+        changed_at = row["changed_at"]
+        updated_by = row["updated_by"]
+        if (
+            not isinstance(old_s, str)
+            or not isinstance(new_s, str)
+            or not isinstance(changed_at, str)
+            or not isinstance(updated_by, str)
+        ):
+            raise ValueError("status history facts must be strings")
+        if old_s and old_s not in valid_statuses:
+            raise ValueError(f"unknown history status {old_s!r}")
+        if new_s and new_s not in valid_statuses:
+            raise ValueError(f"unknown history status {new_s!r}")
+        parse_stamp(changed_at, field="status history changed_at")
+
+
 def _history_event(row: Any) -> dict[str, str]:
-    if not isinstance(row, dict) or set(row) != {
-        "old_status",
-        "new_status",
-        "changed_at",
-        "updated_by",
-    }:
+    if not isinstance(row, dict) or row.keys() != _HISTORY_EVENT_KEYS:
         raise ValueError(
             "status history requires old_status, new_status, changed_at and updated_by"
         )
-    if any(not isinstance(value, str) for value in row.values()):
+    old_s = row["old_status"]
+    new_s = row["new_status"]
+    changed_at = row["changed_at"]
+    updated_by = row["updated_by"]
+    if (
+        not isinstance(old_s, str)
+        or not isinstance(new_s, str)
+        or not isinstance(changed_at, str)
+        or not isinstance(updated_by, str)
+    ):
         raise ValueError("status history facts must be strings")
-    row = {
-        key: ("UNKNOWN" if key in {"old_status", "new_status"} and value == "" else value)
-        for key, value in row.items()
+    old_norm = "UNKNOWN" if old_s == "" else old_s
+    new_norm = "UNKNOWN" if new_s == "" else new_s
+    if old_norm not in _HISTORY_STATUSES:
+        raise ValueError(f"unknown history status {old_norm!r}")
+    if new_norm not in _HISTORY_STATUSES:
+        raise ValueError(f"unknown history status {new_norm!r}")
+    stamp = parse_stamp(changed_at, field="status history changed_at")
+    return {
+        "old_status": old_norm,
+        "new_status": new_norm,
+        "changed_at": stamp.astimezone(UTC).isoformat(),
+        "updated_by": updated_by,
     }
-    for key in ("old_status", "new_status"):
-        if row[key] not in KNOWN_STATUSES | {"UNKNOWN"}:
-            raise ValueError(f"unknown history status {row[key]!r}")
-    stamp = parse_stamp(row["changed_at"], field="status history changed_at")
-    return {**row, "changed_at": stamp.astimezone(UTC).isoformat()}
 
 
 def _merge_status_history(old: Any, new: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -924,9 +1002,12 @@ def _merge_status_history(old: Any, new: list[dict[str, str]]) -> list[dict[str,
         key = tuple(sorted(row.items()))
         if key not in unique:
             unique[key] = row
-    deduped = sorted(
-        unique.values(), key=lambda row: (row["changed_at"], tuple(sorted(row.items())))
-    )
+    # Reuse the dedup keys as the tiebreak instead of recomputing
+    # tuple(sorted(row.items())) per comparison.
+    deduped = [
+        row
+        for _key, row in sorted(unique.items(), key=lambda item: (item[1]["changed_at"], item[0]))
+    ]
     merged: list[dict[str, str]] = []
     last_seen: dict[tuple[str, str, str], datetime] = {}
     for row in deduped:
@@ -1103,7 +1184,11 @@ def identity_file(filepath: Path | str, metadata_dir: Path | str) -> str:
     """
     rel = Path(os.path.relpath(filepath, metadata_dir))
     if rel.parts[:1] == ("..",):
-        resolved = Path(os.path.relpath(Path(filepath).resolve(), Path(metadata_dir).resolve()))
+        # resolved_path memoizes the per-row resolves a batch listing pays
+        # for every source outside the metadata root.
+        resolved = Path(
+            os.path.relpath(resolved_path(Path(filepath)), resolved_path(Path(metadata_dir)))
+        )
         if resolved.parts[:1] != ("..",):
             return unicodedata.normalize("NFC", resolved.as_posix())
     # NFC: an NFD filename from a decomposing volume must equal the NFC
@@ -1271,23 +1356,13 @@ def delete_entries_batch(metadata_dir: Path | str | Any, targets: list[tuple[str
     path = (dir_path / METADATA_FILENAME).resolve()
     if not metadata_store(path).exists():
         return 0
-    removed = 0
     # Validate all targets before deleting any entry.
     for module, va in targets:
         if not module:
             raise ValueError(f"entry delete missing module: {(module, va)!r}")
     with metadata_write_lock(dir_path, METADATA_FILENAME):
         doc = load_metadata_for_write(path, "metadata", known_fields=_KNOWN_METADATA_FIELDS)
-        key_index = build_metadata_key_index(doc)
-        for module, va in targets:
-            va_int = int(va)
-            norm_mod = unicodedata.normalize("NFC", str(module))
-            toml_key = resolve_metadata_key(doc, norm_mod, va_int, index=key_index)
-            if toml_key not in doc:
-                continue
-            del doc[toml_key]
-            key_index.pop((norm_mod, va_int), None)
-            removed += 1
+        removed = delete_metadata_entries(doc, targets)
         if removed:
             stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
             metadata_store(path).write(doc, "metadata")
@@ -1394,9 +1469,8 @@ def update_field(
         now: Instant the ``updated_at`` stamp records, for a run replaying its
             own writes (see :func:`stamp_provenance`).  Unset reads the wall clock.
 
-    Raises:
-        ValueError: If *key* is ``"status"`` — use :func:`update_source_status`.
-        ValueError: If *key* is unknown or *value* has the wrong type.
+    A *key* of ``"status"`` is rejected (use :func:`update_source_status`);
+    an unknown key or a wrongly typed *value* is rejected by validation.
 
     """
     key = key.casefold()
@@ -1526,9 +1600,9 @@ def update_source_status(
         updated_by: Provenance tag for the write (``test``/``verify``/``prove``/
             ``binsync-import``/``intake``/``match``/``import-splat``).  Recorded as
             ``updated_by`` with a UTC ``updated_at`` timestamp.
-        verification: Comparison evidence retained independently of ordinary edits.
         now: Instant that timestamp records, for a run replaying its own
             writes (see :func:`stamp_provenance`).  Unset reads the wall clock.
+        verification: Comparison evidence retained independently of ordinary edits.
 
     Returns:
         ``True`` when the entry changed, including verification-only updates
@@ -1536,9 +1610,8 @@ def update_source_status(
         current or the policy refused it. Callers coordinating another write
         can read the stored status to distinguish those cases.
 
-    Raises:
-        ValueError: If *module* is empty — nothing would be written (the
-            loader only reads qualified ``MODULE.0xVA`` keys).
+    An empty *module* writes nothing (the loader only reads qualified
+    ``MODULE.0xVA`` keys) and is rejected before the write.
 
     """
     _require_module(module)
@@ -1608,7 +1681,6 @@ def update_statuses_batch(
     path = (dir_path / METADATA_FILENAME).resolve()
     changed = 0
     with metadata_write_lock(dir_path, METADATA_FILENAME):
-        # Single read for the whole batch
         doc = load_metadata_for_write(path, "metadata", known_fields=_KNOWN_METADATA_FIELDS)
         key_index = build_metadata_key_index(doc)
 
@@ -1723,7 +1795,6 @@ def update_statuses_batch(
                 status_outcomes[update_index] = True
             changed += 1
 
-        # Single write for the whole batch
         if changed:
             stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
             metadata_store(path).write(doc, "metadata")
@@ -1766,112 +1837,176 @@ def merge_into_binding(ann: SourceBinding, directory: Path | str | Any) -> Sourc
 _BINDING_ATOMIC_TYPES = frozenset({str, int, float, bool, bytes, type(None)})
 
 
-def apply_metadata_entry(ann: SourceBinding, entry: dict[str, Any]) -> None:
+def _copy_flat_or_clone(value: dict[Any, Any], *, deep_fallback: bool) -> dict[Any, Any]:
+    """Fast shallow copy for plain dicts of atomic values (or nested flat string dicts)."""
+    if type(value) is dict:
+        all_atomic = True
+        for k, v in value.items():
+            if type(k) not in _BINDING_ATOMIC_TYPES or type(v) not in _BINDING_ATOMIC_TYPES:
+                all_atomic = False
+                break
+        if all_atomic:
+            return value.copy()
+        if not deep_fallback:
+            out: dict[Any, Any] = {}
+            for k, v in value.items():
+                if type(v) is dict:
+                    flat = True
+                    for sk, sv in v.items():
+                        if type(sk) is not str or type(sv) is not str:
+                            flat = False
+                            break
+                    out[k] = v.copy() if flat else clone_plain(v)
+                else:
+                    out[k] = clone_plain(v)
+            return out
+    return copy.deepcopy(value) if deep_fallback else clone_plain(value)
+
+
+def apply_metadata_entry(
+    ann: SourceBinding,
+    entry: dict[str, Any],
+    *,
+    include_evidence: bool = True,
+) -> None:
     """Overlay one ``{field: value}`` metadata *entry* onto *ann* in place.
 
     Used by :func:`merge_into_binding` and the binding loaders, which can load
-    a store once and apply its rows to multiple definitions.
+    a store once and apply its rows to multiple definitions. Pass
+    ``include_evidence=False`` for inventory-only scans that do not read
+    ``origins``, ``verification``, ``locals``, ``comments``, or
+    ``prove_constraints``.
     """
-    for field in ("origins", "verification"):
-        value = entry.get(field)
-        if isinstance(value, dict):
-            if type(value) is dict and _BINDING_ATOMIC_TYPES.issuperset(
-                map(type, chain(value, value.values()))
-            ):
-                setattr(ann, field, value.copy())
-            else:
-                setattr(ann, field, copy.deepcopy(value))
+    if include_evidence:
+        origins = entry.get("origins")
+        if isinstance(origins, dict):
+            ann.origins = _copy_flat_or_clone(origins, deep_fallback=False)
 
-    if "size" in entry:
-        try:
-            ann.size = as_metadata_int(entry["size"])
-        except (ValueError, TypeError) as exc:
-            # Leaving ann.size at 0 makes every later size comparison read the
-            # extent as genuinely unknown, and the run classifies the function
-            # MISSING_SIZE with nothing saying a value was dropped.
-            logger.warning(
-                "rebrew-functions.toml size for %s[0x%x] is not an integer (%r: %s); "
-                "leaving the annotation's own size",
-                getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
-                getattr(ann, "va", 0) or 0,
-                entry["size"],
-                exc,
-            )
+        verification = entry.get("verification")
+        if isinstance(verification, dict):
+            ann.verification = _copy_flat_or_clone(verification, deep_fallback=True)
 
-    if "cflags" in entry:
-        ann.cflags = str(entry["cflags"])
+    raw_size = entry.get("size")
+    if raw_size is not None or "size" in entry:
+        if type(raw_size) is int:
+            ann.size = raw_size
+        else:
+            try:
+                ann.size = as_metadata_int(raw_size)
+            except (ValueError, TypeError) as exc:
+                # Leaving ann.size at 0 makes every later size comparison read the
+                # extent as genuinely unknown, and the run classifies the function
+                # MISSING_SIZE with nothing saying a value was dropped.
+                logger.warning(
+                    "rebrew-functions.toml size for %s[0x%x] is not an integer (%r: %s); "
+                    "leaving the annotation's own size",
+                    getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                    getattr(ann, "va", 0) or 0,
+                    raw_size,
+                    exc,
+                )
 
-    if "toolchain" in entry:
-        ann.toolchain = str(entry["toolchain"])
+    cflags = entry.get("cflags")
+    if cflags is not None or "cflags" in entry:
+        ann.cflags = cflags if type(cflags) is str else str(cflags)
 
-    if "status" in entry:
-        ann.status = canonical_status(str(entry["status"]))
+    toolchain = entry.get("toolchain")
+    if toolchain is not None or "toolchain" in entry:
+        ann.toolchain = toolchain if type(toolchain) is str else str(toolchain)
 
-    if "blocker" in entry:
-        ann.blocker = str(entry["blocker"])
+    status = entry.get("status")
+    if status is not None or "status" in entry:
+        if type(status) is str and status in KNOWN_STATUSES:
+            ann.status = status
+        else:
+            ann.status = canonical_status(str(status))
+
+    blocker = entry.get("blocker")
+    if blocker is not None or "blocker" in entry:
+        ann.blocker = blocker if type(blocker) is str else str(blocker)
 
     if "blocker_delta" in entry:
         raw = entry["blocker_delta"]
-        try:
-            ann.blocker_delta = as_metadata_int(raw)
-        except (ValueError, TypeError) as exc:
-            # Dropping the delta unrecorded makes prove classify the function
-            # as undocumented, with nothing in the run saying a value was lost.
-            logger.warning(
-                "rebrew-functions.toml blocker_delta for %s[0x%x] is not an integer (%r: %s); "
-                "the annotation carries no delta",
-                getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
-                getattr(ann, "va", 0) or 0,
-                raw,
-                exc,
-            )
-            ann.blocker_delta = None
+        if type(raw) is int:
+            ann.blocker_delta = raw
+        else:
+            try:
+                ann.blocker_delta = as_metadata_int(raw)
+            except (ValueError, TypeError) as exc:
+                # Dropping the delta unrecorded makes prove classify the function
+                # as undocumented, with nothing in the run saying a value was lost.
+                logger.warning(
+                    "rebrew-functions.toml blocker_delta for %s[0x%x] is not an integer (%r: %s); "
+                    "the annotation carries no delta",
+                    getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                    getattr(ann, "va", 0) or 0,
+                    raw,
+                    exc,
+                )
+                ann.blocker_delta = None
 
-    if "note" in entry:
-        ann.note = str(entry["note"])
+    note = entry.get("note")
+    if note is not None or "note" in entry:
+        ann.note = note if type(note) is str else str(note)
 
-    if "ghidra" in entry:
-        ann.ghidra = str(entry["ghidra"])
+    ghidra = entry.get("ghidra")
+    if ghidra is not None or "ghidra" in entry:
+        ann.ghidra = ghidra if type(ghidra) is str else str(ghidra)
 
     if "analysis" in entry and not ann.note:
-        ann.note = str(entry["analysis"])
+        analysis = entry["analysis"]
+        ann.note = analysis if type(analysis) is str else str(analysis)
 
     # METADATA_FIELD_TYPES admits str | int | bool; str() keeps the value comparable
     # to the raw entry, and the SKIP check reads the falsy spellings itself.
-    if "skip" in entry:
-        ann.skip = str(entry["skip"])
+    skip = entry.get("skip")
+    if skip is not None or "skip" in entry:
+        ann.skip = skip if type(skip) is str else str(skip)
 
-    if "globals" in entry:
-        raw_g = entry["globals"]
+    raw_g = entry.get("globals")
+    if raw_g is not None:
         if isinstance(raw_g, list):
-            ann.globals_list = [str(g) for g in raw_g]
+            ann.globals_list = [g if type(g) is str else str(g) for g in raw_g]
         elif isinstance(raw_g, str):
             ann.globals_list = [g.strip() for g in raw_g.split(",") if g.strip()]
 
-    if "locals" in entry:
-        raw_locals = entry["locals"]
+    if include_evidence:
+        raw_locals = entry.get("locals")
         if isinstance(raw_locals, dict):
-            ann.locals = {str(k): copy.deepcopy(v) for k, v in raw_locals.items()}
+            ann.locals = {
+                k if type(k) is str else str(k): clone_plain(v) for k, v in raw_locals.items()
+            }
 
-    if "comments" in entry:
-        raw_comments = entry["comments"]
+        raw_comments = entry.get("comments")
         if isinstance(raw_comments, dict):
-            ann.comments = {str(k): copy.deepcopy(v) for k, v in raw_comments.items()}
+            ann.comments = {
+                k if type(k) is str else str(k): clone_plain(v) for k, v in raw_comments.items()
+            }
 
-    for field in ("source", "struct", "callers"):
-        if field in entry:
-            setattr(ann, field, str(entry[field]))
+    src_val = entry.get("source")
+    if src_val is not None or "source" in entry:
+        ann.source = src_val if type(src_val) is str else str(src_val)
 
-    if "prove_constraints" in entry:
-        raw_pc = entry["prove_constraints"]
+    struct_val = entry.get("struct")
+    if struct_val is not None or "struct" in entry:
+        ann.struct = struct_val if type(struct_val) is str else str(struct_val)
+
+    callers_val = entry.get("callers")
+    if callers_val is not None or "callers" in entry:
+        ann.callers = callers_val if type(callers_val) is str else str(callers_val)
+
+    if include_evidence:
+        raw_pc = entry.get("prove_constraints")
         if isinstance(raw_pc, dict):
-            ann.prove_constraints = copy.deepcopy(raw_pc)
+            ann.prove_constraints = clone_plain(raw_pc)
 
-    if "updated_by" in entry:
-        ann.updated_by = str(entry["updated_by"])
+    updated_by = entry.get("updated_by")
+    if updated_by is not None or "updated_by" in entry:
+        ann.updated_by = updated_by if type(updated_by) is str else str(updated_by)
 
-    if "updated_at" in entry:
-        ann.updated_at = str(entry["updated_at"])
+    updated_at = entry.get("updated_at")
+    if updated_at is not None or "updated_at" in entry:
+        ann.updated_at = updated_at if type(updated_at) is str else str(updated_at)
 
 
 #: Marks a GA run with a register-allocation or instruction-encoding residual.
@@ -1914,8 +2049,7 @@ def as_metadata_int(value: Any) -> int:
 # metadata which lives only at cfg.metadata_dir.
 
 
-#: File name of the per-library override (looked up by walking up from the
-#: function's directory toward the project root).
+#: See the section note above; discovery walks up from the function's directory.
 LIBRARY_METADATA_FILE = "rebrew-libraries.toml"
 
 
@@ -2110,7 +2244,7 @@ def parse_library_metadata(path: Path) -> dict[str, Any]:
     the input fields, including an explicit unknown ``toolchain``. Parsed
     documents are cached by the selected backend's fingerprint.
     """
-    key = str(path.resolve())
+    key = str(resolved_path(path))
     store = metadata_store(path)
     try:
         fp = store.fingerprint()

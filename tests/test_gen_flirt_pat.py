@@ -865,15 +865,22 @@ class TestParseCoffObjReal:
             for at in range(symtab, len(blob))
             for value in (0x00, 0x7F, 0xFF)
         ]
+        checked = 0
         for variant in variants:
             try:
                 rows = list(parse_coff_obj(variant))
             except ValueError:
                 continue
+            checked += len(rows)
             for row in rows:
                 assert len(row.code) >= 4
                 assert all(0 <= at < len(row.code) for at in row.relocations)
                 assert all(0 < at < len(row.code) for at in row.labels)
+        # Non-vacuity: the untruncated members of `variants` (every
+        # symbol-table corruption, and truncations past the code) parse
+        # today, so a parser regression that refused every variant with
+        # ValueError must not pass with zero rows checked.
+        assert checked > 0
 
     def test_tiny_blob_returns_nothing(self) -> None:
         from rebrew.library.gen_flirt_pat import parse_coff_obj

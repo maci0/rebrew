@@ -34,7 +34,10 @@ covers it), never treated as a zero load.  ``--timings-dir`` reads the
 balancing records from a separate directory (CI restores the last run's
 upload artifact there, since a fresh runner has no previous run beside
 the output) and leaves them untouched; without it the previous run's
-records in ``--out-dir`` are read, then cleared for this run's.
+records in ``--out-dir`` are read, then cleared for this run's. The
+whole-suite ``junit-test.xml`` ``make test`` writes beside them also
+balances (never proves a file ran, never cleared here), so the
+pre-push hook's durations feed the next local coverage run.
 
 Usage: coverage_shards.py --fail-under PERCENT [--shards N] [--out-dir DIR]
        [--timings-dir DIR]
@@ -45,12 +48,16 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fnmatch
 import math
+import os
 import statistics
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
+from typing import IO
 from xml.etree import ElementTree as ET
 
 #: Shards when ``--shards`` is not given: the CPUs of CI's ``ubuntu-24.04``
@@ -69,6 +76,14 @@ SHARD_TIMEOUT_S = 10 * 60
 
 #: Bound for the final slipcover merge (seconds of file I/O, no tests).
 MERGE_TIMEOUT_S = 600
+
+#: Maximum age of a balancing record (seconds). CI uploads carry a 14-day
+#: retention, and a local ``build/coverage`` record outlives that; without
+#: a bound a months-old record keeps balancing shards long after the
+#: suite it measured changed, and the gate cannot tell a fresh balance
+#: from a stale one. Older than this reads as no reuse (named on
+#: stderr, size fallback), like an unreadable record.
+TIMING_MAX_AGE_S = 14 * 24 * 60 * 60
 
 
 def _wait_bounded(proc: subprocess.Popen[bytes], timeout: float) -> int:
@@ -93,10 +108,26 @@ def shard_wait_timeout(deadline: float, now: float) -> float:
     return max(0.0, deadline - now) if now < deadline else 1.0
 
 
-#: Directories pytest skips while recursing from a testpath (its default
-#: ``norecursedirs``).  ``.*`` covers dot-directories; the rest are build
-#: and cache trees a test file must never be collected from.
-_NO_RECURSE = frozenset({"build", "dist", "__pycache__", ".tox", ".venv", "node_modules"})
+#: Directory patterns pytest skips while recursing from a testpath: its
+#: default ``norecursedirs`` (pyproject sets no override) plus the
+#: unconditional ``__pycache__`` ignore in ``pytest_ignore_collect``,
+#: verified in ``test_discovery_mirrors_pytest_norecursedirs`` against a
+#: real ``--collect-only`` run.  ``.*`` covers dot-directories
+#: (``.tox``, ``.venv``); the rest are build and cache trees pytest
+#: never collects from, so listing a file there as a shard would prove
+#: a run that never happens.
+_NO_RECURSE = (
+    "__pycache__",
+    "*.egg",
+    ".*",
+    "_darcs",
+    "build",
+    "CVS",
+    "dist",
+    "node_modules",
+    "venv",
+    "{arch}",
+)
 
 
 def discover_test_files(tests_dir: Path) -> list[Path]:
@@ -113,8 +144,9 @@ def discover_test_files(tests_dir: Path) -> list[Path]:
         for path in tests_dir.rglob("*.py")
         if (path.name.startswith("test_") or path.name.endswith("_test.py"))
         and not any(
-            part in _NO_RECURSE or (part.startswith(".") and part not in {".", ".."})
+            fnmatch.fnmatch(part, pattern)
             for part in path.relative_to(tests_dir).parts[:-1]
+            for pattern in _NO_RECURSE
         )
     ]
     return sorted(found)
@@ -200,11 +232,63 @@ def _resolve_classname(root: Path, classname: str) -> Path | None:
     return None
 
 
+def _shard_records(out_dir: Path) -> list[Path]:
+    """Shard junit records only: ``junit-<digits>.xml``.
+
+    ``make test-one`` writes ``junit-test-one.xml`` into the same
+    ``build/coverage/`` directory; counting it here mixed a single-file
+    run's times into shard weights and proved this gate's files ran
+    from a record this gate never wrote.
+    """
+    return sorted(
+        record
+        for record in out_dir.glob("junit-*.xml")
+        if record.stem.removeprefix("junit-").isdigit()
+    )
+
+
+#: Gauges whose records may balance shards: this gate's own
+#: ``junit-<digits>.xml``, plus ``make test``'s whole-suite
+#: ``junit-test.xml`` -- the pre-push hook's only full-suite timing
+#: record. Naming it here lets a local ``make coverage`` after the
+#: hook balance by durations instead of byte size; a partial
+#: ``make test-one`` record still never counts, and ``make test``'s
+#: record never proves a file ran (only shard records do that).
+_TIMING_RECORDS = frozenset({"junit-test.xml"})
+
+
+def _timing_records(out_dir: Path) -> list[Path]:
+    """Records that may balance shards: shard records plus ``make test``'s.
+
+    ``make test`` runs the whole suite and writes ``junit-test.xml``;
+    its per-test times are a valid balancing input for the next local
+    ``make coverage`` run, which otherwise balances by byte size alone
+    despite the test's own docstring promising those records are read.
+    They never prove a file ran (``junit_problems`` stays shard-only):
+    a partial or stale ``make test`` record only misbalances, never a
+    false pass. ``junit-test-one.xml`` stays excluded on both paths: a
+    single-file run's times for one file must not stand in for the
+    suite, and its file would win every least-loaded pick. ``main``
+    consumes the ``make test`` record after reading it (same-dir
+    timings only), so a later artifact upload cannot publish a stale
+    record as this run's.
+    """
+    return sorted(
+        record
+        for record in out_dir.glob("junit-*.xml")
+        if record.stem.removeprefix("junit-").isdigit() or record.name in _TIMING_RECORDS
+    )
+
+
 def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     """Per-file seconds summed from the previous run's ``junit-*.xml``.
 
-    A record that cannot be read is named on stderr and contributes
-    nothing: its files then fall back to the median recorded load, not
+    A record older than ``TIMING_MAX_AGE_S`` is stale and contributes
+    nothing (named on stderr, like an unreadable record): reuse must
+    never silently trust a balance measured against a suite that has
+    since changed.  A record that cannot be read is named on stderr
+    and contributes nothing: its files then fall back to the median
+    recorded load, not
     zero.  Classnames resolve through :func:`_resolve_classname`; a case
     whose file cannot be found contributes nothing rather than a guessed
     path, so stale records for deleted files never invent a load.  Cases
@@ -215,11 +299,47 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     case carrying no time must not be credited as a measured zero load.
     """
     weights: dict[Path, float] = {}
-    for record in sorted(out_dir.glob("junit-*.xml")):
+    for record in _timing_records(out_dir):
         try:
             tree = ET.parse(record)
         except (OSError, ET.ParseError) as error:
             print(f"coverage_shards.py: unreadable {record.name}: {error}", file=sys.stderr)
+            continue
+        # Age from the record's own ``timestamp`` when present: a CI
+        # restore (download-artifact) resets mtime to restore time, so
+        # mtime alone reads a months-old upload as fresh on every run.
+        # Fall back to mtime only when no parseable timestamp exists.
+        age_s: float | None = None
+        for suite in tree.iter("testsuite"):
+            raw_ts = suite.get("timestamp")
+            if not raw_ts:
+                continue
+            try:
+                # Python 3.11+ accepts ``Z`` directly.
+                stamp = datetime.fromisoformat(raw_ts)
+            except ValueError:
+                continue
+            if stamp.tzinfo is None:
+                continue
+            age_s = time.time() - stamp.timestamp()
+            # A future timestamp is corrupt/host-clock-skew, not fresh
+            # evidence: distrust it like a stale record.
+            if age_s < 0:
+                age_s = TIMING_MAX_AGE_S + 1
+            break
+        if age_s is None:
+            try:
+                age_s = time.time() - record.stat().st_mtime
+            except OSError as error:
+                print(f"coverage_shards.py: unreadable {record.name}: {error}", file=sys.stderr)
+                continue
+        if age_s > TIMING_MAX_AGE_S:
+            print(
+                f"coverage_shards.py: stale {record.name}: "
+                f"{age_s / 86400:.1f}d old (limit {TIMING_MAX_AGE_S / 86400:.0f}d);"
+                " ignored, its files fall back to the median load",
+                file=sys.stderr,
+            )
             continue
         dropped = 0
         for case in tree.iter("testcase"):
@@ -265,7 +385,12 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
     problems: list[str] = []
     seen: dict[tuple[str, str], str] = {}
     covered: set[Path] = set()
-    for record in sorted(out_dir.glob("junit-*.xml")):
+    # A shard record that names a file this run never handed out cannot
+    # be this run's: it is a stale record the clear missed or a copy of
+    # another run's. It must not cover an expected file by classname
+    # coincidence, nor ride along as extra proof; name it and fail.
+    expected_set = {Path(p) for p in expected} | {Path(p).resolve() for p in expected}
+    for record in _shard_records(out_dir):
         try:
             tree = ET.parse(record)
         except (OSError, ET.ParseError) as error:
@@ -287,12 +412,26 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
             else:
                 seen[key] = record.name
             path = _resolve_classname(root, classname)
-            if path is not None:
+            if path is not None and path not in expected_set and path.resolve() not in expected_set:
+                problems.append(
+                    f"{record.name}: testcase {classname}::{name} ran from"
+                    f" {path.relative_to(root)}, which this run never handed out"
+                )
+            elif path is not None:
                 covered.add(path)
     for path in expected:
         if path not in covered:
             problems.append(f"no testcase ran from {path.relative_to(root)}")
     return problems
+
+
+def junit_collected_count(record: Path) -> int:
+    """Testcase count in one junit record (0 on unreadable/missing)."""
+    try:
+        tree = ET.parse(record)
+    except OSError, ET.ParseError:
+        return 0
+    return sum(1 for _ in tree.iter("testcase"))
 
 
 def main() -> int:
@@ -307,6 +446,20 @@ def main() -> int:
         help="previous run's junit records to balance by; left untouched (default: --out-dir)",
     )
     args = parser.parse_args()
+    if sys.flags.optimize:
+        # The parent strips its own asserts under -O, so shard timing
+        # records it balances by would mix modes silently. Refuse like
+        # the bench tools and pytest_ansi_env. The shards/merge below
+        # still pin PYTHONOPTIMIZE=0: the parent flag never reaches
+        # them (bare ``sys.executable``), but an ambient
+        # ``PYTHONOPTIMIZE=1`` export does, and would strip asserts in
+        # the shipped code whose coverage the floor gate reads.
+        parser.error(
+            "refusing to run coverage under -O: asserts are stripped, so "
+            "shard timings and coverage cannot stand in for the shipped "
+            "(standard) interpreter; re-run without -O"
+        )
+    shard_env = {**os.environ, "PYTHONOPTIMIZE": "0"}
     if args.shards < 1:
         parser.error("--shards must be at least 1")
     root = _project_root()
@@ -314,49 +467,95 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     # Read the previous run's timings before clearing them: they balance
     # this run, and the cleared names are rewritten below.  With an
-    # explicit --timings-dir the restored records are read-only and the
-    # clear below only touches this run's --out-dir.
+    # explicit --timings-dir the restored records are read-only; the
+    # clear below still removes this run's own previous shard records
+    # from --out-dir.
     timings_dir = (
         (args.timings_dir if args.timings_dir.is_absolute() else root / args.timings_dir)
         if args.timings_dir is not None
         else out_dir
     )
+    if args.timings_dir is not None and not timings_dir.is_dir():
+        # An explicit dir CI restored records into: unreadable must refuse,
+        # not fall back to byte-size balancing. A missing dir here means
+        # the restore/upload contract broke; silently degrading hides it
+        # for every later run. (No flag = local first run: size fallback.)
+        parser.error(
+            f"--timings-dir {timings_dir} does not exist; refusing to balance "
+            "by byte size alone (omit the flag for a first/local run)"
+        )
     weights = recorded_weights(root, timings_dir)
     for stale in out_dir.glob("shard-*"):
         stale.unlink()
+    # Always clear this run's previous shard records from --out-dir:
+    # a stale ``junit-0.xml`` left beside a restored --timings-dir would
+    # otherwise be read as this run's proof by ``junit_problems``
+    # (duplicate testcase, or a pass for a file no shard ran).
+    for stale in _shard_records(out_dir):
+        stale.unlink()
+    # A stale ``junit-test.xml`` in --out-dir (same dir as timings here)
+    # is this run's balancing input only when it was read above; left
+    # in place, a later upload of junit records publishes a record whose
+    # contents predate this run. Consume it: unlink after weights are
+    # read, so the next run balances by this run's shard records only.
+    # With a separate --timings-dir, that dir stays untouched.
     if timings_dir == out_dir:
-        for stale in out_dir.glob("junit-*.xml"):
-            stale.unlink()
+        (out_dir / "junit-test.xml").unlink(missing_ok=True)
     files = discover_test_files(root / "tests")
     shards = partition(files, args.shards, weights or None)
     if weights:
         covered = sum(1 for path in files if path in weights)
         print(f"coverage_shards.py: balancing by recorded times for {covered}/{len(files)} files")
+        if covered < len(files):
+            print(
+                "SKIPPED-coverage-balancing: recorded times missing for "
+                f"{len(files) - covered} file(s); those files take the median recorded load",
+                file=sys.stderr,
+            )
     else:
-        print("coverage_shards.py: balancing by file size (no recorded per-test times)")
+        print(
+            "SKIPPED-coverage-balancing: no recorded per-test times; balancing by file size alone",
+            file=sys.stderr,
+        )
+    # Name the shard floor: one file heavier than the mean load decides
+    # the wall time no matter how the rest balance, and adding shards
+    # cannot beat it. Recorded times only (byte size is not a time), so
+    # the line fires on a measured floor, not a large file.
+    if weights and len(shards) > 1:
+        total = sum(weights.get(path, 0.0) for path in files)
+        floor_path, floor_seconds = max(
+            ((path, weights.get(path, 0.0)) for path in files), key=lambda item: item[1]
+        )
+        if total > 0 and floor_seconds > total / len(shards):
+            print(
+                "coverage_shards.py: shard floor "
+                f"{floor_path.name} {floor_seconds:.1f}s exceeds mean shard load "
+                f"{total / len(shards):.1f}s ({total:.1f}s over {len(shards)} shards); "
+                "wall time cannot beat that file",
+                file=sys.stderr,
+            )
     # A separate interpreter per shard: slipcover instruments the process it
     # starts, so in-process parallelism would not be measured.
     runs = []
-    started = time.monotonic()
     try:
-        for index, files in enumerate(shards):
+        for index, shard_files in enumerate(shards):
             log = (out_dir / f"shard-{index}.log").open("wb")
             command = [
                 sys.executable, "-m", "slipcover", "--json",
                 "--out", str(out_dir / f"shard-{index}.json"),
-                "-m", "pytest", *map(str, files), "-q", "-rs", "--tb=short", "--durations=20", "-p", "no:xdist",
+                "-m", "pytest", *map(str, shard_files), "-q", "-rs", "--tb=short", "--durations=20", "-p", "no:xdist",
                 f"--junitxml={out_dir / f'junit-{index}.xml'}",
             ]  # fmt: skip
             try:
-                proc = subprocess.Popen(command, cwd=root, stdout=log, stderr=log)
+                proc = subprocess.Popen(command, cwd=root, stdout=log, stderr=log, env=shard_env)
             except BaseException:
                 log.close()
                 raise
-            runs.append((index, log, proc))
+            runs.append((index, log, proc, time.monotonic()))
     except BaseException:
         # A spawn failure or Ctrl+C mid-launch: kill already-spawned shards
         # and close their log handles instead of orphaning them.
-        for _index, log, proc in runs:
+        for _index, log, proc, _t0 in runs:
             with contextlib.suppress(OSError):
                 proc.kill()
             log.close()
@@ -367,38 +566,73 @@ def main() -> int:
     # shards consume four bounds, past the CI job timeout, and the job
     # kill would land unnamed with no log tail kept.
     shard_deadline = time.monotonic() + SHARD_TIMEOUT_S
+
+    def finish(index: int, log: IO[bytes], rc: int, t0: float) -> None:
+        # Print each shard as it ends, with its own elapsed time: waiting
+        # in index order and stamping one shared clock at print time
+        # reported every later shard at the slowest shard's duration and
+        # withheld a failed shard's log behind a hung earlier shard.
+        if rc != 0:
+            failed.append(index)
+        log.close()
+        sys.stdout.write(
+            f"--- shard {index} ({len(shards[index])} files, {time.monotonic() - t0:.1f}s) ---\n"
+        )
+        sys.stdout.write(
+            (out_dir / f"shard-{index}.log").read_text(encoding="utf-8", errors="replace")
+        )
+
+    def kill_timed_out(index: int, process: subprocess.Popen[bytes]) -> int:
+        print(
+            f"coverage_shards.py: shard {index} exceeded {SHARD_TIMEOUT_S}s "
+            f"({len(shards[index])} files); killing it",
+            file=sys.stderr,
+        )
+        process.kill()
+        try:
+            return _wait_bounded(process, 30)
+        except subprocess.TimeoutExpired:
+            return -1
+
     try:
-        for index, log, process in runs:
-            try:
-                try:
-                    rc = _wait_bounded(
-                        process, shard_wait_timeout(shard_deadline, time.monotonic())
-                    )
-                except subprocess.TimeoutExpired:
-                    print(
-                        f"coverage_shards.py: shard {index} exceeded {SHARD_TIMEOUT_S}s "
-                        f"({len(shards[index])} files); killing it",
-                        file=sys.stderr,
-                    )
-                    process.kill()
+        pending = list(runs)
+        while pending:
+            progressed = False
+            for entry in list(pending):
+                index, log, process, t0 = entry
+                poll = getattr(process, "poll", None)
+                if poll is None:
+                    # Stand-in processes without poll (tests): fall back to
+                    # the bounded wait in index order, as before.
                     try:
-                        rc = _wait_bounded(process, 30)
-                    except subprocess.TimeoutExpired:
-                        rc = -1
-                if rc != 0:
-                    failed.append(index)
-            finally:
-                log.close()
-            elapsed = time.monotonic() - started
-            sys.stdout.write(
-                f"--- shard {index} ({len(shards[index])} files, {elapsed:.1f}s) ---\n"
-            )
-            sys.stdout.write(
-                (out_dir / f"shard-{index}.log").read_text(encoding="utf-8", errors="replace")
-            )
+                        rc = _wait_bounded(
+                            process, shard_wait_timeout(shard_deadline, time.monotonic())
+                        )
+                    except subprocess.TimeoutExpired:  # pragma: no cover - stand-in path
+                        rc = kill_timed_out(index, process)
+                    finish(index, log, rc, t0)
+                    pending.remove(entry)
+                    progressed = True
+                    continue
+                rc = poll()
+                if rc is None:
+                    continue
+                finish(index, log, rc, t0)
+                pending.remove(entry)
+                progressed = True
+            if not pending:
+                break
+            if not progressed:
+                if time.monotonic() >= shard_deadline:
+                    for entry in list(pending):
+                        index, log, process, t0 = entry
+                        finish(index, log, kill_timed_out(index, process), t0)
+                        pending.remove(entry)
+                else:
+                    time.sleep(0.1)
     except BaseException:
         # Ctrl+C: terminate siblings still running, close every log handle.
-        for _index, log, proc in runs:
+        for _index, log, proc, _t0 in runs:
             try:
                 poll = getattr(proc, "poll", None)
                 if poll is None or poll() is None:
@@ -411,6 +645,22 @@ def main() -> int:
     if failed:
         print(f"coverage_shards.py: shards {failed} failed", file=sys.stderr)
         return 1
+    # A shard that exited 0 but wrote no record leaves this run only
+    # stale shard records (cleared above, so none survive), and the
+    # merge below would read the missing shard JSON as an error only
+    # after ``junit_problems`` already passed on whatever remains.
+    # Name a missing record here, before merge, so the failure says
+    # which shard never reported instead of a merge traceback.
+    missing_records = [
+        index for index in range(len(shards)) if not (out_dir / f"junit-{index}.xml").is_file()
+    ]
+    if missing_records:
+        for index in missing_records:
+            print(
+                f"coverage_shards.py: shard {index} wrote no junit record",
+                file=sys.stderr,
+            )
+        return 1
     problems = junit_problems(root, out_dir, files)
     if problems:
         for problem in problems:
@@ -422,7 +672,9 @@ def main() -> int:
         "--out", str(out_dir / "coverage.txt"), "--fail-under", str(args.fail_under),
     ]  # fmt: skip
     try:
-        return subprocess.run(merge, cwd=root, check=False, timeout=MERGE_TIMEOUT_S).returncode
+        return subprocess.run(
+            merge, cwd=root, check=False, timeout=MERGE_TIMEOUT_S, env=shard_env
+        ).returncode
     except subprocess.TimeoutExpired:
         print(
             f"coverage_shards.py: slipcover merge exceeded {MERGE_TIMEOUT_S}s",

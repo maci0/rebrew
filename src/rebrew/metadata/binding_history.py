@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-lazy import copy
+import threading
+lazy from collections.abc import Iterable
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 lazy from typing import Any
@@ -27,7 +28,13 @@ lazy from rebrew.metadata.document import (
 )
 lazy from rebrew.metadata.lazydoc import peek
 lazy from rebrew.metadata.storage import input_digest, metadata_store, metadata_write_lock
-lazy from rebrew.utils import is_safe_c_ident, preset_module_key, within_char_limit
+lazy from rebrew.utils import (
+    clone_plain,
+    is_safe_c_ident,
+    preset_module_key,
+    resolved_path,
+    within_char_limit,
+)
 
 # History stores only the claim and its measurement, never another copy of history.
 _PREVIOUS_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS) | {
@@ -40,53 +47,63 @@ _PREVIOUS_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS) | {
     "blocker",
     "blocker_delta",
 }
+_EVENT_KEYS = frozenset(
+    {"action", "reason", "changed_at", "previous", "replacement", "counterpart_va"}
+)
+_EVENT_ACTIONS = frozenset({"retire", "rebind"})
+_REPLACEMENT_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS)
+
+
+def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
+    if not isinstance(event, dict) or event.keys() != _EVENT_KEYS:
+        raise ValueError("invalid source binding history event")
+    if event["action"] not in _EVENT_ACTIONS:
+        raise ValueError("invalid source binding history action")
+    reason = event["reason"]
+    if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
+        raise ValueError("binding reason must contain 1–2000 characters")
+    if not isinstance(event["changed_at"], str):
+        raise ValueError("binding history changed_at requires a timezone")
+    stamp = parse_stamp(event["changed_at"], field="binding history changed_at")
+    # Normalize to UTC like status_history, so lexicographic ordering of
+    # changed_at is chronological and Z/+02:00 spellings of one instant
+    # don't sort as different times.
+    if normalize:
+        event = {**event, "changed_at": stamp.astimezone(UTC).isoformat()}
+    previous, replacement = event["previous"], event["replacement"]
+    if not isinstance(previous, dict) or not (previous.keys() <= _PREVIOUS_FIELDS):
+        raise ValueError("invalid previous binding claim")
+    if "verification" in previous:
+        validate_provenance_table("verification", previous["verification"])
+    if not isinstance(replacement, dict) or not (replacement.keys() <= _REPLACEMENT_FIELDS):
+        raise ValueError("invalid replacement binding claim")
+    for claim in (previous, replacement):
+        for key in FUNCTION_IDENTITY_FIELDS:
+            if key in claim and not isinstance(claim[key], str):
+                raise ValueError(f"binding history {key} must be a string")
+        if claim.get("file"):
+            validate_identity_file(claim["file"])
+    counterpart = event["counterpart_va"]
+    if not isinstance(counterpart, int) or isinstance(counterpart, bool) or counterpart < 0:
+        raise ValueError("binding history counterpart_va must be non-negative")
+    return event
 
 
 def validate_binding_history(value: Any) -> list[dict[str, Any]]:
     """Validate complete events; generic metadata edits cannot write this field."""
     if not isinstance(value, list):
         raise ValueError("binding_history must be an array")
-    events: list[dict[str, Any]] = []
-    for event in value:
-        if not isinstance(event, dict) or set(event) != {
-            "action",
-            "reason",
-            "changed_at",
-            "previous",
-            "replacement",
-            "counterpart_va",
-        }:
-            raise ValueError("invalid source binding history event")
-        if event["action"] not in {"retire", "rebind"}:
-            raise ValueError("invalid source binding history action")
-        reason = event["reason"]
-        if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
-            raise ValueError("binding reason must contain 1–2000 characters")
-        if not isinstance(event["changed_at"], str):
-            raise ValueError("binding history changed_at requires a timezone")
-        stamp = parse_stamp(event["changed_at"], field="binding history changed_at")
-        # Normalize to UTC like status_history, so lexicographic ordering of
-        # changed_at is chronological and Z/+02:00 spellings of one instant
-        # don't sort as different times.
-        event = {**event, "changed_at": stamp.astimezone(UTC).isoformat()}
-        events.append(event)
-        previous, replacement = event["previous"], event["replacement"]
-        if not isinstance(previous, dict) or set(previous) - _PREVIOUS_FIELDS:
-            raise ValueError("invalid previous binding claim")
-        if "verification" in previous:
-            validate_provenance_table("verification", previous["verification"])
-        if not isinstance(replacement, dict) or set(replacement) - set(FUNCTION_IDENTITY_FIELDS):
-            raise ValueError("invalid replacement binding claim")
-        for claim in [previous, replacement]:
-            for key in FUNCTION_IDENTITY_FIELDS:
-                if key in claim and not isinstance(claim[key], str):
-                    raise ValueError(f"binding history {key} must be a string")
-            if claim.get("file"):
-                validate_identity_file(claim["file"])
-        counterpart = event["counterpart_va"]
-        if not isinstance(counterpart, int) or isinstance(counterpart, bool) or counterpart < 0:
-            raise ValueError("binding history counterpart_va must be non-negative")
-    return copy.deepcopy(events)
+    checked: list[dict[str, Any]] = [_check_event(event, normalize=True) for event in value]
+    cloned: list[dict[str, Any]] = clone_plain(checked)
+    return cloned
+
+
+def _resolved_root(resolved_roots: dict[Path, Path], root: Path) -> Path:
+    hit = resolved_roots.get(root)
+    if hit is None:
+        hit = root.resolve()
+        resolved_roots[root] = hit
+    return hit
 
 
 def retired_binding(entry: dict[str, Any], validated: list[dict[str, Any]] | None = None) -> bool:
@@ -96,7 +113,7 @@ def retired_binding(entry: dict[str, Any], validated: list[dict[str, Any]] | Non
     it instead of re-validating the same events.
     """
     history = validated if validated is not None else validated_history(entry)
-    return bool(history and history[-1]["action"] == "retire")
+    return bool(history) and history[-1]["action"] == "retire"
 
 
 def historical_source_files(
@@ -104,12 +121,156 @@ def historical_source_files(
 ) -> set[Path]:
     """Former source claims in reviewed events; active bindings still take priority."""
     paths: set[Path] = set()
-    for event in validate_binding_history(entry.get("binding_history", [])):
+    for event in validated_history(entry):
         claim = event["previous"]
         if claim.get("file"):
             root = project_root if claim.get("kind") == "LIBRARY" else metadata_dir
-            paths.add((root / validate_identity_file(claim["file"])).resolve())
+            paths.add(resolved_path(root / validate_identity_file(claim["file"])))
     return paths
+
+
+def historical_source_paths(
+    entries: dict[tuple[str, int], dict[str, Any]], metadata_dir: Path, project_root: Path
+) -> set[Path]:
+    """Resolved retired paths for a whole store, validated once per row with history.
+
+    Batch callers build this set once instead of calling
+    :func:`historical_source_files` per row per source file, which would
+    repeat O(files x history rows) validations and one ``Path.resolve()``
+    per event. The contents match the per-file calls.
+    """
+    paths: set[Path] = set()
+    for row in entries.values():
+        if row.get("binding_history", []) == []:
+            continue
+        paths.update(historical_source_files(row, metadata_dir, project_root))
+    return paths
+
+
+#: Per-store retired-claim index, keyed by (store identity, roots), and
+#: the store itself pinned so a freed dict's ``id`` is never reused as a
+#: live key (same shape as ``DATA_SECTION_NAMES`` in lint).  The index
+#: holds ``previous`` claims as resolved ``(path, name)`` pairs plus each
+#: row's current ``(path, name)``, so one pass serves every file in a
+#: batch, so the per-name predicate validates each row's history and
+#: resolves each retired path once.  Capped like the
+#: sibling memos: past the cap both dicts clear, so a long-lived process
+#: over many stores does not pin them forever.
+_RetiredIndex = tuple[
+    dict[str, list[tuple[Path | None, str | None, Path]]],
+    list[tuple[Path | None, str | None, Path]],
+]
+_RETIRED_CLAIMS: dict[tuple[int, str, str], _RetiredIndex] = {}
+_RETIRED_CLAIMS_OWNER: dict[tuple[int, str, str], dict[tuple[str, int], dict[str, Any]]] = {}
+_RETIRED_CLAIMS_MAX = 4
+_RETIRED_CLAIMS_LOCK = threading.Lock()
+
+
+def _retired_claims(
+    entries: dict[tuple[str, int], dict[str, Any]], metadata_dir: Path, project_root: Path
+) -> _RetiredIndex:
+    """Validated retired claims for *entries*, indexed by retired name.
+
+    Returns ``(by_name, nameless)`` where each item is
+    ``(current_path, current_name, previous_path)``.  Malformed history
+    raises on build, exactly as the per-call predicate raised on first
+    use; a store mutated in place afterwards keeps the index built from
+    its earlier contents, as the sibling ``DATA_SECTION_NAMES`` memo does.
+    """
+    key = (id(entries), str(metadata_dir), str(project_root))
+    with _RETIRED_CLAIMS_LOCK:
+        # Owner hit and the cap-clear below are one check-then-act over
+        # both dicts, as in DATA_SECTION_NAMES: a concurrent clear loses
+        # the entry and the caller rebuilds instead of KeyErroring.
+        if _RETIRED_CLAIMS_OWNER.get(key) is entries:
+            cached = _RETIRED_CLAIMS.get(key)
+            if cached is not None:
+                return cached
+    by_name: dict[str, list[tuple[Path | None, str | None, Path]]] = {}
+    nameless: list[tuple[Path | None, str | None, Path]] = []
+    for entry in entries.values():
+        if not entry.get("binding_history"):
+            continue
+        current_file = str(entry.get("file") or "")
+        current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
+        current_path = resolved_path(current_root / current_file) if current_file else None
+        current_name = entry.get("name") if current_file else None
+        for event in validated_history(entry):
+            previous = event["previous"]
+            previous_file = str(previous.get("file") or "")
+            if not previous_file:
+                continue
+            root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
+            claim = (current_path, current_name, resolved_path(root / previous_file))
+            previous_name = previous.get("name")
+            if previous_name in (None, ""):
+                nameless.append(claim)
+            else:
+                bucket = by_name.get(previous_name)
+                if bucket is None:
+                    by_name[previous_name] = [claim]
+                else:
+                    bucket.append(claim)
+    index: _RetiredIndex = (by_name, nameless)
+    with _RETIRED_CLAIMS_LOCK:
+        if _RETIRED_CLAIMS_OWNER.get(key) is entries:
+            cached = _RETIRED_CLAIMS.get(key)
+            if cached is not None:
+                return cached
+        if len(_RETIRED_CLAIMS) >= _RETIRED_CLAIMS_MAX:
+            _RETIRED_CLAIMS.clear()
+            _RETIRED_CLAIMS_OWNER.clear()
+        _RETIRED_CLAIMS[key] = index
+        _RETIRED_CLAIMS_OWNER[key] = entries
+    return index
+
+
+def retired_names_elsewhere(
+    entries: dict[tuple[str, int], dict[str, Any]],
+    metadata_dir: Path,
+    project_root: Path,
+    filepath: Path,
+    names: Iterable[str],
+) -> set[str]:
+    """Subset of *names* retired from a different file, in O(|names|) lookups.
+
+    :func:`retired_source_elsewhere` answers one name at a time and
+    re-validates every row's history per call, so asking for each
+    definition in a file cost O(definitions x rows) validations plus a
+    ``Path.resolve()`` per event.  This is the same predicate batched over
+    the cached name index: a previous claim with no name counts for any
+    name, and a row whose current claim is *filepath* under the queried
+    name counts for none — including its nameless claims, as in the
+    per-name guard.
+    """
+    queried = set(names)
+    found: set[str] = set()
+    if not queried:
+        return found
+    resolved = resolved_path(filepath)
+    by_name, nameless = _retired_claims(entries, metadata_dir, project_root)
+    for current_path, current_name, previous_path in nameless:
+        if previous_path == resolved:
+            continue
+        excluded = current_name if current_path == resolved else None
+        if excluded is None:
+            return queried
+        found.update(queried - {excluded})
+        if found == queried:
+            return found
+    remaining = queried - found if found else queried
+    for name in remaining:
+        claims = by_name.get(name)
+        if not claims:
+            continue
+        for current_path, current_name, previous_path in claims:
+            if previous_path == resolved:
+                continue
+            if current_path == resolved and current_name == name:
+                continue
+            found.add(name)
+            break
+    return found
 
 
 def validated_history(entry: dict[str, Any]) -> list[dict[str, Any]]:
@@ -118,7 +279,7 @@ def validated_history(entry: dict[str, Any]) -> list[dict[str, Any]]:
     :func:`validate_binding_history` deepcopies every event (including
     ``verification`` tables).  Read-only predicates need only ``previous``
     claims and the last action, and a whole-tree binding scan asked up to
-    four times per anchor.  This mirrors the validator's checks on the raw
+    four times per anchor.  This runs the validator's checks on the raw
     events and returns them as-is (callers must not mutate); any malformed
     event raises exactly as the validator would.
     """
@@ -126,39 +287,7 @@ def validated_history(entry: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise ValueError("binding_history must be an array")
     for event in value:
-        if not isinstance(event, dict) or set(event) != {
-            "action",
-            "reason",
-            "changed_at",
-            "previous",
-            "replacement",
-            "counterpart_va",
-        }:
-            raise ValueError("invalid source binding history event")
-        if event["action"] not in {"retire", "rebind"}:
-            raise ValueError("invalid source binding history action")
-        reason = event["reason"]
-        if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
-            raise ValueError("binding reason must contain 1–2000 characters")
-        if not isinstance(event["changed_at"], str):
-            raise ValueError("binding history changed_at requires a timezone")
-        parse_stamp(event["changed_at"], field="binding history changed_at")
-        previous, replacement = event["previous"], event["replacement"]
-        if not isinstance(previous, dict) or set(previous) - _PREVIOUS_FIELDS:
-            raise ValueError("invalid previous binding claim")
-        if "verification" in previous:
-            validate_provenance_table("verification", previous["verification"])
-        if not isinstance(replacement, dict) or set(replacement) - set(FUNCTION_IDENTITY_FIELDS):
-            raise ValueError("invalid replacement binding claim")
-        for claim in (previous, replacement):
-            for key in FUNCTION_IDENTITY_FIELDS:
-                if key in claim and not isinstance(claim[key], str):
-                    raise ValueError(f"binding history {key} must be a string")
-            if claim.get("file"):
-                validate_identity_file(claim["file"])
-        counterpart = event["counterpart_va"]
-        if not isinstance(counterpart, int) or isinstance(counterpart, bool) or counterpart < 0:
-            raise ValueError("binding history counterpart_va must be non-negative")
+        _check_event(event, normalize=False)
     return value
 
 
@@ -168,32 +297,48 @@ def historical_source_anchor(
     name: str,
     metadata_dir: Path,
     project_root: Path,
+    *,
+    validated: list[dict[str, Any]] | None = None,
 ) -> bool:
-    """Whether a reviewed change explicitly retired this file/name's old address anchor."""
+    """Whether a reviewed change explicitly retired this file/name's old address anchor.
+
+    *validated* lets a caller that already validated *entry*'s history reuse
+    it instead of re-validating the same events per anchor.
+    """
     if not entry.get("binding_history"):
         return False
     path = filepath.resolve()
+    # Resolve each root once: per-event resolve() re-walks the same parents
+    # for every history event (and every anchor sharing this entry).
+    resolved_roots: dict[Path, Path] = {}
+
     current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
     if (
         entry.get("file")
-        and (current_root / entry["file"]).resolve() == path
+        and resolved_path(_resolved_root(resolved_roots, current_root) / entry["file"]) == path
         and entry.get("name") == name
     ):
         return False
-    for event in validated_history(entry):
+    for event in validated if validated is not None else validated_history(entry):
         previous = event["previous"]
         root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
         if (
             previous.get("file")
             and (not previous.get("name") or previous.get("name") == name)
-            and (root / previous["file"]).resolve() == path
+            and resolved_path(_resolved_root(resolved_roots, root) / previous["file"]) == path
         ):
             return True
     return False
 
 
 def retired_source_elsewhere(
-    entry: dict[str, Any], name: str, filepath: Path, metadata_dir: Path, project_root: Path
+    entry: dict[str, Any],
+    name: str,
+    filepath: Path,
+    metadata_dir: Path,
+    project_root: Path,
+    *,
+    validated: list[dict[str, Any]] | None = None,
 ) -> bool:
     """Whether a reviewed change retired this definition name from another file.
 
@@ -202,16 +347,27 @@ def retired_source_elsewhere(
     :func:`historical_source_anchor` only recognises the file sitting where the
     retired claim lived, so a reorganised tree reports every leftover as a
     fresh missing binding.
+
+    *validated* lets a caller that already validated *entry*'s history reuse
+    it instead of re-validating the same events per anchor.
     """
     if not entry.get("binding_history"):
         return False
+    # Resolve each root once: per-event resolve() re-walks the same parents
+    # for every history event (and every anchor sharing this entry).
+    resolved_roots: dict[Path, Path] = {}
+
     current_file = str(entry.get("file") or "")
     current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
-    current_path = (current_root / current_file).resolve() if current_file else None
+    current_path = (
+        resolved_path(_resolved_root(resolved_roots, current_root) / current_file)
+        if current_file
+        else None
+    )
     resolved_filepath = filepath.resolve()
     if current_path == resolved_filepath and entry.get("name") == name:
         return False
-    for event in validated_history(entry):
+    for event in validated if validated is not None else validated_history(entry):
         # A retirement and a rebind both end this file's claim; the second is
         # how a project body gives way to a library identity.
         previous = event["previous"]
@@ -221,7 +377,7 @@ def retired_source_elsewhere(
         if not previous_file:
             continue
         root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
-        previous_path = (root / previous_file).resolve()
+        previous_path = resolved_path(_resolved_root(resolved_roots, root) / previous_file)
         if previous_path == resolved_filepath:
             continue
         return True
@@ -316,7 +472,7 @@ def _apply_change(
             raise ValueError("counterpart must have a current source binding in this target")
     if identity is not None:
         replacement_root = project_root if identity["kind"] == "LIBRARY" else directory
-        replacement_path = (replacement_root / identity["file"]).resolve()
+        replacement_path = resolved_path(replacement_root / identity["file"])
         module_key = preset_module_key(module)
         for (other_module, other_va), other_key in build_metadata_key_index(doc).items():
             if other_va == va or preset_module_key(other_module) != module_key:
@@ -333,14 +489,12 @@ def _apply_change(
             if retired[other_key]:
                 continue
             other_root = project_root if other.get("kind") == "LIBRARY" else directory
-            other_path = (other_root / validate_identity_file(str(other["file"]))).resolve()
+            other_path = resolved_path(other_root / validate_identity_file(str(other["file"])))
             if other_path == replacement_path:
                 raise ValueError(
                     f"replacement definition/symbol already belongs to {other_module}.0x{other_va:x}"
                 )
-    previous = {
-        key: copy.deepcopy(value) for key, value in entry.items() if key in _PREVIOUS_FIELDS
-    }
+    previous = {key: clone_plain(value) for key, value in entry.items() if key in _PREVIOUS_FIELDS}
     event = {
         "action": "retire" if identity is None else "rebind",
         "reason": reason.strip(),

@@ -66,7 +66,7 @@ def annotation_list(draw: st.DrawFn) -> list[SourceBinding]:
 
 class TestCountStatusesInvariants:
     @given(annotation_list())
-    def test_every_bucketed_va_counted_once(self, annos: list[SourceBinding]) -> None:
+    def test_every_bucketed_va_counted_once(self, annos: list[SourceBinding]) -> None:  # type: ignore[misc]
         """Every function VA whose status intersects the five buckets is counted
         exactly once; statuses outside the buckets
         (SIZE_MISMATCH, "") legitimately fall through the breakdown (totals
@@ -88,7 +88,7 @@ class TestCountStatusesInvariants:
         assert sum(counts.values()) == len(bucketed_vas)
 
     @given(annotation_list())
-    def test_no_phantom_counts(self, annos: list[SourceBinding]) -> None:
+    def test_no_phantom_counts(self, annos: list[SourceBinding]) -> None:  # type: ignore[misc]
         """Only the five known buckets are ever returned, each non-negative."""
         by_va: dict[int, list[SourceBinding]] = {}
         for a in annos:
@@ -98,7 +98,7 @@ class TestCountStatusesInvariants:
         assert all(v >= 0 for v in counts.values())
 
     @given(annotation_list())
-    def test_global_data_markers_excluded(self, annos: list[SourceBinding]) -> None:
+    def test_global_data_markers_excluded(self, annos: list[SourceBinding]) -> None:  # type: ignore[misc]
         """VAs whose ONLY markers are GLOBAL/DATA never count as functions."""
         by_va: dict[int, list[SourceBinding]] = {}
         for a in annos:
@@ -137,31 +137,54 @@ class TestCountStatusesInvariants:
 
 class TestShouldPromoteStatusInvariants:
     @given(st.sampled_from(_STATUSES), st.sampled_from(_STATUSES))
-    def test_never_promotes_to_unchanged(self, current: str, new: str) -> None:
-        """Same-status never promotes."""
-        if canonical_status(current) == canonical_status(new):
-            assert should_promote_status(current, new) is False
+    def test_never_promotes_to_unchanged(self, current: str, new: str) -> None:  # type: ignore[misc]
+        """Same-status never promotes; every other sampled pair promotes
+        unless SKIP parking or the STUB-placeholder rule refuses it.
+
+        Asserted unconditionally: guarding on equality made the property
+        pass vacuously for every unequal draw, so a regression promoting
+        NEAR_MATCH -> NEAR_MATCHING (same canonical status) or refusing a
+        plain EXACT -> RELOC change would have gone unseen.
+        """
+        cur = canonical_status(current)
+        neu = canonical_status(new)
+        expected = (
+            cur != neu
+            and not is_status_parked(cur)
+            and not (cur == "STUB" and neu in ("SIZE_MISMATCH", "MISSING_SIZE"))
+        )
+        assert should_promote_status(current, new) is expected
 
     @given(st.sampled_from(_STATUSES))
-    def test_proven_yields_to_any_byte_verdict(self, new: str) -> None:
+    def test_proven_yields_to_any_byte_verdict(self, new: str) -> None:  # type: ignore[misc]
         """Each distinct sampled status replaces PROVEN."""
         expected = canonical_status(new) != "PROVEN"
         assert should_promote_status("PROVEN", new) is expected
 
     @given(st.sampled_from(_STATUSES), st.sampled_from(_STATUSES))
-    def test_parked_current_never_promotes(self, current: str, new: str) -> None:
-        """SKIP is user parking — no auto unpark, not even for EXACT/RELOC."""
+    def test_parked_current_never_promotes(self, current: str, new: str) -> None:  # type: ignore[misc]
+        """SKIP is user parking — no auto unpark, not even for EXACT/RELOC.
+
+        The literal ``"SKIP"`` pair is asserted on every draw: guarding on
+        ``is_status_parked(current)`` alone left the property empty for
+        the (majority) non-SKIP draws.
+        """
+        assert should_promote_status("SKIP", new) is False
         if is_status_parked(current):
             assert should_promote_status(current, new) is False
 
     @given(st.sampled_from(_STATUSES))
-    def test_stub_to_size_mismatch_refused(self, current: str) -> None:
+    def test_stub_to_size_mismatch_refused(self, current: str) -> None:  # type: ignore[misc]
+        # Literal STUB asserted on every draw; the guard below additionally
+        # covers any sampled spelling that canonicalizes to STUB.
+        assert should_promote_status("STUB", "SIZE_MISMATCH") is False
+        assert should_promote_status("STUB", "MISSING_SIZE") is False
         if canonical_status(current) == "STUB":
             assert should_promote_status(current, "SIZE_MISMATCH") is False
             assert should_promote_status(current, "MISSING_SIZE") is False
 
     @given(st.sampled_from(_STATUSES), st.sampled_from(_STATUSES))
-    def test_symmetric_under_rule_set(self, current: str, new: str) -> None:
+    def test_symmetric_under_rule_set(self, current: str, new: str) -> None:  # type: ignore[misc]
         """Within the sampled domain, reject SKIP, unchanged statuses and STUB
         placeholder demotions."""
         cur = canonical_status(current)
@@ -186,6 +209,24 @@ class TestShouldPromoteStatusInvariants:
         assert should_promote_status("NEAR_MATCH", "EXACT") is True
         assert should_promote_status("NEAR_MATCHING", "NEAR_MATCH") is False
 
+    def test_conditional_invariants_hold_exhaustively(self) -> None:
+        """Every sampled pair hits the conditional properties above.
+
+        Those properties assert only inside ``if``, so a run that never
+        drew an equal pair (or a parked/STUB current) would pass without
+        checking anything.  The sampled domain is finite (9 statuses):
+        walk all 81 pairs deterministically instead.
+        """
+        for current in _STATUSES:
+            for new in _STATUSES:
+                if canonical_status(current) == canonical_status(new):
+                    assert should_promote_status(current, new) is False, (current, new)
+                if is_status_parked(current):
+                    assert should_promote_status(current, new) is False, (current, new)
+            if canonical_status(current) == "STUB":
+                assert should_promote_status(current, "SIZE_MISMATCH") is False
+                assert should_promote_status(current, "MISSING_SIZE") is False
+
     def test_skip_refuses_byte_match(self) -> None:
         assert should_promote_status("SKIP", "EXACT") is False
         assert should_promote_status("SKIP", "RELOC") is False
@@ -208,7 +249,7 @@ class TestVocabularyCoverage:
 
         missing = set(KNOWN_STATUSES) - set(STATUS_COLORS)
         assert not missing, f"statuses without display color: {missing}"
-        # UNKNOWN is stored (COVERAGE_DB_STATUSES) and painted in STATUS_HEX;
+        # The UNKNOWN status is stored in COVERAGE_DB_STATUSES and painted in STATUS_HEX;
         # terminal tables must not fall back to red for it.
         assert set(COVERAGE_DB_STATUSES) <= set(STATUS_COLORS)
         assert STATUS_COLORS["UNKNOWN"] != "red"

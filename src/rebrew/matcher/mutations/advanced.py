@@ -26,6 +26,7 @@ from rebrew.matcher.mutations.queries import (
     LazyQuery,
 )
 lazy from rebrew.matcher.mutations.runtime import (
+    brace_block,
     cap1,
     capture,
     find_function_body_insert_pos,
@@ -211,7 +212,11 @@ def mut_extract_condition_to_var(s: str, rng: random.Random) -> str | None:
 
     new_stmt_str = out[stmt_start:bin_start] + var_name + out[bin_end:stmt_end]
 
-    return decode_source(out[:stmt_start] + inline_assign + new_stmt_str + out[stmt_end:])
+    hoisted = inline_assign + new_stmt_str
+    if stmt.parent is not None and stmt.parent.type != "compound_statement":
+        # An ``else if`` arm or a bare loop body: unbraced, the ``if`` would leave it.
+        hoisted = brace_block(hoisted)
+    return decode_source(out[:stmt_start] + hoisted + out[stmt_end:])
 
 
 def mut_loop_condition_extraction(s: str, rng: random.Random) -> str | None:
@@ -337,6 +342,8 @@ def mut_toggle_dllimport(s: str, rng: random.Random) -> str | None:
 _MEMCPY_RE = re.compile(
     rb"memcpy\s*\(\s*([^,]+),\s*([^,]+),\s*(\d+)\s*\)\s*;",
 )
+#: A bare name, the only operand ``mut_loop_to_memcpy`` reads back.
+_RE_NAME = re.compile(rb"\w+")
 
 
 def mut_memcpy_to_loop(s: str, rng: random.Random) -> str | None:
@@ -351,8 +358,11 @@ def mut_memcpy_to_loop(s: str, rng: random.Random) -> str | None:
         return None
 
     m = rng.choice(matches)
-    dst = m.group(1).strip()
-    src = m.group(2).strip()
+    # ``(char*)buf + i`` casts before adding: the cast must cover the whole pointer.
+    dst, src = (
+        g if _RE_NAME.fullmatch(g) else b"(" + g + b")"
+        for g in (m.group(1).strip(), m.group(2).strip())
+    )
     n = m.group(3).strip()
     idx = rng.randint(0, 999)
     var = f"_ci_{idx}".encode()
@@ -586,15 +596,10 @@ def mut_remove_loop_break(s: str, rng: random.Random) -> str | None:
     break vs fall-through behavior.
     """
     b_source = encode_source(s)
-    tree = parse_c_ast(b_source)
-    cursor = query_cursor(_QUERY_BREAK_IN_LOOP)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, _QUERY_BREAK_IN_LOOP, rng)
+    if caps is None:
         return None
 
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
     brk = caps["brk"]
 
     end = brk.end_byte
@@ -612,15 +617,10 @@ def mut_add_loop_break(s: str, rng: random.Random) -> str | None:
     Inserts ``break;`` as the last statement inside a loop's compound body.
     """
     b_source = encode_source(s)
-    tree = parse_c_ast(b_source)
-    cursor = query_cursor(_QUERY_LOOP_BODY)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, _QUERY_LOOP_BODY, rng)
+    if caps is None:
         return None
 
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
     body = caps["body"]
 
     children = [c for c in body.children if c.type not in ("{", "}")]
@@ -678,7 +678,7 @@ def mut_if_else_call_to_ternary_arg(s: str, rng: random.Random) -> str | None:
         args2_node = caps["args2"]
         a1_children = [c for c in args1_node.children if c.type not in ("(", ")", ",")]
         a2_children = [c for c in args2_node.children if c.type not in ("(", ")", ",")]
-        if len(a1_children) != len(a2_children) or len(a1_children) == 0:
+        if len(a1_children) != len(a2_children) or not a1_children:
             continue
 
         diff_indices = []

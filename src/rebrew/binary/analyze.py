@@ -18,6 +18,7 @@ section is null and ``unread`` names it.
 
 from __future__ import annotations
 
+import heapq
 import logging
 import math
 import struct
@@ -31,7 +32,7 @@ import typer
 from rebrew.cli import MIN_STRING_LEN_HELP, TargetOption, console, json_print, untrusted_ident
 lazy from rebrew.binary.analysis import SCAN_FAILED
 lazy from rebrew.config import load_config
-lazy from rebrew.utils import TerminalTable, truncate_text
+lazy from rebrew.utils import TerminalTable, truncate_text, try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +118,13 @@ def _collect_strings(
         return {"count": 0, "top": []}
     refs = string_refs(info, strings, all_refs)
     ref_counts = {s.va: len(refs.get(s.va, [])) for s in strings}
-    top = sorted(strings, key=lambda s: (ref_counts.get(s.va, 0), s.size), reverse=True)[:top_n]
+    # Only top_n survive; heapq.nlargest avoids sorting every string in a
+    # large binary (O(n log k) vs O(n log n)). Ties keep sorted() order.
+    top = (
+        sorted(strings, key=lambda s: (ref_counts.get(s.va, 0), s.size), reverse=True)[:top_n]
+        if top_n <= 0 or top_n >= len(strings)
+        else heapq.nlargest(top_n, strings, key=lambda s: (ref_counts.get(s.va, 0), s.size))
+    )
     return {
         "count": len(strings),
         "top": [
@@ -210,8 +217,9 @@ def _collect_far_calls(binary: Path) -> list[dict[str, Any]] | None:
     seg_count = info.ne_header.segment_count
     import capstone
 
-    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
-    md.detail = True
+    from rebrew.binary.analysis import capstone_handle
+
+    md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16, detail=False)
     targets: Counter[tuple[int, int]] = Counter()
     for name in ne_code_segments(info):
         rng = section_range(info, name)
@@ -219,10 +227,14 @@ def _collect_far_calls(binary: Path) -> list[dict[str, Any]] | None:
             continue
         va, size = rng
         raw = extract_bytes(info, va, size)
-        for insn in md.disasm(raw[2:], va + 2):  # skip Borland marker
-            if insn.mnemonic == "lcall" and len(insn.operands) >= 2:
-                seg = int(insn.operands[0].imm)
-                off = int(insn.operands[1].imm)
+        for _addr, _size, mnem, op_str in md.disasm_lite(raw[2:], va + 2):  # skip Borland marker
+            if mnem == "lcall" and "," in op_str:
+                seg_s, off_s = op_str.split(",", 1)
+                try:
+                    seg = int(seg_s.strip(), 0)
+                    off = int(off_s.strip(), 0)
+                except ValueError:
+                    continue
                 targets[(seg, off)] += 1
     out = []
     for (seg, off), count in targets.most_common(60):
@@ -245,7 +257,8 @@ def _function_list_stats(cfg: Any) -> tuple[int, int]:
     from rebrew.catalog import cached_function_list
 
     funcs = cached_function_list(cfg)
-    return len(funcs), sum(int(f.get("size") or 0) for f in funcs)
+    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+    return len(funcs), sum(try_parse_int(f.get("size") or 0) or 0 for f in funcs)
 
 
 def _collect_functions(cfg: Any) -> dict[str, Any] | None:
@@ -288,7 +301,7 @@ def _collect_near_match(cfg: Any) -> list[dict[str, Any]] | None:
     from rebrew.metadata.functions import canonical_status, load_metadata
 
     items: list[dict[str, Any]] = []
-    for (_module, va), entry in load_metadata(metadata_dir, deepcopy=False).items():
+    for (_module, va), entry in load_metadata(metadata_dir, deepcopy=False, slim=True).items():
         # Canonicalize so legacy NEAR_MATCH (and mixed case) still lands
         # in the NEAR_MATCHING dossier section.
         if canonical_status(str(entry.get("status") or "")) == "NEAR_MATCHING":
@@ -901,7 +914,6 @@ def main(
             console.print(f"[green]Included function drill for 0x{fn_dossier['va']:08x}[/green]")
         return
 
-    # --- Rich terminal rendering ---
     meta = dossier["meta"]
     console.print(
         f"[bold]{untrusted_ident(dossier['binary'])}[/bold] ([cyan]{meta['format']}[/cyan], "

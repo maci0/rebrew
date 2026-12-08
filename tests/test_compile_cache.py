@@ -1,6 +1,7 @@
 """Tests for rebrew.compiler.cache — CompileCache, key builder, module-level registry."""
 
 import hashlib
+import math
 import os
 import sqlite3
 from pathlib import Path
@@ -182,7 +183,8 @@ class TestCompileCache:
         assert info["entries"] == 1
         assert info["volume_bytes"] > 0
         # Binary, not decimal: a 1 MiB footprint reports 1.0, not 0.95.
-        assert info["volume_mib"] == round(info["volume_bytes"] / (1024 * 1024), 2)
+        # Floored in integers, never rounded up to the next centi-MiB.
+        assert info["volume_mib"] == (info["volume_bytes"] * 100 // (1024 * 1024)) / 100
         assert "size_limit_mib" in info
         cache.close()
 
@@ -329,30 +331,55 @@ class TestCompileCacheKey:
         k2 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc"], "wine CL")
         assert k1 == k2
 
-    def test_different_source_different_key(self) -> None:
-        k1 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc"], "wine CL")
-        k2 = compile_cache_key("int f(){return 2;}", "f.c", ["/O2"], ["/inc"], "wine CL")
-        assert k1 != k2
-
-    def test_different_flags_different_key(self) -> None:
-        k1 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc"], "wine CL")
-        k2 = compile_cache_key("int f(){return 1;}", "f.c", ["/O1"], ["/inc"], "wine CL")
-        assert k1 != k2
-
-    def test_different_filename_different_key(self) -> None:
-        k1 = compile_cache_key("int f(){return 1;}", "a.c", ["/O2"], ["/inc"], "wine CL")
-        k2 = compile_cache_key("int f(){return 1;}", "b.c", ["/O2"], ["/inc"], "wine CL")
-        assert k1 != k2
-
-    def test_different_toolchain_different_key(self) -> None:
-        k1 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc"], "wine CL")
-        k2 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc"], "wibo CL")
-        assert k1 != k2
-
-    def test_different_include_dirs_different_key(self) -> None:
-        k1 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc1"], "wine CL")
-        k2 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc2"], "wine CL")
-        assert k1 != k2
+    @pytest.mark.parametrize(
+        "changed",
+        [
+            {
+                "source_content": "int f(){return 2;}",
+                "source_filename": "f.c",
+                "cflags": ["/O2"],
+                "include_dirs": ["/inc"],
+                "toolchain_id": "wine CL",
+            },
+            {
+                "source_content": "int f(){return 1;}",
+                "source_filename": "f.c",
+                "cflags": ["/O1"],
+                "include_dirs": ["/inc"],
+                "toolchain_id": "wine CL",
+            },
+            {
+                "source_content": "int f(){return 1;}",
+                "source_filename": "b.c",
+                "cflags": ["/O2"],
+                "include_dirs": ["/inc"],
+                "toolchain_id": "wine CL",
+            },
+            {
+                "source_content": "int f(){return 1;}",
+                "source_filename": "f.c",
+                "cflags": ["/O2"],
+                "include_dirs": ["/inc"],
+                "toolchain_id": "wibo CL",
+            },
+            {
+                "source_content": "int f(){return 1;}",
+                "source_filename": "f.c",
+                "cflags": ["/O2"],
+                "include_dirs": ["/inc2"],
+                "toolchain_id": "wine CL",
+            },
+        ],
+    )
+    def test_different_input_different_key(self, changed) -> None:
+        base = {
+            "source_content": "int f(){return 1;}",
+            "source_filename": "f.c",
+            "cflags": ["/O2"],
+            "include_dirs": ["/inc"],
+            "toolchain_id": "wine CL",
+        }
+        assert compile_cache_key(**base) != compile_cache_key(**changed)
 
     def test_legacy_encoded_source_does_not_crash(self) -> None:
         """A cp1252/shift_jis source (decoded with surrogateescape, as
@@ -426,8 +453,13 @@ class TestCompileCacheKey:
 
     def test_returns_hex_string(self) -> None:
         key = compile_cache_key("src", "f.c", ["/O2"], ["/inc"], "wine CL")
+        # Lowercase hex64 (cache filenames / epoch split assume it) and
+        # stable: identical inputs must hit the same entry. A constant
+        # 64-hex stub passes len+int() while breaking every cache hit.
         assert len(key) == 64
-        int(key, 16)  # validates hex
+        assert key == key.lower()
+        int(key, 16)
+        assert compile_cache_key("src", "f.c", ["/O2"], ["/inc"], "wine CL") == key
 
     def test_schema_version_in_key(self, monkeypatch) -> None:
         k1 = compile_cache_key("src", "f.c", ["/O2"], ["/inc"], "wine CL")
@@ -1157,16 +1189,14 @@ class TestHeaderDependencyHash:
         good = _header_key_entries((str(header),), None, [str(inc)])
         assert good == [(0, "a.h", hashlib.sha256(b"typedef int A;\n").hexdigest())]
 
-        real_read = Path.read_bytes
-
-        def _fail(self: Path) -> bytes:
-            if self.name == "a.h":
-                raise OSError("simulated read failure")
-            return real_read(self)
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(Path, "read_bytes", _fail)
+        # sha256_file streams via open(); make the file itself unreadable.
+        header.chmod(0)
+        try:
             unreadable = _header_key_entries((str(header),), None, [str(inc)])
+        finally:
+            header.chmod(0o644)
+        if unreadable == good:
+            pytest.skip("running as root: mode 0 still readable")
         assert unreadable == [(0, "a.h", "unreadable")]
         assert unreadable != good
 
@@ -2439,7 +2469,7 @@ class TestCacheDegradation:
     def test_corrupt_entry_degrades_to_miss(self, tmp_path: Path) -> None:
         """An entry whose stored value fails validation is a plain miss."""
         cache = CompileCache(tmp_path / "cc")
-        cache._cache.set("bad", 3.14)  # non-bytes payload → type-guarded miss
+        cache._cache.set("bad", math.pi)  # non-bytes payload → type-guarded miss
         assert cache.get("bad") is None
         cache.close()
 

@@ -143,11 +143,12 @@ class TestExtractLayoutMissingSection:
 
     def test_missing_section_is_not_stopiteration(self) -> None:
         pe = _make_pe([b".text\x00\x00\x00"])
-        with pytest.raises(ValueError):
+        # ValueError (handled by rebrew build layout's error_exit) must name the
+        # missing section; a bare StopIteration used to escape as a traceback.
+        # pytest.raises(ValueError) already fails on StopIteration, and a bare
+        # next(..., StopIteration) regression would surface as RuntimeError here.
+        with pytest.raises(ValueError, match=r"missing section '\.data'"):
             extract_layout(pe)
-        # the guard: ValueError (handled by rebrew build layout's error_exit) not the
-        # bare StopIteration that used to escape as a traceback
-        assert not issubclass(ValueError, StopIteration)
 
 
 def _make_import_pe() -> bytes:
@@ -255,6 +256,64 @@ class TestSparseMapBounds:
         struct.pack_into("<I", pe, 0x200 + 506, 0x00000010)
         meta = extract_layout(bytes(pe), "t.dll")
         assert 506 in meta.calls
+
+    def test_vector_lane_matches_scalar_at_threshold(self) -> None:
+        """At ``tb_len >= 4096`` the NumPy operands/calls lanes equal scalar.
+
+        ``extract_layout`` switches at 4096 ``.text`` bytes from the scalar
+        dword/call scan to aligned ``<u4`` lanes plus a vector ``E8/E9``
+        search; a lane drift (an alignment, an inclusive/exclusive range
+        edge, or a short tail) silently drops rewrite sites that postlink
+        would otherwise fix. Pin both maps lane-for-lane against an
+        independent scalar recomputation over random bytes, with dwords at
+        every section edge and every alignment, an odd tail, and call/jump
+        opcodes at the first and last scannable positions.
+        """
+        # _make_pe lays out sections in caller order, VA 0x1000*(3+i),
+        # raw 0x200 at _HEADERS + 0x200*i. Enlarge .text raw past the lane
+        # threshold; the watched ranges stay the fixture's .data/.rdata.
+        sections = [b".text\x00\x00\x00", b".data\x00\x00\x00", b".rdata\x00\x00\x00"]
+        text_raw = 4099  # threshold + 3: odd tail, exercises the last alignment
+        base = bytearray(_make_pe(sections))
+        e = struct.unpack_from("<I", base, 0x3C)[0]
+        sec0 = e + 24 + 0xE0
+        struct.pack_into("<I", base, sec0 + 16, text_raw)  # SizeOfRawData (.text)
+        need = _HEADERS + 0x200 * len(sections)
+        if len(base) < need:
+            base.extend(b"\x00" * (need - len(base)))
+        rng = random.Random(3)
+        text = bytearray(rng.randrange(256) for _ in range(text_raw))
+        lo_r, hi_r = 0x5000, 0x6000  # .rdata VA .. +vs (sections[2]: 0x1000*(3+2))
+        lo_d, hi_d = 0x4000, 0x5000  # .data  VA .. +vs (sections[1])
+        edges = (lo_r, hi_r - 1, lo_r - 1, hi_r, lo_d, hi_d - 1, lo_d - 1, hi_d)
+        for off in (0, 1, 2, 3, 17, text_raw - 7, text_raw - 4):
+            struct.pack_into("<I", text, off, _IMAGE_BASE + edges[off % len(edges)])
+        for idx, value in enumerate(edges):
+            struct.pack_into("<I", text, (idx * 37) % (text_raw - 4), _IMAGE_BASE + value)
+        for at in (2, 3, text_raw - 8, text_raw - 7):
+            text[at - 1] = 0xE8 if at % 2 else 0xE9
+        base[_HEADERS : _HEADERS + text_raw] = text
+        meta = extract_layout(bytes(base), "t.dll")
+
+        def scalar_maps(tb: bytes) -> tuple[dict[int, int], dict[int, tuple[int, int, int, int]]]:
+            operands: dict[int, int] = {}
+            for i in range(len(tb) - 3):
+                v = struct.unpack_from("<I", tb, i)[0]
+                rva = v - _IMAGE_BASE
+                if (lo_r <= rva < hi_r) or (lo_d <= rva < hi_d):
+                    operands[i] = v
+            calls: dict[int, tuple[int, int, int, int]] = {}
+            for i in range(3, len(tb) - 5):
+                if tb[i - 1] in (0xE8, 0xE9):
+                    rel32 = struct.unpack_from("<I", tb, i)[0]
+                    pre = int.from_bytes(tb[i - 3 : i - 1], "big")
+                    suf = int.from_bytes(tb[i + 4 : i + 6], "big")
+                    calls[i] = (rel32, pre, suf, tb[i - 1])
+            return operands, calls
+
+        want_operands, want_calls = scalar_maps(bytes(text))
+        assert meta.operands == want_operands
+        assert meta.calls == want_calls
 
 
 class TestExportNameOffsets:
@@ -392,7 +451,7 @@ def _assert_layout_shape(meta: object) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=0, max_size=512))
-def test_pe_header_random_bytes_no_crash(blob: bytes) -> None:
+def test_pe_header_random_bytes_no_crash(blob: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes: pe_header returns a 5-tuple or ValueError — never
     IndexError/struct.error."""
     with suppress(ValueError):
@@ -405,7 +464,7 @@ def test_pe_header_random_bytes_no_crash(blob: bytes) -> None:
 
 @settings(max_examples=150, deadline=None)
 @given(st.binary(min_size=0, max_size=768))
-def test_extract_layout_random_bytes_no_crash(blob: bytes) -> None:
+def test_extract_layout_random_bytes_no_crash(blob: bytes) -> None:  # type: ignore[misc]
     """Arbitrary PE-ish bytes: extract_layout succeeds with a shaped
     LayoutMetadata or raises ValueError — never an unexpected crash."""
     with suppress(ValueError):
@@ -414,7 +473,7 @@ def test_extract_layout_random_bytes_no_crash(blob: bytes) -> None:
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(min_size=1, max_size=64))
-def test_extract_layout_fixture_mutation_no_crash(noise: bytes) -> None:
+def test_extract_layout_fixture_mutation_no_crash(noise: bytes) -> None:  # type: ignore[misc]
     """Byte-flip / splice mutations of a minimal valid PE must degrade
     cleanly (ValueError or shaped metadata)."""
     base = bytearray(_make_pe(_SECTIONS))
@@ -515,7 +574,7 @@ def _assert_extract_agrees(blob: bytes, meta: object) -> None:
 @given(_pe_header_dimensions())
 @example(_short_optional_header())
 @example(_make_pe(_SECTIONS))
-def test_extract_layout_shaped_pe_holds_invariants(blob: bytes) -> None:
+def test_extract_layout_shaped_pe_holds_invariants(blob: bytes) -> None:  # type: ignore[misc]
     """Data-directory walks on a drawn PE degrade with ValueError or agree.
 
     ``extract_layout`` and ``pe_image.parse_pe`` both walk the export and
@@ -527,6 +586,20 @@ def test_extract_layout_shaped_pe_holds_invariants(blob: bytes) -> None:
     except ValueError:
         return
     _assert_extract_agrees(blob, meta)
+
+
+def test_extract_layout_examples_reach_their_documented_verdicts() -> None:
+    """The hypothesis examples are not vacuous ``ValueError`` returns.
+
+    The property above returns silently on ``ValueError``, so an
+    ``extract_layout`` that rejected every input would pass it without
+    ever comparing the two parsers.  Pin each example's verdict: the
+    built PE agrees across both parsers, the truncated header raises.
+    """
+    blob = _make_pe(_SECTIONS)
+    _assert_extract_agrees(blob, extract_layout(blob, "fuzz.dll"))
+    with pytest.raises(ValueError, match="truncated optional header"):
+        extract_layout(_short_optional_header(), "fuzz.dll")
 
 
 class TestImportSlotBudget:
@@ -550,7 +623,6 @@ class TestImportSlotBudget:
             )
         raw[0x4C0:0x4C6] = b"A.DLL\0"
         monkeypatch.setattr(pe_image, "_MAX_IMPORT_SLOTS", 8)
-        monkeypatch.setattr(layout_meta, "_MAX_IMPORT_SLOTS", 8)
 
         def count_imports() -> int:
             if parser == "image":

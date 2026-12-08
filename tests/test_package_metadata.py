@@ -54,7 +54,8 @@ _DISTRIBUTION_TO_IMPORT_NAME = {v: k for k, v in _IMPORT_NAME_TO_DISTRIBUTION.it
 # Imports exempt from the declaration check below. Each reason names the
 # distribution, extra, or tool environment that supplies the module.
 _OPTIONAL_IMPORTS = {
-    "angr": "prove extra; prove.py / doctor.py raise a clear error without it",
+    "angr": "prove extra; matching/prove.py raises a clear error without it, "
+    "and doctor/ reports it as missing",
     "declib": "binsync extra; only rebrew.binsync.serial touches it",
     "m2c": "m2c dependency group (commit-pinned), never in wheel METADATA; "
     "decompiler.py find_spec-probes it and drops the backend when absent",
@@ -401,7 +402,7 @@ class TestDeclaredDependencies:
 # A new entry needs that reason; deleting a group line makes the test below
 # name it, so the table cannot rot into a silent allowance.
 _GROUP_TOOL_ONLY = {
-    "mypy": "type gate over the configured file list; no module imports it",
+    "ty": "type gate over the configured file list; no module imports it",
     "pre-commit": "the hook runner (`make check`, .pre-commit-config.yaml); no module imports it",
     "ruff": "lint gate over the tree; no module imports it",
     "skills-ref": "the pre-commit 'Validate Agent Skills' hook binary; no module imports it",
@@ -413,11 +414,18 @@ _GROUP_TOOL_ONLY = {
 _DEV_TREES = ("tests", "tools")
 
 #: Dev-tree imports that never run in rebrew's environment, with the reason.
-#: Each is imported only by a script a test runs under another interpreter.
+#: Each is imported only by a script a test runs under another interpreter,
+#: or probed by name for an optional user-installed backend no gate ships.
 _EXTERNAL_INTERPRETER_IMPORTS = {
     "tests/binsync_peer.py": {
         "binsync": "run under REBREW_BINSYNC_PYTHON; "
         "BinSync (with PySide6) is not a rebrew dependency",
+    },
+    "tests/test_fingerprints.py": {
+        "ppdeep": "user-installed PyPI distribution; fingerprints.py probes it "
+        "and omits the ssdeep key when absent (see _OPTIONAL_IMPORTS)",
+        "tlsh": "user-installed PyPI distribution; fingerprints.py probes it "
+        "and omits the tlsh key when absent (see _OPTIONAL_IMPORTS)",
     },
 }
 
@@ -646,11 +654,17 @@ class TestDeclaredScripts:
         assert entry_points, "rebrew is not installed with entry points"
         assert {ep.group for ep in entry_points} == {"console_scripts"}
 
-    @pytest.mark.parametrize("name", sorted(_pyproject()["project"]["scripts"]))
-    def test_script_name_is_prefixed_rebrew(self, name: str) -> None:
-        """Every executable lands in PATH, so the prefix is what keeps them
-        from colliding with another tool."""
-        assert name == "rebrew" or name.startswith("rebrew-"), name
+    def test_only_rebrew_script_is_allowed(self) -> None:
+        """ADR 027/014 plus AGENTS.md Never: only ``rebrew`` ships.
+
+        A ``rebrew-<command>`` script is a contract violation, not a
+        compliant name — the old ``startswith("rebrew-")`` check passed
+        exactly the scripts this rule forbids. ``test_only_unified_cli``
+        pins the exact table; this pins the forbidden shape directly so
+        relaxing that table cannot silently re-allow extra executables.
+        """
+        names = set(self._scripts())
+        assert names == {"rebrew"}, f"unexpected console scripts: {sorted(names)!r}"
 
     def test_package_modules_have_main_entry_files(self) -> None:
         """``python -m rebrew.<package>`` needs a ``__main__.py``; a package
@@ -689,7 +703,13 @@ _GATED_TEST_IMPORTS = {
     "lief": "core requirement",
     "m2c": "m2c dependency group",
     "pefile": "transitive of angr/cle in the lock; gates one checksum test",
+    "ppdeep": "user-installed PyPI distribution; test_fingerprints probes it "
+    "by name to prove the stub backend is reachable, absent key is the "
+    "expected bare-run state (see _OPTIONAL_IMPORTS)",
     "resembl": "similarity dependency group",
+    "tlsh": "user-installed PyPI distribution; test_fingerprints probes it "
+    "by name to prove the stub backend is reachable, absent key is the "
+    "expected bare-run state (see _OPTIONAL_IMPORTS)",
 }
 
 #: Calls that gate a test file or test on one module name.  The plain
@@ -701,8 +721,11 @@ _GATE_HELPERS = frozenset({"importorskip", "find_spec"})
 
 def _gated_module_names(path: Path) -> frozenset[str]:
     """Module names *path* gates tests on, from ``importorskip``/``find_spec`` literals."""
+    text = path.read_text(encoding="utf-8")
+    if not any(helper in text for helper in _GATE_HELPERS):
+        return frozenset()
     found: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+    for node in ast.walk(ast.parse(text, filename=str(path))):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
@@ -732,9 +755,11 @@ class TestGatedTestImports:
     def test_every_gated_name_is_declared(self) -> None:
         stdlib = set(sys.stdlib_module_names)
         declared = TestDevTreeDependencies._declared_everywhere()
+        from tools.coverage_shards import discover_test_files
+
         undeclared: set[str] = set()
         gated: set[str] = set()
-        for path in sorted((ROOT / "tests").glob("test_*.py")):
+        for path in discover_test_files(ROOT / "tests"):
             for name in _gated_module_names(path):
                 gated.add(name)
                 if name in stdlib or name in _GATED_TEST_IMPORTS:
@@ -792,3 +817,204 @@ class TestTopLevelExports:
         missing = [name for name in self.PUBLIC_NAMES if name not in namespace]
         assert not missing, f"`from rebrew import *` bound none of {missing}"
         assert namespace["__version__"] == rebrew.__version__
+
+
+class TestCollectedTestFiles:
+    """Every pytest test file under ``tests/`` reaches collection or names its skip.
+
+    Following imports proves a file was reached, not that its tests were
+    collected: a renamed file, a ``python_files`` narrowing, or a new
+    module-level gate drops a file's tests with the suite still green.
+    The child run is the full-suite collect (about 30 s here, once per
+    session through ``build_once``); a file missing in it is excused only
+    when ``-rs`` names it, which is how the declib/angr-gated files skip
+    whole in a venv without those extras. Discovery is recursive
+    (``rglob``) over pytest's default ``python_files`` (``test_*.py`` and
+    ``*_test.py``): pytest collects ``tests/sub/test_*.py`` and
+    ``tests/sub/helper_test.py`` too, so a top-level or single-pattern
+    glob would leave a nested or suffix-named file's tests unchecked.
+    """
+
+    def test_every_test_file_is_collected_or_named_skipped(
+        self, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
+        import subprocess
+
+        def _collect(_directory: Path) -> dict[str, list[str]]:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "tests",
+                    "--collect-only",
+                    "-q",
+                    "-rs",
+                    "-p",
+                    "no:cacheprovider",
+                    "-p",
+                    "no:xdist",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=600,
+                check=False,
+            )
+            assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+            out = result.stdout + result.stderr
+            collected = sorted(
+                {
+                    line.split("::", 1)[0]
+                    for line in out.splitlines()
+                    if line.startswith("tests/") and "::" in line
+                }
+            )
+            skipped = sorted(set(re.findall(r"SKIPPED \[\d+\] (tests/\S+?):\d+:", out)))
+            return {"collected": collected, "skipped": skipped}
+
+        _, inventory = build_once(tmp_path_factory, "test-collection-inventory", _collect)
+        accounted = set(inventory["collected"]) | set(inventory["skipped"])
+        files = {
+            path.relative_to(ROOT).as_posix()
+            for path in (ROOT / "tests").rglob("*.py")
+            if "__pycache__" not in path.parts
+            and (path.name.startswith("test_") or path.name.endswith("_test.py"))
+        }
+        assert files, "no test files found"
+        assert accounted == files, (
+            "collected-or-named-skipped test files differ from pytest's "
+            "python_files set (test_*.py and *_test.py) "
+            f"(never collected or named: {sorted(files - accounted)}; "
+            f"collected but not a test file: {sorted(accounted - files)})"
+        )
+
+    def test_no_stray_tests_outside_test_files(self) -> None:
+        """A pytest-shaped test in a non-test module runs nowhere.
+
+        Renaming ``test_x.py`` to ``checks_x.py`` keeps the file but loses
+        every test; the glob above cannot see it. Top-level ``test_*``
+        functions and ``Test*`` classes holding ``test_*`` methods are
+        what pytest would collect if the name matched. Recursive, like
+        pytest: a stray in a subdirectory runs nowhere too.
+        """
+        stray: list[str] = []
+        for path in sorted((ROOT / "tests").rglob("*.py")):
+            if (
+                "__pycache__" in path.parts
+                or path.name.startswith("test_")
+                or path.name.endswith("_test.py")
+            ):
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in tree.body:
+                if isinstance(
+                    node, (ast.FunctionDef, ast.AsyncFunctionDef)
+                ) and node.name.startswith("test_"):
+                    stray.append(f"{path.relative_to(ROOT)}:{node.name}")
+                elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+                    for member in node.body:
+                        if isinstance(
+                            member, (ast.FunctionDef, ast.AsyncFunctionDef)
+                        ) and member.name.startswith("test_"):
+                            stray.append(f"{path.relative_to(ROOT)}:{node.name}.{member.name}")
+        assert not stray, (
+            f"tests pytest never collects (file matches neither test_*.py nor *_test.py): {stray}"
+        )
+
+    def test_every_fuzz_harness_is_driven_by_a_collected_test(self) -> None:
+        """Every ``fuzz_*.py`` harness body runs under a collected test.
+
+        ``fuzz_*.py`` matches no ``python_files`` pattern, so a harness
+        whose only driver is atheris (``TestOneInput``) or a property twin
+        named only in its docstring runs nowhere in ``make test``: the
+        suite stays green while the harness body rots unexecuted. Every
+        harness must either expose ``TestOneInput`` driven here on fixed
+        inputs, or be named by a collected ``test_*.py`` driver that
+        calls ``run_one_input``/``TestOneInput``. The typecheck-coverage
+        list does not count: it imports the module for ty, it never
+        calls the harness.
+        """
+        import types
+
+        tests_dir = ROOT / "tests"
+        harnesses = sorted(p for p in tests_dir.glob("fuzz_*.py") if p.stem != "fuzz_seeds")
+        assert harnesses, "no fuzz harnesses found"
+        this_file = Path(__file__).name
+        drivers = {
+            p: p.read_text(encoding="utf-8")
+            for p in tests_dir.rglob("*.py")
+            if (p.name.startswith("test_") or p.name.endswith("_test.py"))
+            and p.name not in {this_file, "test_typecheck_coverage.py"}
+        }
+        seed = (tests_dir / "fixtures" / "mini_pe.exe").read_bytes()[:2048]
+        inputs = (b"", b"x", b"hello world", b"\x00" * 64, b"!<arch>\n", bytes(range(256)), seed)
+        driven: list[str] = []
+        undriven: list[str] = []
+        for harness in harnesses:
+            calls_it = any(
+                harness.stem in text and ("run_one_input" in text or "TestOneInput" in text)
+                for text in drivers.values()
+            )
+            if calls_it:
+                driven.append(harness.name)
+                continue
+            source = harness.read_text(encoding="utf-8")
+            if "def TestOneInput" not in source:
+                undriven.append(f"{harness.name} (no TestOneInput, no collecting driver)")
+                continue
+            # Drive TestOneInput here with a stub atheris: the harness
+            # imports it unconditionally, and the ordinary run has no
+            # libFuzzer. The stub keeps Setup/Fuzz inert; the call itself
+            # is the assertion (harnesses raise only on invariant breaks).
+            stub = types.ModuleType("atheris")
+            stub.Setup = lambda *args, **kwargs: None  # type: ignore[attr-defined]
+            stub.Fuzz = lambda *args, **kwargs: None  # type: ignore[attr-defined]
+            had_atheris = "atheris" in sys.modules
+            previous = sys.modules.get("atheris")
+            sys.modules["atheris"] = stub
+            spec = importlib.util.spec_from_file_location(harness.stem, harness)
+            assert spec is not None and spec.loader is not None
+            module = importlib.util.module_from_spec(spec)
+            failure: str | None = None
+            try:
+                spec.loader.exec_module(module)
+                for data in inputs:
+                    module.TestOneInput(data)
+            except Exception as exc:  # named below, not swallowed
+                failure = f"{harness.name}: {type(exc).__name__}: {exc}"
+            finally:
+                if had_atheris and previous is not None:
+                    sys.modules["atheris"] = previous
+                else:
+                    sys.modules.pop("atheris", None)
+            if failure is None:
+                driven.append(harness.name)
+            else:
+                undriven.append(failure)
+        assert driven, "no fuzz harness driven"
+        assert not undriven, f"fuzz harnesses no collected test drives: {undriven}"
+
+
+class TestRuffSelectorList:
+    """The ruff select list carries each code once.
+
+    A duplicate selector is inert (ruff unions the set), so nothing fails
+    when one creeps back in: the list silently claims more gating than it
+    does. RUF201 would catch it, but it also rewrites all 1200+
+    convention-coded selectors to names, so it stays off and this test
+    pins the dedup instead.
+    """
+
+    def test_no_duplicate_rule_selectors(self) -> None:
+        data = _pyproject()
+        tool = data["tool"]
+        assert isinstance(tool, dict)
+        ruff = tool["ruff"]
+        assert isinstance(ruff, dict)
+        lint = ruff["lint"]
+        assert isinstance(lint, dict)
+        select = lint["select"]
+        kept = [code for code in select if isinstance(code, str)]
+        duplicates = sorted({code for code in kept if kept.count(code) > 1})
+        assert not duplicates, f"duplicate ruff selectors: {duplicates}"

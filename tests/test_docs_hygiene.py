@@ -264,6 +264,34 @@ def test_cli_reference_counts_match_the_registered_tree() -> None:
         f"and {groups} groups, including the root."
     )
     assert expected in cli, f"docs/CLI.md header should say: {expected}"
+    # The Entry Points table repeats one count per top-level command
+    # (group itself plus nested operations); pin each against the tree so
+    # a new subcommand cannot leave the table summing short of the header.
+    reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+
+    def surface_count(command: object) -> int:
+        if isinstance(command, TyperGroup):
+            return 1 + sum(surface_count(child) for child in command.commands.values())
+        return 1
+
+    documented = {
+        name: int(count)
+        for name, count in re.findall(
+            r"\| \[`rebrew (\w+)`\]\(#rebrew-\w+\) \| (\d+) \|", reference
+        )
+    }
+    assert isinstance(root, TyperGroup)
+    actual = {name: surface_count(command) for name, command in root.commands.items()}
+    assert documented == actual, (
+        f"docs/CLI.md Entry Points counts drifted: documented={documented}, actual={actual}"
+    )
+    # The Purpose column quotes each top-level command's help first line.
+    for name, command in root.commands.items():
+        paragraph = (command.help or "").strip().split("\n\n", 1)[0].replace("\n", " ")
+        row = re.search(rf"\| \[`rebrew {name}`\]\([^)]*\) \| \d+ \| ([^|]+) \|", reference)
+        assert row is not None and row.group(1).strip() == paragraph, (
+            f"docs/CLI.md Entry Points purpose for {name!r} should quote its help: {paragraph!r}"
+        )
 
 
 #: Commands intentionally absent from the agent skills — meta/niche tooling
@@ -386,14 +414,18 @@ def test_skill_local_reference_paths_exist() -> None:
     must not use a local ``references/…`` backtick — name the sibling skill.
     """
     skills_dir = ROOT / "src" / "rebrew" / "agent-skills"
+    assert skills_dir.is_dir(), f"skills dir missing: {skills_dir}"
     missing: list[str] = []
+    checked = 0
     for skill_dir in sorted(p for p in skills_dir.iterdir() if p.is_dir()):
         for md in skill_dir.rglob("*.md"):
             text = md.read_text(encoding="utf-8")
             for match in re.finditer(r"`(references/[\w./-]+\.md)`", text):
+                checked += 1
                 rel = match.group(1)
                 if not (skill_dir / rel).is_file():
                     missing.append(f"{md.relative_to(ROOT)} -> {rel}")
+    assert checked > 0, "no local references/… pointers found — the walk or regex is broken"
     assert missing == [], "skill markdown points at missing local references:\n  " + "\n  ".join(
         missing
     )
@@ -403,7 +435,11 @@ def test_every_component_main_has_callback_decorator() -> None:
     """Built-in components expose an entry point or declare Typer commands."""
     from rebrew.app.main import cli_components
 
-    for component in cli_components()[0]:
+    components = cli_components()[0]
+    # Non-vacuity: with no builtin components the loop (and its decorator
+    # check) never ran, so a broken registry passed silently.
+    assert any(c.origin == "builtin" for c in components), "no builtin components"
+    for component in components:
         if component.origin != "builtin":
             continue
         mod_file = component.module.removeprefix("rebrew.").replace(".", "/")
@@ -454,6 +490,9 @@ def test_every_component_module_resolves() -> None:
     """
     import importlib
 
+    # Non-vacuity: an emptied BUILTIN_COMPONENTS passed the loop without
+    # importing a single component module.
+    assert BUILTIN_COMPONENTS, "BUILTIN_COMPONENTS is empty"
     for component in BUILTIN_COMPONENTS:
         mod = importlib.import_module(component.module)
         if component.is_group:
@@ -1062,5 +1101,14 @@ class TestCellStateMarks:
             ("invalid_va", "INVALID_VA"),
         ):
             assert f"`{STATUS_HEX[status]}`" in rows[state], (state, rows[state])
-        for state in ("none", "verified", "padding", "data", "thunk", "drift", "unchecked"):
+        for state in (
+            "none",
+            "verified",
+            "padding",
+            "data",
+            "thunk",
+            "drift",
+            "displaced",
+            "unchecked",
+        ):
             assert "count only" in rows[state], (state, rows[state])

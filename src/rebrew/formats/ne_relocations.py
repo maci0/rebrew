@@ -22,6 +22,7 @@ from rebrew.formats.ne_loader import (
     parse_imports,
     parse_segments,
     read_ne_header,
+    u16,
 )
 
 SEGMENT_HAS_RELOCATIONS = 0x0100
@@ -110,17 +111,13 @@ class NeSlice:
         )
 
 
-def _u16(data: bytes, at: int) -> int:
-    return int(struct.unpack_from("<H", data, at)[0])
-
-
 def walk_fixup_chain(raw: bytes, location: int) -> Iterator[int]:
     """Yield source words in a relocation chain, bounded by the segment and cycles."""
     seen: set[int] = set()
     while location != CHAIN_END and 0 <= location <= len(raw) - 2 and location not in seen:
         yield location
         seen.add(location)
-        location = _u16(raw, location)
+        location = u16(raw, location)
 
 
 def read_segment_fixups(data: bytes, segment: NeSegment, raw: bytes) -> dict[int, NeFixup]:
@@ -135,7 +132,7 @@ def read_segment_fixups(data: bytes, segment: NeSegment, raw: bytes) -> dict[int
     table = segment.file_offset + segment.length
     if table + 2 > len(data):
         raise NeParseError(f"segment {segment.index} has a truncated fixup count")
-    count = _u16(data, table)
+    count = u16(data, table)
     if table + 2 + count * RELOCATION_RECORD_SIZE > len(data):
         raise NeParseError(f"segment {segment.index} has a truncated fixup block")
     fixups: dict[int, NeFixup] = {}
@@ -226,7 +223,7 @@ class _Builder:
         if kind == TARGET_OS_FIXUP:
             self._skip("OS fixups left as in the file", location, width, clear=False)
             return
-        addend = self.raw[location] if fixup.source == SOURCE_LOW_BYTE else _u16(self.raw, location)
+        addend = self.raw[location] if fixup.source == SOURCE_LOW_BYTE else u16(self.raw, location)
         far_transfer = location > 0 and self.raw[location - 1] in (FAR_CALL_OPCODE, FAR_JUMP_OPCODE)
         if kind == TARGET_INTERNAL:
             target = self._internal(fixup, addend)

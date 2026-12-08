@@ -9,10 +9,12 @@ a docker compile is not needed to pin the ordering rule.
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 lazy import concurrent.futures
 lazy from collections.abc import Generator, Iterator
 
@@ -214,6 +216,87 @@ class TestWinnerIsIndependentOfThreadOrder:
         text = src.read_text(encoding="utf-8")
         assert "volatile int a;" in text
         assert "volatile int b;" not in text
+
+    def test_parallel_sweep_picks_same_winner_as_serial(self, monkeypatch, tmp_path) -> None:
+        """jobs=2 must select the same qualifier as jobs=1, move for move.
+
+        The winner scan uses a strict ``>`` over results collected in
+        submission order, so a tie goes to the earlier declaration. This
+        compares the full selection (written source bytes and the JSON
+        moves/baseline/best payload) between the one-worker and the
+        pooled run over two rounds: round 1 ties a and b at the top
+        score, so b-instead-of-a (or completion order) changes the
+        winner and the moves; round 2 then qualifies the remaining
+        declaration. The pooled run must really score off the main
+        thread, and the first candidate is held back until the second
+        has scored so completion order runs off submission order.
+        """
+        main_thread = threading.get_ident()
+        worker_threads: set[int] = set()
+        lock = threading.Lock()
+        second_scored = threading.Event()
+        hold_back = threading.Event()  # set only for the pooled run
+
+        def score(cfg: object, path: Path, *args: object) -> tuple[float, int]:
+            with lock:
+                worker_threads.add(threading.get_ident())
+            text = path.read_text(encoding="utf-8")
+            if "volatile" not in text:
+                return (10.0, 12)
+            if "volatile int a;" in text and "volatile int b;" in text:
+                return (90.0, 12)
+            if "volatile int a;" in text:
+                if hold_back.is_set():
+                    assert second_scored.wait(timeout=10), (
+                        "the first candidate was scored without the second "
+                        "finishing: the candidates were not swept in parallel"
+                    )
+                return (80.0, 12)
+            second_scored.set()
+            return (80.0, 12)
+
+        outcomes: list[tuple[str, Any]] = []
+        for jobs in (1, 2):
+            worker_threads.clear()
+            second_scored.clear()
+            if jobs == 2:
+                hold_back.set()
+            src = _prepare(monkeypatch, tmp_path, score)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                main(
+                    source=str(src),
+                    va=None,
+                    symbol=None,
+                    rounds=2,
+                    jobs=jobs,
+                    dry_run=False,
+                    json_output=True,
+                    target=None,
+                )
+            payload = json.loads(buf.getvalue())
+            outcomes.append((src.read_text(encoding="utf-8"), payload))
+            if jobs == 2:
+                assert worker_threads - {main_thread}, (
+                    "pooled sweep never scored off the main thread"
+                )
+        (serial_text, serial_payload), (parallel_text, parallel_payload) = outcomes
+        assert parallel_text == serial_text
+        assert parallel_payload["moves"] == serial_payload["moves"]
+        assert parallel_payload["baseline_matched"] == serial_payload["baseline_matched"]
+        assert parallel_payload["best_matched"] == serial_payload["best_matched"]
+        # Round 1 ties a/b at 80: a wins on declaration order. Round 2
+        # qualifies b on top of a and reaches 90. Golden pin: a fault
+        # both runs share (collecting in completion order) still picks
+        # the same wrong winner twice, so equality alone cannot catch
+        # it — the first move must be the earlier declaration (index 1:
+        # unit 0 is the signature, so a is 1 and b is 2).
+        assert serial_payload["moves"] == [
+            {"round": 0, "index": 1, "qualifier": "volatile", "matched": 80.0},
+            {"round": 1, "index": 2, "qualifier": "volatile", "matched": 90.0},
+        ]
+        assert serial_payload["best_matched"] == 90.0
+        assert "volatile int a;" in serial_text and "volatile int b;" in serial_text
 
     def test_interrupted_sweep_restores_the_source(self, monkeypatch, tmp_path) -> None:
         """A round writes its winner straight into the project .c. An

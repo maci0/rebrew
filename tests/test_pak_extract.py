@@ -100,6 +100,7 @@ class TestMalformedInputs:
         """Header mutations may fail — but never with a non-ValueError crash."""
         real = (FIXTURES / "test_multi.q").read_bytes()[:200]
         rng = random.Random(7)
+        accepted = 0
         for _ in range(150):
             blob = bytearray(real)
             for _ in range(rng.randint(1, 12)):
@@ -108,10 +109,15 @@ class TestMalformedInputs:
                 header, files, stream_off = parse_archive(bytes(blob))
             except ValueError:
                 continue  # clean rejection — the contract
+            accepted += 1
             assert len(header) == 5
             assert 0 <= stream_off <= len(blob)
             for f in files:
                 assert isinstance(f["name"], str) and f["name"]
+        # Non-vacuity: seed 7 mutations of the valid header include
+        # accepted archives, so a parser that rejected every mutant with
+        # ValueError must not pass with the asserts above never running.
+        assert accepted > 0
 
     def test_decompress_rejects_impossible_sizes(self) -> None:
         """A declared size the stream cannot produce must raise ValueError."""

@@ -68,7 +68,7 @@ class TestDataPatch:
         ],
     )
     @pytest.mark.parametrize("dry_run", [True, False])
-    def test_rejected_batch_preserves_all_store_bytes(
+    def test_rejected_batch_preserves_all_store_bytes(  # type: ignore[misc]
         self, tmp_path: Path, updates: list[dict[str, Any]], dry_run: bool
     ) -> None:
         path = _measured(tmp_path)
@@ -126,7 +126,7 @@ class TestDataPatch:
             ("type", "long"),
         ],
     )
-    def test_identity_edits_invalidate_verdict_but_preserve_evidence(
+    def test_identity_edits_invalidate_verdict_but_preserve_evidence(  # type: ignore[misc]
         self, tmp_path: Path, field: str, value: Any
     ) -> None:
         _measured(tmp_path)

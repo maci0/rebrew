@@ -127,14 +127,14 @@ def _llm_budget_parser(leaf: str, parts: list[str]) -> Any | None:
     }.get(leaf)
 
 
-#: Config keys the loader reads as booleans: ``rebrew.config._as_bool`` for
-#: ``compiler.recompile_emit_assembly``, the tri-state parser
-#: ``link.tsaware`` shares with.  ``cfg set`` takes every value as a string,
-#: so a boolean field written as ``yes`` or ``1`` lands in the TOML as a
-#: string; the loader then warns and keeps the default, which is how a flag
-#: someone just turned on ends up off.  Keep in step with the boolean fields
-#: in ``rebrew.config``; ``TestBoolConfigKeysStayInStepWithTheLoader`` fails
-#: when one is added there and missed here.
+#: Config keys the loader reads as booleans: ``rebrew.config.schema.as_bool``
+#: for ``compiler.recompile_emit_assembly`` and ``check_known_bindings``, the
+#: tri-state parser ``link.tsaware`` shares with.  ``cfg set`` takes every
+#: value as a string, so a boolean field written as ``yes`` or ``1`` lands in
+#: the TOML as a string; the loader then rejects it with ``ConfigError``
+#: instead of running with the flag off.  Keep in step with the boolean
+#: fields in ``rebrew.config``; ``TestBoolConfigKeysStayInStepWithTheLoader``
+#: fails when one is added there and missed here.
 _BOOL_CONFIG_KEYS = frozenset({"recompile_emit_assembly", "tsaware", "check_known_bindings"})
 
 
@@ -879,7 +879,6 @@ def _add_target_locked(
     if arch is None:
         arch = detected_arch or ("x86_16" if fmt in ("ne", "mz") else "x86_32")
 
-    # Auto-detect source language from binary symbols
     detected_lang = "C"
     if source_ext is None:
         if resolved.exists():
@@ -1129,7 +1128,6 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
             json_mode=json_mode,
         )
 
-    # Try to coerce value to int/float/bool
     parsed_value: str | int | float | bool = value
     if value.lower() in ("true", "false"):
         parsed_value = value.lower() == "true"
@@ -1718,11 +1716,6 @@ def detect_crt(
                 console.print(
                     "[yellow]All detected paths already configured (no changes).[/yellow]"
                 )
-
-
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 
 
 @crt_app.command(

@@ -14,8 +14,8 @@ guesswork:
 
 Run twice (before/after an optimization) and compare rows:
 
-    uv run --frozen python tools/bench_hotpaths.py            # timing table
-    uv run --frozen python tools/bench_hotpaths.py --json     # machine-readable
+    uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py            # timing table
+    uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --json     # machine-readable
 
 The script is deterministic (fixed seeds, synthetic-but-realistic inputs) so
 input selection is repeatable. CPU time excludes descheduling; wall samples
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from pathlib import Path
 lazy import argparse
+lazy import gc
 lazy import hashlib
 lazy import json
 lazy import math
@@ -38,15 +39,644 @@ lazy import sys
 lazy import tempfile
 lazy import time
 lazy from collections.abc import Callable
-lazy from typing import Any
+lazy from typing import Any, Self
+
+# One BLAS thread, set at import before any workload imports numpy: the
+# reports claim ``native_threads: 1`` and ``process_time`` sums every
+# thread, so a worker pool spawned before ``main()`` set these read its
+# summed CPU (and paired-wall violations) as a same-build regression on
+# an unchanged tree. Sibling runners set the same vars at import.
+for _variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ[_variable] = "1"
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _FIXTURE = _REPO_ROOT / "tests" / "fixtures" / "mini_pe.exe"
+_FIXTURE_COVERAGE = _FIXTURE.parent / "coverage" / "reloc-worker-reference.exe"
+
+
+def _runner_fingerprint() -> str:
+    """Hash runner bytes plus every checked-in fixture binary it times.
+
+    A baseline timed on a different fixture binary is a different
+    workload under the same runner hash, so its speedup compares the
+    input change as a code change; bind the bytes that decide the work.
+    """
+    fp = hashlib.sha256(Path(__file__).read_bytes())
+    for fixture in (_FIXTURE, _FIXTURE_COVERAGE):
+        fp.update(fixture.read_bytes())
+    return fp.hexdigest()
+
 
 #: Interpreter build mode beside every timing figure: ``-O`` strips asserts
 #: and ``__debug__`` branches, so its numbers must never stand in for the
 #: shipped (standard) interpreter without saying so.
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
+
+OPTIMIZED_REFUSAL = (
+    "refusing to benchmark under -O: asserts are stripped, so figures "
+    "cannot stand in for the shipped (standard) interpreter; re-run without -O"
+)
+
+
+def refuse_optimized_mode(parser: argparse.ArgumentParser, build_mode: str = BUILD_MODE) -> None:
+    """Refuse an ``-O`` run: its timings cannot stand in for the shipped build."""
+    if build_mode != "standard":
+        parser.error(OPTIMIZED_REFUSAL)
+
+
+#: Hash randomization as this process measured it. Set iteration order
+#: differs between processes under randomization, and several workloads
+#: time code whose cost follows that order; a baseline timed under a
+#: randomized seed and a candidate timed under ``PYTHONHASHSEED=0`` do
+#: different work under the same runner hash, so their medians do not
+#: compare. ``sys.flags.hash_randomization`` records whether this
+#: process randomized; the canonical comparison is randomized-off.
+HASH_RANDOMIZATION = sys.flags.hash_randomization
+
+#: The hash seed this process actually used. ``HASH_RANDOMIZATION`` is
+#: only a bool: two randomized runs under different ``PYTHONHASHSEED``
+#: values (42 vs 43) both read ``1`` while iterating in different
+#: orders, so comparing the bool alone accepted them as the same
+#: workload. Record the seed (``"random"`` when the interpreter drew
+#: its own, which no baseline can match deterministically) and refuse
+#: a compare whose baseline seed differs from this run's.
+HASH_SEED: str = (os.environ.get("PYTHONHASHSEED") or "random") if HASH_RANDOMIZATION else "0"
+
+#: Minimum timed samples for a baseline that may verdict. A one-sample
+#: median recomputes trivially and carries no spread, so it cannot
+#: distinguish a code change from noise; every runner here takes nine.
+MIN_COMPARE_SAMPLES = 3
+
+#: Verdicts require a measurable shift, not merely a shift outside the
+#: sample spans. Two identical-span samples (quantized rusage, a
+#: near-deterministic workload) have zero spread, so a 0.1% median
+#: wobble cleared ``compare_verdict``'s spread rule as speedup or
+#: regression — below any A/A floor this machine has shown — and an
+#: unchanged build failed or passed on clock quantization alone.
+#: ``compare_verdict`` therefore also requires the shift to clear
+#: this floor; below it the verdict is ``inconclusive``. Wall veto
+#: shares the floor so a wall rise at the floor cannot veto a claim
+#: the CPU side declined to make, and a wall-confirmed speedup must
+#: clear it downward too.
+MIN_VERDICT_SHIFT = 0.05
+
+
+def _sample_spread(samples: list[float] | list[bool], median: float) -> float:
+    """Relative sample spread for ``compare_verdict``.
+
+    ``(max - min) / median`` over every sample lets one outlier — a
+    preempted or quantized timing — inflate the spread until it
+    swallows a real shift: one sample at 10x among five tight ones
+    read a 2x regression ``inconclusive`` (exit 0). Dropping the
+    single farthest sample each side (trim 1) keeps a genuinely
+    noisy set noisy (its trimmed span stays wide) while one bad
+    timing no longer decides the verdict. Sets under five samples
+    keep the full span: dropping to two samples there would invent
+    tightness the run never showed.
+    """
+    ordered = sorted(samples)
+    if len(ordered) >= 5:
+        ordered = ordered[1:-1]
+    return (ordered[-1] - ordered[0]) / median
+
+
+def _samples_recompute_median(median: Any, samples: Any) -> bool:
+    """True when *samples* is a non-empty list of finite positive numbers
+    (bools excluded) whose median is *median*.
+
+    Every stored report owes this recomputation: a figure no sample
+    supports (hand-edited, truncated, or non-finite/bool) would verdict
+    on a ratio invented rather than measured.
+    """
+    return (
+        isinstance(median, int | float)
+        and not isinstance(median, bool)
+        and math.isfinite(median)
+        and median > 0
+        and isinstance(samples, list)
+        and bool(samples)
+        and all(
+            isinstance(s, int | float) and not isinstance(s, bool) and math.isfinite(s) and s > 0
+            for s in samples
+        )
+        and median == statistics.median(samples)
+    )
+
+
+def _output_sha256(value: Any) -> str:
+    """Hash one workload's pinned output, beside its timing row.
+
+    A ``--compare`` verdict must refuse a baseline whose timed output
+    differs from this run's: without the hash a fast path that returns
+    wrong/placeholder results on both sides (changed semantics, or the
+    same shortcut rebuilt) reads as a speedup over work neither side
+    did. The hash is over the canonical JSON of the exact object the
+    workload already asserts on every timed run, so the proof it certifies
+    is the one the run itself checked, timelessly stored.
+    """
+    blob = json.dumps(value, sort_keys=True, separators=(",", ":"), default=repr).encode()
+    return hashlib.sha256(blob).hexdigest()
+
+
+def git_provenance() -> dict[str, str]:
+    """Revision + working-tree diff hash for a report's provenance fields.
+
+    ``bench_hotpaths.main`` records both beside every figure (see
+    ``environment.revision``/``diff_sha256`` there); sibling runners
+    stored neither, so a saved sibling baseline could not be tied to
+    the code it timed except by its runner fingerprint alone — a
+    ``src/`` change with unchanged runner bytes compared as the same
+    build with no record of what was timed. Shared here so every
+    runner stamps the same fields the same way: tracked diff plus
+    untracked ``src``/``tools`` bytes (``git diff HEAD`` omits them).
+    """
+    revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=_REPO_ROOT, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    diff = subprocess.run(
+        ["git", "diff", "HEAD", "--", "src", "tools"],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        check=True,
+    ).stdout
+    untracked = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard", "--", "src", "tools"],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    for relpath in sorted(untracked):
+        diff += relpath.encode() + b"\0" + (_REPO_ROOT / relpath).read_bytes() + b"\0"
+    return {"revision": revision, "diff_sha256": hashlib.sha256(diff).hexdigest()}
+
+
+def compare_verdict(
+    old_median: float,
+    old_samples: list[float] | list[bool],
+    new_median: float,
+    new_samples: list[float] | list[bool],
+    *,
+    old_wall_median: float | None = None,
+    old_wall_samples: list[float] | list[bool] | None = None,
+    new_wall_median: float | None = None,
+    new_wall_samples: list[float] | list[bool] | None = None,
+) -> str:
+    """Classify a median ratio, or say the spread swamps it.
+
+    A signed shift smaller than either side's own sample spread (the
+    trimmed ``max - min`` span of its CPU samples, in relative terms;
+    see :func:`_sample_spread`) is marked ``inconclusive``, never a
+    pass or a speedup: with no A/A floor recorded, the sides' own
+    spreads are the only noise evidence a saved report carries, and
+    a shift inside both spans is exactly what an unchanged build
+    produces run to run. A shift at or below ``MIN_VERDICT_SHIFT``
+    is inconclusive even on zero spread (identical samples would
+    otherwise credit a sub-quantization wobble). Spans are
+    scale-free (``span / median``).
+
+    CPU decides the direction, but a wall-time regression vetoes it:
+    CPU time excludes waits, so work that got faster on-clock while
+    sleeping, locking or waiting doubled its wall time read as a
+    speedup (or flat) under a CPU-only verdict. The wall sides are
+    judged by the same spread rule and only ever veto: a wall speedup
+    never upgrades an inconclusive or CPU-regressing verdict, and
+    unverifiable wall figures (short, non-positive, non-finite, bool,
+    median not recomputed) fail closed to ``inconclusive`` for a
+    would-be speedup, never to a pass. Symmetrically, a CPU speedup
+    is credited only when wall time also clears its spreads
+    downward: CPU halved on flat wall time is work swapped for
+    waiting, not a gain users feel.
+    """
+    # Unsized samples (``None``, a bare number) decide nothing: the
+    # length check below would raise instead of failing closed.
+    try:
+        _n_old = len(old_samples)
+        _n_new = len(new_samples)
+    except TypeError:
+        return "inconclusive"
+    if _n_old < MIN_COMPARE_SAMPLES or _n_new < MIN_COMPARE_SAMPLES:
+        return "inconclusive"
+    # Non-finite, non-positive, or bool figures decide nothing: NaN shifts
+    # compare false against every spread (reading as "regression"),
+    # ``True`` passes as a 1-second sample, and a zero median divides by
+    # zero below. ``measure``/``validate_compare_baseline`` refuse these
+    # in stored reports; this guards the verdict itself for direct callers.
+
+    def _clean(median: float, samples: list[float] | list[bool]) -> bool:
+        # Stored reports carry lists only; an empty list fails here too
+        # (its median is undefined), where the caller's length check
+        # already refused it above.
+        return _samples_recompute_median(median, samples)
+
+    if (
+        not _clean(old_median, old_samples)
+        or not _clean(new_median, new_samples)
+        or new_median == old_median
+    ):
+        cpu_verdict = "inconclusive"
+    else:
+        shift = abs(old_median - new_median) / old_median
+        old_spread = _sample_spread(old_samples, old_median)
+        new_spread = _sample_spread(new_samples, new_median)
+        # ``<=``: a shift exactly at either spread clears nothing — the
+        # medians sit on each other's sample extremes, so either side's
+        # own run-to-run span covers the whole claimed change. A shift
+        # at or below the verdict floor clears nothing either: zero
+        # spread (identical samples) would otherwise credit a 0.1%
+        # wobble, quantization noise no A/A floor recorded here excludes.
+        if shift <= MIN_VERDICT_SHIFT or shift <= old_spread or shift <= new_spread:
+            cpu_verdict = "inconclusive"
+        else:
+            cpu_verdict = "speedup" if new_median < old_median else "regression"
+    wall_args = (old_wall_median, old_wall_samples, new_wall_median, new_wall_samples)
+    if all(arg is None for arg in wall_args):
+        return cpu_verdict
+    if any(arg is None for arg in wall_args):
+        return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
+    assert old_wall_median is not None and new_wall_median is not None
+    assert old_wall_samples is not None and new_wall_samples is not None
+    if len(old_wall_samples) < MIN_COMPARE_SAMPLES or len(new_wall_samples) < MIN_COMPARE_SAMPLES:
+        return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
+    if not _clean(old_wall_median, old_wall_samples) or not _clean(
+        new_wall_median, new_wall_samples
+    ):
+        return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
+    # A pair with wall < cpu describes no physical run on this
+    # single-thread budget. One such pair among otherwise physical
+    # pairs is a misassigned sample (an outlier on either clock),
+    # not proof the whole side is fabricated: refuse only when a
+    # majority of pairs is unphysical, or no pair survives to check.
+    # Refusing on any pair let one bad sample fail a would-be
+    # speedup closed (exit 0 inconclusive) while its median was
+    # sound — and, symmetrically, kept a wall veto from firing.
+
+    def _paired_ok(cpu_samples: Any, wall_samples: Any) -> bool:
+        if not isinstance(cpu_samples, list) or not isinstance(wall_samples, list):
+            return False
+        if len(cpu_samples) != len(wall_samples) or not cpu_samples:
+            return False
+        physical = sum(
+            1
+            for c, w in zip(cpu_samples, wall_samples, strict=True)
+            if isinstance(c, int | float)
+            and not isinstance(c, bool)
+            and isinstance(w, int | float)
+            and not isinstance(w, bool)
+            and math.isfinite(c)
+            and math.isfinite(w)
+            and 0 < c <= w * 1.01 + 0.001
+        )
+        return physical * 2 > len(cpu_samples)
+
+    if not _paired_ok(old_samples, old_wall_samples) or not _paired_ok(
+        new_samples, new_wall_samples
+    ):
+        return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
+    if cpu_verdict == "regression":
+        return "regression"
+    wall_shift = (new_wall_median - old_wall_median) / old_wall_median
+    wall_old_spread = _sample_spread(old_wall_samples, old_wall_median)
+    wall_new_spread = _sample_spread(new_wall_samples, new_wall_median)
+    # ``>``, not ``>=``: a wall shift exactly at either spread is inside
+    # that side's own run-to-run span (the CPU rule above), so it vetoes
+    # nothing — matching the CPU boundary it mirrors. The verdict floor
+    # applies too: a wall rise at or below it vetoes nothing, and a
+    # wall-confirmed speedup must clear it downward.
+    if (
+        wall_shift > MIN_VERDICT_SHIFT
+        and wall_shift > wall_old_spread
+        and wall_shift > wall_new_spread
+    ):
+        return "regression"
+    if cpu_verdict == "speedup" and not (
+        wall_shift < -MIN_VERDICT_SHIFT
+        and -wall_shift > wall_old_spread
+        and -wall_shift > wall_new_spread
+    ):
+        # Wall-verified figures are present, yet wall time did not
+        # clear its own spreads downward: CPU fell while users feel
+        # no gain (work swapped for waiting, or moved off the waited
+        # path). Credit no speedup the wall clock cannot see.
+        return "inconclusive"
+    return cpu_verdict
+
+
+def compare_exit_code(verdicts: Any) -> int:
+    """Exit code for a ``--compare`` run: 1 iff any verdict is a regression.
+
+    A gate that exits 0 on a regression passes it: every runner here
+    printed ``[regression]`` beside a 0 status, so a script or CI step
+    checking ``$?`` accepted a slower build. ``inconclusive`` stays 0:
+    it is not a pass, but the spread rule already refuses to credit a
+    gain, and failing unchanged builds on noise would just train
+    callers to retry until green.
+
+    An unknown verdict string (a rename typo, a hand-built row)
+    decides nothing and must not read as a pass: refuse it with the
+    regression exit code. ``None`` (no comparison ran) is the only
+    non-verdict allowed through.
+
+    An empty verdict list likewise decides nothing: a run whose
+    workload table emptied measured nothing, and reading it as a
+    pass let the emptied gate exit 0. Runners refuse empty results
+    in ``validate_current_rows`` before reaching here; this guards
+    direct callers the same way unknown verdicts are refused.
+    """
+    verdict_list = list(verdicts)
+    if not verdict_list:
+        return 1
+    if any(v not in ("speedup", "regression", "inconclusive", None) for v in verdict_list):
+        return 1
+    return 1 if any(v == "regression" for v in verdict_list) else 0
+
+
+def compare_verdict_for_rows(
+    old: dict[str, Any],
+    new: dict[str, Any],
+    *,
+    cpu_median: str,
+    cpu_samples: str,
+    wall_median: str,
+    wall_samples: str,
+) -> str:
+    """The :func:`compare_verdict` of two saved rows under one runner's key names.
+
+    Each perf10 runner stores its samples under its own keys (seconds,
+    ``_seconds`` suffixes, or nested ``cpu_ns`` dicts the caller flattens
+    before calling); the unpacking into medians/samples is identical, so
+    it lives here once instead of five drifted copies.
+    """
+    return compare_verdict(
+        old[cpu_median],
+        old[cpu_samples],
+        new[cpu_median],
+        new[cpu_samples],
+        old_wall_median=old[wall_median],
+        old_wall_samples=old[wall_samples],
+        new_wall_median=new[wall_median],
+        new_wall_samples=new[wall_samples],
+    )
+
+
+def timing_rows(
+    rows_map: dict[str, Any], extractor: Callable[[dict[str, Any]], tuple[Any, Any, Any, Any]]
+) -> dict[str, tuple[Any, Any, Any, Any]]:
+    """``{name: (cpu_median, cpu_samples, wall_median, wall_samples)}`` for dict rows."""
+    return {name: extractor(row) for name, row in rows_map.items() if isinstance(row, dict)}
+
+
+def runner_fingerprint(own: Path) -> str:
+    """Hash a perf10 runner file plus this module: verdict rules are part of the work."""
+    fp = hashlib.sha256()
+    fp.update(own.read_bytes())
+    fp.update(Path(__file__).read_bytes())
+    return fp.hexdigest()
+
+
+def load_compare_baseline(
+    parser: argparse.ArgumentParser,
+    compare: Path,
+    *,
+    fingerprint: str,
+    workload_names: Any,
+    extract: Callable[[dict[str, Any]], tuple[Any, Any, Any, Any]],
+    outputs: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Read *compare* and validate it; return its workload rows, or ``parser.error``."""
+    try:
+        before = json.loads(compare.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        parser.error(f"cannot read comparison baseline {compare}: {exc}")
+    saved = before.get("workloads") if isinstance(before, dict) else None
+    try:
+        validate_compare_baseline(
+            before,
+            fingerprint=fingerprint,
+            workload_names=workload_names,
+            rows=timing_rows(saved if isinstance(saved, dict) else {}, extract),
+            outputs=outputs,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+    return saved or {}
+
+
+def validate_current(
+    parser: argparse.ArgumentParser,
+    results: dict[str, Any],
+    *,
+    extract: Callable[[dict[str, Any]], tuple[Any, Any, Any, Any]],
+    outputs: dict[str, Any] | None = None,
+) -> None:
+    """``validate_current_rows`` with *extract*, surfacing refusals as usage errors."""
+    try:
+        validate_current_rows(
+            results,
+            rows=timing_rows(results, extract),
+            outputs=outputs,
+            require_timing=True,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+
+
+def apply_compare_verdicts(
+    parser: argparse.ArgumentParser,
+    saved: dict[str, Any],
+    results: dict[str, Any],
+    *,
+    cpu_median: Callable[[dict[str, Any]], Any],
+    verdict_keys: tuple[str, str, str, str],
+) -> None:
+    """Stamp ``speedup``/``verdict`` on *results* from *saved*; refuse output drift."""
+    for name, row in results.items():
+        if saved[name].get("output_sha256") != row.get("output_sha256"):
+            parser.error(
+                f"{name}: baseline output_sha256 differs from this run"
+                f" ({saved[name].get('output_sha256')!r} != {row.get('output_sha256')!r});"
+                " refusing to compare timings of different work"
+            )
+        _verdict = compare_verdict_for_rows(
+            saved[name],
+            row,
+            cpu_median=verdict_keys[0],
+            cpu_samples=verdict_keys[1],
+            wall_median=verdict_keys[2],
+            wall_samples=verdict_keys[3],
+        )
+        row["verdict"] = _verdict
+        if _verdict == "speedup":
+            row["speedup"] = cpu_median(saved[name]) / cpu_median(row)
+
+
+def check_timed_medians(
+    cpu: list[float], wall: list[float], *, label: str = "", message: str | None = None
+) -> tuple[float, float]:
+    """Median-check *cpu*/*wall* samples; refuse a non-positive or non-finite rate."""
+    cpu_median = statistics.median(cpu)
+    wall_median = statistics.median(wall)
+    if (
+        not math.isfinite(cpu_median)
+        or cpu_median <= 0
+        or not math.isfinite(wall_median)
+        or wall_median <= 0
+        or not all(math.isfinite(s) and s > 0 for s in cpu)
+        or not all(math.isfinite(s) and s > 0 for s in wall)
+        or not _cpu_wall_paired(cpu, wall)
+    ):
+        prefix = f"{label}: " if label else ""
+        raise RuntimeError(
+            message
+            or f"{prefix}non-positive or non-finite timed median (cpu={cpu_median!r}, wall={wall_median!r}); "
+            "refusing to report a rate"
+        )
+    return cpu_median, wall_median
+
+
+# Probed once: ``resource`` exists on POSIX, not on Windows. A missing
+# counter must not read as a measured zero-child run beside reports
+# claiming the same clock, so the fallback warns once (to stderr, keeping
+# stdout JSON clean) and every report labels ``child_cpu_counted`` False.
+_child_cpu_counted_cache: bool | None = None
+
+
+def _child_cpu_counted() -> bool:
+    """Whether ``RUSAGE_CHILDREN`` is readable here (probed once, warned once)."""
+    global _child_cpu_counted_cache
+    if _child_cpu_counted_cache is not None:
+        return _child_cpu_counted_cache
+    try:
+        import resource
+
+        resource.getrusage(resource.RUSAGE_CHILDREN)
+    except ImportError, OSError, ValueError, AttributeError:
+        _child_cpu_counted_cache = False
+        print(
+            "warning: child CPU not counted (resource/RUSAGE_CHILDREN unavailable);"
+            " timings decide nothing about work handed to subprocesses",
+            file=sys.stderr,
+        )
+        return False
+    _child_cpu_counted_cache = True
+    return True
+
+
+_CHILD_CPU_AVAILABLE = _child_cpu_counted()
+
+#: Primary-clock label beside every figure. Names the child charge when
+#: it was counted; on the fallback it says so, instead of claiming
+#: ``process_time_ns`` covers work it never saw. ``bench_hotpaths``
+#: compares this string, so a fallback report cannot verdict against a
+#: child-counted baseline (and vice versa) — different clocks, widths
+#: of work unseen on one side.
+CLOCK = (
+    "process_time_ns (cpu, primary; child rusage reported beside, never summed:"
+    " cumulative deltas attribute by reap time), perf_counter_ns (wall, regression veto)"
+    if _CHILD_CPU_AVAILABLE
+    else "process_time_ns self-only, child CPU NOT counted (decides nothing on off-process work), "
+    "perf_counter_ns (wall, regression veto)"
+)
+
+
+def _self_cpu_ns() -> int:
+    """Own-process CPU in ns (``process_time_ns``)."""
+    return time.process_time_ns()
+
+
+def _child_cpu_ns() -> int:
+    """Cumulative reaped-child CPU in ns, or 0 where uncounted.
+
+    ``RUSAGE_CHILDREN`` is cumulative over every child this process
+    has waited for, not a per-window clock: a delta taken around one
+    sample charges whatever was reaped inside that window, including
+    a child spawned in an earlier sample and waited for late (the
+    spawn/wait split measured 160ms samples alternating with ~0 on
+    identical per-call work), and quantization on sub-tick child work
+    reads bimodally (0 or a full tick). Callers therefore keep child
+    CPU beside self CPU, never summed into one window figure.
+    """
+    if not _child_cpu_counted():
+        return 0
+    import resource
+
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    # Round to nearest, not truncate: ``int(1.000001 * 1e9)`` is 1000000999
+    # (the float product lands a hair below 1000001000), shaving 1ns off
+    # every such child-CPU sample and drifting the totals it feeds.
+    return round((children.ru_utime + children.ru_stime) * 1e9)
+
+
+def _cpu_total_ns() -> int:
+    """Process CPU plus reaped-child CPU, in ns (totals, not windows).
+
+    ``time.process_time_ns`` omits child processes: work handed to a
+    subprocess or compiler driver reads near zero on the primary clock
+    while its wall time stays, so moving work off-process read as a
+    speedup. ``RUSAGE_CHILDREN`` charges children this process has
+    waited for (``subprocess.run`` does), summed beside the self count
+    for a whole-run total only. Without ``resource`` the self count
+    alone is returned and ``CLOCK`` labels it self-only, so no reader
+    credits it with child work it never counted;
+    ``_child_cpu_counted()`` warns once and reports carry that label
+    so a fallback run never stands in for a counted one. Timed
+    windows use :func:`_self_cpu_ns`/:func:`_child_cpu_ns` deltas kept
+    separate (see :func:`measure`).
+    """
+    return _self_cpu_ns() + _child_cpu_ns()
+
+
+def _cpu_wall_paired(cpu_samples: Any, wall_samples: Any) -> bool:
+    """True when every paired sample pair is physical: 0 < cpu <= wall (+jitter).
+
+    CPU time summed over threads cannot exceed wall time on a
+    single-thread budget, and no pair can be negative. A hand-edited
+    or truncated report pairing a CPU sample with a smaller wall
+    sample describes no run that happened; verdicts over it decide
+    nothing. Tolerance is read-order jitter only: the CPU total is
+    read after the wall start and the wall end after the CPU end, so
+    a genuine single-threaded pair can exceed wall by microseconds
+    (measured 60us on a 160ms child run). 1ms + 1% absorbs that and
+    rusage quantization without admitting a paired sample whose wall
+    is a different run's (those differ by far more than 1%).
+    """
+    if not isinstance(cpu_samples, list) or not isinstance(wall_samples, list):
+        return False
+    if len(cpu_samples) != len(wall_samples):
+        return False
+    return all(
+        isinstance(c, int | float)
+        and not isinstance(c, bool)
+        and isinstance(w, int | float)
+        and not isinstance(w, bool)
+        and math.isfinite(c)
+        and math.isfinite(w)
+        and 0 < c <= w * 1.01 + 0.001
+        for c, w in zip(cpu_samples, wall_samples, strict=True)
+    )
+
+
+class _GcFrozen:
+    """Freeze cyclic gc for a measurement; restore prior state on exit.
+
+    A collection landing inside one sample charges harness garbage —
+    sink lists, fixture tuples, the previous sample's results, all
+    allocated by the harness, not the workload — to that sample, so a
+    median moves on collector luck, not on the code timed. Refcounting
+    still reclaims acyclic garbage inside the window, as in a real
+    run; only the periodic whole-heap scan is held out, identically on
+    both sides of a comparison.
+    """
+
+    def __enter__(self) -> Self:
+        gc.collect()
+        self._was_enabled = gc.isenabled()
+        gc.disable()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self._was_enabled:
+            gc.enable()
 
 
 def measure(
@@ -59,37 +689,51 @@ def measure(
 
     *reset* runs untimed before each timed sample, for workloads whose claim
     is cold-cache work; without it a repeat timed run can be a memo hit.
+
+    Cyclic gc is frozen across the warm-up and timed samples (see
+    ``_GcFrozen``) and restored afterwards.
+
+    *repeat* below ``MIN_COMPARE_SAMPLES`` is refused before timing: a
+    median over fewer samples carries no spread, so ``compare_verdict``
+    could only read it inconclusive (exit 0) over a real regression.
     """
-    fn()
-    cpu: list[float] = []
-    wall: list[float] = []
-    for _ in range(repeat):
-        if reset is not None:
-            reset()
-        w0 = time.perf_counter_ns()
-        c0 = time.process_time_ns()
-        fn()
-        cpu.append((time.process_time_ns() - c0) / 1e9)
-        wall.append((time.perf_counter_ns() - w0) / 1e9)
-    cpu_median = statistics.median(cpu)
-    wall_median = statistics.median(wall)
-    if (
-        not math.isfinite(cpu_median)
-        or cpu_median <= 0
-        or not math.isfinite(wall_median)
-        or wall_median <= 0
-        or not all(math.isfinite(s) and s > 0 for s in cpu)
-        or not all(math.isfinite(s) and s > 0 for s in wall)
-    ):
+    if repeat < MIN_COMPARE_SAMPLES:
         raise RuntimeError(
-            f"non-positive or non-finite timed median (cpu={cpu_median!r}, wall={wall_median!r}); "
-            "refusing to report a rate"
+            f"too few timed samples ({repeat} < {MIN_COMPARE_SAMPLES});"
+            " refusing to report a rate a gate cannot verdict"
         )
+    with _GcFrozen():
+        fn()
+        cpu: list[float] = []
+        wall: list[float] = []
+        child_cpu: list[float] = []
+        for _ in range(repeat):
+            if reset is not None:
+                reset()
+            w0 = time.perf_counter_ns()
+            c0 = _self_cpu_ns()
+            k0 = _child_cpu_ns()
+            fn()
+            cpu.append((_self_cpu_ns() - c0) / 1e9)
+            child_cpu.append((_child_cpu_ns() - k0) / 1e9)
+            wall.append((time.perf_counter_ns() - w0) / 1e9)
+    # Self CPU decides; child CPU is reported beside it, never summed
+    # into the window figure (see ``_child_cpu_ns``: a cumulative
+    # counter's delta attributes by reap time, so one late wait moved
+    # a whole child onto a sample whose fn did no child work).
+    if any(s < 0 for s in child_cpu):
+        raise RuntimeError(
+            f"child CPU counter decreased ({child_cpu!r}); refusing to report a rate"
+            " over a reaped-child clock that does not accumulate"
+        )
+    cpu_median, wall_median = check_timed_medians(cpu, wall)
     return {
         "cpu_seconds": cpu_median,
         "wall_seconds": wall_median,
         "cpu_samples": cpu,
         "wall_samples": wall,
+        "child_cpu_samples": child_cpu,
+        "child_cpu_seconds": statistics.median(child_cpu),
     }
 
 
@@ -129,6 +773,35 @@ def _clear_parse_caches() -> None:
     clear_parsed_members()
 
 
+def _verify_entries_canonical(entries: Any) -> list[Any]:
+    """JSON-stable form of verify-cache entries (dataclasses have no stable repr)."""
+    import dataclasses
+
+    return [[key, dataclasses.asdict(entries[key])] for key in sorted(entries)]
+
+
+def _binary_similarity_cells(m: Any) -> list[float]:
+    """Pinned cells plus aggregates of one score matrix, as stored output proof."""
+    return [
+        float(m[0, 0]),
+        float(m[0, 1]),
+        float(m[123, 456]),
+        float(m[599, 599]),
+        float(m.max()),
+        float(m.mean()),
+    ]
+
+
+def _diff_structural_canonical(sink: list[Any]) -> list[Any]:
+    """First run's diff totals + structural ratios (the objects timed runs assert on)."""
+    diffs = sink[0::2][:200]
+    structs = sink[1::2][:200]
+    return [
+        [d["summary"]["total"] for d in diffs],
+        [round(float(s.structural_ratio), 9) for s in structs],
+    ]
+
+
 def bench_annotation_parsing() -> dict[str, Any]:
     """read_source_bindings over a synthetic 200-function .c."""
     from rebrew.metadata.bindings import read_source_bindings
@@ -157,7 +830,7 @@ def bench_annotation_parsing() -> dict[str, Any]:
         expected = [(f"func_{i}", 0x10001000 + i * 0x100) for i in range(200)]
         assert len(sink) == 11, "every timed run must parse the annotations"
         assert all(seen == expected for seen in sink), "annotation parsing returned wrong bindings"
-        return {"ops": 200, **row}
+        return {"ops": 200, "output_sha256": _output_sha256(expected), **row}
 
 
 def bench_metadata_load() -> dict[str, Any]:
@@ -192,7 +865,7 @@ def bench_metadata_load() -> dict[str, Any]:
         # placeholder rows would pass ``len == 500`` while timing nothing.
         assert len(sink) == 11, "every timed run must load the full store"
         assert all(entries == rows for entries in sink), "metadata load returned wrong rows"
-        return {"ops": 500, **row}
+        return {"ops": 500, "output_sha256": _output_sha256(sorted(rows.items())), **row}
 
 
 def bench_catalog_grid() -> dict[str, Any]:
@@ -253,19 +926,50 @@ def bench_catalog_grid() -> dict[str, Any]:
                 # after timing (below) so json parsing is not timed.
                 payload_sink.append(r.stdout if r.exit_code == 0 else "")
 
-            row = measure(run, repeat=5)
+            def reset_catalog_caches() -> None:
+                # Cold per sample, as the sibling source scans claim: the
+                # catalog reads the structure/function-list fingerprint
+                # memos and the parse/source-text/metadata memos, which
+                # survive a repeat in one process. Without the reset every
+                # timed sample after the warm-up hit those memos, so a
+                # regression in the cold read/scan path read as flat.
+                _clear_parse_caches()
+                from rebrew.catalog.loaders import clear_structure_json_cache
+
+                clear_structure_json_cache()
+
+            row = measure(run, repeat=5, reset=reset_catalog_caches)
             # Every run (warm-up + 5 timed) must report the full fixture
             # work, not only exit 0: a catalog skipping the registry/grid
             # build (registry/text_size 0) would pass exit-code-only while
             # timing no catalog work. Pin the fields the fixture decides:
             # 2 inventory functions, nonempty .text.
             assert len(payload_sink) == 1 + 1 + 5, "every timed run must invoke catalog"
+            # Byte-identical payloads, not only the two pinned fields: a
+            # timed run emitting a plausible registry/text_size while
+            # skipping the grid build passed the field checks above.
+            assert all(stdout == payload_sink[1] for stdout in payload_sink), (
+                "catalog_grid timed run returned a different catalog"
+            )
+            # Byte-identical runs pin only to the first timed run: a canned
+            # minimal payload on every run (warm-up included) matched
+            # itself, and ``text_size > 0`` admitted any nonzero size, so a
+            # catalog skipping the grid build timed as a speedup. Pin the
+            # exact payload this fixture decides (2 inventory functions,
+            # 113-byte .text) on every run.
+            _expected_payload = (
+                '{"target":"SERVER","annotations":0,"unique_vas":0,"registry":2,'
+                '"identified_bytes":0,"text_size":113,"identified_pct":0.0}\n'
+            )
+            assert all(stdout == _expected_payload for stdout in payload_sink), (
+                "catalog_grid timed run returned a different catalog than the fixture decides"
+            )
             for stdout in payload_sink:
                 doc = _json.loads(stdout)
                 assert doc["registry"] == 2 and doc["text_size"] > 0, (
                     f"catalog_grid timed run did no fixture work: {doc!r}"
                 )
-            return {"ops": 1, **row}
+            return {"ops": 1, "output_sha256": _output_sha256(payload_sink[1]), **row}
         finally:
             # Restore on every path: a failed assert would leave the process
             # standing in a directory the enclosing TemporaryDirectory removes.
@@ -306,19 +1010,34 @@ def bench_verify_cache() -> dict[str, Any]:
     assert all(restored.entries == entries for restored in sink), (
         "verify cache round-trip lost entries"
     )
-    return {"ops": 500, **row}
+    return {"ops": 500, "output_sha256": _output_sha256(_verify_entries_canonical(entries)), **row}
 
 
 def bench_near_diag() -> dict[str, Any]:
     """near_analysis.analyze() over 200 synthetic byte pairs.
 
-    Fixed byte pairs exercise the register-mismatch classifier.
+    Vary the register pair per operation: repeating one identical pair
+    ``(1 + repeat)`` times times only the memo warm-up (first call ~80 ms
+    vs ~0.2 ms warm on this machine), so a regression in the cold
+    disassembly/classify path reads as flat while every sample repeats
+    the identical memoized work. A list of distinct pairs keeps each
+    timed operation on fresh inputs. All 200 pairs are distinct
+    (register pair x immediate, checked below): a cycle shorter than
+    the pair count repeated one pair's work while claiming 200.
     """
     from rebrew.compare.near_analysis import analyze
 
-    mov_ebx = bytes.fromhex("89 d8 c3")
-    mov_ecx = bytes.fromhex("89 c8 c3")
-    pairs = [(mov_ebx, mov_ecx)] * 200
+    pairs = [
+        (
+            bytes([0x89, 0xC0 + dst_t * 8, 0x83, 0xC0 + dst_t, imm, 0xC3]),
+            bytes([0x89, 0xC0 + dst_c * 8, 0x83, 0xC0 + dst_c, imm, 0xC3]),
+        )
+        for dst_t in range(8)
+        for dst_c in range(8)
+        if dst_t != dst_c
+        for imm in (0, 1, 7, 42)
+    ][:200]
+    assert len(set(pairs)) == len(pairs) == 200
 
     sink: list[Any] = []
 
@@ -330,23 +1049,117 @@ def bench_near_diag() -> dict[str, Any]:
     verdicts = {r["verdict"] for r in sink}
     assert verdicts == {"EFFECTIVE (matches modulo register allocation)"}, verdicts
     assert len(sink) == len(pairs) * (1 + 5)
-    return {"ops": len(pairs), **row}
+    # A verdict-only canned dict timed no classification: pin the exact
+    # fields every pair produces (6 bytes, 3 insns, 5 register bytes).
+
+    _near_cfg = {
+        "candidate_blocks": 1,
+        "edge_sim": 100.0,
+        "matched_blocks": 1,
+        "node_sim": 100.0,
+        "overall": 100.0,
+        "target_blocks": 1,
+    }
+
+    def _near_ok(r: Any) -> bool:
+        cats = r.get("categories") if isinstance(r, dict) else None
+        if not isinstance(cats, dict):
+            return False
+        frame = r.get("frame") or {}
+        return (
+            r.get("va") == "0x00001000"
+            and r.get("bytes") == 6
+            and r.get("target_insns") == 3
+            and r.get("compiled_insns") == 3
+            and (cats.get("register") or {}).get("bytes") == 5
+            and (cats.get("match") or {}).get("bytes") == 1
+            and (cats.get("structural") or {}).get("bytes") == 0
+            and r.get("first_mismatch") is not None
+            and r.get("cfg") == _near_cfg
+            and frame.get("frame_match") is True
+            and bool(r.get("mutations"))
+        )
+
+    assert all(_near_ok(r) for r in sink), (
+        "near_diag timed runs returned wrong classification fields"
+    )
+    # The stored proof must cover the pinned classification, not only the
+    # verdict string: a canned verdict dict with the counts above but no
+    # cfg/frame/mutation work compares equal against the baseline under a
+    # verdict-only hash while timing none of that work.
+    return {
+        "ops": len(pairs),
+        "output_sha256": _output_sha256(
+            [
+                [
+                    r["verdict"],
+                    r["cfg"],
+                    bool(r["frame"]["frame_match"]),
+                    r["mutations"],
+                    r["bytes"],
+                    r["target_insns"],
+                    r["compiled_insns"],
+                    r["categories"],
+                ]
+                for r in sink
+            ]
+        ),
+        **row,
+    }
 
 
 def bench_cfg_blocks() -> dict[str, Any]:
-    """Compare two 512-block graphs with repeated tied candidates."""
+    """Compare two 512-block graphs with repeated tied candidates.
+
+    One timed sample repeats the comparison 200 times over byte-varying
+    pairs: a single pair repeated whole-run (measured ~118 ms first call
+    vs ~7 ms warm) times a memoized relative only for identical bytes, so
+    fresh inputs keep every operation on the cold path actually claimed.
+    """
     from rebrew.binary.cfg_ged import cfg_similarity
 
-    target = bytes.fromhex("85 c0 74 02 40 48") * 256 + b"\xc3"
-    candidate = bytes.fromhex("85 c9 75 02 41 49") * 256 + b"\xc3"
+    base_target = bytes.fromhex("85 c0 74 02 40 48") * 256 + b"\xc3"
+    base_candidate = bytes.fromhex("85 c9 75 02 41 49") * 256 + b"\xc3"
+    rng = random.Random(4242)
+    pairs: list[tuple[bytes, bytes]] = []
+    for _ in range(200):
+        t = bytearray(base_target)
+        c = bytearray(base_candidate)
+        t[rng.randrange(len(t) - 1)] ^= 1
+        c[rng.randrange(len(c) - 1)] ^= 1
+        pairs.append((bytes(t), bytes(c)))
+
     sink: list[Any] = []
-    row = measure(lambda: sink.append(cfg_similarity(target, candidate)), repeat=31)
-    # Every timed run (warm-up + 31 samples), not only the last: a shortcut
+
+    def run() -> None:
+        for t, c in pairs:
+            sink.append(cfg_similarity(t, c))
+
+    row = measure(run, repeat=5)
+    # Every timed run (warm-up + 5 samples), not only the last: a shortcut
     # serving the first result and returning early later would still pass a
     # last-only check while timing nothing.
-    assert len(sink) == 32, "every timed run must repeat the comparison"
-    assert all(entry["matched_blocks"] == 512 for entry in sink), sink[:1]
-    return {"ops": 1, **row}
+    assert len(sink) == 200 * 6, "every timed run must repeat the comparison"
+    assert all(entry["matched_blocks"] >= 500 for entry in sink), sink[:1]
+    # Pin exact scores: a canned ``matched_blocks=999`` dict passes the
+    # count checks above while timing no comparison. Digest over the
+    # warm-up run's 200 results; every timed run must repeat it.
+    import hashlib
+    import json as _json
+
+    def _digest(chunk: list[Any]) -> str:
+        blob = _json.dumps(
+            [(e["overall"], e["matched_blocks"], e["node_sim"], e["edge_sim"]) for e in chunk]
+        ).encode()
+        return hashlib.sha256(blob).hexdigest()
+
+    _expected_cfg = "c1d24c4475de8fa31339abf0e2371793f552b93336b992b694a3f7ed5b28340f"
+    for run_index in range(6):
+        chunk = sink[run_index * 200 : (run_index + 1) * 200]
+        assert _digest(chunk) == _expected_cfg, (
+            f"cfg_blocks timed run {run_index} returned wrong scores"
+        )
+    return {"ops": len(pairs), "output_sha256": _expected_cfg, **row}
 
 
 def bench_signature_search() -> dict[str, Any]:
@@ -389,7 +1202,27 @@ def bench_signature_search() -> dict[str, Any]:
         assert all(len(result) == 10 for result in sink), (
             "find_similar returned a truncated ranking on a timed run"
         )
-        return {"ops": len(rows), **row}
+        # Row count alone passes a canned 10-row ranking that never opens
+        # the binary (measured: ~3µs vs ~4ms real). Pin the ranking this
+        # fixed fixture decides on every run, after timing, at 5dp: score
+        # floats drift 1ulp across BLAS builds, so a 6dp pin fails an
+        # unchanged build while a wrong ranking still differs far beyond.
+        expected_ranking = [
+            ("0x00401700", "row56", 32, 90.82483),
+            ("0x00401980", "row76", 32, 87.5),
+            ("0x004021e0", "row143", 32, 85.35534),
+            ("0x00401860", "row67", 32, 80.61862),
+            ("0x00401120", "row9", 32, 77.64014),
+            ("0x00401680", "row52", 32, 76.65009),
+            ("0x004020a0", "row133", 32, 76.52069),
+            ("0x00401900", "row72", 32, 76.04102),
+            ("0x00401340", "row26", 32, 74.51452),
+            ("0x00401940", "row74", 32, 74.48011),
+        ]
+        for result in sink:
+            ranking = [(r["va"], r["name"], r["size"], round(r["score"], 5)) for r in result]
+            assert ranking == expected_ranking, "find_similar returned a wrong ranking"
+        return {"ops": len(rows), "output_sha256": _output_sha256(expected_ranking), **row}
 
 
 def bench_binary_similarity() -> dict[str, Any]:
@@ -416,20 +1249,53 @@ def bench_binary_similarity() -> dict[str, Any]:
     sink: list[Any] = []
 
     def run() -> None:
-        m = score_matrix(sigs_a, sigs_b)
-        assert m.shape == (600, 600)
-        sink.append(m)
+        sink.append(score_matrix(sigs_a, sigs_b))
 
     row = measure(run, repeat=5)
     # A zero/constant matrix has the right shape while timing no scoring.
     # Require non-trivial values on every timed run (warm-up + 5 samples).
+    # Shape is pinned here, outside the window: an assert inside ``run``
+    # charged harness checking to every timed sample.
     assert len(sink) == 6, "every timed run must repeat the scoring"
     for m in sink:
+        assert m.shape == (600, 600), "score_matrix returned wrong shape"
         assert float(m.max()) > 0 and float(m.mean()) > 1.0, "score_matrix returned no scores"
         assert len({round(float(v), 6) for v in m.ravel()[::997]}) > 10, (
             "score_matrix returned a constant matrix"
         )
-    return {"ops": 600 * 600, **row}
+        # Pin cells: a canned non-constant matrix passes the shape
+        # and spread checks above while timing no scoring. Tolerance is
+        # 1e-5, not 1e-6: BLAS builds drift cells by ~1ulp, so a tighter
+        # pin fails an unchanged build; a canned matrix still misses.
+        for _cell, _want in (
+            (float(m[0, 0]), 28.230204),
+            (float(m[0, 1]), 23.119371),
+            (float(m[123, 456]), 35.854904),
+            (float(m[599, 599]), 10.634892),
+            (float(m.max()), 70.71247),
+            (float(m.mean()), 24.654556),
+        ):
+            assert abs(_cell - _want) < 1e-5, f"score_matrix cell {_cell} != {_want}"
+    # Pinning only ``sink[0]`` lets a timed-repeat shortcut serve one canned
+    # cell set and read as a speedup: every repeat must reproduce the first
+    # run's pinned cells (the absolute cell pin above ran on every run, but
+    # the stored hash covered only the warm-up). The stored hash itself is
+    # pinned absolute, not ``sink[0]``-derived: a shortcut serving the same
+    # canned cells on every run (warm-up included) made the first run the
+    # reference, hashed it, and read as a speedup over a real baseline
+    # whose stored hash differed only by re-measurement. The four cells
+    # above pin a few entries; this digest pins the sampled cell set
+    # ``_binary_similarity_cells`` covers, so the baseline comparison
+    # verdicts identical work even where those four cells coincide.
+    _cells_hash = "b7b6be47c7ef9d946c44c9d6b1bc55dc6fd6e73a2cc87282b987bbb8bd0e4dc1"
+    assert all(_output_sha256(_binary_similarity_cells(m)) == _cells_hash for m in sink), (
+        "score_matrix timed run returned different cells"
+    )
+    return {
+        "ops": 600 * 600,
+        "output_sha256": _cells_hash,
+        **row,
+    }
 
 
 def bench_ga_scoring() -> dict[str, Any]:
@@ -468,7 +1334,14 @@ def bench_ga_scoring() -> dict[str, Any]:
         for c in candidates:
             sink.append(score_candidate(target, c))
 
-    row = measure(run, repeat=5)
+    # Cold per sample, as diff_structural claims for the same scorer: the
+    # register-mask plan memoizes its detail-mode disassembly per code
+    # bytes, so the warm-up's 400 plans would serve every timed sample
+    # and a regression in the plan build read as flat. Production scores
+    # each GA candidate once, cold.
+    from rebrew.matcher.scoring import clear_register_mask_plans
+
+    row = measure(run, repeat=5, reset=clear_register_mask_plans)
     assert len(sink) == len(candidates) * 6
     # Every candidate in every timed run must score: a constant-score
     # shortcut (same score regardless of input) passes a bare ``> 0``
@@ -485,7 +1358,25 @@ def bench_ga_scoring() -> dict[str, Any]:
         assert len({round(s.mnemonic_score, 9) for s in chunk}) >= 3, (
             f"mnemonic_score is constant in timed run {run_index}"
         )
-    return {"ops": len(candidates), **row}
+    # Pin exact first-run scores: canned varying scores pass the spread
+    # checks above while timing no scoring. Digest over (byte_score,
+    # mnemonic_score, length_diff) of the warm-up run's 400 candidates.
+    import hashlib
+    import json as _json
+
+    def _ga_digest(chunk: list[Any]) -> str:
+        blob = _json.dumps(
+            [(s.byte_score, round(s.mnemonic_score, 9), s.length_diff) for s in chunk]
+        ).encode()
+        return hashlib.sha256(blob).hexdigest()
+
+    _expected_ga = "9b9a71751586cd1e711f96c599be3c375c4cf01f5f01d9f95f46fbc17df25bf9"
+    for run_index in range(6):
+        chunk = sink[run_index * len(candidates) : (run_index + 1) * len(candidates)]
+        assert _ga_digest(chunk) == _expected_ga, (
+            f"ga_scoring timed run {run_index} returned wrong scores"
+        )
+    return {"ops": len(candidates), "output_sha256": _expected_ga, **row}
 
 
 # ---------------------------------------------------------------------------
@@ -537,7 +1428,7 @@ def bench_parse_tree() -> dict[str, Any]:
         expected = [(f"f_{i}", 0x10001000 + i * 0x100) for i in range(1000)]
         assert len(sink) == 6, "every timed run must parse the tree"
         assert all(seen == expected for seen in sink), "parse tree returned wrong bindings"
-        return {"ops": 1000, **row}
+        return {"ops": 1000, "output_sha256": _output_sha256(expected), **row}
 
 
 def bench_diff_structural() -> dict[str, Any]:
@@ -573,16 +1464,26 @@ def bench_diff_structural() -> dict[str, Any]:
 
     row = measure(run, repeat=5, reset=clear_register_mask_plans)
     assert len(sink) == 2 * len(candidates) * 6
-    assert all(s["summary"]["total"] > 0 for s in sink[::2])
-    # Structural results must vary by candidate: a constant similarity
-    # passes the ``total > 0`` check while timing no comparison.
-    structural = sink[1::2]
+    # Pin every run to absolute expected totals/ratios, not the first
+    # run: comparing repeats to the warm-up's own output passed a
+    # shortcut that returns canned totals on *every* run (warm-up
+    # included), because the canned shape was the reference. The pin
+    # below is measured from the real scorer on this seeded input.
+    # Re-pinned: stored structural ratios now floor
+    # (``floor_places``, 71b0461c5) instead of rounding to nearest --
+    # a semantics change, not drift. Cross-checked: rounding the same
+    # ratios reproduces the previous pin 0b1232... bit-exact.
+    _expected_diff = "837a07b3b56284101c10d7f2cefb3eea2248f152456be3cf58569ac80692d3e1"
     for run_index in range(6):
-        chunk = structural[run_index * len(candidates) : (run_index + 1) * len(candidates)]
-        assert len({s.structural_ratio for s in chunk}) >= 3, (
-            f"structural_similarity is constant in run {run_index}"
+        chunk = sink[run_index * 2 * len(candidates) : (run_index + 1) * 2 * len(candidates)]
+        assert _output_sha256(_diff_structural_canonical(chunk)) == _expected_diff, (
+            f"diff_structural timed run {run_index} returned wrong totals/ratios"
         )
-    return {"ops": len(candidates), **row}
+    return {
+        "ops": len(candidates),
+        "output_sha256": _expected_diff,
+        **row,
+    }
 
 
 def bench_registry_build() -> dict[str, Any]:
@@ -620,7 +1521,7 @@ def bench_registry_build() -> dict[str, Any]:
                 and reg[entry["va"]]["canonical_size"] == entry["size"]
                 for entry in rows
             ), "registry entries lost names or sizes on a timed run"
-        return {"ops": 2000, **row}
+        return {"ops": 2000, "output_sha256": _output_sha256(rows), **row}
 
 
 def bench_status_aggregation() -> dict[str, Any]:
@@ -677,16 +1578,37 @@ def bench_status_aggregation() -> dict[str, Any]:
         # Exact content, not only the total: a fabricated report with
         # total 500 and no aggregation passes ``total == 500`` while
         # timing nothing. Pin every field this fixture decides (500 STUB
-        # functions in 500 files, all covered) on every run, after timing.
+        # functions in 500 files, all covered, 64 bytes each unmatched in
+        # the SERVER module) on every run, after timing: the byte and
+        # module fields are aggregation output of the same weight as the
+        # counts, so leaving them unpinned let a totals-only shortcut
+        # stand in for the aggregation.
+        expected_status = (
+            500,
+            500,
+            500,
+            {"STUB": 500},
+            {"SERVER": {"STUB": 500}},
+            {"STUB": 500 * 64},
+            500 * 64,
+        )
+
+        def _status_pin(report: Any) -> tuple[Any, ...]:
+            return (
+                report.total_functions,
+                report.covered_functions,
+                report.source_files,
+                report.status_counts,
+                report.module_status,
+                report.status_bytes,
+                report.unmatched_bytes,
+            )
+
         assert len(sink) == 6, "every timed run must aggregate the status"
-        assert all(
-            report.total_functions == 500
-            and report.covered_functions == 500
-            and report.source_files == 500
-            and report.status_counts == {"STUB": 500}
-            for report in sink
-        ), "status aggregation returned wrong content on a timed run"
-        return {"ops": 500, **row}
+        assert all(_status_pin(report) == expected_status for report in sink), (
+            "status aggregation returned wrong content on a timed run"
+        )
+        return {"ops": 500, "output_sha256": _output_sha256(list(expected_status)), **row}
 
 
 def bench_compile_cache() -> dict[str, Any]:
@@ -700,6 +1622,12 @@ def bench_compile_cache() -> dict[str, Any]:
             blobs = [f"obj{i}".encode() * 32 for i in range(1000)]
             for k, b in zip(keys, blobs, strict=True):
                 cc.put(k, b)
+            # A disabled store (``_cache is None``) makes every ``get``
+            # a miss returning ``None``; the exact-bytes check below
+            # already fails that, but name the cause: what ran was an
+            # empty dict lookup, not a cache read, and the figure would
+            # have read as a cache speedup.
+            assert cc.hits == 0 and cc.misses == 0, (cc.hits, cc.misses)
 
             sink: list[Any] = []
 
@@ -709,9 +1637,27 @@ def bench_compile_cache() -> dict[str, Any]:
             row = measure(run, repeat=5)
             # Exact bytes, not only presence: a ``get`` returning a
             # constant/truncated blob would pass ``is not None`` while
-            # timing no cache read.
+            # timing no cache read. Every timed ``get`` must be a hit:
+            # a store that silently disabled itself returns ``None``
+            # per miss and the bytes check fails; a store serving from
+            # an in-process memo instead of disk would also pass bytes,
+            # so require the disk hit counter to account for all gets.
             assert sink == blobs * 6, "compile cache returned wrong bytes"
-            return {"ops": len(keys), **row}
+            assert cc.hits == 1000 * 6 and cc.misses == 0, (
+                f"compile cache hits={cc.hits} misses={cc.misses}; "
+                "timed gets must all read the disk store"
+            )
+            # ``sink == blobs * 6`` above is positional over the whole sink;
+            # pin each run's slice too so a repeat drifting one key's blob
+            # fails named as a timed repeat.
+            for run_index in range(6):
+                chunk = sink[run_index * len(keys) : (run_index + 1) * len(keys)]
+                assert chunk == blobs, f"compile cache timed run {run_index} returned wrong bytes"
+            return {
+                "ops": len(keys),
+                "output_sha256": _output_sha256([b.hex() for b in blobs]),
+                **row,
+            }
         finally:
             cc.close()
 
@@ -722,12 +1668,23 @@ def bench_verify_cached() -> dict[str, Any]:
 
     Each source includes one distinct header, so the header-fingerprint path
     does its dependency walk instead of the no-dependencies fast path a
-    headerless source takes. The reset clears the source memo only: header
-    dependency results stay memoized, as in a long-lived incremental verify
-    process (the closure memo has no public clear; its key re-stats files).
+    headerless source takes. The reset drops the source memo and the
+    include-closure memo before every timed sample: with only the source
+    memo dropped, samples decayed across repeats (0.47s, 0.11s, 0.066s in
+    one run) as closure hits replaced scans, so the median timed memo
+    hits, not the fingerprint work this bench exists to price. Fixture
+    files are backdated past the racy-stat window for the same reason:
+    inside it the directory index never caches, so the first timed
+    sample rebuilt it per lookup (0.59s) while later samples hit the
+    aged index (0.12s) — a decay no reset can remove.
     """
+    from rebrew.compiler.cache import clear_include_closure_memo
     from rebrew.config import ProjectConfig
     from rebrew.verify.hash import clear_source_memo, entry_headers_fp, source_hash
+
+    def reset() -> None:
+        clear_source_memo()
+        clear_include_closure_memo()
 
     with tempfile.TemporaryDirectory() as d:
         src_dir = Path(d) / "src"
@@ -743,6 +1700,12 @@ def bench_verify_cached() -> dict[str, Any]:
                 encoding="utf-8",
             )
             paths.append(p)
+        # Backdate past the 2s racy-stat window (see docstring): aged
+        # stats let the directory index cache, so cleared samples time
+        # the same cold scan instead of decaying as the window lapses.
+        aged_ns = time.time_ns() - 3_000_000_000
+        for fixture_path in (*paths, *(src_dir / f"h_{i}.h" for i in range(500)), src_dir):
+            os.utime(fixture_path, ns=(aged_ns, aged_ns))
         cfg = ProjectConfig(root=Path(d), compiler_includes=src_dir)
 
         sink: list[str] = []
@@ -752,7 +1715,7 @@ def bench_verify_cached() -> dict[str, Any]:
                 sink.append(source_hash(p))
                 sink.append(entry_headers_fp(cfg, p, "/O2"))
 
-        row = measure(run, repeat=5, reset=clear_source_memo)
+        row = measure(run, repeat=5, reset=reset)
         # Distinct per source, not merely non-empty: 500 copies of one hash
         # would pass ``all(sink)`` while every source after the first went
         # unread. Each run appends source hash then header fingerprint.
@@ -767,13 +1730,47 @@ def bench_verify_cached() -> dict[str, Any]:
             assert len(set(run_hashes)) == len(paths), (
                 f"verify_cached timed run {run_index} must hash distinct sources"
             )
-        return {"ops": len(paths), **row}
+        # Distinctness alone passes canned per-name strings that never read
+        # a file (measured: ~0.1ms vs ~75ms real). Recompute each source
+        # hash independently from the bytes and require it on every run.
+        expected_hashes = [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]
+        expected_fps = [entry_headers_fp(cfg, p, "/O2") for p in paths]
+        assert all(expected_fps) and len(set(expected_fps)) == len(paths), (
+            "verify_cached header fingerprints must be non-empty and distinct per source"
+        )
+        for run_index in range(6):
+            start = run_index * len(paths) * 2
+            run_hashes = sink[start : start + len(paths) * 2 : 2]
+            run_fps = sink[start + 1 : start + len(paths) * 2 : 2]
+            assert run_hashes == expected_hashes, (
+                f"verify_cached timed run {run_index} hashed wrong source bytes"
+            )
+            # The header half was checked only for truthiness/distinctness
+            # on the running thread's own memo: a constant-or-canned
+            # fingerprint (skipping the include walk) timed as a speedup
+            # and never entered the stored output hash. Pin it exactly,
+            # recomputed outside the window like the source hashes.
+            assert run_fps == expected_fps, (
+                f"verify_cached timed run {run_index} returned wrong header fingerprints"
+            )
+        return {
+            "ops": len(paths),
+            "output_sha256": _output_sha256([expected_hashes, expected_fps]),
+            **row,
+        }
 
 
 def bench_mutation_apply() -> dict[str, Any]:
-    """mutate_code over a realistic function (the GA's per-candidate cost)."""
+    """mutate_code over a realistic function (the GA's per-candidate cost).
+
+    The reset drops the AST parse memo before every timed sample, as the
+    other cold benches do: without it every sample replays the warm-up's
+    memoized trees for the unchanged seed body, so a parse-cost change
+    between samples cannot appear in the verdict.
+    """
     import random
 
+    from rebrew.matcher.ast_engine import clear_parse_tree_memo
     from rebrew.matcher.mutator import mutate_code
 
     src = (
@@ -793,7 +1790,11 @@ def bench_mutation_apply() -> dict[str, Any]:
         for _ in range(200):
             sink.append(mutate_code(src, rng))
 
-    row = measure(run, repeat=5)
+    # Cold per sample: the seeded run repeats identical source and
+    # mutated texts, so the parse-tree memo warm-up fills would serve
+    # every timed parse as a hit while the GA's per-candidate cost
+    # parses each candidate's evolved body cold.
+    row = measure(run, repeat=5, reset=clear_parse_tree_memo)
     assert len(sink) == 200 * 6
     # Every timed run (warm-up + 5 samples) must mutate: ``any`` over the
     # whole sink passes if only the warm-up mutated and timed runs returned
@@ -809,7 +1810,17 @@ def bench_mutation_apply() -> dict[str, Any]:
     for run_index in range(1, 6):
         chunk = sink[run_index * 200 : (run_index + 1) * 200]
         assert len(set(chunk)) > 10, f"mutate_code outputs are constant in timed run {run_index}"
-    return {"ops": 200, **row}
+    # Pin exact outputs: canned distinct strings pass the count checks
+    # above while timing no mutation. Digest over the seeded run.
+    import hashlib
+
+    _expected_mut = "2459927b889a14daa2d39761083aba97dea1c61ee4efe03e75b5304399b821b6"
+    for run_index in range(6):
+        chunk = sink[run_index * 200 : (run_index + 1) * 200]
+        assert hashlib.sha256("\n".join(chunk).encode()).hexdigest() == _expected_mut, (
+            f"mutation_apply timed run {run_index} returned wrong outputs"
+        )
+    return {"ops": 200, "output_sha256": _expected_mut, **row}
 
 
 def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
@@ -860,9 +1871,12 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
 
         def scan() -> None:
             for path in paths:
-                # Sink only; shape/kind checks run after timing (below).
+                # Sink VA, name and kind; checks run after timing (below).
+                # ``len([b])`` sank nothing reached by the asserts or the
+                # stored hash, so a timed repeat binding the right names
+                # at wrong VAs read as a speedup over work it never proved.
                 for b in read_source_bindings(path, metadata_dir=root):
-                    sink.append((len([b]), b.name, frozenset({b.kind})))
+                    sink.append((b.va, b.name, frozenset({b.kind})))
 
         row = measure(scan, reset=_clear_parse_caches)
         # measure default repeat=7: warm-up + 7 timed = 8 runs.
@@ -872,9 +1886,25 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
             for run_index in range(8):
                 base = run_index * len(paths) * 2 + i * 2
                 first, second = sink[base], sink[base + 1]
-                assert first[1] == path.stem and first[2] == frozenset({"FUNCTION"}), sink[base]
-                assert second[2] == frozenset({"DATA"}), sink[base + 1]
-        return {"ops": len(paths), **row}
+                # Pin VA beside name/kind on every run: name-only checks
+                # pass a repeat binding every source at a wrong VA (the
+                # anchor/metadata lookup this workload prices), and the
+                # stored hash must cover the VAs or later baselines
+                # compare timings of different bindings as one workload.
+                assert first == (0x10001000 + i * 64, path.stem, frozenset({"FUNCTION"})), sink[
+                    base
+                ]
+                assert second == (0x10080000 + i * 4, f"g{i}", frozenset({"DATA"})), sink[base + 1]
+        # Hashing only the warm-up slice let a timed repeat bind the right
+        # shape but a drifting VA past the per-run pin only if the pin
+        # loosened; pin every run's slice to the first run's hash so the
+        # stored proof covers the timed repeats, not only the warm-up.
+        _run_hash = _output_sha256(sink[: len(paths) * 2])
+        _run_len = len(paths) * 2
+        assert all(
+            _output_sha256(sink[k * _run_len : (k + 1) * _run_len]) == _run_hash for k in range(8)
+        ), "binding timed run output differs from the first run"
+        return {"ops": len(paths), "output_sha256": _run_hash, **row}
 
 
 def bench_bindings_small() -> dict[str, Any]:
@@ -928,7 +1958,7 @@ def bench_source_purposes() -> dict[str, Any]:
         assert all([(p.file, p.module, p.purpose) for p in got] == expected for got in sink), (
             "source purposes returned wrong rows on a timed run"
         )
-        return {"ops": 100, **row}
+        return {"ops": 100, "output_sha256": _output_sha256(expected), **row}
 
 
 _BENCHES: dict[str, Callable[[], dict[str, Any]]] = {
@@ -956,12 +1986,229 @@ _BENCHES: dict[str, Callable[[], dict[str, Any]]] = {
 }
 
 
+def _check_workload_labels(name: str, row: dict[str, Any]) -> None:
+    """Refuse a row whose cache/workload labels no runner emits.
+
+    ``cache_state`` is the stored claim of which work a sample did
+    (cold memo-miss vs warm repeat); a baseline carrying it edited,
+    emptied, or retyped still verdicted against the current run's
+    claim, comparing different work as the same workload. Runners
+    that label it always emit ``cold:``/``warm:``-prefixed text, and
+    ``dimensions``/``inputs`` always a non-empty mapping; rows
+    carrying neither field (bench_hotpaths) are untouched.
+    """
+    if "cache_state" in row:
+        state = row["cache_state"]
+        if not isinstance(state, str) or not state.startswith(("cold:", "warm:")):
+            raise ValueError(
+                f"{name}: cache_state {state!r} is not a cold:/warm: claim;"
+                " refusing to verdict a row whose timed work is unstated"
+            )
+    for label in ("dimensions", "inputs"):
+        if label in row and (not isinstance(row[label], dict) or not row[label]):
+            raise ValueError(
+                f"{name}: {label} {row[label]!r} is not a non-empty mapping;"
+                " refusing a workload that states no work"
+            )
+
+
+def validate_current_rows(
+    results: dict[str, Any],
+    *,
+    rows: dict[str, Any],
+    outputs: dict[str, Any] | None = None,
+    require_timing: bool = False,
+) -> None:
+    """Refuse current rows that cannot verdict or become baselines.
+
+    *rows* maps each workload name to ``(cpu_median, cpu_samples,
+    wall_median, wall_samples)`` as stored by the calling runner. Raises
+    ``ValueError`` when a figure is present but does not recompute its
+    median: ``compare_verdict`` reads such a row as inconclusive, so a CPU
+    regression hid behind exit 0 and the saved report poisoned later
+    baselines. Timing fields absent entirely are left alone (test doubles
+    in this repo once did, but a timing-free row decides nothing and
+    read as a pass through ``compare_exit_code([None])``); a present
+    field must be clean, carry at least ``MIN_COMPARE_SAMPLES`` samples,
+    and pair CPU/wall counts equal — the same refusals
+    ``validate_compare_baseline`` makes of a saved baseline, mirrored
+    here so a short or unpaired current row cannot verdict
+    ``inconclusive`` (exit 0) over a real regression nor become a
+    baseline a later ``--compare`` refuses whole. A present CPU figure
+    without its wall pair likewise decides nothing (the wall veto
+    cannot run), so it is refused rather than left to read inconclusive.
+    *outputs*, when given, maps each name to its pinned ``output_sha256``.
+    *require_timing* additionally refuses a row carrying no timing
+    figures at all: real runners pass it so a workload whose timing
+    silently vanished (an emptied ``measure`` result) fails instead
+    of reporting a rate-free row a gate reads as a pass. Default off
+    keeps fingerprint test doubles (timing-free rows) validatable.
+
+    A timed row must also carry usable reaped-child samples under one of
+    the runner key spellings (``child_cpu_samples``,
+    ``child_cpu_samples_seconds``, or nested ``child_cpu_ns.samples``),
+    count-matched to its CPU samples and all zero — the same refusal
+    ``validate_compare_baseline`` makes of a saved baseline, mirrored
+    here. Without it the candidate side could move work off-process
+    (a subprocess/compiler driver) unread: self CPU falls, wall stays
+    flat or falls with the smaller self figure, and ``compare_verdict``
+    credited a speedup over work no deciding clock saw. Timing-free
+    doubles (no cpu/wall figures) are exempt, as above.
+
+    An empty *results* is refused: a run that measured no workload
+    carries no verdict, and ``compare_exit_code([])`` reads 0, so an
+    emptied workload table passed every gate reading ``$?`` while
+    timing nothing.
+    """
+    if not results:
+        raise ValueError(
+            "run measured no workloads; refusing an empty report a gate would read as a pass"
+        )
+    if set(rows) != set(results):
+        raise ValueError(
+            "current rows do not match measured workloads"
+            f" ({sorted(set(results) - set(rows))} missing timing rows,"
+            f" {sorted(set(rows) - set(results))} unexpected timing rows);"
+            " refusing to report a rate a gate would read as a verdict"
+        )
+    for name, row in results.items():
+        # Every timed row must carry output proof, pinned or not: a row
+        # without ``output_sha256`` compared ``None`` against a baseline
+        # that also lacked one and read as the same work (both formats
+        # and metadata runners validate with ``outputs=None``, checking
+        # equality only in their post-timing compare), so a workload
+        # that stopped proving its output on both sides still verdicted.
+        # Timing-free fingerprint doubles carry no timing figures but do
+        # carry the field in this repo's tests; require it regardless,
+        # as ``validate_compare_baseline`` does of saved rows.
+        _check_workload_labels(name, row)
+        # Mirror ``validate_compare_baseline``'s child refusal on the
+        # current side: a candidate that hands work to children (and
+        # waits, or does not) drops self CPU while the child samples
+        # beside it carry the moved work, so crediting its self median
+        # reads off-process work as a speedup. Every real runner's row
+        # carries a child field; timing-free test doubles carry none
+        # and stay validatable. A present field must be usable and all
+        # zero, as a baseline's must be, or the row cannot verdict nor
+        # become a baseline.
+        _child_samples = None
+        for _key in ("child_cpu_samples", "child_cpu_samples_seconds"):
+            if _key in row:
+                _child_samples = row[_key]
+                break
+        if _child_samples is None and isinstance(row.get("child_cpu_ns"), dict):
+            _child_samples = row["child_cpu_ns"].get("samples")
+        if _child_samples is not None:
+            if not isinstance(_child_samples, list) or any(
+                not isinstance(s, int | float) or isinstance(s, bool) or s < 0
+                for s in _child_samples
+            ):
+                raise ValueError(
+                    f"{name}: current row carries no usable child_cpu_samples;"
+                    " refusing to report a rate over an unlabelled clock"
+                )
+            if any(s > 0 for s in _child_samples):
+                raise ValueError(
+                    f"{name}: current samples carry reaped-child CPU"
+                    f" ({_child_samples!r}); refusing to verdict off-process work"
+                    " on the self-CPU figure — re-measure with the timed"
+                    " region waiting for its own children inside the window"
+                )
+        if not row.get("output_sha256"):
+            raise ValueError(f"{name}: workload carries no output_sha256 proof")
+        if outputs is not None and row.get("output_sha256") != outputs.get(name):
+            raise ValueError(f"{name}: workload carries no pinned output_sha256 proof")
+        try:
+            cpu_median, cpu_samples, wall_median, wall_samples = rows[name]
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"{name}: timing row is malformed ({rows[name]!r}); refusing to report a rate"
+            ) from exc
+        cpu_present = cpu_median is not None or cpu_samples is not None
+        wall_present = wall_median is not None or wall_samples is not None
+        if require_timing and not cpu_present and not wall_present:
+            raise ValueError(
+                f"{name}: workload carries no timing samples;"
+                " refusing to report a rate-free row a gate would read as a pass"
+            )
+        if cpu_present != wall_present:
+            raise ValueError(
+                f"{name}: cpu/wall figures present unpaired"
+                f" (cpu={cpu_median!r}, wall={wall_median!r});"
+                " refusing to report a rate the wall veto cannot check"
+            )
+        if (
+            isinstance(cpu_samples, list)
+            and isinstance(wall_samples, list)
+            and not _cpu_wall_paired(cpu_samples, wall_samples)
+        ):
+            raise ValueError(
+                f"{name}: cpu/wall sample counts differ or wall < cpu"
+                f" ({len(cpu_samples)} != {len(wall_samples)});"
+                " refusing to report a rate"
+            )
+        if not cpu_present and not wall_present:
+            raise ValueError(
+                f"{name}: workload carries no timing figures;"
+                " refusing to report a run that timed nothing as a pass"
+            )
+        for label, median, samples in (
+            ("cpu", cpu_median, cpu_samples),
+            ("wall", wall_median, wall_samples),
+        ):
+            if not _samples_recompute_median(median, samples):
+                raise ValueError(
+                    f"{name}: {label} samples do not recompute its median"
+                    f" ({median!r}); refusing to report a rate"
+                )
+            if len(samples) < MIN_COMPARE_SAMPLES:
+                raise ValueError(
+                    f"{name}: {label} carries too few samples"
+                    f" ({len(samples)} < {MIN_COMPARE_SAMPLES});"
+                    " a median over fewer samples has no spread and cannot"
+                    " verdict a change over noise; refusing to report a rate"
+                )
+        # Child work beside self CPU, as on the baseline side: a timed
+        # row with no usable child samples cannot show its work stayed
+        # in-process, and nonzero child samples are off-process work the
+        # self figure cannot verdict. Timing-free doubles never reach
+        # here (refused above); timed rows from every runner carry one
+        # of these spellings (see the perf10 timing loops).
+        _child_samples = None
+        for _key in ("child_cpu_samples", "child_cpu_samples_seconds"):
+            if _key in row:
+                _child_samples = row[_key]
+                break
+        if _child_samples is None and isinstance(row.get("child_cpu_ns"), dict):
+            _child_samples = row["child_cpu_ns"].get("samples")
+        if not isinstance(_child_samples, list) or any(
+            not isinstance(s, int | float) or isinstance(s, bool) or s < 0 for s in _child_samples
+        ):
+            raise ValueError(
+                f"{name}: current row carries no usable child_cpu_samples;"
+                " refusing to report a rate that cannot show work stayed in-process"
+            )
+        if isinstance(cpu_samples, list) and len(_child_samples) != len(cpu_samples):
+            raise ValueError(
+                f"{name}: child_cpu sample count differs from cpu samples"
+                f" ({len(_child_samples)} != {len(cpu_samples)});"
+                " refusing to report a rate"
+            )
+        if any(s > 0 for s in _child_samples):
+            raise ValueError(
+                f"{name}: current row samples carry reaped-child CPU"
+                f" ({_child_samples!r}); refusing to verdict off-process work"
+                " on the self-CPU figure"
+            )
+
+
 def validate_compare_baseline(
     before: Any,
     *,
     fingerprint: str,
     workload_names: Any,
     rows: dict[str, Any],
+    outputs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Refuse a saved report that cannot verdict against this runner.
 
@@ -987,11 +2234,69 @@ def validate_compare_baseline(
             " in the current mode: a report without a build_mode label cannot be"
             " shown to be the shipped (standard) mode"
         )
+    if before.get("clock") != CLOCK:
+        raise ValueError(
+            "comparison requires the same primary clock"
+            f" ({before.get('clock')!r} != {CLOCK!r}); re-measure the baseline"
+            " with this runner: a self-only clock and a child-counted clock"
+            " time different widths of work, so their medians do not compare"
+        )
     if before.get("native_threads") != 1:
         raise ValueError(
             "comparison requires the same native thread count (1)"
             f" ({before.get('native_threads')!r} != 1); re-measure the baseline"
             " with this runner"
+        )
+    # Hash order is part of the work: under randomization, set/dict
+    # iteration order differs per process and so does the cost of code
+    # that follows it. A baseline timed randomized against this run
+    # (``PYTHONHASHSEED=0`` per the docs) compares two workloads under
+    # one runner hash. Reports predating the label are refused whole.
+    # The bool alone conflates distinct seeds (42 vs 43 both read 1);
+    # also require the recorded seed to match. Reports predating the
+    # seed label carry none and are refused whole. ``random`` never
+    # matches, not even itself: it labels a per-process draw, so two
+    # randomized runs iterating in different orders read equal here
+    # while timing different workloads.
+    if (
+        before.get("hash_randomization") != HASH_RANDOMIZATION
+        or before.get("hash_seed") != HASH_SEED
+        or HASH_SEED == "random"
+        or before.get("hash_seed") == "random"
+    ):
+        raise ValueError(
+            "comparison requires the same hash randomization and seed"
+            f" (baseline hash_randomization={before.get('hash_randomization')!r},"
+            f" hash_seed={before.get('hash_seed')!r} != {HASH_SEED!r});"
+            " re-measure the baseline with this runner"
+            " (canonical: PYTHONHASHSEED=0)"
+        )
+    # A counted baseline (child CPU included) vs an uncounted current run
+    # (or the reverse) compares two clocks: work handed to a subprocess
+    # vanishes from one side only and reads as a speedup. Reports
+    # predating the label carry no field; refuse them whole, as with
+    # build_mode above, rather than guess which clock timed them.
+    saved_child = before.get("child_cpu_counted")
+    if saved_child is None and isinstance(before.get("environment"), dict):
+        saved_child = before["environment"].get("child_cpu_counted")
+    if saved_child != _child_cpu_counted():
+        raise ValueError(
+            "comparison requires the same child-CPU accounting"
+            f" (baseline child_cpu_counted={saved_child!r} != {_child_cpu_counted()!r});"
+            " re-measure the baseline with this runner"
+        )
+    if not _child_cpu_counted():
+        # Matching labels are not enough: two self-only reports compare
+        # exactly, but neither counted child work, so work moved to a
+        # subprocess still reads as a speedup on both sides. A compare
+        # verdict is a claim about total work; refuse it where the
+        # counter cannot see off-process work. (Plain runs still
+        # report, labelled self-only.)
+        raise ValueError(
+            "comparison refused: child CPU is not counted on this host"
+            " (child_cpu_counted=False); a self-only clock cannot verdict"
+            " work handed to subprocesses — off-process work would read"
+            " as a speedup. Re-measure on a host with RUSAGE_CHILDREN."
         )
     for field, current in (("platform", platform.platform()), ("python", sys.version)):
         if before.get(field) != current:
@@ -1024,30 +2329,100 @@ def validate_compare_baseline(
                 f"{name}: baseline row is not a workload object; "
                 "refusing to compare against an unverifiable baseline"
             )
-    for name, (cpu_median, cpu_samples, wall_median, wall_samples) in rows.items():
+    # Output equality beside sample equality: a baseline whose timed
+    # output differs from this run's did different work, so its timing
+    # cannot verdict this run. ``outputs`` carries each workload's pinned
+    # output hash as stored by the calling runner (``None`` where a runner
+    # stores none); a runner that stores one must refuse a baseline
+    # carrying a different one (including none).
+    for name in sorted(current_names):
+        if outputs is None:
+            continue
+        if outputs.get(name) is None:
+            # A caller that declares output proofs must supply one for
+            # every workload: a partial dict (or an empty one) silently
+            # skipped the check above and compared timings of different
+            # work. Runners storing no proof pass ``outputs=None`` and
+            # check their stored hash after timing instead.
+            raise ValueError(
+                f"{name}: caller supplied no baseline output_sha256 proof; "
+                "refusing to compare timings of unverified work"
+            )
+        saved_row = saved.get(name) if isinstance(saved, dict) else None
+        saved_output = saved_row.get("output_sha256") if isinstance(saved_row, dict) else None
+        if saved_output != outputs[name]:
+            raise ValueError(
+                f"{name}: baseline output_sha256 differs from this run"
+                f" ({saved_output!r} != {outputs[name]!r});"
+                " refusing to compare timings of different work;"
+                " re-measure the baseline with this runner"
+            )
+    for name, row_tuple in rows.items():
+        saved_row = saved.get(name)
+        if isinstance(saved_row, dict):
+            _check_workload_labels(name, saved_row)
+            # A baseline whose samples already carried child CPU summed
+            # into ``cpu_samples`` (report predating the split clock) or
+            # carrying any reaped-child work at all cannot verdict a
+            # self-CPU run: the summed shape attributes by reap time
+            # (see ``_child_cpu_ns``), and nonzero child work belongs
+            # off the deciding figure on both sides. Reports predating
+            # the split clock carry no child samples; refuse them whole
+            # rather than guess which clock summed them.
+            _child_samples = None
+            for _key in ("child_cpu_samples", "child_cpu_samples_seconds"):
+                if _key in saved_row:
+                    _child_samples = saved_row[_key]
+                    break
+            if _child_samples is None and isinstance(saved_row.get("child_cpu_ns"), dict):
+                _child_samples = saved_row["child_cpu_ns"].get("samples")
+            if not isinstance(_child_samples, list) or any(
+                not isinstance(s, int | float) or isinstance(s, bool) or s < 0
+                for s in _child_samples
+            ):
+                raise ValueError(
+                    f"{name}: baseline carries no usable child_cpu_samples;"
+                    " refusing to compare a report predating the split clock"
+                )
+            if any(s > 0 for s in _child_samples):
+                raise ValueError(
+                    f"{name}: baseline samples carry reaped-child CPU"
+                    f" ({_child_samples!r}); refusing to verdict off-process work"
+                    " on the self-CPU figure — re-measure with a workload whose timed"
+                    " region waits for its own children inside the window"
+                )
+        try:
+            cpu_median, cpu_samples, wall_median, wall_samples = row_tuple
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"{name}: baseline timing row is malformed ({row_tuple!r});"
+                " refusing to compare against an unverifiable baseline"
+            ) from exc
+        if (
+            isinstance(cpu_samples, list)
+            and isinstance(wall_samples, list)
+            and not _cpu_wall_paired(cpu_samples, wall_samples)
+        ):
+            raise ValueError(
+                f"{name}: baseline CPU/wall sample counts differ or wall < cpu"
+                f" ({len(cpu_samples)} != {len(wall_samples)});"
+                " refusing to compare against an unverifiable baseline"
+            )
         for label, median, samples in (
             ("CPU", cpu_median, cpu_samples),
             ("wall", wall_median, wall_samples),
         ):
-            if (
-                not isinstance(median, int | float)
-                or isinstance(median, bool)
-                or not math.isfinite(median)
-                or median <= 0
-                or not isinstance(samples, list)
-                or not samples
-                or not all(
-                    isinstance(s, int | float)
-                    and not isinstance(s, bool)
-                    and math.isfinite(s)
-                    and s > 0
-                    for s in samples
-                )
-                or median != statistics.median(samples)
-            ):
+            if not _samples_recompute_median(median, samples):
                 raise ValueError(
                     f"{name}: baseline {label} samples do not recompute its median"
                     f" ({median!r}); refusing to compare against an unverifiable baseline"
+                )
+            if len(samples) < MIN_COMPARE_SAMPLES:
+                raise ValueError(
+                    f"{name}: baseline {label} carries too few samples"
+                    f" ({len(samples)} < {MIN_COMPARE_SAMPLES});"
+                    " a median over fewer samples has no spread and cannot"
+                    " verdict a change over noise; re-measure the baseline"
                 )
     return saved
 
@@ -1059,20 +2434,37 @@ def main() -> int:
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     parser.add_argument("--bench", action="append", choices=sorted(_BENCHES))
     args = parser.parse_args()
-    if BUILD_MODE != "standard":
+    refuse_optimized_mode(parser, BUILD_MODE)
+    if args.bench and len(args.bench) != len(set(args.bench)):
+        # A repeated name collapses in the results dict: the report carries
+        # fewer results than cases requested, so a reader counting cases
+        # against rows sees a short table pass. Refuse, as the perf10
+        # runners refuse duplicate workload names.
         parser.error(
-            "refusing to benchmark under -O: asserts are stripped, so figures "
-            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
+            "duplicate --bench selection; refusing a short report (fewer results than cases)"
         )
-    for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
-        os.environ[variable] = "1"
-    fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    if args.compare and args.bench:
+        # A subset ``--compare`` verdicts only the named workloads and
+        # exits 0 over regressions in every unselected one (reproduced:
+        # selected case sped up, two others doubled, exit 0): ``$?`` reads
+        # a gate pass for a run that never timed the regressed cases.
+        # ``--bench`` without ``--compare`` stays a measurement subset;
+        # verdicting needs the whole table, as an emptied table refuses.
+        parser.error(
+            "--compare cannot be combined with --bench: a subset verdict "
+            "would exit 0 over regressions in the unselected workloads; "
+            "run without --bench to verdict the whole table"
+        )
+    fingerprint = _runner_fingerprint()
     before = None
     if args.compare:
-        before = json.loads(args.compare.read_text(encoding="utf-8"))
-        if (
+        try:
+            before = json.loads(args.compare.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            parser.error(f"cannot read comparison baseline {args.compare}: {exc}")
+        if not isinstance(before, dict) or (
             before.get("schema") != 1
-            or before.get("clock") != "process_time_ns"
+            or before.get("clock") != CLOCK
             or before.get("benchmark_sha256") != fingerprint
         ):
             parser.error("comparison requires the same benchmark workloads and measurement schema")
@@ -1133,13 +2525,68 @@ def main() -> int:
                 f"({before_env.get('native_threads')!r} != 1); re-measure "
                 "the baseline with this runner"
             )
+        # Same hash randomization or no verdict (see
+        # ``validate_compare_baseline``): iteration order is part of
+        # the timed work. Reports predating the label carry no field
+        # and are refused whole. ``random`` never matches, not even
+        # itself: two randomized runs iterate in different orders.
+        if (
+            before_env.get("hash_randomization") != HASH_RANDOMIZATION
+            or before_env.get("hash_seed") != HASH_SEED
+            or HASH_SEED == "random"
+            or before_env.get("hash_seed") == "random"
+        ):
+            parser.error(
+                "comparison requires the same hash randomization and seed "
+                f"(baseline hash_randomization={before_env.get('hash_randomization')!r}, "
+                f"hash_seed={before_env.get('hash_seed')!r} != {HASH_SEED!r}); "
+                "re-measure the baseline with this "
+                "runner (canonical: PYTHONHASHSEED=0)"
+            )
+        # Same child-CPU accounting or no verdict: a counted baseline
+        # against an uncounted current run compares two clocks (see
+        # ``validate_compare_baseline``). Reports predating the label
+        # carry no field and are refused whole.
+        if before_env.get("child_cpu_counted") != _child_cpu_counted():
+            parser.error(
+                "comparison requires the same child-CPU accounting "
+                f"(baseline child_cpu_counted={before_env.get('child_cpu_counted')!r} "
+                f"!= {_child_cpu_counted()!r}); "
+                "re-measure the baseline with this runner"
+            )
+        if not _child_cpu_counted():
+            # Two self-only reports match above and still cannot
+            # verdict: neither counted child work, so off-process work
+            # reads as a speedup. Plain runs still report, labelled.
+            parser.error(
+                "comparison refused: child CPU is not counted on this host "
+                "(child_cpu_counted=False); a self-only clock cannot verdict "
+                "work handed to subprocesses — off-process work would read "
+                "as a speedup. Re-measure on a host with RUSAGE_CHILDREN."
+            )
         # The stored samples must recompute the stored median: the
         # speedup divides by ``cpu_seconds`` alone, so a baseline whose
         # samples disagree (hand-edited, truncated, or from a runner
         # that dropped later samples) would verdict on a figure no
         # sample supports. ``measure`` retains every sample; refuse a
-        # baseline that does not.
+        # baseline that does not. The same loop refuses a report
+        # predating the split clock (no ``child_cpu_samples``: its CPU
+        # samples summed reaped children by reap time) and one whose
+        # samples carried off-process work the self figure cannot see.
         for name, old in saved.items():
+            _child = old.get("child_cpu_samples")
+            if not isinstance(_child, list) or any(
+                not isinstance(s, int | float) or isinstance(s, bool) or s < 0 for s in _child
+            ):
+                parser.error(
+                    f"{name}: baseline carries no usable child_cpu_samples;"
+                    " refusing to compare a report predating the split clock"
+                )
+            if any(s > 0 for s in _child):
+                parser.error(
+                    f"{name}: baseline samples carry reaped-child CPU ({_child!r});"
+                    " refusing to verdict off-process work on the self-CPU figure"
+                )
             median = old.get("cpu_seconds")
             if (
                 not isinstance(median, int | float)
@@ -1149,21 +2596,15 @@ def main() -> int:
             ):
                 parser.error(f"{name}: baseline CPU median is not positive ({median!r})")
             samples = old.get("cpu_samples")
-            if (
-                not isinstance(samples, list)
-                or not samples
-                or not all(
-                    isinstance(s, int | float)
-                    and not isinstance(s, bool)
-                    and math.isfinite(s)
-                    and s > 0
-                    for s in samples
-                )
-                or median != statistics.median(samples)
-            ):
+            if not _samples_recompute_median(median, samples):
                 parser.error(
                     f"{name}: baseline CPU samples do not recompute its median "
                     f"({median!r}); refusing to compare against an unverifiable baseline"
+                )
+            if len(samples) < MIN_COMPARE_SAMPLES:
+                parser.error(
+                    f"{name}: baseline CPU carries too few samples "
+                    f"({len(samples)} < {MIN_COMPARE_SAMPLES}); re-measure the baseline"
                 )
             # Wall time is printed beside every speedup as the labeled
             # second clock, so it owes the same recomputation: a baseline
@@ -1179,21 +2620,26 @@ def main() -> int:
             ):
                 parser.error(f"{name}: baseline wall median is not positive ({wall_median!r})")
             wall_samples = old.get("wall_samples")
-            if (
-                not isinstance(wall_samples, list)
-                or not wall_samples
-                or not all(
-                    isinstance(s, int | float)
-                    and not isinstance(s, bool)
-                    and math.isfinite(s)
-                    and s > 0
-                    for s in wall_samples
-                )
-                or wall_median != statistics.median(wall_samples)
-            ):
+            if not _samples_recompute_median(wall_median, wall_samples):
                 parser.error(
                     f"{name}: baseline wall samples do not recompute its median "
                     f"({wall_median!r}); refusing to compare against an unverifiable baseline"
+                )
+            if len(wall_samples) < MIN_COMPARE_SAMPLES:
+                parser.error(
+                    f"{name}: baseline wall carries too few samples "
+                    f"({len(wall_samples)} < {MIN_COMPARE_SAMPLES}); re-measure the baseline"
+                )
+            if len(samples) != len(wall_samples) or not _cpu_wall_paired(samples, wall_samples):
+                parser.error(
+                    f"{name}: baseline CPU/wall sample counts differ or wall < cpu "
+                    f"({len(samples)} != {len(wall_samples)})"
+                )
+            if len(_child) != len(samples):
+                parser.error(
+                    f"{name}: baseline child_cpu sample count differs from cpu samples"
+                    f" ({len(_child)} != {len(samples)});"
+                    " refusing to compare against an unverifiable baseline"
                 )
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=_REPO_ROOT, capture_output=True, text=True, check=True
@@ -1204,6 +2650,27 @@ def main() -> int:
         capture_output=True,
         check=True,
     ).stdout
+    # ``git diff HEAD`` omits untracked files, so a new ``src/`` module the
+    # timed code imports would change behavior while ``diff_sha256`` still
+    # read clean. Hash untracked ``src``/``tools`` bytes (paths sorted)
+    # beside the tracked diff; ``--exclude-standard`` honors ``.gitignore``.
+    untracked = subprocess.run(
+        [
+            "git",
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "src",
+            "tools",
+        ],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    for relpath in sorted(untracked):
+        diff += relpath.encode() + b"\0" + (_REPO_ROOT / relpath).read_bytes() + b"\0"
     results: dict[str, Any] = {}
     for name in args.bench or list(_BENCHES):
         row = _BENCHES[name]()
@@ -1219,32 +2686,92 @@ def main() -> int:
         ops = row.get("ops")
         if not isinstance(ops, int) or isinstance(ops, bool) or ops <= 0:
             parser.error(f"{name}: operation count is not positive ({ops!r})")
+        output_sha = row.get("output_sha256")
+        if not isinstance(output_sha, str) or not output_sha:
+            parser.error(
+                f"{name}: workload carries no output_sha256; refusing to report"
+                " timing without its pinned-output proof"
+            )
+        if before is not None:
+            saved_output = before["benchmarks"][name].get("output_sha256")
+            if saved_output != output_sha:
+                parser.error(
+                    f"{name}: baseline output_sha256 differs from this run"
+                    f" ({saved_output!r} != {output_sha!r}); refusing to compare"
+                    " timings of different work; re-measure the baseline"
+                )
+        _child_n = row.get("child_cpu_samples")
+        if not isinstance(_child_n, list) or any(
+            not isinstance(s, int | float) or isinstance(s, bool) or s < 0 for s in _child_n
+        ):
+            parser.error(
+                f"{name}: current row carries no usable child_cpu_samples; refusing to report a rate over an unlabelled clock"
+            )
+        if any(s > 0 for s in _child_n):
+            parser.error(
+                f"{name}: current samples carry reaped-child CPU ({_child_n!r}); refusing to verdict off-process work on the self-CPU figure"
+            )
+        _cpu_n = row.get("cpu_samples")
+        _wall_n = row.get("wall_samples")
+        if (
+            isinstance(_cpu_n, list)
+            and isinstance(_wall_n, list)
+            and not _cpu_wall_paired(_cpu_n, _wall_n)
+        ):
+            parser.error(
+                f"{name}: CPU/wall sample counts differ or wall < cpu "
+                f"({len(_cpu_n)} != {len(_wall_n)}); refusing to report a rate"
+            )
         for clock, samples_key in (
             ("cpu_seconds", "cpu_samples"),
             ("wall_seconds", "wall_samples"),
         ):
             median = row.get(clock)
             samples = row.get(samples_key)
-            if (
-                not isinstance(median, int | float)
-                or isinstance(median, bool)
-                or not math.isfinite(median)
-                or median <= 0
-                or not isinstance(samples, list)
-                or not samples
-                or not all(
-                    isinstance(s, int | float)
-                    and not isinstance(s, bool)
-                    and math.isfinite(s)
-                    and s > 0
-                    for s in samples
-                )
-                or median != statistics.median(samples)
-            ):
+            if not isinstance(samples, list) or not _samples_recompute_median(median, samples):
                 parser.error(
                     f"{name}: {clock} samples do not recompute its median "
                     f"({median!r}); refusing to report a rate"
                 )
+            # ``_samples_recompute_median`` already proved ``samples`` a
+            # non-empty list; the explicit check narrows ``Any | None``
+            # for mypy, which cannot see through the helper.
+            if not isinstance(samples, list) or len(samples) < MIN_COMPARE_SAMPLES:
+                parser.error(
+                    f"{name}: {clock} carries too few samples "
+                    f"({len(samples) if isinstance(samples, list) else 0} < {MIN_COMPARE_SAMPLES}); "
+                    "a median over fewer samples has no spread and cannot "
+                    "verdict a change over noise; refusing to report a rate"
+                )
+        # Current side owes the child-work proof the baseline loop made
+        # above: a candidate handing work to a subprocess falls out of
+        # the self figure and, unchecked here, read as a speedup over
+        # work no deciding clock saw (baseline side alone was refused).
+        _child_now = row.get("child_cpu_samples")
+        if not isinstance(_child_now, list) or any(
+            not isinstance(s, int | float) or isinstance(s, bool) or s < 0 for s in _child_now
+        ):
+            parser.error(
+                f"{name}: current row carries no usable child_cpu_samples;"
+                " refusing to report a rate that cannot show work stayed in-process"
+            )
+        # ``parser.error`` exits, but mypy cannot see through it; the
+        # list check above proved both sides lists (the median loop
+        # proved ``_cpu_n`` one), so guard for the type checker.
+        if (
+            isinstance(_child_now, list)
+            and isinstance(_cpu_n, list)
+            and len(_child_now) != len(_cpu_n)
+        ):
+            parser.error(
+                f"{name}: child_cpu sample count differs from cpu samples"
+                f" ({len(_child_now)} != {len(_cpu_n)}); refusing to report a rate"
+            )
+        if any(s > 0 for s in _child_now if isinstance(s, int | float)):
+            parser.error(
+                f"{name}: current row samples carry reaped-child CPU ({_child_now!r});"
+                " refusing to verdict off-process work on the self-CPU figure"
+            )
         row["ops_per_cpu_second"] = round(row["ops"] / cpu, 1)
         if before is not None:
             old = before["benchmarks"][name]
@@ -1258,16 +2785,41 @@ def main() -> int:
             ):
                 parser.error(f"{name}: baseline CPU median is not positive ({old_cpu!r})")
             row["speedup"] = old_cpu / cpu
+            # A ratio inside both sides' sample spreads is noise, not a
+            # verdict: label it inconclusive and drop the bare speedup so
+            # no reader can credit an unchanged build with a gain.
+            verdict = compare_verdict(
+                old_cpu,
+                old.get("cpu_samples") or [],
+                cpu,
+                row.get("cpu_samples") or [],
+                old_wall_median=old.get("wall_seconds"),
+                old_wall_samples=old.get("wall_samples") or [],
+                new_wall_median=row.get("wall_seconds"),
+                new_wall_samples=row.get("wall_samples") or [],
+            )
+            row["verdict"] = verdict
+            if verdict != "speedup":
+                del row["speedup"]
         results[name] = row
         if not args.json:
             speedup = row.get("speedup")
-            suffix = f"  {speedup:.2f}x" if speedup is not None else ""
+            row_verdict = row.get("verdict")
+            suffix = (
+                f"  {speedup:.2f}x"
+                if speedup is not None and row_verdict == "speedup"
+                else f"  [{row_verdict}]"
+                if row_verdict == "regression"
+                else "  inconclusive"
+                if row_verdict == "inconclusive"
+                else ""
+            )
             print(
                 f"{name:24} CPU {cpu:.6f}s  wall {row['wall_seconds']:.6f}s{suffix}  [{BUILD_MODE}]"
             )
     report = {
         "schema": 1,
-        "clock": "process_time_ns",
+        "clock": CLOCK,
         "benchmark_sha256": fingerprint,
         "environment": {
             "python": sys.version,
@@ -1276,6 +2828,9 @@ def main() -> int:
             "revision": revision,
             "diff_sha256": hashlib.sha256(diff).hexdigest(),
             "native_threads": 1,
+            "hash_randomization": HASH_RANDOMIZATION,
+            "hash_seed": HASH_SEED,
+            "child_cpu_counted": _child_cpu_counted(),
         },
         "benchmarks": results,
     }
@@ -1284,7 +2839,9 @@ def main() -> int:
         args.output.write_text(rendered, encoding="utf-8")
     if args.json:
         print(rendered, end="")
-    return 0
+    # A regression verdict must fail the gate that reads ``$?``; printing
+    # ``[regression]`` with exit 0 passed it unseen.
+    return compare_exit_code(row.get("verdict") for row in results.values())
 
 
 if __name__ == "__main__":

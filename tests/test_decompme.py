@@ -46,7 +46,32 @@ class TestHttpProtocols:
     def test_httpx_client_satisfies_http_client(self) -> None:
         import httpx
 
-        assert isinstance(httpx.Client(), decompme.HttpClient)
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"ok": request.method})
+
+        transport = httpx.MockTransport(handler)
+        with httpx.Client(transport=transport) as client:
+            assert isinstance(client, decompme.HttpClient)
+            # isinstance on a runtime-checkable protocol only proves the
+            # method names exist; a post/get returning None would pass it
+            # and crash upload_scratch on ``reply.status_code``. Exercise
+            # both verbs and pin the reply surface the callers touch.
+            for reply in (
+                client.post("https://example.invalid/x"),
+                client.get("https://example.invalid/x"),
+            ):
+                assert isinstance(reply, decompme.HttpResponse)
+                assert reply.status_code == 200
+                assert reply.text
+                assert isinstance(reply.json(), dict)
+                reply.close()
+
+    def test_client_without_get_is_rejected(self) -> None:
+        class _PostOnly:
+            def post(self, url: str, **kwargs: Any) -> Any:
+                return None
+
+        assert not isinstance(_PostOnly(), decompme.HttpClient)
 
 
 def _ann(va: int = 0x401000, size: int = 16, name: str = "func_a", symbol: str = "_func_a"):
@@ -598,7 +623,8 @@ class TestUpload:
 
         monkeypatch.setattr("httpx.post", _fake_post)
         monkeypatch.setattr("time.sleep", lambda _s: None)
-        decompme.upload_scratch({"data": {}, "files": {}}, retries=1)
+        result = decompme.upload_scratch({"data": {}, "files": {}}, retries=1)
+        assert result == {"slug": "abc123", "claim_token": "tok"}
         assert len(calls) == 2
 
     def test_does_not_retry_after_the_request_was_sent(
@@ -880,6 +906,45 @@ class TestCli:
         assert data["slug"] == "abc1"
         assert calls == ["https://decomp.me/api/scratch"]
 
+    def test_the_ledger_keeps_wall_clock_time_under_source_date_epoch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """SOURCE_DATE_EPOCH pins build outputs; the ledger's reuse expiry is a runtime stamp.
+
+        With the epoch pinned for reproducible compiles, an entry stamped and read at
+        the epoch never expires, so a scratch decomp.me reclaimed was reused for good.
+        """
+        import time
+
+        cfg, src = self._patch(tmp_path, monkeypatch)
+        calls: list[str] = []
+
+        def fake_post(url: str, **kw: object) -> SimpleNamespace:
+            calls.append(url)
+            slug = f"abc{len(calls)}"
+            return SimpleNamespace(
+                status_code=201,
+                json=lambda: {"slug": slug, "claim_token": "tok"},
+                close=lambda: None,
+            )
+
+        monkeypatch.setattr("httpx.post", fake_post)
+        aged = int(time.time() - decompme._UPLOADS_RETENTION_SECONDS - 60)
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", str(aged))
+        first = runner.invoke(decompme.app, ["--publish", "--json", str(src)])
+        assert first.exit_code == 0, first.output
+        ledger = cfg.root / ".rebrew" / "decompme-uploads.json"
+        entries = json.loads(ledger.read_text(encoding="utf-8"))
+        assert [float(entry["at"]) > aged + 60 for entry in entries.values()] == [True]
+        for entry in entries.values():
+            entry["at"] = str(float(aged))
+        ledger.write_text(json.dumps(entries), encoding="utf-8")
+
+        second = runner.invoke(decompme.app, ["--publish", "--json", str(src)])
+        assert second.exit_code == 0, second.output
+        assert cli_payload(second)["reused"] is False
+        assert len(calls) == 2
+
     def test_the_ledger_is_always_the_projects_own(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1010,17 +1075,6 @@ class TestUploadLedger:
         )
         entry = decompme.read_uploads(tmp_path)[digest]
         assert entry["at"] == "1700000000.0"
-
-    def test_default_now_honors_source_date_epoch(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """One seed plus SOURCE_DATE_EPOCH replays the ledger: a default
-        record stamps the epoch and a default lookup judges freshness
-        against it, so two replays prune and reuse identically."""
-        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
-        decompme.record_upload(tmp_path, "digest", "abc", "tok", "https://decomp.me")
-        assert decompme.read_uploads(tmp_path)["digest"]["at"] == "0.0"
-        assert decompme.recorded_upload(tmp_path, "digest", "https://decomp.me") is not None
 
     def test_expired_entry_is_not_reused_without_a_new_upload(self, tmp_path: Path) -> None:
         """The claim token owns a scratch decomp.me reclaims; age it out on read.

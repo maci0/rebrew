@@ -327,9 +327,11 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
         ("register", "equivalent", "reloc", "structural", "encoding"),
         key=lambda k: counts.get(k, 0),
     )
-    share = counts[dominant] / non_match
+    # Exact floored share: ``:.0f`` rounds 199/200 to "100%" while one
+    # byte still differs elsewhere, and 1/200 to "0%" for the dominant byte.
+    share_pct = floor_pct(counts.get(dominant, 0), non_match, 0)
     suggestions = _VERDICT_SUGGESTIONS
-    label = f"{dominant.upper()} ({(share * 100):.0f}% of delta)"
+    label = f"{dominant.upper()} ({share_pct:.0f}% of delta)"
     suggestion = suggestions[dominant]
     # A RELOC-dominant verdict is only "RELOC-level" when there are NO real
     # bytes left over — the invalid-reloc sites surface as structural after
@@ -359,7 +361,9 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
         key=lambda k: counts[k],
         default=None,
     )
-    if secondary is not None and counts[secondary] / non_match >= 0.25:
+    # Exact integer cross-multiply: float division can round a share just
+    # below 1/4 up to 0.25 at huge counts, claiming a secondary hint.
+    if secondary is not None and non_match > 0 and 4 * counts[secondary] >= non_match:
         hint = suggestions[secondary].split("—")[0].strip()
         if hint:
             hint = hint[0].lower() + hint[1:]
@@ -369,8 +373,9 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
 
 #: Blocker category → the GA mutation operators most likely to fix it.
 #: Advisory only — the GA still explores the whole operator set; this tells
-#: a human (or an agent) where to start.  Categories in the verdict space
-#: must each have at least one suggestion (enforced by test).
+#: a human (or an agent) where to start.  Every category except ``reloc``
+#: and ``encoding`` (deliberately empty: RELOC-level and compiler-version
+#: artifacts) has at least one suggestion (enforced by test).
 MUTATION_SUGGESTIONS: dict[str, list[str]] = {
     "register": [
         "mut_reorder_register_vars",
@@ -536,7 +541,9 @@ def analyze(
             key=lambda k: counts[k],
             default=None,
         )
-        if secondary and counts[secondary] / non_match >= 0.15:
+        # Exact integer cross-multiply (100 * n >= 15 * non_match): a
+        # float ratio rounds a just-below 15% share up to 0.15 at scale.
+        if secondary and 100 * counts[secondary] >= 15 * non_match:
             for op in mutation_suggestions(secondary):
                 if op not in mutations:
                     mutations.append(op)

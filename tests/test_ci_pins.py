@@ -57,7 +57,65 @@ def _makefile_prereqs(target: str) -> set[str]:
 
 # Prereqs that transitively reach ensure-uv.  setup/build/sbom/add-dep pin
 # the uv version as well, so they route through warn-uv-version instead.
-_UV_PREFLIGHTS = {"ensure-uv", "warn-uv-version", "ensure-resembl"}
+_UV_PREFLIGHTS = {"ensure-uv", "warn-uv-version", "ensure-resembl", "warn-resembl"}
+
+
+def _pythonoptimize_mode(line: str) -> str | None:
+    """Mode a PYTHONOPTIMIZE assignment on *line* selects, CPython rules.
+
+    The interpreter reads the value with atoi: leading C whitespace
+    and one optional sign are skipped, then digits are consumed; the
+    flag is set (sys.flags.optimize nonzero) unless the value is empty
+    or consists solely of that prefix plus zeros with no trailing
+    character. Verified under the pinned interpreter: 00/+0/" 0" = 0,
+    yes/false/0junk/0.5/0x0/1/2/-1/"0 " = 1 (2 for 2). A shell
+    VAR= cmd assigns empty (standard). Returns "standard" /
+    "optimized" for the last assignment on the line (shell applies
+    left to right), else None. The old =[1-9] / =0 shapes read every
+    non-numeric spelling as standard, so an ambient PYTHONOPTIMIZE=yes
+    timed shipped code optimized unseen.
+    """
+    mode: str | None = None
+    for match in re.finditer(r"PYTHONOPTIMIZE\s*=\s*", line):
+        end = line.index("=", match.start()) + 1
+        if end < len(line) and line[end] in " \t":
+            mode = "standard"  # VAR= cmd: empty value
+            continue
+        tail = line[match.end() :]
+        if tail[:1] in (chr(34), chr(39)):
+            close = tail.find(tail[0], 1)
+            value = tail[1:] if close < 0 else tail[1:close]
+        else:
+            value = re.split(r"[\s\x27\x22;|&]", tail, maxsplit=1)[0]
+        text = value.lstrip(" \t\n\v\f\r")
+        if text[:1] in ("+", "-"):
+            text = text[1:]
+        standard = value == "" or (
+            text.isdigit() and set(text) == {"0"} and value[-1:] not in " \t\n\v\f\r"
+        )
+        mode = "standard" if standard else "optimized"
+    return mode
+
+
+def _cmake_bool_last(line: str, name: str) -> bool | None:
+    """True/False for the last ``-D<name>[:TYPE]=<v>`` on *line*, else None.
+
+    CMake booleans accept ``1/ON/YES/TRUE/Y`` (case-insensitive) as
+    true and ``0/OFF/NO/FALSE/N/IGNORE/NOTFOUND``/``*-NOTFOUND`` as
+    false; any other value is true unless it ends in ``-NOTFOUND``.
+    The ``(ON|OFF)``-only shape read ``=on``/``=true``/typed
+    ``:BOOL=ON`` as absent, so a timed configure enabling debug info
+    priced an unshipped build unseen.
+    """
+    values = re.findall(
+        r"-D\s*" + re.escape(name) + r"(?::[A-Za-z_]+)?\s*=\s*['\"]?([^\s'\"]+)", line
+    )
+    if not values:
+        return None
+    value = values[-1].strip("'\"").upper()
+    if value in {"0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND"}:
+        return False
+    return not value.endswith("-NOTFOUND")
 
 
 def _makefile_uv_targets() -> set[str]:
@@ -102,21 +160,21 @@ def _uv_env_defaults() -> dict[str, str]:
 
 def _makefile_resembl_ref() -> str:
     text = MAKEFILE.read_text(encoding="utf-8")
-    m = re.search(r"(?m)^RESEMBL_REF\s*\?=\s*(\S+)\s*$", text)
+    m = re.search(r"(?m)^RESEMBL_REF\s*=\s*(\S+)\s*$", text)
     assert m is not None, "RESEMBL_REF missing from Makefile"
     return m.group(1)
 
 
 def _makefile_uv_version() -> str:
     text = MAKEFILE.read_text(encoding="utf-8")
-    m = re.search(r"(?m)^UV_VERSION\s*\?=\s*(\S+)\s*$", text)
+    m = re.search(r"(?m)^UV_VERSION\s*=\s*(\S+)\s*$", text)
     assert m is not None, "UV_VERSION missing from Makefile"
     return m.group(1)
 
 
 def _makefile_resembl_sha() -> str:
     text = MAKEFILE.read_text(encoding="utf-8")
-    m = re.search(r"(?m)^RESEMBL_SHA\s*\?=\s*(\S+)\s*$", text)
+    m = re.search(r"(?m)^RESEMBL_SHA\s*=\s*(\S+)\s*$", text)
     assert m is not None, "RESEMBL_SHA missing from Makefile"
     return m.group(1)
 
@@ -147,15 +205,106 @@ class TestCiPins:
                 f"{path.name}: uv is pinned in {UV_ENV_ACTION.name}; a workflow copy drifts"
             )
 
+    def test_readme_names_the_exact_uv_release(self) -> None:
+        """README must not send a clean clone to the floating latest installer.
+
+        The Quick Start said "Install uv" via the latest-installer docs;
+        following it installs whatever uv is current, which `warn-uv-version`
+        then rejects, so the documented bootstrap failed on first `make setup`.
+        The README names the exact release the Makefile pin enforces.
+        """
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        assert "docs.astral.sh/uv/getting-started/installation" not in readme
+        assert f"releases/tag/{_makefile_uv_version()}" in readme
+
+    def test_makefile_pins_rustup_selection_for_every_recipe(self) -> None:
+        """Ambient RUSTUP_TOOLCHAIN must not reach `make check` hook children.
+
+        `tools/ci_uv_sync.sh` pins the channel for `make setup`'s sync, but
+        `make check` runs `pre-commit run` directly: an exported
+        RUSTUP_TOOLCHAIN=1.83.0 outranked rust-toolchain.toml there, and
+        rustup auto-installed a missing channel mid-gate. The Makefile
+        export pins the selection beside the RUSTFLAGS pin it already owns.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "export RUSTUP_TOOLCHAIN := $(RUST_VERSION)" in text
+        assert "export RUSTUP_AUTO_INSTALL := 0" in text
+
+    def test_uv_cache_key_covers_the_rust_pin(self) -> None:
+        """``python-flirt`` compiles from its sdist with cargo during sync.
+
+        setup-uv's cache key covers uv.lock/pyproject.toml but not the Rust
+        toolchain, so bumping RUST_VERSION (tools/ci_install_rust.sh,
+        rust-toolchain.toml, Makefile) would restore the previous flirt
+        build from cache under the new pin. The composite action folds the
+        pin files into ``cache-credential-key``; the suffix split between
+        dependency sets must survive.
+        """
+        import yaml
+
+        steps = yaml.safe_load(UV_ENV_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+        step = next(s for s in steps if str(s.get("uses", "")).startswith("astral-sh/setup-uv@"))
+        with_ = step["with"]
+        assert with_["cache-suffix"] == "${{ inputs.cache-suffix }}"
+        credential = with_["cache-credential-key"]
+        assert credential.startswith("${{ inputs.cache-suffix }}")
+        assert "tools/ci_install_rust.sh" in credential
+        assert "build-constraints.txt" in credential
+        assert "rust-toolchain.toml" in credential
+        # Makefile carries the third RUST_VERSION pin site (see the
+        # rust-pin alignment test); a bump there alone must miss too.
+        assert "'Makefile'" in credential
+        # Interpreter and uv binaries are inputs too: a .python-version
+        # bump or uv-version bump must miss the source-built cache.
+        assert "inputs.python-version" in credential
+        assert "inputs.uv-version" in credential
+        assert ".python-version" in credential
+        # The resembl path dependency is built from the sibling checkout uv
+        # syncs, and its pin lives only in this action's inputs (mirrored by
+        # the Makefile, pinned aligned in test_resembl_ref_aligned), which
+        # setup-uv's own key cannot see: a ref/sha bump must miss too, or
+        # the previous checkout's build is restored under the new pin.
+        assert "inputs.resembl-ref" in credential
+        assert "inputs.resembl-sha" in credential
+
     def test_python_version_pinned_once(self) -> None:
         """`.python-version` is the pin site; the composite action mirrors it.
 
         uv-version has this guard; python-version did not, so the action's
         default could drift from .python-version (and the Makefile's
         PYTHON_PIN, read from the same file) with every gate green.
+
+        The pre-commit hooks spell `--python <pin>` eight times (YAML has
+        no variable to share), so a `.python-version` bump that missed
+        them ran local `make check` on the old interpreter while CI
+        built and tested on the new one — green locally, red after push.
         """
         pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
         assert _uv_env_defaults()["python-version"] == pin
+        # The pre-commit entries carry the pin literally (eight sites):
+        # they run the gate tools directly, outside the Makefile's
+        # PYTHON_PIN. A bump of .python-version alone left them on the
+        # old patch — same interpreter drift the uv-env guard exists to
+        # stop, with no test noticing.
+        hooks = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        spelled = re.findall(r"--python (\S+)", hooks)
+        assert spelled, "pre-commit hooks lost their --python pin"
+        assert set(spelled) == {pin}, (
+            f".pre-commit-config.yaml pins --python {sorted(set(spelled))}, "
+            f".python-version pins {pin}"
+        )
+        pins = re.findall(r"--managed-python\s+--python\s+(\S+)", hooks)
+        assert pins, "no managed-python pins scanned in .pre-commit-config.yaml"
+        assert set(pins) == {pin}, (
+            f".pre-commit-config.yaml pins {sorted(set(pins))}, .python-version is {pin}"
+        )
+        # toolchain-sync.yml reads the pin from .python-version at run time
+        # (as tools/ci_uv_sync.sh does); a spelled literal there would drift
+        # on a bump with nothing noticing, so forbid the copy and require
+        # the read-back.
+        sync = SYNC_YML.read_text(encoding="utf-8")
+        assert 'python_pin="$(cat .python-version)"' in sync
+        assert "3.15" not in sync, "toolchain-sync.yml spells a Python literal"
 
     def test_resembl_ref_aligned(self) -> None:
         make_ref = _makefile_resembl_ref()
@@ -171,6 +320,14 @@ class TestCiPins:
         assert "rev-parse HEAD" in recipe
         assert "RESEMBL_SHA" in recipe
         assert "RESEMBL_SHA" in (ROOT / "tools" / "ci_clone_resembl.sh").read_text(encoding="utf-8")
+        # RESEMBL_DIR override must bridge to the pyproject-pinned sibling:
+        # uv resolves ../resembl regardless of the Makefile variable, so
+        # validating RESEMBL_DIR without linking it let `make setup
+        # RESEMBL_DIR=<path>` pass ensure-resembl then fail inside uv.
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        assert "RESEMBL_LINK := $(abspath $(CURDIR)/../resembl)" in makefile
+        assert 'ln -s "$(RESEMBL_DIR)" "$(RESEMBL_LINK)"' in recipe
+        assert "conflicts with existing" in recipe
         for path in (CI_YML, SYNC_YML):
             assert "RESEMBL_REF" not in _workflow_env(path), (
                 f"{path.name}: resembl is pinned in {UV_ENV_ACTION.name}; a workflow copy drifts"
@@ -236,6 +393,16 @@ class TestCiPins:
         assert overrides == [f'["{python_version}"]', "${{ matrix.python-version }}"], overrides
         assert f"matrix.python-version == '{python_version}'" in ci
         assert "python-version:" not in SYNC_YML.read_text(encoding="utf-8")
+        # The drift verdict's own `--python` argument must carry the same
+        # pin: the assertion above guards the setup-uv input key, not the
+        # `uv run --python <pin>` line. The workflow reads the pin from
+        # .python-version at run time (as tools/ci_uv_sync.sh does), so a
+        # bump moves it with the pin site instead of leaving a stale
+        # literal; forbid any spelled copy.
+        sync_text = SYNC_YML.read_text(encoding="utf-8")
+        spelled = re.findall(r"--python (\S+)", sync_text)
+        assert spelled == ['"$python_pin"'], spelled
+        assert 'python_pin="$(cat .python-version)"' in sync_text
 
     def test_every_job_uses_the_shared_setup_action(self) -> None:
         """All Core CI jobs share uv setup."""
@@ -402,7 +569,57 @@ class TestCiPins:
         assert install is not None, "uv-env never installs the pinned interpreter"
         assert install > setup_uv
         assert steps[install]["env"]["PYTHON_VERSION"] == "${{ inputs.python-version }}"
-        assert 'uv python install "$PYTHON_VERSION"' in steps[install]["run"]
+        # The install names the managed flavor explicitly: a bare
+        # `uv python install <patch>` could satisfy the version from a
+        # system interpreter carrying a different zlib (see the
+        # Makefile's UV_RUN_MANAGED rationale) while buildinfo records
+        # only the version line.
+        assert 'uv python install --managed-python "$PYTHON_VERSION"' in steps[install]["run"]
+        # Fail-fast + ambient scrub like every sibling step: the
+        # single-line form got GitHub's `bash -e` only (no pipefail) and
+        # honored a workflow-exported UV_* / PYTHON* / GIT_* knob (an
+        # index override, a shadow UV_PYTHON_INSTALL_DIR) that silently
+        # changed which managed interpreter lands.
+        install_run: str = steps[install]["run"]
+        assert install_run.startswith("set -euo pipefail\n"), install_run[:40]
+        for name in (
+            "PYTHONOPTIMIZE",
+            "GIT_DIR",
+            "UV_CACHE_DIR",
+            "UV_INDEX_URL",
+            "UV_NO_MANAGED_PYTHON",
+            "UV_PYTHON",
+            "UV_PYTHON_INSTALL_DIR",
+            "UV_REQUIRE_HASHES",
+        ):
+            assert f"-u {name}" in install_run, name
+
+    def test_uv_env_names_uv_cache_results(self) -> None:
+        """setup-uv hit/miss must read in the step log, not only in outputs.
+
+        The vnu, biome and pre-commit caches each gained a report step
+        for this; the uv and managed-CPython caches in the shared
+        action — the largest caches in every job — named nothing, so a
+        drifted key (lock, Rust pin, suffix) read as a warm restore
+        while every job re-downloaded. The setup step carries an id
+        and the next step names CACHE-HIT-/CACHE-MISS- for both caches
+        from its ``cache-hit``/``python-cache-hit`` outputs.
+        """
+        import yaml
+
+        steps = yaml.safe_load(UV_ENV_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+        setup = next(
+            step for step in steps if str(step.get("uses", "")).startswith("astral-sh/setup-uv@")
+        )
+        assert setup.get("id") == "setup-uv"
+        report = steps[steps.index(setup) + 1]
+        assert "steps.setup-uv.outputs.cache-hit" in report["env"]["CACHE_HIT"]
+        assert "steps.setup-uv.outputs.python-cache-hit" in report["env"]["PYTHON_CACHE_HIT"]
+        for token in ("CACHE-HIT-uv:", "CACHE-MISS-uv:", "CACHE-HIT-python:", "CACHE-MISS-python:"):
+            assert token in report["run"], token
+        # A prefix restore reports cache-hit=false yet restores a tree;
+        # the miss line must not claim a cold miss for it.
+        assert "restore-keys prefix restore" in report["run"]
 
     def test_token_permissions_read_only(self) -> None:
         """GITHUB_TOKEN stays contents:read; the Actions cache uses the runner token.
@@ -622,6 +839,42 @@ class TestCiPins:
             if str(step.get("uses", "")).startswith("actions/upload-artifact@")
         )
         assert "if" not in upload, upload
+        # The complement notice names the skip on fork PRs; the runner
+        # applies the attest gate before any step starts and prints
+        # nothing for it, so without the notice the skip is silent.
+        notice = next(
+            step for step in steps if step["name"] == "Report attestation skipped on a fork PR"
+        )
+        assert notice["if"] == (
+            "github.event_name == 'pull_request' && "
+            "github.event.pull_request.head.repo.full_name != github.repository"
+        ), notice
+        assert "SKIPPED-attest:" in notice["run"], notice["run"]
+
+    def test_non_linux_platform_legs_name_the_skipped_rust_install(self) -> None:
+        """macOS/Windows legs must say the pinned Rust install ran nowhere there.
+
+        The install step is gated to ``runner.os == 'Linux'`` (the helper
+        probes rustup/cc on Debian/Ubuntu); the runner applies that filter
+        before either non-Linux leg starts and prints nothing for it, so
+        without the complement notice a green macOS/Windows leg reads as
+        having installed the pin it never ran. The notice carries the
+        complement condition, names the skip and the wheel reason, and
+        sits after the gated install step so its line follows the skip.
+        """
+        import yaml
+
+        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        steps = ci["jobs"]["platforms"]["steps"]
+        notice = next(
+            step for step in steps if step["name"] == "Report pinned Rust skipped on this leg"
+        )
+        assert notice["if"] == "runner.os != 'Linux'", notice
+        assert "SKIPPED-rust:" in notice["run"], notice["run"]
+        assert "macos/windows legs take flirt" in notice["run"], notice["run"]
+        install = next(s for s in steps if s["name"] == "Install pinned Rust (Linux leg)")
+        assert install["if"] == "runner.os == 'Linux'", install
+        assert steps.index(install) < steps.index(notice)
 
     def test_platforms_run_step_uses_bash_on_every_leg(self) -> None:
         """The Windows default shell is pwsh, which cannot parse the step.
@@ -657,6 +910,13 @@ class TestCiPins:
             assert not re.search(r"(?m)^\s*run:.*\bmake (build|sdist-check)\b", later), later
         assert "test -s dist/rebrew.cdx.json" in steps[sbom], (
             "the SBOM step must prove it wrote one"
+        )
+        # The regen rewrites dist/rebrew.cdx.json after `make build` recorded
+        # sbom-sha256; verify-dist in the same step re-checks those bytes
+        # before attestation, so a drifted regen cannot ship a BOM the
+        # buildinfo does not name.
+        assert "make verify-dist" in steps[sbom], (
+            "the SBOM step must re-verify the regenerated BOM against buildinfo"
         )
 
         pr_check = MAKEFILE.read_text(encoding="utf-8")
@@ -717,6 +977,10 @@ class TestCiPins:
         for path in (CI_YML, SYNC_YML):
             wf = path.read_text(encoding="utf-8")
             assert "git clone --depth 1 --branch" not in wf, path.name
+        # Makefile error/help text must not teach the bare tag clone either:
+        # it skips the helper's SHA check (a moved tag would install) and
+        # its clone hooks, so every instruction names `make clone-resembl`.
+        assert "git clone --depth 1 --branch" not in MAKEFILE.read_text(encoding="utf-8")
 
     def test_env_installs_assert_the_lock_is_current(self) -> None:
         """``uv sync --frozen`` never compares ``uv.lock`` to ``pyproject.toml``.
@@ -730,13 +994,13 @@ class TestCiPins:
         that target's whole point.
         """
         workflows = CI_YML.read_text(encoding="utf-8") + SYNC_YML.read_text(encoding="utf-8")
-        installs = re.findall(r"(?m)^\s*run: bash tools/ci_uv_sync\.sh (.*)$", workflows)
+        installs = re.findall(r"(?m)^\s*(?:run: )?bash tools/ci_uv_sync\.sh (.*)$", workflows)
         assert installs, "no uv sync install step found in the workflows"
         assert [step for step in installs if "--locked" not in step] == []
 
         makefile = MAKEFILE.read_text(encoding="utf-8")
         assert (
-            "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity $(UV_SYNC_EXTRA)"
+            "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c $(UV_SYNC_EXTRA)"
             in makefile
         )
         assert "UV_SYNC_FLAGS" not in makefile
@@ -801,7 +1065,11 @@ class TestCiPins:
         # in the same run; without overwrite v7 rejects the duplicate
         # and the newest timings never replace the stale ones.
         assert upload["with"]["overwrite"] is True
-        coverage = next(i for i, step in enumerate(steps) if step.get("run") == "make coverage")
+        coverage = next(
+            i
+            for i, step in enumerate(steps)
+            if (step.get("run") or "").strip().endswith("make coverage")
+        )
         assert steps.index(upload) > coverage
 
     def test_coverage_timings_are_restored_to_balance_shards(self) -> None:
@@ -853,25 +1121,32 @@ class TestCiPins:
         assert "--argjson current" in resolve["run"]
         # A missing gh/jq fails the step: jq is installed pinned above and
         # gh ships with the runner, so either going missing means the
-        # image changed. A failed API lookup still degrades (the
-        # ``|| true`` below); a missing binary must not silently
-        # degrade every run to size balancing with no red step.
+        # image changed. A failed API lookup still degrades to size
+        # balancing but must name the failure and its error; swallowing
+        # stderr behind ``|| true`` read a broken lookup as a first run.
         assert "gh not on PATH" in resolve["run"]
         assert "jq not on PATH" in resolve["run"]
         assert resolve["run"].index("gh not on PATH") < resolve["run"].index("gh api")
+        assert "SKIPPED-coverage-timings-lookup:" in resolve["run"]
+        assert "2>/dev/null || true" not in resolve["run"]
+        assert "lookup unavailable" not in resolve["run"]
         jq_install = next(
-            step for step in steps if step["name"] == "Install jq (coverage-timings lookup)"
+            step for step in steps if step["name"] == "Install jq and gh (coverage-timings lookup)"
         )
         assert steps.index(jq_install) < steps.index(resolve)
-        assert "bash tools/ci_apt_install.sh jq" in jq_install["run"]
+        assert "bash tools/ci_apt_install.sh jq gh" in jq_install["run"]
         assert "jq --version" in jq_install["run"]
+        assert "gh --version" in jq_install["run"]
+        assert "(installed pinned above)" in resolve["run"]
         assert job["permissions"]["actions"] == "read"
         # A failed download (run 47844839323: blob storage connect timeout) only
         # loses the balance, so it must not fail the job before the tests run.
         assert restore["continue-on-error"] is True
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
         assert upload["with"]["name"] == "coverage-timings"
-        coverage = next(step for step in steps if step.get("run") == "make coverage")
+        coverage = next(
+            step for step in steps if (step.get("run") or "").strip().endswith("make coverage")
+        )
         assert steps.index(restore) < steps.index(coverage) < steps.index(upload)
         assert ".scratch/coverage-timings" in coverage["env"]["COVERAGE_TIMINGS_DIR"]
         assert (
@@ -900,6 +1175,16 @@ class TestCiPins:
             MAKEFILE.read_text(encoding="utf-8").split("\ntest:", 1)[1].split("\n\n", 1)[0]
         )
         assert "mkdir -p build/coverage" in test_recipe
+        # The record must actually feed the balancer: ``coverage_shards``
+        # reads shard records plus this named gauge, and consumes it
+        # after reading (same-dir timings), so the hook's durations
+        # balance the next local coverage run instead of byte size
+        # without a stale record surviving to a later upload. (A
+        # partial test-one record is excluded on purpose; see
+        # test_coverage_shards.)
+        shards = (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
+        assert '"junit-test.xml"' in shards
+        assert "_timing_records" in shards
 
     def test_platforms_and_clispec_gates_keep_per_test_times(self) -> None:
         """The platforms and cli-contract gates must not discard their timings.
@@ -967,6 +1252,7 @@ class TestCiPins:
         for job_name, step_name, record in (
             ("platforms", "Upload per-test timings (platforms)", "junit-platforms.xml"),
             ("cli-contract", "Upload per-test timings (cli-contract)", "junit-clispec.xml"),
+            ("cli-contract", "Upload per-test timings (cli-contract)", "junit-skills.xml"),
         ):
             steps = ci["jobs"][job_name]["steps"]
             upload = next(step for step in steps if step["name"] == step_name)
@@ -986,6 +1272,76 @@ class TestCiPins:
         assert "while IFS= read -r record" in report["run"]
         assert "print 2>/dev/null" in report["run"]
         assert "-print -quit" not in report["run"]
+
+    def test_cache_steps_name_hit_or_miss(self) -> None:
+        """A cache that never hits must read as a miss in the step log.
+
+        actions/cache reports hit/miss only as a post-job notice, so a
+        key that stopped matching (drifted pin file, interpreter bump)
+        read as a warm restore while every run re-downloaded.  Each
+        cache step carries an id and the next step names CACHE-HIT- or
+        CACHE-MISS- with what the miss costs.  The pre-commit key also
+        hashes .python-version: its saved envs embed the interpreter,
+        so restoring them across a Python bump is a stale reuse, not a
+        hit.  A restore-keys prefix hit reports cache-hit=false yet
+        restores a tree, so the vnu/biome reports branch on
+        cache-matched-key vs cache-primary-key and name the partial
+        restore instead of reading it as a cold miss.
+        """
+        import yaml
+
+        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        expectations = (
+            (
+                "test",
+                "cache-vnu",
+                "CACHE-HIT-vnu:",
+                "CACHE-MISS-vnu:",
+                "matrix.python-version == '3.15.2'",
+            ),
+            (
+                "pre-commit",
+                "cache-pre-commit",
+                "CACHE-HIT-pre-commit:",
+                "CACHE-MISS-pre-commit:",
+                None,
+            ),
+            ("pre-commit", "cache-biome", "CACHE-HIT-biome:", "CACHE-MISS-biome:", None),
+        )
+        for job_name, cache_id, hit, miss, leg_gate in expectations:
+            steps = ci["jobs"][job_name]["steps"]
+            cache = next(step for step in steps if step.get("id") == cache_id)
+            report = steps[steps.index(cache) + 1]
+            assert hit in report["run"], cache_id
+            assert miss in report["run"], cache_id
+            assert f"steps.{cache_id}.outputs.cache-hit" in report["env"]["CACHE_HIT"], cache_id
+            if leg_gate is not None:
+                assert cache.get("if") == leg_gate, cache_id
+                assert report.get("if") == leg_gate, cache_id
+        # Partial restores (restore-keys prefix) must not read as cold
+        # misses: the report compares matched vs primary key.
+        for cache_id, label in (
+            ("cache-vnu", "vnu"),
+            ("cache-pre-commit", "pre-commit"),
+            ("cache-biome", "biome"),
+        ):
+            job_name = "test" if cache_id == "cache-vnu" else "pre-commit"
+            steps = ci["jobs"][job_name]["steps"]
+            cache = next(step for step in steps if step.get("id") == cache_id)
+            report = steps[steps.index(cache) + 1]
+            assert f"CACHE-PARTIAL-{label}:" in report["run"], cache_id
+            assert (
+                f"steps.{cache_id}.outputs.cache-matched-key" in report["env"]["CACHE_MATCHED_KEY"]
+            ), cache_id
+            assert (
+                f"steps.{cache_id}.outputs.cache-primary-key" in report["env"]["CACHE_PRIMARY_KEY"]
+            ), cache_id
+        pre_commit = next(
+            step
+            for step in ci["jobs"]["pre-commit"]["steps"]
+            if step.get("id") == "cache-pre-commit"
+        )
+        assert ".python-version" in pre_commit["with"]["key"]
 
     def test_uv_env_names_the_resembl_clone_skip(self) -> None:
         """``clone-resembl: false`` must print its skip, like the matrix legs.
@@ -1011,7 +1367,8 @@ class TestCiPins:
     def test_other_matrix_legs_name_the_coverage_gate_they_skip(self) -> None:
         """A leg other than the pinned 3.15.2 must say what it skipped.
 
-        Ten test-job steps carry a ``3.15.2`` leg gate (nine plain, plus
+        Eleven test-job steps carry a ``3.15.2`` leg gate (ten plain,
+        # including the vnu cache report, plus
         the timings upload combined with ``always()``);
         the runner applies that filter before the job starts and prints
         nothing for it, so widening the matrix would let a leg read green
@@ -1028,16 +1385,19 @@ class TestCiPins:
             step for step in steps if step["name"].startswith("Report coverage steps skipped")
         )
         assert notice["if"] == "matrix.python-version != '3.15.2'"
-        assert "SKIPPED-CI-COVERAGE-GATE:" in notice["run"]
+        assert "SKIPPED-CI-COVERAGE-GATE: eleven steps" in notice["run"]
+        # The notice must name the restore steps too: a lookup-only list
+        # reads as if the restore/report ran on this leg.
+        assert "timings restore and its report" in notice["run"]
         assert "${{" not in notice["run"], notice["run"]
         assert notice["env"]["MATRIX_PYTHON_VERSION"] == "${{ matrix.python-version }}"
         gated = [
             step for step in steps if "matrix.python-version == '3.15.2'" in str(step.get("if", ""))
         ]
-        # Nine plain gates plus the timings upload (`always() &&`): the
+        # Ten plain gates plus the timings upload (`always() &&`): the
         # upload writes the same fixed-name artifact the gated coverage
         # step produces, so it carries the leg gate too.
-        assert len(gated) == 10, [step["name"] for step in gated]
+        assert len(gated) == 11, [step["name"] for step in gated]
         assert steps.index(notice) < steps.index(gated[0])
 
     def test_html_surfaces_are_validated_in_ci(self) -> None:
@@ -1105,7 +1465,9 @@ class TestCiPins:
         # A missing curl/tar/java fails every attempt identically, so the loop
         # would name a dead mirror for a host that cannot fetch at all.
         assert "not on PATH, so vnu cannot be installed" in text
-        assert text.index("not on PATH, so vnu cannot be installed") < text.index("curl --proto")
+        assert text.index("not on PATH, so vnu cannot be installed") < text.index(
+            "curl --disable --proto"
+        )
         # The digest is checked before the archive is unpacked, and the
         # version after, so a mismatch never leaves a usable install behind.
         assert text.index('got="$(sha256_of') < text.index("tar --no-same-owner")
@@ -1145,6 +1507,12 @@ class TestCiPins:
             encoding="utf-8",
         )
         curl.chmod(0o755)
+        # Stub the retry backoff: the real helper sleeps 5s+10s between
+        # attempts, which dominated this file's runtime (cf. the sleep
+        # stubs in the apt/uv-sync tests below).
+        nap = tmp_path / "sleep"
+        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nap.chmod(0o755)
         for prerequisite in ("tar", "java"):
             (tmp_path / prerequisite).symlink_to("/bin/false")
         env = {
@@ -1193,6 +1561,10 @@ class TestCiPins:
             encoding="utf-8",
         )
         curl.chmod(0o755)
+        # Stub the retry backoff, as above: 5s+10s of real sleeps per run.
+        nap = tmp_path / "sleep"
+        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nap.chmod(0o755)
         for prerequisite in ("tar", "java"):
             (tmp_path / prerequisite).symlink_to("/bin/false")
         env = {
@@ -1243,7 +1615,9 @@ class TestCiPins:
         # A missing curl fails every attempt identically, so the loop would
         # name a dead mirror for a host that cannot fetch at all.
         assert "not on PATH, so biome cannot be installed" in text
-        assert text.index("not on PATH, so biome cannot be installed") < text.index("curl --proto")
+        assert text.index("not on PATH, so biome cannot be installed") < text.index(
+            "curl --disable --proto"
+        )
         # The digest is checked before the binary is installed, and the
         # version after, so a mismatch never leaves a usable install behind.
         assert text.index('got="$(sha256_of') < text.index("chmod +x")
@@ -1286,6 +1660,7 @@ class TestCiPins:
         for helper, env_name, tool in (
             ("tools/ci_install_vnu.sh", "REBREW_VNU_DIR", "vnu"),
             ("tools/ci_install_biome.sh", "REBREW_BIOME_DIR", "biome"),
+            ("tools/ci_install_bun.sh", "REBREW_BUN_DIR", "bun"),
         ):
             victim = tmp_path / "other"
             victim.mkdir(exist_ok=True)
@@ -1316,6 +1691,7 @@ class TestCiPins:
         for helper, marker in (
             ("tools/ci_install_biome.sh", ".biome.incoming.XXXXXX"),
             ("tools/ci_install_vnu.sh", ".vnu.incoming.XXXXXX"),
+            ("tools/ci_install_bun.sh", ".bun.incoming.XXXXXX"),
             ("tools/ci_clone_resembl.sh", ".resembl.clone.XXXXXX"),
         ):
             text = (ROOT / helper).read_text(encoding="utf-8")
@@ -1333,10 +1709,69 @@ class TestCiPins:
         so MAX_ATTEMPTS of backoff never happens and the 20-30 min job
         timeout is the only failure signal.
         """
-        for helper in ("tools/ci_install_vnu.sh", "tools/ci_install_biome.sh"):
+        for helper in (
+            "tools/ci_install_vnu.sh",
+            "tools/ci_install_biome.sh",
+            "tools/ci_install_bun.sh",
+        ):
             text = (ROOT / helper).read_text(encoding="utf-8")
             assert "--speed-time 30" in text, helper
             assert "--speed-limit 10240" in text, helper
+
+    def test_bun_extraction_scrubs_the_import_path(self) -> None:
+        """The extractor heredoc must not inherit an ambient PYTHONPATH.
+
+        ``tools/ci_install_bun.sh`` runs a bare ``python3`` heredoc to pull
+        the one ``bun`` member out of the verified zip. An exported
+        PYTHONPATH (the calling shell's checkout, a planted module) would
+        shadow stdlib ``zipfile`` and execute before any digest check, so
+        the extraction runs under the same PYTHON* scrub every Makefile
+        artifact recipe applies.
+        """
+        text = (ROOT / "tools/ci_install_bun.sh").read_text(encoding="utf-8")
+        scrub = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP PYTHONNOUSERSITE=1"
+        assert scrub in text
+        assert text.index(scrub) < text.index('python3 - "${archive}"')
+
+    def test_download_helpers_ignore_ambient_curl_config(self) -> None:
+        """Verified downloads must not inherit a local curlrc.
+
+        ``~/.curlrc`` (or ``$CURL_HOME``/``$XDG_CONFIG_HOME/curlrc``) can
+        redirect, proxy, or add headers to the pinned fetch while the
+        digest check still names the pin, so every helper fetch runs
+        ``curl --disable`` under a scrubbed config-home env.
+        """
+        fetch = "env -u CURL_HOME -u XDG_CONFIG_HOME curl --disable --proto '=https'"
+        for helper in (
+            "tools/ci_install_biome.sh",
+            "tools/ci_install_bun.sh",
+            "tools/ci_install_vnu.sh",
+        ):
+            text = (ROOT / helper).read_text(encoding="utf-8")
+            assert fetch in text, helper
+
+    def test_rust_installer_drops_ambient_cargo_knobs(self) -> None:
+        """The pin install must not inherit ambient rustc flags.
+
+        ``RUSTFLAGS``/``RUSTC_WRAPPER`` (or a dropped ``CARGO_HOME``
+        falling back to ``~/.cargo/config.toml``) would change the
+        compiler the pin verdict names, the same leak
+        ``tools/ci_uv_sync.sh`` already cuts before ``uv sync``.
+        """
+        text = (ROOT / "tools" / "ci_install_rust.sh").read_text(encoding="utf-8")
+        for pinned_empty in ("RUSTFLAGS=", "RUSTC_WRAPPER=", "RUSTC_WORKSPACE_WRAPPER="):
+            assert f"export {pinned_empty}" in text, pinned_empty
+        unset_line = next(line for line in text.splitlines() if line.startswith("unset CARGO_"))
+        for dropped in (
+            "CARGO_ENCODED_RUSTFLAGS",
+            "CARGO_BUILD_TARGET",
+            "CARGO_TARGET_DIR",
+            "CARGO_INCREMENTAL",
+            "RUSTC",
+            "RUSTDOC",
+            "CARGO_HOME",
+        ):
+            assert dropped in unset_line, dropped
 
     def test_biome_helper_refuses_non_linux_x64_host(self, tmp_path: Path) -> None:
         """The linux-x64 pin cannot exec on macOS/ARM64/Windows hosts.
@@ -1550,9 +1985,12 @@ class TestCiPins:
         GitHub's default bash runs ``-e`` only, so a step chaining an
         install and a gate could continue past a failed first command and
         report a gate that never ran; a bare ``set -eu`` also misses a
-        failing pipeline stage (the jq gate in toolchain-sync).
+        failing pipeline stage (the jq gate in toolchain-sync). The
+        composite action's run blocks ride the same default shell, so
+        they are swept too (its Install-the-pinned-Python step was the
+        one single-line exception outside this sweep).
         """
-        for path in (CI_YML, SYNC_YML):
+        for path in (CI_YML, SYNC_YML, UV_ENV_ACTION):
             lines = path.read_text(encoding="utf-8").splitlines()
             for i, line in enumerate(lines):
                 if not re.match(r"^\s*run: \|$", line):
@@ -1593,14 +2031,179 @@ class TestCiPins:
         ambient shadow there is worse than a wrong verdict in `test`.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR"
-        for target in ("test:", "test-one:", "coverage:", "lint:", "format:", "format-check:"):
+        # Every recipe drops PYTHONOPTIMIZE: timing-figure recipes
+        # (test/test-one/coverage) also drop it, so their --durations/junit
+        # figures must be the shipped (standard) interpreter's, never an
+        # ambient -O run's.
+        timing_ambient = (
+            "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
+            "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
+            "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME "
+            "-u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+        )
+        # Timing recipes also drop the CPATH family (matching c-*-check):
+        # tests spawn cc subprocesses, so an ambient include/compiler path
+        # would change the objects they build.
+        cpathed_ambient = (
+            "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
+            "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
+            "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME "
+            "-u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+        )
+        for target in ("test:", "test-one:", "coverage:"):
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
-            assert ambient in recipe, target
+            assert cpathed_ambient in recipe, target
+        for target in ("lint:", "format:", "format-check:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            assert timing_ambient in recipe, target
             assert (
                 "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0" in recipe
             ), target
             assert "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1" in recipe, target
+
+    def test_every_env_scrub_is_the_same_full_list(self) -> None:
+        """Every ``env -u`` neutralization drops the compiler family too.
+
+        The artifact/setup lines scrubbed ``CFLAGS``/``CPATH``/... while
+        the test/lint/generator lines dropped only PYTHON*/GIT_*/UV_*,
+        so an exported ``CFLAGS`` changed the objects test-spawned ``cc``
+        built (and the sdist-wheel comparison's second build) without
+        reaching the buildinfo, which claimed full neutralization.  One
+        list everywhere, no duplicate ``-u`` entries, and the inline
+        ``unset`` spellings carry the same names.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        scrubs: list[list[str]] = []
+        for line in text.splitlines():
+            stripped = line.strip()
+            if "env -u " in line and not stripped.startswith(("echo ", "#")):
+                names = re.findall(r"-u ([A-Z_]+)", line)
+                if len(names) >= 40:
+                    scrubs.append(names)
+        assert scrubs, "no env scrubs found"
+        full = scrubs[0]
+        assert len(full) == len(set(full)), "duplicate -u entries in a scrub"
+        assert "-u CFLAGS" in text and "-u UV_REQUIRE_HASHES" in text
+        for names in scrubs:
+            assert list(dict.fromkeys(names)) == full, names[:5]
+            assert len(names) == len(set(names)), "duplicate -u entries in a scrub"
+        for marker in ("unset CPATH", "for v in CPATH"):
+            line = next(
+                line for line in text.splitlines() if marker in line and "#" not in line[:10]
+            )
+            names = re.findall(r"[A-Z_]{2,}", line.split(marker.split()[0], 1)[1])
+            assert set(full) <= set(names), marker
+
+    def test_every_sync_drops_ambient_rust_config(self) -> None:
+        """Ambient cargo knobs must not reach the python-flirt sdist build.
+
+        `uv sync` compiles python-flirt from source with cargo, which
+        honors RUSTFLAGS / RUSTC_WRAPPER / RUSTC_WORKSPACE_WRAPPER /
+        CARGO_BUILD_TARGET / CARGO_TARGET_DIR from the environment.
+        None of them reaches the uv cache key or dist/rebrew.buildinfo,
+        so an exported RUSTFLAGS=--cfg or CARGO_BUILD_TARGET changed
+        the built extension under the same recorded pins. Every
+        Makefile `env -u` scrub and the shared sync helper drop them.
+        """
+        rust_vars = (
+            "CARGO_ENCODED_RUSTFLAGS",
+            "CARGO_BUILD_TARGET",
+            "CARGO_TARGET_DIR",
+            "CARGO_INCREMENTAL",
+            "RUSTC",
+            "RUSTDOC",
+            "CARGO_HOME",
+            "RUSTUP_HOME",
+        )
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for name in rust_vars:
+            assert f"-u {name}" in text, name
+        helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        unset_lines = [line for line in helper.splitlines() if line.startswith("unset ")]
+        for name in rust_vars:
+            assert any(name in line.split() for line in unset_lines), name
+        # RUSTFLAGS is pinned to one constant path remap, not dropped:
+        # unset would let $HOME/.cargo/config.toml ([build] rustflags)
+        # back in through the CARGO_HOME fallback, and empty left the
+        # python-flirt build embedding the absolute checkout path in
+        # panic spans. The wrappers stay pinned empty for the same
+        # config-file reason.
+        assert "export RUSTFLAGS := --remap-path-prefix=$(CURDIR)=." in text
+        assert "REBREW_ROOT=$(pwd)" in helper
+        assert 'export RUSTFLAGS="--remap-path-prefix=${REBREW_ROOT}=."' in helper
+        for name in ("RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"):
+            assert f"export {name} :=" in text, name
+            assert f"export {name}=" in helper, name
+        # The helper neutralizes before its sync loop, so no attempt inherits them.
+        assert helper.index("export RUSTFLAGS=") < helper.index("uv sync --managed-python")
+
+    def test_every_sync_drops_the_full_ambient_env_list(self) -> None:
+        """The sync helper drops every var the Makefile scrubs, no fewer.
+
+        CI steps invoke ``tools/ci_uv_sync.sh`` directly with only the
+        cargo knobs dropped, so UV_INDEX_URL / UV_NO_SOURCES could repoint
+        the index, CFLAGS/CPATH could change the python-flirt compile, and
+        PYTHONPATH/GIT_DIR could shadow the tree under sync — none of it
+        reaching the uv cache key or dist/rebrew.buildinfo. The helper now
+        owns the Makefile's full list; keep the two lists equal.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        full: list[str] = []
+        for line in text.splitlines():
+            names = re.findall(r"-u ([A-Z_]+)", line)
+            if len(names) >= 40:
+                full = names
+                break
+        assert full, "no Makefile env scrub found"
+        helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        seg = helper[helper.index("unset CARGO_ENCODED_RUSTFLAGS") : helper.index("MAX_ATTEMPTS=")]
+        dropped = set(re.findall(r"[A-Z_]{2,}", seg))
+        assert set(full) <= dropped, sorted(set(full) - dropped)
+        assert helper.index("unset CPATH") < helper.index("uv sync --managed-python")
+
+    def test_ci_uv_sync_pins_reproducible_env_and_cache_key_covers_it(self) -> None:
+        """Direct CI syncs pin the same reproducible env `make setup` passes.
+
+        `make setup` exports SOURCE_DATE_EPOCH/TZ/LC_ALL/PYTHONHASHSEED
+        caller-side, but CI invokes ``tools/ci_uv_sync.sh`` directly, so
+        the python-flirt sdist build compiled under ambient locale/time
+        under one uv cache key. The helper now owns those pins (epoch =
+        commit time, as the Makefile fallback), and the uv-env cache key
+        folds the helper in so a pin edit misses instead of restoring
+        objects built under the old env.
+        """
+        helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        for needle in (
+            "export TZ=UTC LC_ALL=C PYTHONHASHSEED=0",
+            "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1",
+            'SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct',
+            'export BUILD_PATH_PREFIX_MAP="${REBREW_ROOT}=."',
+        ):
+            assert needle in helper, needle
+        assert helper.index("export TZ=UTC") < helper.index("uv sync --managed-python")
+        action = (ROOT / ".github/actions/uv-env/action.yml").read_text(encoding="utf-8")
+        assert "'tools/ci_uv_sync.sh'," in action
+
+    def test_every_make_recipe_drops_ambient_pythonoptimize(self) -> None:
+        """Every ``env -u`` recipe drops PYTHONOPTIMIZE, not only timing ones.
+
+        Generator and gate recipes (gen-*, cycles/layering/idempotency,
+        build/sbom/sdist/smoke-wheel, release-check, audit, types) run
+        shipped code whose asserts and ``__debug__`` branches the
+        standard interpreter keeps; an ambient ``PYTHONOPTIMIZE=1``
+        silently stripped them, so a generator could write optimized-mode
+        output no gate reproduced.  The buildinfo ``ambient-env`` line
+        records the neutralization; keep it in step.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        plain = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR"
+        assert plain not in text, "recipe still inherits ambient PYTHONOPTIMIZE"
+        assert (
+            'echo "ambient-env=neutralized (env -u PYTHONPATH PYTHONHOME PYTHONSTARTUP '
+            'PYTHONOPTIMIZE GIT_*)"' in text
+        )
 
     def test_setup_check_and_extras_probes_pin_reproducible_env(self) -> None:
         """`setup`/`check`/extras probes ran `uv` bare like `test` once did.
@@ -1612,12 +2215,23 @@ class TestCiPins:
         that launched them while every other recipe neutralized it.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR"
+        ambient = (
+            "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
+            "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
+            "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME "
+            "-u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+        )
+        cpath_ambient = (
+            "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
+            "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
+            "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH "
+            "-u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+        )
         pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
         for target in (
-            "setup:",
             "add-dep:",
-            "check:",
             "ensure-extras:",
             "ensure-test-extras:",
             "warn-test-extras:",
@@ -1626,6 +2240,276 @@ class TestCiPins:
             assert ambient in recipe, target
             assert pinned in recipe, target
             assert "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1" in recipe, target
+        # `setup` compiles python-flirt and `check` runs the pre-commit
+        # hooks (clang-tidy/cc children): both also drop the compiler family.
+        for target in ("check:", "setup:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            assert cpath_ambient in recipe, target
+            assert pinned in recipe, target
+            assert "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1" in recipe, target
+
+    def test_every_ambient_neutralization_drops_pythonoptimize(self) -> None:
+        """No recipe may inherit an optimized interpreter posture.
+
+        `PYTHONOPTIMIZE` (the `-O`/`-OO` lever) strips asserts and docstrings
+        from compiled bytecode and changes `__debug__`, so an exported value
+        leaking into an artifact recipe makes the shipped bytes depend on
+        the caller's shell -- the same leak only the timing recipes dropped
+        until now.  Every `env -u PYTHONPATH ...` neutralization and the
+        buildinfo unset loop must carry it, not only the pinned targets
+        asserted above.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for line in text.splitlines():
+            stripped = line.strip()
+            if "env -u PYTHONPATH" in line and not stripped.startswith(("echo ", "#")):
+                assert "-u PYTHONOPTIMIZE" in line, line.strip()
+        build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        assert "PYTHONOPTIMIZE" in build.split("git status --porcelain")[0]
+
+    def test_compile_recipes_drop_ambient_compiler_flags(self) -> None:
+        """No compile recipe may inherit the caller's compiler flags.
+
+        The CPATH-family scrub dropped include/compiler-search paths, but
+        the flag variables (``CFLAGS``/``CPPFLAGS``/``LDFLAGS``/
+        ``CXXFLAGS``) and ``GCC_COMPARE_DEBUG*`` stayed live, so an
+        exported ``CFLAGS=-O0`` silently changed the object the shipped
+        ``c-*-check`` gates compiled (and, via test-spawned ``cc``, the
+        objects the full suite built) while the recipe named the shipped
+        flags.  Every ``env -u CPATH ...`` line and every compile/test
+        recipe's ``env -u PYTHONPATH ...`` line must carry the family,
+        and the buildinfo unset loop must name it too.
+        """
+        flags = (
+            "GCC_COMPARE_DEBUG",
+            "GCC_COMPARE_DEBUG_SECOND",
+            "CFLAGS",
+            "CPPFLAGS",
+            "LDFLAGS",
+            "CXXFLAGS",
+            "CCACHE_DISABLE",
+            "CC",
+            "CXX",
+            "CPP",
+            "AR",
+            "LD",
+            "NM",
+            "RANLIB",
+            "PKG_CONFIG_PATH",
+            "PKG_CONFIG_LIBDIR",
+            "PKG_CONFIG_SYSROOT_DIR",
+            "TARGET_CC",
+            "TARGET_CXX",
+            "TARGET_AR",
+            "HOST_CC",
+            "HOST_CXX",
+            "HOST_AR",
+            "CMAKE_ARGS",
+        )
+        text = MAKEFILE.read_text(encoding="utf-8")
+        # Join backslash continuations so a multi-line scrub reads as one
+        # logical line (the c-check scrubs wrap onto a second line).
+        logical = []
+        buf = ""
+        for line in text.splitlines():
+            buf += line
+            if line.endswith("\\"):
+                buf = buf[:-1]
+                continue
+            logical.append(buf)
+            buf = ""
+        for line in logical:
+            stripped = line.strip()
+            if stripped.startswith(("echo ", "#")):
+                continue
+            if "env -u CPATH" in line:
+                for name in flags:
+                    assert f"-u {name}" in line, (name, line.strip())
+        for target in ("test:", "test-one:", "coverage:", "platforms:", "setup:", "build:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            for name in flags:
+                assert f"-u {name}" in recipe, (target, name)
+        build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        head = build.split("git status --porcelain")[0]
+        for name in flags:
+            assert name in head, name
+        # The CI platforms step spells the scrub out (no `make` on
+        # Windows): it must drop the same family.
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
+        step = next(step for step in job["steps"] if step["name"] == "Run the platform tests")
+        for name in (*flags, "CPATH"):
+            assert f" {name} " in step["run"] or f" {name}\n" in step["run"], name
+
+    def test_single_line_run_steps_pin_bash(self) -> None:
+        """No `run:` step is single-line; every step is a fail-fast block.
+
+        A one-line `run: make ...` inherits GitHub's `bash -e` only (no
+        pipefail), so a future pipeline in it would swallow a failing
+        stage and report success; on windows-2025 it would also inherit
+        pwsh. Every run step is therefore block form starting
+        ``set -euo pipefail`` (checked by
+        ``test_workflow_multiline_steps_fail_fast``) with ``shell: bash``
+        pinned. This guard forbids reintroducing the single-line form.
+        """
+        import yaml
+
+        checked = 0
+        for doc in (CI_YML, ROOT / ".github/workflows/toolchain-sync.yml", UV_ENV_ACTION):
+            parsed = yaml.safe_load(doc.read_text(encoding="utf-8"))
+            jobs = parsed.get("jobs") or {}
+            steps: list[dict[str, str]] = []
+            for job in jobs.values():
+                steps.extend(job.get("steps") or [])
+            if "runs" in parsed:  # composite action
+                steps.extend(parsed["runs"].get("steps") or [])
+            for step in steps:
+                run = step.get("run")
+                if not run:
+                    continue
+                checked += 1
+                assert "\n" in run.strip(), (
+                    doc.name,
+                    step.get("name"),
+                    "single-line run step lacks set -euo pipefail (GitHub bash -e only)",
+                )
+                assert run.strip().splitlines()[0] == "set -euo pipefail", (
+                    doc.name,
+                    step.get("name"),
+                )
+                # Required, not optional: without it a step inherits the
+                # runner default (pwsh on windows-2025), which cannot parse
+                # `set -euo pipefail` and fails before its first command.
+                assert step.get("shell") == "bash", (doc.name, step.get("name"))
+        assert checked > 0, "no run steps found in either workflow"
+
+    def test_every_recipe_drops_ambient_uv_config(self) -> None:
+        """No recipe may inherit the caller's uv configuration.
+
+        The PYTHON*/GIT_* scrub left every UV_* knob live, so an exported
+        UV_CACHE_DIR pointing at an empty cache made `make build` fail
+        outright (`--offline` reads only that cache) while the buildinfo
+        claimed ``ambient-env=neutralized`` -- and an index/constraint
+        override (UV_INDEX_URL, UV_BUILD_CONSTRAINT, UV_CONSTRAINT) or a
+        resolution override (UV_PYTHON, UV_NO_SOURCES, UV_RESOLUTION)
+        would silently change what resolves.  Every `env -u` neutralization
+        and the buildinfo unset loop must carry the config vars, not only
+        the artifact recipes.  UV_PROJECT_ENVIRONMENT stays live on
+        purpose: smoke-wheel exports it.  The scrub was incomplete:
+        resolution-affecting knobs (UV_NO_SYNC, UV_FROZEN, UV_OVERRIDE,
+        UV_EXCLUDE, UV_ONLY_INSTALL_*, UV_NO_DEV, UV_NO_EDITABLE,
+        UV_ENV_FILE, UV_ISOLATED, UV_PYTHON_INSTALL_DIR,
+        UV_VENV_CLEAR/SEED, ...) still leaked, so the buildinfo's
+        ``ambient-env=neutralized`` claim was false for them.
+        """
+        scrubbed = (
+            "UV_BUILD_CONSTRAINT",
+            "UV_CACHE_DIR",
+            "UV_CONFIG_FILE",
+            "UV_CONSTRAINT",
+            "UV_DEFAULT_INDEX",
+            "UV_EXCLUDE_NEWER",
+            "UV_EXTRA_INDEX_URL",
+            "UV_FIND_LINKS",
+            "UV_FORK_STRATEGY",
+            "UV_INDEX",
+            "UV_INDEX_STRATEGY",
+            "UV_INDEX_URL",
+            "UV_LINK_MODE",
+            "UV_MANAGED_PYTHON",
+            "UV_NO_BINARY",
+            "UV_NO_BINARY_PACKAGE",
+            "UV_NO_BUILD",
+            "UV_NO_BUILD_ISOLATION",
+            "UV_NO_BUILD_PACKAGE",
+            "UV_NO_CACHE",
+            "UV_NO_MANAGED_PYTHON",
+            "UV_NO_SOURCES",
+            "UV_NO_SOURCES_PACKAGE",
+            "UV_NO_VERIFY_HASHES",
+            "UV_PRERELEASE",
+            "UV_PROJECT",
+            "UV_PYTHON",
+            "UV_PYTHON_DOWNLOADS",
+            "UV_REQUIRE_HASHES",
+            "UV_RESOLUTION",
+            "UV_SYSTEM_CERTS",
+            "UV_WORKING_DIR",
+            "UV_BREAK_SYSTEM_PACKAGES",
+            "UV_COMPILE_BYTECODE",
+            "UV_ENV_FILE",
+            "UV_EXCLUDE",
+            "UV_FROZEN",
+            "UV_INSECURE_HOST",
+            "UV_ISOLATED",
+            "UV_KEYRING_PROVIDER",
+            "UV_LOCKED",
+            "UV_NO_DEV",
+            "UV_NO_EDITABLE",
+            "UV_NO_ENV_FILE",
+            "UV_NO_GROUP",
+            "UV_NO_INSTALL_LOCAL",
+            "UV_NO_INSTALL_PROJECT",
+            "UV_NO_INSTALL_WORKSPACE",
+            "UV_NO_PROGRESS",
+            "UV_NO_PROJECT",
+            "UV_NO_SYNC",
+            "UV_OFFLINE",
+            "UV_OVERRIDE",
+            "UV_PYTHON_INSTALL_DIR",
+            "UV_SYSTEM_PYTHON",
+            "UV_TORCH_BACKEND",
+            "UV_VENV_CLEAR",
+            "UV_VENV_SEED",
+            "UV_DEV",
+            "UV_NO_DEFAULT_GROUPS",
+            "UV_PYTHON_PREFERENCE",
+            "UV_VENV_RELOCATABLE",
+        )
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for line in text.splitlines():
+            stripped = line.strip()
+            if "env -u PYTHONPATH" in line and not stripped.startswith(("echo ", "#")):
+                for name in scrubbed:
+                    assert f"-u {name}" in line, (name, line.strip())
+        build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        head = build.split("git status --porcelain")[0]
+        for name in scrubbed:
+            assert name in head, name
+        # cli-contract unsets inline instead of via `env -u`; same list.
+        cli = text.split("\ncli-contract:", 1)[1].split("\n\n", 1)[0]
+        for name in scrubbed:
+            assert name in cli, name
+        # Every `uv run --frozen` pins the managed interpreter; a
+        # discovery-based pick (ambient UV_PYTHON / system python) made
+        # the gate's interpreter host-dependent. The `--no-sync` extras
+        # probes carry the pin too: --no-sync still runs the existing
+        # venv's interpreter, so the pin only rejects a venv built on a
+        # different CPython instead of probing it as the pinned one.
+        # Config discovery is pinned off, not scrubbed: unsetting
+        # UV_NO_CONFIG re-enables uv.toml discovery under
+        # $XDG_CONFIG_HOME/uv, so the Makefile exports it and the
+        # direct-invocation helpers set it the same way.
+        assert "export UV_NO_CONFIG := 1" in text
+        assert 'echo "UV_NO_CONFIG=1"' in text
+        assert "export UV_NO_CONFIG=1" in (ROOT / "tools" / "ci_uv_sync.sh").read_text(
+            encoding="utf-8"
+        )
+        for workflow in (CI_YML, SYNC_YML):
+            assert "export UV_NO_CONFIG=1" in workflow.read_text(encoding="utf-8")
+        assert (
+            'UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER='
+            in UV_ENV_ACTION.read_text(encoding="utf-8")
+        )
+        assert 'UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=' in (
+            ROOT / ".pre-commit-config.yaml"
+        ).read_text(encoding="utf-8")
+        for line in text.splitlines():
+            stripped = line.strip()
+            if "uv run --frozen" in stripped and not stripped.startswith("#"):
+                assert "--managed-python" in stripped, stripped
+                assert "--python $(PYTHON_PIN)" in stripped, stripped
 
     def test_package_job_exports_pinned_locale_timezone_and_hash_seed(self) -> None:
         """The package steps exported only SOURCE_DATE_EPOCH.
@@ -1651,26 +2535,73 @@ class TestCiPins:
     def test_c_sanitizer_check_is_wired_into_ci_lint(self) -> None:
         """The shipped C helper had no sanitizer build anywhere.
 
-        `c-unoptimized-check` syntax-checks `-fsyntax-only` and
+        `c-unoptimized-check` compiles to an unlinked temp object and
         `clang-tidy` never links, so a memory error in
         `unshare_runner.c` (the one shipped C binary, run with
         privileges) reached only a runtime crash. The sanitizer target
-        builds it with ASan/UBSan and smokes the usage exit; CI must
-        install its prerequisites or the target's skip reads green.
+        builds every shipped .c (find-derived set, like the sibling
+        gates) with ASan/UBSan, links and smokes only the helper's usage
+        exit; CI must install its prerequisites or the target's skip
+        reads green.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         recipe = text.split("\nc-sanitizer-check:", 1)[1].split("\n\n", 1)[0]
         assert "-fsanitize=address,undefined" in recipe
         assert "-fno-sanitize-recover=all" in recipe
         assert "unshare_runner.c" in recipe
+        assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
+        assert " -c " in recipe
+        # The shipped helper (compiler/unshare.py) builds with fortify,
+        # stack protector, PIE, full RELRO, noexecstack, and CET; the
+        # sanitizer build must carry the same posture or it exercises a
+        # differently-hardened binary than the one that ships. The
+        # reproducibility knobs match for the same reason.
+        for knob in (
+            "-fstack-protector-strong",
+            "-D_FORTIFY_SOURCE=2",
+            "-fPIE",
+            "-pie",
+            "-Wl,-z,relro,-z,now",
+            "-Wl,-z,noexecstack",
+            "-fcf-protection",
+            "-fno-ident",
+            "-Wdate-time",
+            "-Wl,--build-id=none",
+            "ZERO_AR_DATE=1",
+        ):
+            assert knob in recipe, knob
+        # Same compiler-search neutralization as the sibling C gates:
+        # left unset, GCC_EXEC_PREFIX breaks cc1 and a shadow header on
+        # CPATH would be the one the sanitizer run exercised, so the
+        # gate judged the caller's environment, not the shipped source.
+        # The -g debug paths get the same prefix maps the shipped
+        # helper build uses, so a checkout path cannot leak into DWARF.
+        for knob in (
+            "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH",
+            "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH",
+            "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE",
+            "-ffile-prefix-map=$(CURDIR)=.",
+            "-fdebug-prefix-map=$(CURDIR)=.",
+        ):
+            assert knob in recipe, knob
+        # Same usage-text requirement as c-optimized-check: exit 125
+        # alone would pass a helper that never prints usage.
+        assert '"usage: rebrew-unshare"' in recipe
+        assert "helper usage run did not print usage" in recipe
         import yaml
 
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
         step = next(step for step in job["steps"] if step["name"] == "C sanitizer check")
         assert "make c-sanitizer-check" in step["run"]
-        assert "pkg-config libjson-c-dev" in step["run"]
+        install = next(step for step in job["steps"] if step["name"] == "Install C gate host tools")
+        assert "pkg-config libjson-c-dev" in install["run"]
+        assert job["steps"].index(install) < job["steps"].index(step)
         assert "c-sanitizer-check" in _makefile_prereqs("all")
-        assert "c-sanitizer-check" in _makefile_prereqs("check")
+        # `check` owns hooks only; `all` is the sole owner of the compile
+        # modes, so a push compiles the shipped .c once per mode, not
+        # once per job that reaches `check`.
+        assert "c-sanitizer-check" not in _makefile_prereqs("check")
 
     def test_sdist_check_and_sbom_pin_build_path_prefix_map(self) -> None:
         """Every `uv build` line maps the build dir; `sdist-check`/`sbom` did not.
@@ -1688,6 +2619,59 @@ class TestCiPins:
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
             assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in recipe, target
 
+    def test_artifact_recipes_drop_ambient_compiler_flags(self) -> None:
+        """`sdist-check`/`sbom`/`smoke-wheel` uv lines dropped CPATH/CFLAGS.
+
+        `make build` scrubs the compiler family (CPATH/C_INCLUDE_PATH/
+        CFLAGS/CPPFLAGS/LDFLAGS/CXXFLAGS/CCACHE_DISABLE/...) so an
+        exported flag cannot change the shipped objects, but the three
+        artifact recipes scrubbed only the 82-var PYTHONPATH/GIT_*/UV_*
+        list: the sdist-check wheel build, the SBOM generator's uv run,
+        and smoke-wheel's venv/sync (which compiles python-flirt's
+        sdist fallback on non-wheel hosts) inherited the caller's
+        compiler flags, so the same tree compared differently under
+        `CFLAGS=-O0` than under `make build`.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        family = (
+            "CPATH",
+            "C_INCLUDE_PATH",
+            "CPLUS_INCLUDE_PATH",
+            "OBJC_INCLUDE_PATH",
+            "GCC_EXEC_PREFIX",
+            "COMPILER_PATH",
+            "LIBRARY_PATH",
+            "C_COMPILER_PATH",
+            "GCC_COMPARE_DEBUG",
+            "GCC_COMPARE_DEBUG_SECOND",
+            "CFLAGS",
+            "CPPFLAGS",
+            "LDFLAGS",
+            "CXXFLAGS",
+            "CCACHE_DISABLE",
+            "CC",
+            "CXX",
+            "CPP",
+            "AR",
+            "LD",
+            "NM",
+            "RANLIB",
+            "PKG_CONFIG_PATH",
+            "PKG_CONFIG_LIBDIR",
+            "PKG_CONFIG_SYSROOT_DIR",
+            "TARGET_CC",
+            "TARGET_CXX",
+            "TARGET_AR",
+            "HOST_CC",
+            "HOST_CXX",
+            "HOST_AR",
+            "CMAKE_ARGS",
+        )
+        for target in ("sbom:", "sdist-check:", "smoke-wheel:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            for name in family:
+                assert f"-u {name} " in recipe or f"-u {name}\n" in recipe, (target, name)
+
     def test_platforms_and_cli_contract_pin_locale_timezone_and_hash_seed(self) -> None:
         """`make platforms`/`cli-contract` matched CI only on PYTHONHASHSEED ANSI.
 
@@ -1699,10 +2683,16 @@ class TestCiPins:
         PYTHONHASHSEED, so local and CI disagreed in both directions.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR"
+        timing_ambient = (
+            "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
+            "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
+            "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME "
+            "-u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+        )
         pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
         recipe = text.split("\nplatforms:", 1)[1].split("\n\n", 1)[0]
-        assert ambient in recipe, "platforms:"
+        assert timing_ambient in recipe, "platforms:"
         assert pinned in recipe, "platforms:"
         assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in recipe, "platforms:"
         recipe = text.split("\ncli-contract:", 1)[1].split("\n\n", 1)[0]
@@ -1710,7 +2700,26 @@ class TestCiPins:
             'export SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" TZ=UTC LC_ALL=C PYTHONHASHSEED=0'
             in recipe
         ), "cli-contract:"
-        assert "unset PYTHONPATH PYTHONHOME PYTHONSTARTUP GIT_DIR" in recipe, "cli-contract:"
+        assert (
+            "unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH "
+            "GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH "
+            "GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS "
+            "LDFLAGS CXXFLAGS CCACHE_DISABLE CC CXX CPP AR LD NM RANLIB PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR TARGET_CC TARGET_CXX TARGET_AR HOST_CC HOST_CXX HOST_AR CMAKE_ARGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME PYTHONPATH"
+            in recipe
+        ), "cli-contract:"
+        # `check` (pre-commit -> clang-tidy/cc) and `idempotency-check`
+        # (mingw-gcc fixtures) spawn a compiler through the Python
+        # tools, so their env lines carry the same C-family scrub as
+        # `test`/`platforms`: a shadow header on CPATH or flags in
+        # CFLAGS must not change the local verdict versus CI.
+        for target in ("check:", "idempotency-check:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            assert timing_ambient in recipe, target
+        recipe = text.split("\ncli-contract:", 1)[1].split("\n\n", 1)[0]
+        # Bare names only: dash/busybox `unset` has no `-u` option (that is
+        # `env -u`); a `-u` token fails the gate on POSIX-sh hosts with
+        # "bad variable name" before any check runs.
+        assert " -u " not in recipe.split("unset ", 1)[1].split(";", 1)[0], "cli-contract:"
         import yaml
 
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
@@ -1721,6 +2730,13 @@ class TestCiPins:
             "PYTHONHASHSEED=0",
             "SOURCE_DATE_EPOCH=",
             "BUILD_PATH_PREFIX_MAP=",
+            "unset PYTHONOPTIMIZE",
+            "unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH\n",
+            "unset GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH\n",
+            "unset GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS\n",
+            "unset LDFLAGS CXXFLAGS CCACHE_DISABLE CC CXX CPP AR LD NM RANLIB\n",
+            "unset PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR\n",
+            "unset TARGET_CC TARGET_CXX TARGET_AR HOST_CC HOST_CXX HOST_AR CMAKE_ARGS\n",
         ):
             assert knob in step["run"], knob
 
@@ -1771,17 +2787,77 @@ class TestCiPins:
         # a stale buildinfo would let `make sdist-check` re-verify the
         # previous artifacts under the new comparator without rebuilding.
         assert "tools/check_sdist_wheel.py" in build_inputs
+        # smoke_wheel_install.py is the smoke-wheel comparator on the same
+        # terms: `make smoke-wheel` deliberately never rebuilds (require-dist),
+        # so the buildinfo rule upstream of `sdist-check` is the only place an
+        # edit there can force fresh artifacts instead of blessing the last
+        # build under the new checks.
+        assert "tools/smoke_wheel_install.py" in build_inputs
+        # The checked-in generated surfaces ship in the archives (rendered
+        # skills under agent-skills/, the dispatch schema at
+        # src/rebrew/rebrew.schema.json, the decomp flag table), so an edit
+        # to their generators must refresh dist/ instead of leaving stale
+        # artifacts that build-repro then blesses.
+        for generator in (
+            "tools/gen_dispatch_schema.py",
+            "tools/render_skills.py",
+            "tools/sync_decomp_flags.py",
+        ):
+            assert generator in build_inputs, f"{generator} ships but is not a build input"
         # LICENSE.containerd ships in both archives (see the comment above
         # BUILD_INPUTS) but the doc loop above names only LICENSE; an edit
         # there changes the wheel/sdist bytes exactly as a LICENSE edit does.
         assert "LICENSE.containerd" in build_inputs
-        # The CI workflow and pre-commit config pin the toolchain (uv/Rust/
-        # biome/bun) and hook env that build the artifacts, and
-        # rust-toolchain.toml pins the Rust channel `make setup` builds
-        # python-flirt with; an edit there changes what CI verifies
-        # although no shipped byte moves, so a stale buildinfo would let
-        # `sdist-check` re-verify previous artifacts under the new pins.
-        for pin in (".github/workflows/ci.yml", ".pre-commit-config.yaml", "rust-toolchain.toml"):
+        # The CI workflows, the shared uv-env action and the pre-commit
+        # config pin the toolchain (uv/Rust/biome/bun, Python, resembl) and
+        # hook env that build the artifacts, rust-toolchain.toml pins the
+        # Rust channel `make setup` builds python-flirt with, and
+        # tools/ci_install_rust.sh carries the same channel for CI; an edit
+        # there changes what CI verifies although no shipped byte moves, so
+        # a stale buildinfo would let `sdist-check` re-verify previous
+        # artifacts under the new pins.  The uv-env action is the single CI
+        # pin site the Makefile mirrors (see RESEMBL_REF/UV_VERSION above),
+        # so it belongs here exactly as ci.yml does.
+        for pin in (
+            ".github/workflows/ci.yml",
+            ".github/workflows/toolchain-sync.yml",
+            ".github/actions/uv-env/action.yml",
+            ".pre-commit-config.yaml",
+            ".bun-version",
+            "biome.json",
+            "rust-toolchain.toml",
+            "tools/ci_install_rust.sh",
+            # ci_uv_sync.sh is every CI/local sync's retry wrapper and
+            # ci_apt_install.sh carries the noble apt pins; an edit to either
+            # changes what the verified build installed without moving a
+            # shipped byte, so dist/ must rebuild rather than stay current.
+            "tools/ci_uv_sync.sh",
+            "tools/ci_apt_install.sh",
+            "tools/ci_install_biome.sh",
+            "tools/ci_install_bun.sh",
+            "tools/ci_install_vnu.sh",
+            "tools/ci_clone_resembl.sh",
+            # check_shell_syntax.py is the shell-syntax gate's parser.
+            "tools/check_shell_syntax.py",
+            # Gate tools `make all`/`pr-check` run to accept dist/: an edit
+            # to any of them changes what the gate accepts without moving a
+            # shipped byte, so a stale buildinfo must rebuild, not re-verify.
+            "tools/coverage_shards.py",
+            "tools/check_idempotency.py",
+            "tools/check_layering.py",
+            "tools/detect_cycles.py",
+            "tools/gen_fixtures.py",
+            "tools/release_check.py",
+            "tools/require_extras.py",
+            "tools/validate_skill_commands.py",
+            # bin_util / html_validate build the test binaries and run the
+            # W3C validator; the dispatch schema ships in the wheel, so an
+            # edit to any of them changes what the gates accept or ship.
+            "tests/bin_util.py",
+            "tests/html_validate.py",
+            "tests/fixtures/dispatch/rebrew.schema.json",
+            ".shellcheckrc",
+        ):
             assert pin in build_inputs, f"{pin} pins the build but is not a build input"
 
     def test_buildinfo_rule_rebuilds_on_a_source_add_or_delete(self) -> None:
@@ -1807,6 +2883,27 @@ class TestCiPins:
         # byte.
         assert "-not -path '*/__pycache__*'" in dirs
         assert "-not -path '*.egg-info*'" in dirs
+
+    def test_checked_in_generators_fail_fast(self) -> None:
+        """Generators that rewrite checked-in trees run under `set -eu`.
+
+        ``gen-fixtures``/``gen-dispatch-schema``/``gen-skills``/``gen-flags``
+        each run a single ``env -u ... uv run`` recipe line with no
+        ``set -eu``: a failing step inside the line would report success.
+        Pin the fail-fast prefix on every such target.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for target in (
+            "gen-fixtures:",
+            "gen-fixtures-check:",
+            "gen-dispatch-schema:",
+            "gen-dispatch-schema-check:",
+            "gen-skills:",
+            "gen-flags:",
+            "gen-flags-check:",
+        ):
+            section = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            assert "\t@set -eu;" in section, target
 
     def test_makefile_is_sequential(self) -> None:
         """Targets that share dist/ must not run concurrently under `make -j`.
@@ -1973,7 +3070,7 @@ class TestCiPins:
         assert re.search(
             r"umask 077; \\\n\trm -rf \"\$\$repro\"; \\\n\trm -f \"\$\$archive\"; \\\n"
             r"\tmkdir -p \"\$\$repro\"; \\\n"
-            r"\tgit archive --format=tar --output=\"\$\$archive\" HEAD; \\\n"
+            r"\tgit archive --worktree-attributes --format=tar --output=\"\$\$archive\" HEAD; \\\n"
             r"\ttar --no-same-owner --no-same-permissions -x -C \"\$\$repro\" -f \"\$\$archive\"",
             body,
         )
@@ -1987,7 +3084,14 @@ class TestCiPins:
         assert 'archive="$$repro.tar"' in body
         # The second build has no .git of its own, so the epoch travels in
         # the environment; a different path, TZ and locale come with it.
-        assert "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=Asia/Tokyo LC_ALL=C.UTF-8" in body
+        # PYTHONHASHSEED=0 matches the first build's pin: without it the
+        # comparison pits a hash-seeded build against a random-seed one, so
+        # any hash-order leak false-fails the gate (or, if the first build
+        # happened to draw the same seed, silently passes).
+        assert (
+            "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=Asia/Tokyo LC_ALL=C.UTF-8 "
+            "PYTHONHASHSEED=0" in body
+        )
 
     def test_repro_refuses_a_dirty_tree(self) -> None:
         """A dirty tree makes the hash diff report a failure that is not one.
@@ -2009,7 +3113,7 @@ class TestCiPins:
         body = recipe.group("body")
         guard = 'if git rev-parse --git-dir >/dev/null 2>&1 && [ -n "$$(git status --porcelain)" ]'
         assert guard in body
-        assert body.index(guard) < body.index("git archive --format=tar")
+        assert body.index(guard) < body.index("git archive --worktree-attributes")
         # The offending paths are named, or the contributor cannot tell what
         # to commit.
         assert "git status --porcelain >&2" in body
@@ -2044,6 +3148,24 @@ class TestCiPins:
         # so a diffoscope failure must not mask it or hide it.
         assert "|| true" in branch
         assert "install diffoscope" in branch
+
+    def test_repro_drops_ambient_git_env_before_archiving(self) -> None:
+        """``git archive HEAD`` must archive this tree, not the ambient one.
+
+        Pre-commit hooks export GIT_DIR/GIT_WORK_TREE; without the unset the
+        archive (and the dirty check) resolve against that other repository,
+        so the comparison builds a different tree and blames the build.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        recipe = re.search(
+            r"(?m)^build-repro:.*?^\t@set -eu; \\$(?P<body>.*?)(?=\n\n)",
+            text,
+            re.S,
+        )
+        assert recipe is not None, "build-repro target not found"
+        body = recipe.group("body")
+        assert body.index("unset GIT_DIR") < body.index("git archive")
+        assert body.index("unset GIT_DIR") < body.index("git status --porcelain")
 
     def test_repro_compares_the_buildinfo_manifest(self) -> None:
         """The provenance record ships, so the second build must reproduce it.
@@ -2216,6 +3338,7 @@ class TestCiPins:
         build = MAKEFILE.read_text(encoding="utf-8")
         build = build.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         assert 'echo "BUILD_PATH_PREFIX_MAP=<build-dir>=."' in build
+        assert 'echo "RUSTFLAGS=--remap-path-prefix=<build-dir>=."' in build
         assert "$(CURDIR)=." not in build.split('echo "name=rebrew"', 1)[1]
 
     def test_tools_helpers_run_on_the_pinned_interpreter(self) -> None:
@@ -2264,7 +3387,14 @@ class TestCiPins:
         # setuptools pin must be read from pyproject.toml, not hardcoded —
         # otherwise bumping build-system.requires leaves a lying buildinfo.
         assert "setuptools=80.10.2" not in text
-        assert r"setuptools==\(" in text or "setuptools==" in text
+        # The pin is read from pyproject at build time via this exact sed
+        # (repeated in buildinfo, constraints check, and release gate).
+        # The old `or "setuptools=="` fallback passed on the comment
+        # `setuptools= is parsed ... requires = ["setuptools==…"]` even
+        # if every sed extraction were deleted and the buildinfo lied.
+        assert text.count(r"setuptools==\(") >= 2, (
+            "setuptools pin must be extracted from pyproject in build + gate"
+        )
         assert "python-version=" in text
         assert "source-commit=" in text
         assert "source-dirty=" in text
@@ -2292,8 +3422,11 @@ class TestCiPins:
         assert not re.search(r"(?m)^\t@set -eu; \\$", build), (
             "a build recipe shell starts without umask 022"
         )
-        # The dist/ directory itself is created by a separate recipe line.
-        assert "\t@umask 022 && mkdir -p dist" in build
+        # The dist/ directory itself is created by a separate recipe line;
+        # that line runs under `set -eu` so a failed mkdir/rm cannot fall
+        # through to a build over stale dist/ contents.
+        assert "\t@set -eu; umask 022 && mkdir -p dist" in build
+        assert "rm -f dist/*.whl dist/*.tar.gz dist/*.buildinfo dist/*.cdx.json" in build
         # A umask attached to one command does not reach the next; the two
         # `uv build` lines now inherit it from the recipe shell.
         assert "umask 022 && SOURCE_DATE_EPOCH" not in build
@@ -2329,6 +3462,12 @@ class TestCiPins:
         line = next(ln for ln in text.splitlines() if ln.startswith("SOURCE_DATE_EPOCH ?="))
         assert "env -u GIT_DIR -u GIT_WORK_TREE" in line
         assert "git log -1 --pretty=%ct" in line
+        # A tree with no .git (git-archive extract) falls back to the
+        # tree stamp an archive carries on every file, GNU stat first
+        # (Linux), BSD stat second (macOS); epoch 0 would normalize a
+        # tarball rebuild to 1980 instead of the shipped epoch.
+        assert "stat -c %Y pyproject.toml" in line
+        assert "stat -f %m pyproject.toml" in line
 
     def test_sbom_written_with_a_pinned_umask(self) -> None:
         """The BOM ships beside the wheel, so its mode is not the caller's.
@@ -2343,7 +3482,7 @@ class TestCiPins:
         sbom = text.split("\nsbom: warn-uv-version\n", 1)[1].split("\n\n", 1)[0]
         assert "\t@umask 022 && mkdir -p dist" in sbom
         assert (
-            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
+            "@set -eu; umask 022 && env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
             in sbom
         )
 
@@ -2358,7 +3497,7 @@ class TestCiPins:
         had no lock to reproduce the dependency set from.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        for key in ("uv-lock-sha256=", "wheel-sha256=", "sdist-sha256="):
+        for key in ("uv-lock-sha256=", "wheel-sha256=", "sdist-sha256=", "sbom-sha256="):
             assert f'echo "{key}' in text, key
         assert "lksum=$$(sha uv.lock)" in text
         # The hashes must be taken after normalize_sdist.py rewrites both
@@ -2366,10 +3505,46 @@ class TestCiPins:
         normalize = text.index("tools/normalize_sdist.py dist/*.tar.gz dist/*.whl")
         assert normalize < text.index("wheelsum=$$(sha")
         assert normalize < text.index("sdistsum=$$(sha")
+        # `build` clean-deletes dist/*.cdx.json, so it must regenerate the
+        # SBOM itself (same scrubbed line as `make sbom`) before hashing it;
+        # otherwise sbom-sha256 could only ever name a leftover from an
+        # earlier `make sbom`.
+        build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        assert "tools/generate_sbom.py -o dist/rebrew.cdx.json" in build
+        assert build.index("tools/normalize_sdist.py") < build.index(
+            "sbomsum=$$(sha dist/rebrew.cdx.json)"
+        )
         # CI's package job runs the target that re-reads them; see
         # test_verify_dist_compares_the_manifest_to_the_files_on_disk.
         package_job = CI_YML.read_text(encoding="utf-8")
         assert "make verify-dist" in package_job
+
+    def test_buildinfo_records_the_rust_toolchain(self) -> None:
+        """The manifest named uv/python/setuptools but no Rust toolchain.
+
+        A host without a python-flirt wheel builds that extension from
+        its sdist with cargo (`make setup`/`smoke-wheel` need it), so the
+        Rust compiler is part of the build environment a rebuild must
+        repeat.  Recording only `python=` left that half unrecorded:
+        a consumer could not attempt a faithful rebuild, and a drifted
+        rustc changed the fallback bytes with no line naming it.  The
+        captures fall back to `n/a`, so a Python-only build never fails
+        or records an empty value for a missing toolchain.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        for var in ("rust_ver", "cargo_ver", "rustup_ver", "maturin_ver"):
+            assert var + "=$$(("[:-1] in build, var
+            assert "|| echo n/a" in build, var
+        for key in (
+            'echo "rustc=$$rust_ver"',
+            'echo "rust-version=$(RUST_VERSION)"',
+            'echo "cargo=$$cargo_ver"',
+            'echo "rustup=$$rustup_ver"',
+            'echo "maturin=$$maturin_ver"',
+            'echo "maturin-version=$(MATURIN_VERSION)"',
+        ):
+            assert key in build, key
 
     @staticmethod
     def _fake_dist_tree(tmp_path: Path) -> Path:
@@ -2388,6 +3563,8 @@ class TestCiPins:
         sdist = tmp_path / "dist" / "rebrew-1.0.tar.gz"
         wheel.write_bytes(b"wheel")
         sdist.write_bytes(b"sdist")
+        sbom = tmp_path / "dist" / "rebrew.cdx.json"
+        sbom.write_bytes(b"sbom")
 
         def digest(path: Path) -> str:
             return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -2402,8 +3579,10 @@ class TestCiPins:
         (tmp_path / "dist" / "rebrew.buildinfo").write_text(
             "name=rebrew\nversion=1.0\nSOURCE_DATE_EPOCH=0\nsetuptools=0\n"
             f"python-version=3.15.2\nuv-version=0.13.10\nuv={uv_line}\n"
+            "rust-version=1.99.1\nmaturin-version=1.15.0\nrustup=rustup 1.29.3 x\n"
             f"wheel-sha256={digest(wheel)}\n"
             f"sdist-sha256={digest(sdist)}\n"
+            f"sbom-sha256={digest(sbom)}\n"
             f"build-constraints-sha256={digest(tmp_path / 'build-constraints.txt')}\n"
             f"uv-lock-sha256={digest(tmp_path / 'uv.lock')}\n",
             encoding="utf-8",
@@ -2448,6 +3627,49 @@ class TestCiPins:
         stale = verify()
         assert stale.returncode != 0, stale.stdout + stale.stderr
         assert "wheel-sha256" in stale.stderr
+
+        # The SBOM ships and is attested beside the archives, so its digest
+        # is bound the same way: restore the wheel, tamper the BOM, and the
+        # recorded sbom-sha256 no longer describes the bytes on disk.
+        wheel.write_bytes(b"wheel")
+        with (tmp_path / "dist" / "rebrew.cdx.json").open("ab") as handle:
+            handle.write(b"x")
+        stale_sbom = verify()
+        assert stale_sbom.returncode != 0, stale_sbom.stdout + stale_sbom.stderr
+        assert "sbom-sha256" in stale_sbom.stderr
+
+        # A manifest with no sbom-sha256 line must fail, not skip the check:
+        # `make build` always writes the line and the BOM, so its absence
+        # means the shipped set is incomplete (or hand-assembled).
+        sbom_path = tmp_path / "dist" / "rebrew.cdx.json"
+        sbom_path.write_bytes(b"sbom")
+        buildinfo = tmp_path / "dist" / "rebrew.buildinfo"
+        lines = [
+            line
+            for line in buildinfo.read_text(encoding="utf-8").splitlines()
+            if not line.startswith("sbom-sha256=")
+        ]
+        buildinfo.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        missing_sbom_line = verify()
+        assert missing_sbom_line.returncode != 0, (
+            missing_sbom_line.stdout + missing_sbom_line.stderr
+        )
+        assert "sbom-sha256" in missing_sbom_line.stderr
+
+        # Toolchain pins bound the same way: a manifest recorded under a
+        # different rust/maturin/rustup pin must fail, not ship as verified.
+        good_lines = lines + ["sbom-sha256=" + hashlib.sha256(sbom_path.read_bytes()).hexdigest()]
+        buildinfo.write_text("\n".join(good_lines) + "\n", encoding="utf-8")
+        for key, bad in (
+            ("rust-version", "rust-version=0.0.0"),
+            ("maturin-version", "maturin-version=0.0.0"),
+            ("rustup", "rustup=rustup 0.0.0 x"),
+        ):
+            restored = [bad if line.startswith(key + "=") else line for line in good_lines]
+            buildinfo.write_text("\n".join(restored) + "\n", encoding="utf-8")
+            drifted = verify()
+            assert drifted.returncode != 0, (key, drifted.stdout + drifted.stderr)
+            assert key in drifted.stderr, (key, drifted.stdout + drifted.stderr)
 
     def test_build_warns_on_an_uncommitted_tree(self) -> None:
         """Artifacts from a dirty tree match no commit, and build-repro says so.
@@ -2501,7 +3723,7 @@ class TestCiPins:
         assert extracted == pin, (extracted, pin)
 
     def test_pytest_loads_ansi_env_plugin(self) -> None:
-        """Bare ``uv run pytest`` must disable typer/Rich ANSI like ``make test``.
+        """Bare ``uv run --frozen pytest`` must disable typer/Rich ANSI like ``make test``.
 
         ``FORCE_COLOR`` / ``GITHUB_ACTIONS`` otherwise split version digits and
         option names across escape sequences and fail CliRunner assertions.
@@ -2539,7 +3761,7 @@ class TestCiPins:
         import tomllib
 
         text = MAKEFILE.read_text(encoding="utf-8")
-        m = re.search(r"(?m)^COV_FLOOR\s*\?=\s*(\d+)\s*$", text)
+        m = re.search(r"(?m)^COV_FLOOR\s*=\s*(\d+)\s*$", text)
         assert m is not None, "COV_FLOOR missing from Makefile"
         assert "--fail-under $(COV_FLOOR)" in text
         ini = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
@@ -2647,7 +3869,7 @@ class TestCiPins:
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "warn-nasm" in text
         assert {"ensure-resembl", "warn-nasm"} <= _makefile_prereqs("setup")
-        assert "Before a PR: make all && make check && make build" in text
+        assert "Before a PR: make pr-check" in text
 
     def test_makefile_add_dep_caps_new_floors(self) -> None:
         """`uv add` default writes an uncapped floor (`name>=X`), which
@@ -2677,11 +3899,38 @@ class TestCiPins:
         # unqualified hosts still gate on a working rustc.
         assert "GNU_LIBC_VERSION" in recipe
         assert "Linux-x86_64|Linux-aarch64" in recipe
+        # rustup drift warns here too (Makefile RUSTUP_VERSION), not only
+        # in tools/ci_install_rust.sh, so a local setup names the same
+        # floating binary CI names; a broken rustup warns, never fails.
+        assert "rustup --version" in recipe
+        assert "RUSTUP_VERSION=$(RUSTUP_VERSION)" in recipe
+        assert "rustup on PATH does not run" in recipe
 
     def test_makefile_test_one_runs_without_nasm(self) -> None:
         """Single-file loop must not hard-fail on nasm; the nasm tests skip on their own."""
         assert "warn-nasm" in _makefile_prereqs("test-one")
         assert "ensure-nasm" in _makefile_prereqs("test")
+        # A broken nasm stub on PATH passes ``command -v`` while the
+        # asm tests still fail opaquely: both the hard gate and the
+        # soft warn must probe that nasm runs.
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for target in (
+            "ensure-nasm",
+            "warn-nasm",
+            "ensure-patch",
+            "warn-patch",
+            "warn-unshare-build",
+        ):
+            recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
+            assert "--version" in recipe, target
+            assert "launcher present but broken" in recipe, target
+        # warn-bun/ensure-bun read ``bun --version`` into a variable:
+        # an empty result (stub exiting 127) must name the broken
+        # launcher, not crash the warn or compare silently.
+        for target in ("ensure-bun", "warn-bun"):
+            recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
+            assert "launcher present but broken" in recipe, target
+            assert "|| true" in recipe, target
 
     def test_dashboard_js_tests_preflight_bun(self) -> None:
         """The dashboard interaction tests need bun or node; CI runs them, a bare host skips them.
@@ -2725,16 +3974,45 @@ class TestCiPins:
             for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", CI_YML.read_text(encoding="utf-8"))
             if block.splitlines()[0].strip().rstrip(":") == "test"
         )
-        assert "oven-sh/setup-bun@" in test_job
-        # The pin lives in the workflow and the Makefile mirrors it, like
-        # UV_VERSION; a bun bump that only lands in one place
-        # silently drifts the dashboard gate.
-        m = re.search(r"(?m)^BUN_VERSION\s*\?=\s*(\S+)\s*$", text)
+        assert "tools/ci_install_bun.sh" in test_job
+        assert "oven-sh/setup-bun@" not in test_job
+        # The pin lives in the CI helper script and the Makefile mirrors
+        # it, like UV_VERSION; a bun bump that only lands in one place
+        # silently drifts the dashboard gate. The helper also pins the
+        # release zip digest (SHASUMS256.txt): oven-sh/setup-bun verified
+        # neither digest, so a republished asset ran unchecked.
+        m = re.search(r"(?m)^BUN_VERSION\s*=\s*(\S+)\s*$", text)
         assert m is not None, "BUN_VERSION missing from Makefile"
-        ci_bun = re.search(r"(?m)^\s+bun-version:\s*(\S+)\s*$", CI_YML.read_text(encoding="utf-8"))
-        assert ci_bun is not None, "bun-version missing from CI test job"
+        helper = (ROOT / "tools/ci_install_bun.sh").read_text(encoding="utf-8")
+        ci_bun = re.search(r"(?m)^BUN_VERSION=\"(\S+)\"$", helper)
+        assert ci_bun is not None, "BUN_VERSION missing from tools/ci_install_bun.sh"
         assert m.group(1) == ci_bun.group(1), (
-            f"Makefile BUN_VERSION={m.group(1)} != CI bun-version={ci_bun.group(1)}"
+            f"Makefile BUN_VERSION={m.group(1)} != CI bun pin={ci_bun.group(1)}"
+        )
+        # The ecosystem version file carries the same pin so a fresh-clone
+        # bun install (``bun`` reads .bun-version) cannot drift silently.
+        assert (ROOT / ".bun-version").read_text(encoding="utf-8").strip() == m.group(1)
+        assert re.search(r"(?m)^BUN_SHA256=\"[0-9a-f]{64}\"$", helper), (
+            "tools/ci_install_bun.sh must pin the bun zip sha256"
+        )
+        assert re.search(r"(?m)^BUN_BINARY_SHA256=\"[0-9a-f]{64}\"$", helper), (
+            "tools/ci_install_bun.sh must pin the extracted bun binary sha256"
+        )
+
+    def test_m2c_end_to_end_runs_in_ci_test_job(self) -> None:
+        """``test_m2c_end_to_end`` skipif-gates on the m2c group; CI must install it.
+
+        Without ``--group m2c`` the one real-subprocess m2c test skipped in
+        every gate while the job stayed green (its ``-rs`` reason was the
+        only naming). The plugin's ``SKIPPED-m2c`` line covers bare runs;
+        this pins the CI half so dropping the flag fails here instead.
+        """
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        sync = next(step for step in job["steps"] if "ci_uv_sync.sh" in step.get("run", ""))
+        assert "--group m2c" in sync["run"], (
+            "CI test job must sync --group m2c or test_m2c_end_to_end runs nowhere"
         )
 
     def test_rust_pin_aligned_across_makefile_ci_and_toolchain_file(self) -> None:
@@ -2747,7 +4025,7 @@ class TestCiPins:
         compiler than a contributor's `make setup`.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        m = re.search(r"(?m)^RUST_VERSION\s*\?=\s*(\S+)\s*$", text)
+        m = re.search(r"(?m)^RUST_VERSION\s*=\s*(\S+)\s*$", text)
         assert m is not None, "RUST_VERSION missing from Makefile"
         helper = (ROOT / "tools" / "ci_install_rust.sh").read_text(encoding="utf-8")
         ci_rust = re.search(r'(?m)^RUST_VERSION="(\S+)"$', helper)
@@ -2761,11 +4039,119 @@ class TestCiPins:
         assert m.group(1) == channel.group(1), (
             f"Makefile RUST_VERSION={m.group(1)} != rust-toolchain.toml={channel.group(1)}"
         )
-        # Both jobs that sync the sdist install the pin before syncing.
+        # Every job that syncs the sdist installs the pin before syncing:
+        # lint, test, platforms (Linux leg), pre-commit, cli-contract in
+        # ci.yml, plus toolchain-sync's check-updates job. A sync without
+        # the install builds python-flirt with the runner image's rustup
+        # on a cold cache instead of the recorded channel.
         ci = CI_YML.read_text(encoding="utf-8")
-        assert ci.count("bash tools/ci_install_rust.sh") == 2, (
-            "lint and test jobs must both install the pinned Rust before uv sync"
+        assert ci.count("bash tools/ci_install_rust.sh") == 5, (
+            "every ci.yml uv-sync job must install the pinned Rust before syncing"
         )
+        assert ci.count("if: runner.os == 'Linux'") == 1, (
+            "platforms installs the pin on its Linux leg only (helper is "
+            "Debian-scoped; macos/windows legs take flirt wheels)"
+        )
+        sync_yml = (ROOT / ".github" / "workflows" / "toolchain-sync.yml").read_text(
+            encoding="utf-8"
+        )
+        assert "bash tools/ci_uv_sync.sh" in sync_yml
+        assert sync_yml.count("bash tools/ci_install_rust.sh") == 1, (
+            "toolchain-sync must install the pinned Rust before uv sync"
+        )
+        # The helper pins the rustup selection itself: an ambient
+        # RUSTUP_TOOLCHAIN outranks `rustup default`, so without the
+        # exports the install/check could resolve a different channel
+        # than the pin, and auto-install could fetch a third toolchain
+        # an override names.  Maturin needs cargo as well as rustc, so
+        # both binaries report the pin before the helper succeeds.
+        assert 'export RUSTUP_TOOLCHAIN="${RUST_VERSION}"' in helper
+        assert "export RUSTUP_AUTO_INSTALL=0" in helper
+        assert "cargo --version" in helper
+        # Maturin drives cc for the sdist link step: probe it like
+        # rustc/cargo instead of failing minutes into `uv sync`.
+        assert "cc --version" in helper
+        # The reuse line must name a reuse, not a fresh download: the
+        # presence probe runs after the install loop, so a first attempt
+        # that just fetched the pin also reads "present". The verdict is
+        # keyed on the attempt count (a retry means attempt 1 failed)
+        # and spelled REUSED-rust like the other helpers' fast paths.
+        assert 'echo "REUSED-rust:' in helper
+        assert 'echo "already present:' not in helper
+        # Only the toolchain channel is pinned; the rustup binary floats
+        # with the runner image, so its version must appear in the
+        # verdict line for an image bump to be visible in the log.
+        assert "rustup --version" in helper
+        assert "${rustup_out}" in helper
+        # The rustup binary's pin is named (RUSTUP_VERSION, Makefile) so a
+        # drifted install warns beside the pin instead of reading as the
+        # same install; the helper hard-fails nothing on it (a newer
+        # rustup still installs the pinned channel).
+        m_up = re.search(r"(?m)^RUSTUP_VERSION\s*=\s*(\S+)\s*$", text)
+        assert m_up is not None, "RUSTUP_VERSION missing from Makefile"
+        assert f"RUSTUP_VERSION={m_up.group(1)}" in helper
+        assert "WARNING: rustup" in helper
+
+    def test_generated_cmake_toolchain_refuses_an_unmanaged_rebrew(self) -> None:
+        """The generated toolchain refuses a PATH `rebrew` that is not a file.
+
+        `find_program` returns the first `rebrew` on PATH (a shim, a
+        deleted venv's dangling symlink, a directory named rebrew); the
+        env-selected path was already validated absolute+existing, so
+        the fallback must meet the same bar, or a stale environment
+        compiles through a wrapper the buildinfo never records.
+        """
+        text = (ROOT / "src" / "rebrew" / "buildsys" / "cmake_tc.py").read_text(encoding="utf-8")
+        assert "is not an existing absolute executable file" in text
+        shipped = (ROOT / "cmake" / "toolchain-rebrew-msvc.cmake").read_text(encoding="utf-8")
+        assert "is not an existing absolute executable file" in shipped
+        assert "REBREW_EXECUTABLE is not set and no rebrew was found on PATH" in shipped
+
+    def test_makefile_toolchain_pins_ignore_ambient_environment(self) -> None:
+        """Pins use plain ``=``, never ``?=`` fed by the environment.
+
+        GNU make takes ``?=`` from the environment, so an exported
+        RUST_VERSION=1.83.0 (distro/container images) silently replaced
+        the pin and landed in dist/rebrew.buildinfo as rust-version
+        while rustc reported the real pin. Command-line overrides
+        (``make FOO=bar``) still win over ``=``.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for name in (
+            "RESEMBL_REF",
+            "RESEMBL_SHA",
+            "UV_VERSION",
+            "BUN_VERSION",
+            "RUST_VERSION",
+            "MATURIN_VERSION",
+            "RUSTUP_VERSION",
+            "BIOME_VERSION",
+            "COV_FLOOR",
+        ):
+            assert re.search(rf"(?m)^{name} = \S+\s*$", text), f"{name} pin missing"
+            assert not re.search(rf"(?m)^{name} \?=", text), (
+                f"{name} must not take its pin from the ambient environment"
+            )
+        # The plain assignments must actually resolve to the file values
+        # when the environment disagrees.
+        import os
+        import subprocess
+
+        env = {**os.environ, "RUST_VERSION": "0.0.0-bogus", "UV_VERSION": "0.0.0-bogus"}
+        out = subprocess.run(
+            ["make", "--no-print-directory", "-p"],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+        assert out.returncode == 0, out.stderr
+        assert "RUST_VERSION = 1.99.1" in out.stdout
+        assert "UV_VERSION = 0.13.10" in out.stdout
 
     def test_biome_pin_aligned_across_makefile_ci_and_schema(self) -> None:
         """Biome version must match in Makefile, CI helper, and biome.json.
@@ -2775,7 +4161,7 @@ class TestCiPins:
         linters.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        m = re.search(r"(?m)^BIOME_VERSION\s*\?=\s*(\S+)\s*$", text)
+        m = re.search(r"(?m)^BIOME_VERSION\s*=\s*(\S+)\s*$", text)
         assert m is not None, "BIOME_VERSION missing from Makefile"
         helper = (ROOT / "tools" / "ci_install_biome.sh").read_text(encoding="utf-8")
         ci_biome = re.search(r'(?m)^BIOME_VERSION="(\d+\.\d+\.\d+)"$', helper)
@@ -2799,6 +4185,129 @@ class TestCiPins:
         assert "SKIPPED-biome: not on PATH" in hook, (
             "bare SKIPPED token names no reason; the skip must say why"
         )
+        assert "SKIPPED-biome: launcher present but broken" in hook
+        # Only CI's pre-commit job installs biome (the lint job never runs
+        # it), so every Makefile skip line must name that job as owner.
+        assert "CI's pre-commit job installs it" in text
+        # Presence alone is not the probe: a broken biome on PATH
+        # (wrapper stub, missing runtime) passes ``command -v`` while
+        # the dashboard-JS hook still errors, so warn-biome must run
+        # it and name the broken launcher, like warn-shellcheck.
+        warn_biome = text.split("\nwarn-biome:\n", 1)[1].split("\n\n", 1)[0]
+        assert "biome --version" in warn_biome, "warn-biome must probe a present biome runs"
+        assert "SKIPPED-biome:" in warn_biome and "broken" in warn_biome
+        # biome.json selects the includes and rules the hook runs, so a
+        # config-only edit must trigger the hook, not slip past it.
+        assert "biome\\.json" in hook, "biome hook files must cover biome.json"
+        assert "dashboard_assets" in hook, "biome hook files must cover the shipped JS"
+        # biome.json includes the shipped .mjs pair, so an edit to either
+        # must trigger the hook: dashboard_assets.py alone did not select
+        # them (the hook matches staged paths), and a lint error in a
+        # shipped chunk passed the commit stage untouched.
+        assert "dashboard_(app|views)" in hook, (
+            "biome hook files must cover the shipped dashboard .mjs pair"
+        )
+        # The Makefile carries the biome recipes, so a recipe-only edit
+        # (a changed flag) must re-run this same check at the commit
+        # stage instead of passing locally untouched.
+        assert "Makefile" in hook, "biome hook files must cover the Makefile recipes"
+        # tools/ci_install_biome.sh carries the BIOME_VERSION pin the
+        # cache key and installer verify; a pin bump there triggered no
+        # hook, so a broken pin passed pre-commit until CI's job ran.
+        assert "ci_install_biome" in hook, (
+            "biome hook files must cover the installer carrying the pin"
+        )
+        # The hook must check the whole includes set, not the staged
+        # files alone: dashboard scripts import each other
+        # (dashboard_dom.mjs), so checking only the named file leaves
+        # its importers unchecked on a helper-only edit.
+        assert "pass_filenames: false" in hook, (
+            "biome hook must ignore staged filenames and check the includes set"
+        )
+        assert "exec biome check' --" in hook, (
+            'biome hook must run `biome check` over biome.json includes, not "$@"'
+        )
+        # `make biome` installs the CLI; `make biome-check` is the only
+        # discoverable local gate (help- and warn-biome-adjacent) and
+        # `make biome-format` / `make fix` are the only write paths, so
+        # a drifted dashboard .mjs names its fix instead of failing
+        # `make check` with a bare biome diff. Both keep the skip shape:
+        # warn without the pin, blocking only where CI installs it.
+        assert "\nbiome-check:" in text and "\nbiome-format:" in text
+        assert "make biome-check" in text and "make biome-format" in text
+        assert "biome-format" in _makefile_prereqs("fix")
+        for target in ("biome-check:", "biome-format:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            assert "SKIPPED-biome" in recipe, target
+
+    def test_biome_format_check_target_runs_in_make_all(self) -> None:
+        """Dashboard-JS gate must be runnable without pre-commit (``make all`` owns it).
+
+        Only ``make check`` (pre-commit) ran biome, so a contributor on the
+        documented `make lint`/`make all` loop got no biome verdict until
+        the hook or CI ran, and `make help` named no biome check target.
+        `biome-format-check` mirrors `clang-format-check`: warns and skips
+        without biome, runs in `all` (not `check`, where the hook already
+        runs the same check), and warns up front in `all` like the C gates.
+        """
+        assert "biome-format-check" in _makefile_prereqs("all")
+        assert "biome-format-check" not in _makefile_prereqs("check")
+        assert "warn-biome" in _makefile_prereqs("all")
+        text = MAKEFILE.read_text(encoding="utf-8")
+        recipe = text.split("\nbiome-format-check:\n", 1)[1].split("\n\n", 1)[0]
+        assert "biome check" in recipe
+        assert "SKIPPED-biome:" in recipe
+
+    def test_make_all_fails_without_ci_gate_tools(self) -> None:
+        """`make all` claimed CI parity but its C/biome gates warn-skipped.
+
+        clang-format/tidy, the cc/gcc shipped-C compiles and biome each
+        exit 0 when absent, so on a clean clone `make all`/`pr-check`
+        went green having never run them and CI's lint job failed after
+        push. `all` (not `check`/`test-one`, which keep warn-skip for a
+        partial loop) must name every missing tool and fail; the
+        standalone checks keep their skip shape.
+        """
+        assert "ensure-local-gates" in _makefile_prereqs("all")
+        assert "ensure-local-gates" not in _makefile_prereqs("check")
+        assert "ensure-local-gates" not in _makefile_prereqs("test-one")
+        text = MAKEFILE.read_text(encoding="utf-8")
+        phony = text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
+        assert "ensure-local-gates" in phony
+        recipe = text.split("\nensure-local-gates:\n", 1)[1].split("\n\n", 1)[0]
+        for tool in (
+            "clang-format",
+            "clang-tidy",
+            "gcc",
+            "biome",
+            "shellcheck",
+            "yamllint",
+            "pkg-config",
+        ):
+            assert tool in recipe, tool
+        assert "command -v $$tool" in recipe
+        assert "pkg-config --exists json-c" in recipe
+        assert "exit 1" in recipe
+        assert "make lint" in recipe and "test-one" in recipe
+        # Regression runs when tools are absent from PATH.
+        env = {k: v for k, v in os.environ.items() if k != "PATH"}
+        env["PATH"] = "/nonexistent-rebrew-test-dir"
+        make_bin = shutil.which("make") or "/usr/bin/make"
+        result = subprocess.run(
+            [make_bin, "--no-print-directory", "ensure-local-gates"],
+            cwd=str(ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode != 0
+        assert "clang-format" in result.stdout + result.stderr
+        assert "biome" in result.stdout + result.stderr
+        # Broken launchers (found by command -v, failing --version) fail too:
+        # warn-* treats them as present-but-broken and skips, so a
+        # presence-only probe here let make all skip its gates silently.
+        assert "$$tool --version" in recipe and "cc --version" in recipe
 
     def test_native_runner_prerequisites_cover_every_python_matrix_entry(self) -> None:
         import yaml
@@ -2813,6 +4322,69 @@ class TestCiPins:
         assert "pkg-config --modversion json-c" in install["run"]
         for target in ("test", "coverage"):
             assert "ensure-unshare-build" in _makefile_prereqs(target)
+
+    def test_cmake_and_objdump_run_in_ci_test_job(self) -> None:
+        """``cmake``/``objdump``/``clang``-gated tests must not skip in every CI run.
+
+        The generated-toolchain tests skip on ``shutil.which("cmake")``,
+        the objdump COFF-parse test on ``which("objdump")``, the
+        stripped-ELF discovery test on ``which("nm")``/``which("strip")``
+        and the multi-arch cross-compile tests on ``shutil.which("clang")``;
+        without pinned installs and probes those skips hold in every gate
+        while the job stays green, the same shape as the m2c gap above.
+        """
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        install = next(
+            step for step in job["steps"] if "ci_apt_install.sh nasm" in step.get("run", "")
+        )
+        for package in ("cmake", "binutils", "clang"):
+            assert package in install["run"].split(), package
+        assert "cmake --version" in install["run"]
+        assert "objdump --version" in install["run"]
+        assert "nm --version" in install["run"]
+        assert "strip --version" in install["run"]
+        assert "clang --version" in install["run"]
+        # Locally the same skips must be named before the suite (like
+        # warn-clang), not only in the trailing -rs lines: warn-level
+        # preflights on the full-suite gates and in doctor.
+        for target in ("test", "coverage"):
+            assert "warn-cmake" in _makefile_prereqs(target), target
+            assert "warn-objdump" in _makefile_prereqs(target), target
+        # The single-file loop names the same absences up front (like
+        # warn-clang/warn-objconv there): a cmake/objdump test run via
+        # test-one must not read green having skipped without the
+        # SKIPPED- line the full gates print.
+        for target in ("test-one", "test-failed"):
+            assert "warn-cmake" in _makefile_prereqs(target), target
+            assert "warn-objdump" in _makefile_prereqs(target), target
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        assert "SKIPPED-cmake:" in makefile
+        assert "SKIPPED-objdump:" in makefile
+        assert "SKIPPED-strip:" in makefile
+        # objconv has no apt package and tools/objconv/ is gitignored, so
+        # CI cannot install it: the step names the skip instead.
+        assert "SKIPPED-objconv:" in install["run"]
+        assert "tools/objconv/objconv" in install["run"]
+        # None of the other optional tools is installed either: the step
+        # names each absence instead of leaving it to the -rs lines.
+        # openssl is the exception: pinned and probed above, so its
+        # test must not read green having never run (noble ships it).
+        for skipped in (
+            "SKIPPED-pdbutil:",
+            "SKIPPED-kuna:",
+            "SKIPPED-mingw:",
+            "SKIPPED-diec:",
+        ):
+            assert skipped in install["run"], skipped
+        assert "openssl" in install["run"]
+        assert "SKIPPED-openssl:" not in install["run"]
+        helper = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
+        assert "[cmake]=" in helper
+        assert "[binutils]=" in helper
+        assert "[clang]=" in helper
+        assert "[openssl]=" in helper
 
     def test_native_runner_preflight_names_missing_development_files(self, tmp_path: Path) -> None:
         result = subprocess.run(
@@ -2834,9 +4406,9 @@ class TestCiPins:
         CI relaxes AppArmor and probes `unshare --user --map-root-user true`
         before the suite; locally the same denial only became a skip inside
         test_unshare.py, so a green run hid that the namespace tests never
-        exercised the helper. The local probe warns by name (never
-        hard-fails, so Alpine/offline hosts without unshare stay runnable)
-        and names the sysctl fix docs/TOOLCHAIN.md documents.
+        exercised the helper. The probe now fails a denied run (``make
+        test-one`` stays soft via ``warn-unshare-build``) and names the
+        sysctl fix docs/TOOLCHAIN.md documents.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         recipe = text.split("ensure-unshare-build:\n", 1)[1].split(
@@ -2845,6 +4417,8 @@ class TestCiPins:
         assert "unshare --user --map-root-user true" in recipe
         assert "kernel.apparmor_restrict_unprivileged_userns" in recipe
         assert "SKIPPED-unshare:" in recipe
+        denied = recipe.split("SKIPPED-unshare:", 1)[1]
+        assert "exit 1" in denied.split("fi;")[0], "denied probe must fail, not warn green"
 
     @pytest.mark.parametrize(
         ("key_exists", "set_exit", "probe_exit", "expected"),
@@ -2861,7 +4435,9 @@ class TestCiPins:
         setup = next(step for step in steps if step["name"] == "Enable native namespace tests")
         assert "if" not in setup
         assert steps.index(setup) < next(
-            i for i, step in enumerate(steps) if step.get("run") in {"make test", "make coverage"}
+            i
+            for i, step in enumerate(steps)
+            if (step.get("run") or "").strip().endswith(("make test", "make coverage"))
         )
         stubs = """
 sysctl() {
@@ -2929,9 +4505,132 @@ unshare() {
         assert "command -v vnu" in text
         assert "warn-vnu" in _makefile_prereqs("test")
         assert "warn-vnu" in _makefile_prereqs("coverage")
+        # A launcher on PATH whose jar is gone (symlink to the cache
+        # install, jar removed) passes ``command -v`` while every HTML
+        # test still skips: warn-vnu must probe it runs, not just exists.
+        warn_vnu = text.split("\nwarn-vnu:\n", 1)[1].split("\n\n", 1)[0]
+        assert "vnu --version" in warn_vnu, "warn-vnu must probe a present launcher runs"
+        assert "SKIPPED-vnu:" in warn_vnu
+        assert "broken" in warn_vnu
+        # `make test` and `make coverage` are full-suite gates: the
+        # multi-arch assemblies skip without clang, so the same
+        # warn-level preflight names that skip there too (test-one
+        # already warns; see test_one's prereqs).
+        assert "warn-clang" in _makefile_prereqs("test")
+        assert "warn-clang" in _makefile_prereqs("coverage")
+        # The warn line must name every file a missing clang skips:
+        # test_drop_dead_casts is whole-module skipif'd on clang, so
+        # naming only test_multi_arch_p0 read as that file ran.
+        warn_clang = text.split("\nwarn-clang:\n", 1)[1].split("\n\n", 1)[0]
+        assert "tests/test_drop_dead_casts.py" in warn_clang
+        assert "tests/test_multi_arch_p0.py" in warn_clang
+        # The OMF-to-COFF tests skip without objconv in every gate (CI
+        # installs none; the vendored binary is gitignored), so every gate
+        # names that skip up front like warn-vnu/warn-clang instead of
+        # leaving only the -rs line at the bottom of a long log.
+        assert "warn-objconv" in _makefile_prereqs("test")
+        assert "warn-objconv" in _makefile_prereqs("coverage")
+        assert "warn-objconv" in _makefile_prereqs("test-one")
+        # The other optional host tools the suite skipif-gates on
+        # (llvm-pdbutil, kuna, MinGW gcc, openssl, diec) get the same
+        # full-suite naming, and stay out of the soft single-file loop.
+        for warn in ("warn-pdbutil", "warn-kuna", "warn-mingw", "warn-openssl", "warn-diec"):
+            assert warn in _makefile_prereqs("test"), warn
+            assert warn in _makefile_prereqs("coverage"), warn
+            assert warn not in _makefile_prereqs("test-one"), warn
+        # warn-pdbutil must name only the file that actually skips:
+        # test_pdb_info.py monkeypatches shutil.which, so listing it as
+        # skipping read green while its fakes ran (and blurred which
+        # coverage a missing llvm-pdbutil really removes).
+        warn_pdbutil = text.split("\nwarn-pdbutil:\n", 1)[1].split("\n\n", 1)[0]
+        assert "tests/test_pdb_export.py" in warn_pdbutil
+        assert "tests/test_pdb_info.py monkeypatches" in warn_pdbutil
+        # Each MinGW-dependent test gates on a different binary set, so
+        # warn-mingw names its skip per test: a joint "no gcc" line
+        # stayed silent when one gcc was present and the other test
+        # (or the gcc+nm+strip discovery test) still skipped.
+        warn_mingw = text.split("\nwarn-mingw:\n", 1)[1].split("\n\n", 1)[0]
+        assert "i686-w64-mingw32-gcc" in warn_mingw
+        assert "tests/test_data_layout.py" in warn_mingw
+        assert "x86_64-w64-mingw32-gcc" in warn_mingw
+        assert "tests/test_native_strict_dispatch.py" in warn_mingw
+        assert "x86_64-w64-mingw32-nm" in warn_mingw
+        assert "x86_64-w64-mingw32-strip" in warn_mingw
+        assert "tests/test_discover.py" in warn_mingw
+        ci_text = CI_YML.read_text(encoding="utf-8")
+        assert "tests/test_data_layout.py) skips in this job" in ci_text
+        assert "tests/test_native_strict_dispatch.py) skips in this job" in ci_text
+        assert "tests/test_discover.py) skips in this job" in ci_text
+        # The sibling recompile-toolchains checkout gates the same way:
+        # the catalog cases skip without it (tests/test_toolchain.py),
+        # the vendored MSVC 1.52 compile cases skip without its media
+        # (tests/test_msvc16.py) and the Delphi case without its image
+        # (tests/test_delphi16.py). Full gates name that skip up front
+        # (CI names it too; see the SKIPPED-toolchains pin below), and
+        # the single-file loop stays soft like diec.
+        assert "warn-toolchains" in _makefile_prereqs("test")
+        assert "warn-toolchains" in _makefile_prereqs("coverage")
+        assert "warn-toolchains" not in _makefile_prereqs("test-one")
+        warn_toolchains = text.split("\nwarn-toolchains:\n", 1)[1].split("\n\n", 1)[0]
+        assert "tests/test_toolchain.py" in warn_toolchains
+        assert "tests/test_msvc16.py" in warn_toolchains
+        assert "tests/test_delphi16.py" in warn_toolchains
+        assert "SKIPPED-toolchains:" in CI_YML.read_text(encoding="utf-8")
         # Single-file loop stays soft, like nasm and bun: the HTML tests skip
         # on their own, so unrelated work does not need the jar.
         assert "warn-vnu" not in _makefile_prereqs("test-one")
+        # The BinSync files skipif on git whole-module; every suite gate
+        # names that skip up front instead of leaving only the -rs line.
+        assert "warn-git" in _makefile_prereqs("test")
+        assert "warn-git" in _makefile_prereqs("coverage")
+        assert "warn-git" in _makefile_prereqs("test-one")
+        warn_git = text.split("\nwarn-git:\n", 1)[1].split("\n\n", 1)[0]
+        assert "tests/test_binsync_cli.py" in warn_git
+        assert "tests/test_binsync_init.py" in warn_git
+        # Presence alone is not the probe: a broken launcher on PATH
+        # (wrapper stub, missing runtime) passes ``command -v`` while
+        # the gated tests/hooks still skip or fail unseen, so the
+        # warn- probes for git/shellcheck/yamllint must run them.
+        assert "git --version" in warn_git, "warn-git must probe a present git runs"
+        assert "broken" in warn_git
+        # Same probe for the other optional host tools: their tests skip
+        # on ``shutil.which`` alone, so a broken stub on PATH read as
+        # present while every gated test skipped unnamed. openssl has
+        # no ``--version`` (it prints usage, rc 0 either way), so its
+        # probe is ``openssl version``.
+        for warn, probe in (
+            ("warn-pdbutil", "llvm-pdbutil --version"),
+            ("warn-kuna", "kuna --version"),
+            ("warn-mingw", "x86_64-w64-mingw32-gcc --version"),
+            ("warn-openssl", "openssl version"),
+            ("warn-diec", "diec --version"),
+        ):
+            recipe = text.split(f"\n{warn}:\n", 1)[1].split("\n\n", 1)[0]
+            assert probe in recipe, f"{warn} must probe a present binary runs"
+            assert "broken" in recipe, warn
+        for warn, probe in (
+            ("warn-shellcheck", "shellcheck --version"),
+            ("warn-yamllint", "yamllint --version"),
+        ):
+            recipe = text.split(f"\n{warn}:\n", 1)[1].split("\n\n", 1)[0]
+            assert probe in recipe, f"{warn} must probe a present binary runs"
+            assert "broken" in recipe, warn
+        # Doctor names it too, beside the hard ensure-git failure.
+        assert "warn-git" in text.split("\ndoctor:\n", 1)[1].split("\n\n", 1)[0]
+        # The drift-gate case skips without jq (CI installs it); name it
+        # in every suite gate and in doctor the same way.
+        assert "warn-jq" in _makefile_prereqs("test")
+        assert "warn-jq" in _makefile_prereqs("coverage")
+        assert "warn-jq" in _makefile_prereqs("test-one")
+        warn_jq = text.split("\nwarn-jq:\n", 1)[1].split("\n\n", 1)[0]
+        assert "tests/test_ci_pins.py" in warn_jq
+        # Presence alone is not the probe: a broken jq on PATH (wrapper
+        # stub, missing runtime) passes ``command -v`` while the
+        # drift-gate case still cannot run it, so warn-jq must run it
+        # and name the broken launcher, like warn-git.
+        assert "jq --version" in warn_jq, "warn-jq must probe a present jq runs"
+        assert "broken" in warn_jq
+        assert "warn-jq" in text.split("\ndoctor:\n", 1)[1].split("\n\n", 1)[0]
         # The warning has to end in something runnable, and the pins live in
         # the CI helper, so the local target wraps it rather than restating
         # the URL and sha256 the helper already asserts.
@@ -2958,6 +4657,50 @@ unshare() {
         assert "warn-java" in _makefile_prereqs("vnu")
         assert "warn-java" in _makefile_prereqs("setup")
         assert "warn-java" in text.split("for check in", 1)[1].split("do \\", 1)[0]
+        # Presence alone is not the pin: a drifted JDK runs the pinned
+        # vnu jar with different behaviour while every read stays green,
+        # so warn-java names the CI openjdk-21 payload like warn-clang.
+        recipe = text.split("\nwarn-java:\n", 1)[1].split("\n\n", 1)[0]
+        assert "java -version" in recipe
+        assert "openjdk-21" in recipe
+        assert "WARNING:" in recipe
+
+    def test_clang_family_warns_on_version_drift(self) -> None:
+        """warn-clang/-format/-tidy name the CI payload, not just presence.
+
+        CI installs clang/clang-format/clang-tidy at pinned noble
+        versions; locally the warn targets checked only that the binary
+        existed, so a drifted clang (different assembly, formatting or
+        analysis verdicts) read as the same coverage while CI ran the
+        pin. Each warns on a version line off the CI payload.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for target, needle in (
+            ("warn-clang", "Ubuntu clang version 18."),
+            ("warn-clang-format", "Ubuntu clang-format version 18."),
+            ("warn-clang-tidy", "LLVM version"),
+            ("warn-gcc", "13."),
+        ):
+            recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
+            assert needle in recipe, target
+            assert "WARNING:" in recipe, target
+            assert "tools/ci_apt_install.sh" in recipe, target
+            # Empty version output is a broken launcher, not drift-free:
+            # the ``""`` branch must name the skip, not pass silently.
+            assert "launcher present but broken" in recipe, target
+        # warn-java reads ``java -version`` the same way: empty output
+        # names the broken launcher instead of passing silently.
+        warn_java = text.split("\nwarn-java:\n", 1)[1].split("\n\n", 1)[0]
+        assert "launcher present but broken" in warn_java
+        # warn-cmake/warn-objdump only checked ``command -v``; a broken
+        # stub passed that while the gated tests still skipped unnamed.
+        for target, probe in (
+            ("warn-cmake", "cmake --version"),
+            ("warn-objdump", "objdump --version"),
+        ):
+            recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
+            assert probe in recipe, target
+            assert "launcher present but broken" in recipe, target
 
     def test_pr_check_installs_the_built_wheel(self) -> None:
         """The wheel smoke install is a CI gate; pr-check has to run it locally.
@@ -2998,6 +4741,10 @@ unshare() {
             "PYTHONNOUSERSITE=1 \\\n\t  .venv-pkg/bin/python tools/smoke_wheel_install.py" in recipe
         )
         assert "PYTHONNOUSERSITE=1 \\\n\t  .venv-pkg/bin/rebrew --help" in recipe
+        # `uv venv` creates the smoke interpreter: like the sync/install
+        # lines it must run scrubbed, or ambient UV_PYTHON/UV_CACHE_DIR
+        # create a venv the pin does not describe.
+        assert "PYTHONNOUSERSITE=1 \\\n\t  uv venv --managed-python --offline" in recipe
 
     def test_wibo_download_is_pinned(self) -> None:
         """``download_wibo`` must not fetch a floating ``latest`` release.
@@ -3035,14 +4782,34 @@ unshare() {
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "command -v git" in text
         assert "command -v curl" in text
+        assert "command -v tar" in text
         assert "ensure-git" in _makefile_prereqs("clone-resembl")
         assert "ensure-git" in _makefile_prereqs("setup")
         assert "warn-curl" in _makefile_prereqs("biome")
         assert "warn-curl" in _makefile_prereqs("vnu")
         assert "warn-curl" in _makefile_prereqs("setup")
+        assert "warn-tar" in _makefile_prereqs("vnu")
+        assert "warn-tar" in _makefile_prereqs("setup")
         doctor_line = next(line for line in text.splitlines() if "for check in" in line)
         assert "ensure-git" in doctor_line
         assert "warn-curl" in doctor_line
+        assert "warn-tar" in doctor_line
+
+    def test_gcc_is_preflighted_for_the_sanitizer_check(self) -> None:
+        """``make c-sanitizer-check`` compiles with gcc, not cc: it skips
+        itself when gcc is absent, so a host with only a clang cc passed
+        ``make check``/``make all`` locally while CI's lint job (which
+        installs build-essential) ran the ASan/UBSan gate. Doctor and
+        ``make check`` must name gcc up front, like clang-tidy.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "command -v gcc" in text
+        assert "warn-gcc" in _makefile_prereqs("check")
+        doctor_line = next(line for line in text.splitlines() if "for check in" in line)
+        assert "warn-gcc" in doctor_line
+        recipe = text.split("\nwarn-gcc:\n", 1)[1].split("\n\n", 1)[0]
+        assert "sanitizer check" in recipe
+        assert "SKIPPED-gcc:" in recipe
 
     def test_doctor_covers_every_preflight(self) -> None:
         """``make doctor`` is the one-shot version of the per-target preflights.
@@ -3110,12 +4877,15 @@ unshare() {
         )
 
     def test_project_uv_targets_preflight_resembl(self) -> None:
-        """A project ``uv run`` without ``../resembl`` must name the clone fix.
+        """Hard ``ensure-resembl`` only where the similarity group resolves.
 
-        ``ensure-resembl`` was gated only on ``setup``/``audit``, so a fresh
-        clone's first ``make lint`` or ``make test-one`` died inside uv
-        (path-dep resolution, leaving a half-created default-groups
-        ``.venv``) naming neither the sibling nor ``make clone-resembl``.
+        ``ensure-resembl`` was first gated only on ``setup``/``audit``, then
+        on every project ``uv run``. The blanket gate was wrong: a clean
+        archive without ``../resembl`` syncs and runs ``pytest``/``ruff``
+        fine (default groups never resolve the path dep), so day-to-day
+        targets carry the soft ``warn-resembl`` like a missing nasm in
+        ``test-one``. Their recipes pass ``--no-default-groups`` so uv
+        cannot half-create a venv against the missing sibling either.
         Artifact targets run ``--no-project``/``--no-sources`` and stay
         sibling-free by construction. The venv probes (``ensure-extras``,
         ``ensure-test-extras``, ``warn-test-extras``) run ``--no-sync`` over an
@@ -3134,13 +4904,26 @@ unshare() {
             "warn-test-extras",
             "warn-uv-version",
         }
-        for target in sorted(_makefile_uv_targets() - sibling_free):
+        hard_gated = {"setup", "audit", "types", "test", "coverage", "release-check"}
+        soft_gated = _makefile_uv_targets() - sibling_free - hard_gated
+        text = MAKEFILE.read_text(encoding="utf-8")
+        recipe = text.split("\nwarn-resembl: ensure-uv\n", 1)[1].split("\n\n", 1)[0]
+        assert "SKIPPED-resembl" in recipe and "exit 1" not in recipe, (
+            "warn-resembl must warn, never fail the default-group loop"
+        )
+        for target in sorted(hard_gated):
             assert "ensure-resembl" in _makefile_prereqs(target), (
-                f"make {target} runs project uv without ensure-resembl"
+                f"make {target} resolves the similarity group without ensure-resembl"
             )
+            assert "warn-resembl" not in _makefile_prereqs(target), target
+        for target in sorted(soft_gated):
+            prereqs = _makefile_prereqs(target)
+            assert "warn-resembl" in prereqs, f"make {target} runs project uv without warn-resembl"
+            assert "ensure-resembl" not in prereqs, target
         for target in sorted(sibling_free):
             if target in _makefile_uv_targets():
                 assert "ensure-resembl" not in _makefile_prereqs(target), target
+                assert "warn-resembl" not in _makefile_prereqs(target), target
 
     def test_uv_pin_fails_on_version_drift(self) -> None:
         """warn-uv-version must exit 1 on a mismatch, not warn and ship.
@@ -3162,6 +4945,12 @@ unshare() {
         recipe = text.split("\nwarn-uv-version:", 1)[1].split("\nensure-resembl:", 1)[0]
         assert "exit 1" in recipe
         assert "ERROR: uv" in recipe
+        # ensure-uv must probe that a present uv runs, not only exists:
+        # every recipe shells out to ``uv run``, so a broken stub that
+        # passed ``command -v`` failed opaquely in the first recipe.
+        ensure_uv = text.split("\nensure-uv:\n", 1)[1].split("\n\n", 1)[0]
+        assert "uv --version" in ensure_uv
+        assert "launcher present but broken" in ensure_uv
         result = subprocess.run(
             ["make", "--no-print-directory", "warn-uv-version", "UV_VERSION=9.9.9"],
             cwd=ROOT,
@@ -3177,6 +4966,94 @@ unshare() {
         """The derived set must not silently go empty and pass the gate above."""
         discovered = _makefile_uv_targets()
         assert {"test", "test-one", "types", "build", "release-check", "sdist-check"} <= discovered
+
+    def test_dev_group_gates_install_their_own_binaries(self) -> None:
+        """``--no-default-groups`` alone leaves a clean clone without ruff/pytest.
+
+        ``uv run --no-default-groups`` syncs no default groups, so a fresh
+        checkout with no ``.venv`` from ``make setup`` has neither ruff nor
+        pytest: ``make lint`` fails with "Failed to spawn: ruff" and
+        ``make platforms`` with "No module named pytest", naming neither
+        the missing venv nor the fix. CI never sees it because its sync
+        steps install the default groups first; ``make test-one`` already
+        spelled ``--group dev``, so the day-to-day gates now mirror it.
+        The documented Windows/macOS ``platforms`` line in CONTRIBUTING
+        carries the same flag or it fails the same way.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for target, binary in (
+            ("lint:", "ruff check ."),
+            ("format:", "ruff format ."),
+            ("format-check:", "ruff format --check ."),
+            ("check:", "pre-commit run --all-files"),
+            ("cli-contract:", "pytest -q -rs"),
+            ("platforms:", "python -m pytest tests/test_platforms.py"),
+            ("gen-skills-check:", "pytest tests/test_skills_sync.py"),
+        ):
+            recipe = text.split("\n" + target, 1)[1].split("\n\n", 1)[0]
+            assert "--no-default-groups --group dev" in recipe, target
+            assert binary in recipe, target
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        assert (
+            "uv run --frozen --managed-python --python 3.15.2 "
+            "--no-default-groups --group dev python -m pytest "
+            "tests/test_platforms.py"
+        ) in contributing
+
+    def test_platforms_spellings_agree_on_the_pinned_interpreter(self) -> None:
+        """``make platforms``, CI, and the no-make line run one interpreter.
+
+        The Makefile pins `--managed-python --python $(PYTHON_PIN)` so a
+        system CPython reporting the same version string (different zlib)
+        cannot silently change what the gate runs; the spelled-out CI step
+        and the CONTRIBUTING no-make line (the Windows/macOS route) spelled
+        a bare `uv run --frozen`, so the same tree ran a different
+        interpreter and dependency set after push than locally. All three
+        spellings now carry the managed pin and the dev group.
+        """
+        import yaml
+
+        recipe = (
+            MAKEFILE.read_text(encoding="utf-8").split("\nplatforms:", 1)[1].split("\n\n", 1)[0]
+        )
+        assert "--managed-python --python $(PYTHON_PIN)" in recipe
+        assert "--no-default-groups --group dev" in recipe
+        pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
+        step = next(s for s in job["steps"] if s["name"] == "Run the platform tests")
+        assert f"--managed-python --python {pin}" in step["run"], step["run"]
+        assert "--no-default-groups --group dev" in step["run"], step["run"]
+
+    def test_precommit_hook_uv_runs_use_the_dev_group(self) -> None:
+        """Hook ``uv run`` lines resolve like the Makefile day-to-day gates.
+
+        Every Makefile gate that spawns a dev-group binary spells
+        ``--no-default-groups --group dev`` so a clone without the sibling
+        ``../resembl`` checkout (or without ``make setup`` yet) runs
+        ``make lint``/``make check`` tools instead of dying inside uv
+        resolving the full lock. The pre-commit hooks spelled a bare
+        ``uv run`` (default groups), so a direct ``pre-commit run`` /
+        installed hook synced a different dependency set than
+        ``make lint`` on the same tree and failed on the missing
+        sibling where the Makefile gate passed; the CI pre-commit job
+        skips the ruff hooks and always clones the sibling, so only
+        local runs saw it. Pin every hook ``uv run`` to the dev group.
+        """
+        import yaml
+
+        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        entries = [
+            (hook["id"], hook["entry"])
+            for repo in config["repos"]
+            for hook in repo.get("hooks", [])
+            if "uv run" in hook.get("entry", "")
+        ]
+        assert entries, "no uv entries scanned in .pre-commit-config.yaml"
+        for hook_id, entry in entries:
+            assert entry.count("uv run") == entry.count("--no-default-groups --group dev"), (
+                hook_id,
+                entry,
+            )
 
     def test_types_preflights_the_prove_extra(self) -> None:
         """Without the extra every angr reference is Any: 39 phantom ty errors, no cause."""
@@ -3228,9 +5105,13 @@ unshare() {
         assert "stages: [manual]" not in hook
         assert "pass_filenames: false" in hook
         # The validator's argparse takes no positional arguments, so a hook
-        # that passed filenames would fail on every run.
+        # that passed filenames would fail on every run. The entry carries
+        # the full ambient scrub (see the header): pin its tail, not the
+        # long `env -u` list, which test_python_gate_entries_pin_standard_mode
+        # counts per `uv run`.
         assert re.search(
-            r"(?m)^\s*entry: uv run --frozen python tools/validate_skill_commands\.py\s*$", hook
+            r"RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS=\"--remap-path-prefix=\$PWD=\.\" RUSTC_WRAPPER=\s*\n\s*RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python\s*\n\s*--python 3\.15\.2 --no-default-groups --group dev python tools/validate_skill_commands\.py",
+            hook,
         )
         config = yaml.safe_load(text)
         validator = next(
@@ -3244,6 +5125,100 @@ unshare() {
         # is one no gate invokes.
         assert "pre-commit run --all-files" in MAKEFILE.read_text(encoding="utf-8")
 
+    def test_skills_ref_hook_covers_rendered_tree(self) -> None:
+        """A rendered `.agents/skills/` SKILL.md edit must validate locally.
+
+        The canonical tree under `src/rebrew/agent-skills/` is the one
+        `skills-ref` named, but this repo checks in (and edits) the
+        rendered copy under `.agents/skills/` too, pinned to the
+        canonical tree by `test_skills_sync`. A broken-frontmatter
+        rendered edit previously selected no hook at the commit stage
+        and only failed later; the same validate command now runs on
+        either tree's SKILL.md (never `references/*.md`, which the
+        validator rejects as not-a-directory).
+        """
+        import yaml
+
+        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        hook = next(h for repo in config["repos"] for h in repo["hooks"] if h["id"] == "skills-ref")
+        pattern = hook["files"]
+        assert re.search(pattern, "src/rebrew/agent-skills/rebrew-workflow/SKILL.md")
+        assert re.search(pattern, ".agents/skills/rebrew-workflow/SKILL.md")
+        assert not re.search(
+            pattern, "src/rebrew/agent-skills/rebrew-workflow/references/round-trip.md"
+        )
+        assert not re.search(pattern, ".agents/skills/rebrew-workflow/references/round-trip.md")
+
+    def test_ruff_config_hook_covers_pyproject_toml(self) -> None:
+        """A ruff-config-only edit must run ruff, not skip both ruff hooks.
+
+        pyproject.toml carries [tool.ruff]/[tool.ruff.format], but it is
+        not a python file: ruff-check/ruff-format (types: [python]) report
+        "(no files to check) Skipped" for it, so a typo'd key (unknown
+        field, bad type) passed locally and only failed CI's `make lint`
+        (`ruff check .`, exit 2). The ruff-config hook names the file and
+        runs both commands over the whole tree; this pin fails if the
+        `files:` pattern or either command drops out, mirroring the
+        .shellcheckrc pin. Whole-tree, not the config file alone: a
+        tightening edit (a newly selected rule, a dropped per-file
+        ignore) parses clean yet flags untouched files, and judging
+        only the config read green until CI's lint job.
+        """
+        text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        hook = text.split("- id: ruff-config\n", 1)[1].split("- id:", 1)[0]
+        assert r"files: ^(pyproject\.toml|ruff\.toml|\.ruff\.toml)$" in hook, (
+            "ruff-config hook files must name every ruff config file"
+            " (pyproject.toml ([tool.ruff] lives there), ruff.toml and"
+            " .ruff.toml, which ruff reads in preference to pyproject)"
+        )
+        # The ambient scrub wraps the entry; compare on whitespace-folded
+        # text so the wrapped `ruff` / `format` split still reads as one command.
+        folded = " ".join(hook.split())
+        assert "ruff check ." in folded and "ruff format --check ." in folded, (
+            "ruff-config must run both commands the lint job runs, over the tree"
+        )
+        assert "pass_filenames: false" in hook, (
+            "ruff-config must not pass the config file as the only input: "
+            "judging it alone misses every tightening edit"
+        )
+
+    def test_ruff_hooks_cover_pyi_stubs(self) -> None:
+        """A stub-only edit must reach ruff locally, not only in CI.
+
+        identify tags ``.pyi`` files ``pyi``, not ``python``, so
+        ``types: [python]`` never passed one to either ruff hook;
+        ``ruff check .`` in CI's ``make lint`` reads stubs, so a broken
+        stub passed every local hook and failed only after push.
+        ``types_or`` is required: ``types: [python, pyi]`` would demand
+        both tags on one file (no file qualifies) and skip everything.
+        """
+        import yaml
+
+        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        hooks = {h["id"]: h for r in config["repos"] for h in r["hooks"]}
+        for hook_id in ("ruff-check", "ruff-format"):
+            assert hooks[hook_id].get("types_or") == ["python", "pyi"], hook_id
+            assert "types" not in hooks[hook_id], hook_id
+
+    def test_ruff_format_hook_checks_without_rewriting(self) -> None:
+        """``ruff-format`` hook must check like CI, not rewrite in place.
+
+        CI's lint job runs ``make lint`` (which depends on
+        ``format-check``: ``ruff format --check``), which fails without
+        mutating the tree. The hook spelled a bare
+        ``ruff format``, so ``make check``/pre-commit rewrote drifted files
+        and failed with "files were modified by this hook" while the same
+        tree passed on rerun — a first-run local failure CI never sees,
+        and dirty state between runs. The fix is ``make format``; the hook
+        only reports, like the ``ruff-config`` hook's ``--check`` half.
+        """
+        import yaml
+
+        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        hooks = {h["id"]: h for r in config["repos"] for h in r["hooks"]}
+        entry = " ".join(hooks["ruff-format"]["entry"].split())
+        assert "ruff format --check" in entry, entry[-200:]
+
     def test_shellcheck_hook_is_installed_before_it_runs(self) -> None:
         """The hook exits 0 without shellcheck, so CI must install it or the gate is silent."""
         text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
@@ -3252,7 +5227,40 @@ unshare() {
         assert "SKIPPED-shellcheck: not on PATH" in hook, (
             "bare SKIPPED token names no reason; the skip must say why"
         )
+        assert "SKIPPED-shellcheck: launcher present but broken" in hook, (
+            "a broken shellcheck on PATH must name its skip like warn-shellcheck does"
+        )
         assert "types: [shell]" in hook
+        # .shellcheckrc is the rule set (enable=all) but carries no
+        # pre-commit shell type, so types:[shell] never passes it to the
+        # shellcheck hook and an rc-only edit triggers nothing locally.
+        # The shellcheckrc hook names it and fails closed, and this pin
+        # fails if a typo'd directive (shellcheck silently ignores
+        # unknown rc keys, dropping enable=all so style-class findings
+        # vanish) or a dropped enable reaches the tree: the gate must
+        # say it weakened, not pass quietly.
+        rc_hook = text.split("- id: shellcheckrc\n", 1)[1].split("- id:", 1)[0]
+        assert r"files: ^\.shellcheckrc$" in rc_hook, (
+            "shellcheckrc hook files must name .shellcheckrc (enable=all lives there)"
+        )
+        assert 'grep -qx "enable=all"' not in rc_hook, (
+            "shellcheckrc hook must not pass on enable=all presence alone:"
+            " a disable= line riding beside it would weaken the gate silently"
+        )
+        assert '"$directives" = "enable=all"' in rc_hook, (
+            "shellcheckrc hook must fail closed unless enable=all is the"
+            " only directive (comments/blanks excluded)"
+        )
+        rc_directives = [
+            line.strip()
+            for line in (ROOT / ".shellcheckrc").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        assert rc_directives == ["enable=all"], (
+            ".shellcheckrc must carry exactly enable=all: shellcheck silently"
+            " ignores a typo'd directive key, so any other content weakens"
+            " the gate with no red step"
+        )
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = next(
             block
@@ -3261,6 +5269,164 @@ unshare() {
         )
         assert "shellcheck" in pre_commit_job
         assert pre_commit_job.index("shellcheck") < pre_commit_job.index("\n          make check")
+        # Probe the binary after install: the hook exits 0 without it, so
+        # an install leaving shellcheck off PATH must fail here, not skip
+        # the gate green.
+        assert "shellcheck --version" in pre_commit_job, (
+            "CI must probe shellcheck after installing it or the hook skips green"
+        )
+
+    def test_shell_syntax_hook_covers_makefile_and_uv_env(self) -> None:
+        """Recipes and workflow/action run blocks parse locally, or the defect ships.
+
+        ``types: [shell]`` never selects the Makefile and no YAML gate
+        parses the shell inside a ``run:`` block, so without this hook
+        an unbalanced ``if`` in any body passes every local gate
+        and fails only when that target/job next runs. The hook
+        parse-checks (full ShellCheck is unsound on make idioms) via
+        ``tools/check_shell_syntax.py``; pin the selector, the tool,
+        and that the extracted bodies actually parse on a clean tree.
+        """
+        text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        hook = text.split("- id: shell-syntax\n", 1)[1].split("- id:", 1)[0]
+        assert (
+            r"files: ^(Makefile|\.pre-commit-config\.yaml|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/[^/]+\.sh)$"
+            in hook
+        ), (
+            "shell-syntax hook must select the Makefile, its own config, composite actions, workflows, tool scripts and its parser"
+        )
+        assert "tools/check_shell_syntax.py" in hook
+        # The entry runs the tool's no-argument default (the parser is
+        # a trigger, not an input check_files accepts); the default
+        # globs every gate file on disk, pinned against disk below.
+        assert "python tools/check_shell_syntax.py' --" in hook
+        assert "SKIPPED-shell-syntax:" in hook, (
+            "a missing parser must name its skip, not pass silently"
+        )
+        from tools.check_shell_syntax import (
+            DEFAULT_GATE_FILES,
+            check_files,
+            extract_yaml_run_blocks,
+        )
+
+        assert {
+            Path("Makefile"),
+            Path(".pre-commit-config.yaml"),
+            UV_ENV_ACTION.relative_to(ROOT),
+            CI_YML.relative_to(ROOT),
+            SYNC_YML.relative_to(ROOT),
+        } <= set(DEFAULT_GATE_FILES)
+        # The tool's default and the hook selector both glob: a .yaml
+        # workflow/action or a tools/ script must be parse-checked
+        # without editing either list, or the selector drift passes
+        # green. Pin the default against every gate file on disk and
+        # the selector against each extension the default globs.
+        from tools.check_shell_syntax import gate_files
+
+        assert set(gate_files(ROOT)) == set(DEFAULT_GATE_FILES), (
+            "gate_files(ROOT) drifted from DEFAULT_GATE_FILES (import-time cwd)"
+        )
+        workflows = ROOT / ".github" / "workflows"
+        actions = ROOT / ".github" / "actions"
+        on_disk = {
+            Path("Makefile"),
+            Path(".pre-commit-config.yaml"),
+            *(path.relative_to(ROOT) for path in (ROOT / "tools").glob("*.sh")),
+            *(path.relative_to(ROOT) for path in workflows.glob("*.y*ml")),
+            *(path.relative_to(ROOT) for path in actions.glob("*/action.y*ml")),
+        }
+        assert set(DEFAULT_GATE_FILES) == on_disk, (
+            "DEFAULT_GATE_FILES drifted from the gate files on disk; "
+            "add the new gate file to Makefile BUILD_INPUTS"
+        )
+        assert ".y(a)?ml" in hook and "tools/[^/]+" in hook, hook
+        assert check_files(list(DEFAULT_GATE_FILES), ROOT) == []
+        # A broken workflow run block must fail the parse, not be skipped
+        # by a selector that only ever looked at the composite action.
+        broken = (
+            "name: x\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    steps:\n"
+            "      - name: Bad\n        shell: bash\n        run: |\n"
+            "          if true; then echo hi\n"
+        )
+        blocks = extract_yaml_run_blocks(broken, Path("ci.yml"))
+        assert blocks and blocks[0][1] == "bash"
+
+    def test_shell_syntax_fails_closed_on_broken_bodies(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Broken, empty, and missing inputs error; none reads as a pass."""
+        from tools.check_shell_syntax import check_files
+
+        (tmp_path / "Makefile").write_text("x:\n\tif true; then echo hi\n", encoding="utf-8")
+        errors = check_files([Path("Makefile")], tmp_path)
+        assert any("syntax error" in e for e in errors), errors
+        (tmp_path / "Makefile").write_text("# no targets\n", encoding="utf-8")
+        errors = check_files([Path("Makefile")], tmp_path)
+        assert any("no shell bodies" in e for e in errors), errors
+        errors = check_files([Path("Makefile")], tmp_path / "missing-root")
+        assert any("unreadable" in e for e in errors), errors
+        (tmp_path / "Makefile").write_text("x:\n\techo hi\n", encoding="utf-8")
+        assert check_files([Path("Makefile")], tmp_path) == []
+        # The same fail-closed contract on a workflow-shaped file, and a
+        # non-sh/bash step is a named skip, never a false POSIX parse.
+        workflow = tmp_path / "ci.yml"
+        workflow.write_text(
+            "name: x\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    steps:\n"
+            "      - name: Bad\n        shell: bash\n        run: |\n"
+            "          if true; then echo hi\n",
+            encoding="utf-8",
+        )
+        errors = check_files([Path("ci.yml")], tmp_path)
+        assert any("syntax error" in e for e in errors), errors
+        workflow.write_text(
+            "name: x\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    steps:\n"
+            "      - name: Win\n        shell: pwsh\n        run: |\n"
+            "          if ($true) { Write-Host hi }\n",
+            encoding="utf-8",
+        )
+        assert check_files([Path("ci.yml")], tmp_path) == []
+        # The gate's own config carries shell in hook entries: a broken
+        # bash -c body there fails the parse, and a non-shell entry is
+        # a named skip (its program runs; there is no shell body).
+        config_path = tmp_path / ".pre-commit-config.yaml"
+        config_path.write_text(
+            "repos:\n  - repo: local\n    hooks:\n"
+            "      - id: bad\n        entry: bash -c 'if true; then echo hi' --\n"
+            "      - id: plain\n        entry: rebrew --version\n",
+            encoding="utf-8",
+        )
+        errors = check_files([Path(".pre-commit-config.yaml")], tmp_path)
+        assert any("syntax error" in e for e in errors), errors
+        config_path.write_text(
+            "repos:\n  - repo: local\n    hooks:\n"
+            "      - id: ok\n        entry: bash -c 'echo hi' --\n"
+            "      - id: plain\n        entry: rebrew --version\n",
+            encoding="utf-8",
+        )
+        assert check_files([Path(".pre-commit-config.yaml")], tmp_path) == []
+        # A .yaml workflow parses the same way (the selector widened past
+        # .yml), and a tools/ script is one whole-file bash body: a broken
+        # conditional in either fails here, not on the next CI run.
+        workflow.write_text(
+            "name: x\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    steps:\n"
+            "      - name: Bad\n        shell: bash\n        run: |\n"
+            "          if true; then echo hi\n",
+            encoding="utf-8",
+        )
+        workflow.rename(tmp_path / "ci.yaml")
+        errors = check_files([Path("ci.yaml")], tmp_path)
+        assert any("syntax error" in e for e in errors), errors
+        script = tmp_path / "helper.sh"
+        script.write_text("#!/usr/bin/env bash\nif true; then echo hi\n", encoding="utf-8")
+        errors = check_files([Path("helper.sh")], tmp_path)
+        assert any("syntax error" in e for e in errors), errors
+        script.write_text("#!/usr/bin/env bash\necho hi\n", encoding="utf-8")
+        assert check_files([Path("helper.sh")], tmp_path) == []
+        # The pwsh skip is named on stderr, not stdout: pre-commit shows
+        # only stderr of a passing hook, so a stdout skip would read as
+        # a silent pass in `make check` (verbose-only otherwise).
+        err = capsys.readouterr().err
+        assert "SKIPPED-shell-syntax" in err, err
 
     def test_yamllint_hook_is_installed_before_it_runs(self) -> None:
         """The YAML gate is only real if CI installs the binary it skips without.
@@ -3274,6 +5440,8 @@ unshare() {
         assert "SKIPPED-yaml: not on PATH" in hook, (
             "bare SKIPPED token names no reason; the skip must say why"
         )
+        assert "SKIPPED-yaml: launcher present but broken" in hook
+        assert "SKIPPED-yaml-config: launcher present but broken" in text
         assert "types: [yaml]" in hook
         # The binary fuzz seed crashes both YAML hooks on decode; dropping
         # either exclude makes `make check` fail on a clean tree.
@@ -3293,6 +5461,37 @@ unshare() {
         )
         assert "yamllint" in pre_commit_job
         assert pre_commit_job.index("yamllint") < pre_commit_job.index("\n          make check")
+        assert "yamllint --version" in pre_commit_job, (
+            "CI must probe yamllint after installing it or the hook skips green"
+        )
+        # .yamllint.yml IS yaml-typed, so this hook receives it, but only as
+        # data: an unknown rule key or bad-typed rule value passes that
+        # check (exit 0) and fails only when a later run loads the file as
+        # config (exit 255), so a broken rule set would reach CI. The
+        # yamllint-config hook names the file and runs yamllint with it as
+        # config; this pin fails if the pattern or the -c run drops out.
+        yml_hook = text.split("- id: yamllint-config\n", 1)[1].split("- id:", 1)[0]
+        assert r"files: ^(Makefile|\.yamllint\.yml|\.pre-commit-config\.yaml)$" in yml_hook, (
+            "yamllint-config hook files must name .yamllint.yml (the rule set lives there),"
+            " Makefile (make check's SKIPPED-yaml scanners read the recipes there), and"
+            " .pre-commit-config.yaml (this hook lints it plus the whole tree)"
+        )
+        assert "yamllint --strict -c .yamllint.yml .yamllint.yml" in yml_hook, (
+            "yamllint-config must run yamllint with the config as config, on itself"
+        )
+        # Whole tree, not the config alone: a tightening edit (a newly
+        # enabled rule) parses clean yet flags untouched YAML, and
+        # judging only .yamllint.yml read green until CI. The fuzz seed
+        # crashes the tree run on decode, so it stays excluded.
+        assert "git ls-files" in yml_hook and "garbage" in yml_hook, (
+            "yamllint-config must re-judge every YAML file on a config edit"
+        )
+        # Distinct token: the generic SKIPPED-yaml line belongs to the data
+        # hook above; reusing it here let a config-only skip read as the
+        # data gate skipping (and vice versa) in a merged log.
+        assert "SKIPPED-yaml-config: not on PATH" in yml_hook, (
+            "yamllint-config skip must not reuse the yamllint data-hook token"
+        )
 
     def test_make_check_names_skipped_hooks_and_c_checks(self) -> None:
         """A skip inside `make check` prints what it skipped and why.
@@ -3308,25 +5507,63 @@ unshare() {
         makefile = MAKEFILE.read_text(encoding="utf-8")
         recipe = makefile.split("\ncheck:", 1)[1].split("\n#", 1)[0]
         assert "SKIPPED-hooks:" in recipe
+        # A SKIP env must also name that `make check` itself adds no
+        # gate for the skipped hooks (SKIPPED-check-hooks), not only
+        # that pre-commit skipped them.
+        assert "SKIPPED-check-hooks:" in recipe
         # The shellcheck/yamllint/biome hooks self-skip (exit 0 with their
         # own line) exactly like the C checks; the recipe names them too.
         assert "SKIPPED-shellcheck:" in recipe
         assert "SKIPPED-yaml:" in recipe
+        # The yamllint-config hook self-skips under its own token; the
+        # SKIPPED-yaml line above names only the data hook, so without
+        # this line a yamllint-less `make check` log never says the
+        # `.yamllint.yml` rule set itself went unchecked.
+        assert "SKIPPED-yaml-config:" in recipe
         assert "SKIPPED-biome:" in recipe
         assert "SKIPPED-clang-format:" in recipe
         assert "SKIPPED-clang-tidy:" in recipe
-        assert "SKIPPED-c-unoptimized:" in recipe
-        assert "SKIPPED-c-sanitizer:" in recipe
+        # Under SKIP=clang-config (the CI pre-commit job) the recipe must
+        # not also warn the tools are missing: those gates are not run by
+        # `make check` at all, and the warn-* prerequisites name the skip.
+        assert '*",clang-config,"*' in recipe
+        warn_fmt = makefile.split("\nwarn-clang-format:\n", 1)[1].split("\n\n", 1)[0]
+        warn_tidy = makefile.split("\nwarn-clang-tidy:\n", 1)[1].split("\n\n", 1)[0]
+        assert "SKIPPED-clang-config:" in warn_fmt and "SKIPPED-clang-config:" in warn_tidy
+        # The compile modes are not `check` prerequisites (see the
+        # c-*-check prereq pins): the recipe names them under one
+        # SKIPPED-c-checks line instead of running them; never make
+        # them prerequisites without also re-owning the duplicate build.
+        assert "SKIPPED-c-checks:" in recipe
+        assert "SKIPPED-c-unoptimized:" not in recipe
+        assert "SKIPPED-c-optimized:" not in recipe
+        assert "SKIPPED-c-sanitizer:" not in recipe
+        assert "SKIPPED-unshare:" in recipe
+        # The ty hook hard-fails without the sibling/extras (make types
+        # preflights them), so the recipe probes them up front, names the
+        # skip with the fix, and adds ty to this run's SKIP instead of
+        # failing the hook late after every other hook passed.
+        assert "SKIPPED-ty:" in recipe
+        assert "ensure-resembl ensure-extras" in recipe
+        assert 'SKIP="$${SKIP:-}"' in recipe
         assert "SKIPPED-pre-push: $$missing" in recipe
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
-        assert "SKIPPED-hooks: ruff-check,ruff-format,ty" in pre_commit_job
+        assert "SKIPPED-hooks: ruff-check,ruff-format,ruff-config,ty" in pre_commit_job
+        assert "SKIPPED-check-hooks:" in pre_commit_job
+        assert "SKIPPED-clang-config:" in pre_commit_job
+        # The lint job owns each compile mode once; this job must name
+        # the skip instead of silently recompiling them via `make check`.
+        assert "SKIPPED-c-checks:" in pre_commit_job
+        assert "c-unoptimized-check" in pre_commit_job
+        assert "c-optimized-check" in pre_commit_job
+        assert "c-sanitizer-check" in pre_commit_job
 
     def test_make_check_names_pre_push_skips_under_any_skip_env(self) -> None:
         """``make check`` must name its pre-push skips even when SKIP is set.
 
         The CI pre-commit job runs ``make check`` with
-        ``SKIP=ruff-check,ruff-format,ty``. The old recipe suppressed the
+        ``SKIP=ruff-check,ruff-format,ruff-config,ty,clang-config``. The old recipe suppressed the
         ``SKIPPED-pre-push`` naming whenever ``SKIP`` was non-empty, so that
         job's log never named ``pytest,idempotency-check`` as not run by
         ``make check`` (only the SKIPPED-hooks line printed). The recipe now
@@ -3339,6 +5576,10 @@ unshare() {
         assert 'missing=""' in recipe
         assert 'missing="pytest"' in recipe
         assert "SKIPPED-pre-push: $$missing" in recipe
+        # The hint must not claim `make test` exercises idempotency-check:
+        # it does not (CI runs it as its own step), so following it left
+        # that half of the named skip unexercised.
+        assert "'make idempotency-check' to exercise idempotency-check" in recipe
         assert 'if [ "$${SKIP:-}" ]; then :;' not in recipe
 
     def test_test_one_keeps_per_test_times(self) -> None:
@@ -3348,9 +5589,10 @@ unshare() {
         `gen-skills-check`, coverage shards) keeps ``--durations`` plus a
         junit record under ``build/coverage``; ``test-one`` was the only one
         spelled bare, so a growing test in the edit loop left only a log
-        line. The defaults precede ``$(FLAGS)`` so a caller's
-        ``--junitxml=``/``--durations=`` in FLAGS still wins (pytest keeps
-        the last value), and the record path is overridable.
+        line. ``$(FLAGS)`` follows every default so a caller's
+        ``--junitxml=``/``--durations=``/``--tb=``/``-q`` in FLAGS still
+        wins (pytest keeps the last value), and the record path is
+        overridable.
         """
         makefile = MAKEFILE.read_text(encoding="utf-8")
         recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
@@ -3360,6 +5602,9 @@ unshare() {
         assert "mkdir -p build/coverage" in recipe
         assert recipe.index("--junitxml=$(TEST_ONE_JUNITXML)") < recipe.index("$(FLAGS)"), (
             "FLAGS junitxml must be able to override the default record"
+        )
+        assert recipe.index("--tb=short") < recipe.index("$(FLAGS)"), (
+            "FLAGS --tb must be able to override the default short form"
         )
 
     def test_test_one_refuses_empty_target(self) -> None:
@@ -3375,7 +5620,98 @@ unshare() {
         assert '[ -z "$(T)" ]' in recipe
         assert "make test-one needs a target" in recipe
         assert "For the full suite use 'make test'." in recipe
-        assert recipe.index('[ -z "$(T)" ]') < recipe.index("pytest $(T)")
+        assert recipe.index('[ -z "$(T)" ]') < recipe.index('pytest "$$@"')
+        # Bare `make test-one` must refuse the same way: a `T ?=` default
+        # file made the documented no-argument refusal a silent run of a
+        # file the caller never named (CONTRIBUTING.md promises it refuses).
+        assert re.search(r"(?m)^T \?=\s*$", makefile), "T must have no default value"
+        assert "bare `make test-one` refuses" in (ROOT / "CONTRIBUTING.md").read_text(
+            encoding="utf-8"
+        )
+
+    def test_lint_covers_format_check(self) -> None:
+        """``make lint`` must run the formatter check CI runs.
+
+        CI's lint job runs ``make lint`` only: ``lint`` depends on
+        ``format-check``, so one command covers both halves (a former
+        contributor-only ``make lint`` passed while ``format-check``
+        failed after push). A separate ``make format-check`` step
+        re-ran that dependency verbatim — same verdict, second wall
+        time on the critical chain — so the job must not spell it.
+        """
+        assert "format-check" in _makefile_prereqs("lint")
+        ci = CI_YML.read_text(encoding="utf-8")
+        lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
+        assert "make lint" in lint_job
+        assert "make format-check" not in lint_job, (
+            "lint job re-runs format-check verbatim; `make lint` already depends on it"
+        )
+
+    def test_documented_uv_run_lines_pin_the_managed_interpreter(self) -> None:
+        """Copy-paste ``uv run`` lines execute on the interpreter CI runs.
+
+        The Makefile gates pin ``--managed-python --python $(PYTHON_PIN)``
+        so a system CPython reporting the same version string cannot change
+        the gate; the documented one-off lines in STYLE/DEVELOPMENT/
+        ADDING_A_COMMAND and the ``tools/`` docstring one-offs spelled a
+        bare ``uv run --frozen``, which syncs the default groups on
+        whatever interpreter uv discovers. Align them on the
+        ``.python-version`` pin, as CONTRIBUTING's no-make platforms
+        line already does.
+        """
+        pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        for rel in (
+            "docs/STYLE.md",
+            "docs/DEVELOPMENT.md",
+            "docs/ADDING_A_COMMAND.md",
+            "docs/PERFORMANCE.md",
+            "docs/FLIRT_SIGNATURES.md",
+            "docs/CORDIS.md",
+            "docs/CORDIS_TUTORIAL.md",
+            "docs/TOOLCHAIN.md",
+            "tools/bench_hotpaths.py",
+            "tools/bench_source_scans.py",
+            "tools/validate_skill_commands.py",
+            "tools/sync_decomp_flags.py",
+            "tools/generate_sbom.py",
+            "tools/normalize_sdist.py",
+            "tools/listing_corpus.py",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            # Runnable spellings: a line starting with the command, or a
+            # backticked command token (DEVELOPMENT embeds one mid-sentence).
+            # The prose anti-pattern mention ("Bare `uv run --frozen pytest`
+            # syncs only...") stays exempt.
+            lines = [
+                line
+                for line in text.splitlines()
+                if (
+                    line.lstrip().startswith("uv run --frozen")
+                    or line.lstrip().startswith("uv run --no-project")
+                    or "`uv run --frozen" in line
+                    or "uv run --no-project" in line
+                    or "uv run --frozen" in line
+                )
+                and "Bare `uv run" not in line
+            ]
+            assert lines, rel
+            for line in lines:
+                assert f"--managed-python --python {pin}" in line, (rel, line.strip())
+
+    def test_flirt_guide_pins_the_inspected_revision(self) -> None:
+        """The FLIRTDB quick-start must check out the revision it measured.
+
+        The guide reports a 596-path search at ``c0889810…``; a bare
+        ``git clone`` of the default branch follows HEAD, so the copy-paste
+        quick-start scanned whatever the repo publishes that day while the
+        inventory text described a fixed tree. The example checks out the
+        inspected commit before scanning.
+        """
+        text = (ROOT / "docs" / "FLIRT_SIGNATURES.md").read_text(encoding="utf-8")
+        assert "git -C .scratch/FLIRTDB checkout c0889810e6ec8aea58d9793fbfd3518f6126b8c9" in text
+        assert text.index("git clone https://github.com/Maktm/FLIRTDB.git") < text.index(
+            "git -C .scratch/FLIRTDB checkout c0889810e6ec8aea58d9793fbfd3518f6126b8c9"
+        )
 
     def test_test_one_refuses_option_shaped_target(self) -> None:
         """``make test-one T=-k`` must refuse instead of feeding pytest an option.
@@ -3393,33 +5729,408 @@ unshare() {
         assert "-*)" in recipe
         assert "must be a path or nodeid, not a pytest option" in recipe
         assert "FLAGS=" in recipe
-        assert recipe.index('case "$(T)" in') < recipe.index("pytest $(T)")
+        assert recipe.index('case "$(T)" in') < recipe.index('pytest "$$@"')
+        # A nonexistent path must fail before pytest with usage, not
+        # pytest's bare "file or directory not found" collection error.
+        assert "does not exist (checked" in recipe
+        assert "ls tests/test_*.py" in recipe
+        assert recipe.index("does not exist (checked") < recipe.index('pytest "$$@"')
+        # A bare basename (``T=test_foo.py``) resolves under tests/, so the
+        # natural single-file spelling runs instead of refusing.
+        assert '[ -e "tests/$$t_path" ]' in recipe
+        assert 't_path="tests/$$t_path"' in recipe
+        # A bare nonexistent name (``T=nonexistent``, no slash/``.py``)
+        # missed the path branch above and fell through to pytest's cryptic
+        # "file or directory not found"; the fallthrough branch must name
+        # the same usage before pytest starts.
+        assert "'tests/$$t_path'" in recipe
+        assert recipe.rindex("does not exist (checked") < recipe.index('pytest "$$@"')
+        # A nodeid into an existing file (``T=...::NoSuchClass``) must fail
+        # with the same usage, not pytest's bare "not found: ...::NoSuchClass".
+        assert "does not define" in recipe
+        assert "t_head" in recipe
+        assert recipe.rindex("does not define") < recipe.index('pytest "$$@"')
+        # A parametrized nodeid (``T=...::test_x[STATUS-EXACT]``) must run:
+        # the head check strips the ``[...]`` suffix before grepping, so the
+        # parameter id pytest prints never has to be a defined name. The
+        # full suffix still reaches pytest via ``$$t_item``.
+        assert "cut -d'[' -f1" in recipe
+        assert 't_item="$$t_path::$$t_suffix"' in recipe
+        # A parametrized id containing spaces/parens (e.g. the BLOCKER
+        # round-trip value "register allocation (eax/ecx swap)") must reach
+        # pytest as ONE argument: the targets travel via a newline file
+        # and positional params, never word-splitting. A bare
+        # ``for t_only in $(T)`` splits on the spaces and a string variable
+        # re-splits (or syntax-errors on "(") at the pytest line.
+        assert "t_items_file" in recipe and "read -r t_only" in recipe
+        assert 'pytest "$$@"' in recipe
+        assert "for t_only in $(T)" not in recipe
+
+    def test_test_one_fails_loud_on_zero_collected(self) -> None:
+        """A filter matching nothing must not read as a passing edit loop.
+
+        pytest exits 5 when a ``-k`` filter deselects everything; the
+        recipe keeps that code but names the cause (T/FLAGS/junit) so a
+        wrong filter is visible instead of a bare "119 deselected".
+        """
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
+        assert "collected no tests" in recipe
+        assert "pytest_rc" in recipe
+        assert recipe.index('pytest "$$@"') < recipe.index("pytest_rc")
+        assert recipe.index("collected no tests") < recipe.index("exit $$pytest_rc")
+
+    def test_test_failed_reruns_recorded_failures(self) -> None:
+        """``make test-failed`` reruns ``--lf`` instead of the whole suite.
+
+        ``test``/``test-one`` keep the default cacheprovider, so
+        rebuilding the recorded failures lives behind FLAGS="--lf" on a
+        named T; the loop target turns it into one command, refuses
+        before pytest when lastfailed is absent or empty (else ``--lf``
+        falls back to the full suite), and keeps the same scrubbed env
+        and junit/durations record as test-one, FLAGS last. A stale id
+        (renamed test, parametrize size moved) falls back the same way,
+        so the recipe re-collects the failing files first and refuses
+        when no cached id survives; nodeids is equally stale and proves
+        nothing. The final run names the live ids and truncates
+        lastfailed first: pytest's own pruning drops only selected ids,
+        so a `--lf` run over a mixed live/stale record would pass while
+        leaving the stale tail to refuse the next invocation.
+        """
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        recipe = makefile.split("\ntest-failed:", 1)[1].split("\n\n", 1)[0]
+        assert 'pytest "$$@"' in recipe
+        assert "printf '{}' > .pytest_cache/v/cache/lastfailed" in recipe
+        assert ".pytest_cache/v/cache/lastfailed" in recipe
+        assert "found no recorded failures" in recipe
+        assert "mkdir -p build/coverage" in recipe
+        assert recipe.index(".pytest_cache/v/cache/lastfailed") < recipe.index("printf '{}'")
+        assert recipe.index("--junitxml=$(TEST_ONE_JUNITXML)") < recipe.index("$(FLAGS)")
+        assert "test-failed" in _makefile_prereqs("help") or "make test-failed" in makefile
+        assert "--collect-only" in recipe
+        assert "no longer exist (stale lastfailed" in recipe
+        assert "SKIPPED-stale-failures" in recipe
+        assert recipe.index("--collect-only") < recipe.index('pytest "$$@"')
+        assert recipe.index("printf '{}'") < recipe.index('pytest "$$@"')
+
+    def test_all_warns_before_shipped_c_gates_skip(self) -> None:
+        """``make all`` must name a missing shipped-C tool before its gate skips.
+
+        The five C gates exit 0 with a SKIPPED line when their tool is
+        absent, and their skip lines defer to warn-* targets that
+        ``make check`` carries but ``all`` did not, so a clean ``make
+        all``/``make pr-check`` read as having run gates CI's lint job
+        installs the tools for. ``all`` carries the same warns.
+        """
+        prereqs = _makefile_prereqs("all")
+        for warn in ("warn-clang-format", "warn-clang-tidy", "warn-gcc", "warn-unshare-build"):
+            assert warn in prereqs, warn
 
     def test_clang_format_is_installed_before_make_check(self) -> None:
-        """`make check` skips the C format gate without clang-format.
+        """The lint job installs the C gates' tools; the pre-commit job must not.
 
         Same contract as shellcheck/yamllint: `clang-format-check` warns
-        and exits 0 when the binary is absent, so a pre-commit job that
-        never installs it reports green having never run the gate. The
-        lint job installs it separately; this pins the pre-commit job's
-        own install, before its `make check`.
+        and exits 0 when the binary is absent, so a job that runs the
+        gate without installing it reports green having never run it.
+        The lint job runs both gates directly and installs both tools.
+        The pre-commit job SKIPs the clang-config hook (the only local
+        consumer), so it installs neither binary: apt time for tools no
+        step in that job executes, and a dead install reads as a gate
+        that ran. The hook itself is pinned here too: it must name both
+        gates and both config files, mirroring the ruff-config hook, so
+        a .clang-format/.clang-tidy-only edit re-judges the shipped C
+        instead of triggering no gate at the commit stage.
         """
+        import yaml
+
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = next(
             block
             for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", ci)
             if block.splitlines()[0].strip().rstrip(":") == "pre-commit"
         )
-        assert "clang-format" in pre_commit_job
-        assert pre_commit_job.index(
-            "bash tools/ci_apt_install.sh clang-format"
-        ) < pre_commit_job.index("\n          make check")
-        assert "bash tools/ci_apt_install.sh clang-format" in pre_commit_job
-        assert "clang-tidy" in pre_commit_job
-        assert pre_commit_job.index(
-            "bash tools/ci_apt_install.sh clang-tidy"
-        ) < pre_commit_job.index("\n          make check")
-        assert "bash tools/ci_apt_install.sh clang-tidy" in pre_commit_job
+        assert "ci_apt_install.sh clang-format" not in pre_commit_job
+        assert "ci_apt_install.sh clang-tidy" not in pre_commit_job
+        lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
+        # One consolidated install names both tools on its line.
+        assert "bash tools/ci_apt_install.sh clang-format clang-tidy" in lint_job
+        assert "make clang-format-check" in lint_job
+        assert "make clang-tidy-check" in lint_job
+        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        hooks = {h["id"]: h for r in config["repos"] for h in r["hooks"]}
+        hook = hooks["clang-config"]
+        assert "make --no-print-directory clang-format-check" in hook["entry"]
+        assert "make --no-print-directory clang-tidy-check" in hook["entry"]
+        # Shipped .c/.h edits trigger the hook too: the shipped C
+        # sources are in the files list, and both gates derive their
+        # set from `find src -name '*.c'`, so a C edit reformatting or
+        # breaking its own file must not pass every local hook while
+        # only CI's lint job catches it after push. Headers match too:
+        # clang-tidy reads the headers a shipped source includes, so a
+        # header-only edit must re-judge the includers. Makefile matches
+        # too: the gates' own recipes live there, so a recipe-only edit
+        # that loosened a flag or widened the set must re-run the gates
+        # instead of passing the commit stage untouched.
+        assert hook["files"] == r"^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h))$", hook[
+            "files"
+        ]
+        assert hook["pass_filenames"] is False
+
+    def test_profiling_recipes_use_shipped_standard_mode(self) -> None:
+        """Docs must not prescribe ``python -O`` for profiles/benchmarks.
+
+        The shipped interpreter is standard mode (asserts live); ``-O``
+        strips them repo-wide, so an ``-O`` cProfile measures a different
+        program. Every ``tools/bench_*`` runner refuses ``-O`` outright
+        and labels ``build_mode`` beside its figures; a docs recipe
+        prescribing ``python -O -m cProfile`` as shipped-mode profiling
+        would send the next measurement to the wrong mode with no gate
+        to catch it. Scan the build files and docs that carry recipes
+        (not prose mentions of ``-O`` in the refusal text itself).
+
+        Ambient leak: explicit ``-O`` is the loud case; an exported
+        ``PYTHONOPTIMIZE=1`` silently optimizes any recipe that does not
+        drop it. ``perf stat``/``perf record``, hyperfine of the
+        ``rebrew`` entry point, shell ``time`` of a python/pytest/rebrew
+        command, ``python -m timeit``, and ``-m cProfile`` inherit it
+        with no runner refusal between recipe and figure, so those
+        lines must pin standard mode on the line itself
+        (``PYTHONOPTIMIZE=0`` / ``env -u PYTHONOPTIMIZE``, in any
+        position of an ``env`` chain or assignment list, or inside
+        hyperfine's quoted command).
+        Coverage figures take the same pin: a bare
+        ``python -m slipcover ... -m pytest`` recipe (the
+        ``[tool.slipcover]`` comment's one-off spelling) has no
+        runner refusal in between, so an ambient ``PYTHONOPTIMIZE=1``
+        or explicit ``-O`` would strip asserts and undercount the
+        coverage a floor gate reads. ``tools/coverage_shards.py``
+        refuses ``-O`` for its own entry, so its lines fail closed
+        and need no pin; the bare slipcover spelling and the
+        pyproject comment now pin standard mode on the line.
+        Bench and pytest runners refuse ``-O`` fail-closed, so their
+        lines need no pin; prose ``perf stat`` naming no command and no
+        timed table (``counted retired instructions``) is not a recipe,
+        and prose about holding time is not a ``time`` recipe (only
+        command-position ``time`` counts). A fragment naming its timed
+        command (``on `rebrew status```) or a timed table (``-r 15``
+        beside ``same host:``) is a recipe and needs the pin on the
+        fragment line. An
+        ``export ... PYTHONOPTIMIZE=0`` above a loop counts for the
+        loop body only until a later ``export ... PYTHONOPTIMIZE=[12]``
+        assignment replaces it. Packaged skills join the scanned
+        surfaces: they ship recipes other projects copy verbatim.
+        """
+        surfaces = [
+            MAKEFILE,
+            CI_YML,
+            SYNC_YML,
+            UV_ENV_ACTION,
+            # Globbed, not hand-named: a new workflow or composite
+            # action carrying an unpinned timed recipe (ambient
+            # ``PYTHONOPTIMIZE=1`` or explicit ``-O``) escaped this
+            # ambient-pin check while the sibling bench gate already
+            # globbed workflows. Pin every file on disk instead.
+            *sorted((ROOT / ".github" / "workflows").glob("*.y*ml")),
+            *sorted((ROOT / ".github" / "actions").glob("*/action.y*ml")),
+            ROOT / "README.md",
+            ROOT / "CONTRIBUTING.md",
+            ROOT / "pyproject.toml",
+            *(ROOT / "docs").rglob("*.md"),
+            *(ROOT / "tools").glob("bench_*.py"),
+            *(ROOT / "tools").glob("ci_*.sh"),
+            *(ROOT / "src/rebrew/agent-skills").rglob("*.md"),
+        ]
+        # A recipe is a command line: ``python -O`` / ``python3 -O`` /
+        # ``PYTHONOPTIMIZE=1 python`` before ``-m cProfile``, a bench
+        # runner, or the ``rebrew`` entry point. The refusal/scan text
+        # in this test and the runners names ``-O`` without invoking it
+        # as a profiling command, so match the invocation shape only.
+        recipe = re.compile(
+            r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*"
+            r"\s+(?:-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer|profile)"
+            r"|.*(?:bench_|cProfile|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark))"
+            r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?(?:python3?(?:\.\d+)*|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|coverage)\s+"
+            r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark)"
+        )
+        # Silent-mix recipes: a timed/profiled command whose figure a
+        # gate or record takes, with no fail-closed runner in between.
+        # ``perf stat``/``perf record`` name their command after ``--``,
+        # as the first operand (``perf stat -e ... <cmd>``), or in prose
+        # (``perf stat -e ...`` on ``rebrew status``; a ``perf stat -r N``
+        # fragment whose table names the commands it timed);
+        # hyperfine carries it as a quoted argument; cProfile is the
+        # ``-m cProfile`` module invocation. A backslash-continued
+        # recipe pins mode on its first line, so the check joins
+        # continuations and an ``export ... PYTHONOPTIMIZE=0`` above
+        # the loop counts for the loop body (see ``pinned`` below).
+        timed = re.compile(
+            r"perf\s+(?:stat|record)\b[^`]*?"
+            r"(?:--\s*|(?<=\s)(?:-\S+\s+)*?(?:taskset\s+(?:-\S+\s+)*\S+\s+)?"
+            r"(?:\S*/(?:python3?(?:\.\d+)*|pytest|rebrew)\b|rebrew\b|python3?(?:\.\d+)*\b|uv\b))"
+            r"|`?perf\s+(?:stat|record)\b[^\n]*?\bon\s+`?rebrew\b"
+            r"|`?perf\s+(?:stat|record)\s+-[A-Za-z]*r\s+\d+`?[^\n]*,\s*same\s+host:"
+            r"|\bhyperfine\b[^`]*?(?:rebrew|python|pytest)"
+            r"|-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer|profile)\b"
+            # External sampling profilers and pytest benchmark runs
+            # take the same figure with no runner refusal between
+            # recipe and figure, so an ambient ``PYTHONOPTIMIZE=1``
+            # silently optimizes them like ``perf`` above; they must
+            # pin standard mode on the line. ``py-spy`` is the binary
+            # spelling (``py_spy`` the module), ``--benchmark-only``
+            # the pytest-benchmark spelling. ``viztracer`` joins the
+            # profiler list: it times the command named after its
+            # flags (``viztracer -o out.json python x.py`` or with
+            # ``--``), so an ambient export silently strips asserts.
+            r"|\b(?:py[-_]spy|viztracer|memray|scalene|line_profiler|pyinstrument|valgrind)\b[^`\n]*?(?:rebrew|python)"
+            r"|\b(?:python3?(?:\.\d+)*\s+-m\s+pytest|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*\s+-m\s+pytest|pytest)\b[^`\n]*?--benchmark(?:-only)?\b"
+            # Bare slipcover only: ``tools/coverage_shards.py`` refuses
+            # ``-O`` for its own entry (like the bench runners), so its
+            # lines fail closed and need no pin; a bare
+            # ``python -m slipcover ... -m pytest`` has no refusal in
+            # between and must pin standard mode on the line.
+            r"|-m\s+slipcover\b"
+            # ``coverage run`` figures (bare or ``-m coverage run``):
+            # same pin requirement as slipcover, which the bench gate
+            # already fails closed under explicit ``-O``.
+            r"|-m\s+coverage\s+run\b|\bcoverage\s+run\b[^`\n]*?(?:rebrew|python|pytest|-m\b)"
+            # Shell ``time`` timing a python/pytest/rebrew command, and
+            # ``python -m timeit``: same figure, same silent mix. The
+            # ``time`` keyword only counts at command position (line
+            # start, after a backtick, ``;``, ``|`` or ``$(``, optionally
+            # behind a bare wrapper word such as ``command``/``nice`` or
+            # an ``env``/wrapper assignment chain before ``time``) so
+            # prose about holding time stays exempt.
+            # ``command``/``nice``/``env FOO=1`` themselves wrap a shell
+            # ``time`` keyword the same way they wrap executables, so
+            # ``command time rebrew …``/``nice time rebrew …``/
+            # ``env FOO=1 time rebrew …`` timed shipped code unpinned
+            # while the keyword-only shape never matched. ``command
+            # -v`` prints a path and runs nothing, so it stays clean.
+            # Wrappers (``uv run``, ``env``, ``taskset``) between
+            # ``time`` and the timed command count too, as does a
+            # versioned interpreter. ``timeout`` wraps the timed
+            # command the same way (``time timeout 60 python …``,
+            # ``time timeout -k 5 60s rebrew …``): its duration and
+            # options sit between ``time`` and the command, so the
+            # adjacent-only shape never matched and an ambient export
+            # silently optimized the timed run.
+            r"|(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
+            r"(?:(?:command|nice)\s+(?![-]\S+\s+)(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
+            r"|env\s+(?:(?:-\S+|[\w.=]+)\s+)*?(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*))?"
+            r"(?:time\s+(?:-p\s+)?|(?:\S*/)?time\s+(?:-\S+\s+)*?)"
+            r"(?:(?:\S*/)?time\s+(?:-\S+\s+)*?)?"
+            r"(?:timeout\s+(?:(?:-\S+(?:\s+\S+)?\s+)*?)?\S+\s+)?"
+            r"(?:(?:\S*/)?(?:python3?(?:\.\d+)*|pytest|rebrew)\b"
+            r"|(?:uv\s+run\b|env\b|taskset\b|nice\b|command\b)[^|;&]*?"
+            r"\b(?:python3?(?:\.\d+)*|pytest|rebrew)\b)"
+            r"|\b(?:python3?(?:\.\d+)*\s+-m\s+timeit|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*\s+-m\s+timeit)\b"
+            r"|\btimeit\b[^`\n]*?(?:rebrew|python)"
+        )
+        # A pin in any ``env`` chain slot (``env -u FOO -u PYTHONOPTIMIZE``,
+        # ``env FOO=1 PYTHONOPTIMIZE=0``), any assignment position, or
+        # inside hyperfine's quoted command (``"PYTHONOPTIMIZE=0 ...rebrew"``).
+        standard_pin = re.compile(r"env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b")
+        offenders = []
+        for path in surfaces:
+            if not path.is_file():
+                continue
+            lines = path.read_text(encoding="utf-8").splitlines()
+            # Join backslash continuations: env pins sit on the first
+            # physical line of a multi-line recipe.
+            joined: list[tuple[int, str]] = []
+            buf = ""
+            start = 1
+            for lineno, line in enumerate(lines, 1):
+                if not buf:
+                    start = lineno
+                buf += line
+                if line.rstrip().endswith("\\"):
+                    buf = buf.rstrip()[:-1] + " "
+                    continue
+                joined.append((start, buf))
+                buf = ""
+            if buf:
+                joined.append((start, buf))
+            exported_standard = False
+            for lineno, line in joined:
+                # A later optimized assignment replaces an earlier
+                # standard export for every recipe after it. The mode
+                # is CPython's (``_pythonoptimize_mode``): ``=yes`` /
+                # ``=0junk`` optimize just like ``=1``, and only a true
+                # standard value pins.
+                if re.search(r"^\s*export\b", line):
+                    if _pythonoptimize_mode(line) == "optimized":
+                        exported_standard = False
+                    elif _pythonoptimize_mode(line) == "standard":
+                        exported_standard = True
+                if recipe.search(line):
+                    offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
+                    continue
+                if timed.search(line) and not (
+                    standard_pin.search(line)
+                    or _pythonoptimize_mode(line) == "standard"
+                    or exported_standard
+                ):
+                    offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
+        assert not offenders, "optimized-mode profiling recipes:\n" + "\n".join(offenders)
+
+    def test_python_gate_entries_pin_standard_mode(self) -> None:
+        """Every Python-running gate entry drops ambient ``PYTHONOPTIMIZE``.
+
+        ``make check`` scrubs it before ``pre-commit run``, but a direct
+        ``pre-commit run`` / installed hook inherits the caller's export;
+        ``PYTHONOPTIMIZE=1`` then strips asserts and ``__debug__``
+        branches from the gate tools (detect_cycles, check_layering,
+        validate_skill_commands) — the same silent mode mix the Makefile
+        scrubs for its own recipes. The toolchain-sync workflow likewise
+        ran ``rebrew`` verdict code unscrubbed. Pin the scrub on each
+        entry so a new Python hook cannot reintroduce the mix silently.
+        """
+        import yaml
+
+        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        entries = [
+            hook["entry"]
+            for repo in config["repos"]
+            for hook in repo.get("hooks", [])
+            # `--managed-python` is a uv interpreter pin, not a Python
+            # invocation: ruff/agentskills are native binaries needing no
+            # scrub (see .pre-commit-config.yaml header). Match a real
+            # interpreter/tool invocation instead of any `python` substring.
+            if re.search(r"(?:^|[\s'\"])(?:python3?)\b", hook.get("entry", ""))
+        ]
+        assert entries, "no python entries scanned in .pre-commit-config.yaml"
+        for entry in entries:
+            if "make " in entry or "make --" in entry:
+                continue  # Makefile recipes scrub their own env.
+            assert "-u PYTHONOPTIMIZE" in entry, entry
+        # Direct `uv run` entries (ruff/agentskills included: uv itself
+        # reads the ambient knobs) carry the Makefile's full ambient
+        # scrub, not only PYTHONOPTIMIZE: an exported UV_CACHE_DIR to a
+        # dead path or UV_INDEX_URL away from the lock breaks/shadows a
+        # direct `pre-commit run` while `make check` stays green. Every
+        # `uv run` invocation in the entry must sit behind an `env -u`
+        # scrub naming UV_CACHE_DIR and PYTHONPATH.
+        uv_entries = [
+            hook["entry"]
+            for repo in config["repos"]
+            for hook in repo.get("hooks", [])
+            if "uv run" in hook.get("entry", "")
+        ]
+        assert uv_entries, "no uv entries scanned in .pre-commit-config.yaml"
+        for entry in uv_entries:
+            assert entry.count("uv run") == entry.count("-u UV_CACHE_DIR"), entry
+            assert entry.count("uv run") == entry.count("-u PYTHONPATH"), entry
+            assert entry.count("uv run") == entry.count("-u PYTHONOPTIMIZE"), entry
+        sync = SYNC_YML.read_text(encoding="utf-8")
+        for line in sync.splitlines():
+            if "uv run" in line and "rebrew" in line:
+                assert "env -u PYTHONOPTIMIZE" in line, line
+        # The verdict run also pins the reproducible clock/locale/hash
+        # seed the Makefile recipes and ci.yml export, so its bytes do
+        # not depend on the runner's clock or locale.
+        assert 'export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"' in sync
+        assert "export TZ=UTC LC_ALL=C PYTHONHASHSEED=0" in sync
 
     def test_shipped_c_compiles_unoptimized_in_a_gate(self) -> None:
         """The shipped C helper must build at -O0 in a gate, not only -O2.
@@ -3435,12 +6146,22 @@ unshare() {
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "c-unoptimized-check" in _makefile_prereqs("all")
-        assert "c-unoptimized-check" in _makefile_prereqs("check")
+        assert "c-unoptimized-check" not in _makefile_prereqs("check")
         recipe = text.split("\nc-unoptimized-check:\n", 1)[1].split("\n\n", 1)[0]
         assert "-O0" in recipe
-        assert "-fsyntax-only" in recipe
+        # Full code generation, not -fsyntax-only: syntax-only stops
+        # before the backend, so an -O0-only codegen error or compiler
+        # crash would pass the gate unchecked. The object lands in a
+        # temp dir, so the gate still installs nothing.
+        assert "-fsyntax-only" not in recipe
+        assert " -c " in recipe
+        assert "mktemp -d" in recipe
+        assert '-o "$$tmp/' in recipe
         assert "env -u CPATH" in recipe
         assert "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)" in recipe
+        assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in recipe
+        assert "-ffile-prefix-map=$(CURDIR)=." in recipe
+        assert "-fdebug-prefix-map=$(CURDIR)=." in recipe
         assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
         shipped = {p.name for p in (ROOT / "src").rglob("*.c")}
         assert shipped, "no shipped C source under src/"
@@ -3481,7 +6202,10 @@ unshare() {
         assert shipped, "no shipped C source under src/"
         for target in ("clang-format-check", "clang-tidy-check"):
             assert target in _makefile_prereqs("all"), target
-            assert target in _makefile_prereqs("check"), target
+            # Not `check` prerequisites: the clang-config hook runs both
+            # on a config or shipped-.c edit, and a prerequisite
+            # would pay each twice on exactly that edit.
+            assert target not in _makefile_prereqs("check"), target
             recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
             assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe, target
             if target == "clang-tidy-check":
@@ -3491,6 +6215,109 @@ unshare() {
                 ), target
             for name in shipped:
                 assert name not in recipe, f"{name} hard-coded in {target}"
+
+    def test_c_fast_edit_loop_is_wired_unoptimized(self) -> None:
+        # The edit loop for shipped C is ``make c-fast``: -O0 compile of
+        # one shipped source (C_SRC=<file>, default the shipped binary;
+        # C_SRC=all reuses c-unoptimized-check), link+usage smoke only
+        # for the shipped binary, one named test. It must stay
+        # discoverable (help line + .PHONY) and install nothing: no cp
+        # into the tree, no -O2/-O1 in the loop recipe, no helper cache.
+        text = MAKEFILE.read_text(encoding="utf-8")
+        phony = text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
+        assert "c-fast" in phony
+        assert "make c-fast" in text.split("\nhelp:", 1)[1].split("\n\n", 1)[0]
+        recipe = text.split("\nc-fast:", 1)[1].split("\n# Per-source compile cost", 1)[0]
+        assert "c-unoptimized-check" in recipe
+        assert "C_SRC=all" in recipe or '"$(C_SRC)" = "all"' in recipe
+        assert "C_SRC ?=" in text
+        assert "test-one" in recipe
+        assert "cc -O0" in recipe
+        assert "mktemp -d" in recipe
+        assert " -O1" not in recipe and " -O2" not in recipe, recipe
+        assert "cp " not in recipe and "install " not in recipe, recipe
+        assert "compiler/cache" not in recipe
+
+    def test_c_compile_cost_records_per_source_cpu(self) -> None:
+        """Per-source C compile cost must be recorded, not guessed.
+
+        ``tools/c_compile_cost.py`` compiles each shipped C source at
+        -O0 and -O2 to a temp dir, records child CPU + wall per source,
+        and ``--check`` blocks >25% CPU growth vs a baseline (new and
+        removed sources listed only). The Makefile target and the CI
+        lint job must both run it, and the tool must refuse -O figures.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "c-compile-cost" in text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
+        recipe = text.split("\nc-compile-cost:", 1)[1].split("\nc-unoptimized-check:", 1)[0]
+        assert "tools/c_compile_cost.py" in recipe
+        assert "--check" in recipe
+        assert "C_COMPILE_BASELINE" in recipe
+        tool = (ROOT / "tools/c_compile_cost.py").read_text(encoding="utf-8")
+        assert "RUSAGE_CHILDREN" in tool
+        assert "def growth_report" in tool
+        assert '"-O0"' in tool and '"-O2"' in tool
+        # The measured compile carries the same reproducibility pins as
+        # the Makefile C gates, and strips the same ambient knobs, so a
+        # caller env cannot change the timings it records.
+        assert "-ffile-prefix-map=" in tool
+        assert "-fdebug-prefix-map=" in tool
+        assert "-fmacro-prefix-map=" in tool
+        assert "-fno-ident" in tool
+        assert "-Wdate-time" in tool
+        assert "SOURCE_DATE_EPOCH" in tool
+        assert "BUILD_PATH_PREFIX_MAP" in tool
+        assert "ZERO_AR_DATE" in tool
+        lint_job = (
+            CI_YML.read_text(encoding="utf-8").split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
+        )
+        assert "make c-compile-cost" in lint_job
+        # One bare check plus one deliberate refresh per lint run: the
+        # check blocks >25% growth against the checked-in baseline,
+        # the refresh-plus-diff fails on any smaller drift. A second
+        # bare check would only re-measure against the same baseline.
+        assert lint_job.count("make c-compile-cost\n") == 1, lint_job
+        assert lint_job.count("make c-compile-cost") == 2, lint_job
+
+    def test_c_compile_cost_baseline_is_checked_in(self) -> None:
+        """The blocking compile-cost baseline must be a committed file.
+
+        ``build/`` is gitignored, so a baseline refreshed only under
+        ``build/c-compile-baseline.json`` could never be committed:
+        ``--check`` against it exits 2 (missing file) on every clean
+        checkout and the >25% CPU budget blocks nothing. The baseline
+        therefore lives checked-in at ``tools/c-compile-baseline.json``
+        (the only baseline record); the Makefile default checks that
+        file, ``C_COMPILE_REFRESH=1`` regenerates it in place for a
+        reviewable commit, and CI refreshes then diffs it so drift
+        fails the lint job. Every row names its compiler, flags and
+        sample count so cost verdicts stay tied to the timed build.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "C_COMPILE_BASELINE ?= tools/c-compile-baseline.json" in text
+        assert "--check" in text
+        baseline = ROOT / "tools/c-compile-baseline.json"
+        assert baseline.is_file(), "checked-in compile-cost baseline missing"
+        assert not (ROOT / "tests/fixtures/c-compile-baseline.json").exists()
+        import json as _json
+
+        rows = _json.loads(baseline.read_text(encoding="utf-8"))
+        assert isinstance(rows, list) and rows, "baseline must be a non-empty row list"
+        for row in rows:
+            assert row["mode"] in ("-O0", "-O2")
+            assert isinstance(row["cpu_seconds"], (int, float)) and row["cpu_seconds"] > 0
+            assert row["cc_version"]
+            assert row["flags"]
+            assert row["samples"] > 0
+        ci = CI_YML.read_text(encoding="utf-8")
+        lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
+        assert "make c-compile-cost C_COMPILE_REFRESH=1" in lint_job
+        assert "git diff --exit-code -- tools/c-compile-baseline.json" in lint_job
+        assert (
+            "build/c-compile-baseline.json" not in lint_job
+            and "build/c-compile-baseline.json" not in text
+        )
+        assert "c-compile-cost" in _makefile_prereqs("all")
 
     def test_c_unoptimized_check_runs_in_the_lint_job(self) -> None:
         """The -O0 gate must run in CI, not only under local `make all`.
@@ -3507,26 +6334,125 @@ unshare() {
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         assert "make c-unoptimized-check" in lint_job
         assert lint_job.index(
-            "bash tools/ci_apt_install.sh pkg-config libjson-c-dev"
-        ) < lint_job.index("          make c-unoptimized-check")
+            "bash tools/ci_apt_install.sh clang-format clang-tidy pkg-config libjson-c-dev"
+        ) < lint_job.index("make c-unoptimized-check")
+
+    def test_shipped_c_compiles_optimized_in_a_gate(self) -> None:
+        """Every shipped C source must compile at -O2 in a gate, from the graph.
+
+        ``compiler/unshare.py`` builds ``unshare_runner.c`` at ``-O2`` with
+        ``-D_FORTIFY_SOURCE=2``; ``c-unoptimized-check`` only compiles
+        at ``-O0`` without fortify and ``c-sanitizer-check`` links at
+        ``-O1`` with sanitizers, so an ``-O2``-only error (fortify, link,
+        hardening flags) reached the first unshare-backend build first —
+        and the native unshare tests that would catch it skip where
+        namespaces are unavailable. Pin the find-derived set (a second
+        shipped .c must not miss the shipped mode), the compile-only
+        branch for non-binary sources, the shipped flags, the temp-dir
+        output (the gate installs nothing), the usage-exit smoke, and the
+        wiring into ``all`` and the CI lint job (`check` repeats no mode);
+        run the gate itself when cc/pkg-config/json-c are present.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "c-optimized-check" in _makefile_prereqs("all")
+        assert "c-optimized-check" not in _makefile_prereqs("check")
+        recipe = text.split("\nc-optimized-check:\n", 1)[1].split("\n\n", 1)[0]
+        assert "-O2" in recipe
+        assert "-D_FORTIFY_SOURCE=2" in recipe
+        # Every shipped flag, read from unshare.py's build list, must
+        # appear in the gate: a hardening flag dropped from the recipe
+        # (or added to the shipped build without reaching the gate)
+        # would otherwise pass on -O2/fortify alone while no longer
+        # exercising the shipped mode.
+        shipped_src = (ROOT / "src/rebrew/compiler/unshare.py").read_text(encoding="utf-8")
+        for flag in (
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fstack-protector-strong",
+            "-fPIE",
+            "-pie",
+            "-Wl,-z,relro,-z,now",
+            "-Wl,-z,noexecstack",
+            "-fcf-protection",
+            "-ffile-prefix-map=",
+            "-fdebug-prefix-map=",
+            "-fmacro-prefix-map=",
+            "-fno-ident",
+            "-Wdate-time",
+            "-Wl,--build-id=none",
+            "-s",
+        ):
+            assert f'"{flag}"' in shipped_src or f'"{flag}...' in shipped_src, flag
+            assert flag in recipe, f"shipped flag {flag} missing from c-optimized-check"
+        assert "pkg-config --cflags --libs json-c" in recipe
+        assert "unshare_runner.c" in recipe
+        assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
+        assert "-c" in recipe
+        assert '-o "$$tmp/runner"' in recipe
+        assert "env -u CPATH" in recipe
+        assert "LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)" in recipe
+        assert '[ "$$rc" -eq 125 ]' in recipe
+        # Exit 125 alone is ambiguous (every helper error path exits
+        # 125): the smoke must also require the usage line, so a
+        # helper that exits 125 without printing usage fails here.
+        assert '"usage: rebrew-unshare"' in recipe
+        assert "helper usage run did not print usage" in recipe
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
+        step = next(step for step in job["steps"] if step["name"] == "C optimized check")
+        assert "make c-optimized-check" in step["run"]
+        install = next(step for step in job["steps"] if step["name"] == "Install C gate host tools")
+        assert "pkg-config libjson-c-dev" in install["run"]
+        assert job["steps"].index(install) < job["steps"].index(step)
+        if not (
+            shutil.which("cc")
+            and shutil.which("pkg-config")
+            and subprocess.run(["pkg-config", "--exists", "json-c"], capture_output=True).returncode
+            == 0
+        ):
+            pytest.skip("cc/pkg-config/json-c not available")
+        result = subprocess.run(
+            ["make", "--no-print-directory", "c-optimized-check"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=ROOT,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "unshare_runner.c" in result.stdout
+        assert "usage: rebrew-unshare" in result.stdout
 
     def test_json_c_headers_are_installed_before_clang_tidy(self) -> None:
         """clang-tidy parses `unshare_runner.c`, which includes `<json-c/json.h>`.
 
         Without libjson-c-dev the header is missing and `clang-tidy-check`
-        fails with a compiler error (run 47753778610). The lint job runs the
-        gate as its own step; the pre-commit job runs it inside `make check`,
-        whose `c-unoptimized-check` also needs pkg-config and json-c or it
-        warns and skips.
+        fails with a compiler error (run 47753778610). The lint job installs
+        the headers in its one consolidated C-gate install step before the
+        gate. The pre-commit job no longer runs the gate at all
+        (clang-config is SKIPPED there), so it installs neither clang-tidy
+        nor the headers.
         """
         ci = CI_YML.read_text(encoding="utf-8")
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
-        tidy = lint_job.index("          make clang-tidy-check")
-        assert "libjson-c-dev" in lint_job[:tidy].rsplit("- name:", 1)[1]
+        tidy = lint_job.index("make clang-tidy-check")
+        install = lint_job[:tidy].index("Install C gate host tools")
+        assert "libjson-c-dev" in lint_job[install:tidy]
+        # Both C gates warn-and-skip without their binary, so the install
+        # step must probe each: an install leaving clang-format off PATH
+        # would otherwise read green having never run the format gate.
+        assert "clang-format --version" in lint_job[install:tidy]
+        assert "clang-tidy --version" in lint_job[install:tidy]
+        # The three compile modes warn-and-skip without gcc/pkg-config/
+        # json-c, so the install must probe those inputs too (the test
+        # job already probes cc + pkg-config --modversion json-c).
+        assert "gcc --version" in lint_job[install:tidy]
+        assert "pkg-config --modversion json-c" in lint_job[install:tidy]
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
-        check = pre_commit_job.index("\n          make check")
-        install = "bash tools/ci_apt_install.sh clang-tidy pkg-config libjson-c-dev"
-        assert install in pre_commit_job[:check]
+        assert "libjson-c-dev" not in pre_commit_job
+        assert "clang-tidy" not in pre_commit_job.split("make check")[0].rsplit("- name:", 1)[-1]
 
     def test_every_tracked_yaml_passes_the_configured_rules(self) -> None:
         """`.yamllint.yml` is the rule set; the tree must already pass it.
@@ -3562,6 +6488,11 @@ unshare() {
             ]
             if _is_text(p)
         ]
+        # Non-vacuity: both root configs are tracked text files, so an
+        # empty target list means the ROOT/glob wiring broke — yamllint
+        # must not be handed nothing and pass.
+        assert ROOT / ".pre-commit-config.yaml" in targets
+        assert ROOT / ".yamllint.yml" in targets
         result = subprocess.run(
             ["yamllint", "--strict", "-f", "parsable", *[str(p) for p in targets]],
             capture_output=True,
@@ -3606,7 +6537,7 @@ unshare() {
         """
         import yaml
 
-        skipped = {"ruff-check", "ruff-format", "ty"}
+        skipped = {"ruff-check", "ruff-format", "ruff-config", "ty", "clang-config"}
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  # Package build:", 1)[0]
         match = re.search(r"(?m)^\s*SKIP: (?P<ids>[^\n#]+)$", pre_commit_job)
@@ -3618,11 +6549,17 @@ unshare() {
         assert not skipped - ids, f"SKIP names hooks the config no longer defines: {skipped - ids}"
         # Every Ruff/ty target the lint job runs is one of the skipped hooks, so the
         # pre-commit job never re-runs a gate rather than dropping one.
-        # `make clang-format-check` is not a pre-commit hook; the lint job runs it
-        # directly, and `make check` / `make all` run it locally.
+        # `make clang-format-check` is the lint job's directly and the
+        # clang-config hook's locally (the hook is in the skip set above,
+        # so this job never re-runs it); `make check` / `make all` run it
+        # locally.
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
-        for target in ("make lint", "make format-check", "make types", "make clang-format-check"):
+        # `make format-check` is reached through `make lint`'s
+        # prerequisite, not spelled as its own step (see
+        # test_lint_covers_format_check), so it must not appear here.
+        for target in ("make lint", "make types", "make clang-format-check"):
             assert target in lint_job, target
+        assert "make format-check" not in lint_job
 
     def test_pre_commit_job_installs_only_what_its_hooks_need(self) -> None:
         """The extras exist for the ty hook, and this job skips ty.
@@ -3644,7 +6581,7 @@ unshare() {
 
         ci = CI_YML.read_text(encoding="utf-8")
         job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  # Package build:", 1)[0]
-        installs = re.findall(r"(?m)^\s*run: bash tools/ci_uv_sync\.sh (.*)$", job)
+        installs = re.findall(r"(?m)^\s*(?:run: )?bash tools/ci_uv_sync\.sh (.*)$", job)
         # Retried by the helper (run 46510346097): still no extra.
         assert installs == ["--locked"], installs
 
@@ -3657,10 +6594,10 @@ unshare() {
         # rebrew, so a hook added to the skip list is the only way the install
         # shape has to change.
         config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
-        skipped = {"ruff-check", "ruff-format", "ty"}
+        skipped = {"ruff-check", "ruff-format", "ruff-config", "ty", "clang-config"}
         ran = [h for r in config["repos"] for h in r["hooks"] if h["id"] not in skipped]
         assert "angr" not in str(ran) and "claripy" not in str(ran)
-        assert re.search(r"(?m)^\s*SKIP: ruff-check,ruff-format,ty$", job)
+        assert re.search(r"(?m)^\s*SKIP: ruff-check,ruff-format,ruff-config,ty,clang-config$", job)
 
     @pytest.mark.parametrize(
         "path",
@@ -3688,6 +6625,7 @@ unshare() {
             if not line.lstrip().startswith("#")
             for match in re.finditer(r"\buv run\s+(\S+)", line)
         ]
+        # leading flag scan: --managed-python/--python may follow --frozen
         # A workflow delegates to the Makefile / tools/ and may legitimately
         # carry no `uv run` at all; the guard is that none is lock-unsafe.
         if path.suffix == ".yml":
@@ -3716,6 +6654,69 @@ class TestCiAptInstall:
         assert "--no-install-recommends" in text
         # Success is proven by the required capability, not apt's exit code alone.
         assert "is still unavailable" in text
+        # A job installing in several steps reuses lists fresher than an
+        # hour instead of refreshing before every step; the reuse prints
+        # itself, and lists at or past that age still refresh.
+        assert "apt lists fresh (<60 min): reusing without update" in text
+        assert "-mmin -60" in text
+
+    def test_default_jdk_pin_covers_the_openjdk_payload(self) -> None:
+        """default-jdk is a metapackage: its pin alone floats the payload.
+
+        ``default-jdk=2:1.21-75+exp1`` resolves openjdk-21-jdk at whatever
+        noble-updates is current (21.0.3 -> 21.0.13.1 without the pin
+        moving), so the helper must install and verify the payload
+        packages at exact versions and refuse the available fast path when
+        the payload row is off-pin.
+        """
+        text = self.HELPER.read_text(encoding="utf-8")
+        assert "[default-jdk]=2:1.21-75+exp1" in text
+        assert "openjdk-21-jdk=21.0.13.1+2-1~24.04.1" in text
+        assert "openjdk-21-jdk-headless=21.0.13.1+2-1~24.04.1" in text
+        assert "openjdk-21-jre=21.0.13.1+2-1~24.04.1" in text
+        assert '[default-jdk]="openjdk-21-jdk"' in text
+        assert "APT_PINS_EXTRA" in text
+        assert "pinned_specs" in text
+
+    def test_every_metapackage_pin_covers_its_payload(self) -> None:
+        """Every metapackage pin names its payload packages.
+
+        ``build-essential``, ``clang``, ``clang-format``, ``clang-tidy``,
+        ``pkg-config``, ``cmake``, ``binutils``, ``jq`` and
+        ``libjson-c-dev`` resolve their payloads (``gcc-13``, ``clang-18``,
+        ``cmake-data``, ``pkgconf`` …) at whatever noble-updates is
+        current, so a compiler or helper bump moved the build with every
+        pin green -- the same drift the default-jdk payload pin closed.
+        Each row must expand (APT_PINS_EXTRA) and verify
+        (APT_PINS_VERIFIED) at exact versions.
+        """
+        text = self.HELPER.read_text(encoding="utf-8")
+        for payload in (
+            "gcc-13=13.3.0-6ubuntu2~24.04.1",
+            "g++-13=13.3.0-6ubuntu2~24.04.1",
+            "libc6-dev=2.39-0ubuntu8.12",
+            "clang-18=1:18.1.3-1ubuntu1",
+            "clang-format-18=1:18.1.3-1ubuntu1",
+            "clang-tidy-18=1:18.1.3-1ubuntu1",
+            "pkgconf=1.8.1-2build1",
+            "cmake-data=3.28.3-1build7",
+            "binutils-x86-64-linux-gnu=2.42-4ubuntu2.11",
+            "libjq1=1.7.1-3ubuntu0.24.04.3",
+            "libjson-c5=0.17-1build1",
+        ):
+            assert payload in text, payload
+        for verified in (
+            '[build-essential]="gcc-13"',
+            '[clang]="clang-18"',
+            '[clang-format]="clang-format-18"',
+            '[clang-tidy]="clang-tidy-18"',
+            '[pkg-config]="pkgconf"',
+            '[cmake]="cmake-data"',
+            '[binutils]="binutils-x86-64-linux-gnu"',
+            '[jq]="libjq1"',
+            '[libjson-c-dev]="libjson-c5"',
+        ):
+            assert verified in text, verified
 
     def test_helper_names_a_missing_privilege_or_package_manager(self) -> None:
         """A host without apt-get (or sudo, when not root) fails every retry
@@ -3799,17 +6800,23 @@ class TestCiAptInstall:
                 f"{path.name}: call tools/ci_apt_install.sh instead"
             )
         ci = CI_YML.read_text(encoding="utf-8")
-        assert ci.count("bash tools/ci_apt_install.sh") == 12, ci
+        assert ci.count("bash tools/ci_apt_install.sh") == 7, ci
         for pkg in (
             "nasm",
             "shellcheck",
             "yamllint",
             "clang-format",
-            "clang-tidy",
             "build-essential",
             "default-jdk",
         ):
             assert f"bash tools/ci_apt_install.sh {pkg}" in ci, pkg
+        # The lint C gates install in one consolidated call, so
+        # clang-tidy and the compile-mode prerequisites ride mid-line.
+        for pkg in ("clang-tidy", "pkg-config", "libjson-c-dev"):
+            assert "bash tools/ci_apt_install.sh clang-format clang-tidy" in ci, pkg
+            assert (
+                pkg in ci.split("bash tools/ci_apt_install.sh clang-format", 1)[1].splitlines()[0]
+            )
         sync = SYNC_YML.read_text(encoding="utf-8")
         assert "bash tools/ci_apt_install.sh jq" in sync
 
@@ -3909,15 +6916,16 @@ class TestCiAptInstall:
             path = bindir / command
             path.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
             path.chmod(0o755)
-        if capability == "present":
-            ready.touch()
-            for command in commands:
-                path = bindir / command
-                path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-                path.chmod(0o755)
-            # Report the pinned version so the present-capability skip is
-            # decided by the stub, not by whether the host can answer
-            # dpkg-query for this package (fail-closed helper).
+        if capability in {"present", "installed"}:
+            if capability == "present":
+                ready.touch()
+                for command in commands:
+                    path = bindir / command
+                    path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                    path.chmod(0o755)
+            # Report the pinned version so capability checks are decided
+            # by the stub, not host dpkg state (fail-closed helper):
+            # `present` exercises the fast path, `installed` the apt path.
             pins = {
                 "build-essential": "12.10ubuntu1",
                 "libjson-c-dev": "0.17-1build1",
@@ -3926,7 +6934,42 @@ class TestCiAptInstall:
                 "default-jdk": "2:1.21-75+exp1",
             }
             dpkg = bindir / "dpkg-query"
-            dpkg.write_text(f"#!/bin/sh\nprintf '{pins[package]}\\n'\n", encoding="utf-8")
+            # Metapackages (default-jdk, build-essential, libjson-c-dev):
+            # the helper also verifies the payload row at its pinned
+            # version, so the stub answers per-package.
+            payloads = {
+                "default-jdk": (
+                    (
+                        "openjdk-21-jdk",
+                        "openjdk-21-jdk-headless",
+                        "openjdk-21-jre",
+                    ),
+                    "21.0.13.1+2-1~24.04.1",
+                ),
+                "build-essential": (
+                    ("gcc-13", "g++-13"),
+                    "13.3.0-6ubuntu2~24.04.1",
+                ),
+                "libjson-c-dev": (("libjson-c5",), "0.17-1build1"),
+            }
+            if package in payloads:
+                payload_pkgs, payload_ver = payloads[package]
+                # Every payload spec the helper expanded must row at its
+                # pin too (apt-path version check), so answer per-package.
+                cases = "".join(f"  {p}) printf '{payload_ver}\\n' ;;\n" for p in payload_pkgs)
+                if package == "build-essential":
+                    cases += "  libc6-dev) printf '2.39-0ubuntu8.12\\n' ;;\n"
+                dpkg.write_text(
+                    "#!/bin/sh\n"
+                    'for a in "$@"; do last="$a"; done\n'
+                    'case "$last" in\n'
+                    + cases
+                    + f"  *) printf '{pins[package]}\\n' ;;\n"
+                    + "esac\n",
+                    encoding="utf-8",
+                )
+            else:
+                dpkg.write_text(f"#!/bin/sh\nprintf '{pins[package]}\\n'\n", encoding="utf-8")
             dpkg.chmod(0o755)
         apt = bindir / "apt-get"
         apt.write_text(
@@ -3967,15 +7010,22 @@ class TestCiAptInstall:
             # still match the capability the helper was called with.
             assert lines[1].startswith(f"install -y --no-install-recommends {package}")
         if capability == "missing":
-            assert f"apt-get reported success but {package} is still unavailable" in result.stderr
+            # Either refusal (pin mismatch or missing capability) fails
+            # closed; the pin check runs first on the apt path.
+            assert (
+                f"apt-get reported success but {package} is still unavailable" in result.stderr
+                or "differing from its pin" in result.stderr
+            ), result.stderr
 
-    def test_preinstalled_wrong_version_is_not_accepted(self, tmp_path: Path) -> None:
-        """Presence at a non-pinned version must route to the pinned install.
-
-        The runner image floats: jq present at an older point release passed
-        the capability check and never reached APT_PINS. A stub dpkg-query
-        reporting a different version must make the helper attempt apt.
-        """
+    # Wrong version (runner image floats past APT_PINS) and no dpkg row
+    # (hand-placed binary) are both unpinned presence: apt must run.
+    @pytest.mark.parametrize(
+        "dpkg_body",
+        ["#!/bin/sh\nprintf '0.0.0-wrong\\n'\n", "#!/bin/sh\nexit 1\n"],
+        ids=["wrong-version", "unreported"],
+    )
+    def test_unpinned_presence_is_not_accepted(self, tmp_path: Path, dpkg_body: str) -> None:
+        """Unpinned presence (wrong version or no dpkg row) routes to apt."""
         bindir = tmp_path / "bin"
         bindir.mkdir()
         calls = tmp_path / "calls"
@@ -3983,58 +7033,7 @@ class TestCiAptInstall:
         stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         stub.chmod(0o755)
         dpkg = bindir / "dpkg-query"
-        dpkg.write_text("#!/bin/sh\nprintf '0.0.0-wrong\\n'\n", encoding="utf-8")
-        dpkg.chmod(0o755)
-        apt = bindir / "apt-get"
-        apt.write_text(
-            "#!/usr/bin/env python3\nimport os, sys\n"
-            "from pathlib import Path\n"
-            "Path(os.environ['APT_CALLS']).open('a').write(' '.join(sys.argv[1:]) + '\\n')\n",
-            encoding="utf-8",
-        )
-        apt.chmod(0o755)
-        passthrough = bindir / "sudo"
-        passthrough.write_text(
-            '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -n ] && shift || break; done\nexec "$@"\n',
-            encoding="utf-8",
-        )
-        passthrough.chmod(0o755)
-        nap = bindir / "sleep"
-        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        nap.chmod(0o755)
-        env = {
-            **os.environ,
-            "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
-            "APT_CALLS": str(calls),
-        }
-        result = subprocess.run(
-            ["bash", str(self.HELPER), "shellcheck"],
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-            check=False,
-        )
-        assert "already available" not in result.stdout, result.stdout + result.stderr
-        assert calls.exists() and "install" in calls.read_text(encoding="utf-8")
-
-    def test_unreported_version_is_not_accepted(self, tmp_path: Path) -> None:
-        """Presence with no dpkg row must route to the pinned install.
-
-        A hand-placed or non-dpkg binary named like the pinned tool is not
-        evidence of the pin: presence alone let an unpinned tool satisfy the
-        gate the helper exists to enforce.
-        """
-        bindir = tmp_path / "bin"
-        bindir.mkdir()
-        calls = tmp_path / "calls"
-        stub = bindir / "shellcheck"
-        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        stub.chmod(0o755)
-        dpkg = bindir / "dpkg-query"
-        dpkg.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        dpkg.write_text(dpkg_body, encoding="utf-8")
         dpkg.chmod(0o755)
         apt = bindir / "apt-get"
         apt.write_text(
@@ -4129,6 +7128,55 @@ class TestCiAptInstall:
         assert floating.returncode == 1
         assert "no APT_PINS entry for definitely-not-installed" in floating.stderr
 
+    def test_installed_version_must_match_its_pin(self, tmp_path: Path) -> None:
+        """apt success at the wrong version is not a pinned install.
+
+        The helper verified the pin only on its pre-install fast path:
+        after apt ran it reported the requested specs without re-checking
+        dpkg rows, so a payload resolving off-pin read as success.
+        """
+        text = self.HELPER.read_text(encoding="utf-8")
+        assert "version_matches_pin" in text
+        assert "refusing to report success" in text
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        stub = bindir / "shellcheck"
+        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        stub.chmod(0o755)
+        dpkg = bindir / "dpkg-query"
+        dpkg.write_text("#!/bin/sh\nprintf '0.0.0-wrong\\n'\n", encoding="utf-8")
+        dpkg.chmod(0o755)
+        apt = bindir / "apt-get"
+        apt.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        apt.chmod(0o755)
+        passthrough = bindir / "sudo"
+        passthrough.write_text(
+            '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -n ] && shift || break; done\nexec "$@"\n',
+            encoding="utf-8",
+        )
+        passthrough.chmod(0o755)
+        nap = bindir / "sleep"
+        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nap.chmod(0o755)
+        seq_src = shutil.which("seq")
+        assert seq_src is not None
+        (bindir / "seq").symlink_to(seq_src)
+        result = subprocess.run(
+            ["bash", str(self.HELPER), "shellcheck"],
+            env={
+                **os.environ,
+                "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
+            },
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "differing from its pin" in result.stderr
+
 
 class TestCiUvSync:
     """Every CI ``uv sync`` retries through ``tools/ci_uv_sync.sh``, with the apt helper's policy.
@@ -4175,12 +7223,16 @@ class TestCiUvSync:
     def test_a_failed_sync_is_retried_after_a_growing_pause(self, tmp_path: Path) -> None:
         result, calls = self._run(tmp_path, failures=2)
         assert result.returncode == 0, result.stderr
+        # Success names the attempt count: bare exit 0 left a retried
+        # sync reading as a clean first try.
+        assert "uv sync succeeded (attempt 3/3)" in result.stderr
+        pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
         assert calls.read_text(encoding="utf-8").splitlines() == [
-            "uv sync --locked --all-extras",
+            f"uv sync --managed-python --python {pin} --locked --all-extras",
             "sleep 5",
-            "uv sync --locked --all-extras",
+            f"uv sync --managed-python --python {pin} --locked --all-extras",
             "sleep 10",
-            "uv sync --locked --all-extras",
+            f"uv sync --managed-python --python {pin} --locked --all-extras",
         ]
 
     def test_a_sync_failing_every_attempt_fails_the_step(self, tmp_path: Path) -> None:
@@ -4189,11 +7241,96 @@ class TestCiUvSync:
         assert "uv sync failed after 3 attempts" in result.stderr
         assert calls.read_text(encoding="utf-8").count("uv sync") == 3
 
+    def test_ambient_rustup_toolchain_cannot_shadow_the_pin(self, tmp_path: Path) -> None:
+        """An exported RUSTUP_TOOLCHAIN must not select the sdist compiler.
+
+        The helper must override it with the rust-toolchain.toml channel:
+        an ambient older channel outranks `rustup default`, so without
+        the pin the sync builds python-flirt with a different compiler
+        than buildinfo records, and the installer's own pin check in
+        tools/ci_install_rust.sh never runs in the sync's shell.
+        """
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        calls = tmp_path / "calls"
+        fake = bindir / "uv"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f'echo "toolchain=$RUSTUP_TOOLCHAIN auto=$RUSTUP_AUTO_INSTALL" >> "{calls}"\n',
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        env = {
+            **os.environ,
+            "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "RUSTUP_TOOLCHAIN": "1.83.0",
+        }
+        result = subprocess.run(
+            ["bash", str(self.HELPER), "--locked"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        toolchain = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
+        channel = re.search(r'(?m)^channel = "(\S+)"$', toolchain)
+        assert channel is not None
+        assert calls.read_text(encoding="utf-8").strip() == (f"toolchain={channel.group(1)} auto=0")
+
+    def test_ambient_uv_python_git_and_c_env_cannot_reach_the_sync(self, tmp_path: Path) -> None:
+        """Ambient UV_*/PYTHON*/GIT_*/C vars must not reach `uv sync`.
+
+        CI steps invoke the helper directly, bypassing the Makefile scrub,
+        so the helper owns the full cut: an exported UV_INDEX_URL or
+        PYTHONPATH would change what resolves while the step records only
+        the pin. UV_PROJECT_ENVIRONMENT stays (smoke-wheel sets it).
+        """
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        calls = tmp_path / "calls"
+        fake = bindir / "uv"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f'echo "index=${{UV_INDEX_URL:-unset}} python=${{UV_PYTHON:-unset}} '
+            f"path=${{PYTHONPATH:-unset}} git=${{GIT_DIR:-unset}} "
+            f'cflags=${{CFLAGS:-unset}} projenv=${{UV_PROJECT_ENVIRONMENT:-unset}}" >> "{calls}"\n',
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        env = {
+            **os.environ,
+            "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "UV_INDEX_URL": "https://evil.example/simple",
+            "UV_PYTHON": "3.11",
+            "PYTHONPATH": "/evil",
+            "GIT_DIR": "/evil/.git",
+            "CFLAGS": "-O0",
+            "UV_PROJECT_ENVIRONMENT": ".venv-pkg",
+        }
+        result = subprocess.run(
+            ["bash", str(self.HELPER), "--locked"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert calls.read_text(encoding="utf-8").strip() == (
+            "index=unset python=unset path=unset git=unset cflags=unset projenv=.venv-pkg"
+        )
+
     def test_every_workflow_sync_goes_through_the_helper_with_the_apt_policy(self) -> None:
         for path in (CI_YML, SYNC_YML):
             text = path.read_text(encoding="utf-8")
             assert not re.search(r"(?m)^\s*(- )?run:.*\buv sync\b", text), path.name
-            assert "run: bash tools/ci_uv_sync.sh --locked" in text, path.name
+            assert "bash tools/ci_uv_sync.sh --locked" in text, path.name
         helper = self.HELPER.read_text(encoding="utf-8")
         apt = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
@@ -4219,7 +7356,7 @@ class TestCiUvSync:
         # The setup recipe pins the reproducible env (`env -u ...`), so the
         # helper invocation is a wrapped line, not a line start.
         assert any(
-            "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity" in line
+            "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c" in line
             for line in commands
         ), commands
         assert not [line for line in commands if line.startswith("uv sync")], commands
@@ -4298,6 +7435,9 @@ class TestToolchainSync:
         drift = sync.rsplit("name: Check toolchain source drift\n", 1)[1]
         assert drift.count('--argjson ok "$ok"') == 2, drift
         assert '"static (' not in drift.split("ok='", 1)[1].split("'", 1)[1], drift
+        # check-updates exits 1 on drift/failure; the gate re-checks the
+        # JSON below, so the capture must not die under set -e first.
+        assert "check-updates --json || true" in drift, drift
 
     def test_drift_gate_names_the_failing_sources(self) -> None:
         """A red nightly must say which source failed, not just exit 1."""
@@ -4324,28 +7464,44 @@ class TestToolchainSync:
         if not shutil.which("jq"):
             pytest.skip("jq is required by the Ubuntu workflow")
         script = textwrap.dedent(SYNC_YML.read_text(encoding="utf-8").rsplit("run: |\n", 1)[1])
-        stub = """
-uv() {
-    [[ "$*" == 'run --frozen rebrew toolchain check-updates --json' ]] || return 99
-    printf 'source check invoked\\n' >&2
-    printf '%s\\n' "$CHECK_RESULT"
-}
-"""
-        result = subprocess.run(
-            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", stub + script],
-            env={
-                **os.environ,
-                "CHECK_RESULT": json.dumps(
-                    {"toolchains": {"compiler": status} if status else {}, "drifted": drifted}
-                ),
-            },
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-            check=False,
-        )
+        # The workflow wraps the call in `env -u PYTHONOPTIMIZE uv ...`,
+        # and `env` runs an executable, not a shell function (an exported
+        # function does not survive `env` either): shadow uv with a stub
+        # executable on PATH so the wrapped call still hits the stub.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as scratch:
+            stub_path = Path(scratch) / "uv"
+            stub_path.write_text(
+                "#!/bin/sh\n"
+                "[ \"$*\" = 'run --frozen --managed-python --python 3.15.2 rebrew toolchain check-updates --json' ] || exit 99\n"
+                "printf 'source check invoked\\n' >&2\n"
+                "printf '%s\\n' \"$CHECK_RESULT\"\n",
+                encoding="utf-8",
+            )
+            stub_path.chmod(0o755)
+            path_env = scratch + os.pathsep + os.environ.get("PATH", "")
+            # The drift script reads .python-version for its pin; give the
+            # scratch dir that file so `cat` resolves the same 3.15.2 the
+            # stub expects, independent of the caller's cwd.
+            Path(scratch, ".python-version").write_text("3.15.2\n", encoding="utf-8")
+            result = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                cwd=scratch,
+                env={
+                    **os.environ,
+                    "PATH": path_env,
+                    "CHECK_RESULT": json.dumps(
+                        {"toolchains": {"compiler": status} if status else {}, "drifted": drifted}
+                    ),
+                },
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+                check=False,
+            )
         assert result.returncode == expected, result.stdout + result.stderr
         assert result.stderr.count("source check invoked") == 1
         if status is not None:
@@ -4396,6 +7552,9 @@ class TestRequireExtras:
         monkeypatch.setattr(require_extras, "_satisfied", lambda modules: False)
         assert require_extras.main(["--soft"] if soft else []) == (0 if soft else 1)
         output = capsys.readouterr().out
+        # A soft (focused-run) miss exits 0 with tests skipped: name it
+        # SKIPPED-extras so a log grep finds the skip, not a bare WARNING.
+        assert ("SKIPPED-extras:" in output) == soft, output
         assert "'prove' extra" in output
         assert str(tmp_path) in output
 
@@ -4412,7 +7571,14 @@ class TestRequireExtras:
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
         uv = bin_dir / "uv"
-        uv.write_text('#!/bin/sh\nprintf "%s\\n" "$*" > "$PREFLIGHT_UV_CALL"\n')
+        # Record only the `uv run` probe: ensure-uv now also probes
+        # `uv --version` (broken-launcher check), which must not read as
+        # the extras run — and must not overwrite/stand in for it.
+        uv.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = "run" ]; then printf "%s\\n" "$*" > "$PREFLIGHT_UV_CALL"; fi\n'
+            "exit 0\n"
+        )
         uv.chmod(0o755)
         python3 = bin_dir / "python3"
         python3.write_text('#!/bin/sh\nprintf "%s\\n" "$*" > "$PREFLIGHT_PYTHON3_CALL"\nexit 1\n')
@@ -4448,19 +7614,22 @@ class TestRequireExtras:
         if selection in {"absolute", "relative"}:
             assert result.returncode == 0, result.stdout + result.stderr
             arguments = calls.read_text()
-            assert arguments.startswith("run --frozen --no-sync python tools/require_extras.py ")
+            assert arguments.startswith(
+                "run --frozen --managed-python --python 3.15.2 --no-sync "
+                "python tools/require_extras.py "
+            )
             assert not python3_calls.exists()
             assert not (tmp_path / ".venv").exists()
         else:
-            level = "WARNING" if target == "warn-test-extras" else "ERROR"
+            level = "SKIPPED-extras" if target == "warn-test-extras" else "ERROR"
             # make exits 2 when a recipe exits 1. warn-test-extras exits 0.
             assert result.returncode == (0 if target == "warn-test-extras" else 2), (
                 result.stdout + result.stderr
             )
             assert f"{level}: no " in result.stdout
-            assert "so the 'prove' extra" in result.stdout
-            assert "and the 'similarity' group cannot be checked." in result.stdout
-            assert "uv sync --locked --all-extras --group similarity" in result.stdout
+            assert "so the 'prove' and 'binsync'" in result.stdout
+            assert "extras, 'similarity' and 'm2c' groups cannot be checked." in result.stdout
+            assert "uv sync --locked --all-extras --group similarity --group m2c" in result.stdout
             assert "python3" not in result.stdout
             assert not calls.exists()
             assert not python3_calls.exists()
@@ -4520,11 +7689,44 @@ class TestRequireExtras:
 
         def find_spec(name: str) -> object | None:
             probed.append(name)
-            return object() if name in {"angr", "rapidfuzz", "resembl"} else None
+            return object() if name in {"angr", "declib", "rapidfuzz", "resembl", "m2c"} else None
 
         monkeypatch.setattr("importlib.util.find_spec", find_spec)
         assert require_extras.main() == 0
-        assert probed == ["angr", "rapidfuzz", "resembl"]
+        assert probed == [
+            "angr",
+            "declib",
+            "rapidfuzz",
+            "resembl",
+        ]  # default context is ty: m2c is not probed there
+
+    def test_binsync_group_is_named_when_its_the_only_gap(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A venv with prove + similarity but no declib used to pass this
+        # probe, so the declib-gated binsync files collected zero tests
+        # and `make test` stayed green on a suite CI does not run.
+        monkeypatch.setattr(require_extras, "_venv_dir", lambda: tmp_path)
+        monkeypatch.setattr(require_extras, "_satisfied", lambda modules: "declib" not in modules)
+        assert require_extras.main([str(tmp_path / "resembl"), "--context=test"]) == 1
+        out = capsys.readouterr().out
+        assert "'binsync' extra (declib)" in out
+        assert "binsync tests skip" in out
+
+    def test_m2c_group_is_named_when_its_the_only_test_gap(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # CI's test job syncs --group m2c; without it test_m2c_end_to_end
+        # skips locally while `make test` stays green. ty permits its
+        # absence (dynamic find_spec), so the probe gates it only for test.
+        monkeypatch.setattr(require_extras, "_venv_dir", lambda: tmp_path)
+        monkeypatch.setattr(require_extras, "_satisfied", lambda modules: "m2c" not in modules)
+        assert require_extras.main([str(tmp_path / "resembl"), "--context=ty"]) == 0
+        capsys.readouterr()
+        assert require_extras.main([str(tmp_path / "resembl"), "--context=test"]) == 1
+        out = capsys.readouterr().out
+        assert "'m2c' group" in out
+        assert "--group m2c" in out
 
     def test_probe_resolves_without_importing(self) -> None:
         """find_spec, not import: ty only needs the package to resolve, and
@@ -4543,11 +7745,1249 @@ class TestRequireExtras:
             "\n# Whole-environment preflight", 1
         )[0]
         assert block.count('if [ -d "$${UV_PROJECT_ENVIRONMENT:-.venv}" ]') == 3, block
-        assert block.count("uv run --frozen --no-sync python tools/require_extras.py") == 3
+        assert (
+            block.count(
+                "uv run --frozen --managed-python --python $(PYTHON_PIN) --no-sync "
+                "python tools/require_extras.py"
+            )
+            == 3
+        )
         assert "python3 tools/require_extras.py" not in block, block
         assert "command -v python3" not in block, block
-        assert block.count("ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra") == 2
-        assert "WARNING: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra" in block
-        assert block.count("and the 'similarity' group cannot be checked.") == 3
-        assert block.count("uv sync --locked --all-extras --group similarity") == 3
+        assert (
+            block.count("ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'")
+            == 2
+        )
+        assert (
+            "SKIPPED-extras: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"
+            in block
+        )
+        assert block.count("extras, 'similarity' and 'm2c' groups cannot be checked.") == 3
+        assert block.count("uv sync --locked --all-extras --group similarity --group m2c") == 3
         assert block.count("exit 1") == 2
+
+
+class TestBenchBuildModeGate:
+    """Timing/profile figures for shipped code never come from ``python -O``.
+
+    The bench runners already refuse ``-O`` for their own JSON (asserts
+    stripped, figures cannot stand in for the shipped standard
+    interpreter). That refusal is per-runner: a Makefile/CI/docs command
+    that wraps a bench runner, ``perf``, ``hyperfine`` or ``cProfile``
+    around shipped code under ``-O``/``PYTHONOPTIMIZE=1`` would still
+    record figures a gate or record reads, in the wrong mode, with no
+    sign. This gate fails any such command in build files, workflows and
+    scripts, apart from a short named list of unoptimized uses.
+    Coverage figures count too: ``tools/coverage_shards.py`` refuses
+    ``-O`` for its shard timings and coverage, and a bare
+    ``python -O -m slipcover ... -m pytest`` (the pyproject comment's
+    one-off spelling) has no runner refusal in between, so its
+    percentages would read as shipped-mode coverage with asserts
+    stripped. Slipcover/coverage spellings fail closed here as well.
+    """
+
+    # Commands that take a speed-dependent figure, and the optimized-mode
+    # spellings that would silently change the measured code. Standard
+    # (non-optimized) is the shipped mode here: every Makefile recipe pins
+    # it by unsetting PYTHONOPTIMIZE, so -O is the mixing direction.
+    _FIGURE = re.compile(
+        r"(bench_\w+\b|perf\s+(?:stat|record)\b|hyperfine\b|cProfile\b"
+        # A shell-``time``/``perf``/``hyperfine`` figure over the shipped
+        # C helper names no Python token: ``time cc -O0 …unshare_runner.c``
+        # (or ``make c-unoptimized-check``) read as shipped-mode compile
+        # cost would stand in for the ``-O2``+fortify build in
+        # ``compiler/unshare.py`` / ``c-optimized-check``. Count the
+        # helper source and its gate targets as figure tokens; the
+        # ``-O[01]`` scan below then fails them closed.
+        r"|unshare_runner\b|(?:c-unoptimized-check|c-sanitizer-check)\b"
+        # ``coverage run`` (the ``coverage`` package's canonical
+        # spelling, bare binary or ``-m coverage run``) takes the same
+        # figure slipcover does, with no runner refusal between recipe
+        # and number; anchored to ``run`` so prose about a coverage run
+        # ... stays clean unless optimized mode selects it.
+        r"|slipcover\b|coverage_shards\b|(?:-m\s+coverage\s+run\b|\bcoverage\s+run\b)"
+        # Any ``bench_*.py`` runner, not only the three names on disk
+        # when the gate was written: a new runner spelling slipped the
+        # closed list whole. ``py-spy``/``py_spy`` and the other
+        # sampling profilers (``memray``, ``scalene``,
+        # ``line_profiler``) take the same speed figure with no runner
+        # refusal in between, and ``pytest --benchmark-only`` is a
+        # bench figure command, not a plain test run.
+        r"|\bpy[-_]spy\b|\bmemray\b|\bscalene\b|\bline_profiler\b|\bpyinstrument\b|\bviztracer\b|\bvalgrind\b|--benchmark(?:-only)?\b"
+        # Any ``timeit`` figure command, not only ``python -m timeit``:
+        # ``python -O -m timeit``, a path/versioned interpreter, and a
+        # ``uv run`` prefix all timed shipped code under -O while the
+        # old ``python -m timeit``-only shape never matched them.
+        r"|\btimeit\b"
+        # The stdlib ``profile`` tracer (``python -m profile``): same
+        # timing figure as ``cProfile`` with no runner refusal in
+        # between, so an optimized spelling timed shipped code while
+        # matching no closed name. Anchored to the invocation, never
+        # the bare word (docs prose names profilers without running
+        # one).
+        r"|-m\s+profile\b|\bprofile\s+-s\s+\S+\b)"
+    )
+    # Wrong-mode C compile spellings for a figure: the shipped helper
+    # builds at ``-O2`` (``compiler/unshare.py``, ``c-optimized-check``),
+    # so a timed ``cc -O0``, ``cc`` with no ``-O`` (defaults to ``-O0``),
+    # ``-Os``, ``-O3``/``-Ofast``/``-Og``, or a ``-O1`` sanitizer compile
+    # carrying a compile-cost figure is not the shipped mode. Only a
+    # figure-token line counts (see ``_FIGURE``): plain
+    # ``c-unoptimized-check`` gate recipes and prose naming the modes
+    # stay clean. A later ``-O`` token on the same command wins
+    # (compiler flags apply left to right), so the scan takes the last
+    # ``-O`` token (after ``cc``/``gcc``/``clang`` or ``$(CC)``): it
+    # must be exactly ``-O2`` — a trailing ``-O0``/``-O3``/``-Ofast``
+    # after an ``-O2``, or a bare ``-O`` (``-O1``), is wrong-mode even
+    # though an earlier ``-O2`` stands on the line.
+    _C_ANY_MODE = re.compile(r"(?:^|[\s'\"])-O(?:0|1|2|3|s|z|fast|g)?(?=[\s'\"]|$)")
+    _C_SHIPPED_MODE = re.compile(r"(?:^|[\s'\"])-O2(?=[\s'\"]|$)")
+    # Instrumentation/debug-info spellings beyond ``-O`` that change
+    # the built code: sanitizers, coverage/profiling flags, LTO, and
+    # ``-g*`` debug-info emission (gcc/clang ``-g``, ``-g3``,
+    # ``-ggdb``, ``-gsplit-dwarf``; ``-g0``/``-g1`` also cost time the
+    # shipped ``-O2`` + ``-s`` helper never pays). The anchor keeps
+    # output paths such as ``-o foo.g.o`` clean.
+    _C_INSTRUMENTED = re.compile(
+        r"-fsanitize(?:=|\s|$)|--coverage\b|-fprofile\b|-ftest-coverage\b|-fcoverage-mapping\b|-flto(?:=|\s|$)|-finstrument-functions\b|(?:^|[\s\"'])-pg(?=[\s\"']|$)|(?:^|[\s\"'])-g[A-Za-z0-9-]*(?=[\s'\"]|$)"
+    )
+    # A command taking a figure: shell ``time``, ``perf``, ``hyperfine``
+    # or the compiler's own ``-ftime-*`` report. Shared by the unix-C
+    # scan below and the MSVC/CMake timed-compile scan.
+    _TIMED = re.compile(
+        r"(?:^|[\s`;(]|command\s+)(?:\\?time(?:\s+-p)?\s+|/usr/bin/time(?:\s+-p)?\s+)"
+        r"|\bperf\s+(?:stat|record)\b|\bhyperfine\b|-ftime-(?:report|trace)"
+        # ``sh -c 'time cc …'`` runs the timed command inside a nested
+        # shell: the quote before ``time`` is no command boundary the
+        # shape above accepts, so the nested figure read clean. A
+        # quote before the keyword opens that nested command.
+        r"|(?:^|[\s`;(]|command\s+|['\"])(?:\\?time(?:\s+-p)?\s+|/usr/bin/time(?:\s+-p)?\s+)"
+    )
+    # MSVC optimization tokens: the last one on the command wins, and
+    # whole-program optimization (``/GL``) or embedded debug info
+    # (``/Zi``/``/Z7``) changes the generated code like a wrong ``-O``.
+    _MSVC_OPT = re.compile(r"/(?:Od|Ox|O1|O2)(?=[\s\"']|$)")
+    _MSVC_SHIPPED_OPT = re.compile(r"/O2(?=[\s\"']|$)")
+    _MSVC_EXTRA_MODE = re.compile(
+        r"/(?:GL|Zi|Z7|DEBUG(?::[A-Za-z]+)?)(?=[\s\"']|$)|/Fd\S*(?=[\s\"']|$)"
+    )
+    # Explicit ``-O``/``-OO`` (also bundled, e.g. ``-iO``): a ``-[OO]\b``
+    # shape never matches ``-OO`` (no boundary between the two O's), so
+    # match any short-flag token carrying a capital O. Lowercase ``-o``
+    # (output path) is not the optimize flag and stays unmatched. A
+    # versioned interpreter (``python3.15``) and a ``uv run`` prefix
+    # count: both spellings run the same optimized interpreter.
+    _EXPLICIT_OPT = re.compile(
+        r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*(?:\s|$)"
+    )
+    # An ``-O``-carrying short-flag token between the interpreter and
+    # the figure command: flags need not be adjacent (``python -B -O``,
+    # ``python -X dev -O``, ``env -u PYTHONOPTIMIZE python -B -O`` all
+    # run optimized while the adjacent-only shape above never matches).
+    _OPT_BEFORE_FIGURE = re.compile(r"(?:^|\s)-\S*O\S*(?:\s|$)")
+    # ``python -O`` (non-adjacent flags included) after a wrapping
+    # figure token: ``perf stat -- python -O ...``,
+    # ``hyperfine 'python -B -O ...'``.
+    _EXPLICIT_OPT_TAIL = re.compile(
+        r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+(?:-\S+\s+)*?-\S*O\S*(?:\s|$)"
+    )
+    _OPT_ASSIGN = re.compile(r"PYTHONOPTIMIZE\s*=\s*['\"]?[1-9]")
+    # Standard-mode pins: unsetting or zeroing PYTHONOPTIMIZE. A pin
+    # excuses an ambient assignment only when it comes after it on the
+    # command (shell assignments apply left to right); it never excuses
+    # an explicit ``-O``, which the interpreter applies regardless.
+    _STANDARD_PIN = re.compile(
+        r"(?:env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b|PYTHONOPTIMIZE\s*=\s*0\b|unset\s+PYTHONOPTIMIZE\b)"
+    )
+
+    def _offenders(self, path: Path) -> list[str]:
+        hits: list[str] = []
+        # Join backslash continuations first: recipes split across
+        # physical lines put the figure and the mode flag on different
+        # lines, which a per-line scan never sees together.
+        joined: list[tuple[int, str]] = []
+        buf = ""
+        start = 1
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if not buf:
+                start = lineno
+            buf += line
+            if line.rstrip().endswith("\\"):
+                buf = buf.rstrip()[:-1] + " "
+                continue
+            joined.append((start, buf))
+            buf = ""
+        if buf:
+            joined.append((start, buf))
+        # Mode an earlier ``export PYTHONOPTIMIZE=...`` line set for the
+        # rest of this file (``unset`` clears it to standard). The
+        # per-line scan below never saw a split assignment: ``export
+        # PYTHONOPTIMIZE=1`` on its own line above the bench recipe
+        # optimized every later figure line unseen, the mirror of the
+        # standard export the sibling profiling-recipes gate tracks.
+        exported_mode: str | None = None
+        for lineno, line in joined:
+            if line.lstrip().startswith("#"):
+                continue
+            if re.search(
+                r"\bexport\b[^|;&]*?\bPYTHONOPTIMIZE\s*="
+                r"|\b(?:declare|typeset)\b[^|;&]*?\s-[A-Za-z]*x[A-Za-z]*\b[^|;&]*?\bPYTHONOPTIMIZE\s*=",
+                line,
+            ):
+                _exported = _pythonoptimize_mode(line)
+                if _exported is not None:
+                    exported_mode = _exported
+            elif re.search(r"\bunset\s+PYTHONOPTIMIZE\b", line):
+                exported_mode = "standard"
+            # Timed MSVC/CMake compile: shipped mode is ``/O2`` /
+            # CMAKE_BUILD_TYPE=Release (``buildsys/cmake_tc`` defaults
+            # an omitted build type to Release). A timed ``cl /Od``,
+            # ``cmake --build … --config Debug`` or a
+            # ``REBREW_DEBUG_INFO=ON`` configure prices a build nobody
+            # ships, so such a figure cannot stand in for shipped-mode
+            # compile cost. Only a timed line counts, so the plain
+            # untimed recipes and prose stay clean.
+            _cl = None
+            if self._TIMED.search(line):
+                _cl = re.search(r"(?:\bcl(?:\.exe)?\b|build\s+driver\s+cl\b)", line)
+                _cmake = re.search(
+                    r"\bcmake\b[^|;&]*(?:--build\b|-DCMAKE_BUILD_TYPE\s*=|-DCMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?\s*(?::[A-Za-z_]+)?\s*=)",
+                    line,
+                )
+                _msvc_line = False
+                if _cl is not None and re.search(
+                    r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)", line[_cl.start() :]
+                ):
+                    _msvc_line = True
+                    _seg = line[_cl.start() :]
+                    _opts = list(self._MSVC_OPT.finditer(_seg))
+                    _shipped = list(self._MSVC_SHIPPED_OPT.finditer(_seg))
+                    if (
+                        not _opts
+                        or not _shipped
+                        or _opts[-1].start() != _shipped[-1].start()
+                        or self._MSVC_EXTRA_MODE.search(_seg)
+                    ):
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                        continue
+                if _cmake is not None:
+                    _msvc_line = True
+                    _config = re.search(r"--config(?:=|\s+)['\"]?([A-Za-z]+)", line)
+                    # ``-DVAR:TYPE=value`` and any CMake boolean
+                    # spelling (``ON``/``TRUE``/``YES``/``1``/``on``/
+                    # ``true``): only the matching last assignment
+                    # decides, so a later shipped ``=OFF``/``=Release``
+                    # override clears an earlier wrong-mode one.
+                    _debug_info = _cmake_bool_last(line, "REBREW_DEBUG_INFO")
+                    # A timed configure+build prices the configure's
+                    # build type, not the ``--build`` line's: the
+                    # ``--build``-anchored scan never saw
+                    # ``-DCMAKE_BUILD_TYPE=Debug``, so its compile
+                    # cost read as shipped Release. Last assignment
+                    # wins (a later -D overrides an earlier one).
+                    _types = re.findall(
+                        r"-D\s*CMAKE_BUILD_TYPE(?::[A-Za-z]+)?\s*=\s*['\"]?([A-Za-z]+)", line
+                    )
+                    # CMAKE_<LANG>_FLAGS[_<CONFIG>] re-prices a timed
+                    # configure+build the same way a wrong build type
+                    # does: ``-DCMAKE_C_FLAGS_RELEASE=-O0`` under a
+                    # Release type compiles unoptimized, and
+                    # ``-DCMAKE_CXX_FLAGS=-g`` adds debug-info work
+                    # the shipped Release build never pays. Only the
+                    # last assignment per variable decides (a later
+                    # -D overrides), and an empty reset clears it;
+                    # shipped /O2 appears here as -O2 (CMake's
+                    # Release defaults), so the unix-C mode tokens
+                    # classify the value. MSVC /O2 spellings in a
+                    # flags value ride the same last-token rule via
+                    # _MSVC_OPT/_MSVC_EXTRA_MODE.
+                    _flag_values: dict[str, str] = {}
+                    for _fname, _fval in re.findall(
+                        r"""-D\s*(CMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?)(?::[A-Za-z_]+)?\s*=\s*("[^"]*"|'[^']*'|[^\s;&|]*)""",
+                        line,
+                    ):
+                        _flag_values[_fname] = _fval.strip("'\"")
+                    _cmake_flags_bad = False
+                    for _fval in _flag_values.values():
+                        if not _fval:
+                            continue
+                        _fopts = list(self._C_ANY_MODE.finditer(_fval))
+                        _fshipped = list(self._C_SHIPPED_MODE.finditer(_fval))
+                        _mopts = list(self._MSVC_OPT.finditer(_fval))
+                        _mshipped = list(self._MSVC_SHIPPED_OPT.finditer(_fval))
+                        if (
+                            self._C_INSTRUMENTED.search(_fval)
+                            or self._MSVC_EXTRA_MODE.search(_fval)
+                            or (
+                                _fopts
+                                and (not _fshipped or _fopts[-1].start() != _fshipped[-1].start())
+                            )
+                            or (
+                                _mopts
+                                and (not _mshipped or _mopts[-1].start() != _mshipped[-1].start())
+                            )
+                        ):
+                            _cmake_flags_bad = True
+                            break
+                    if (
+                        (_config is not None and _config.group(1) != "Release")
+                        or (_types and _types[-1] != "Release")
+                        or _debug_info is True
+                        or _cmake_flags_bad
+                    ):
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                        continue
+                if _msvc_line:
+                    # A shipped-mode MSVC/CMake timed compile is a C
+                    # figure, never a unix-cc one: skip the cc scan
+                    # below instead of re-failing it for naming no
+                    # ``cc``/``gcc``/``clang`` driver.
+                    continue
+            # A timed generic unix-cc C compile names no figure token
+            # (``time cc -O0 foo.c``): classify it before the figure
+            # early-continue below, which otherwise read it clean.
+            # Shipped mode is -O2 (compiler/unshare.py,
+            # buildsys/cmake_tc Release default), so a timed C
+            # compile whose last -O token is not exactly -O2, or
+            # which carries sanitizers/coverage, prices a build
+            # nobody ships. A shipped-mode timed compile continues
+            # past the Python scans exactly like an MSVC line.
+            _cc_any = re.search(
+                r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b)",
+                line,
+            )
+            if (
+                self._TIMED.search(line) is not None
+                and _cc_any is not None
+                and re.search(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)", line) is not None
+                and _cl is None
+            ):
+                _seg = line[_cc_any.start() :]
+                _modes = list(self._C_ANY_MODE.finditer(_seg))
+                _shipped = list(self._C_SHIPPED_MODE.finditer(_seg))
+                _bad = (
+                    not _modes
+                    or not _shipped
+                    or _modes[-1].start() != _shipped[-1].start()
+                    or self._C_INSTRUMENTED.search(_seg) is not None
+                )
+                if _bad:
+                    hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
+            figure = self._FIGURE.search(line)
+            if figure is None:
+                # A timed plain unix-cc compile names no figure token
+                # (``time cc -O0 foo.c``) and no shipped-helper name:
+                # the timed-cc scan above classified only lines whose
+                # ``_cl`` was set (an MSVC ``cl`` match on the line),
+                # so a plain timed wrong-mode compile read clean and
+                # its cost could stand in for the shipped ``-O2``
+                # build. Treat any timed cc/gcc/clang line naming a C
+                # source as a figure, then classify it below.
+                if (
+                    self._TIMED.search(line) is not None
+                    and re.search(
+                        r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b)",
+                        line,
+                    )
+                    is not None
+                    and re.search(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)", line) is not None
+                ):
+                    figure = re.search(r"\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b", line)
+                    if figure is None:
+                        figure = re.search(
+                            r"\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b", line
+                        )
+                    if figure is None:
+                        continue
+                else:
+                    continue
+            # Wrong-mode C compile carrying a figure: a timed
+            # ``cc -O0``/``-Os``/``-O1`` (or bare ``cc``, which defaults
+            # to ``-O0``) over ``unshare_runner`` / the unoptimized gates
+            # measures a different compile than the shipped ``-O2``.
+            # The last ``-O`` token wins, so ``-O0 … -O2`` stays clean.
+            # Only a timed line counts (shell ``time``, ``perf``,
+            # ``hyperfine``, ``-ftime-*``): the plain gate recipes,
+            # ``make help`` text and prose naming the modes take no
+            # figure and stay clean. A timed gate target
+            # (``time make c-unoptimized-check``) is wrong-mode by
+            # target name alone. C lines are never Python figures, so
+            # the Python ``-O`` scans below must not re-read a shipped
+            # ``-O2`` as ``python -O``.
+            _cfig = figure.group(0)
+            _is_c_line = (
+                _cfig.startswith(("unshare_runner", "c-"))
+                # Any timed unix-cc compile of a C source, not only
+                # the shipped helper: downstream C compiles at the
+                # shipped /O2/Release defaults (buildsys/cmake_tc),
+                # so a timed ``cc -O0 foo.c`` (no figure token, no
+                # helper name) priced a build nobody ships while
+                # reading clean. Only a timed line with a real
+                # driver here counts; the cc scan below still
+                # requires the last -O token to be exactly -O2.
+                or (
+                    self._TIMED.search(line) is not None
+                    and re.search(
+                        r"\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b",
+                        line,
+                    )
+                    is not None
+                    and re.search(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)", line) is not None
+                )
+                or (
+                    re.search(r"\bunshare_runner\b", line) is not None
+                    and re.search(r"\b(?:cc|gcc|clang)\b", line) is not None
+                )
+                # A wrapper-first gate target (``hyperfine 'make
+                # c-unoptimized-check'``, ``perf stat -- make
+                # c-sanitizer-check``) matches the wrapper figure
+                # first, never the gate target, so the shapes above
+                # never classified it as a C line and the timed
+                # wrong-mode compile read clean.
+                or re.search(r"\b(?:c-unoptimized-check|c-sanitizer-check)\b", line) is not None
+            )
+            if _is_c_line:
+                if self._TIMED.search(line):
+                    # ``$(CC)``/``${CC}`` spell the compiler without a
+                    # literal driver name: anchor the flag scan there
+                    # too, so a timed wrong-mode ``$(CC) -O0`` fails
+                    # instead of reading as a no-compiler gate target.
+                    _cc = re.search(
+                        r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b)",
+                        line,
+                    )
+                    if _cc is None:
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                        continue
+                    _seg = line[_cc.start() :]
+                    _modes = list(self._C_ANY_MODE.finditer(_seg))
+                    _shipped = list(self._C_SHIPPED_MODE.finditer(_seg))
+                    # Last ``-O`` token wins; shipped only when it is
+                    # ``-O2``. No token at all is the compiler default
+                    # (``-O0``), also wrong-mode for a figure.
+                    if not _modes or not _shipped or _modes[-1].start() != _shipped[-1].start():
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                        continue
+                    # Instrumentation changes the built code just as
+                    # much as -O: a timed -O2 compile carrying
+                    # sanitizers/coverage/profiling flags prices a
+                    # build nobody ships (shipped flags: -O2 + fortify
+                    # + hardening, compiler/unshare.py). -fsanitize=*
+                    # at any -O, -pg, --coverage/-fprofile-*,
+                    # -finstrument-functions, -ftest-coverage fail
+                    # closed; the plain shipped -O2 stays clean.
+                    if self._C_INSTRUMENTED.search(_seg):
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                        continue
+                continue
+            # Explicit ``-O`` counts only in the command prefix before
+            # the figure token: docs lines append explanatory prose
+            # naming ``python -O`` after a standard-pinned recipe
+            # (``env -u PYTHONOPTIMIZE python -m cProfile ...`` +
+            # "``python -O`` strips asserts"), and that prose is not a
+            # command. Scanning the whole line flagged the pinned
+            # recipe; scanning only the prefix keeps the refusal
+            # (``env -u PYTHONOPTIMIZE python -O ...``) caught.
+            if self._EXPLICIT_OPT.search(line[: figure.start()]) or self._OPT_BEFORE_FIGURE.search(
+                line[: figure.start()]
+            ):
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
+            # External profilers carry the timed command after ``--``,
+            # so an explicit ``-O`` sits after the figure token
+            # (``py-spy record -- python -O ...``): scan the segment
+            # after the first ``--`` following the figure for the same
+            # flag shapes. Only for those profilers: a cProfile/bench
+            # line's later ``--`` is a flag of the timed command
+            # itself (``--target ...``), and prose naming ``python
+            # -O`` after it is not a command.
+            # ``perf``/``hyperfine`` wrap the timed command the same
+            # way (``perf stat -- python -O ...``,
+            # ``hyperfine 'python -O ...'``): their ``-O`` also sits
+            # after the figure token, so scan their tail too. A
+            # ``python -O`` shape anywhere after the figure counts
+            # (``python -B -O`` included); a perf flag such as
+            # ``-o``/``--output`` or prose naming ``-O`` without an
+            # interpreter stays clean.
+            _wrapped = re.match(r"(?:perf\s+(?:stat|record)|hyperfine)\b", line[figure.start() :])
+            if _wrapped and self._EXPLICIT_OPT_TAIL.search(line[figure.start() :]):
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
+            if not re.match(
+                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|perf\s+(?:stat|record)|hyperfine)\b",
+                line[figure.start() :],
+            ):
+                sep = -1
+            else:
+                sep = line.find("--", figure.start())
+            if sep >= 0 and self._EXPLICIT_OPT_TAIL.search(line[sep:]):
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
+            # ``xargs`` appends its input at the end of the command it
+            # runs, so a figure token feeding it through a pipe sits
+            # before an explicit ``-O`` that no ``--`` separates the
+            # two: ``echo tools/bench_hotpaths.py | xargs python -O``
+            # ran the runner optimized while the prefix scan (figure
+            # first) and the ``--`` tail scan never saw the flag. Scan
+            # the tail from an ``xargs`` invocation for the same
+            # explicit-``-O`` shapes; a standard ``xargs python``
+            # bench stays clean.
+            _xargs = re.search(r"\bxargs\b", line[figure.start() :])
+            if _xargs is not None and self._EXPLICIT_OPT_TAIL.search(
+                line[figure.start() + _xargs.start() :]
+            ):
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
+            if re.match(
+                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|coverage\s+run)\b",
+                line[figure.start() :],
+            ):
+                # External profilers name the timed command as their
+                # first operand, with or without ``--`` (``memray run
+                # python -O x.py``, ``viztracer -o out.json python -O
+                # x.py``, ``pyinstrument -o out.html python -O x.py``:
+                # only scalene/py-spy/viztracer spellings take ``--``,
+                # the rest take the command positionally). The tail
+                # scan from ``--`` never saw the no-separator forms.
+                _tail_from = sep if sep >= 0 else figure.start()
+                if self._EXPLICIT_OPT_TAIL.search(line[_tail_from:]) or (
+                    self._EXPLICIT_OPT.search(line[_tail_from:])
+                    or self._OPT_BEFORE_FIGURE.search(line[_tail_from:])
+                ):
+                    hits.append(f"{path}:{lineno}: {line.strip()}")
+                    continue
+            # Any assignment CPython reads as optimized (not only
+            # =[1-9]: yes/false/0junk/... optimize too) fails unless a
+            # standard pin (env -u / =0-value / unset) follows it. An
+            # optimized mode exported on an earlier line inherits the
+            # same way: the figure line needs its own standard pin.
+            if _pythonoptimize_mode(line) == "optimized":
+                _last = line.rfind("PYTHONOPTIMIZE")
+                pin = self._STANDARD_PIN.search(line, _last + len("PYTHONOPTIMIZE"))
+                if pin is None:
+                    hits.append(f"{path}:{lineno}: {line.strip()}")
+            elif (
+                exported_mode == "optimized"
+                and _pythonoptimize_mode(line) != "standard"
+                and self._STANDARD_PIN.search(line) is None
+            ):
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+        return hits
+
+    @pytest.mark.parametrize(
+        ("label", "probe_text", "expected"),
+        [
+            # Regression pins for shapes the old per-line ``-[OO]\b`` scan let through:
+            # ``-OO``, a flag split onto a continuation line, and a standard pin followed
+            # by an explicit ``-O`` (the pin does not undo the flag). A standard-pinned
+            # recipe and a commented-out one stay clean.
+            pytest.param(
+                "doubled_and_split_optimized_flags",
+                (
+                    "python3 -OO -m cProfile -o x .venv/bin/rebrew status\n"
+                    "python -O \\\n"
+                    "  tools/bench_hotpaths.py --json\n"
+                    "env -u PYTHONOPTIMIZE python -O tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=1 python tools/bench_perf10_matcher.py --json\n"
+                    "PYTHONOPTIMIZE=0 hyperfine '.venv/bin/rebrew status'\n"
+                    "# python -O tools/bench_hotpaths.py (comment, never runs)\n"
+                ),
+                4,
+            ),
+            # Regression pin for the split-assignment shape: an exported optimized
+            # assignment on its own line sets the mode for every later figure line in the
+            # file, unseen by the per-line scan. A standard pin on the figure line itself
+            # wins for that command (``=0`` prefix or ``env -u``), and ``unset`` clears
+            # the inherited mode for the lines after it.
+            pytest.param(
+                "exported_optimized_assignment",
+                (
+                    "export PYTHONOPTIMIZE=1\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "PYTHONOPTIMIZE=0 python tools/bench_hotpaths.py --json\n"
+                    "env -u PYTHONOPTIMIZE python tools/bench_hotpaths.py --json\n"
+                    "unset PYTHONOPTIMIZE\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "export PYTHONOPTIMIZE=0\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                ),
+                1,
+            ),
+            # A versioned interpreter, a ``uv run`` prefix, and ``-m timeit`` run the same
+            # optimized code as ``python -O`` bench: each must fail closed. A standard
+            # ``uv run`` bench stays clean (uv run alone selects no mode; the runner
+            # refuses -O itself).
+            pytest.param(
+                "versioned_uv_and_timeit_spellings",
+                (
+                    "python3.15 -O tools/bench_hotpaths.py --json\n"
+                    ".venv/bin/python3.15 -O -m cProfile x .venv/bin/rebrew status\n"
+                    "uv run python -O tools/bench_hotpaths.py --json\n"
+                    "python -m timeit -s 'import rebrew.status' 'rebrew.status()'\n"
+                    "PYTHONOPTIMIZE=1 python -m timeit -s x rebrew\n"
+                    "uv run --frozen python tools/bench_hotpaths.py --json\n"
+                    "PYTHONOPTIMIZE=0 python -m timeit -s x rebrew\n"
+                ),
+                4,
+            ),
+            # ``python -O -m timeit 'pass'`` timed shipped code under -O while the figure
+            # shape required ``python -m timeit`` adjacently, so an optimized flag, a
+            # path/versioned interpreter, or a ``uv run`` prefix each slipped through. Any
+            # timeit spelling now counts; standard-mode ones stay clean.
+            pytest.param(
+                "bare_timeit_under_optimized_flags",
+                (
+                    "python -O -m timeit 'pass'\n"
+                    ".venv/bin/python -O -m timeit 'pass'\n"
+                    "uv run python -O -m timeit 'pass'\n"
+                    "python -m timeit 'pass'\n"
+                    "PYTHONOPTIMIZE=0 python -m timeit 'pass'\n"
+                ),
+                3,
+            ),
+            # Coverage counts are figures a floor gate reads: a bare slipcover/pytest
+            # spelling under -O strips asserts and undercounts shipped code with no runner
+            # refusal between recipe and figure (coverage_shards refuses only its own
+            # entry). Explicit -O and PYTHONOPTIMIZE=1 fail closed; a standard pin
+            # executed before the figure stays clean.
+            pytest.param(
+                "slipcover_and_coverage_spellings",
+                (
+                    "python -O -m slipcover --json cov.json -m pytest\n"
+                    "PYTHONOPTIMIZE=1 python -m slipcover --json cov.json -m pytest\n"
+                    "uv run python -O -m slipcover --json cov.json -m pytest\n"
+                    "PYTHONOPTIMIZE=1 python tools/coverage_shards.py --fail-under 85\n"
+                    "env -u PYTHONOPTIMIZE python -m slipcover --json cov.json -m pytest\n"
+                    "PYTHONOPTIMIZE=0 python tools/coverage_shards.py --fail-under 85\n"
+                ),
+                4,
+            ),
+            # ``-O`` after an unrelated flag (``-B``, ``-X dev``, a pin chain) ran
+            # optimized while the adjacent-only shape matched nothing: the flag need not
+            # sit next to the interpreter for the interpreter to strip asserts. Standard
+            # spellings and a lowercase ``-o`` output path stay clean.
+            pytest.param(
+                "nonadjacent_optimized_flags",
+                (
+                    "python -B -O tools/bench_hotpaths.py --json\n"
+                    "python -X dev -O tools/bench_hotpaths.py --json\n"
+                    "python -u -O -m cProfile x y\n"
+                    ".venv/bin/python -B -O tools/bench_perf10_matcher.py --json\n"
+                    "uv run --frozen python -B -O tools/bench_hotpaths.py --json\n"
+                    "env -u PYTHONOPTIMIZE python -B -O tools/bench_hotpaths.py --json\n"
+                    "python -B tools/bench_hotpaths.py --json\n"
+                    "python -m cProfile -o out.prof x\n"
+                    "uv run --frozen python tools/bench_hotpaths.py --json\n"
+                ),
+                6,
+            ),
+            # A bench runner or profiler the closed name list never named
+            # (``bench_newthing.py``, ``-m py_spy``/``memray``/``scalene``/
+            # ``line_profiler``, ``pytest --benchmark-only``) timed shipped code under
+            # ``-O`` while matching no figure shape; an external profiler putting ``-O``
+            # after ``--`` (``py-spy record -- python -O``) put the flag after the figure
+            # token where the prefix scan never looks. Standard spellings stay clean.
+            pytest.param(
+                "new_bench_and_profiler_spellings",
+                (
+                    "python -O tools/bench_newthing.py\n"
+                    "python -O -m py_spy record -- x\n"
+                    "py-spy record -- python -O x.py\n"
+                    "PYTHONOPTIMIZE=1 py-spy record -- rebrew status\n"
+                    "python -O -m pytest tests/ --benchmark-only\n"
+                    "python -O -m memray run x.py\n"
+                    "python -O -m scalene x.py\n"
+                    "python -O -m line_profiler x.py\n"
+                    "python tools/bench_newthing.py\n"
+                    "py-spy record -- rebrew status\n"
+                    "PYTHONOPTIMIZE=0 py-spy record -- rebrew status\n"
+                    "python -m pytest tests/ --benchmark-only\n"
+                ),
+                8,
+            ),
+            # ``perf``/``hyperfine`` carry the timed command after the figure token
+            # (``perf stat -- python -O ...``, ``hyperfine 'python -B -O ...'``), so the
+            # prefix scan never saw the ``-O``; ``pyinstrument`` took the same figure with
+            # no runner refusal and matched no closed name. Standard perf/hyperfine
+            # recipes and prose naming ``-O`` stay clean.
+            pytest.param(
+                "wrapped_and_pyinstrument_spellings",
+                (
+                    "perf stat -- python -O tools/bench_hotpaths.py --json\n"
+                    "perf stat -- python -O -m cProfile x.py\n"
+                    "hyperfine 'python -O tools/bench_hotpaths.py'\n"
+                    "hyperfine 'python -B -O tools/bench_hotpaths.py'\n"
+                    "python -O -m pyinstrument x.py\n"
+                    "pyinstrument -- python -O x.py\n"
+                    "perf stat -e instructions:u -- rebrew status\n"
+                    "hyperfine '.venv/bin/rebrew status'\n"
+                    "hyperfine --runs 3 'rebrew status'  # -O strips asserts\n"
+                    "perf record -o /tmp/perf.data -- .venv/bin/rebrew lint --json\n"
+                ),
+                6,
+            ),
+            # External profilers name the timed command as first operand with no ``--``
+            # separator (``memray run python -O x.py``, ``viztracer -o out.json python -O
+            # x.py``, ``pyinstrument -o out.html python -O x.py``): the ``--``-anchored
+            # tail scan never saw the ``-O`` and an optimized-mode figure stood in for
+            # shipped standard mode. ``viztracer`` joins the closed figure list (it
+            # matched nothing before). Standard spellings stay clean.
+            pytest.param(
+                "no_separator_profiler_spellings",
+                (
+                    "viztracer --output_file out.json python -O x.py\n"
+                    "viztracer python -O x.py\n"
+                    "viztracer -- python -O x.py\n"
+                    "pyinstrument -o out.html python -O x.py\n"
+                    "memray run python -O x.py\n"
+                    "scalene python -O x.py\n"
+                    "line_profiler -o out.lprof python -O x.py\n"
+                    "viztracer -o out.json python x.py\n"
+                    "pyinstrument -o out.html python x.py\n"
+                    "memray run python x.py\n"
+                    "scalene python x.py\n"
+                    "line_profiler -o out.lprof python x.py\n"
+                ),
+                7,
+            ),
+            # A timed compile of the shipped C helper at other than its shipped ``-O2``
+            # (``compiler/unshare.py``) records a compile cost nobody ships: ``time cc
+            # -O0``/bare ``cc`` (``-O0`` by default)/``-Os``/``-O1`` sanitizer,
+            # ``hyperfine``/``perf`` wrappers, ``-ftime-report``, and ``time make
+            # c-unoptimized-check`` all slipped the Python-only figure scan (no
+            # ``bench_``/``cProfile`` token). The plain gate recipes, ``make help`` text
+            # and shipped ``-O2`` timings stay clean; a later ``-O2`` wins over an earlier
+            # ``-O0`` (last flag applies).
+            pytest.param(
+                "wrong_mode_c_compile_times",
+                (
+                    "time cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+                    "time cc -Os src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+                    "time gcc -O1 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+                    "time make c-unoptimized-check\n"
+                    "hyperfine 'cc -O0 src/rebrew/compiler/unshare_runner.c'\n"
+                    "perf stat -- cc -O0 src/rebrew/compiler/unshare_runner.c\n"
+                    "cc -O0 -ftime-report -c src/rebrew/compiler/unshare_runner.c\n"
+                    "time cc -O2 -O0 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+                    "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time make c-optimized-check\n"
+                    "hyperfine 'cc -O2 src/rebrew/compiler/unshare_runner.c'\n"
+                    "cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "make c-unoptimized-check\n"
+                    "cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O0 -O2 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+                ),
+                9,
+            ),
+            # The last ``-O`` token wins, so a trailing ``-O3``/``-Ofast``/ ``-Og``/bare
+            # ``-O`` after a shipped ``-O2`` timed a compile cost nobody ships while the
+            # earlier ``-O2`` read clean; the wrong-mode scan named only ``0|1|s|z``. A
+            # backslash-escaped ``\time`` (bypassing the shell keyword) and a ``$(CC)``
+            # compiler spelling likewise slipped the timed-line match. Shipped ``-O2``
+            # spellings in each wrapper stay clean.
+            pytest.param(
+                "trailing_wrong_mode_c_flags",
+                (
+                    "time cc -O2 -O3 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -Ofast -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -Og -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -O -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O3 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time $(CC) -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time ${CC} -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "\\time cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "\\time -p cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time $(CC) -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time ${CC} -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "\\time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time -p cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                ),
+                9,
+            ),
+            # A wrapper-first timing (``hyperfine 'make c-unoptimized-check'``, ``perf
+            # stat -- make c-sanitizer-check``) matched the ``hyperfine``/``perf`` figure
+            # first, never the gate target, so the C-line classification (first figure
+            # token / ``cc`` + source) missed it and a wrong-mode compile cost read clean.
+            # The shipped ``c-optimized-check`` wrapper and the untimed gate runs stay
+            # clean.
+            pytest.param(
+                "wrapped_wrong_mode_gate_targets",
+                (
+                    "hyperfine --runs 1 'make c-unoptimized-check'\n"
+                    "hyperfine --runs 1 make c-unoptimized-check\n"
+                    "perf stat -e instructions:u -- make c-unoptimized-check\n"
+                    "hyperfine 'make c-sanitizer-check'\n"
+                    "hyperfine 'make c-optimized-check'\n"
+                    "perf stat -- make c-optimized-check\n"
+                    "make c-unoptimized-check\n"
+                    "make c-sanitizer-check\n"
+                ),
+                4,
+            ),
+            # CPython reads PYTHONOPTIMIZE with atoi: any non-empty value that is not
+            # exactly zeros (optional leading whitespace/sign, nothing trailing)
+            # optimizes. The old `=[1-9]` / `=0` shapes read
+            # `yes`/`false`/`0junk`/`0.5`/`0x0` as standard, so an ambient optimized
+            # assignment timed shipped code unseen. `00`/`+0`/`" 0"`/empty stay standard.
+            # The stdlib `-m profile` tracer takes the same figure with no runner refusal;
+            # an explicit `-O` before it must fail while the pinned form stays clean.
+            pytest.param(
+                "nonnumeric_pythonoptimize_and_stdlib_profile",
+                (
+                    "PYTHONOPTIMIZE=yes python tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=false python tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=0junk python tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=0.5 python tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=0 python tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=00 python tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=+0 python tools/bench_hotpaths.py\n"
+                    "python -O -m profile -o x.out y.py\n"
+                    ".venv/bin/python -O -m profile y.py\n"
+                    "env -u PYTHONOPTIMIZE python -m profile y.py\n"
+                    "PYTHONOPTIMIZE=0 python -m profile y.py\n"
+                    "python -m profile y.py\n"
+                ),
+                6,
+            ),
+            # Instrumentation changes the built code like -O does: a timed -O2 compile
+            # carrying sanitizers/coverage/-pg prices a build nobody ships (shipped helper
+            # flags: -O2 + fortify + hardening). The plain shipped -O2 compile stays
+            # clean.
+            pytest.param(
+                "instrumented_shipped_mode_c_times",
+                (
+                    "time cc -O2 -fsanitize=address -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 --coverage -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -pg -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "hyperfine 'cc -O2 -fsanitize=undefined src/rebrew/compiler/unshare_runner.c'\n"
+                    "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                ),
+                4,
+            ),
+            # Shipped MSVC mode is /O2 / CMAKE_BUILD_TYPE=Release (buildsys/cmake_tc
+            # defaults an omitted type to Release): a timed cl /Od, a trailing /Od after
+            # /O2, /GL or /Zi, a --config Debug build, or a REBREW_DEBUG_INFO=ON configure
+            # prices a build nobody ships. The shipped spellings, an untimed Debug build,
+            # and prose stay clean.
+            pytest.param(
+                "timed_msvc_and_cmake_wrong_mode",
+                (
+                    "time cl /Od src/rebrew/compiler/unshare_runner.c\n"
+                    "time cl src/rebrew/compiler/unshare_runner.c\n"
+                    "time cl /O2 /Od src/rebrew/compiler/unshare_runner.c\n"
+                    "time cl /O2 /GL src/rebrew/compiler/unshare_runner.c\n"
+                    "hyperfine 'cl /O2 /Zi src/rebrew/compiler/unshare_runner.c'\n"
+                    "time rebrew build driver cl -- /Od x.c\n"
+                    "time cmake --build build --config Debug\n"
+                    "time cmake --build build --config RelWithDebInfo\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO=ON && cmake --build build\n"
+                    "time cl /Od /O2 src/rebrew/compiler/unshare_runner.c\n"
+                    "time cl /O2 src/rebrew/compiler/unshare_runner.c\n"
+                    "time rebrew build driver cl -- /O2 x.c\n"
+                    "time cmake --build build --config Release\n"
+                    "time cmake --build build\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO=OFF && cmake --build build\n"
+                    "cmake --build build --config Debug\n"
+                    "the compile ran unoptimized at /Od (prose, no figure)\n"
+                ),
+                9,
+            ),
+            # Two respellings read clean: a timed configure+build named its mode by
+            # ``-DCMAKE_BUILD_TYPE=Debug`` (the --build-line scan never saw the configure)
+            # and a timed generic ``cc -O0 foo.c`` named no figure token and no shipped
+            # helper. Both price a build nobody ships (shipped: Release / -O2). Shipped
+            # spellings, an untimed Debug configure, and a later -DRelease override stay
+            # clean.
+            pytest.param(
+                "timed_cmake_type_and_generic_cc_wrong_mode",
+                (
+                    "time cmake -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build\n"
+                    "hyperfine 'cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build'\n"
+                    "time cmake -DCMAKE_BUILD_TYPE=MinSizeRel -B build\n"
+                    "time cc -O0 -c foo.c -o foo.o\n"
+                    "time cc -c foo.c -o foo.o\n"
+                    "time ccache cc -O3 -c foo.c -o foo.o\n"
+                    "time clang -Os -c foo.cpp -o foo.o\n"
+                    "time gcc -O2 -fsanitize=address -c foo.c -o foo.o\n"
+                    "time cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_BUILD_TYPE=Release\n"
+                    "time cc -O2 -c foo.c -o foo.o\n"
+                    "time cc -O0 -O2 -c foo.c -o foo.o\n"
+                    "cmake -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build\n"
+                    "cc -O0 -c foo.c -o foo.o\n"
+                ),
+                8,
+            ),
+            # Three respellings read clean: ``coverage run`` (bare or ``-m coverage run``)
+            # took the same figure as the pinned slipcover spelling with no runner refusal
+            # between recipe and number, ``g++``/``c++`` timed compiles named no C driver
+            # the scan knew, and ``-flto``/``-fcoverage-mapping`` at ``-O2`` changed the
+            # built code like a sanitizer. The Makefile's own ``g++ -O2`` objconv build
+            # line (untimed) and a pinned ``coverage run`` stay clean.
+            pytest.param(
+                "coverage_run_cpp_drivers_and_lto",
+                (
+                    "python -O -m coverage run -m pytest tests/\n"
+                    "PYTHONOPTIMIZE=1 python -m coverage run x.py\n"
+                    "coverage run python -O x.py\n"
+                    "python -O -m coverage run -m pytest tests/ --benchmark-only\n"
+                    "time g++ -O0 -c foo.cpp -o foo.o\n"
+                    "time c++ -O0 -c foo.cpp -o foo.o\n"
+                    "time g++ -O2 -fsanitize=address -c foo.cpp -o foo.o\n"
+                    "time cc -O2 -flto=auto -c foo.c -o foo.o\n"
+                    "time cc -O2 -fcoverage-mapping -c foo.c -o foo.o\n"
+                    "g++ -O2 -c foo.cpp -o foo.o\n"
+                    "PYTHONOPTIMIZE=0 python -m coverage run -m pytest tests/\n"
+                    "env -u PYTHONOPTIMIZE python -m coverage run x.py\n"
+                    "python -m coverage run x.py\n"
+                    "the local coverage run spent 290 s (prose, no mode)\n"
+                ),
+                9,
+            ),
+            # Two respellings read clean: a timed C++ compile named its source
+            # ``foo.cc``/``foo.C``/``foo.cxx``/``foo.cp``, which the ``\.c(?:pp)?\b``
+            # shape never matched (no boundary after ``c``/``cpp`` where the next char is
+            # ``c``/``x``/``p``), and a ``declare -x``/``typeset -x`` optimized export set
+            # the mode for later figure lines unseen by the ``export``-only tracking (a
+            # bare ``declare`` after them still inherits the exported optimized mode:
+            # reassignment keeps the export attribute). Shipped ``-O2`` spellings in each
+            # extension stay clean.
+            pytest.param(
+                "cpp_extensions_and_declare_export",
+                (
+                    "time cc -O0 -c foo.cc\n"
+                    "time cc -O0 -c foo.C\n"
+                    "time cc -O0 -c foo.cxx\n"
+                    "time cc -O0 -c foo.cp\n"
+                    "hyperfine 'cc -O0 -c foo.cc'\n"
+                    "time cc -O2 -c foo.cc\n"
+                    "time cc -O2 -c foo.C\n"
+                    "cc -O0 -c foo.cc\n"
+                    "declare -x PYTHONOPTIMIZE=1\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "typeset -x PYTHONOPTIMIZE=1\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "declare PYTHONOPTIMIZE=1\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                ),
+                8,
+            ),
+            # Typed/boolean CMake spellings read clean: ``:STRING=Debug``,
+            # ``-DREBREW_DEBUG_INFO:BOOL=ON``/``=on``/``=true``, a quoted ``--config
+            # "Debug"``, and a ``$(CXX)`` timed compile each priced an unshipped build
+            # whole. Shipped spellings in the same shapes (typed Release, ``:BOOL=OFF``,
+            # quoted Release, a later ``=OFF`` override) stay clean.
+            pytest.param(
+                "typed_cmake_and_cxx_driver_spellings",
+                (
+                    "time cmake -B build -DCMAKE_BUILD_TYPE:STRING=Debug && cmake --build build\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO:BOOL=ON && cmake --build build\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO=on && cmake --build build\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO=true && cmake --build build\n"
+                    'time cmake --build build --config "Debug"\n'
+                    "time $(CXX) -O0 -c foo.cpp -o foo.o\n"
+                    "time ${CXX} -O3 -c foo.cpp -o foo.o\n"
+                    "time cmake -B build -DCMAKE_BUILD_TYPE:STRING=Release && cmake --build build\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO:BOOL=OFF && cmake --build build\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO=ON -DREBREW_DEBUG_INFO=OFF && cmake --build build\n"
+                    'time cmake --build build --config "Release"\n'
+                    "time $(CXX) -O2 -c foo.cpp -o foo.o\n"
+                ),
+                7,
+            ),
+            # Debug-info emission changes compile cost like -O does (the shipped helper
+            # builds -O2 with -s and no -g, compiler/ unshare.py; MSVC shipped mode is /O2
+            # without /Zi): a timed -O2 compile carrying -g/-g3/-ggdb/-gsplit-dwarf prices
+            # DWARF work the shipped build never pays, and the unix scan named no -g
+            # spelling at all while the MSVC scan named /Zi//Z7 but not /DEBUG (linker PDB
+            # emission) or /Fd. Plain shipped -O2 compiles (no -g) and prose naming
+            # -g/-DEBUG stay clean.
+            pytest.param(
+                "timed_debug_info_spellings",
+                (
+                    "time cc -O2 -g -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -g3 -c foo.c -o /tmp/x.o\n"
+                    "time cc -O2 -ggdb -c foo.c -o /tmp/x.o\n"
+                    "time cc -O2 -gsplit-dwarf -c foo.c -o /tmp/x.o\n"
+                    "hyperfine 'cc -O2 -g -c foo.c'\n"
+                    "time cl /O2 /DEBUG src/rebrew/compiler/unshare_runner.c\n"
+                    "time cl /O2 /DEBUG:FULL foo.c\n"
+                    "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -c foo.c -o /tmp/foo.g.o\n"
+                    "time cl /O2 src/rebrew/compiler/unshare_runner.c\n"
+                    "the compile added -g debug info at /DEBUG (prose, no figure)\n"
+                ),
+                7,
+            ),
+            # A timed configure prices its CMAKE flags variable like its build type:
+            # release flags at ``-O0``, a typed ``:STRING=-O0``, a quoted
+            # ``"-O0 -g"`` and an MSVC ``/Od`` value all compile
+            # a mode nobody ships (Release defaults /O2; shipped helper is ``-O2``), while
+            # the scan named only CMAKE_BUILD_TYPE/REBREW_DEBUG_INFO. Only the last
+            # assignment per variable decides: a later shipped ``-O2``/``/O2``/empty reset
+            # clears an earlier wrong-mode one, linker flags and untimed configures stay
+            # clean.
+            pytest.param(
+                "timed_cmake_flags_wrong_mode",
+                (
+                    "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_CXX_FLAGS:STRING=-O0 && cmake --build build\n"
+                    'time cmake -B build -DCMAKE_C_FLAGS="-O0 -g" && cmake --build build\n'
+                    "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=/Od && cmake --build build\n"
+                    'time cmake -B build -DCMAKE_C_FLAGS_RELEASE="/O2 /Zi" && cmake --build build\n'
+                    "time cmake -B build -DCMAKE_CXX_FLAGS=-g && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 -DCMAKE_C_FLAGS_RELEASE=-O2 && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O2 && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=/O2 && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 -DCMAKE_C_FLAGS_RELEASE= && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_EXE_LINKER_FLAGS=-O0 && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build\n"
+                    "cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 && cmake --build build\n"
+                ),
+                6,
+            ),
+        ],
+    )
+    def test_offenders_catch_spellings(
+        self, tmp_path: Path, label: str, probe_text: str, expected: int
+    ) -> None:
+        probe = tmp_path / "probe.sh"
+        probe.write_text(probe_text, encoding="utf-8")
+        offenders = self._offenders(probe)
+        assert len(offenders) == expected, (label, offenders)
+
+    def test_offenders_catch_valgrind_spellings(self, tmp_path: Path) -> None:
+        # ``valgrind`` (callgrind/cachegrind) profiles its command with
+        # no runner refusal in between, like ``py-spy``: named no
+        # figure token, so ``valgrind --tool=callgrind python -O …``
+        # and an optimized ambient assignment before a plain
+        # ``valgrind … rebrew`` recipe read clean. A standard valgrind
+        # line stays clean here (the profiling-recipes gate requires
+        # its standard pin, as for the other external profilers).
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "valgrind --tool=callgrind python -O tools/bench_hotpaths.py\n"
+            "PYTHONOPTIMIZE=1 valgrind .venv/bin/rebrew status\n"
+            "valgrind --tool=cachegrind python -O -m cProfile x.py\n"
+            "valgrind .venv/bin/rebrew status\n"
+            "PYTHONOPTIMIZE=0 valgrind .venv/bin/rebrew status\n"
+            "env -u PYTHONOPTIMIZE valgrind .venv/bin/rebrew status\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 3, offenders
+
+    def test_profiling_gate_catches_wrapper_wrapped_shell_time(self, tmp_path: Path) -> None:
+        # A bare wrapper word (``command``/``nice``) or an ``env``
+        # assignment chain ahead of a shell ``time`` keyword timed
+        # shipped code unpinned: ``command time rebrew …``,
+        # ``nice time python …`` and ``env FOO=1 time rebrew …`` read
+        # clean in the profiling-recipes gate (its ``time`` shape only
+        # matched at the prefix itself), so an exported
+        # ``PYTHONOPTIMIZE=1`` silently optimized the timed command.
+        # Pinned spellings and ``command -v`` (prints a path, runs
+        # nothing) stay clean. ``timeout`` between ``time`` and its
+        # command (``time timeout 60 python …``) and hyperfine of the
+        # ``pytest`` binary (no ``python``/``rebrew`` token) timed the
+        # same way unpinned, so both shapes join the gate; ``make``
+        # targets stay exempt because their recipes scrub
+        # ``PYTHONOPTIMIZE`` internally. The gate's regexes are the ones its own
+        # scan builds: recover their literal pattern from the gate's
+        # AST instead of asserting only against the checked-in
+        # surfaces (the pattern is an implicit concatenation of string
+        # literals, which ``ast.literal_eval`` folds to one string).
+        import ast
+        import inspect
+
+        tree = ast.parse(
+            textwrap.dedent(
+                inspect.getsource(TestCiPins.test_profiling_recipes_use_shipped_standard_mode)
+            )
+        )
+
+        def _compiled(name: str) -> re.Pattern[str]:
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Assign)
+                    and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id == name
+                    and isinstance(node.value, ast.Call)
+                    and isinstance(node.value.func, ast.Attribute)
+                    and node.value.func.attr == "compile"
+                ):
+                    pattern = node.value.args[0]
+                    literal = ast.literal_eval(pattern)
+                    assert isinstance(literal, str)
+                    return re.compile(literal, re.IGNORECASE)
+            raise AssertionError(f"no _{name} pattern in profiling gate")
+
+        recipe = _compiled("recipe")
+        timed = _compiled("timed")
+        standard_pin = re.compile(r"env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b")
+
+        def _offender(line: str) -> bool:
+            if recipe.search(line):
+                return True
+            return bool(timed.search(line)) and not (
+                standard_pin.search(line) or _pythonoptimize_mode(line) == "standard"
+            )
+
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "command time rebrew status --json\n"
+            "command time .venv/bin/rebrew status --json\n"
+            "nice time rebrew status --json\n"
+            "env FOO=1 time rebrew status --json\n"
+            "command time python tools/bench_hotpaths.py --json\n"
+            "nice time python x.py\n"
+            "env time pytest -q\n"
+            "time rebrew status --json\n"
+            "hyperfine 'pytest tests/'\n"
+            "hyperfine '.venv/bin/pytest tests/'\n"
+            "hyperfine 'uv run pytest tests/'\n"
+            "hyperfine 'timeout 60 pytest tests/'\n"
+            "time timeout 60 python -m pytest tests/\n"
+            "time timeout -k 5 60s rebrew status --json\n"
+            "time timeout --signal=KILL 60 uv run pytest tests/\n"
+            "env -u PYTHONOPTIMIZE command time rebrew status --json\n"
+            "PYTHONOPTIMIZE=0 command time rebrew status --json\n"
+            "PYTHONOPTIMIZE=0 hyperfine 'pytest tests/'\n"
+            "hyperfine 'PYTHONOPTIMIZE=0 pytest tests/'\n"
+            "PYTHONOPTIMIZE=0 time timeout 60 python -m pytest tests/\n"
+            "command -v time rebrew status\n"
+            "time is a shell keyword\n",
+            encoding="utf-8",
+        )
+        offenders = [
+            line for line in probe.read_text(encoding="utf-8").splitlines() if _offender(line)
+        ]
+        assert len(offenders) == 15, offenders
+
+    def test_offenders_catch_gnu_time_wrapped_optimized_figures(self, tmp_path: Path) -> None:
+        # GNU time (``/usr/bin/time -v``) and a nested timer
+        # (``time /usr/bin/time``) wrap the same optimized figure as
+        # shell ``time``: explicit ``-O`` after either timer token
+        # must fail closed here, and the profiling-recipes gate pins
+        # the bare (ambient) forms to standard mode. Standard-mode
+        # spellings stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "/usr/bin/time -v python -O tools/bench_hotpaths.py --json\n"
+            "time /usr/bin/time python -O tools/bench_hotpaths.py --json\n"
+            "time -o out python -O tools/bench_hotpaths.py --json\n"
+            "time -v python tools/bench_hotpaths.py --json\n"
+            "time python tools/bench_hotpaths.py --json\n"
+            "PYTHONOPTIMIZE=0 /usr/bin/time -v python tools/bench_hotpaths.py --json\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 3, offenders
+
+    def test_offenders_catch_timed_plain_cc_wrong_mode(self, tmp_path: Path) -> None:
+        # A timed plain unix-cc compile names no figure token and no
+        # shipped-helper name: ``time cc -O0 foo.c`` priced a build
+        # nobody ships (default ``-O0``, shipped ``-O2``) while the
+        # scan anchored only on MSVC ``cl`` lines and the helper name,
+        # so its cost could stand in for shipped-mode compile cost.
+        # The last ``-O`` token decides; missing, sanitizer, debug-info
+        # and LTO spellings fail; a nested-shell ``time`` counts; an
+        # untimed compile and prose stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time cc -O0 -c foo.c\n"
+            "time cc -c foo.c\n"
+            "time gcc -Os -c foo.c\n"
+            "time clang -O1 -c foo.c\n"
+            "time g++ -O0 -c foo.cpp\n"
+            "time $(CC) -O0 -c foo.c\n"
+            "perf stat -e instructions:u -- cc -O0 -c foo.c\n"
+            "hyperfine 'cc -O3 -c foo.c'\n"
+            "time cc -O2 -fsanitize=address -c foo.c\n"
+            "time cc -O2 -g -c foo.c\n"
+            "time cc -O2 -flto -c foo.c\n"
+            "time cc -O2 -O0 -c foo.c\n"
+            "sh -c 'time cc -O0 -c foo.c'\n"
+            "time cc -O2 -c foo.c\n"
+            "time cc -O0 -O2 -c foo.c\n"
+            "cc -O0 -c foo.c\n"
+            "It takes time to compile foo.c at -O0.\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 13, offenders
+
+    def test_no_figure_command_runs_optimized(self) -> None:
+        paths = [
+            MAKEFILE,
+            CI_YML,
+            SYNC_YML,
+            *sorted((ROOT / ".github" / "workflows").glob("*.y*ml")),
+            # Composite actions carry `run:` recipes every workflow job
+            # inherits (uv-env runs in each job); glob them like the
+            # workflows so a timed wrong-mode recipe in a new action
+            # fails closed instead of reading clean unscanned. Both
+            # globs take `.y*ml`: a `.yaml` workflow/action would
+            # otherwise evade the scan whole.
+            *sorted((ROOT / ".github" / "actions").glob("*/action.y*ml")),
+            *sorted((ROOT / "tools").glob("*.py")),
+            *sorted((ROOT / "tools").glob("*.sh")),
+            # Docs recipes wrap perf/hyperfine/cProfile around the
+            # ``rebrew`` entry point with no bench-runner refusal in
+            # between: an ambient ``PYTHONOPTIMIZE=1`` (or explicit
+            # ``-O``) would strip asserts and record optimized-mode
+            # figures as shipped-mode. The sibling profiling-recipes
+            # gate already scans these surfaces for the same mix;
+            # this gate's figure scan must cover them too, or a docs
+            # recipe can prescribe the wrong mode unnoticed.
+            ROOT / "README.md",
+            ROOT / "CONTRIBUTING.md",
+            ROOT / "pyproject.toml",
+            *sorted((ROOT / "docs").rglob("*.md")),
+            *sorted((ROOT / "src/rebrew/agent-skills").rglob("*.md")),
+        ]
+        offenders: list[str] = []
+        for path in dict.fromkeys(paths):
+            offenders.extend(self._offenders(path))
+        assert not offenders, (
+            "timing/benchmark/profile commands in optimized mode "
+            f"(shipped mode is standard; -O strips asserts): {offenders}"
+        )
+
+    def test_offenders_catch_xargs_appended_optimized_flag(self, tmp_path: Path) -> None:
+        # ``xargs`` appends its input at the end of the command it
+        # runs, so a figure token feeding it through a pipe sits
+        # before an explicit ``-O`` with no ``--`` between them: the
+        # prefix scan (figure first) and the ``--`` tail scan never
+        # saw the flag, so ``echo tools/bench_hotpaths.py | xargs
+        # python -O`` timed shipped code optimized while reading
+        # clean. A standard ``xargs python`` bench, a non-python
+        # ``xargs`` consumer, and prose naming ``python -O`` after a
+        # pipe stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "echo tools/bench_hotpaths.py | xargs python -O\n"
+            "printf '%s\\n' tools/bench_hotpaths.py | xargs -n1 python -O\n"
+            "echo tools/bench_hotpaths.py | xargs -I{} python -O {}\n"
+            "echo tools/bench_hotpaths.py | xargs python -B -O\n"
+            "echo tools/bench_hotpaths.py | xargs python\n"
+            "echo bench_hotpaths | xargs ls\n"
+            "echo 'python -O is forbidden for figures' | tee notes.txt\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 4, offenders
+
+    def test_bench_runners_refuse_optimized_mode(self) -> None:
+        # The runners' own refusal is the mode contract this gate mirrors:
+        # each must refuse BUILD_MODE != standard and label its output.
+        # The refusal lives once in bench_hotpaths (``refuse_optimized_mode``);
+        # each runner calls it with its own BUILD_MODE.
+        hotpaths = (ROOT / "tools/bench_hotpaths.py").read_text(encoding="utf-8")
+        assert 'build_mode != "standard"' in hotpaths
+        assert "refusing to benchmark under -O" in hotpaths
+        for runner in sorted(ROOT.glob("tools/bench_*.py")):
+            text = runner.read_text(encoding="utf-8")
+            assert "refuse_optimized_mode(parser, BUILD_MODE)" in text, runner
+            assert '"build_mode": BUILD_MODE' in text, runner

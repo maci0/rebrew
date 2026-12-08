@@ -510,6 +510,34 @@ class TestRestoreOnSignal:
             for number, handler in before.items():
                 real(number, handler)
 
+    def test_install_and_remove_off_main_thread_are_noops(self, tmp_path: Path) -> None:
+        """``signal.signal`` raises off the main thread; embedding the climb
+        on a worker must degrade to no handler, not crash before scoring."""
+        import threading
+
+        from rebrew.matching.climb import _install_restore_handler, _remove_restore_handler
+
+        watched = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+        before = {number: signal.getsignal(number) for number in watched}
+        outcome: list[dict[int, object]] = []
+        errors: list[BaseException] = []
+
+        def work() -> None:
+            try:
+                previous = _install_restore_handler(tmp_path / "probe.c", "int demo;\n", "utf-8")
+                outcome.append(previous)
+                _remove_restore_handler(previous)
+            except BaseException as exc:  # surfaced by the assertion below
+                errors.append(exc)
+
+        worker = threading.Thread(target=work)
+        worker.start()
+        worker.join(timeout=10)
+        assert not worker.is_alive()
+        assert errors == []
+        assert outcome == [{}]
+        assert {number: signal.getsignal(number) for number in watched} == before
+
     def test_sigterm_restores_the_source(self, tmp_path: Path) -> None:
         source = tmp_path / "probe.c"
         original = "int demo(void) { return 0; }\n"

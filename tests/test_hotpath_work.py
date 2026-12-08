@@ -113,6 +113,21 @@ class TestBindingWork:
         assert Extended().get("derived") == "custom"
         assert Extended().get("missing", missing) is missing
 
+    def test_contains_caches_field_names_per_class_not_per_first_caller(self) -> None:
+        @dataclass
+        class Extended(SourceBinding):
+            extra_field: int = 0
+
+        SourceBinding._field_names.pop(Extended, None)
+        SourceBinding._field_names.pop(SourceBinding, None)
+        try:
+            assert "extra_field" in Extended()
+            assert "extra_field" not in SourceBinding()
+            assert "va" in SourceBinding()
+            assert "va" in Extended()
+        finally:
+            SourceBinding._field_names.pop(Extended, None)
+
     def test_get_preserves_missing_property_errors(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def missing(row: SourceBinding) -> Any:
             raise KeyError("unavailable property")

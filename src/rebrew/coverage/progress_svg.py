@@ -3,6 +3,7 @@
 from typing import Any
 lazy import json
 lazy import sys
+lazy import textwrap
 lazy from collections import Counter
 lazy from html import escape
 lazy from pathlib import Path
@@ -35,6 +36,10 @@ MAP_COLORS = {
     "COMPILE_ERROR": (STATUS_HEX["COMPILE_ERROR"], "Compile error"),
 }
 
+#: Map states drawn as a square with a hole: EXACT and RELOC differ mostly on
+#: the blue-yellow axis, which a 4px block loses, so RELOC differs in shape too.
+_HOLLOW = frozenset({"RELOC"})
+
 #: Chrome literals from the shared tokens.
 _GROUND = TOKENS["sunken"]
 _PANEL = TOKENS["surface"]
@@ -47,8 +52,15 @@ _RADIUS = TOKENS["radius"][:-2]
 
 def _px(token: str) -> int:
     """A type token as SVG user units (1rem = 16px), so exported figures
-    step on the same scale as the HTML surfaces instead of near-miss sizes."""
-    return round(float(TOKENS[token][:-3]) * 16)
+    step on the same scale as the HTML surfaces instead of near-miss sizes.
+
+    Exact decimal arithmetic: ``round(float(x) * 16)`` banker's-rounds a
+    half-pixel token (``0.21875rem`` = 3.5px) down to 3, not the 4 the
+    HTML scale's half-up rendering gives.
+    """
+    from decimal import ROUND_HALF_UP, Decimal
+
+    return int((Decimal(TOKENS[token][:-3]) * 16).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 _HEADING = _px("size-heading")  # 19 (18.75): figure titles, bar percentages
@@ -57,6 +69,38 @@ _CELL = _px("size-cell")  # 14: bar labels
 _CAPTION = _px("size-caption")  # 13: chip text, dates, footnotes
 # Mono stack with quotes doubled for the attribute.
 _FONT = TOKENS["mono"].replace('"', "&quot;")
+
+#: Widest glyph advance among the mono faces ``_FONT`` names, in em: DejaVu
+#: Sans Mono's 1233/2048 (Liberation Mono and Noto Sans Mono measure 0.600).
+_ADVANCE_EM = 1233 / 2048
+#: Footer notes run from the left margin to the right one the date aligns to.
+_NOTE_LEFT, _NOTE_RIGHT = 24, 691
+_NOTE_LEADING = 20
+#: Line step of a target name that wraps.
+_NAME_LEADING = 18
+
+
+#: Panel text runs from x=40 to the bars' right end; a bar label stops this
+#: far short of its right-aligned percentage.
+_PANEL_LEFT, _PANEL_RIGHT = 40, 675
+_PERCENT_GAP = 12
+
+
+def _wrap(value: str, size: int, width: float) -> list[str]:
+    """*value* wrapped at spaces into lines no wider than *width* at *size*.
+
+    Measured with the widest advance of the named faces, so a line wraps
+    instead of running past its room whichever face renders it.
+    """
+    # ``int()`` truncates a sub-character width to 0, which
+    # ``textwrap.wrap`` refuses; clamp to one char so a long bar
+    # label degrades to one char per line instead of crashing the SVG.
+    return textwrap.wrap(value, max(1, int(width / (size * _ADVANCE_EM))))
+
+
+def _note_lines(notes: list[str]) -> list[str]:
+    """*notes* wrapped to the footer width at caption size."""
+    return [line for note in notes for line in _wrap(note, _CAPTION, _NOTE_RIGHT - _NOTE_LEFT)]
 
 
 def collect_map(report: dict[str, Any]) -> dict[str, list[tuple[int, str]]]:
@@ -102,8 +146,27 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
     *date* is the snapshot label printed in the corner. Block area is a
     function count, not byte coverage.
     """
-    heights = {name: 56 + 5 * ((len(items) + 132) // 133) for name, items in rows.items()}
-    height = 150 + sum(heights.values())
+    counts = {name: f"{len(items):,} blocks, including libraries" for name, items in rows.items()}
+    # A name wraps short of its right-aligned count; each extra line lowers the blocks.
+    names = {
+        name: _wrap(
+            name,
+            _VALUE,
+            _NOTE_RIGHT - len(count) * _CAPTION * _ADVANCE_EM - _PERCENT_GAP - _NOTE_LEFT,
+        )
+        for name, count in counts.items()
+    }
+    heights = {
+        name: 56 + _NAME_LEADING * (len(names[name]) - 1) + 5 * ((len(items) + 132) // 133)
+        for name, items in rows.items()
+    }
+    notes = _note_lines(
+        [
+            "Library and PROVEN blocks do not count as C byte matches.",
+            "Blocks do not measure code size.",
+        ]
+    )
+    height = 150 + sum(heights.values()) + _NOTE_LEADING * (len(notes) - 1)
     # role="img" hides <text> from assistive tech; counts also live in <desc>.
     detail = " ".join(
         f"{name}: {len(items):,} blocks including libraries"
@@ -118,6 +181,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         "One block per catalogued function, ordered by address. "
         f"{detail} "
         "Exact C, reloc C, assembly, library and unfinished verdicts have separate colors. "
+        "Reloc C blocks are hollow. "
         "Block area is a function count, not byte coverage."
     )
     parts = [
@@ -136,18 +200,21 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
     ]
     y = 76
     for name, items in rows.items():
-        parts.append(
-            f'<text x="24" y="{y + 16}" font-size="{_VALUE}" fill="{_TEXT}">{_svg_text(name)}</text>'
-        )
+        for index, line in enumerate(names[name]):
+            parts.append(
+                f'<text x="24" y="{y + 16 + _NAME_LEADING * index}" font-size="{_VALUE}" '
+                f'fill="{_TEXT}">{_svg_text(line)}</text>'
+            )
         parts.append(
             f'<text x="691" y="{y + 16}" text-anchor="end" font-size="{_CAPTION}" '
-            f'fill="{_MUTED}">{len(items):,} blocks, including libraries</text>'
+            f'fill="{_MUTED}">{counts[name]}</text>'
         )
+        top = y + 30 + _NAME_LEADING * (len(names[name]) - 1)
         paths: dict[str, list[str]] = {state: [] for state in MAP_COLORS}
         for index, (_, state) in enumerate(sorted(items)):
             x = 24 + index % 133 * 5
-            cy = y + 30 + index // 133 * 5
-            paths[state].append(f"M{x} {cy}h4v4h-4z")
+            cy = top + index // 133 * 5
+            paths[state].append(f"M{x} {cy}h4v4h-4z" + ("m1 1v2h2v-2z" if state in _HOLLOW else ""))
         for state, commands in paths.items():
             if commands:
                 parts.append(
@@ -155,16 +222,21 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
                     f'd="{"".join(commands)}" shape-rendering="crispEdges"/>'
                 )
         y += heights[name]
-    for index, (color, label) in enumerate(MAP_COLORS.values()):
+    parts.append('<g id="legend">')
+    for index, (state, (color, label)) in enumerate(MAP_COLORS.items()):
         x = 24 + index % 5 * 133
         cy = y + index // 5 * 22
-        parts.append(f'<rect x="{x}" y="{cy}" width="9" height="9" fill="{color}"/>')
+        hole = "m2 2v5h5v-5z" if state in _HOLLOW else ""
+        parts.append(f'<path fill="{color}" d="M{x} {cy}h9v9h-9z{hole}"/>')
         parts.append(
             f'<text x="{x + 15}" y="{cy + 9}" font-size="{_CAPTION}" fill="{_MUTED}">{label}</text>'
         )
-    parts.append(
-        f'<text x="24" y="{y + 55}" font-size="{_CAPTION}" fill="{_MUTED}">Library and PROVEN blocks do not count as C byte matches. Blocks do not measure code size.</text>'
-    )
+    parts.append("</g>")
+    for index, line in enumerate(notes):
+        parts.append(
+            f'<text x="{_NOTE_LEFT}" y="{y + 55 + _NOTE_LEADING * index}" '
+            f'font-size="{_CAPTION}" fill="{_MUTED}">{_svg_text(line)}</text>'
+        )
     parts.extend(["</g>", "</svg>"])
     return "\n".join(parts) + "\n"
 
@@ -178,7 +250,20 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
     in *report* raise ``ValueError`` rather than rendering a misleading bar.
     """
     targets = report["targets"]
-    height = 140 + 216 * len(targets)
+    notes = _note_lines(
+        [
+            "Byte bar covers initialized .data + .rdata; excludes BSS and copied imports.",
+            "Stored verdicts; records include BSS/views.",
+            "Content checks do not establish storage ownership.",
+            "Placement: map/COFF symbols, bounded aliases and section-relative layout spans.",
+        ]
+        if data
+        else [
+            "Code accounting includes libraries and padding.",
+            "C counts exclude whole-function assembly. PROVEN is not a byte match.",
+            "Stored verdicts and existing images; not fresh verification.",
+        ]
+    )
     title = "Data verification" if data else "Reconstruction status"
     description = (
         "Three bars per target: verified initialized .data and .rdata bytes, verified "
@@ -191,13 +276,13 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         "assembly and PROVEN verdicts, and existing raw-file bytes equal at original "
         "offsets. These are separate measures, not overall completion."
     )
+    # The opening tag, <desc> and ground rect (0, 2, 3) are written once the
+    # wrapped lines have set the height and the printed values.
     parts = [
-        '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="715" '
-        f'height="{height}" viewBox="0 0 715 {height}" role="img" '
-        'style="max-width:100%;height:auto" aria-labelledby="title description">',
+        "",
         f'<title id="title">{title}</title>',
-        f'<desc id="description">{description}</desc>',
-        f'<rect width="715" height="{height}" rx="{_RADIUS}" fill="{_GROUND}"/>',
+        "",
+        "",
         f'<g font-family="{_FONT}">',
     ]
 
@@ -212,8 +297,29 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
     # Printed values mirrored into <desc> (see render_map).
     alt: list[str] = []
 
-    def bar(y: int, label: str, detail: str, count: int, total: int, color: str) -> None:
-        if not 0 <= count <= total:
+    def block(y: int, lines: list[str], size: int, color: str = _MUTED, leading: int = 16) -> int:
+        """Write *lines* down from baseline *y*; return how far they push what follows."""
+        for index, line in enumerate(lines):
+            text(_PANEL_LEFT, y + leading * index, line, size, color)
+        return leading * max(len(lines) - 1, 0)
+
+    def caption(y: int, value: str, color: str = _MUTED) -> int:
+        return block(y, _wrap(value, _CAPTION, _PANEL_RIGHT - _PANEL_LEFT), _CAPTION, color)
+
+    def bar(y: int, label: str, detail: str, count: int, total: int, color: str) -> int:
+        """Draw one labelled bar with its label at baseline *y*; return how far it grew.
+
+        The label keeps clear of the right-aligned percentage: when
+        ``label · detail`` does not fit beside it, the label and the detail
+        take a line each.
+        """
+        if (
+            isinstance(count, bool)
+            or isinstance(total, bool)
+            or not isinstance(count, int)
+            or not isinstance(total, int)
+            or not 0 <= count <= total
+        ):
             raise ValueError(f"Inconsistent metric counts for {label}")
         percent = (1000 * count // total) / 10 if total else None
         alt.append(
@@ -221,14 +327,25 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             if percent is not None
             else f"{label}: {detail} (N/A)."
         )
-        text(40, y, f"{label} · {detail}", _CELL)
-        text(675, y, f"{percent:.1f}%" if percent is not None else "N/A", _HEADING, color, "end")
+        shown = f"{percent:.1f}%" if percent is not None else "N/A"
+        room = _PANEL_RIGHT - len(shown) * _HEADING * _ADVANCE_EM - _PERCENT_GAP - _PANEL_LEFT
+        lines = _wrap(f"{label} · {detail}", _CELL, room)
+        if len(lines) > 1:
+            lines = _wrap(label, _CELL, room) + _wrap(detail, _CELL, room)
+        grown = block(y, lines, _CELL, leading=17)
+        text(_PANEL_RIGHT, y, shown, _HEADING, color, "end")
+        y += grown
         parts.append(f'<rect x="40" y="{y + 9}" width="635" height="10" fill="{_TRACK}"/>')
         if total and count:
+            # Floor in integer hundredths so a near-full share rounds
+            # down, not up to the full 635 track (999999/1000000 drew
+            # width="635.00" beside a floored "99.9%" label).
+            hundredths = 63500 * count // total
             parts.append(
-                f'<rect x="40" y="{y + 9}" width="{635 * count / total:.2f}" '
+                f'<rect x="40" y="{y + 9}" width="{hundredths // 100}.{hundredths % 100:02d}" '
                 f'height="10" fill="{color}"/>'
             )
+        return grown
 
     text(24, 33, "Data verification" if data else "Reconstruction metrics", _HEADING, _TEXT)
     text(691, 32, date, _CAPTION, anchor="end")
@@ -239,14 +356,27 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         if data
         else "Code bytes, function counts and raw-file agreement · separate measures",
     )
-    for index, (name, target) in enumerate(targets.items()):
-        y = 80 + 216 * index
-        parts.append(
-            f'<rect x="24" y="{y}" width="667" height="204" '
+
+    def close_panel(panel: int, y: int, grown: int) -> int:
+        """Size the panel rect at *panel* that starts at *y*; return the next panel's top."""
+        parts[panel] = (
+            f'<rect x="24" y="{y}" width="667" height="{204 + grown}" '
             f'rx="{_RADIUS}" fill="{_PANEL}" stroke="{TOKENS["line"]}"/>'
         )
+        return y + 216 + grown
+
+    y = 80
+    for name, target in targets.items():
+        panel = len(parts)
+        parts.append("")
         alt.append(f"{name}:")
-        text(40, y + 27, name, _VALUE, _TEXT)
+        grown = block(
+            y + 27,
+            _wrap(name, _VALUE, _PANEL_RIGHT - _PANEL_LEFT),
+            _VALUE,
+            _TEXT,
+            leading=_NAME_LEADING,
+        )
         if data:
             metrics = target.get("data", {})
             total = metrics.get("total", 0)
@@ -271,24 +401,24 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
                 or buckets.get("verified", 0) != byte_verified
             ):
                 raise ValueError(f"Inconsistent data accounting for {name}")
-            bar(
-                y + 51,
+            grown += bar(
+                y + 51 + grown,
                 "Initialized data bytes verified",
                 f"{byte_verified:,} / {byte_total:,} bytes",
                 byte_verified,
                 byte_total,
                 MAP_COLORS["EXACT"][0],
             )
-            bar(
-                y + 94,
+            grown += bar(
+                y + 94 + grown,
                 "Verified records (incl. BSS/views)",
                 f"{verified:,} / {total:,} records",
                 verified,
                 total,
                 MAP_COLORS["RELOC"][0],
             )
-            bar(
-                y + 137,
+            grown += bar(
+                y + 137 + grown,
                 "EXACT records at reference VA",
                 f"{exact:,} / {total:,} records",
                 exact,
@@ -299,18 +429,15 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
                 f"{displaced:,} displaced, {drift - displaced:,} other drift, {unchecked:,} unchecked records. "
                 f"Bytes: {buckets.get('drift', 0):,} drift, {buckets.get('unchecked', 0):,} unchecked, {buckets.get('untracked', 0):,} untracked."
             )
-            text(
-                40,
-                y + 176,
+            grown += caption(
+                y + 176 + grown,
                 f"{displaced:,} displaced · {drift - displaced:,} other drift · {unchecked:,} unchecked records",
-                _CAPTION,
             )
-            text(
-                40,
-                y + 192,
+            grown += caption(
+                y + 192 + grown,
                 f"Bytes: {buckets.get('drift', 0):,} drift · {buckets.get('unchecked', 0):,} unchecked · {buckets.get('untracked', 0):,} untracked",
-                _CAPTION,
             )
+            y = close_panel(panel, y, grown)
             continue
         total = target["functions"]["total"]
         statuses = target["status"]
@@ -321,16 +448,16 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             raise ValueError(f"Inconsistent function counts for {name}")
         accounted = target.get("accounted_text_bytes", 0)
         text_total = target.get("total_text_bytes", 0)
-        bar(
-            y + 51,
+        grown += bar(
+            y + 51 + grown,
             "Code accounting",
             f"{accounted:,} / {text_total:,} bytes",
             accounted,
             text_total,
             MAP_COLORS["EXACT"][0],
         )
-        bar(
-            y + 94,
+        grown += bar(
+            y + 94 + grown,
             "C function matches",
             f"{recovered:,} / {total:,} functions",
             recovered,
@@ -341,8 +468,8 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         file_total = image.get("total_bytes", 0)
         file_matched = image.get("matched_bytes", 0)
         detail = f"{file_matched:,} / {file_total:,} bytes" if file_total else "no image compared"
-        bar(
-            y + 137,
+        grown += bar(
+            y + 137 + grown,
             "Raw file, original offsets",
             detail,
             file_matched,
@@ -353,12 +480,10 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             f"{assembly:,} assembly matches, {total - matched:,} "
             f"function{'s' if total - matched != 1 else ''} still to match."
         )
-        text(
-            40,
-            y + 176,
+        grown += caption(
+            y + 176 + grown,
             f"{assembly:,} assembly matches · {total - matched:,} "
             f"function{'s' if total - matched != 1 else ''} still to match",
-            _CAPTION,
         )
         equal = bool(image.get("total_bytes")) and (
             image.get("matched_bytes") == image["total_bytes"]
@@ -373,39 +498,23 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             )
         )
         alt.append(f"{label}.")
-        text(
-            40,
-            y + 192,
+        grown += caption(
+            y + 192 + grown,
             label,
-            _CAPTION,
             MAP_COLORS["EXACT"][0] if equal else STATUS_HEX["NEAR_MATCHING"],
         )
+        y = close_panel(panel, y, grown)
 
-    y = 80 + 216 * len(targets)
-    text(
-        24,
-        y + 10,
-        "Byte bar covers initialized .data + .rdata; excludes BSS and copied imports."
-        if data
-        else "Code accounting includes libraries and padding; C counts exclude whole-function assembly.",
-        _CAPTION,
+    for index, line in enumerate(notes):
+        text(_NOTE_LEFT, y + 10 + _NOTE_LEADING * index, line, _CAPTION)
+    height = y + 20 + _NOTE_LEADING * len(notes)
+    parts[0] = (
+        '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="715" '
+        f'height="{height}" viewBox="0 0 715 {height}" role="img" '
+        'style="max-width:100%;height:auto" aria-labelledby="title description">'
     )
-    text(
-        24,
-        y + 30,
-        "Stored verdicts; records include BSS/views. Content checks do not establish storage ownership."
-        if data
-        else "Stored verdicts and existing images; not fresh verification. PROVEN is not a byte match.",
-        _CAPTION,
-    )
-    if data:
-        text(
-            24,
-            y + 49,
-            "Placement: map/COFF symbols, bounded aliases and section-relative layout spans.",
-            _CAPTION,
-        )
     parts[2] = f'<desc id="description">{_svg_text(description + " " + " ".join(alt))}</desc>'
+    parts[3] = f'<rect width="715" height="{height}" rx="{_RADIUS}" fill="{_GROUND}"/>'
     parts.extend(["</g>", "</svg>"])
     return "\n".join(parts) + "\n"
 

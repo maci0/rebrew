@@ -1,9 +1,10 @@
 """Tests for ghidra/client.py — SSE parsing and MCP tool calls."""
 
+import contextlib
 import json
 import logging
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Self
 
 import httpx
 import pytest
@@ -111,8 +112,40 @@ def _mock_client(status_code: int = 200, text: str = "", content_type: str = "ap
         resp.closed = True
 
     resp.close = _close
-    client = SimpleNamespace(post=lambda *a, **k: resp)
+    resp.iter_bytes = lambda: iter([resp.text.encode("utf-8", errors="surrogatepass")])
+    client = SimpleNamespace(post=lambda *a, **k: resp, stream=_streaming(lambda: resp))
     return client, resp
+
+
+def _streaming(reply: Any) -> Any:
+    """A ``client.stream`` stand-in: a context manager yielding ``reply()``, closed on exit."""
+
+    @contextlib.contextmanager
+    def stream(*_a: object, **_k: object) -> Any:
+        resp = reply()
+        try:
+            yield resp
+        finally:
+            close = getattr(resp, "close", None)
+            if close is not None:
+                close()
+
+    return stream
+
+
+def _poster(post: Any) -> Any:
+    """A client whose ``stream`` answers what *post* returns, streaming its ``text``."""
+
+    def reply(url: str, kwargs: dict[str, Any]) -> Any:
+        resp = post(url, **kwargs)
+        if not hasattr(resp, "iter_bytes"):
+            resp.iter_bytes = lambda: iter([resp.text.encode("utf-8", errors="surrogatepass")])
+        return resp
+
+    return SimpleNamespace(
+        post=post,
+        stream=lambda _method, url, **kwargs: _streaming(lambda: reply(url, kwargs))(),
+    )
 
 
 class TestCallMcpTool:
@@ -194,7 +227,7 @@ class TestCallMcpToolBranches:
                 json=lambda: json.loads(json.dumps(payload)),
             )
 
-        client = SimpleNamespace(post=_post)
+        client = _poster(_post)
         result = _call_mcp_tool(client, "http://x", "t", {}, 1, "abc123")
         assert result is not None
         assert captured["headers"]["Mcp-Session-Id"] == "abc123"
@@ -218,7 +251,7 @@ class TestCallMcpToolBranches:
                 json=lambda: json.loads(json.dumps(payload)),
             )
 
-        client = SimpleNamespace(post=_post)
+        client = _poster(_post)
         result = _call_mcp_tool(client, "http://x", "t", {}, 1, bad_id)
         assert result is not None
         assert "Mcp-Session-Id" not in captured["headers"]
@@ -303,7 +336,7 @@ class TestCallMcpToolBranches:
             headers={"Mcp-Session-Id": "ok\r\nX-Injected: 1"},
             raise_for_status=lambda: None,
         )
-        client = SimpleNamespace(post=lambda *a, **k: resp)
+        client = _poster(lambda *a, **k: resp)
         assert init_mcp_session(client, "http://x") == ""  # type: ignore[arg-type]
 
     def test_sse_unparseable_returns_none(self) -> None:
@@ -399,24 +432,25 @@ class TestMcpResponseSizeLimit:
 
     def test_multibyte_body_is_measured_in_utf8_bytes(self) -> None:
         """One code point can be two or three UTF-8 bytes, and the ceiling is bytes."""
-        from rebrew.ghidra.client import MAX_MCP_RESPONSE_BYTES, _response_within_limit
+        from rebrew.ghidra.client import MAX_MCP_RESPONSE_BYTES, fetch_mcp_tool_raw
 
         # U+00E9 is two bytes; just over half the limit in characters is over it in bytes.
         text = "é" * (MAX_MCP_RESPONSE_BYTES // 2 + 1)
-        assert len(text) <= MAX_MCP_RESPONSE_BYTES
-        resp = SimpleNamespace(text=text, headers={})
-        assert _response_within_limit(resp, "get-functions", 1) is False
-
-        # U+DC80 is the lone surrogate a single non-UTF-8 byte decodes to.
-        # Counting it as U+FFFD (3 bytes) would refuse a body still inside the limit.
-        lone = "\udc80" * MAX_MCP_RESPONSE_BYTES
-        assert _response_within_limit(SimpleNamespace(text=lone, headers={}), "t", 1) is True
+        payload = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"content": [{"type": "text", "text": text}]},
+        }
+        body = json.dumps(payload, ensure_ascii=False)
+        assert len(body) <= MAX_MCP_RESPONSE_BYTES
+        client, _ = _mock_client(text=body)
+        assert fetch_mcp_tool_raw(client, "http://x", "t", {}, 1) is None
 
     def test_body_at_limit_is_returned(self) -> None:
         from rebrew.ghidra.client import fetch_mcp_tool_raw
 
-        client = SimpleNamespace(
-            post=lambda *a, **k: SimpleNamespace(
+        client = _poster(
+            lambda *a, **k: SimpleNamespace(
                 status_code=200,
                 text=json.dumps(
                     {
@@ -466,7 +500,7 @@ class TestMcpRequestEnvelope:
             sent.append(kwargs["json"])
             return resp
 
-        return SimpleNamespace(post=_post), calls, sent
+        return _poster(_post), calls, sent
 
     def test_envelope_carries_tool_name_arguments_and_id(self) -> None:
         from rebrew.ghidra.client import MCP_REQUEST_TIMEOUT_S
@@ -521,47 +555,27 @@ class TestFetchMcpTool:
             headers={"content-type": "application/json"},
             json=lambda: json.loads(json.dumps(payload)),
         )
-        return SimpleNamespace(post=lambda *a, **k: resp), resp
+        return _poster(lambda *a, **k: resp), resp
 
-    def test_single_text_list(self) -> None:
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            ([{"type": "text", "text": '[{"a": 1}]'}], [{"a": 1}]),
+            ([{"type": "text", "text": '{"a": 1}'}], [{"a": 1}]),
+            (
+                [{"type": "text", "text": '{"a": 1}'}, {"type": "text", "text": '{"b": 2}'}],
+                [{"a": 1}, {"b": 2}],
+            ),
+            ([{"type": "text", "text": "oops"}, {"type": "text", "text": "nope"}], []),
+            ([{"type": "text", "text": "not json"}], []),
+            ([{"type": "image", "text": "x"}], []),
+        ],
+    )
+    def test_text_items_shape(self, content: list[dict], expected: list) -> None:
         from rebrew.ghidra.client import fetch_mcp_tool
 
-        client, _ = self._client([{"type": "text", "text": '[{"a": 1}]'}])
-        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == [{"a": 1}]
-
-    def test_single_text_dict_wrapped(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool
-
-        client, _ = self._client([{"type": "text", "text": '{"a": 1}'}])
-        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == [{"a": 1}]
-
-    def test_multiple_text_items(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool
-
-        client, _ = self._client(
-            [{"type": "text", "text": '{"a": 1}'}, {"type": "text", "text": '{"b": 2}'}]
-        )
-        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == [{"a": 1}, {"b": 2}]
-
-    def test_multiple_text_all_invalid(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool
-
-        client, _ = self._client(
-            [{"type": "text", "text": "oops"}, {"type": "text", "text": "nope"}]
-        )
-        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == []
-
-    def test_invalid_single_json_returns_empty(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool
-
-        client, _ = self._client([{"type": "text", "text": "not json"}])
-        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == []
-
-    def test_no_text_items(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool
-
-        client, _ = self._client([{"type": "image", "text": "x"}])
-        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == []
+        client, _ = self._client(content)
+        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == expected
 
     def test_call_failure_returns_empty(self) -> None:
         from rebrew.ghidra.client import fetch_mcp_tool
@@ -581,37 +595,27 @@ class TestFetchMcpToolRaw:
             headers={"content-type": "application/json"},
             json=lambda: json.loads(json.dumps(payload)),
         )
-        return SimpleNamespace(post=lambda *a, **k: resp)
+        return _poster(lambda *a, **k: resp)
 
-    def test_single_dict_returned_directly(self) -> None:
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            ([{"type": "text", "text": '{"x": 1}'}], {"x": 1}),
+            ([{"type": "text", "text": "plain text"}], "plain text"),
+            (
+                [{"type": "text", "text": '{"a": 1}'}, {"type": "text", "text": "2"}],
+                [{"a": 1}, 2],
+            ),
+            ([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}], None),
+            ([{"type": "image", "text": "x"}], None),
+        ],
+    )
+    def test_text_items_shape(self, content: list[dict], expected: Any) -> None:
         from rebrew.ghidra.client import fetch_mcp_tool_raw
 
-        client = self._client([{"type": "text", "text": '{"x": 1}'}])
-        assert fetch_mcp_tool_raw(client, "http://x", "t", {}, 1) == {"x": 1}
-
-    def test_invalid_json_returns_raw_string(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool_raw
-
-        client = self._client([{"type": "text", "text": "plain text"}])
-        assert fetch_mcp_tool_raw(client, "http://x", "t", {}, 1) == "plain text"
-
-    def test_multiple_items_list(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool_raw
-
-        client = self._client([{"type": "text", "text": '{"a": 1}'}, {"type": "text", "text": "2"}])
-        assert fetch_mcp_tool_raw(client, "http://x", "t", {}, 1) == [{"a": 1}, 2]
-
-    def test_multiple_items_all_invalid_none(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool_raw
-
-        client = self._client([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}])
-        assert fetch_mcp_tool_raw(client, "http://x", "t", {}, 1) is None
-
-    def test_no_text_items_none(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool_raw
-
-        client = self._client([{"type": "image", "text": "x"}])
-        assert fetch_mcp_tool_raw(client, "http://x", "t", {}, 1) is None
+        client = self._client(content)
+        result = fetch_mcp_tool_raw(client, "http://x", "t", {}, 1)
+        assert result is expected if expected is None else result == expected
 
     def test_call_failure_none(self) -> None:
         from rebrew.ghidra.client import fetch_mcp_tool_raw
@@ -630,14 +634,14 @@ class TestInitMcpSession:
             headers={"Mcp-Session-Id": "sess-1"},
             raise_for_status=lambda: None,
         )
-        client = SimpleNamespace(post=lambda *a, **k: resp)
+        client = _poster(lambda *a, **k: resp)
         assert init_mcp_session(client, "http://x") == "sess-1"
 
     def test_missing_header_empty(self) -> None:
         from rebrew.ghidra.client import init_mcp_session
 
         resp = SimpleNamespace(status_code=200, text="", headers={}, raise_for_status=lambda: None)
-        client = SimpleNamespace(post=lambda *a, **k: resp)
+        client = _poster(lambda *a, **k: resp)
         assert init_mcp_session(client, "http://x") == ""
 
     def test_connect_error_is_retryable_mcp_error(self) -> None:
@@ -648,7 +652,7 @@ class TestInitMcpSession:
         def _post(*_a: object, **_k: object) -> object:
             raise httpx.ConnectError("conn refused")
 
-        client = SimpleNamespace(post=_post)
+        client = _poster(_post)
         with pytest.raises(McpError, match="Failed to initialize MCP session") as ei:
             init_mcp_session(client, "http://x")  # type: ignore[arg-type]
         assert ei.value.kind == "network"
@@ -678,7 +682,7 @@ class TestInitMcpSession:
             raise_for_status=_raise_for_status,
             close=_close,
         )
-        client = SimpleNamespace(post=lambda *_a, **_k: resp)
+        client = _poster(lambda *_a, **_k: resp)
         with pytest.raises(McpError, match="HTTP 503") as ei:
             init_mcp_session(client, "http://x")  # type: ignore[arg-type]
         assert ei.value.kind == "http"
@@ -1030,6 +1034,9 @@ class _FakeResp:
     def json(self) -> Any:
         return json.loads(self.text)
 
+    def iter_bytes(self) -> Any:
+        return iter([self.text.encode()])
+
     def close(self) -> None:
         self.closed = True
 
@@ -1042,7 +1049,7 @@ class _FakeClient:
         #: ``Mcp-Session-Id`` of every DELETE (session termination).
         self.deleted: list[str] = []
 
-    def __enter__(self) -> _FakeClient:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc: object) -> bool:
@@ -1053,6 +1060,9 @@ class _FakeClient:
         if isinstance(item, Exception):
             raise item
         return item
+
+    def stream(self, *a: object, **k: object) -> Any:
+        return _streaming(lambda: self.post(*a, **k))()
 
     def delete(self, *_a: object, headers: dict[str, str], **_k: object) -> _FakeResp:
         self.deleted.append(headers["Mcp-Session-Id"])

@@ -167,5 +167,3 @@ assert.equal(
 	"an unbound key is not swallowed",
 );
 assert.equal(active(), "globals", "an unbound key does not move focus");
-
-console.log("dashboard tablist keyboard: ok");

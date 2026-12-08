@@ -44,10 +44,12 @@ from rebrew.cli import (
 lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.lint.cflags import codegen_cflags_key
-lazy from rebrew.metadata.bindings import read_source_bindings
+lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import atomic_write_text, preset_module_key
+lazy from rebrew.utils import atomic_write_text, preset_module_key, resolved_path
 lazy from rebrew.workspace.config import config_path
+
+_CMAKE_TARGET_RE = re.compile(r"[A-Za-z0-9_.+-]+")
 
 #: Keep RST design notes out of help: Rich displays their double backticks and emphasis markers
 #: literally.
@@ -108,55 +110,67 @@ def collect(
     project_root = getattr(cfg, "root", None)
     from rebrew.metadata.functions import load_metadata
 
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
+    target_key = preset_module_key(target_module_name)
     # iter_sources (not a bare reversed_dir rglob): shared sources serve every
     # target and need CMake flags too, and the glob honours source_ext
     # (a bare "*.c" drops every .cpp source).
+    candidates: list[tuple[Path, Path]] = []
     for src in iter_sources(cfg.reversed_dir, cfg):
-        resolved_src = src.resolve()
+        resolved_src = resolved_path(src)
         if source_paths is not None and resolved_src not in source_paths:
             continue
-        entries = [
-            e
-            for e in read_source_bindings(
-                src,
-                metadata_dir=metadata_dir,
-                project_root=project_root,
-                function_entries=function_entries,
+        candidates.append((src, resolved_src))
+    resolved_by_src = dict(candidates)
+    from rebrew.compiler.overrides import batch_override_scope
+
+    with batch_override_scope():
+        for src, parsed in iter_source_bindings(
+            [src for src, _ in candidates],
+            target=target_module_name,
+            metadata_dir=metadata_dir,
+            project_root=project_root,
+            inventory_only=True,
+            function_entries=function_entries,
+            include_evidence=False,
+        ):
+            resolved_src = resolved_by_src[src]
+            entries = [
+                e
+                for e in parsed
+                if preset_module_key(e.module) == target_key
+                and (not e.kind or e.kind.upper() in CODE_KINDS)
+            ]
+            if not entries:
+                continue
+            seen: list[tuple[str, str]] = []
+            for entry in entries:
+                tc, flags = resolve_compile_overrides_cached(
+                    cfg, src.parent, entry.toolchain or None, entry.cflags or None, entry.module
+                )
+                # A per-function `toolchain` pin rides in COMPILE_FLAGS as the
+                # pseudo-flag `rebrew build driver` selects the compiler from (and
+                # `rebrew test` reads back from the build tree).
+                if tc:
+                    flags = f"/REBREW_TOOLCHAIN:{tc} {flags}".strip()
+                seen.append((entry.symbol or f"0x{entry.va:08x}", flags))
+            distinct = {codegen_cflags_key(f) for _, f in seen}
+            if len(distinct) > 1:
+                detail = "; ".join(f"{n} = '{f}'" for n, f in seen)
+                problems.append(f"{src.relative_to(cfg.root)}: {detail}")
+                continue
+            # Drop and report per-function flag defines. The selected target's
+            # configured defines are emitted separately as COMPILE_DEFINITIONS.
+            dropped = set().union(*(_defines(f) for _, f in seen))
+            if dropped:
+                notes.append(
+                    f"{src.relative_to(cfg.root)}: define(s) "
+                    f"{' '.join(sorted(dropped))} not emitted (the shipped "
+                    f"build does not define them)"
+                )
+            files[resolved_src] = " ".join(
+                t for t in seen[0][1].split() if not t.startswith(("/D", "-D"))
             )
-            if preset_module_key(e.module) == preset_module_key(target_module_name)
-            and (not e.kind or e.kind.upper() in CODE_KINDS)
-        ]
-        if not entries:
-            continue
-        seen: list[tuple[str, str]] = []
-        for entry in entries:
-            tc, flags = resolve_compile_overrides_cached(
-                cfg, src.parent, entry.toolchain or None, entry.cflags or None, entry.module
-            )
-            # A per-function `toolchain` pin rides in COMPILE_FLAGS as the
-            # pseudo-flag `rebrew build driver` selects the compiler from (and
-            # `rebrew test` reads back from the build tree).
-            if tc:
-                flags = f"/REBREW_TOOLCHAIN:{tc} {flags}".strip()
-            seen.append((entry.symbol or f"0x{entry.va:08x}", flags))
-        distinct = {codegen_cflags_key(f) for _, f in seen}
-        if len(distinct) > 1:
-            detail = "; ".join(f"{n} = '{f}'" for n, f in seen)
-            problems.append(f"{src.relative_to(cfg.root)}: {detail}")
-            continue
-        # Drop and report per-function flag defines. The selected target's
-        # configured defines are emitted separately as COMPILE_DEFINITIONS.
-        dropped = set().union(*(_defines(f) for _, f in seen))
-        if dropped:
-            notes.append(
-                f"{src.relative_to(cfg.root)}: define(s) "
-                f"{' '.join(sorted(dropped))} not emitted (the shipped "
-                f"build does not define them)"
-            )
-        files[resolved_src] = " ".join(
-            t for t in seen[0][1].split() if not t.startswith(("/D", "-D"))
-        )
     return files, problems, notes
 
 
@@ -215,7 +229,7 @@ def main(
 ) -> None:
     """Write the per-file CFLAGS table as a CMake include."""
     cfg = require_config(target=target, json_mode=json_output)
-    if cmake_target is not None and re.fullmatch(r"[A-Za-z0-9_.+-]+", cmake_target) is None:
+    if cmake_target is not None and _CMAKE_TARGET_RE.fullmatch(cmake_target) is None:
         error_exit("--cmake-target must be a CMake build target name", json_mode=json_output)
     requested: dict[str, Path] = {}
     if sources_file is not None:

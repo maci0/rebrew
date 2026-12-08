@@ -170,9 +170,6 @@ class TestCompileNe:
             )
 
         monkeypatch.setattr("rebrew.compiler.delphi16.run_toolchain", run)
-        monkeypatch.setattr(
-            "rebrew.compiler.dosbox.run_dosbox", lambda *_a, **_kw: pytest.fail("host fallback")
-        )
         with pytest.raises(Delphi16Error, match="docker image missing"):
             compile_ne("program Probe; begin end.", tmp_path)
 
@@ -200,16 +197,49 @@ class TestCompileNe:
             compile_ne(source, tmp_path / "work")
         assert compile_ne(source, tmp_path / "work", stage_siblings=False).exe_path.is_file()
 
-    def test_default_sandbox_discarded_explicit_workdir_retained(
+    def test_returned_paths_exist_with_or_without_workdir(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         source = tmp_path / "HELLO.DPR"
         source.write_text("program Hello; begin end.")
         _fake_runner(monkeypatch)
-        default_result = compile_ne(source)
-        assert not default_result.exe_path.exists()
+        default_result = compile_ne(source, map_file=True)
+        assert default_result.exe_path.is_file()
+        assert default_result.map_path is not None and default_result.map_path.is_file()
         explicit_result = compile_ne(source, tmp_path / "work")
         assert explicit_result.exe_path.is_file()
+
+    def test_build_delphi_without_work_dir_writes_output_and_removes_sandbox(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``rebrew build delphi`` through the real ``compile_ne``; only DCC is faked."""
+        from types import SimpleNamespace
+
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app
+
+        source = tmp_path / "HELLO.DPR"
+        source.write_text("program Hello; begin end.")
+        reference = tmp_path / "original.exe"
+        reference.write_bytes(b"reference")
+        cfg = SimpleNamespace(
+            compiler_profile="delphi-1.0",
+            compile_timeout=180,
+            base_cflags="",
+            cflags="",
+            bin_dir=tmp_path / "bin",
+            target_binary=reference,
+        )
+        monkeypatch.setattr("rebrew.buildsys.delphi.require_config", lambda **_kw: cfg)
+        calls = _fake_runner(monkeypatch)
+        output = tmp_path / "out.exe"
+        result = CliRunner().invoke(
+            app, ["build", "delphi", str(source), "--output", str(output), "--json"]
+        )
+        assert result.exit_code == 0, result.output
+        assert output.read_bytes().startswith(b"MZ")
+        assert not calls[0]["workdir"].exists()
 
     def test_refuses_case_colliding_units(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

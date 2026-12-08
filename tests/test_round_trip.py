@@ -1731,6 +1731,14 @@ class TestFixHeaders:
             fields = LinkConfig(os_version="abc").to_patch_fields()
         assert "os_version_major" not in fields
 
+        # Linker members are 1-byte PE fields: 300 must warn, not mask-wrap
+        # to 44 in patch_pe_headers. The 255 boundary itself is valid.
+        with pytest.warns(UserWarning, match="not a valid 'N.N' version"):
+            fields = LinkConfig(linker_version="300.0").to_patch_fields()
+        assert "linker_version_major" not in fields
+        fields = LinkConfig(linker_version="255.255").to_patch_fields()
+        assert fields["linker_version_major"] == 255
+
         # Valid forms still parse.
         fields = LinkConfig(linker_version="5.12", subsystem_version="4.0").to_patch_fields()
         assert fields["linker_version_major"] == 5

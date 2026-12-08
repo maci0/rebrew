@@ -35,6 +35,7 @@ lazy from rebrew.utils import (
     path_is_relative_to,
     preset_module_key,
     resolved_path,
+    sha256_file,
 )
 
 ADDRESS_COMMENT_BODY_MAX_CHARS = 4096
@@ -89,6 +90,15 @@ class AddressCommentFormat:
     template: str = ""
 
     def __post_init__(self) -> None:
+        # Built-in default: import-time validation would re-run on every
+        # ``import rebrew.config``; its dialect/regex pair is compile-time
+        # known-good and pinned by ``tests/test_config.py``.
+        if (
+            self.style == "c89"
+            and self.regex == DEFAULT_ADDRESS_COMMENT_REGEX
+            and not self.template
+        ):
+            return
         from string import Template
 
         if self.style not in ADDRESS_COMMENT_TEMPLATES:
@@ -231,10 +241,8 @@ def project_toml(path: Path) -> dict[str, Any]:
 
 def _content_hash(path: Path) -> str | None:
     """Content digest for a racily-clean stamp, or ``None`` when unreadable."""
-    import hashlib
-
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return sha256_file(path)
     except OSError:
         return None
 

@@ -2,9 +2,10 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, Self, cast
 
 import pytest
-from cli_json import cli_payload
+from cli_json import cli_payload, undocumented_members
 from source_util import SourceFixture, write_source
 from typer.testing import CliRunner
 
@@ -14,6 +15,7 @@ from rebrew.skeleton import (
     generate_skeleton,
     list_uncovered,
 )
+lazy from rebrew.config import ProjectConfig
 
 
 def _assert_pure_c(text: str) -> None:
@@ -25,7 +27,7 @@ def _assert_pure_c(text: str) -> None:
 def _cfg(tmp_path: Path, **overrides: object) -> SimpleNamespace:
     src = tmp_path / "src" / "SERVER"
     src.mkdir(parents=True, exist_ok=True)
-    defaults: dict = {
+    defaults: dict[str, Any] = {
         "root": tmp_path,
         "target_name": "SERVER",
         "target_binary": tmp_path / "fake.dll",
@@ -98,7 +100,7 @@ class TestRenderersWithDecomp:
         assert "/* === End decompilation === */" in out
 
     def test_generate_skeleton_with_decomp(self) -> None:
-        cfg = _cfg(Path("/tmp"))
+        cfg = cast("ProjectConfig", _cfg(Path("/tmp")))
         out = generate_skeleton(
             cfg,
             0x1000,
@@ -111,20 +113,20 @@ class TestRenderersWithDecomp:
         assert "Decompilation (r2dec)" in out
 
     def test_generate_skeleton_custom_name(self) -> None:
-        cfg = _cfg(Path("/tmp"))
+        cfg = cast("ProjectConfig", _cfg(Path("/tmp")))
         out = generate_skeleton(cfg, 0x1000, "ghidra_name", custom_name="renamed")
         assert "int __cdecl renamed(void)" in out
 
 
 class TestFetchXrefContext:
-    def _patch_fetch(self, monkeypatch: pytest.MonkeyPatch, responses: list) -> None:
+    def _patch_fetch(self, monkeypatch: pytest.MonkeyPatch, responses: list[Any]) -> None:
         import rebrew.ghidra.client as client
 
         class _FakeClient:
             def __init__(self, timeout: float = 30.0, trust_env: bool = False) -> None:
                 pass
 
-            def __enter__(self) -> _FakeClient:
+            def __enter__(self) -> Self:
                 return self
 
             def __exit__(self, *a: object) -> None:
@@ -200,7 +202,7 @@ class TestFetchXrefContext:
             def __init__(self, timeout: float = 30.0, trust_env: bool = False) -> None:
                 pass
 
-            def __enter__(self) -> _FakeClient:
+            def __enter__(self) -> Self:
                 return self
 
             def __exit__(self, *a: object) -> None:
@@ -228,7 +230,7 @@ class TestListUncoveredExtras:
             FunctionEntry(va=0x1000, size=50, name="wanted"),
             FunctionEntry(va=0x2000, size=50, name="_chkstk"),
         ]
-        uncovered = list_uncovered(funcs, {}, cfg)  # type: ignore[arg-type]
+        uncovered = list_uncovered(funcs, {}, cfg)  # ty: ignore[invalid-argument-type]
         assert [u[2] for u in uncovered] == ["wanted"]
 
     def test_size_bounds(self) -> None:
@@ -240,7 +242,7 @@ class TestListUncoveredExtras:
             FunctionEntry(va=0x2000, size=5000, name="huge"),
             FunctionEntry(va=0x3000, size=100, name="ok"),
         ]
-        uncovered = list_uncovered(funcs, {}, cfg, min_size=10, max_size=999)  # type: ignore[arg-type]
+        uncovered = list_uncovered(funcs, {}, cfg, min_size=10, max_size=999)  # ty: ignore[invalid-argument-type]
         assert [u[2] for u in uncovered] == ["ok"]
 
 
@@ -384,6 +386,15 @@ class TestSkeletonCliModes:
         assert second.exit_code == 0, second.output
         assert cli_payload(second)["action"] == "already_present"
         assert target.read_bytes() == after_first
+        # docs/CLI.md names every member of the reply.
+        cli_md = (Path(__file__).resolve().parents[1] / "docs" / "CLI.md").read_text("utf-8")
+        section = cli_md.split("### `rebrew skeleton`\n", 1)[1].split("\n### ", 1)[0]
+        assert "already_present" in section
+        assert [
+            key
+            for key in cli_payload(second)
+            if f"`{key}`" not in section and f'"{key}"' not in section
+        ] == []
         target.write_text("hand edited\n", encoding="utf-8")
         third = CliRunner().invoke(app, ["--json", "0x1000"])
         assert third.exit_code != 0
@@ -637,4 +648,5 @@ class TestSkeletonCliModes:
         data = cli_payload(result)
         assert data["action"] == "none"
         assert data["covered_by"] == "func_a.c"
+        assert undocumented_members(data, "skeleton") == []
         assert not (cfg.reversed_dir / "func_a.c").exists()

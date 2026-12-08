@@ -25,6 +25,7 @@ import struct
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fuzz_seeds import run_seed_corpus
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -84,7 +85,7 @@ def _ne_bytes(draw: st.DrawFn) -> bytes:
 
 @settings(max_examples=60, deadline=None)
 @given(_ne_bytes())
-def test_ne_analysis_linker_shaped(data: bytes) -> None:
+def test_ne_analysis_linker_shaped(data: bytes) -> None:  # type: ignore[misc]
     """Linker-shaped NE: either ``NeParseError`` or a well-formed image
     whose self-score, census and far-call walks stay in bounds."""
     _drive(data)
@@ -92,7 +93,7 @@ def test_ne_analysis_linker_shaped(data: bytes) -> None:
 
 @settings(max_examples=40, deadline=None)
 @given(st.binary(max_size=512))
-def test_ne_analysis_raw_bytes(data: bytes) -> None:
+def test_ne_analysis_raw_bytes(data: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes: ``NeImage`` refuses cleanly, and ``WindowIndex``
     self-match still covers every byte exactly once."""
     _drive(data)
@@ -100,7 +101,7 @@ def test_ne_analysis_raw_bytes(data: bytes) -> None:
 
 @settings(max_examples=15, deadline=None)
 @given(_ne_bytes(), st.integers(min_value=1, max_value=9))
-def test_window_index_starts_are_substring_truth(data: bytes, window: int) -> None:
+def test_window_index_starts_are_substring_truth(data: bytes, window: int) -> None:  # type: ignore[misc]
     """``WindowIndex.starts`` agrees with the substring definition on
     forged NE bytes at small windows (the differential oracle)."""
     from rebrew.formats.ne_analysis import WindowIndex
@@ -115,8 +116,4 @@ def test_window_index_starts_are_substring_truth(data: bytes, window: int) -> No
 
 def test_seed_corpus_images_pass() -> None:
     """Every committed seed parses or refuses cleanly through the harness."""
-    corpus = Path(__file__).parent / "fixtures" / "ne_analysis"
-    seeds = sorted(corpus.glob("*.exe"))
-    assert seeds, "ne_analysis seed corpus must not be empty"
-    for seed in seeds:
-        _drive(seed.read_bytes())
+    run_seed_corpus("ne_analysis", _drive, glob="*.exe")

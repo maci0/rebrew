@@ -28,7 +28,6 @@ lazy from rebrew.utils import (
     is_racy_stat,
     parse_int_literal,
     preset_module_key,
-    read_json_text,
     sha256_file,
 )
 
@@ -61,6 +60,12 @@ def clear_structure_json_cache() -> None:
         _function_by_va_cache.clear()
 
 
+def _read_json_bytes(path: Path) -> bytes | memoryview:
+    """Read raw JSON bytes from *path*, stripping a leading UTF-8 BOM if present."""
+    raw = path.read_bytes()
+    return memoryview(raw)[3:] if raw.startswith(b"\xef\xbb\xbf") else raw
+
+
 def _structure_json(path: Path) -> list[Any]:
     """Decoded ``function_structure.json`` payload for *path*, once per revision.
 
@@ -80,8 +85,8 @@ def _structure_json(path: Path) -> list[Any]:
         cached = _structure_json_cache.get(key)
     if cached is not None and cached[0] == fp:
         return cached[2]
-    text = read_json_text(path)
-    data = msgspec.json.decode(text)
+    payload = _read_json_bytes(path)
+    data = msgspec.json.decode(payload)
     if not isinstance(data, list):
         raise ValueError(
             f"Corrupt structure JSON at {path}: Expected a JSON array, got {type(data).__name__}"
@@ -93,7 +98,7 @@ def _structure_json(path: Path) -> list[Any]:
     # fresh ``FunctionEntry`` objects; the list itself stays a plain list
     # because a nested row inside a row is not a supported shape here.
     data = [MappingProxyType(row) if isinstance(row, dict) else row for row in data]
-    cost = len(text)
+    cost = len(payload)
     with _structure_json_cache_lock:
         stale = _structure_json_cache.pop(key, None)
         if stale is not None:
@@ -201,7 +206,7 @@ def load_ghidra_data_labels(src_dir: Path | None) -> dict[int, GhidraDataLabel]:
         return {}
 
     try:
-        entries = msgspec.json.decode(read_json_text(path))
+        entries = msgspec.json.decode(_read_json_bytes(path))
         if not isinstance(entries, list):
             warnings.warn(
                 f"Ignoring corrupt Ghidra data labels at {path}: expected JSON array, got {type(entries).__name__}",
@@ -438,12 +443,18 @@ def cached_function_vas(cfg: ProjectConfig) -> frozenset[int]:
     return vas
 
 
-def cached_function_by_va(cfg: ProjectConfig) -> dict[int, Mapping[str, Any]]:
+def cached_function_by_va(cfg: ProjectConfig) -> Mapping[int, Mapping[str, Any]]:
     """Discovery inventory keyed by VA, once per path.
 
     Shares invalidation with :func:`cached_function_list`. The values are
     that cache's own entries, so a lookup reads size and name without
     scanning the inventory. A duplicate VA keeps the first entry.
+
+    Returns a read-only view, never a copy: per-function callers each
+    fetched the whole map to answer one ``.get(va)``, so a 20k-function
+    inventory cost an O(inventory) copy per lookup. The cached dict is
+    never mutated after publication (a revision publishes a fresh dict),
+    so the view is stable; a caller that needs its own map copies it.
     """
     reversed_dir = getattr(cfg, "reversed_dir", "")
     path = str(inventory_path_for(reversed_dir, cfg)) if reversed_dir else ""
@@ -451,10 +462,7 @@ def cached_function_by_va(cfg: ProjectConfig) -> dict[int, Mapping[str, Any]]:
     with _function_list_cache_lock:
         cached = _function_by_va_cache.get(path)
         if cached is not None and cached[0] == fp:
-            # Copy: the cached map is shared process-wide, so a caller that
-            # adds or removes a VA must not corrupt every other reader
-            # (including verify workers iterating it concurrently).
-            return dict(cached[1])
+            return MappingProxyType(cached[1])
         listed = _function_list_cache.get(path)
     funcs = listed[1] if listed is not None and listed[0] == fp else cached_function_list(cfg)
     by_va: dict[int, Mapping[str, Any]] = {}
@@ -467,10 +475,10 @@ def cached_function_by_va(cfg: ProjectConfig) -> dict[int, Mapping[str, Any]]:
         if current is not None and current[0] == fp:
             _function_by_va_cache[path] = (fp, by_va)
             _bound_derived_caches_locked()
-            return dict(by_va)
+            return MappingProxyType(by_va)
         # No list slot (failed read or evicted): publishing would linger
         # unbounded, so return the derivation unmemoized.
-    return by_va
+    return MappingProxyType(by_va)
 
 
 def cached_sorted_function_vas(cfg: ProjectConfig) -> tuple[int, ...]:
@@ -569,7 +577,7 @@ def scan_source_bindings(
         # A scan with no sources does not read the data store.
         return []
     data_entries = load_data_metadata(metadata_root, deepcopy=False)
-    data_index = data_file_index(metadata_root)
+    data_index = data_file_index(metadata_root, copy=False)
     return [
         (
             cfile,
@@ -625,7 +633,17 @@ def scan_reversed_dir(
 
     metadata = load_metadata(metadata_root, deepcopy=False)
     tree = list(scanned) if scanned is not None else scan_files(reversed_dir)
-    sources = iter_sources(reversed_dir, cfg, scanned=tree)
+    # One shared-tree walk feeds both filters below; before this each of
+    # iter_sources/iter_library_headers re-walked cfg.shared_dir.
+    shared_tree: list[Path] | None = None
+    shared_dir = getattr(cfg, "shared_dir", None) if cfg else None
+    if (
+        shared_dir is not None
+        and Path(shared_dir) != Path(reversed_dir)
+        and Path(shared_dir).is_dir()
+    ):
+        shared_tree = scan_files(Path(shared_dir))
+    sources = iter_sources(reversed_dir, cfg, scanned=tree, shared_scanned=shared_tree)
     if inventory_only:
         for _cfile, parsed in iter_source_bindings(
             sources,
@@ -653,26 +671,27 @@ def scan_reversed_dir(
     target_module_name = preset_module_key(target_module(cfg)) if cfg else ""
     from rebrew.function_providers import bind_compiled_source, compiled_source_annotations
 
-    for hfile in iter_library_headers(reversed_dir, cfg, scanned=tree):
+    for hfile in iter_library_headers(reversed_dir, cfg, scanned=tree, shared_scanned=shared_tree):
         parsed = library_bindings_for_file(
             hfile,
             metadata_dir=metadata_root,
             function_entries=metadata,
             inventory_only=inventory_only,
         )
-        if cfg:
-            parsed = [
-                bind_compiled_source(cfg, entry, metadata.get((entry.module, entry.va), {}))
-                for entry in parsed
-                if not target_module_name
-                or preset_module_key(entry.module or "") in ("", target_module_name)
-            ]
-        entries.extend(
-            e
-            for e in parsed
+        # One filter pass: binding then re-testing the same predicate below
+        # re-normalized every kept row's module for nothing.
+        kept = [
+            entry
+            for entry in parsed
             if not target_module_name
-            or preset_module_key(e.module or "") in ("", target_module_name)
-        )
+            or preset_module_key(entry.module or "") in ("", target_module_name)
+        ]
+        if cfg:
+            kept = [
+                bind_compiled_source(cfg, entry, metadata.get((entry.module, entry.va), {}))
+                for entry in kept
+            ]
+        entries.extend(kept)
 
     seen = {(entry.module, entry.va) for entry in entries}
     if cfg and metadata_root is not None:
@@ -696,9 +715,10 @@ def scan_reversed_dir(
                 seen.add((entry.module, entry.va))
 
     if cfg is not None and similarity:
-        from rebrew.verify.hash import current_similarity
+        from rebrew.verify.hash import similarity_checker
 
-        for entry in entries:
-            entry.similarity = current_similarity(cfg, metadata.get((entry.module, entry.va), {}))
+        with similarity_checker(cfg) as check_similarity:
+            for entry in entries:
+                entry.similarity = check_similarity(metadata.get((entry.module, entry.va), {}))
 
     return entries

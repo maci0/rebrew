@@ -1,9 +1,9 @@
-"""The mypy gate's own coverage: what it checks, and that it never checks less.
+"""The ty gate's own coverage: what it checks, and that it never checks less.
 
-``[tool.mypy] files`` is an allowlist: ``src/rebrew`` and ``tools`` are named as
+``[tool.ty.src] include`` is an allowlist: ``src/rebrew`` and ``tools`` are named as
 directories, but every ``tests/`` module has to be listed one by one.  Removing
 an entry therefore narrows the type check with nothing else in the tree noticing
-— mypy is handed a smaller tree, reports less, and the job stays green.  The
+— ty is handed a smaller tree, reports less, and the job stays green.  The
 policy the config itself states is "add a module here as it comes clean rather
 than relaxing the gate for the tree", so the checked set is a floor that may
 only rise.
@@ -11,7 +11,7 @@ only rise.
 ``CHECKED_TESTS`` pins that floor.  It holds the modules that were clean when
 this gate landed; a module is added to the list as it comes clean and never
 taken out, so a shrinking list is a regression the diff shows.  Renaming a
-test means renaming its entry in ``files`` and this tuple in the same change.
+test means renaming its entry in ``include`` and this tuple in the same change.
 """
 
 from __future__ import annotations
@@ -22,18 +22,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = ROOT / "pyproject.toml"
 
-# The tests/ modules [tool.mypy] files covered when this gate landed.  A module
+# The tests/ modules [tool.ty.src] include covered when this gate landed.  A module
 # comes off this list only by being deleted, and the same commit has to drop it
 # from the allowlist.
 CHECKED_TESTS: frozenset[str] = frozenset(
     {
         "bin_util.py",
         "cache_util.py",
+        "parse_util.py",
         "html_validate.py",
         "pytest_ansi_env.py",
+        "test_alignment.py",
         "test_annotation_roundtrip.py",
+        "test_analysis_capture_inventory.py",
         "test_apply_relocations.py",
+        "test_address_anchors.py",
         "test_asm.py",
+        "test_asm_cfg.py",
         "test_ast_engine.py",
         "test_batch.py",
         "test_binsync_export.py",
@@ -43,25 +48,34 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_catalog.py",
         "test_catalog_models.py",
         "test_catalog_registry.py",
+        "test_catalog_registry_build.py",
         "test_catalog_resilience.py",
         "test_cfg_ged.py",
         "test_check_layering.py",
         "test_check_sdist_wheel.py",
         "test_ci_pins.py",
+        "test_c_compile_cost.py",
+        "test_cli_help_copy.py",
         "test_cli_visual.py",
         "test_cmake_flags.py",
         "test_cmake_sources.py",
         "test_coff_reloc.py",
         "test_compile_classify.py",
+        "test_compile_context.py",
+        "test_compile_extract_compare.py",
         "test_context.py",
         "test_core.py",
+        "test_cu_map_cli.py",
         "test_corpus_sweep.py",
         "test_coverage_db.py",
+        "test_coverage_project.py",
         "test_coverage_toml.py",
         "test_crypto_scan.py",
         "test_check_cflags.py",
         "test_data_annotations.py",
         "test_data_layout.py",
+        "test_depgraph_focus_unicode.py",
+        "test_detect_cycles_unit.py",
         "test_docs_hygiene.py",
         "test_docs_links.py",
         "test_document_unmatched.py",
@@ -78,9 +92,12 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_import_cycles.py",
         "test_inline_strings.py",
         "test_link_order.py",
+        "test_link_sweep.py",
         "test_link_tools.py",
         "test_lint_cflags.py",
         "test_lint_deep.py",
+        "test_lint_rules.py",
+        "test_pytest_log_isolation.py",
         "test_main.py",
         "test_markers_toml_source.py",
         "test_match_fix_blocker.py",
@@ -94,10 +111,15 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_normalize_sdist.py",
         "test_onboarding.py",
         "test_order_sources.py",
+        "test_ops.py",
         "test_orphans.py",
         "test_pe_symbols.py",
         "test_probe.py",
         "test_project_toml_example.py",
+        "test_property_float_const.py",
+        "test_property_ghidra_cli_backend.py",
+        "test_property_pe_info.py",
+        "test_property_unshare_tar.py",
         "test_provenance_tags.py",
         "test_public_surface.py",
         "test_project_targets.py",
@@ -124,12 +146,17 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_sync_decomp_flags.py",
         "test_symbol_addrs.py",
         "test_sqlite_capture.py",
+        "test_sync_validate.py",
+        "test_sync_pull_data.py",
+        "test_wibo.py",
         "test_target_defaults.py",
         "test_temp_dir_prefixes.py",
         "test_text_audit.py",
         "test_theme.py",
         "test_toolchain_detect_codegen.py",
         "test_types_cli.py",
+        "test_switch.py",
+        "test_types.py",
         "test_verify_text.py",
         "test_verify_watch.py",
         "test_vocabulary.py",
@@ -139,6 +166,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_xrefs.py",
         "test_archives.py",
         "test_bench_source_scans.py",
+        "test_bench_optimized_refusal.py",
         "test_cache_json_limits.py",
         "test_c_statement_macros.py",
         "test_coverage_input_compat.py",
@@ -147,9 +175,19 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_matcher_lazy_exports.py",
         "test_pe_historical_arches.py",
         "test_readability.py",
+        "test_reaching_defs.py",
         "test_source_paths.py",
         "test_stmt_walk.py",
+        "test_telemetry.py",
         "test_telemetry_dropped.py",
+        "test_op_budget.py",
+        "test_relative_includes.py",
+        "test_data_patch.py",
+        "test_prove_strings.py",
+        "test_lzexe.py",
+        "test_stack_cmp.py",
+        "test_verify_exports.py",
+        "test_perf10_metadata.py",
         "thread_util.py",
         "binsync_peer.py",
         "cli_json.py",
@@ -158,9 +196,11 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "fake_runtime.py",
         "fork_server_preempted.py",
         "fuzz_coverage_toml.py",
+        "fuzz_harness.py",
         "fuzz_metadata_doc.py",
         "fuzz_project_archive.py",
         "hash_seeds.py",
+        "fuzz_seeds.py",
         "recompile_stub.py",
         "session_cache.py",
         "source_util.py",
@@ -200,12 +240,55 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_fuzz_pe_image.py",
         "test_fuzz_pdb_export.py",
         "test_fuzz_rich_header.py",
+        "test_fuzz_binary_strings.py",
+        "test_fuzz_coverage_input.py",
+        "test_fuzz_layout_meta.py",
+        "test_fuzz_ne_slice.py",
+        "test_fuzz_pdb_catalog.py",
+        "test_fuzz_pe_info.py",
+        "test_fuzz_rendered_toml.py",
+        "test_fuzz_residue.py",
+        "test_fuzz_harnesses.py",
         "fuzz_resource.py",
         "fuzz_skills_frontmatter.py",
         "fuzz_flirt_sig.py",
         "test_property_resource.py",
         "test_property_skills.py",
         "test_property_flirt_sig.py",
+        "test_property_address_anchors.py",
+        "test_property_c_ast.py",
+        "test_property_import_table.py",
+        "test_property_layout_meta.py",
+        "test_property_ne_slice.py",
+        "test_property_pe_symbols.py",
+        "test_property_security_scan.py",
+        "test_property_signature_parser.py",
+        "test_prove_soundness.py",
+        "test_inventory_repair.py",
+        "test_metadata_carry.py",
+        "test_property_binsync_serial.py",
+        "test_property_data_metadata.py",
+        "test_property_ne_analysis_fuzz.py",
+        "test_property_pe_image.py",
+        "test_property_project_config.py",
+        "test_property_pseudo_c.py",
+        "test_property_relocations.py",
+        "test_property_rich_header.py",
+        "test_layout_meta.py",
+        "test_property_crypto_scan.py",
+        "test_property_inline_strings.py",
+        "test_property_residue.py",
+        "test_property_source_provenance.py",
+        "test_property_symbols.py",
+        "test_similarity_metadata.py",
+        "test_property_binary_strings.py",
+        "test_property_build_check.py",
+        "test_property_coff_load.py",
+        "test_property_link_map.py",
+        "test_property_mz_loader.py",
+        "test_property_verify_hash.py",
+        "test_property_vtordisp.py",
+        "test_splat_config.py",
         "test_lib_inspect.py",
         "test_library_override_routing.py",
         "test_link_anchors.py",
@@ -223,6 +306,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_review_fixes.py",
         "test_source_bindings.py",
         "test_source_consolidate.py",
+        "test_source_contracts.py",
         "test_source_fixture_writes.py",
         "test_source_guard_context.py",
         "test_source_organization.py",
@@ -239,43 +323,82 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_pe_layout_cache.py",
         "test_rename_batch.py",
         "test_rename_targets.py",
+        "test_binary_fixtures.py",
+        "test_cli_round2_runtime.py",
+        "test_data_scan.py",
+        "test_decompme_concurrent.py",
+        "test_lib_presence.py",
+        "test_reloc_diff.py",
+        "test_status_history.py",
+        "test_data_status.py",
+        "test_flag_search_op.py",
+        "test_source_cflags.py",
+        "test_binary_loader_lang.py",
+        "test_build_db.py",
+        "test_c_parser_declarators.py",
+        "test_cache_cli_extended.py",
+        "test_catalog_cli.py",
+        "test_config_extended.py",
+        "test_delphi16.py",
+        "test_diff.py",
+        "test_guild_tooling.py",
+        "test_help_accuracy.py",
+        "test_idempotency.py",
+        "test_metadata_hotpaths.py",
+        "test_ne_info_and_readset_limits.py",
+        "test_ne_relocations.py",
+        "test_perf10_analysis.py",
+        "test_rehome.py",
+        "test_relocations.py",
+        "test_signature_parser.py",
+        "test_similar_cli.py",
+        "test_source_anchors.py",
+        "test_source_rehome.py",
+        "test_symbolize.py",
+        "test_target_module.py",
+        "test_toolchain_roundtrip.py",
+        "test_toolchain_withdrawn.py",
+        "test_vendor.py",
     }
 )
 
 
-def _mypy_files() -> list[str]:
+def _ty_files() -> list[str]:
     config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
-    files: list[str] = config["tool"]["mypy"]["files"]
+    files: list[str] = config["tool"]["ty"]["src"]["include"]
     return files
 
 
-class TestMypyScope:
+class TestTyScope:
     def test_library_and_tools_are_checked_whole(self) -> None:
         """A directory entry, not a file list: narrowing these has the same effect."""
-        files = _mypy_files()
+        files = _ty_files()
         assert "src/rebrew" in files
         assert "tools" in files
 
     def test_checked_test_modules_never_shrink(self) -> None:
-        files = _mypy_files()
+        files = _ty_files()
         listed = {Path(f).name for f in files if f.startswith("tests/")}
         missing = sorted(CHECKED_TESTS - listed)
         assert not missing, (
-            "tests/ modules dropped from the mypy allowlist, which the gate cannot "
+            "tests/ modules dropped from the ty allowlist, which the gate cannot "
             f"see through: {missing}"
         )
 
     def test_every_listed_test_module_exists(self) -> None:
         """A renamed or deleted module left in files is a hole in the gate."""
         missing = sorted(
-            f for f in _mypy_files() if f.startswith("tests/") and not (ROOT / f).is_file()
+            f for f in _ty_files() if f.startswith("tests/") and not (ROOT / f).is_file()
         )
-        assert not missing, f"mypy files entries with no file on disk: {missing}"
+        assert not missing, f"ty include entries with no file on disk: {missing}"
 
-    def test_mypy_is_strict(self) -> None:
-        """Every extra this gate depends on is a downgrade away from the floor."""
+    def test_no_duplicate_files_entries(self) -> None:
+        """Each module is listed once, so a rename or deletion edits one entry."""
+        files = _ty_files()
+        dupes = sorted({f for f in files if files.count(f) > 1})
+        assert not dupes, f"duplicate [tool.ty.src] include entries: {dupes}"
+
+    def test_ty_rules_keep_default_severities(self) -> None:
+        """Rule severities stay at ty's defaults; an override is how a rule gets silenced."""
         config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
-        mypy = config["tool"]["mypy"]
-        assert mypy["strict"] is True
-        assert mypy["extra_checks"] is True
-        assert "ignore-without-code" in mypy["enable_error_code"]
+        assert "rules" not in config["tool"]["ty"]

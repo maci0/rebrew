@@ -145,6 +145,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "c_syntax.types",
             "catalog",
             "cli",
+            "compiler.overrides",
             "config",
             "cross_import",
             "data.scan",
@@ -501,6 +502,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "formats.import_table",
             "metadata.binding_history",
             "metadata.bindings",
+            "metadata.data",
             "metadata.functions",
             "metadata.storage",
             "naming",
@@ -556,6 +558,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "formats.binary_loader",
             "formats.omf16",
             "formats.xtensa",
+            "metadata.locking",
             "metadata.sqlite",
             "registry",
             "utils",
@@ -1104,6 +1107,8 @@ def _package_externals(
     is_package: bool,
     known: set[str],
     tree: ast.Module,
+    *,
+    has_import_module: bool = True,
 ) -> list[Violation]:
     """Imports that leave *module*'s subpackage for something it did not declare.
 
@@ -1118,7 +1123,7 @@ def _package_externals(
     for node in _statement_nodes(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             targets = _rebrew_targets(module, is_package, node, known)
-        elif isinstance(node, ast.stmt):
+        elif has_import_module and isinstance(node, ast.stmt):
             targets = _statement_string_load_targets(node, known)
         else:
             targets = set()
@@ -1228,25 +1233,34 @@ def check_layering(root: str) -> list[Violation]:
         if module == "__main__" or module.endswith(".__main__"):
             continue
         try:
-            parsed = ast.parse(path.read_bytes(), filename=str(path))
+            raw = path.read_bytes()
+            parsed = ast.parse(raw, filename=str(path))
         except SyntaxError:
             continue
-        if _is_command_module(parsed) or module in COMMAND_DISPATCH_MODULES:
+        has_import_module = b"import_module" in raw
+        runtime_imports = list(_all_runtime_imports(parsed))
+        if (
+            (b"main_entry" in raw or b"Typer" in raw) and _is_command_module(parsed)
+        ) or module in COMMAND_DISPATCH_MODULES:
             commands.add(module)
         else:
             # Collect edges now and filter against the complete command set below.
-            for node in _all_runtime_imports(parsed):
+            for node in runtime_imports:
                 for target in _rebrew_targets(module, is_package, node, known):
                     if target != module and (module, target) not in DEFERRED_LIBRARY_COMMAND_EDGES:
                         library_edges.append(
                             Violation(module, "library imports a command", target, node.lineno)
                         )
-            for stmt in _runtime_statements(parsed):
-                for target in _statement_string_load_targets(stmt, known):
-                    if target != module and (module, target) not in DEFERRED_LIBRARY_COMMAND_EDGES:
-                        library_edges.append(
-                            Violation(module, "library imports a command", target, stmt.lineno)
-                        )
+            if has_import_module:
+                for stmt in _runtime_statements(parsed):
+                    for target in _statement_string_load_targets(stmt, known):
+                        if (
+                            target != module
+                            and (module, target) not in DEFERRED_LIBRARY_COMMAND_EDGES
+                        ):
+                            library_edges.append(
+                                Violation(module, "library imports a command", target, stmt.lineno)
+                            )
         is_leaf = module in LEAF_MODULES
         for node in _module_scope_imports(parsed):
             for target in _rebrew_targets(module, is_package, node, known):
@@ -1258,17 +1272,18 @@ def check_layering(root: str) -> list[Violation]:
                     violations.append(
                         Violation(module, "composition-layer import", target, node.lineno)
                     )
-        for stmt in _module_scope_statements(parsed):
-            for target in _statement_string_load_targets(stmt, known):
-                if target == module:
-                    continue
-                if is_leaf and target not in LEAF_ALLOWED_IMPORTS:
-                    violations.append(Violation(module, "leaf module", target, stmt.lineno))
-                elif target in COMPOSITION_LAYER and module not in COMPOSITION_LAYER:
-                    violations.append(
-                        Violation(module, "composition-layer import", target, stmt.lineno)
-                    )
-        for node in _all_runtime_imports(parsed):
+        if has_import_module:
+            for stmt in _module_scope_statements(parsed):
+                for target in _statement_string_load_targets(stmt, known):
+                    if target == module:
+                        continue
+                    if is_leaf and target not in LEAF_ALLOWED_IMPORTS:
+                        violations.append(Violation(module, "leaf module", target, stmt.lineno))
+                    elif target in COMPOSITION_LAYER and module not in COMPOSITION_LAYER:
+                        violations.append(
+                            Violation(module, "composition-layer import", target, stmt.lineno)
+                        )
+        for node in runtime_imports:
             for target in _rebrew_targets(module, is_package, node, known):
                 if (
                     target in COMPOSITION_LAYER
@@ -1278,7 +1293,11 @@ def check_layering(root: str) -> list[Violation]:
                     violations.append(
                         Violation(module, "composition-layer import", target, node.lineno)
                     )
-        violations.extend(_package_externals(module, is_package, known, parsed))
+        violations.extend(
+            _package_externals(
+                module, is_package, known, parsed, has_import_module=has_import_module
+            )
+        )
     violations.extend(edge for edge in library_edges if edge.target in commands)
     unique = list(dict.fromkeys(violations))
     return sorted(unique, key=lambda v: (v.module, v.line, v.target))

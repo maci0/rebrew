@@ -25,7 +25,7 @@ Each output declares its data kinds (:data:`SiteDataKind`) for consumers
 that enforce publication policies. The summary maps every output, including
 sidecars, to its kinds. A missing declaration fails the build.
 
-Every HTML/text page also writes max-effort ``.gz`` and ``.zst`` sidecars
+Every HTML/text page also writes max-effort ``.gz``, ``.br`` and ``.zst`` sidecars
 (when smaller) so static servers with precompressed-asset support can skip
 per-request compression.  Gzip sidecars use ``mtime=0``.  A rebuild deletes
 pages and sidecars this run did not write, so a server cannot keep serving
@@ -40,6 +40,7 @@ Usage:
 """
 
 import re
+from fractions import Fraction
 from functools import lru_cache
 lazy import json
 lazy import logging
@@ -85,6 +86,7 @@ lazy from rebrew.theme import FAVICON_SVG, SOCIAL_SVG, TOKENS, inline, squeeze_c
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
+    available_cpus,
     floor_pct,
     html_safe_text,
     parse_int_literal,
@@ -110,6 +112,11 @@ _PAGES: list[tuple[str, str]] = [
 _TABLE_PAGE_SIZE = 250
 
 
+def _available_cpus() -> int:
+    """CPUs this process may run on, not the host's (see ``utils.available_cpus``)."""
+    return available_cpus()
+
+
 def _total_pages(total: int) -> int:
     """Ceiling page count for *total* rows at ``_TABLE_PAGE_SIZE`` rows/page.
 
@@ -126,7 +133,7 @@ _REFS_CELL_COUNT = 5
 # Mermaid past this stays out of graph.html.  A few thousand functions is
 # hundreds of KB of source; the page keeps the opening lines and links the file.
 _MERMAID_INLINE_MAX = 32 * 1024
-# Files this command owns inside the output directory (plus .gz / .zst sidecars).
+# Files this command owns inside the output directory (plus .gz / .br / .zst sidecars).
 # Anything else in --output is left alone.
 _OWNED_REPORT_FILE = re.compile(
     r"^(?:index|strings|imports|import-stubs)(?:-p[1-9][0-9]*)?\.html$"
@@ -157,6 +164,12 @@ def _template_env() -> Environment:
     )
 
 
+class _ScrubbedStr(str):
+    """Rendered HTML/CSS fragment whose dynamic inputs were already scrubbed."""
+
+    __slots__ = ()
+
+
 def _render_template(name: str, **context: Any) -> str:
     """Render one Jinja2 template from ``rebrew/templates/report/``.
 
@@ -169,7 +182,7 @@ def _render_template(name: str, **context: Any) -> str:
     them. Lists, tuples and dicts are walked for the same reason: row
     tuples and card pairs carry the text.
     """
-    return (
+    return _ScrubbedStr(
         _template_env()
         .get_template(name)
         .render(**{key: _scrub_html_context(value) for key, value in context.items()})
@@ -178,7 +191,7 @@ def _render_template(name: str, **context: Any) -> str:
 
 def _scrub_html_context(value: Any) -> Any:
     """``html_safe_text`` over every plain string in *value*."""
-    if isinstance(value, Markup):
+    if isinstance(value, (Markup, _ScrubbedStr)):
         return value
     if isinstance(value, str):
         return html_safe_text(value)
@@ -199,7 +212,10 @@ _CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 #: table, card, legend, or pager, so carrying those rules in its head paid
 #: ~1.3 KB raw (~0.5 KB gzip) on every load for rules that can never match.
 #: Kept out of the graph page's stylesheet by :func:`_stylesheet`'s
-#: ``graph_only`` path; every other page keeps the full stylesheet.
+#: ``graph_only`` path; every other page keeps the full stylesheet.  The
+#: graph body renders no ``h3``, ``.note``, or ``code`` either (its failure
+#: placeholder takes the note stylesheet, not this one), so the ``code``
+#: half of the shared ``td.mono,code`` rule drops with the ``td.`` half.
 _TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
     ".cards",
     ".card",
@@ -210,8 +226,10 @@ _TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
     "tbody",
     "caption",
     "tr:last-child",
-    "td.",
-    "td ",
+    "td",
+    "code",
+    "h3",
+    ".note",
     ".legend",
     ".s-",
     ".st",
@@ -222,9 +240,20 @@ _TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
 #: Selector prefixes no plain table page matches: strings/imports tables
 #: render no cards, status legend, or status marks, so those rules paid
 #: 429 gzip B on every such page (measured: full 1733 vs plain-table
-#: 1304 gzip).  Dropped comma-aware by :func:`_stylesheet`'s ``plain_table``
+#: 1304 gzip).  The function-row cell classes (``td.file`` / ``td.blocker``)
+#: ride only the index function table, so plain tables paid 19 gzip B for
+#: them too.  Dropped comma-aware by :func:`_stylesheet`'s ``plain_table``
 #: path.  Index pages keep them: their body carries cards and the legend.
-_PLAIN_TABLE_DROP_PREFIXES: tuple[str, ...] = (".cards", ".card", ".legend", ".s-", ".st")
+_PLAIN_TABLE_DROP_PREFIXES: tuple[str, ...] = (
+    ".cards",
+    ".card",
+    ".legend",
+    ".s-",
+    ".st",
+    "h3",
+    "td.file",
+    "td.blocker",
+)
 
 #: Selector prefixes a note page matches none of (heading + note only):
 #: the full stylesheet paid 810 gzip B there for table, card, legend,
@@ -240,17 +269,18 @@ _NOTE_DROP_PREFIXES: tuple[str, ...] = (
     "tbody",
     "caption",
     "tr:last-child",
-    "td.",
-    "td ",
+    "td",
     ".pager",
     ".visually-hidden",
 )
 
 #: Selector prefixes index continuation pages match none of: cards ride
 #: page 1 only (``index_body.html.j2``), so pages 2+ paid 99 gzip B for
-#: ``.cards``/``.card`` rules.  The legend and status marks stay: every
-#: continuation page carries them.
-_INDEX_CONTINUATION_DROP_PREFIXES: tuple[str, ...] = (".cards", ".card")
+#: ``.cards``/``.card`` rules.  The same page-1-only body carries the
+#: over-account and empty ``.note`` paragraphs and the NE-cards ``h3``,
+#: so continuation pages match none of those either (256 raw B more).
+#: The legend and status marks stay: every continuation page carries them.
+_INDEX_CONTINUATION_DROP_PREFIXES: tuple[str, ...] = (".cards", ".card", ".note", "h3")
 
 #: Selector fragments only ``graph.html`` can match: every other report page
 #: renders no ``pre.mermaid`` block or ``.mermaid-scroll`` region, yet the
@@ -410,9 +440,8 @@ def _drop_table_only_rules(css: str) -> str:
     Works on the squeezed stylesheet, where rules are ``selector{body}``
     with no nested braces except inside ``@media`` blocks. Comma lists
     keep their surviving alternatives, like :func:`_drop_prefix_rules`:
-    ``td.mono,code`` drops only its ``td.`` half, so the graph page keeps
-    the ``code`` styling its adjacency-link sentence uses instead of
-    losing the whole shared rule to a prefix match on its first part.
+    ``td.mono,code`` loses both halves here because the graph body renders
+    no table cell and no ``code`` element.
     """
 
     def _keep(selector: str) -> str | None:
@@ -620,7 +649,7 @@ _NO_WITHHELD: tuple[SiteDataKind, ...] = ("none",)
 def _write_sidecar(path: Path, blob: bytes | None) -> None:
     """Write *blob* or remove a sidecar that would no longer match *path*."""
     if blob is not None:
-        atomic_write_bytes(path, blob)
+        atomic_write_bytes(path, blob, durable=False)
         return
     try:
         path.unlink()
@@ -634,7 +663,7 @@ def _write_static(
     kinds: tuple[SiteDataKind, ...],
     declared: dict[str, tuple[SiteDataKind, ...]],
 ) -> None:
-    """Write *content* and max-effort ``.gz`` / ``.zst`` sidecars when smaller.
+    """Write *content* and max-effort ``.gz`` / ``.br`` / ``.zst`` sidecars when smaller.
 
     *kinds* is what the file carries; it is recorded in *declared* under the
     file's name and under each sidecar written.
@@ -646,15 +675,19 @@ def _write_static(
     across rebuilds.
     """
     if isinstance(content, str):
-        atomic_write_text(path, content, encoding="utf-8")
+        atomic_write_text(path, content, encoding="utf-8", durable=False)
         raw = content.encode("utf-8")
     else:
-        atomic_write_bytes(path, content)
+        atomic_write_bytes(path, content, durable=False)
         raw = content
     if not kinds or ("none" in kinds and len(kinds) > 1):
         raise ValueError(f"{path.name}: kinds must be 'none' alone or withheld kinds")
     declared[path.name] = kinds
-    for suffix, blob in ((".gz", precompress(raw, "gzip")), (".zst", precompress(raw, "zstd"))):
+    for suffix, blob in (
+        (".gz", precompress(raw, "gzip")),
+        (".br", precompress(raw, "br")),
+        (".zst", precompress(raw, "zstd")),
+    ):
         _write_sidecar(Path(str(path) + suffix), blob)
         if blob is not None:
             declared[path.name + suffix] = kinds
@@ -662,7 +695,7 @@ def _write_static(
 
 def _owned_report_name(name: str) -> str | None:
     """Return the page name for an owned file or its sidecar, else ``None``."""
-    base = name.removesuffix(".gz").removesuffix(".zst")
+    base = name.removesuffix(".gz").removesuffix(".br").removesuffix(".zst")
     if _OWNED_REPORT_FILE.fullmatch(base):
         return base
     return None
@@ -765,11 +798,13 @@ def _page(
         theme_color=TOKENS["ink"],
         active=active,
         pages=_PAGES,
-        css=_stylesheet(
-            graph_only=graph,
-            plain_table=plain_table,
-            note_only=note_only,
-            continuation=continuation,
+        css=_ScrubbedStr(
+            _stylesheet(
+                graph_only=graph,
+                plain_table=plain_table,
+                note_only=note_only,
+                continuation=continuation,
+            )
         ),
         body=body,
     )
@@ -782,11 +817,6 @@ def _page(
 
 
 _INTER_TAG_WS_RE = re.compile(r">\s*\n\s*<")
-
-
-# ---------------------------------------------------------------------------
-# Data collection
-# ---------------------------------------------------------------------------
 
 
 def _target_name(cfg: ProjectConfig) -> str:
@@ -809,12 +839,28 @@ def _display_name(ann: SourceBinding, src: Path) -> str:
     return src.stem
 
 
-def _collect_functions(cfg: ProjectConfig, *, trusted: Any = None) -> list[dict[str, Any]]:
+def _trusted_row(
+    trusted: Any, cfg: ProjectConfig, path: Path, ann: SourceBinding, sizes: dict[int, int]
+) -> tuple[str, int]:
+    if trusted is None:
+        return ann.status or "UNKNOWN", ann.size
+    verdict = trusted.verdict(cfg.root, path, ann.va)
+    return (verdict.status if verdict else "UNKNOWN"), sizes[ann.va]
+
+
+def _collect_functions(
+    cfg: ProjectConfig,
+    *,
+    trusted: Any = None,
+    scanned: list[Path] | None = None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Return per-function rows (name, va, file, status, size, cflags, blocker) sorted by VA.
 
     Mirrors the aggregation done by :func:`rebrew.status.collect_status` so
     the table stays consistent with the summary cards: same annotation source,
-    same GLOBAL/DATA skip, same ``MIN_VALID_VA`` floor.  The blocker text
+    same data-kind skip, same arch-aware VA floor (``min_valid_va_for``).
+    The blocker text
     (written by ``rebrew diagnose near --fix-blocker`` / ``diff --fix-blocker``) comes
     from ``rebrew-functions.toml`` metadata.
     """
@@ -828,17 +874,20 @@ def _collect_functions(cfg: ProjectConfig, *, trusted: Any = None) -> list[dict[
         return []
     functions: list[dict[str, Any]] = []
     sizes: dict[int, int] = {}
+    tree = scanned if scanned is not None else scan_files(reversed_path)
     if trusted is not None:
         from rebrew.catalog.loaders import scan_reversed_dir, trusted_function_list
 
         inventory = trusted_function_list(cfg)
-        trusted.bind(cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg), inventory)
+        trusted.bind(cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=tree), inventory)
         sizes = {int(item["va"]): int(item["size"]) for item in inventory}
     metadata_dir = getattr(cfg, "metadata_dir", None)
     entries: dict[tuple[str, int], dict[str, Any]] = {}
-    if isinstance(metadata_dir, Path):
+    if function_entries is not None:
+        entries = function_entries
+    elif isinstance(metadata_dir, Path):
         try:
-            entries = load_metadata(metadata_dir, deepcopy=False)
+            entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
         except (OSError, ValueError, KeyError) as exc:
             # A migrated project keeps STATUS and BLOCKER only in this store, so
             # a failed load renders every function as UNKNOWN with no blocker,
@@ -852,31 +901,33 @@ def _collect_functions(cfg: ProjectConfig, *, trusted: Any = None) -> list[dict[
             entries = {}
     # One traversal feeds both halves below: the source scan and the library
     # header scan used to walk the same tree separately.
-    tree = scan_files(reversed_path)
     sources = iter_sources(reversed_path, cfg, scanned=tree)
+    min_va = min_valid_va_for(cfg)
     for src, annos in iter_source_bindings(
         sources,
         target=target_module(cfg),
         metadata_dir=metadata_dir,
         project_root=getattr(cfg, "root", None),
+        inventory_only=True,
+        skip_contradicted=True,
+        function_entries=entries or None,
+        include_evidence=False,
     ):
         for ann in annos:
             if ann.is_data:
                 continue
-            if ann.va < min_valid_va_for(cfg):
+            if ann.va < min_va:
                 continue
             if trusted is not None and ann.va not in sizes:
                 continue
             md = entries.get((ann.module, ann.va), {})
-            verdict = trusted.verdict(cfg.root, src, ann.va) if trusted is not None else None
+            status, size = _trusted_row(trusted, cfg, src, ann, sizes)
             functions.append(
                 {
                     "name": _display_name(ann, src),
                     "va": ann.va,
-                    "status": (verdict.status if verdict else "UNKNOWN")
-                    if trusted is not None
-                    else ann.status or "UNKNOWN",
-                    "size": sizes[ann.va] if trusted is not None else ann.size,
+                    "status": status,
+                    "size": size,
                     "cflags": ann.cflags,
                     "module": ann.module,
                     "file": rel_display_path(src, reversed_path),
@@ -888,20 +939,24 @@ def _collect_functions(cfg: ProjectConfig, *, trusted: Any = None) -> list[dict[
     # were missing from this table: iter_sources does not glob library_*.h, and
     # their rows need library_bindings_for_file.
     for header in iter_library_headers(reversed_path, cfg, scanned=tree):
-        for ann in library_bindings_for_file(header, metadata_dir=metadata_dir):
-            if ann.va < min_valid_va_for(cfg):
+        for ann in library_bindings_for_file(
+            header,
+            metadata_dir=metadata_dir,
+            function_entries=entries or None,
+            inventory_only=True,
+            project_root=getattr(cfg, "root", None),
+        ):
+            if ann.va < min_va:
                 continue
             if trusted is not None and ann.va not in sizes:
                 continue
-            verdict = trusted.verdict(cfg.root, header, ann.va) if trusted is not None else None
+            status, size = _trusted_row(trusted, cfg, header, ann, sizes)
             functions.append(
                 {
                     "name": ann.symbol or ann.name or f"func_{ann.va:08x}",
                     "va": ann.va,
-                    "status": (verdict.status if verdict else "UNKNOWN")
-                    if trusted is not None
-                    else ann.status or "UNKNOWN",
-                    "size": sizes[ann.va] if trusted is not None else ann.size,
+                    "status": status,
+                    "size": size,
                     "cflags": ann.cflags,
                     "module": ann.module,
                     "file": rel_display_path(header, reversed_path),
@@ -923,11 +978,6 @@ def _target_binary(cfg: ProjectConfig) -> Path | None:
         return None
     path = Path(binary)
     return path if path.is_file() else None
-
-
-# ---------------------------------------------------------------------------
-# Page renderers
-# ---------------------------------------------------------------------------
 
 
 def _ne_summary(cfg: ProjectConfig) -> dict[str, Any] | None:
@@ -962,20 +1012,19 @@ def _ne_summary(cfg: ProjectConfig) -> dict[str, Any] | None:
 
 def _function_rows_html(functions: list[dict[str, Any]]) -> str:
     """Render ``<tr>…</tr>`` rows for a slice of the function index table."""
-    rows = [
-        {
-            "name": fn["name"],
-            "va_hex": f"0x{fn['va']:08x}",
-            "file": fn["file"],
-            "status_class": _STATUS_CLASSES.get(fn["status"], "st"),
-            "status": fn["status"],
-            "size": fn["size"],
-            "cflags": fn["cflags"],
-            "blocker": fn["blocker"],
-        }
+    from markupsafe import escape as html_escape
+
+    status_classes = _STATUS_CLASSES
+    return "".join(
+        f"<tr><td class='mono'>{html_escape(fn['name'])}</td>"
+        f"<td class='mono'>0x{fn['va']:08x}</td>"
+        f"<td class='file'>{html_escape(fn['file'])}</td>"
+        f"<td class='{status_classes.get(fn['status'], 'st')}'>{html_escape(fn['status'])}</td>"
+        f"<td class='mono'>{fn['size']}</td>"
+        f"<td class='mono'>{html_escape(fn['cflags'])}</td>"
+        f"<td class='blocker'>{html_escape(fn['blocker'])}</td></tr>"
         for fn in functions
-    ]
-    return _render_template("function_rows.html.j2", functions=rows)
+    )
 
 
 def _render_index(
@@ -1022,7 +1071,6 @@ def _render_index(
         ("STUB", str(sc.get("STUB", 0))),
         ("Code account", text_card),
     ]
-    # Any non-standard statuses (MISMATCH, COMPILE_ERROR, ...) get their own card.
     standard = set(DISPLAY_STATUSES)
     cards.extend(
         (status, str(count)) for status, count in sorted(sc.items()) if status not in standard
@@ -1038,7 +1086,6 @@ def _render_index(
         shown.add("UNKNOWN")
     legend_html = _status_legend(shown)
 
-    # 16-bit NE targets get their own card set (segments, VMTs).
     ne_cards_html: str | None = None
     if ne:
         ne_cards_html = _cards(
@@ -1544,7 +1591,13 @@ def _graph_body(mermaid: str, *, spilled: bool, nodes: int, edges: int, dispatch
     )
 
 
-def _render_graph(cfg: ProjectConfig, *, trusted: Any = None) -> tuple[str, str | None, str | None]:
+def _render_graph(
+    cfg: ProjectConfig,
+    *,
+    trusted: Any = None,
+    scanned: list[Path] | None = None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+) -> tuple[str, str | None, str | None]:
     """Render graph.html, optional adjacency.txt, and optional spilled Mermaid.
 
     Returns ``(html_page, adjacency_text_or_none, mermaid_or_none)``.  The
@@ -1570,22 +1623,38 @@ def _render_graph(cfg: ProjectConfig, *, trusted: Any = None) -> tuple[str, str 
             None,
         )
     try:
-        nodes, edges, dispatch_edges = build_graph(Path(reversed_dir), cfg=cfg)
+        bg_kwargs: dict[str, Any] = {}
+        if scanned is not None:
+            bg_kwargs["scanned"] = scanned
+        if function_entries is not None:
+            bg_kwargs["function_entries"] = function_entries
+        nodes, edges, dispatch_edges = build_graph(Path(reversed_dir), cfg=cfg, **bg_kwargs)
         if trusted is not None:
             from rebrew.catalog.loaders import scan_reversed_dir, trusted_function_list
 
             inventory = trusted_function_list(cfg)
-            entries = trusted.bind(cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg), inventory)
+            entries = trusted.bind(
+                cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=scanned), inventory
+            )
             sizes = {int(item["va"]): int(item["size"]) for item in inventory}
+            # Resolve each distinct path once: ``Path.resolve()`` stats the
+            # filesystem, and nodes repeat files across many functions.
+            resolved: dict[str, Path] = {}
+
+            def _resolved(rel: str) -> Path:
+                hit = resolved.get(rel)
+                if hit is None:
+                    hit = (cfg.reversed_dir / rel).resolve()
+                    resolved[rel] = hit
+                return hit
+
             allowed = {
-                (entry.va, (cfg.reversed_dir / entry.filepath).resolve())
-                for entry in entries
-                if not entry.is_data
+                (entry.va, _resolved(entry.filepath)) for entry in entries if not entry.is_data
             }
             nodes = {
                 key: node
                 for key, node in nodes.items()
-                if (node["va"], (cfg.reversed_dir / node["file"]).resolve()) in allowed
+                if (node["va"], _resolved(node["file"])) in allowed
             }
             for node in nodes.values():
                 va = node["va"]
@@ -1717,11 +1786,6 @@ def _adjacency_list(
     return "\n".join(lines)
 
 
-# ---------------------------------------------------------------------------
-# Report generation
-# ---------------------------------------------------------------------------
-
-
 def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> dict[str, Any]:
     """Generate the static HTML report site into *out*.
 
@@ -1733,16 +1797,34 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     such pages degrade to an explanatory note instead.  Oversized index,
     strings, and import tables spill into companion pages; a Mermaid source
     over ``_MERMAID_INLINE_MAX`` spills into ``callgraph.mmd``.  Each text
-    asset also gets ``.gz`` / ``.zst`` sidecars when compression shrinks it.
+    asset also gets ``.gz`` / ``.br`` / ``.zst`` sidecars when compression shrinks it.
     Owned files this run did not write are removed.
     """
     out.mkdir(parents=True, exist_ok=True)
-    report = collect_status(cfg, trusted=trusted)
-    functions = _collect_functions(cfg, trusted=trusted)
-    target = _target_name(cfg)
     reversed_dir = getattr(cfg, "reversed_dir", None)
+    scanned: list[Path] | None = None
+    if reversed_dir is not None:
+        reversed_path = Path(reversed_dir)
+        if reversed_path.exists():
+            scanned = scan_files(reversed_path)
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None
+    metadata_dir = getattr(cfg, "metadata_dir", None)
+    if metadata_dir is not None:
+        from rebrew.metadata.functions import load_metadata
 
-    graph_html, adjacency, spilled_mermaid = _render_graph(cfg, trusted=trusted)
+        try:
+            function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
+        except OSError, ValueError, KeyError:
+            function_entries = None
+    report = collect_status(cfg, tree=scanned, trusted=trusted)
+    functions = _collect_functions(
+        cfg, trusted=trusted, scanned=scanned, function_entries=function_entries
+    )
+    target = _target_name(cfg)
+
+    graph_html, adjacency, spilled_mermaid = _render_graph(
+        cfg, trusted=trusted, scanned=scanned, function_entries=function_entries
+    )
     # Each renderer declares its output content kinds (SiteDataKind),
     # read from its renderer: the function index lists names, addresses, files,
     # statuses, flags and blocker notes; the strings pages list each string's
@@ -1777,8 +1859,27 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
         written.append(("adjacency.txt", adjacency, ("call_graph",)))
     if spilled_mermaid is not None:
         written.append(("callgraph.mmd", spilled_mermaid, ("call_graph",)))
-    for name, content, kinds in written:
-        _write_static(out / name, content, kinds, declared)
+    if len(written) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _write_one(
+            item: tuple[str, str | bytes, tuple[SiteDataKind, ...]],
+        ) -> dict[str, tuple[SiteDataKind, ...]]:
+            item_name, item_content, item_kinds = item
+            local_declared: dict[str, tuple[SiteDataKind, ...]] = {}
+            _write_static(out / item_name, item_content, item_kinds, local_declared)
+            return local_declared
+
+        # Start compressing the largest pages first so they don't form a serial
+        # tail behind smaller pages on the ThreadPoolExecutor.
+        ordered = sorted(written, key=lambda item: len(item[1]), reverse=True)
+        workers = min(len(ordered), _available_cpus(), 8)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for part in pool.map(_write_one, ordered):
+                declared.update(part)
+    else:
+        for name, content, kinds in written:
+            _write_static(out / name, content, kinds, declared)
     _prune_stale_report_files(out, {name for name, _content, _kinds in written})
     undeclared = sorted(
         child.name
@@ -1890,6 +1991,9 @@ def decomp_dev_report(
             target=target_module_name,
             metadata_dir=cfg.metadata_dir,
             project_root=getattr(cfg, "root", None),
+            inventory_only=True,
+            skip_contradicted=True,
+            include_evidence=False,
         )
     annos_by_file: list[tuple[str, list[Any]]] = []
     for path, annos in bound:
@@ -1956,19 +2060,28 @@ def decomp_dev_report(
             record = trusted_by_va.get(va)
             # record.size is validated > 0 on the trusted path, but a
             # zero-size record must read as unmeasured, not ZeroDivisionError.
-            return 100.0 * record.match_count / record.size if record and record.size else 0.0
+            # Exact integer percent: ``100.0 * match_count`` raises
+            # OverflowError on a huge-int count from a corrupt cache before
+            # the division can shrink it back into float range.
+            if not record or not record.size:
+                return 0.0
+            try:
+                hundredths = (10_000 * record.match_count) // record.size
+            except TypeError, ValueError, ZeroDivisionError:
+                return 0.0
+            return float(min(10_000, max(0, hundredths))) / 100
         if status in FUZZY_STATUSES:
             return cached_pct.get(va, 0.0)
         return 0.0
 
     matched_statuses = set(MATCHED_STATUSES)
     units: list[dict[str, Any]] = []
-    fuzzy_code = 0.0
+    fuzzy_code_frac = Fraction(0)
     for file_rel, annos in annos_by_file:
         items: list[dict[str, Any]] = []
         unit_code = 0
         unit_matched = 0
-        unit_fuzzy = 0.0
+        unit_fuzzy_frac = Fraction(0)
         unit_fns = 0
         unit_matched_fns = 0
         for a in annos:
@@ -1988,7 +2101,12 @@ def decomp_dev_report(
                 }
             )
             unit_code += size
-            unit_fuzzy += size * fuzzy / 100.0
+            # Exact share: ``size * fuzzy`` raises OverflowError on a
+            # huge-int annotation size (corrupt metadata), and an inf
+            # term read as 0.0% through floor_pct. Fraction keeps the
+            # term exact for any int size; floor_pct floors the ratio
+            # back to a float percent at the end.
+            unit_fuzzy_frac += Fraction(size) * Fraction(str(fuzzy)) / 100
             unit_fns += 1
             if a.status in matched_statuses:
                 unit_matched += size
@@ -2001,7 +2119,7 @@ def decomp_dev_report(
                 "measures": {
                     "total_code": unit_code,
                     "matched_code": unit_matched,
-                    "fuzzy_match_percent": floor_pct(unit_fuzzy, unit_code, 2)
+                    "fuzzy_match_percent": float((unit_fuzzy_frac * 10_000) // unit_code) / 100
                     if unit_code
                     else 0.0,
                     "total_functions": unit_fns,
@@ -2012,7 +2130,7 @@ def decomp_dev_report(
                 "functions": items,
             }
         )
-        fuzzy_code += unit_fuzzy
+        fuzzy_code_frac += unit_fuzzy_frac
 
     # Top-level measures come from the SHARED progress model
     # (rebrew.status.collect_status) so the decomp.dev report, `rebrew
@@ -2044,7 +2162,7 @@ def decomp_dev_report(
     # binary and the consumer renders a progress bar above 100%. The HTML
     # report already special-cases that overflow; cap it so both agree.
     if text_size:
-        fuzzy_code = min(fuzzy_code, float(text_size))
+        fuzzy_code_frac = min(fuzzy_code_frac, Fraction(text_size))
 
     # Data measures: rebrew places data rather than "matching" it, so report
     # the totals honestly and leave matched/complete data at 0.
@@ -2061,7 +2179,9 @@ def decomp_dev_report(
         logging.getLogger(__name__).debug("data section size unavailable: %s", exc)
 
     measures = {
-        "fuzzy_match_percent": floor_pct(fuzzy_code, text_size, 2),
+        "fuzzy_match_percent": float((fuzzy_code_frac * 10_000) // text_size) / 100
+        if text_size
+        else 0.0,
         "total_code": text_size,
         "matched_code": matched_code,
         "matched_code_percent": floor_pct(matched_code, text_size, 2),
@@ -2148,7 +2268,7 @@ def main(
         console.print(f"[bold green]decomp.dev report written to:[/bold green] {result['out']}")
         console.print(
             f"  [dim]{result['matched_functions']}/{result['total_functions']} functions "
-            f"matched ({result['fuzzy_match_percent']:.1f}% fuzzy of "
+            f"matched ({result['fuzzy_match_percent']:.2f}% fuzzy of "
             f"{result['total_code']} code bytes)[/dim]"
         )
         console.print(

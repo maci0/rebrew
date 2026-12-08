@@ -145,9 +145,11 @@ class ParsedSource:
         return cls(text=text, data=text.encode("utf-8", errors="surrogateescape"), tree=tree)
 
     def node_text(self, node: Any) -> str:
+        """Source slice for *node*, decoded as surrounding text (offsets are bytes)."""
         return self.data[node.start_byte : node.end_byte].decode("utf-8", errors="surrogateescape")
 
     def line_col(self, offset: int) -> tuple[int, int]:
+        """1-based ``(line, column)`` for byte *offset*; column counts characters."""
         index = bisect.bisect_right(self._line_starts, offset) - 1
         line_start = self._line_starts[index]
         return index + 1, len(self.data[line_start:offset].decode("utf-8", errors="replace")) + 1
@@ -428,6 +430,50 @@ def definitions(src: ParsedSource, name: str) -> list[Definition]:
     return found
 
 
+def all_definitions_by_name(src: ParsedSource) -> dict[str, list[Definition]]:
+    """Index all file-scope function and variable definitions in *src* by name in one AST pass."""
+    by_name: dict[str, list[Definition]] = {}
+    for node in _walk(src.tree.root_node):
+        if node.type == "function_definition":
+            declarator = node.child_by_field_name("declarator")
+            decl_name = declarator_name(declarator, src)
+            if decl_name:
+                by_name.setdefault(decl_name, []).append(
+                    Definition(
+                        "function",
+                        "static" in _storage_classes(node, src),
+                        src.line_col(node.start_byte)[0],
+                        definitely_inactive=_definitely_inactive(src, node),
+                    )
+                )
+        elif node.type == "declaration" and _at_file_scope(node):
+            storage = _storage_classes(node, src)
+            is_static = "static" in storage
+            is_extern = "extern" in storage
+            line_no: int | None = None
+            inactive: bool | None = None
+            for declarator in node.children_by_field_name("declarator"):
+                if is_extern and declarator.type != "init_declarator":
+                    continue
+                if _declares_function(declarator):
+                    continue
+                decl_name = declarator_name(declarator, src)
+                if decl_name:
+                    if line_no is None:
+                        line_no = src.line_col(node.start_byte)[0]
+                    if inactive is None:
+                        inactive = _definitely_inactive(src, node)
+                    by_name.setdefault(decl_name, []).append(
+                        Definition(
+                            "variable",
+                            is_static,
+                            line_no,
+                            definitely_inactive=inactive,
+                        )
+                    )
+    return by_name
+
+
 def declares_ordinary(src: ParsedSource, name: str) -> list[int]:
     """Lines where *name* is declared as a function, variable or parameter."""
     lines: list[int] = []
@@ -646,6 +692,8 @@ class TypeIndex:
         return keys
 
     def add_source(self, path: str, src: ParsedSource) -> None:
+        """Index tag, typedef, and record-member names from one parsed source."""
+
         def anon_key(node: Any) -> str:
             return f"anon:{path}:{node.start_byte}"
 

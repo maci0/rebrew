@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import tempfile
 from types import SimpleNamespace
+lazy from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 
-def test_windows_link_template_keeps_backslashes(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_windows_link_template_keeps_backslashes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A Windows-native ``link.txt`` template survives split+quote intact.
 
     POSIX ``shlex.split`` ate every backslash (``/out:C:scratchout.dll``)
@@ -37,9 +41,9 @@ def test_windows_link_template_keeps_backslashes(tmp_path, monkeypatch: pytest.M
         "_candidates",
         lambda _pe: [SimpleNamespace(name="base", options=[])],
     )
-    monkeypatch.setattr(link_sweep.tempfile, "mkdtemp", lambda **_kwargs: str(scratch))
+    monkeypatch.setattr(tempfile, "mkdtemp", lambda **_kwargs: str(scratch))
 
-    def _capture(argv, **_kwargs):
+    def _capture(argv: list[str], **_kwargs: object) -> SimpleNamespace:
         seen.append(list(argv))
         return SimpleNamespace(stderr="link-studio", returncode=1)
 
@@ -56,7 +60,7 @@ def test_windows_link_template_keeps_backslashes(tmp_path, monkeypatch: pytest.M
 
 @pytest.mark.parametrize("json_output", [False, True])
 def test_all_failed_links_exit_two_after_reporting(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, json_output: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, json_output: bool
 ) -> None:
     from rebrew.buildsys import link_sweep
 
@@ -76,7 +80,7 @@ def test_all_failed_links_exit_two_after_reporting(
         "_candidates",
         lambda _pe: [SimpleNamespace(name="base", options=[])],
     )
-    monkeypatch.setattr(link_sweep.tempfile, "mkdtemp", lambda **_kwargs: str(scratch))
+    monkeypatch.setattr(tempfile, "mkdtemp", lambda **_kwargs: str(scratch))
     monkeypatch.setattr(
         link_sweep,
         "run_process_group",

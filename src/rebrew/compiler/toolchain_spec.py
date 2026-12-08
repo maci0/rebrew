@@ -101,10 +101,10 @@ class ToolchainSpec:
     name: str  # e.g. "msvc-6.0", "delphi-1.0", "watcom-2.0-win32"
     image: str | None  # docker image tag, e.g. "rebrew/msvc:6.0-win32"; None = host-only
     binary: str = ""  # host executable name (vendored dir)
-    image_entrypoint: str | None = None  # absolute in-image wrapper the image
+    image_entrypoint: str | None = None  # Absolute in-image wrapper the image
     # declares as ENTRYPOINT (e.g. "/usr/local/bin/cl"); the docker runner
     # passes it explicitly, so a consumer that overrides the image entrypoint
-    # still names the same wrapper
+    # still names the same wrapper.
     runtime: ToolchainRuntime = "native"  # The wrapper encapsulates the loader.
     # dosemu2 also requires a KVM device; host plugins use this for env setup
 
@@ -146,7 +146,7 @@ class ToolchainSpec:
     # (e.g. "/opt/msvc6.0/VC98/Bin"); the CMake toolchain wrapper
     # (rebrew build driver cl --/link/lib) calls the tools there directly via `wine`, and
     # both it and the compile runner derive the Include/Lib dirs from it
-    # (rebrew.compiler.toolchain.image_msvc_env)
+    # (see toolchain.image_msvc_env)
     bits: int | None = None  # target code model: 8 / 16 / 32 / 64; None = unknown
     # (assumed 32-bit by detection's arch-alignment check).  A toolchain
     # registered with bits=16 is allowed on x86_16 DOS/NE targets instead of
@@ -173,7 +173,7 @@ class ToolchainSpec:
         Derived from the image repository basename (``rebrew/msvc:…`` ->
         ``msvc``) so the folder layout and the image tag can never drift.
         Host-only specs have no repository to derive from: fall back to the
-        name.
+        full name verbatim, which is not a toolchain/ directory.
         """
         if self.image and ":" in self.image:
             repo = self.image.rsplit(":", 1)[0]

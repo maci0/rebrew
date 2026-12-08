@@ -512,6 +512,67 @@ class TestRebindRejectingControls:
         assert _is_call_target(Path("x.exe"), 0x403000)
         assert not _is_call_target(Path("x.exe"), 0x403004)
 
+    def test_call_prefilter_matches_scalar_disassembly_at_edges(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """NumPy ``0xE8`` prefilter + disasm verify equals scalar scan, lane for lane.
+
+        Covers multiple real calls, an ``0xE8`` byte embedded in
+        ``mov eax, imm32`` data (prefilter nominates its target, the
+        instruction-boundary disassembly must reject it), a truncated
+        call in the final 4 bytes (never nominated), and a call ending
+        exactly at the buffer end. A prefilter lane drift (off-by-one in
+        ``+5``/rel32) drops a real call or admits the embedded one.
+        """
+        import struct
+        from types import SimpleNamespace
+
+        from rebrew.source.binding import _is_call_target
+
+        va = 0x401000
+
+        def call(at: int, target: int) -> bytes:
+            return b"\xe8" + struct.pack("<i", target - (at + 5))
+
+        code = (
+            b"\x90" * 3
+            + call(va + 3, 0x403000)
+            + b"\xc3"
+            + b"\xe8\xff\xff\xff\xff"  # call last byte: target va+13
+            + b"\xb8\xe8\x00\x00\x00"  # mov eax, 0xe8: embedded opcode byte
+            + call(va + 19, 0x403000)  # call ending exactly at buffer end
+        )
+        assert len(code) == 24
+        text = SimpleNamespace(
+            name=".text",
+            va=va,
+            size=len(code),
+            file_offset=0,
+            raw_size=len(code),
+            is_code_section=True,
+        )
+        info = SimpleNamespace(arch="x86_32", sections={".text": text}, data=code)
+        monkeypatch.setattr("rebrew.formats.binary_loader.load_binary", lambda path: info)
+        assert _is_call_target(Path("x.exe"), 0x403000)
+        assert _is_call_target(Path("x.exe"), va + 13)
+        # Embedded 0xE8 at offset 15 would target va+20; not a real call.
+        assert not _is_call_target(Path("x.exe"), va + 20)
+        assert not _is_call_target(Path("x.exe"), 0x403004)
+
+        # Truncated rel32: opcode in the last 4 bytes is never a full call.
+        code = b"\x90" * 4 + b"\xe8\xfb\x1f\x00"
+        text = SimpleNamespace(
+            name=".text",
+            va=va,
+            size=len(code),
+            file_offset=0,
+            raw_size=len(code),
+            is_code_section=True,
+        )
+        info = SimpleNamespace(arch="x86_32", sections={".text": text}, data=code)
+        monkeypatch.setattr("rebrew.formats.binary_loader.load_binary", lambda path: info)
+        assert not _is_call_target(Path("x.exe"), 0x403000)
+
     def test_undiscoverable_destination_is_rejected(self, tmp_path: Path) -> None:
         from rebrew.source.binding import app
 

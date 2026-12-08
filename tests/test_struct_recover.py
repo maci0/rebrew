@@ -284,6 +284,12 @@ class TestSynthesize:
         assert "char field_1[0x4];" in out
         assert "short field_8;" in out
 
+    def test_zero_and_negative_field_line_guarded(self) -> None:
+        from rebrew.c_syntax.struct_recover import _field_line
+
+        assert _field_line(0, 0) == "\tchar field_0[0x0];"
+        assert _field_line(-4, 4) == "\tchar field_-4[0x4];"
+
     def test_compiler_offsets(self, tmp_path: Path) -> None:
         import shutil
         import subprocess

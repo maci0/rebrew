@@ -93,16 +93,15 @@ def tu_data_shapes(symbols: list[LinkSymbol]) -> list[dict[str, Any]]:
     for (obj, section), members in groups.items():
         members.sort(key=lambda s: s.va)
         kinds = [symbol_kind(s.name) for s in members]
-        issues: list[dict[str, Any]] = []
-        for index in range(1, len(members)):
-            if kinds[index] == KIND_DATA and kinds[index - 1] == KIND_LITERAL:
-                issues.append(
-                    {
-                        "kind": "data_after_literals",
-                        "va": f"0x{members[index].va:08x}",
-                        "symbol": members[index].name,
-                    }
-                )
+        issues: list[dict[str, Any]] = [
+            {
+                "kind": "data_after_literals",
+                "va": f"0x{members[index].va:08x}",
+                "symbol": members[index].name,
+            }
+            for index in range(1, len(members))
+            if kinds[index] == KIND_DATA and kinds[index - 1] == KIND_LITERAL
+        ]
         last_data = max((i for i, k in enumerate(kinds) if k == KIND_DATA), default=-1)
         trailing = [
             s.name for i, s in enumerate(members) if i > last_data and kinds[i] == KIND_NAMED_STRING

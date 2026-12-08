@@ -1,6 +1,7 @@
 """Status history survives dashboard restarts and explicit snapshot retirement."""
 
 from datetime import UTC, datetime
+from typing import Any
 lazy from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from rebrew.metadata.functions import (
 )
 
 
-def _event(va: int = 0x401000) -> dict:
+def _event(va: int = 0x401000) -> dict[str, Any]:
     return {
         "va": va,
         "old_status": "STUB",
@@ -42,6 +43,18 @@ class TestStatusHistory:
         before = (tmp_path / "rebrew-functions.toml").read_bytes()
         assert not update_source_status(tmp_path, "EXACT", "GAME", 0x401000)
         assert (tmp_path / "rebrew-functions.toml").read_bytes() == before
+
+    def test_a_default_stamp_is_the_wall_clock_under_a_build_epoch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Status history records when a comparison happened; the build epoch
+        (nix shells export 1980) pins build outputs, never this stamp."""
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "315532800")
+        before = datetime.now(UTC)
+        update_source_status(tmp_path, "NEAR_MATCHING", "GAME", 0x401000)
+        update_source_status(tmp_path, "EXACT", "GAME", 0x401000)
+        (event,) = load_status_history(tmp_path, "GAME")
+        assert datetime.fromisoformat(event["changed_at"]).timestamp() >= before.timestamp()
 
     def test_refused_promotion_and_failed_batch_leave_no_events(self, tmp_path: Path) -> None:
         update_source_status(tmp_path, "SKIP", "GAME", 0x401000)

@@ -100,36 +100,53 @@ class LzexeResult:
 
     @property
     def crlc(self) -> int:
+        """Relocation count (header word 3)."""
         return self.header_words[3]
 
     @property
     def cparhdr(self) -> int:
+        """Header size in paragraphs (header word 4)."""
         return self.header_words[4]
 
     @property
     def ss(self) -> int:
+        """Initial stack segment (header word 7)."""
         return self.header_words[7]
 
     @property
     def sp(self) -> int:
+        """Initial stack pointer (header word 8)."""
         return self.header_words[8]
 
     @property
     def ip(self) -> int:
+        """Initial instruction pointer (header word 0x0A)."""
         return self.header_words[0x0A]
 
     @property
     def cs(self) -> int:
+        """Initial code segment (header word 0x0B)."""
         return self.header_words[0x0B]
 
     def to_bytes(self) -> bytes:
-        """Assemble the unpacked file: rebuilt header + relocation table + image."""
-        header = bytearray(self.cparhdr * 16)
-        # Only the first 14 header words are written (like unlzexe); the
-        # packed file's words 14-15 ("LZ90"/"LZ91" magic) are dropped.
-        struct.pack_into("<14H", header, 0, *self.header_words[:14])
-        for i, (rel_off, rel_seg) in enumerate(self.relocs):
-            struct.pack_into("<HH", header, 0x1C + 4 * i, rel_off, rel_seg)
+        """Assemble the unpacked file: rebuilt header + relocation table + image.
+
+        Raises :class:`NotLzexeError` when a rebuilt header word or a
+        relocation entry does not fit its 16-bit MZ field (a crafted
+        table can carry more than 0xFFFF relocations), instead of leaking
+        a raw ``struct.error`` the CLI's corrupt-file contract excludes.
+        """
+        try:
+            header = bytearray(self.cparhdr * 16)
+            # Only the first 14 header words are written (like unlzexe); the
+            # packed file's words 14-15 ("LZ90"/"LZ91" magic) are dropped.
+            struct.pack_into("<14H", header, 0, *self.header_words[:14])
+            for i, (rel_off, rel_seg) in enumerate(self.relocs):
+                struct.pack_into("<HH", header, 0x1C + 4 * i, rel_off, rel_seg)
+        except struct.error as exc:
+            raise NotLzexeError(
+                "corrupt LZEXE file: rebuilt MZ header or relocation does not fit a word"
+            ) from exc
         return bytes(header) + self.image
 
 
@@ -271,8 +288,11 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
         if len(out) + length > max_out:
             raise NotLzexeError(f"corrupt LZEXE stream: decompressed size exceeds {max_out} bytes")
         start = len(out) - dist
-        for k in range(length):
-            out.append(out[start + k])
+        if dist >= length:
+            out.extend(out[start : start + length])
+        else:
+            for k in range(length):
+                out.append(out[start + k])
     return bytes(out)
 
 

@@ -335,18 +335,22 @@ def _ensure_wine_env(env: dict[str, str] | None, cmd: list[str]) -> dict[str, st
 _WINE_ENV = ("WINEPREFIX", "WINEDEBUG", "WINEPATH", "DISPLAY", "XAUTHORITY", "REBREW_WINE_HEADLESS")
 
 
-def _keyed_compile_env(env: dict[str, str] | None) -> dict[str, str]:
+def _keyed_compile_env(env: dict[str, str] | None, workdir: Path | None = None) -> dict[str, str]:
     """The environment a cached raw compile may run with.
 
     A caller *env* (``msvc_env_from_config``) keeps INCLUDE and LIB, which it
     sets from ``[compiler]``; ambient values of those, CPATH, CL or _CL_ would
-    change the object without reaching the cache key.
+    change the object without reaching the cache key.  *workdir* (the temp
+    staging dir the compiler runs in) is prefix-mapped out via
+    ``BUILD_PATH_PREFIX_MAP`` so ``-g``/absolute-include ``__FILE__`` bytes
+    stay portable across checkouts; the map is not in the cache key
+    (staged source name is already relative).
     """
     from rebrew.compiler.toolchain import native_compiler_env
 
     if env is None:
-        return native_compiler_env(os.environ, _WINE_ENV)
-    return native_compiler_env(env, (*_WINE_ENV, "INCLUDE", "LIB"))
+        return native_compiler_env(os.environ, _WINE_ENV, workdir=workdir)
+    return native_compiler_env(env, (*_WINE_ENV, "INCLUDE", "LIB"), workdir=workdir)
 
 
 #: Profiles whose compiler runs ONLY through its docker image.  Derived from
@@ -407,20 +411,11 @@ except Exception as exc:  # import cycle or a plugin that raises: resolve on fir
     logging.getLogger(__name__).debug("docker profile probe deferred to first use: %s", exc)
 
 
-def _compiler_cmd_parts(cl_cmd: str, env: dict[str, str] | None) -> list[str]:
+def _compiler_cmd_parts(cl_cmd: str) -> list[str]:
     from rebrew.compiler.toolchain import select_host_pe_runner
 
-    # REBREW_COMPILER_RUNNER is an internal handoff from
-    # ``msvc_env_from_config`` (written from ``[compiler] runner``), never an
-    # operator knob: honoring an ambient value here would let a shell export
-    # run a different program than the project configures on every path that
-    # forwards ``os.environ`` — e.g. build_candidate with env=None falls back
-    # to it in ``_ensure_wine_env`` — bypassing the pop in msvc_env.
-    # ``resolve_cl_command`` already embeds cfg's runner as argv[0], so ignore
-    # the env copy entirely: a copied dict cannot prove provenance, and a
-    # caller that built env by hand must put the runner in cl_cmd instead.
-    # ``env`` stays in the signature for its callers; it no longer decides argv.
-    _ = env
+    # The runner comes from ``resolve_cl_command`` (argv[0] in *cl_cmd*);
+    # ``REBREW_COMPILER_RUNNER`` in *env* is ambient and must never add one.
     parts = safe_shlex_split(cl_cmd)
     if parts:
         parts[0] = select_host_pe_runner(parts[0])
@@ -555,7 +550,9 @@ def generate_flag_combinations(tier: str = "targeted", profile: str = "msvc-6.0"
     # Sample large products deterministically without materializing them.
     total = math.prod(len(a) for a in axes)
     if total > _MAX_SWEEP_COMBOS:
-        step = max(1, math.ceil(total / _MAX_SWEEP_COMBOS))
+        # Integer ceil: ``total / MAX`` in float raises OverflowError once
+        # the product passes float range, and rounds the stride at scale.
+        step = max(1, -(-total // _MAX_SWEEP_COMBOS))
         # A stride coprime to every axis length avoids sampling a single
         # parity of a toggle such as /Op.
         axis_lcm = 1
@@ -717,15 +714,11 @@ def build_candidate_obj_only(
     cflags_key = all_flags + ["/c"]
     include_dirs: list[str] = []
 
-    # The compile command is built from this env.  Later wine/headless
-    # adjustments must not change which binaries the cache identity hashes.
-    key_env = env
-
     def _host_toolchain_id() -> str | None:
         from rebrew.compiler.compile import native_binary_id
 
         parts: list[str] = []
-        for part in _compiler_cmd_parts(cl_cmd, key_env):
+        for part in _compiler_cmd_parts(cl_cmd):
             ident = native_binary_id(part, _resolve_executable(part))
             if ident is None:
                 return None
@@ -768,7 +761,7 @@ def build_candidate_obj_only(
         )
 
         cmd = (
-            _compiler_cmd_parts(cl_cmd, env)
+            _compiler_cmd_parts(cl_cmd)
             + all_flags
             + (
                 ["-c"]
@@ -782,7 +775,7 @@ def build_candidate_obj_only(
                 + [f"/Fo{obj_name}", src_name]
             )
         )
-        env = _ensure_wine_env(_keyed_compile_env(env), cmd)
+        env = _ensure_wine_env(_keyed_compile_env(env, workdir), cmd)
         cmd, env = _maybe_headless_wine(cmd, env)
 
         r = _run_compiler(cmd, workdir, env, timeout, "Compile")
@@ -851,9 +844,7 @@ def build_candidate(
             source_code, encoding="utf-8", errors="surrogateescape", newline=""
         )
 
-        cmd = (
-            _compiler_cmd_parts(cl_cmd, env) + safe_shlex_split(cflags) + [f"/I{inc_dir}", src_name]
-        )
+        cmd = _compiler_cmd_parts(cl_cmd) + safe_shlex_split(cflags) + [f"/I{inc_dir}", src_name]
         if extra_sources:
             for es in extra_sources:
                 shutil.copy2(es, workdir)

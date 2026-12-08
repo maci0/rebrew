@@ -59,7 +59,7 @@ class Score:
         except OverflowError:
             # A huge int length_diff (past float range) overflows the
             # int*float term instead of saturating like an inf total.
-            return sys.float_info.max if self.length_diff >= 0 else -sys.float_info.max
+            return sys.float_info.max
         # A component at float max overflows its weighted term to inf even
         # though every component is finite; callers round a finite total and
         # store None for inf, silently dropping a real (terrible) candidate
@@ -71,7 +71,15 @@ class Score:
         if math.isnan(total):
             return sys.float_info.max
         if math.isinf(total):
-            return math.copysign(sys.float_info.max, total)
+            return sys.float_info.max
+        # Components are magnitudes (byte counts, diff percentages) plus the
+        # prologue bonus, the only negative term (-100 at most). A negative
+        # length_diff, byte score, or reloc score is corrupt input, not a
+        # better-than-exact candidate: left alone it drives total below
+        # EXACT_SCORE_THRESHOLD and the exact-match gate accepts a mismatch.
+        # Floor at the bonus alone, the lowest total score_candidate emits.
+        if total < self.prologue_bonus:
+            return sys.float_info.max
         return total
 
 
@@ -137,9 +145,30 @@ class GACheckpoint:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for JSON (rng_state → list for round-tripping)."""
+        # A fresh GA has best_score=inf (nothing scored yet), and json.dumps
+        # writes that as a bare ``Infinity`` — not valid JSON, which strict
+        # consumers and ``allow_nan=False`` readers reject outright. Saturate
+        # to finite float max exactly as from_dict does on read, so the
+        # checkpoint stays portable JSON and round-trips to the same value
+        # a hand-edited non-finite checkpoint resumes as.
+        best_score: Any = self.best_score
+        if isinstance(best_score, bool) or (
+            isinstance(best_score, float) and not math.isfinite(best_score)
+        ):
+            best_score = sys.float_info.max
+        elif isinstance(best_score, int):
+            try:
+                best_score = float(best_score)
+            except OverflowError:
+                best_score = sys.float_info.max
+        # A finite negative best_score (hand-edited checkpoint) resumes as a
+        # score no candidate can beat, so best.c never updates; the floor is
+        # the prologue bonus alone, the lowest total a real run emits.
+        if isinstance(best_score, float) and best_score < -100.0:
+            best_score = sys.float_info.max
         return {
             "generation": self.generation,
-            "best_score": self.best_score,
+            "best_score": best_score,
             "best_source": self.best_source,
             "population": self.population,
             "rng_state": list(self.rng_state),
@@ -164,6 +193,19 @@ class GACheckpoint:
                 return tuple(_to_tuple(x) for x in v)
             return v
 
+        def _counter(value: Any, *, field: str) -> int:
+            # Bare int() truncates a hand-edited 12.9 to 12 and reads True
+            # as 1, resuming at a generation the run never reached;
+            # int(inf) raises OverflowError out of the reader. Raise so
+            # read_ga_checkpoint restarts from scratch, as for any corrupt
+            # checkpoint, instead of resuming on invented counters.
+            from rebrew.utils import try_parse_int
+
+            parsed = try_parse_int(value)
+            if parsed is None or parsed < 0:
+                raise ValueError(f"checkpoint {field} must be a non-negative integer")
+            return parsed
+
         raw_state = d.get("rng_state", [])
         raw_mutations = d.get("applied_mutations", [])
         seed = d.get("rng_seed")
@@ -173,19 +215,24 @@ class GACheckpoint:
         # NaN < candidate is always False, so best.c would never update.
         # Saturate non-finite/huge to float max, like Score.total.
         raw_best = d["best_score"]
-        if isinstance(raw_best, bool) or not isinstance(raw_best, (int, float)):
+        if (
+            isinstance(raw_best, bool)
+            or not isinstance(raw_best, (int, float))
+            or (isinstance(raw_best, float) and not math.isfinite(raw_best))
+        ):
             best_score = sys.float_info.max
-        elif isinstance(raw_best, float) and not math.isfinite(raw_best):
-            best_score = (
-                sys.float_info.max if raw_best > 0 or math.isnan(raw_best) else -sys.float_info.max
-            )
         else:
             try:
                 best_score = float(raw_best)
             except OverflowError:
-                best_score = sys.float_info.max if raw_best >= 0 else -sys.float_info.max
+                best_score = sys.float_info.max
+        # Below the prologue-bonus floor no real score lands: a hand-edited
+        # negative (or -inf-shaped) best would read as already exact and
+        # never yield to a scored candidate.
+        if best_score < -100.0:
+            best_score = sys.float_info.max
         return cls(
-            generation=int(d["generation"]),
+            generation=_counter(d["generation"], field="generation"),
             best_score=best_score,
             best_source=d.get("best_source"),
             # A non-list population (a hand-edited string would split into
@@ -197,7 +244,7 @@ class GACheckpoint:
             applied_mutations=(
                 {str(m) for m in raw_mutations} if isinstance(raw_mutations, list) else set()
             ),
-            restarts=int(d.get("restarts", 0)),
-            stagnant_gens=int(d.get("stagnant_gens", 0)),
+            restarts=_counter(d.get("restarts", 0), field="restarts"),
+            stagnant_gens=_counter(d.get("stagnant_gens", 0), field="stagnant_gens"),
             rng_seed=seed if isinstance(seed, int) else None,
         )

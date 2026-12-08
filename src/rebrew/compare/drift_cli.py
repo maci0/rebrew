@@ -214,9 +214,9 @@ def main(
             code=EXIT_ERROR,
         )
 
-    import capstone
+    from rebrew.binary.analysis import capstone_handle
 
-    md = capstone.Cs(cfg.capstone_arch, cfg.capstone_mode)
+    md = capstone_handle(cfg.capstone_arch, cfg.capstone_mode, detail=False)
     windows = drift_windows(ref_code, result.obj_bytes, md)
     derived = derive_regions(windows)
 

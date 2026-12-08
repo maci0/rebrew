@@ -47,14 +47,17 @@ from rebrew.cli import (
     error_exit,
     json_print,
     option_default,
+    page_truncated,
     require_non_negative,
     resolve_binary_arg,
     select_output_fields,
+    truncated_notice,
 )
 lazy from rebrew.binary.analysis import (
     direct_call_target,
     is_function_opener,
     is_x86_padding_bytes,
+    iter_instruction_stream,
     iter_instructions,
     x86_multibyte_nop_len,
 )
@@ -63,6 +66,7 @@ lazy from rebrew.formats.import_table import IMPORT_THUNK_SIZE, find_import_stub
 lazy from rebrew.utils import (
     argv_operand,
     atomic_write_text,
+    available_cpus,
     file_lock,
     read_json_text,
     run_process_group,
@@ -71,6 +75,8 @@ lazy from rebrew.utils import (
 #: ``push bp/ebp; mov bp/ebp, sp/esp`` prologue bytes scanned for in the
 #: linear sweep (16-bit and 32-bit forms share the same opcode pair).
 _PROLOGUE_RE = re.compile(rb"\x55\x8b\xec")
+_NOP_RUN_RE = re.compile(rb"\x90[\x90\xcc]+")
+_PADDING_RUN_RE = re.compile(rb"[\xcc\x90]+")
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -317,11 +323,8 @@ def _discover_eh_frame(binary: Path) -> list[tuple[int, int, str]]:
         pointer_size=info.pointer_size,
         big_endian=info.endian == "big",
     )
-    return [
-        (va, size, f"fcn.{va:08x}")
-        for va, size in sorted(set(extents))
-        if any(lo <= va < hi for lo, hi in code)
-    ]
+    in_code = _ranges_contains(code)
+    return [(va, size, f"fcn.{va:08x}") for va, size in sorted(set(extents)) if in_code(va)]
 
 
 def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
@@ -340,15 +343,25 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
         sections = [
             s for s in info.sections.values() if s.is_code and not s.name.startswith(".plt")
         ]
+        # Sorted (va, end) index: the per-symbol probe also needs the
+        # containing section, so walk back over the few sections whose
+        # start is <= va (prefix-max prunes sections ending before va).
+        ordered = sorted((s.va, s.va + s.size) for s in sections)
+        starts = [lo for lo, _hi in ordered]
         found: dict[int, tuple[int, str]] = {}
         for symbol in elf.symbols:
             va, size, name = int(symbol.value), int(symbol.size), decode_binary_name(symbol.name)
             if symbol.type != lief.ELF.Symbol.TYPE.FUNC or not symbol.shndx or not name:
                 continue
-            if not any(
-                s.va <= va < s.va + s.size and (not size or va + size <= s.va + s.size)
-                for s in sections
-            ):
+            at = bisect.bisect_right(starts, va) - 1
+            inside = False
+            while at >= 0 and ordered[at][1] > va:
+                lo, hi = ordered[at]
+                if lo <= va < hi and (not size or va + size <= hi):
+                    inside = True
+                    break
+                at -= 1
+            if not inside:
                 continue
             previous = found.get(va)
             if previous is None or (size > previous[0]):
@@ -409,6 +422,25 @@ def _extent_contains(extents: list[tuple[int, int]]) -> Callable[[int], bool]:
 
     def contains(va: int) -> bool:
         index = bisect.bisect_left(starts, va)
+        return index > 0 and prefix_max_end[index] > va
+
+    return contains
+
+
+def _ranges_contains(ranges: list[tuple[int, int]]) -> Callable[[int], bool]:
+    """Whether a VA falls in any ``[lo, hi)`` range; ranges need not be sorted.
+
+    One sort + prefix-max index serves every probe via binary search
+    instead of a linear ``any(...)`` scan per extent/symbol.
+    """
+    ordered = sorted(ranges)
+    starts = [lo for lo, _hi in ordered]
+    prefix_max_end = [0]
+    for _lo, hi in ordered:
+        prefix_max_end.append(max(prefix_max_end[-1], hi))
+
+    def contains(va: int) -> bool:
+        index = bisect.bisect_right(starts, va)
         return index > 0 and prefix_max_end[index] > va
 
     return contains
@@ -536,39 +568,46 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     starts.add(va_base)
     # Bytes after padding runs (int3 / nop alignment, documented
     # multi-byte NOP forms only — never a bare 0x0F, which is a real opcode)
-    i = 0
     n = len(raw)
-    while i < n - 1:
-        b = raw[i]
-        if b in (0xCC, 0x90):
-            j = i
-            while j < n:
-                if raw[j] in (0xCC, 0x90):
-                    j += 1
-                    continue
-                nop_len = x86_multibyte_nop_len(raw, j) if raw[j] in (0x0F, 0x66) else 0
-                if nop_len:
-                    j += nop_len
-                    continue
-                break
-            # a padding run of >= 3 bytes: the byte after it starts a function.
-            if j - i >= 3 and j < n:
-                starts.add(va_base + j)
-            i = j
-        else:
-            i += 1
+    pos = 0
+    for m in _PADDING_RUN_RE.finditer(raw):
+        i = m.start()
+        if i < pos:
+            continue
+        if i >= n - 1:
+            break
+        j = m.end()
+        while j < n:
+            b = raw[j]
+            if b in (0xCC, 0x90):
+                j += 1
+                continue
+            nop_len = x86_multibyte_nop_len(raw, j) if b in (0x0F, 0x66) else 0
+            if nop_len:
+                j += nop_len
+                continue
+            break
+        # a padding run of >= 3 bytes: the byte after it starts a function.
+        if j - i >= 3 and j < n:
+            starts.add(va_base + j)
+        pos = j
     for m in _PROLOGUE_RE.finditer(raw):
         starts.add(va_base + m.start())
     # Direct-call targets (e8 rel32) via capstone
+    from rebrew.binary.analysis import iter_instructions as _real_iter_instructions
+
+    stream_fn = (
+        iter_instruction_stream
+        if iter_instructions is _real_iter_instructions
+        else iter_instructions
+    )
     text_end = text.va + text.size
-    for insn in iter_instructions(info, text.va, text.size):
+    for insn in stream_fn(info, text.va, text.size):
         target = _call_target_in_text(insn, text.va, text_end)
         if target is not None:
             starts.add(target)
 
-    funcs: list[tuple[int, int, str]] = []
-    for va in sorted(starts):
-        funcs.append((va, 0, f"fcn.{va:08x}"))
+    funcs: list[tuple[int, int, str]] = [(va, 0, f"fcn.{va:08x}") for va in sorted(starts)]
     return funcs
 
 
@@ -721,14 +760,23 @@ def _validate_and_refine(
     # After an interior candidate is dropped, the decode of funcs[i] resumes where it stopped (at
     # that candidate, with no ret before it) instead of starting over: a run of call targets cost
     # one decode per dropped candidate from the function's start.  ``(decoded_end, last mnemonic)``.
+    from rebrew.binary.analysis import iter_instructions as _real_iter_instructions
+
+    stream_fn = (
+        iter_instruction_stream
+        if iter_instructions is _real_iter_instructions
+        else iter_instructions
+    )
     resume: tuple[int, str] | None = None
-    i = 0
-    while i < len(funcs):
-        va, _s, name = funcs[i]
+    # Reversed stack: pop() = current, pending[-1] = next; dropping or inserting
+    # the next candidate is O(1) instead of O(N) list shifting.
+    pending = list(reversed(funcs))
+    while pending:
+        cur = pending.pop()
+        va, _s, name = cur
         if va in thunks:
-            i += 1
             continue
-        nxt = funcs[i + 1][0] if i + 1 < len(funcs) else None
+        nxt = pending[-1][0] if pending else None
         limit = _code_limit(info, va)
         if nxt is not None and limit is not None and nxt > limit:
             nxt = None
@@ -749,7 +797,7 @@ def _validate_and_refine(
         decoded_end, last_mnemonic = resume if resume is not None else (va, "")
         resume = None
         try:
-            for insn in iter_instructions(info, decoded_end, max(0, window - (decoded_end - va))):
+            for insn in stream_fn(info, decoded_end, max(0, window - (decoded_end - va))):
                 last_mnemonic = insn.mnemonic
                 decoded_end = insn.va + insn.size
                 if not insn.mnemonic.startswith("ret"):
@@ -780,7 +828,7 @@ def _validate_and_refine(
             and nxt is not None
             and nxt not in vouched
             and decoded_end >= nxt
-            and last_mnemonic != ""
+            and last_mnemonic
             and last_mnemonic.split()[-1] != "jmp"
             and last_mnemonic not in ("int3", "hlt", "ud2", "nop")
         )
@@ -788,12 +836,12 @@ def _validate_and_refine(
         if hit_nxt:
             # code runs straight into the next candidate with no ret — that
             # candidate is a false positive inside this function: drop it.
-            removed = funcs[i + 1][0]
+            removed = pending.pop()[0]
             starts[removed] -= 1
             if not starts[removed]:
                 del starts[removed]
-            del funcs[i + 1]
             resume = (decoded_end, last_mnemonic)
+            pending.append(cur)
             continue
 
         # A `ret` immediately followed by a real prologue ends the function just
@@ -805,7 +853,7 @@ def _validate_and_refine(
             nxt_va = boundary_start
             if nxt_va not in starts:
                 starts[nxt_va] += 1
-                funcs.insert(i + 1, (nxt_va, 0, f"fcn.{nxt_va:x}"))
+                pending.append((nxt_va, 0, f"fcn.{nxt_va:x}"))
                 logger.info(
                     "discoverer missed a function at 0x%x (inside 0x%x); recovered "
                     "from the ret-then-prologue boundary",
@@ -830,7 +878,6 @@ def _validate_and_refine(
         else:
             size = gap if gap is not None else (ret_end or 0)
         out.append((va, size, name))
-        i += 1
     return out
 
 
@@ -863,25 +910,20 @@ def _mz_capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     if va_base <= entry < va_base + len(raw):
         starts.add(entry)
     # Bytes after padding runs (nop alignment)
-    i = 0
     n = len(raw)
-    while i < n - 1:
-        if raw[i] == 0x90:
-            j = i
-            while j < n and raw[j] in (0x90, 0xCC):
-                j += 1
-            if j - i >= 2 and j < n:
-                starts.add(va_base + j)
-            i = j
-        else:
-            i += 1
+    for m in _NOP_RUN_RE.finditer(raw):
+        end = m.end()
+        if end < n:
+            starts.add(va_base + end)
     for m in _PROLOGUE_RE.finditer(raw):
         starts.add(va_base + m.start())
     # Direct-call targets (e8 rel16) inside the region
     try:
         import capstone
 
-        md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+        from rebrew.binary.analysis import capstone_handle
+
+        md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16, detail=False)
     except Exception:
         logger.debug(
             "16-bit capstone unavailable; direct-call targets in %d bytes at 0x%x skipped",
@@ -891,10 +933,10 @@ def _mz_capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
         )
         md = None
     if md is not None:
-        for insn in md.disasm(raw, va_base):
-            if insn.mnemonic == "call" and insn.op_str.startswith("0x"):
+        for _addr, _size, mnem, op_str in md.disasm_lite(raw, va_base):
+            if mnem == "call" and op_str.startswith("0x"):
                 try:
-                    tgt = int(insn.op_str, 16)
+                    tgt = int(op_str, 16)
                 except ValueError:
                     continue
                 if va_base <= tgt < va_base + n:
@@ -995,8 +1037,10 @@ def discover_functions(binary: Path, *, min_size: int = 8) -> Discovery:
     from rebrew.formats.binary_loader import is_mz, is_ne
 
     d = Discovery()
+    # Copy under the lock: refresh_discoverers swaps the map object, so the
+    # snapshot keeps one generation for the whole merge below.
     with _DISCOVERERS_LOCK:
-        providers = _DISCOVERER_MAP
+        providers = dict(_DISCOVERER_MAP)
     plugins = [n for n in providers if n not in _PACKAGED_DISCOVERERS]
 
     if is_ne(binary):
@@ -1023,8 +1067,10 @@ def discover_functions(binary: Path, *, min_size: int = 8) -> Discovery:
         return d
 
     # The rizin analyses are child processes and the sweep needs none of their
-    # output: start all three, then merge in the order below.
-    pool = ThreadPoolExecutor(max_workers=len(_CONCURRENT_PROVIDERS))
+    # output: start all three, then merge in the order below. Cap the pool at
+    # the CPUs this process may run on (``utils.available_cpus``): a pinned
+    # process must not spawn provider threads past its affinity.
+    pool = ThreadPoolExecutor(max_workers=min(len(_CONCURRENT_PROVIDERS), available_cpus()))
     started = {
         name: pool.submit(providers[name], binary)
         for name in _CONCURRENT_PROVIDERS
@@ -1063,7 +1109,6 @@ def _merge_discovered(
         _merge_union({k: found[k] for k in ("rizin aaa", "rizin aa;aap") if k in found})
     )
 
-    # Add capstone sweep candidates not already present.
     sweep = _run_providers(["capstone sweep"], binary, d, providers=providers, started=started)[
         "capstone sweep"
     ]
@@ -1129,19 +1174,27 @@ def _merge_discovered(
     ]
     if info is not None and getattr(info, "format", "") == "elf":
         plt = [(s.va, s.va + s.size) for s in info.sections.values() if s.name.startswith(".plt")]
-        funcs = [f for f in funcs if not any(lo <= f[0] < hi for lo, hi in plt)]
-        code = [s for s in info.sections.values() if s.is_code and not s.name.startswith(".plt")]
-        funcs = [
-            (
-                va,
-                min(
-                    size,
-                    next((s.va + s.size - va for s in code if s.va <= va < s.va + s.size), size),
-                ),
-                name,
-            )
-            for va, size, name in funcs
-        ]
+        in_plt = _ranges_contains(plt)
+        funcs = [f for f in funcs if not in_plt(f[0])]
+        code = sorted(
+            (s.va, s.va + s.size)
+            for s in info.sections.values()
+            if s.is_code and not s.name.startswith(".plt")
+        )
+        code_starts = [lo for lo, _hi in code]
+
+        def _clamped(va: int, size: int, name: str) -> tuple[int, int, str]:
+            at = bisect.bisect_right(code_starts, va) - 1
+            cap = size
+            while at >= 0 and code[at][1] > va:
+                lo, hi = code[at]
+                if lo <= va < hi:
+                    cap = min(size, hi - va)
+                    break
+                at -= 1
+            return (va, cap, name)
+
+        funcs = [_clamped(va, size, name) for va, size, name in funcs]
     funcs = [f for f in funcs if f[1] >= min_size or (f[0] in symbols and symbols[f[0]][0] > 0)]
 
     d.functions = funcs
@@ -1194,7 +1247,7 @@ def main(
     paged = d.functions[offset_val:]
     if limit_val is not None:
         paged = paged[:limit_val]
-    truncated = total - offset_val - len(paged) > 0
+    truncated = page_truncated(total, offset_val, len(paged))
     text = "".join(f"0x{va:08x} {name} {size}\n" for va, size, name in paged)
 
     if output:
@@ -1244,8 +1297,13 @@ def main(
         console.print(f"[green]{total} functions[/green] from {d.sources}")
         if truncated:
             console.print(
-                f"[dim]showing {len(paged)} of {total} (offset {offset_val}, limit {limit_val}); "
-                "increase --limit or use --json for all[/dim]"
+                truncated_notice(
+                    len(paged),
+                    total,
+                    offset_val,
+                    limit_val,
+                    hint="increase --limit or use --json for all",
+                )
             )
         if output:
             console.print(f"  wrote {output}")

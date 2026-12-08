@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from types import SimpleNamespace
 from typing import Any
 lazy from pathlib import Path
@@ -59,6 +60,10 @@ _HELPER_VA = 0x2000
 _OTHER_HELPER_VA = 0x6000
 _ONLY_OTHER_VA = 0x5000
 _ADDED_VA = 0x2100
+#: How far into the past ``_project`` sets every fixture mtime: well beyond the
+#: 2 s racy window, so no fingerprint gains or drops a content hash when a slow
+#: run crosses that window between two measured calls.
+_FIXTURE_AGE_NS = 60_000_000_000
 
 
 def _project(root: Path, *, fillers: int = 0) -> None:
@@ -95,6 +100,9 @@ def _project(root: Path, *, fillers: int = 0) -> None:
                 f"void filler_{index}(void) {{}}\n",
                 encoding="utf-8",
             )
+    aged_ns = time.time_ns() - _FIXTURE_AGE_NS
+    for path in root.rglob("*"):
+        os.utime(path, ns=(aged_ns, aged_ns))
 
 
 def _binding(name_to_va: dict[str, int], symbol: str, native_va: int) -> dict[str, object]:

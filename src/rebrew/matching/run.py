@@ -24,7 +24,7 @@ lazy from rebrew.cli import EXIT_MISMATCH, console, json_print
 lazy from rebrew.compiler.compile import resolve_compiler_env
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import extract_raw_bytes
-lazy from rebrew.limits import NO_DELTA, NO_MAX_SIZE
+lazy from rebrew.limits import NO_DELTA
 lazy from rebrew.matcher import GACheckpoint, SolutionEntry, iter_ga_runs, load_ga_runs
 lazy from rebrew.matcher.core import EXACT_SCORE_THRESHOLD
 lazy from rebrew.matching.batch import (
@@ -54,6 +54,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     filename_component,
     floor_pct,
+    floor_places,
     interruptible_pool,
     read_compile_source,
     truncate_text,
@@ -139,10 +140,10 @@ def run_single_ga(
     *clock* is the time source the GA loop reads (the default is the wall
     clock), so an injected virtual clock makes ``elapsed_sec`` and the
     generation count a function of the seed alone.  Without an injected
-    clock, ``SOURCE_DATE_EPOCH`` pins the reported ``elapsed_sec`` to 0.0
-    (the same reproducible-builds epoch that pins every persisted stamp),
-    so seed + epoch replays the JSON payload byte-for-byte; the loop's own
-    deadline budget still reads the wall clock.  *now* is the wall-clock
+    clock, ``elapsed_sec`` is the measured duration, also under
+    ``SOURCE_DATE_EPOCH`` (a duration does not depend on the epoch), so a
+    seed + epoch replay matches the JSON payload in every field but
+    ``elapsed_sec``.  *now* is the wall-clock
     source of every persisted stamp (the solution entry's ``solved_at`` and
     a documented GA-ceiling blocker's ``updated_at``; the default is the
     current UTC instant), so a replayed run writes the same
@@ -377,24 +378,15 @@ def run_single_ga(
         )
 
     if json_output:
-        from rebrew.config import source_date_epoch
-
-        # Wall-clock elapsed breaks seed+epoch replay (population/checkpoint
-        # already replay; stamps already pin to the epoch). Report 0.0 under
-        # an epoch with no injected clock; an injected clock's virtual
-        # elapsed is already seed-determined.
-        pinned_elapsed = clock is None and source_date_epoch() is not None
         ga_payload: dict[str, Any] = {
             "source": str(p.seed_c),
             "symbol": p.symbol,
             "mode": "ga",
             "generations": generations,
             "pop_size": pop_size,
-            "best_score": round(best_score, 2) if math.isfinite(best_score) else None,
+            "best_score": floor_places(best_score, 2) if math.isfinite(best_score) else None,
             "exact": best_score < EXACT_SCORE_THRESHOLD,
-            "elapsed_sec": 0.0
-            if pinned_elapsed
-            else (round(ga.elapsed_sec, 2) if math.isfinite(ga.elapsed_sec) else None),
+            "elapsed_sec": round(ga.elapsed_sec, 2) if math.isfinite(ga.elapsed_sec) else None,
             "stagnant_gens": ga.stagnant_gens,
             "restarts": ga.restarts,
             "seed": ga.rng_seed,
@@ -1035,7 +1027,7 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
     total = 0
     matched = 0
     scored_count = 0
-    score_mean = 0.0
+    score_values: list[float] = []
     best_score: float | None = None
     try:
         for rec in iter_ga_runs(cfg.root, target=target):
@@ -1053,21 +1045,24 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
                 except OverflowError:
                     continue
                 scored_count += 1
-                # Running mean, not sum-then-divide: two finite 1e308
-                # scores overflow the sum to inf, and round(inf, 2) then
-                # breaks json_print (allow_nan=False). The incremental
-                # form stays finite for every finite score.
-                score_mean += (score_value - score_mean) / scored_count
+                score_values.append(score_value)
                 best_score = score_value if best_score is None else min(best_score, score_value)
     except OSError:
         log.warning("GA run history truncated: log unreadable", exc_info=True)
     records = load_ga_runs(cfg.root, target=target, limit=10)
+    # Scaled fsum, not sum-then-divide or an incremental mean: two finite
+    # 1e308 scores overflow the sum to inf, and the incremental form
+    # overflows its (value - mean) delta for opposite-sign extremes
+    # (1e308 then -1e308 -> -inf); either breaks json_print
+    # (allow_nan=False) through round(..., 2). Dividing first keeps every
+    # partial sum within the largest |score|.
+    score_mean = math.fsum(v / scored_count for v in score_values) if scored_count else 0.0
     summary: dict[str, Any] = {
         "total": total,
         "matched": matched,
         "matched_pct": floor_pct(matched, total),
-        "avg_score": round(score_mean, 2) if scored_count else None,
-        "best_score": round(best_score, 2) if best_score is not None else None,
+        "avg_score": floor_places(score_mean, 2) if scored_count else None,
+        "best_score": floor_places(best_score, 2) if best_score is not None else None,
         "recent": records,
     }
     if json_output:
@@ -1108,10 +1103,8 @@ def _filter_recently_run(
     stubs (see ``--skip-recent``).  *now* is the window's end: passing it
     makes the kept set a function of the run log alone, so a batch replayed
     from a seed skips the stubs it skipped the first time.  Without it the
-    window ends at the wall clock, also under ``SOURCE_DATE_EPOCH``: that
-    epoch pins the stamps a run writes, so without *now* the window ends
-    at that epoch when set, else the wall clock: a replay under one seed
-    plus the epoch skips the stubs it skipped the first time.
+    window ends at the wall clock, also under ``SOURCE_DATE_EPOCH``, which
+    pins build outputs, not runtime windows.
 
     A zone-less *now* is read as UTC, the same rule
     :func:`_as_utc_instant` applies to a zone-less ``ts``; comparing the two
@@ -1119,16 +1112,16 @@ def _filter_recently_run(
     """
     from datetime import UTC, datetime, timedelta
 
-    if now is not None:
-        end = now
-    else:
-        from rebrew.config import source_date_epoch
-
-        epoch = source_date_epoch()
-        end = datetime.fromtimestamp(int(epoch), UTC) if epoch is not None else datetime.now(UTC)
+    end = now if now is not None else datetime.now(UTC)
     if end.tzinfo is None:
         end = end.replace(tzinfo=UTC)
-    cutoff = end - timedelta(hours=hours)
+    # ``timedelta(hours=...)`` raises OverflowError past C int range (and
+    # past datetime's own year range): a huge --skip-recent value means
+    # "everything ever run", which is the minimum representable instant.
+    try:
+        cutoff = end - timedelta(hours=hours)
+    except OverflowError:
+        cutoff = datetime.min.replace(tzinfo=UTC)
     recent_vas: set[str] = set()
     # The whole log, not a newest-N window: the window's oldest record is the
     # one that decides the answer, and a bounded read drops it first, so a
@@ -1165,7 +1158,7 @@ def run_all(
     timeout_min: int,
     dry_run: bool,
     min_size: int,
-    max_size: int,
+    max_size: int | None,
     filter_str: str,
     near_miss: bool,
     improve: bool,
@@ -1244,7 +1237,7 @@ def run_all(
         )
         mode_label = "STUB"
 
-    if max_size < NO_MAX_SIZE:
+    if max_size is not None:
         stubs = [s for s in stubs if s.size <= max_size]
     if filter_str:
         stubs = [s for s in stubs if filter_str in str(s.filepath)]
@@ -1751,7 +1744,7 @@ def _run_batch_flag_sweep(
             "va": stub.va,
             "size": stub.size,
             "symbol": stub.symbol,
-            "best_score": round(best_score, 2) if math.isfinite(best_score) else None,
+            "best_score": floor_places(best_score, 2) if math.isfinite(best_score) else None,
             "best_flags": best_flags or None,
             "exact": is_exact,
         }

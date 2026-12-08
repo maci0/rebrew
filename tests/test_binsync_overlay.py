@@ -14,7 +14,7 @@ lazy from pathlib import Path
 import pytest
 import tomlkit
 from bin_util import make_pe
-from cli_json import cli_payload
+from cli_json import cli_payload, undocumented_members
 from source_util import write_source
 from typer.testing import CliRunner
 
@@ -165,6 +165,7 @@ class TestOverlayNameTransfer:
         assert payload["target"] == "B"
         assert payload["matches"] == 1
         assert payload["applied_names"] == 1
+        assert undocumented_members(payload, "binsync overlay") == []
         text = dest.read_text(encoding="utf-8")
         assert "Meaningful" in text
         assert "func_401040" not in text
@@ -578,6 +579,71 @@ class TestMatchGlobalsByContent:
         from rebrew.binsync.overlay import match_globals_by_content
 
         assert match_globals_by_content({0x10: b""}, [(0x1000, b"AB")]) == {}
+
+    def test_bloom_lanes_match_scalar_on_random_spans(self) -> None:
+        """At/above 32 long needles and 64 KiB of spans the match takes the
+        numpy bloom lanes; below it, ``bytes.find`` per needle.
+
+        The reference counts occurrences with ``find`` (stepping one byte
+        past each hit, so overlapping copies count) on the same spans.
+        Scattered unaligned plants, a duplicated plant, needles sharing a
+        4-byte prefix (one bloom bucket, several candidates), and a needle
+        straddling the 4 MiB chunk seam must agree exactly -- a lane drift
+        here invents or drops a global mapping in the overlay.
+        """
+        import random
+
+        from rebrew.binsync.overlay import match_globals_by_content
+
+        def _scalar(src: dict[int, bytes], spans: list[tuple[int, bytes]]) -> dict[int, int]:
+            out: dict[int, int] = {}
+            for va, needle in src.items():
+                if not needle:
+                    continue
+                hits: list[int] = []
+                for span_va, span in spans:
+                    start = 0
+                    while (at := span.find(needle, start)) >= 0:
+                        hits.append(span_va + at)
+                        start = at + 1
+                if len(hits) == 1:
+                    out[va] = hits[0]
+            return out
+
+        rng = random.Random(5)
+        needles: dict[int, bytes] = {}
+        for k in range(40):
+            needles[0x1000 + k * 0x10] = bytes(
+                rng.randrange(256) for _ in range(rng.choice([4, 5, 8, 16]))
+            )
+        # Two needles share a 4-byte prefix: one bloom bucket, two candidates.
+        shared = bytes(rng.randrange(256) for _ in range(4))
+        first_va = next(iter(needles))
+        needles[first_va] = shared + b"AAAAAAAA"
+        needles[first_va + 0x10] = shared + b"BBBBBBBB"
+
+        buf = bytearray(rng.randbytes(70_000))
+        for idx, va in enumerate(needles):
+            off = 100 + idx * 1500 + (idx % 7)
+            buf[off : off + len(needles[va])] = needles[va]
+        spans = [(0x2000, bytes(buf))]
+        assert match_globals_by_content(needles, spans) == _scalar(needles, spans)
+
+        # A second copy of one needle makes it (and only it) unmapped.
+        dup = bytearray(buf)
+        dup[65_000 : 65_000 + len(needles[first_va])] = needles[first_va]
+        dup_spans = [(0x2000, bytes(dup))]
+        got = match_globals_by_content(needles, dup_spans)
+        assert got == _scalar(needles, dup_spans)
+        assert first_va not in got
+
+        # A needle straddling the 4 MiB lane chunk seam is still found once.
+        big = bytearray(rng.randbytes(4 * 1024 * 1024 + 1000))
+        near_seam = needles[first_va + 0x20]
+        seam_off = 4 * 1024 * 1024 - 2
+        big[seam_off : seam_off + len(near_seam)] = near_seam
+        seam_spans = [(0x2000, bytes(big))]
+        assert match_globals_by_content(needles, seam_spans) == _scalar(needles, seam_spans)
 
 
 class TestGlobalOverlay:

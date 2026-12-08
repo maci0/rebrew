@@ -10,9 +10,8 @@ import typer
 lazy from rebrew.c_syntax.parser import find_c_function_definitions
 lazy from rebrew.cli import (
     EXPECTED_DIGEST_HELP,
-    console,
     error_exit,
-    json_print,
+    print_report,
     require_config,
     run_cli,
 )
@@ -45,8 +44,9 @@ def materialize_anchors(
 ) -> dict[str, Any]:
     """Plan all selected files before publishing, retaining encoding and provenance."""
     paths = sorted({(cfg.root / path).resolve() for path in files})
+    resolved_root = cfg.root.resolve()
     if not paths or any(
-        not path.is_relative_to(cfg.root.resolve())
+        not path.is_relative_to(resolved_root)
         or not path.is_file()
         or path.suffix.lower() not in {".c", ".cc", ".cpp", ".cxx"}
         for path in paths
@@ -163,10 +163,7 @@ def main(
         report = materialize_anchors(cfg, files, dry_run=dry_run, expected_digest=expected_digest)
     except (OSError, ValueError, RuntimeError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    if json_output:
-        json_print(report)
-    else:
-        console.print(report)
+    print_report(report, json_output=json_output)
 
 
 def main_entry() -> None:

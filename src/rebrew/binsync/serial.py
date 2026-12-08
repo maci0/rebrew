@@ -261,7 +261,7 @@ def load_artifact(path: Path, kind: str) -> Any | None:
         artifact = _class_for(kind).loads(text)
     except Exception as exc:
         raise ValueError(f"unparseable BinSync {kind} at {path}: {exc}") from exc
-    return _encodable([artifact], path, kind)[0] if artifact is not None else None
+    return _encodable([artifact], path, kind, text=text)[0] if artifact is not None else None
 
 
 def dump_many(path: Path, kind: str, artifacts: list[Any], *, key: str = "addr") -> None:
@@ -286,16 +286,27 @@ def load_many(path: Path, kind: str) -> list[Any]:
         artifacts = list(_class_for(kind).loads_many(text))
     except Exception as exc:
         raise ValueError(f"unparseable BinSync {kind} at {path}: {exc}") from exc
-    return _encodable(artifacts, path, kind)
+    return _encodable(artifacts, path, kind, text=text)
 
 
-def _encodable(artifacts: list[Any], path: Path, kind: str) -> list[Any]:
+# declib's toml 0.10.2 encoder fails (IndexError) only when a string value
+# contains control characters whose repr() emits \xNN (0x00-0x08, 0x0b, 0x0c,
+# 0x0e-0x1f, 0x7f-0x9f), which in TOML can appear either literally or via
+# \x / \u / \U escapes.  Clean ASCII/UTF-8 files without those skip dumps().
+_RAW_CTRL_OR_ESC_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\\(?:x|u|U)")
+
+
+def _encodable(
+    artifacts: list[Any], path: Path, kind: str, *, text: str | None = None
+) -> list[Any]:
     """*artifacts*, or ValueError when one cannot be written back.
 
     The TOML encoder under declib fails on some values its parser accepts (a NUL
     in a name raised IndexError): a load must not hand out an artifact the next
     export crashes on.
     """
+    if text is not None and _RAW_CTRL_OR_ESC_PATTERN.search(text) is None:
+        return artifacts
     for artifact in artifacts:
         try:
             artifact.dumps()

@@ -47,7 +47,6 @@ from rebrew.cli import (
 from rebrew.cli import (
     resolve_source_arg as resolve_source_arg,
 )
-from rebrew.limits import NO_MAX_SIZE
 lazy from rebrew.matching.ga import (
     MUTATION_FOCUS_WEIGHT,
     live_mutation_weights,
@@ -176,7 +175,7 @@ def execute_search(
     fix_cflags: bool = False,
     max_stubs: int = 0,
     min_size: int = 10,
-    max_size: int = NO_MAX_SIZE,
+    max_size: int | None = None,
     filter_str: str = "",
     timeout_min: int = 30,
     ga_history: bool = False,
@@ -472,7 +471,9 @@ def execute_search(
             # the first hit and can weight mutations from a sibling target
             # that shares the address (SERVER vs CLIENT at the same VA).
             want_module = preset_module_key(params.module or "")
-            for (_module, va), entry in load_metadata(cfg.metadata_dir, deepcopy=False).items():
+            for (_module, va), entry in load_metadata(
+                cfg.metadata_dir, deepcopy=False, slim=True
+            ).items():
                 if va != params.va_int or not entry.get("blocker"):
                     continue
                 if want_module and preset_module_key(_module) != want_module:
@@ -873,10 +874,10 @@ def batch(
         rich_help_panel="Selection",
         min=0,
     ),
-    max_size: int = typer.Option(
-        NO_MAX_SIZE,
+    max_size: int | None = typer.Option(
+        None,
         "--max-size",
-        help="Max target size to attempt",
+        help="Max target size to attempt (default: no bound)",
         rich_help_panel="Selection",
         min=0,
     ),

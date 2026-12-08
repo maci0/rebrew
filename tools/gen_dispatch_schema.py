@@ -16,13 +16,14 @@ a tuple's in its own order.
 Usage:
 
     python tools/gen_dispatch_schema.py          # (re)write the schema
-    python tools/gen_dispatch_schema.py --check  # exit 1 when the file differs
+    python tools/gen_dispatch_schema.py --check  # exit 1 when a file or the served digest differs
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 lazy import argparse
+lazy import hashlib
 lazy import json
 lazy import sys
 lazy from collections.abc import Collection, Iterator
@@ -203,12 +204,16 @@ def render(text: str) -> str:
         for step in path:
             node = node[step]
         node["enum"] = list(values) if isinstance(values, tuple) else sorted(values)
-    return json.dumps(schema, indent=2, sort_keys=True) + "\n"
+    return json.dumps(schema, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--check", action="store_true", help="exit 1 when the file differs")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="exit 1 when a schema copy or DISPATCH_SCHEMA_SHA256 differs",
+    )
     args = parser.parse_args()
     current = SCHEMA.read_text(encoding="utf-8")
     rendered = render(current)
@@ -219,9 +224,20 @@ def main() -> int:
         if WORKER_SCHEMA.read_bytes() != SCHEMA.read_bytes():
             print(f"{WORKER_SCHEMA} differs from {SCHEMA}", file=sys.stderr)
             return 1
+        from rebrew.ops import core
+
+        if hashlib.sha256(SCHEMA.read_bytes()).hexdigest() != core.DISPATCH_SCHEMA_SHA256:
+            print(
+                f"rebrew.ops.core.DISPATCH_SCHEMA_SHA256 is not the SHA-256 of {SCHEMA}",
+                file=sys.stderr,
+            )
+            return 1
         return 0
-    WORKER_SCHEMA.write_text(rendered, encoding="utf-8")
-    SCHEMA.write_text(rendered, encoding="utf-8")
+    # newline="": LF bytes must stay LF on every platform; the default
+    # translates "\n" to CRLF on Windows, so a direct script run (outside a
+    # git checkout with eol=lf) would emit different bytes than the check.
+    WORKER_SCHEMA.write_text(rendered, encoding="utf-8", newline="")
+    SCHEMA.write_text(rendered, encoding="utf-8", newline="")
     return 0
 
 

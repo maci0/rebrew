@@ -179,7 +179,7 @@ def _collect_splice_set(
     splice: list[_SpliceFn] = []
     proven: list[_SpliceFn] = []
     other_count = 0
-    entries = load_metadata(cfg.metadata_dir, deepcopy=False)
+    entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     for path, anns in iter_source_bindings(
         iter_sources(cfg.reversed_dir, cfg),
         target=target_module(cfg),
@@ -1084,7 +1084,6 @@ def _render_rich(report: dict[str, Any]) -> None:
     out_path = report.get("out")
     byte_coverage = report.get("byte_coverage", {}) or {}
 
-    # --- Panel header ---
     header_parts: list[str] = []
     if binary_name:
         header_parts.append(f"[bold]{untrusted_ident(binary_name)}[/bold]")
@@ -1094,12 +1093,11 @@ def _render_rich(report: dict[str, Any]) -> None:
     if header_parts:
         title += "  " + "  ".join(header_parts)
 
-    # --- Stats line ---
     skipped_catalog = report.get("skipped_catalog", []) or []
     n_catalog = len(skipped_catalog)
     n_mismatch = len(mismatches)
 
-    # --- Coverage bar (include catalog gaps so incompleteness is visible) ---
+    # Include catalog gaps in the total so incompleteness is visible.
     total = spliced + skipped_proven + skipped_other + n_catalog + n_mismatch
     bar_items: list[Text] = []
     if total > 0:
@@ -1128,7 +1126,6 @@ def _render_rich(report: dict[str, Any]) -> None:
         stats_parts.append(f"[dim]({reason_breakdown})[/dim]")
     stats_text = Text.from_markup("  " + "  ·  ".join(stats_parts))
 
-    # --- SHA lines ---
     sha_orig_disp = sha_orig[:16] if sha_orig else "-"
     sha_reasm_disp = sha_reasm[:16] if sha_reasm else "-"
     sha_orig_text = Text.from_markup(f"  [dim]Original:[/dim] [cyan]{sha_orig_disp}[/cyan]")
@@ -1140,7 +1137,6 @@ def _render_rich(report: dict[str, Any]) -> None:
         stats_text,
     ]
 
-    # --- Byte coverage breakdown ---
     if byte_coverage.get("text_size", 0) > 0:
         text_size = byte_coverage["text_size"]
         spliced_b = byte_coverage.get("spliced_bytes", 0)
@@ -1181,7 +1177,6 @@ def _render_rich(report: dict[str, Any]) -> None:
     if out_path:
         summary_items.append(Text.from_markup(f"  [dim]Output:[/dim] {untrusted_ident(out_path)}"))
 
-    # --- Mismatch table ---
     table_items: list[TerminalTable] = []
     if mismatches:
         summary_items.append(Text(""))  # spacer before table
@@ -1206,14 +1201,12 @@ def _render_rich(report: dict[str, Any]) -> None:
             )
         table_items.append(table)
 
-    # --- Subtitle (verdict) ---
     if match:
         subtitle = "[bold green]match[/bold green]"
     else:
         n = len(mismatches)
         subtitle = f"[bold red]{n} mismatch{'es' if n != 1 else ''}[/bold red]"
 
-    # --- Assemble panel ---
     all_content: list[Text | TerminalTable] = [*summary_items, *table_items]
     panel = Panel(
         Group(*all_content),

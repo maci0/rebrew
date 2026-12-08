@@ -107,7 +107,7 @@ class GlobalEntry:
         return self.annotated or self.va != 0
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize to a plain dict for JSON output."""
+        """JSON shape of this global; address-bearing keys appear only when set."""
         d: dict[str, Any] = {"name": self.name, "type": self.type_str}
         if self.has_address:
             d["va"] = f"0x{self.va:08x}"
@@ -141,7 +141,7 @@ class ScanResult:
     type_conflicts: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize scan results to a plain dict for JSON output."""
+        """JSON shape of the scan, with per-category counts in ``summary``."""
         annotated = unannotated = multiple_definitions = library_owned = 0
         for g in self.globals.values():
             if g.annotated:
@@ -201,7 +201,7 @@ class DispatchTable:
         return self.resolved / self.num_entries if self.num_entries else 0.0
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize to a plain dict for JSON output."""
+        """JSON shape of the table; ``coverage`` is floored, never rounded up."""
         return {
             "va": f"0x{self.va:08x}",
             "section": self.section,
@@ -1105,8 +1105,12 @@ def scan_globals(
     # joins against it: each store read fingerprints the store, which opens a
     # SQLite database.
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
-    data_index = data_file_index(metadata_dir)
-    function_entries = load_metadata(metadata_dir, deepcopy=False) if metadata_dir else {}
+    # Read-only whole-tree snapshot: rows join per file below without
+    # mutation, and the copy=True default would clone every data row.
+    data_index = data_file_index(metadata_dir, copy=False, data_entries=data_entries)
+    function_entries = (
+        load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir else {}
+    )
     from rebrew.metadata.binding_history import historical_source_files
     from rebrew.workspace.config import walk_up_to_root
 
@@ -1316,7 +1320,7 @@ def scan_data_annotations(
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     # Same for the function store: read_source_bindings re-reads and
     # re-fingerprints it once per file unless the batch hands it over.
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     for cfile in iter_sources_and_headers(src_dir, cfg, scanned=scanned):
         rel_name = rel_display_path(cfile, src_dir)
         for ann in read_source_bindings(
@@ -1328,6 +1332,7 @@ def scan_data_annotations(
             # conventions are a function-verify concern.
             with_prototypes=False,
             function_entries=function_entries,
+            data_entries=data_entries,
         ):
             if ann.is_data:
                 # Metadata root is cfg.metadata_dir; cfile.parent would
@@ -1367,6 +1372,7 @@ def build_source_known_functions(cfg: ProjectConfig, src_dir: Path) -> dict[int,
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import read_source_bindings
+    from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import iter_sources
     from rebrew.utils import rel_display_path
@@ -1377,7 +1383,10 @@ def build_source_known_functions(cfg: ProjectConfig, src_dir: Path) -> dict[int,
     project_root = getattr(cfg, "root", None)
     # One read-only load for the walk, as in the other whole-tree scans here.
     function_entries = (
-        load_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
+        load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir is not None else None
+    )
+    data_entries = (
+        load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
     )
     for cfile in iter_sources(src_dir, cfg):
         for entry in read_source_bindings(
@@ -1386,6 +1395,7 @@ def build_source_known_functions(cfg: ProjectConfig, src_dir: Path) -> dict[int,
             metadata_dir=metadata_dir,
             project_root=project_root,
             function_entries=function_entries,
+            data_entries=data_entries,
         ):
             known_functions[entry.va] = {
                 "name": entry.name or rel_display_path(cfile, src_dir),
@@ -1551,42 +1561,88 @@ def find_dispatch_tables(
             last_ptr_i = None
             current_start_va = 0
 
-        i = 0
-        while i + ptr_size <= len(sec_bytes):
-            val = struct.unpack_from(fmt, sec_bytes, i)[0]
-            entry_va = sec_va + i
-            if is_ne:
-                # the stored word is a far pointer with NE's one-based
-                # segment number; rebase it into the loader's zero-based
-                # flat space, and reject a zero segment word (zero tails
-                # in data segments are not pointers)
-                far_segment = val >> 16
-                rebased = ((far_segment - 1) << 16) | (val & 0xFFFF)
-                val = rebased if far_segment else -1
+        hit_pairs: list[tuple[int, int]] = []
+        n_slots = len(sec_bytes) // ptr_size
+        if len(sec_bytes) >= 16384 and ptr_size in (2, 4, 8):
+            import numpy as np
 
-            at = bisect_right(code_starts, val) - 1
-            if at >= 0 and val < code_ranges[at][1]:
-                # This looks like a function pointer into a code section
-                gap = (i - last_ptr_i) if last_ptr_i is not None else 0
-                if current_entries and gap > stride:
-                    # Gap exceeds the stride — the table ended; start a new run.
-                    _flush_run()
-                if not current_entries:
-                    current_start_va = entry_va
+            np_dtype = f"{byte_order}u{ptr_size}"
+            chunk_slots = 4_000_000
+            single_range = len(code_ranges) == 1
+            c_lo, c_hi = code_ranges[0] if code_ranges else (0, 0)
+            starts_arr = np.array(code_starts, dtype=np.uint64)
+            ends_arr = np.array([e for _, e in code_ranges], dtype=np.uint64)
 
-                func_info = known_functions.get(val, {})
-                current_entries.append(
-                    DispatchEntry(
-                        target_va=val,
-                        name=func_info.get("name", ""),
-                        status=func_info.get("status", ""),
+            mv = memoryview(sec_bytes)
+            for base_slot in range(0, n_slots, chunk_slots):
+                count = min(chunk_slots, n_slots - base_slot)
+                vals = np.frombuffer(mv, dtype=np_dtype, count=count, offset=base_slot * ptr_size)
+                if is_ne:
+                    far_seg = vals >> np.uint32(16)
+                    valid_seg = far_seg != 0
+                    rebased = ((far_seg - np.uint32(1)) << np.uint32(16)) | (
+                        vals & np.uint32(0xFFFF)
                     )
+                    if single_range:
+                        mask = valid_seg & (rebased >= c_lo) & (rebased < c_hi)
+                    else:
+                        idx = np.searchsorted(starts_arr, rebased, side="right") - 1
+                        safe_idx = np.maximum(idx, 0)
+                        mask = valid_seg & (idx >= 0) & (rebased < ends_arr[safe_idx])
+                    vals_out = rebased
+                elif single_range:
+                    mask = (vals >= c_lo) & (vals < c_hi)
+                    vals_out = vals
+                else:
+                    idx = np.searchsorted(starts_arr, vals, side="right") - 1
+                    safe_idx = np.maximum(idx, 0)
+                    mask = (idx >= 0) & (vals < ends_arr[safe_idx])
+                    vals_out = vals
+
+                hit_indices = np.flatnonzero(mask)
+                if hit_indices.size:
+                    hit_vals = vals_out[hit_indices].tolist()
+                    hit_pairs.extend(
+                        ((base_slot + rel_slot) * ptr_size, int(target_va))
+                        for rel_slot, target_va in zip(hit_indices.tolist(), hit_vals, strict=True)
+                    )
+        else:
+            i = 0
+            while i + ptr_size <= len(sec_bytes):
+                val = struct.unpack_from(fmt, sec_bytes, i)[0]
+                if is_ne:
+                    # the stored word is a far pointer with NE's one-based
+                    # segment number; rebase it into the loader's zero-based
+                    # flat space, and reject a zero segment word (zero tails
+                    # in data segments are not pointers)
+                    far_segment = val >> 16
+                    rebased = ((far_segment - 1) << 16) | (val & 0xFFFF)
+                    val = rebased if far_segment else -1
+
+                at = bisect_right(code_starts, val) - 1
+                if at >= 0 and val < code_ranges[at][1]:
+                    hit_pairs.append((i, val))
+                # else: not a text pointer — do NOT flush.  Non-pointer slots
+                # within stride of the last pointer are tolerated (sparse tables);
+                # the next pointer's gap check decides whether the run continues.
+                i += ptr_size  # always advance by ptr_size; stride only bounds gaps
+
+        for slot_off, target_va in hit_pairs:
+            gap = (slot_off - last_ptr_i) if last_ptr_i is not None else 0
+            if current_entries and gap > stride:
+                # Gap exceeds the stride — the table ended; start a new run.
+                _flush_run()
+            if not current_entries:
+                current_start_va = sec_va + slot_off
+            func_info = known_functions.get(target_va, {})
+            current_entries.append(
+                DispatchEntry(
+                    target_va=target_va,
+                    name=func_info.get("name", ""),
+                    status=func_info.get("status", ""),
                 )
-                last_ptr_i = i
-            # else: not a text pointer — do NOT flush.  Non-pointer slots
-            # within stride of the last pointer are tolerated (sparse tables);
-            # the next pointer's gap check decides whether the run continues.
-            i += ptr_size  # always advance by ptr_size; stride only bounds gaps
+            )
+            last_ptr_i = slot_off
 
         _flush_run()
 
@@ -1609,7 +1665,7 @@ class BssEntry:
     source_file: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize to a plain dict for JSON output."""
+        """JSON shape of this known BSS global."""
         return {
             "name": self.name,
             "va": f"0x{self.va:08x}",
@@ -1628,7 +1684,7 @@ class BssGap:
     after: str  # name of global after the gap
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize to a plain dict for JSON output."""
+        """JSON shape of this gap; neighbours ride under ``between``."""
         return {
             "offset": f"0x{self.offset:08x}",
             "size": self.size,
@@ -1652,7 +1708,7 @@ class BssReport:
         return floor_pct(self.coverage_bytes, self.bss_size)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize to a plain dict for JSON output."""
+        """JSON shape of the report, with gap totals in ``summary``."""
         return {
             "bss_va": f"0x{self.bss_va:08x}",
             "bss_size": self.bss_size,
@@ -1720,8 +1776,6 @@ def verify_bss_layout(
     if not bss_entries:
         return report
 
-    # Detect gaps between consecutive entries
-    # First gap: from bss_va to first entry
     if bss_entries[0].va > bss_va:
         gap_size = bss_entries[0].va - bss_va
         if gap_size >= _BSS_GAP_BYTES_MIN:

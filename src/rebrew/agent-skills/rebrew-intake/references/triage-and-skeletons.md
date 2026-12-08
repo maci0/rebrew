@@ -44,8 +44,8 @@ rebrew skeleton 0x<VA> --xrefs          # with caller context from Ghidra
 ```
 
 `--batch N` picks the N smallest eligible functions (add `--skip-fragments`
-to skip mid-function entries on x86-32; `--min-size 10` / `--max-size 9999`
-bound the batch). `--decomp` needs a
+to skip mid-function entries on x86-32; `--min-size 10` bounds the batch
+from below and `--max-size` bounds it from above when given). `--decomp` needs a
 reachable decompiler (`--decompiler`: `auto`, `r2ghidra`, `r2dec`, `ghidra`,
 `kuna`, `m2c`, `angr`; `skeleton` defaults to `auto`, standalone
 `rebrew decompile` to `kuna`). Select `angr` explicitly with

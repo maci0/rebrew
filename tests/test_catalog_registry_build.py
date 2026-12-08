@@ -2,14 +2,16 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 from rebrew.catalog.registry import build_function_registry
+lazy from rebrew.config import ProjectConfig
 
 
-def _cfg(**overrides: object) -> SimpleNamespace:
-    defaults: dict = {"dll_exports": {}, "r2_bogus_vas": set(), "iat_thunks": set()}
+def _cfg(**overrides: Any) -> ProjectConfig:
+    defaults: dict[str, Any] = {"dll_exports": {}, "r2_bogus_vas": set(), "iat_thunks": set()}
     defaults.update(overrides)
-    return SimpleNamespace(**defaults)
+    return cast("ProjectConfig", SimpleNamespace(**defaults))
 
 
 class TestBuildFunctionRegistry:
@@ -27,6 +29,18 @@ class TestBuildFunctionRegistry:
         assert registry[0x1000]["size_by_tool"] == {"list": 100}
         assert registry[0x1000]["canonical_size"] == 100
         assert registry[0x1000]["size_reason"] == "list"
+
+    def test_nonintegral_va_or_size_rejected(self) -> None:
+        import pytest
+
+        for row in (
+            {"va": 4096.9, "size": 100, "name": "fn"},
+            {"va": 0x1000, "size": 12.9, "name": "fn"},
+            {"va": True, "size": 100, "name": "fn"},
+            {"va": -1, "size": 100, "name": "fn"},
+        ):
+            with pytest.raises(ValueError, match="va/size"):
+                build_function_registry([row], _cfg())
 
     def test_exports_marked(self) -> None:
         funcs = [{"va": 0x1000, "size": 100, "name": "fn_a"}]

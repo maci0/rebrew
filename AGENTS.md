@@ -14,7 +14,7 @@ List packaged images with `rebrew toolchain list`. Prepare them with `rebrew too
 
 Resolve the sibling **recompile-toolchains** checkout (Dockerfiles, wrappers, 16-bit media) with `rebrew.compiler.toolchain_paths.toolchains_repo()` (`REBREW_TOOLCHAINS_DIR` override). Commands requiring it call `rebrew.compiler.toolchain.require_toolchains_repo()`.
 
-**CMake**: `rebrew build cmake-toolchain --toolchain msvc-6.0 --output cmake/` then `cmake -B build --toolchain cmake/toolchain-msvc-6.0-docker.cmake`.
+**CMake**: `rebrew build cmake-toolchain --toolchain msvc-6.0 --output cmake/` then `cmake -B build --toolchain cmake/toolchain-msvc-6.0-docker.cmake -DCMAKE_BUILD_TYPE=Release`.
 
 **Library overrides** (`rebrew-libraries.toml`, `rebrew library set/show/list/remove`) resolve most-specific-first: per-function `TOOLCHAIN`/`CFLAGS`, nearest `rebrew-libraries.toml` (walk-up), per-module `cflags_presets` (CFLAGS only), then project defaults. Library presets fill missing fields (e.g. `msvcrt-static` = `/O2 /Gd /MT`).
 
@@ -26,7 +26,7 @@ Resolve the sibling **recompile-toolchains** checkout (Dockerfiles, wrappers, 16
 - `make gen-fixtures` after changing the fixture generator.
 - `make coverage` checks the `COV_FLOOR` floor (see Never).
 
-Bare `uv run --frozen pytest` shares the config; make targets check host prerequisites. See [contributor commands](CONTRIBUTING.md#quick-commands), [test conventions](docs/DEVELOPMENT.md#test-conventions).
+Bare `uv run --frozen pytest` shares the config but syncs only the default groups (no `prove`/`similarity` extras, no sibling/host preflights) — run `make setup` first and prefer `make test-one` for the edit loop. See [contributor commands](CONTRIBUTING.md#quick-commands), [test conventions](docs/DEVELOPMENT.md#test-conventions).
 
 ## Code Style
 
@@ -61,7 +61,7 @@ Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`; see Never). Reg
 - **Help strings are exact**: `--json` → `"Output results as JSON"`; `--dry-run` → `"Preview changes without writing"`.
 - **Help and layout**: `--help/-h` at every depth. Panels: target/root **Project options**, JSON/preview/output **Output options**, version/verbosity **Global options**. Open with concise purpose. Parent listings and command pages share mounted module help; `CliComponent.help` fallback.
 - **Shared options** `--version/-V`, `--verbose/-v`, `--quiet/-q` parse after the subcommand too. `add_global_options` injects them into every command; a command's trailing arguments after `--` still belong to the callee (build driver, warm-sessions). Explicit command declarations win (`lint --quiet` stays "errors only").
-- **Output** goes through the shared `console` from `rebrew.utils` (a `Console(stderr=True)`); do not construct a per-module `Console` for normal output. A stdout `Console()` is reserved for data the user pipes (`--version`, `rebrew skills show`). Raw `print()` is for piped data.
+- **Output** goes through the shared `console` from `rebrew.utils` (`_TargetSafeConsole(stderr=True)`); do not construct a per-module `Console` for normal output. Piped-data stdout uses `make_stdout_console()` (`--version`, `rebrew skills show`); raw `print()` is also for piped data.
 - **Output format**: Before a subcommand, `-o`/`--output` is `auto|text|json` and `auto` stays text; a command's own `-o` is a path. `--json` is the per-command JSON flag.
 - **JSON contract**: JSON errors are one stderr line `{"error":{"kind","message","hint"}}`. Exit 1 is a mismatch outcome, not an error kind. `rebrew schema` prints the clispec 0.3 document. Collection JSON uses `{"items","total"}`.
 - **Entry point.** Single-command Typer apps use `@app.callback(invoke_without_command=True)`. Built-ins that expose an `app` require `main_entry()` for `python -m`. It carries the docstring `"""Run the Typer CLI application."""` and calls `run_standalone(main)` (single command) or `run_cli(app)` (group). Bare `app()` breaks the 141/130/2 exit contract.

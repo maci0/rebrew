@@ -23,7 +23,7 @@ from rebrew.buildsys.gen_stubs import (
     parse_unresolved_symbols,
     simplify_type_for_stub,
 )
-from rebrew.utils import strip_comment_blocks
+from rebrew.utils import is_safe_c_ident, strip_comment_blocks
 
 
 def _write_src(tmp_path: Path, content: str) -> Path:
@@ -62,6 +62,10 @@ class TestDemangle:
         assert gen_stubs.stdcall_arity("_WinMain@16") == 4
         assert gen_stubs.stdcall_arity("_nop@0") == 0
         assert gen_stubs.stdcall_arity("_foo@3") is None
+        # Past the ``ret imm16`` ceiling is not a decoration, however many
+        # digits it carries; an unbounded digit string must not reach int().
+        assert gen_stubs.stdcall_arity("_foo@65544") is None
+        assert gen_stubs.stdcall_arity("_foo@" + "9" * 5000) is None
         assert gen_stubs.stdcall_arity("@fast@8") is None
         assert gen_stubs.stdcall_arity("__imp__WSAStartup@8") is None
         assert gen_stubs.is_import_symbol("__imp__WSAStartup@8") is True
@@ -132,6 +136,12 @@ class TestExternParsing:
 
     def test_type_keyword_rejected(self) -> None:
         assert parse_extern_decl("extern int char;") is None
+
+    @pytest.mark.parametrize("decl", ["A*$", "extern int $x;", "int f$(void);", "int café;"])
+    def test_name_outside_c89_identifiers_rejected(self, decl: str) -> None:
+        # tree-sitter-c accepts ``$`` and Unicode in identifiers; the stub
+        # file is compiled by MSVC6-era toolchains, which take neither.
+        assert parse_extern_decl(decl) is None
 
 
 class TestCollectExterns:
@@ -1317,7 +1327,7 @@ def _assert_extern_info_shape(info: dict) -> None:
         "is_array",
         "array_size",
     }
-    assert isinstance(info["name"], str) and info["name"].isidentifier(), info
+    assert isinstance(info["name"], str) and is_safe_c_ident(info["name"]), info
     assert isinstance(info["type"], str), info
     assert isinstance(info["is_func"], bool), info
     assert isinstance(info["is_array"], bool), info
@@ -1370,12 +1380,18 @@ def test_parse_extern_decl_structured_no_crash() -> None:
     params = st.sampled_from(["()", "(void)", "(int)", "(int, char*)", "(unsigned int)"])
     arr = st.one_of(
         st.just(""),
-        st.from_regex(r"\[(?:0[xX][0-9a-fA-F]{1,4}|\d{1,4})\]", fullmatch=True),
+        # ASCII digits only: `\d` in a from_regex pattern also matches
+        # Unicode decimal digits (e.g. U+0660), which tree-sitter rejects
+        # — asserting `info is not None` for those would be a false failure.
+        st.from_regex(r"\[(?:0[xX][0-9a-fA-F]{1,4}|[0-9]{1,4})\]", fullmatch=True),
     )
+
+    accepted = 0
 
     @settings(max_examples=150, deadline=None)
     @given(ctype, cc, ident, params, arr)
     def _probe(ret: str, conv: str, name: str, par: str, bracket: str) -> None:
+        nonlocal accepted
         if bracket:
             decl = f"extern {ret} {name}{bracket};"
         elif conv:
@@ -1383,12 +1399,36 @@ def test_parse_extern_decl_structured_no_crash() -> None:
         else:
             decl = f"extern {ret} {name}{par};"
         info = parse_extern_decl(decl)
-        if info is not None:
-            _assert_extern_info_shape(info)
-            assert info["name"] == name
-            assert info["full_decl"] == decl
+        # Structured decls are valid by construction: parse_extern_decl
+        # returning None for every shape (regex break, wrong entry point)
+        # must fail here, not skip the shape/name checks vacuously.
+        assert info is not None, decl
+        accepted += 1
+        _assert_extern_info_shape(info)
+        assert info["name"] == name
+        assert info["full_decl"] == decl
+        assert info["type"] == ret, (decl, info)
+        if bracket:
+            assert info["is_func"] is False and info["is_array"] is True, (decl, info)
+            size_text = bracket[1:-1]
+            # `_array_size_text` folds a non-positive bound to "1" (whole
+            # declarator), so [0]/[0x0] read as "1", not "0"; a positive
+            # bound folds via C integer literals (leading-zero is octal).
+            from rebrew.c_syntax.parser import parse_c_integer_literal
+
+            bound = parse_c_integer_literal(size_text)
+            assert info["array_size"] == (str(bound) if bound > 0 else "1"), (decl, info)
+        else:
+            assert info["is_func"] is True and info["is_array"] is False, (decl, info)
+            assert info["params"] == par, (decl, info)
+            assert info["calling_conv"] == (conv or None), (decl, info)
 
     _probe()
+    # Guarded asserts above never run if parse_extern_decl regresses to
+    # always-None on these near-real shapes. Rejections are legitimate
+    # only for non-ASCII digits in `[...]` (``\d`` matches e.g. Devanagari
+    # digits, ~15% of draws), so pin a floor well above that noise.
+    assert accepted >= 100, f"only {accepted}/150 near-real decls accepted"
 
 
 class TestStrippedSourceMemo:

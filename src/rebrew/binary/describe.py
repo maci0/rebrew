@@ -60,7 +60,7 @@ lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings
 lazy from rebrew.metadata.functions import as_metadata_int, get_entry, load_metadata
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import c_name_from_symbol
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -102,10 +102,14 @@ def _collect_annotations(cfg: ProjectConfig) -> list[SourceBinding]:
     target = target_module(cfg)
     project_root = getattr(cfg, "root", None)
     # Load once read-only. Otherwise read_source_bindings fingerprints the same store per file.
+    from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
     function_entries = (
-        load_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
+        load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir is not None else None
+    )
+    data_entries = (
+        load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
     )
     for cfile in iter_sources(cfg.reversed_dir, cfg):
         try:
@@ -116,6 +120,7 @@ def _collect_annotations(cfg: ProjectConfig) -> list[SourceBinding]:
                     metadata_dir=metadata_dir,
                     project_root=project_root,
                     function_entries=function_entries,
+                    data_entries=data_entries,
                 )
             )
         except (OSError, KeyError, ValueError, TypeError) as exc:
@@ -152,7 +157,9 @@ def _build_lookup(
                 ranges.append((ann.va, ann.va + ann.size, name))
     if cfg is not None:
         target_module_name = target_module(cfg)
-        for (module, va), entry in load_metadata(cfg.metadata_dir, deepcopy=False).items():
+        for (module, va), entry in load_metadata(
+            cfg.metadata_dir, deepcopy=False, slim=True
+        ).items():
             if module != target_module_name or va in annotations:
                 continue
             name = entry.get("name") or c_name_from_symbol(entry.get("symbol", ""))
@@ -164,8 +171,13 @@ def _build_lookup(
     inventory = cached_function_list(cfg)
     for index, f in enumerate(inventory):
         try:
-            va = int(f["va"])
-            size = int(f["size"])
+            # try_parse_int, not bare int(): a float size (12.9) must read
+            # as malformed here, not truncate to a 12-byte range.
+            parsed_va = try_parse_int(f["va"])
+            parsed_size = try_parse_int(f["size"])
+            if parsed_va is None or parsed_size is None:
+                raise ValueError(f"malformed va/size: {f!r}")
+            va, size = parsed_va, parsed_size
             name = str(f["name"])
         except TypeError, ValueError, KeyError:
             # ``cached_function_list`` already warns when the file cannot be
@@ -388,10 +400,11 @@ def _compute_strings(
             xrefs_at_va.sort(key=lambda x: x.from_va)
     else:
         refs = string_refs(info, strings)
-    out: list[dict[str, Any]] = []
-    for s in sorted(strings, key=lambda s: s.va):
-        if any(start <= r.from_va < end for r in refs.get(s.va, [])):
-            out.append({"va": s.va, "text": s.text})
+    out: list[dict[str, Any]] = [
+        {"va": s.va, "text": s.text}
+        for s in sorted(strings, key=lambda s: s.va)
+        if any(start <= r.from_va < end for r in refs.get(s.va, []))
+    ]
     return out
 
 
@@ -594,7 +607,9 @@ def _print_section(
 
 def _print_terminal(dossier: dict[str, Any]) -> None:
     """Render the dossier as rich panel/tables on stderr."""
-    va = int(dossier["va"])
+    va = try_parse_int(dossier["va"])
+    if va is None:
+        va = 0
     identity = [
         f"  VA:     [cyan]0x{va:08x}[/]",
         f"  Name:   [bold]{untrusted_ident(dossier['name'])}[/]",

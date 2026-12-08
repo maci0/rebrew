@@ -12,6 +12,7 @@ from __future__ import annotations
 import struct
 import tempfile
 from pathlib import Path
+lazy from types import ModuleType
 
 from bin_util import make_pe
 from hypothesis import given, settings
@@ -155,7 +156,7 @@ def _delay_descriptors(draw: st.DrawFn) -> bytes:
 class TestDelayImportFuzz:
     @settings(max_examples=150, deadline=None)
     @given(_delay_descriptors(), _section_body())
-    def test_fuzzed_delay_directory_never_raises(self, descriptors: bytes, tail: bytes) -> None:
+    def test_fuzzed_delay_directory_never_raises(self, descriptors: bytes, tail: bytes) -> None:  # type: ignore[misc]
         body = _PREFIX + descriptors + tail
         pe, rva, _raw = _append_section(_BASE_PE, ".didata", body)
         assert rva == _SECTION_RVA
@@ -175,7 +176,7 @@ class TestLoadConfigFuzz:
         _u32,
         _u32,
     )
-    def test_fuzzed_load_config_never_raises(
+    def test_fuzzed_load_config_never_raises(  # type: ignore[misc]
         self,
         body: bytes,
         seh_table: int,
@@ -204,7 +205,7 @@ class TestLoadConfigFuzz:
 # --- Atheris twin: tests/fuzz_pe_symbols.py shares this harness body ---
 
 
-def _load_pe_fuzz() -> object:
+def _load_pe_fuzz() -> ModuleType:
     """Import the Atheris twin without atheris at pytest time (lazy)."""
     import importlib.util
 
@@ -219,7 +220,7 @@ def _load_pe_fuzz() -> object:
 
 @settings(max_examples=40, deadline=None)
 @given(st.binary(max_size=512))
-def test_atheris_twin_raw_bytes(data: bytes) -> None:
+def test_atheris_twin_raw_bytes(data: bytes) -> None:  # type: ignore[misc]
     """The shared harness body over arbitrary bytes."""
     module = _load_pe_fuzz()
     run_one = module.run_one_input  # type: ignore[attr-defined]
@@ -228,7 +229,7 @@ def test_atheris_twin_raw_bytes(data: bytes) -> None:
 
 @settings(max_examples=40, deadline=None)
 @given(_delay_descriptors(), _section_body())
-def test_atheris_twin_structure_aware(descriptors: bytes, tail: bytes) -> None:
+def test_atheris_twin_structure_aware(descriptors: bytes, tail: bytes) -> None:  # type: ignore[misc]
     """Structure-aware descriptors through the Atheris body (mapped VAs)."""
     module = _load_pe_fuzz()
     run_one = module.run_one_input  # type: ignore[attr-defined]

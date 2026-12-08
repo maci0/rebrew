@@ -21,7 +21,7 @@ Endpoints
 ``GET /api/functions?target=``  → functions (status/module/q/limit/offset)
 ``GET /api/sections?target=``    → section cells and byte buckets
 ``GET /api/globals?target=``    → data rows (module/q/limit/offset)
-``GET /api/history?target=``    → durable status transitions (limit/offset)
+``GET /api/history?target=``    → durable status transitions (q/limit/offset)
 
 Target-scoped routes require a target (400 when absent, 404 when unknown).
 Status filters use the shared vocabulary. A present empty module matches blank
@@ -43,7 +43,7 @@ Every request runs under one W3C trace-context span, continuing a caller's
 span's trace id, and ``REBREW_OTLP_ENDPOINT`` exports the spans over OTLP/HTTP
 (see ``rebrew.telemetry``, mirroring ``rebrew ops serve``).
 
-Successful responses negotiate zstd then gzip with quality weights. ETags key
+Successful responses negotiate zstd, then br, then gzip with quality weights. ETags key
 on the live input version or portable file state plus the exact route/query;
 health is no-store. Static assets are content-hashed and precompressed. The
 served client drops its full-line comments (they stay in the source).
@@ -79,6 +79,7 @@ lazy from collections.abc import Callable, Generator, Mapping, Sequence
 lazy from compression import zstd
 lazy from email.utils import formatdate
 lazy from pathlib import Path
+lazy from types import MappingProxyType
 lazy from urllib.parse import parse_qs, urlparse
 
 import typer
@@ -109,14 +110,19 @@ from rebrew.coverage.dashboard_assets import (
     VIEWS_JS_ETAG,
     VIEWS_JS_VERSION,
     VIEWS_JS_WIRE,
+    app_js_br,
     app_js_gzip,
     app_js_zstd,
+    favicon_br,
     favicon_gzip,
     favicon_zstd,
+    index_html_br,
     index_html_gzip,
     index_html_zstd,
+    social_br,
     social_gzip,
     social_zstd,
+    views_js_br,
     views_js_gzip,
     views_js_zstd,
 )
@@ -136,50 +142,21 @@ lazy from rebrew.coverage.toml import (
 lazy from rebrew.metadata.bindings import FUNCTION_KINDS as FUNCTION_KINDS
 lazy from rebrew.metadata.functions import canonical_status
 lazy from rebrew.utils import (
+    SECURITY_HEADERS as _SECURITY_HEADERS,
+)
+lazy from rebrew.utils import (
     escape_log_text,
     floor_pct,
     fold_host,
     html_safe_text,
+    parse_header_q,
     preset_module_key,
-    remove_identity,
 )
 lazy from rebrew.workspace import VA_MAX
 lazy from rebrew.workspace.status import COVERAGE_DB_STATUSES
 
 log = logging.getLogger(__name__)
 
-_APP_JS_BYTES = APP_JS_BYTES
-_APP_JS_ETAG = APP_JS_ETAG
-_APP_JS_VERSION = APP_JS_VERSION
-_APP_JS_WIRE = APP_JS_WIRE
-_BOOT_GUARD_HASH = BOOT_GUARD_HASH
-_CACHE_IMMUTABLE = CACHE_IMMUTABLE
-_CACHE_REVALIDATE = CACHE_REVALIDATE
-_FAVICON_ETAG = FAVICON_ETAG
-_FAVICON_SVG = FAVICON_SVG
-_FAVICON_SVG_BYTES = FAVICON_SVG_BYTES
-_FAVICON_VERSION = FAVICON_VERSION
-_SOCIAL_ETAG = SOCIAL_ETAG
-_SOCIAL_SVG = SOCIAL_SVG
-_SOCIAL_SVG_BYTES = SOCIAL_SVG_BYTES
-_SOCIAL_VERSION = SOCIAL_VERSION
-_INDEX_ETAG = INDEX_ETAG
-_INDEX_HTML = INDEX_HTML
-_INDEX_HTML_BYTES = INDEX_HTML_BYTES
-_VIEWS_JS_BYTES = VIEWS_JS_BYTES
-_VIEWS_JS_ETAG = VIEWS_JS_ETAG
-_VIEWS_JS_VERSION = VIEWS_JS_VERSION
-_VIEWS_JS_WIRE = VIEWS_JS_WIRE
-_app_js_gzip = app_js_gzip
-_app_js_zstd = app_js_zstd
-_favicon_gzip = favicon_gzip
-_favicon_zstd = favicon_zstd
-_social_gzip = social_gzip
-_social_zstd = social_zstd
-_index_html_gzip = index_html_gzip
-_index_html_zstd = index_html_zstd
-_views_js_gzip = views_js_gzip
-_views_js_zstd = views_js_zstd
 _REQUEST_ID_VALUE = 0
 _DEFAULT_LIMIT = 100
 _MAX_LIMIT = 5000
@@ -193,10 +170,12 @@ _BUSY_RETRY_AFTER_S = 1
 _MIN_COMPRESS_BYTES = 256
 #: Gzip compression effort for dynamic JSON responses.
 _GZIP_LEVEL = 5
+#: Brotli compression effort for dynamic JSON responses, between gzip-5 and
+#: zstd-5 in cost; quality 5 keeps the per-request CPU near the other two.
+_BROTLI_LEVEL = 5
 #: Zstandard compression effort for dynamic JSON responses.
 _ZSTD_LEVEL = 5
 _BOOTSTRAP_WIRE_BUDGET_BYTES = 1024
-_WireEncoding = WireEncoding
 #: Handle longer paging values by sign and limit without converting them to integers.
 _PAGING_DIGIT_LIMIT = 64
 _ACTIVE_CONNECTIONS = 0
@@ -294,16 +273,11 @@ def _warn_request(message: str, *args: Any) -> None:
 #: DST zone the error lines would sit an hour away from the access lines for
 #: half the year and repeat a stamp on a fall-back night, and neither would
 #: line up with the UTC stamps ``main`` writes.
-_LOG_TIME_FORMAT = "%H:%M:%S UTC"
-#: Level column, padded to the width of the longest name we emit (CRITICAL).
-_LOG_LEVEL_FORMAT = "%(levelname)-8s"
+_LOG_TIME_FORMAT = telemetry.SERVER_LOG_TIME_FORMAT
 #: Handler names, so a re-attach replaces the previous run's handler instead of
 #: stacking a second one on the same stream.
 _DASHBOARD_HANDLER_NAME = "rebrew-dashboard"
 _PACKAGE_HANDLER_NAME = "rebrew-dashboard-package"
-#: The package logger, parent of this module's, for the records a request's
-#: library code raises (see :func:`_attach_server_log_handler`).
-_PACKAGE_LOGGER_NAME = __name__.partition(".")[0]
 
 #: The ``function_stats`` byte counts the summary percentages divide by.  All
 #: three are validated the same way, so they are read as one set: a count the
@@ -377,6 +351,44 @@ _DNS_RESOLUTION_LIMIT = 4
 _DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
 # Elapsed time at which a request is logged and counted as slow.
 _SLOW_REQUEST_MS = 500.0
+#: Largest finite sample that still converts to integer ns: past it
+#: ``elapsed_ms * 1_000_000`` overflows to inf and ``round`` raises.
+#: (``float_info.max / 1e6 * 1e6`` itself rounds up to inf.)
+_MAX_LATENCY_MS = 1e302
+
+
+def _latency_ms_from_ns(ns: float) -> float:
+    """Integer-ns latency sum as float ms, saturating past float range.
+
+    ``huge_int / 1_000_000`` raises ``OverflowError`` (a corrupt or
+    test-built total past float max): the snapshot reads the largest
+    finite ms instead of crashing the health probe. A negative sum is
+    corrupt the same way (samples are clamped non-negative before they
+    accumulate): it reads as 0.0 instead of a negative total/mean.
+    """
+    if isinstance(ns, bool):
+        return 0.0
+    if isinstance(ns, float) and not math.isfinite(ns):
+        return sys.float_info.max if ns > 0 else 0.0
+    try:
+        if ns <= 0:
+            return 0.0
+        return ns / 1_000_000
+    except OverflowError:
+        return sys.float_info.max if ns > 0 else 0.0
+
+
+def _finite_latency_ms(value: Any) -> float:
+    """A legacy already-ms total as finite float ms (``+inf`` saturates)."""
+    if isinstance(value, float):
+        if value == float("inf"):
+            return sys.float_info.max
+        return value if math.isfinite(value) and value > 0 else 0.0
+    if isinstance(value, int) and not isinstance(value, bool):
+        return _latency_ms_from_ns(value * 1_000_000)
+    return 0.0
+
+
 #: Latency histogram upper bounds in ms for the request metric, mirroring
 #: the ops server: without buckets an operator gets only mean and maximum,
 #: so a p95 degradation hidden behind one outlier is invisible.
@@ -392,8 +404,10 @@ _INITCWND_BYTES = 10 * 1460
 #: window using actual response headers.
 _ENTRY_HEADER_RESERVE_BYTES = 2 * 500
 _ENTRY_WIRE_BUDGET_BYTES = _INITCWND_BYTES - _ENTRY_HEADER_RESERVE_BYTES
-# Preference when several encodings share the same positive q-value.
-_ENCODING_PREFERENCE: tuple[_WireEncoding, ...] = ("zstd", "gzip")
+# Preference when several encodings share the same positive q-value: zstd
+# (fastest decompress), then br (universal in browsers that lack zstd, e.g.
+# Safari, where it beats gzip by ~14% on the entry flight), then gzip.
+_ENCODING_PREFERENCE: tuple[WireEncoding, ...] = ("zstd", "br", "gzip")
 #: Filename shape :mod:`rebrew.coverage.toml` writes and reads: one document per
 #: target.  Repeated here because the ETag and the freshness probe stat the
 #: documents themselves, and a second spelling of the glob would name a
@@ -578,73 +592,91 @@ def _folded_match(needle: str, wanted_va: int | None, va: int, name: str, symbol
 _FOLD_CACHE_LOCK = threading.Lock()
 _FOLDED: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], tuple[tuple[str, str], ...]]] = {}
 _FOLDED_GLOBALS: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], tuple[str, ...]]] = {}
-_FOLDED_HISTORY: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], dict[int, str]]] = {}
+_FOLDED_HISTORY: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], Mapping[int, str]]] = {}
+_FOLDED_HISTORY_STATUS: dict[
+    int, tuple[weakref.ReferenceType[CoverageSnapshot], tuple[str, ...]]
+] = {}
 
 
-def _folded_functions(snapshot: CoverageSnapshot) -> tuple[tuple[str, str], ...]:
-    """Folded ``(name, symbol)`` per function, built once per snapshot object."""
+def _cached_fold[T](
+    cache: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], T]],
+    snapshot: CoverageSnapshot,
+    build: Callable[[], T],
+) -> T:
     key = id(snapshot)
     with _FOLD_CACHE_LOCK:
-        hit = _FOLDED.get(key)
+        hit = cache.get(key)
         if hit is not None and hit[0]() is snapshot:
             return hit[1]
-    folded = tuple((_fold(fn.name), _fold(fn.symbol)) for fn in snapshot.code_functions)
+    folded = build()
     reference = weakref.ref(snapshot)
     with _FOLD_CACHE_LOCK:
         # Re-check: a peer may have stored this snapshot while the fold ran,
         # and wiping the whole dict would drop the other snapshots a live
         # dashboard is still serving.  Keep the newest entries instead.
-        raced = _FOLDED.get(key)
+        raced = cache.get(key)
         if raced is not None and raced[0]() is snapshot:
             return raced[1]
-        _FOLDED[key] = (reference, folded)
-        while len(_FOLDED) > 8:
-            del _FOLDED[next(iter(_FOLDED))]
+        cache[key] = (reference, folded)
+        while len(cache) > 8:
+            del cache[next(iter(cache))]
     return folded
+
+
+def _folded_functions(snapshot: CoverageSnapshot) -> tuple[tuple[str, str], ...]:
+    """Folded ``(name, symbol)`` per function, built once per snapshot object."""
+    return _cached_fold(
+        _FOLDED,
+        snapshot,
+        lambda: tuple((_fold(fn.name), _fold(fn.symbol)) for fn in snapshot.code_functions),
+    )
 
 
 def _folded_globals(snapshot: CoverageSnapshot) -> tuple[str, ...]:
     """Folded global names, built once per snapshot object."""
-    key = id(snapshot)
-    with _FOLD_CACHE_LOCK:
-        hit = _FOLDED_GLOBALS.get(key)
-        if hit is not None and hit[0]() is snapshot:
-            return hit[1]
-    folded = tuple(_fold(item.name) for item in snapshot.ordered_globals)
-    reference = weakref.ref(snapshot)
-    with _FOLD_CACHE_LOCK:
-        raced = _FOLDED_GLOBALS.get(key)
-        if raced is not None and raced[0]() is snapshot:
-            return raced[1]
-        _FOLDED_GLOBALS[key] = (reference, folded)
-        while len(_FOLDED_GLOBALS) > 8:
-            del _FOLDED_GLOBALS[next(iter(_FOLDED_GLOBALS))]
-    return folded
+    return _cached_fold(
+        _FOLDED_GLOBALS,
+        snapshot,
+        lambda: tuple(_fold(item.name) for item in snapshot.ordered_globals),
+    )
 
 
-def _folded_history_names(snapshot: CoverageSnapshot) -> dict[int, str]:
+def _folded_history_names(snapshot: CoverageSnapshot) -> Mapping[int, str]:
     """Folded function name per VA, built once per snapshot object.
 
     History rows carry only a VA, so a name query folds every current
     function name; caching per snapshot matches ``functions``/``globals``.
     Built from ``functions_by_va`` so duplicate VAs keep the same winner
-    the response name lookup uses.
+    the response name lookup uses.  Published as a
+    :class:`~types.MappingProxyType`: the cached dict is handed to every
+    concurrent request thread that misses together, so a mutable return
+    would let one request's write corrupt another's name lookup.
     """
-    key = id(snapshot)
-    with _FOLD_CACHE_LOCK:
-        hit = _FOLDED_HISTORY.get(key)
-        if hit is not None and hit[0]() is snapshot:
-            return hit[1]
-    folded = {va: _fold(fn.name) for va, fn in snapshot.functions_by_va.items()}
-    reference = weakref.ref(snapshot)
-    with _FOLD_CACHE_LOCK:
-        raced = _FOLDED_HISTORY.get(key)
-        if raced is not None and raced[0]() is snapshot:
-            return raced[1]
-        _FOLDED_HISTORY[key] = (reference, folded)
-        while len(_FOLDED_HISTORY) > 8:
-            del _FOLDED_HISTORY[next(iter(_FOLDED_HISTORY))]
-    return folded
+    return _cached_fold(
+        _FOLDED_HISTORY,
+        snapshot,
+        lambda: MappingProxyType(
+            {va: _fold(fn.name) for va, fn in snapshot.functions_by_va.items()}
+        ),
+    )
+
+
+def _folded_history_status(snapshot: CoverageSnapshot) -> tuple[str, ...]:
+    """Folded ``"old new"`` status text per history row, built once per snapshot.
+
+    The history search matches against this joined string; caching it per
+    snapshot matches the function/global folds above.
+    """
+    return _cached_fold(
+        _FOLDED_HISTORY_STATUS,
+        snapshot,
+        lambda: tuple(
+            _fold(_history_text(row.get("old_status")))
+            + " "
+            + _fold(_history_text(row.get("new_status")))
+            for row in snapshot.history
+        ),
+    )
 
 
 #: The mapping one request reads, pinned for its duration.  ``bootstrap`` and
@@ -900,6 +932,7 @@ class Dashboard:
         limit: int = _DEFAULT_LIMIT,
         offset: int = 0,
     ) -> dict[str, Any]:
+        """Paged function rows for *target*, filtered by status/module/query."""
         snapshot = self.snapshots().get(target)
         rows: Sequence[Function] = snapshot.code_functions if snapshot is not None else ()
         if snapshot is not None and (status or module is not None or q):
@@ -943,6 +976,7 @@ class Dashboard:
         }
 
     def sections(self, target: str) -> dict[str, Any]:
+        """Unpaged section rows for *target* (bucket counts under ``cols``)."""
         # One pass: the section_name is the key of the document's
         # ``[sections."…"]`` table, so the join the SQLite reader used to reach
         # the section's own size is a field lookup.  Rows ship as arrays under
@@ -981,6 +1015,7 @@ class Dashboard:
         limit: int = _DEFAULT_LIMIT,
         offset: int = 0,
     ) -> dict[str, Any]:
+        """Paged global rows for *target*, filtered by module/query."""
         snapshot = self.snapshots().get(target)
         rows: Sequence[Global] = snapshot.ordered_globals if snapshot is not None else ()
         if snapshot is not None and (module is not None or q):
@@ -1012,6 +1047,7 @@ class Dashboard:
     def history(
         self, target: str, *, q: str | None = None, limit: int = _DEFAULT_LIMIT, offset: int = 0
     ) -> dict[str, Any]:
+        """Paged status-history rows for *target*, filtered by query."""
         snapshot = self.snapshots().get(target)
         all_rows = snapshot.history if snapshot is not None else ()
         by_va = snapshot.functions_by_va if snapshot is not None else {}
@@ -1019,17 +1055,16 @@ class Dashboard:
             needle = _fold(q)
             wanted_va = _va_query(q)
             folded_names = _folded_history_names(snapshot)
+            folded_status = _folded_history_status(snapshot)
             rows = tuple(
                 row
-                for row in all_rows
+                for index, row in enumerate(all_rows)
                 if _folded_match(
                     needle,
                     wanted_va,
                     va := _history_va(row),
                     folded_names.get(va, ""),
-                    _fold(_history_text(row.get("old_status")))
-                    + " "
-                    + _fold(_history_text(row.get("new_status"))),
+                    folded_status[index],
                 )
             )
         else:
@@ -1114,24 +1149,29 @@ class Dashboard:
         """
         parsed = urlparse(path)
         if parsed.path == "/":
-            return _INDEX_ETAG
+            return INDEX_ETAG
         if parsed.path == "/app.js":
-            return _APP_JS_ETAG
+            return APP_JS_ETAG
         if parsed.path == "/views.js":
-            return _VIEWS_JS_ETAG
+            return VIEWS_JS_ETAG
         if parsed.path == _FAVICON_PATH:
-            return _FAVICON_ETAG
+            return FAVICON_ETAG
         if parsed.path == _SOCIAL_PATH:
-            return _SOCIAL_ETAG
+            return SOCIAL_ETAG
         scope = _query_scope(f"{parsed.path}?{parsed.query}" if parsed.query else "")
         if self.portable:
             stamp = _coverage_etag(self.source)
         else:
-            try:
-                versions = load_project_coverage(self.source).versions
-            except ProjectCoverageError as exc:
-                raise CoverageTomlError(str(exc)) from exc
-            stamp = hashlib.sha256(repr(versions).encode()).hexdigest()
+            # Reuse the view pinned for this request when there is one: the
+            # handler reads the ETag before the query, so without this every
+            # request loaded live coverage twice (once here, once in handle).
+            view = _CURRENT_PROJECT.get()
+            if view is None:
+                try:
+                    view = load_project_coverage(self.source)
+                except ProjectCoverageError as exc:
+                    raise CoverageTomlError(str(exc)) from exc
+            stamp = hashlib.sha256(repr(view.versions).encode()).hexdigest()
         return f'W/"{stamp}{scope}"'
 
     def handle(self, method: str, path: str, query: dict[str, list[str]]) -> tuple[int, str, str]:
@@ -1148,15 +1188,15 @@ class Dashboard:
                 405, "method_not_allowed", "method not allowed (read-only; GET, HEAD only)"
             )
         if parsed.path == "/":
-            return 200, "text/html; charset=utf-8", _INDEX_HTML
+            return 200, "text/html; charset=utf-8", INDEX_HTML
         if parsed.path == "/app.js":
-            return 200, "application/javascript; charset=utf-8", _APP_JS_WIRE
+            return 200, "application/javascript; charset=utf-8", APP_JS_WIRE
         if parsed.path == "/views.js":
-            return 200, "application/javascript; charset=utf-8", _VIEWS_JS_WIRE
+            return 200, "application/javascript; charset=utf-8", VIEWS_JS_WIRE
         if parsed.path == _FAVICON_PATH:
-            return 200, "image/svg+xml", _FAVICON_SVG
+            return 200, "image/svg+xml", FAVICON_SVG
         if parsed.path == _SOCIAL_PATH:
-            return 200, "image/svg+xml", _SOCIAL_SVG
+            return 200, "image/svg+xml", SOCIAL_SVG
         if parsed.path == "/api/bootstrap":
             return self._json(200, self._bootstrap_payload())
         if parsed.path == "/api/health":
@@ -1186,17 +1226,17 @@ class Dashboard:
                 payload.update(self.served())
             # Whether the traces that explain these requests are actually
             # leaving the process: request totals say nothing about a
-            # collector that stopped accepting them.  Loss degrades the
-            # probe to 503 (not merely a counter in a 200 body): a probe
-            # reading only the status code must not keep routing to a
-            # server whose traces — the pivot from metric to log — are
-            # silently vanishing.
+            # collector that stopped accepting them.  Current loss (spans
+            # dropped or failed since the collector last accepted a batch)
+            # degrades the probe to 503; the totals are lifetime counters,
+            # so one past outage must not keep a recovered server degraded.
+            _export_stats = telemetry.export_stats()
             payload.update(
-                trace_spans_queued=telemetry.export_stats()["queued"],
-                trace_spans_dropped=telemetry.export_stats()["dropped"],
-                trace_spans_failed=telemetry.export_stats()["failed"],
+                trace_spans_queued=_export_stats["queued"],
+                trace_spans_dropped=_export_stats["dropped"],
+                trace_spans_failed=_export_stats["failed"],
             )
-            if payload.get("trace_spans_dropped") or payload.get("trace_spans_failed"):
+            if telemetry.export_losing():
                 payload["status"] = "degraded"
             # Degraded answers 503, not 200: a probe or load balancer reads
             # the status code, not the body, so a 200 here routes traffic to
@@ -1358,6 +1398,12 @@ def _scrub_invisible(value: Any) -> Any:
         # (a function's ``files``); this response never contains one, but a
         # route that echoed a snapshot field would otherwise raise here.
         return [_scrub_invisible(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        # JSON cannot represent NaN/Infinity: a corrupt stored measurement
+        # must read as unmeasured (0.0), never as a bare ``NaN`` token that
+        # strict parsers reject. ``json_print`` enforces this with
+        # ``allow_nan=False``; this is the dashboard's one choke point.
+        return 0.0
     return value
 
 
@@ -1429,7 +1475,7 @@ def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
     Wildcard binds also accept loopback aliases and IP addresses resolved
     for the local host.
     """
-    wildcard = host in ("0.0.0.0", "::", "")
+    wildcard = host in ("0.0.0.0", "::", "")  # noqa: S104 -- host classification, not a bind
     loopback = wildcard or host in ("127.0.0.1", "localhost", "::1")
     names = {host} if host else set()
     if loopback:
@@ -1451,7 +1497,7 @@ def _host_allowed(host_header: str, allowed: frozenset[str]) -> bool:
 
 
 def _parse_accept_encoding(
-    accept_encoding: str, codings: tuple[str, ...] = ("gzip", "zstd", "*")
+    accept_encoding: str, codings: tuple[str, ...] = ("gzip", "br", "zstd", "*")
 ) -> dict[str, float]:
     """Map coding → q-value for *codings* (missing codings are absent; invalid q → 0)."""
     accepted: dict[str, float] = {}
@@ -1460,23 +1506,7 @@ def _parse_accept_encoding(
         coding = coding.strip()
         if coding not in codings:
             continue
-        weight = 1.0
-        for parameter in parameters:
-            name, _, value = parameter.partition("=")
-            if name.strip() == "q":
-                text = value.strip()
-                try:
-                    # float() accepts underscores ("0.9_9" -> 0.99); an HTTP
-                    # q-value never does. NaN/inf are rejected by the finite
-                    # check below (inf already failed the range check, NaN
-                    # failed the chained comparison).
-                    weight = 0.0 if "_" in text else float(text)
-                except ValueError:
-                    weight = 0.0
-                break
-        if not math.isfinite(weight) or not (0 <= weight <= 1):
-            weight = 0.0
-        accepted[coding] = weight
+        accepted[coding] = parse_header_q(parameters)
     return accepted
 
 
@@ -1500,10 +1530,10 @@ def _identity_refused(accept_encoding: str) -> bool:
     return accepted.get("*", 1.0) <= 0
 
 
-def _negotiate_encoding(accept_encoding: str) -> _WireEncoding | None:
-    """Pick ``zstd`` or ``gzip`` by q-value; zstd wins ties."""
+def _negotiate_encoding(accept_encoding: str) -> WireEncoding | None:
+    """Pick ``zstd``, ``br`` or ``gzip`` by q-value; zstd wins ties."""
     accepted = _parse_accept_encoding(accept_encoding)
-    best: _WireEncoding | None = None
+    best: WireEncoding | None = None
     best_q = 0.0
     for coding in _ENCODING_PREFERENCE:
         weight = _encoding_q(accepted, coding)
@@ -1516,7 +1546,7 @@ def _negotiate_encoding(accept_encoding: str) -> _WireEncoding | None:
     return best
 
 
-def _compress(body: bytes, encoding: _WireEncoding) -> bytes:
+def _compress(body: bytes, encoding: WireEncoding) -> bytes:
     """Compress *body* at the per-request effort for *encoding*.
 
     Gzip ``mtime=0`` like every other compressor here: the ETag is the
@@ -1525,14 +1555,48 @@ def _compress(body: bytes, encoding: _WireEncoding) -> bytes:
     """
     if encoding == "zstd":
         return zstd.compress(body, level=_ZSTD_LEVEL)
+    if encoding == "br":
+        import brotli
+
+        compressed: bytes = brotli.compress(body, quality=_BROTLI_LEVEL)
+        return compressed
     if encoding == "gzip":
         return gzip.compress(body, compresslevel=_GZIP_LEVEL, mtime=0)
-    raise ValueError(f"unknown wire encoding {encoding!r}; expected 'zstd' or 'gzip'")
+    raise ValueError(f"unknown wire encoding {encoding!r}; expected 'zstd', 'br' or 'gzip'")
+
+
+#: Max-effort bootstrap blobs by (body hash, encoding) with the lock guarding
+#: them.  The cold-start body is rebuilt per request, but it is a 304 on
+#: every repeat load and identical across visitors until the coverage
+#: changes, so caching by content hash makes the max-effort pass build-once
+#: like the static blobs instead of paying brotli-11 (~3 ms on a 40-row
+#: page) on every cold visit.  One entry: the previous body's blobs are
+#: dead weight, and a rebuild is a new hash.  The hash is the key, so a
+#: changed body can never be served under its predecessor's blob.
+_BOOTSTRAP_BLOB_LOCK = threading.Lock()
+_BOOTSTRAP_BLOBS: dict[tuple[str, WireEncoding], bytes] = {}
+
+
+def _precompress_cached(body: bytes, encoding: WireEncoding) -> bytes | None:
+    """Max-effort *encoding* of *body*, cached by content hash (see above)."""
+    key_hash = hashlib.sha256(body).hexdigest()
+    with _BOOTSTRAP_BLOB_LOCK:
+        if key_hash != next(iter(_BOOTSTRAP_BLOBS), ("", encoding))[0]:
+            _BOOTSTRAP_BLOBS.clear()
+        hit = _BOOTSTRAP_BLOBS.get((key_hash, encoding))
+    if hit is not None:
+        return hit if hit else None
+    compressed = precompress(body, encoding)
+    with _BOOTSTRAP_BLOB_LOCK:
+        if key_hash != next(iter(_BOOTSTRAP_BLOBS), ("", encoding))[0]:
+            _BOOTSTRAP_BLOBS.clear()
+        _BOOTSTRAP_BLOBS[(key_hash, encoding)] = compressed or b""
+    return compressed
 
 
 def _maybe_compress(
     body: bytes, accept_encoding: str, *, cold_start: bool = False
-) -> tuple[bytes, _WireEncoding | None]:
+) -> tuple[bytes, WireEncoding | None]:
     """Return ``(body, encoding)``; compress only when it shrinks the wire bytes.
 
     *cold_start* picks the max-effort levels for the preloaded bootstrap body;
@@ -1544,7 +1608,7 @@ def _maybe_compress(
     if encoding is None:
         return body, None
     if cold_start:
-        compressed = precompress(body, encoding)
+        compressed = _precompress_cached(body, encoding)
         return (body, None) if compressed is None else (compressed, encoding)
     compressed = _compress(body, encoding)
     if len(compressed) >= len(body):
@@ -1556,9 +1620,10 @@ def _precompressed_static(
     accept_encoding: str,
     *,
     zstd_blob: Callable[[], bytes],
+    br_blob: Callable[[], bytes],
     gzip_blob: Callable[[], bytes],
     raw: bytes,
-) -> tuple[bytes, _WireEncoding | None]:
+) -> tuple[bytes, WireEncoding | None]:
     """Serve a lazily cached precompressed blob for the negotiated encoding.
 
     A blob that did not shrink is stored as the raw body, so the per-request
@@ -1568,7 +1633,7 @@ def _precompressed_static(
     encoding = _negotiate_encoding(accept_encoding)
     if encoding is None:
         return raw, None
-    blob = zstd_blob() if encoding == "zstd" else gzip_blob()
+    blob = zstd_blob() if encoding == "zstd" else br_blob() if encoding == "br" else gzip_blob()
     return (raw, None) if blob == raw else (blob, encoding)
 
 
@@ -1598,37 +1663,30 @@ def _success_cache_control(path: str, query: dict[str, list[str]]) -> str:
     # Each hashed URL pins bytes that cannot change under it, so a stale
     # mark or client is a new URL, not a revalidation.  An unhashed request
     # for the same path revalidates, which is what a hand-typed URL gets.
-    if path == "/app.js" and _opt_query(query, "v") == _APP_JS_VERSION:
-        return _CACHE_IMMUTABLE
-    if path == "/views.js" and _opt_query(query, "v") == _VIEWS_JS_VERSION:
-        return _CACHE_IMMUTABLE
-    if path == _FAVICON_PATH and _opt_query(query, "v") == _FAVICON_VERSION:
-        return _CACHE_IMMUTABLE
-    if path == _SOCIAL_PATH and _opt_query(query, "v") == _SOCIAL_VERSION:
-        return _CACHE_IMMUTABLE
-    return _CACHE_REVALIDATE
+    if path == "/app.js" and _opt_query(query, "v") == APP_JS_VERSION:
+        return CACHE_IMMUTABLE
+    if path == "/views.js" and _opt_query(query, "v") == VIEWS_JS_VERSION:
+        return CACHE_IMMUTABLE
+    if path == _FAVICON_PATH and _opt_query(query, "v") == FAVICON_VERSION:
+        return CACHE_IMMUTABLE
+    if path == _SOCIAL_PATH and _opt_query(query, "v") == SOCIAL_VERSION:
+        return CACHE_IMMUTABLE
+    return CACHE_REVALIDATE
 
 
 #: Browser hardening on every response, including the 403 and the 503, which
 #: are written before (or without) a handler.  Shared so a response built
 #: outside ``_Handler`` cannot carry a weaker set than one built inside it.
 #: The CSP keeps CSS inline in the shell and JS same-origin at /app.js, and
-#: confines JSON fetching to same-origin; ``img-src 'self' data:`` allows the
+#: confines JSON fetching to same-origin; ``img-src 'self'`` allows the
 #: same-origin /favicon.svg mark, which stops a /favicon.ico 404 per load.
-_SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
-    ("X-Content-Type-Options", "nosniff"),
-    ("X-Frame-Options", "DENY"),
-    ("Referrer-Policy", "no-referrer"),
-    ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"),
-    ("Strict-Transport-Security", "max-age=31536000"),
-)
-#: Content-Security-Policy, sent after ``Cache-Control`` on every response.
-#: The inline boot guard is allowed by its exact hash rather than
-#: 'unsafe-inline'; the rest of the shell's JS is same-origin /app.js.
+#: No surface paints a ``data:`` image, so the directive carries no
+#: ``data:`` source: 6 uncompressed bytes on every response, entry flight
+#: included, for a capability nothing uses.
 _CSP = (
-    f"default-src 'none'; script-src 'self' '{_BOOT_GUARD_HASH}'; "
+    f"default-src 'none'; script-src 'self' '{BOOT_GUARD_HASH}'; "
     "style-src 'unsafe-inline'; "
-    "connect-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'"
+    "connect-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'"
 )
 
 
@@ -1724,20 +1782,8 @@ def _server_notice(level: str, message: str) -> None:
     console.print(_stamped(level, message), soft_wrap=not console.is_terminal)
 
 
-class _EscapingFormatter(logging.Formatter):
-    """A formatter that escapes the rendered line: no forged second log line.
-
-    Both server handlers use it. The dashboard's own lines already escape
-    their remote-controlled parts at the call site, but a record that does
-    not must not be able to newline-forge an access line or leak a home
-    path / query token into the retained log. A backslash in text a call
-    site already escaped is doubled by the second pass; the escapes
-    themselves survive, so nothing reopens.
-    """
-
-    @override
-    def format(self, record: logging.LogRecord) -> str:
-        return escape_log_text(super().format(record))
+class _EscapingFormatter(telemetry.EscapingFormatter):
+    """The shared escaping formatter (see ``rebrew.telemetry.EscapingFormatter``)."""
 
 
 class _CorrelatedFormatter(_EscapingFormatter):
@@ -1777,71 +1823,15 @@ def _attach_server_log_handler() -> Callable[[], None]:
     Return an idempotent disposer that restores the replaced handlers,
     propagation settings, and dashboard log level.
     """
-    handler = logging.StreamHandler(console.file)
-    handler_formatter = _EscapingFormatter(
-        f"%(asctime)s {_LOG_LEVEL_FORMAT} %(message)s", _LOG_TIME_FORMAT
+    return telemetry.attach_server_log_handler(
+        log,
+        stream=console.file,
+        handler_name=_DASHBOARD_HANDLER_NAME,
+        package_handler_name=_PACKAGE_HANDLER_NAME,
+        own_formatter=telemetry.utc_formatter(_LOG_TIME_FORMAT, cls=_EscapingFormatter),
+        package_formatter=telemetry.utc_formatter(_LOG_TIME_FORMAT, cls=_CorrelatedFormatter),
+        set_level_info=False,
     )
-    handler_formatter.converter = time.gmtime
-    handler.setFormatter(handler_formatter)
-    handler.set_name(_DASHBOARD_HANDLER_NAME)
-    replaced = [existing for existing in log.handlers if existing.get_name() == handler.get_name()]
-    previous_level = log.level
-    previous_propagate = log.propagate
-
-    package_log = logging.getLogger(_PACKAGE_LOGGER_NAME)
-    package_handler = logging.StreamHandler(console.file)
-    package_formatter = _CorrelatedFormatter(
-        f"%(asctime)s {_LOG_LEVEL_FORMAT} %(message)s", _LOG_TIME_FORMAT
-    )
-    package_formatter.converter = time.gmtime
-    package_handler.setFormatter(package_formatter)
-    package_handler.set_name(_PACKAGE_HANDLER_NAME)
-    package_replaced = [
-        existing
-        for existing in package_log.handlers
-        if existing.get_name() == _PACKAGE_HANDLER_NAME
-    ]
-    package_previous_propagate = package_log.propagate
-
-    log_swapped = False
-    package_swapped = False
-    disposed = False
-
-    def restore() -> None:
-        nonlocal disposed, log_swapped, package_swapped
-        if disposed:
-            return
-        disposed = True
-        if log_swapped:
-            remove_identity(log.handlers, handler)
-            for existing in replaced:
-                log.addHandler(existing)
-            log.setLevel(previous_level)
-            log.propagate = previous_propagate
-            log_swapped = False
-        if package_swapped:
-            remove_identity(package_log.handlers, package_handler)
-            for existing in package_replaced:
-                package_log.addHandler(existing)
-            package_log.propagate = package_previous_propagate
-            package_swapped = False
-
-    try:
-        for existing in replaced:
-            log.removeHandler(existing)
-        log_swapped = True
-        log.addHandler(handler)
-        log.setLevel(logging.INFO)
-        log.propagate = False
-        for existing in package_replaced:
-            package_log.removeHandler(existing)
-        package_swapped = True
-        package_log.addHandler(package_handler)
-        package_log.propagate = False
-    except BaseException:
-        restore()
-        raise
-    return restore
 
 
 def _log_failed_request(reason: str, path: str, exc: BaseException, request_id: str) -> None:
@@ -1920,17 +1910,19 @@ class _Handler(BaseHTTPRequestHandler):
     #: which is the number that tells the two apart.
     _slow_requests: ClassVar[int] = 0
     _slowest_ms: ClassVar[float] = 0.0
-    #: Sum of handler latency over served requests.  With ``_requests`` it
-    #: gives the mean ``/api/health`` reports beside ``_slowest_ms``: a
-    #: route that degraded moderately on every request moves the mean
-    #: while the worst case stays pinned by the same outlier.
-    _latency_ms_total: ClassVar[float] = 0.0
+    #: Sum of handler latency over served requests, in integer nanoseconds
+    #: (converted to float ms once at snapshot; a float running sum would
+    #: drift over a long-lived server).  With ``_requests`` it gives the
+    #: mean ``/api/health`` reports beside ``_slowest_ms``: a route that
+    #: degraded moderately on every request moves the mean while the
+    #: worst case stays pinned by the same outlier.
+    _latency_ns_total: ClassVar[int] = 0
     #: Non-cumulative latency histogram counts, one per ``LATENCY_BUCKETS_MS`` bound.
     _latency_ms_buckets: ClassVar[list[int]] = [0] * len(LATENCY_BUCKETS_MS)
     #: Per-route counters, bounded by ``_KNOWN_ROUTES`` plus ``/unknown``:
     #: the global mean/slowest cannot say which route degraded, and the
     #: slow-request WARNING names one request but no aggregate does.
-    _per_route: ClassVar[dict[str, dict[str, float]]] = {}
+    _per_route: ClassVar[dict[str, dict[str, Any]]] = {}
 
     @classmethod
     def reset_served_totals(cls) -> None:
@@ -1944,7 +1936,7 @@ class _Handler(BaseHTTPRequestHandler):
             cls._busy_refusals = 0
             cls._slow_requests = 0
             cls._slowest_ms = 0.0
-            cls._latency_ms_total = 0.0
+            cls._latency_ns_total = 0
             cls._latency_ms_buckets = [0] * len(LATENCY_BUCKETS_MS)
             cls._per_route = {}
 
@@ -1982,7 +1974,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         # A client that refused every coding this server can send
-        # (identity refused, neither gzip nor zstd accepted) has no
+        # (identity refused, neither zstd, br nor gzip accepted) has no
         # representation here: 406 in the error envelope, like any other
         # routed refusal, rather than bytes it said it cannot read.  The
         # check runs after routing decides the path/method, so an unknown
@@ -1996,7 +1988,7 @@ class _Handler(BaseHTTPRequestHandler):
             status, content_type, body = self.dashboard._error(
                 406,
                 "not_acceptable",
-                "no acceptable encoding (identity refused; gzip and zstd not accepted)",
+                "no acceptable encoding (identity refused; zstd, br and gzip not accepted)",
             )
             body_bytes = body.encode("utf-8")
             self._response_size = len(body_bytes)
@@ -2027,20 +2019,26 @@ class _Handler(BaseHTTPRequestHandler):
         route_started = time.perf_counter()
         etag = ""  # read only on the 304 and 200 paths, which compute it first
         try:
-            # A live project whose inputs went unreadable fails here, so the
-            # tag shares the route's 500 database_error mapping below.
-            etag = self.dashboard.response_etag(self.path)
-            # The target probe reads the coverage documents, so it shares the
-            # 500 guard below.
-            if (
-                method in ("GET", "HEAD")
-                and parsed.path in _ROUTES
-                and _if_none_match(self.headers.get("If-None-Match", ""), etag)
-                and self.dashboard.has_representation(parsed.path, query)
-            ):
-                status, content_type, body = HTTPStatus.NOT_MODIFIED, "", ""
-            else:
-                status, content_type, body = self.dashboard.handle(method, self.path, query)
+            # One pinned view spans the ETag and the query: the ETag read
+            # loads live coverage once, ``handle`` reuses that pin, and a
+            # rebuild between them cannot tag an old body with a new ETag
+            # (or vice versa).  ``_snapshot_scope`` is nestable, so routes
+            # that open their own scope reuse this pin.
+            with self.dashboard._snapshot_scope():
+                # A live project whose inputs went unreadable fails here, so the
+                # tag shares the route's 500 database_error mapping below.
+                etag = self.dashboard.response_etag(self.path)
+                # The target probe reads the coverage documents, so it shares the
+                # 500 guard below.
+                if (
+                    method in ("GET", "HEAD")
+                    and parsed.path in _ROUTES
+                    and _if_none_match(self.headers.get("If-None-Match", ""), etag)
+                    and self.dashboard.has_representation(parsed.path, query)
+                ):
+                    status, content_type, body = HTTPStatus.NOT_MODIFIED, "", ""
+                else:
+                    status, content_type, body = self.dashboard.handle(method, self.path, query)
         except CoverageTomlError as exc:
             # An empty or unreadable coverage source returns 500 database_error.
             # Individual unreadable targets can be skipped. Log details
@@ -2079,49 +2077,51 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_not_modified(etag, _success_cache_control(parsed.path, query))
             return
 
-        encoding: _WireEncoding | None = None
-        entry_asset = False
+        encoding: WireEncoding | None = None
         if status == 200:
             # Shell HTML and the static clients are immutable for a given
-            # process: serve the lazily cached zstd/gzip blobs instead of
+            # process: serve the lazily cached zstd/br/gzip blobs instead of
             # recompressing every request.
             accept = self.headers.get("Accept-Encoding", "")
-            if body is _INDEX_HTML:
-                entry_asset = True
+            if body is INDEX_HTML:
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=_index_html_zstd,
-                    gzip_blob=_index_html_gzip,
-                    raw=_INDEX_HTML_BYTES,
+                    zstd_blob=index_html_zstd,
+                    br_blob=index_html_br,
+                    gzip_blob=index_html_gzip,
+                    raw=INDEX_HTML_BYTES,
                 )
-            elif body is _APP_JS_WIRE:
-                entry_asset = True
+            elif body is APP_JS_WIRE:
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=_app_js_zstd,
-                    gzip_blob=_app_js_gzip,
-                    raw=_APP_JS_BYTES,
+                    zstd_blob=app_js_zstd,
+                    br_blob=app_js_br,
+                    gzip_blob=app_js_gzip,
+                    raw=APP_JS_BYTES,
                 )
-            elif body is _VIEWS_JS_WIRE:
+            elif body is VIEWS_JS_WIRE:
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=_views_js_zstd,
-                    gzip_blob=_views_js_gzip,
-                    raw=_VIEWS_JS_BYTES,
+                    zstd_blob=views_js_zstd,
+                    br_blob=views_js_br,
+                    gzip_blob=views_js_gzip,
+                    raw=VIEWS_JS_BYTES,
                 )
-            elif body is _FAVICON_SVG:
+            elif body is FAVICON_SVG:
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=_favicon_zstd,
-                    gzip_blob=_favicon_gzip,
-                    raw=_FAVICON_SVG_BYTES,
+                    zstd_blob=favicon_zstd,
+                    br_blob=favicon_br,
+                    gzip_blob=favicon_gzip,
+                    raw=FAVICON_SVG_BYTES,
                 )
-            elif body is _SOCIAL_SVG:
+            elif body is SOCIAL_SVG:
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=_social_zstd,
-                    gzip_blob=_social_gzip,
-                    raw=_SOCIAL_SVG_BYTES,
+                    zstd_blob=social_zstd,
+                    br_blob=social_br,
+                    gzip_blob=social_gzip,
+                    raw=SOCIAL_SVG_BYTES,
                 )
             else:
                 body_bytes, encoding = _maybe_compress(
@@ -2148,12 +2148,18 @@ class _Handler(BaseHTTPRequestHandler):
         # cannot decode it.  Errors are no-store, but Vary costs nothing on
         # a one-off body and keeps the contract uniform.
         self.send_header("Vary", "Accept-Encoding")
-        if status == 200 and not entry_asset:
+        if status == 200:
             # Route cost, so the Network panel separates the query from
-            # the transfer.  The entry assets are excluded: their cold
-            # flight is budgeted against the initial congestion window
-            # and a constant reads the same in every request.
+            # the transfer.  The entry assets carry it too: their cold
+            # flight is measured against the real header block, and a
+            # near-constant route time that stops being near-constant
+            # is the cold-flight regression signal.
             route_ms = (time.perf_counter() - route_started) * 1000.0
+            # Same guard as log_request: a non-finite or backwards clock
+            # step must not emit ``dur=-1``/``nan``/``inf``, which the
+            # existing Server-Timing test rejects as non-finite/negative.
+            if not math.isfinite(route_ms) or route_ms < 0:
+                route_ms = 0.0
             self.send_header("Server-Timing", f"route;dur={route_ms:.1f}")
         self._write_security_headers(
             cache_control=(
@@ -2404,6 +2410,14 @@ class _Handler(BaseHTTPRequestHandler):
         # latency reads as unmeasured (0.0) like the ops server does.
         if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
             elapsed_ms = 0.0
+        # Saturate only the integer-ns contribution past float-max ns;
+        # buckets/max keep the finite sample itself.
+        elapsed_for_ns = min(elapsed_ms, _MAX_LATENCY_MS)
+        # Integer-ns accumulation, converted once at snapshot: a float
+        # running sum over a long-lived server drifts with every add.
+        # Round to nearest, not truncate: ``int(1.005 * 1e6)`` is 1004999
+        # (the float product lands a hair below 1005000).
+        elapsed_ns = round(elapsed_for_ns * 1_000_000)
         status_text = str(code).lstrip("-")
         status = (
             int(status_text)
@@ -2424,7 +2438,7 @@ class _Handler(BaseHTTPRequestHandler):
                 # own outcome rather than lost in the 200s they avoided.
                 type(self)._not_modified += 1
             type(self)._slowest_ms = max(type(self)._slowest_ms, elapsed_ms)
-            type(self)._latency_ms_total += elapsed_ms
+            type(self)._latency_ns_total += elapsed_ns
             for _index, _bound in enumerate(LATENCY_BUCKETS_MS):
                 if elapsed_ms <= _bound:
                     type(self)._latency_ms_buckets[_index] += 1
@@ -2441,13 +2455,13 @@ class _Handler(BaseHTTPRequestHandler):
                     "requests": 0.0,
                     "server_errors": 0.0,
                     "client_errors": 0.0,
-                    "latency_ms_total": 0.0,
+                    "latency_ns_total": 0,
                     "latency_ms_max": 0.0,
                     "slow_requests": 0.0,
                 },
             )
             entry["requests"] += 1
-            entry["latency_ms_total"] += elapsed_ms
+            entry["latency_ns_total"] = entry.get("latency_ns_total", 0) + elapsed_ns
             entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
             if elapsed_ms >= _SLOW_REQUEST_MS:
                 entry["slow_requests"] += 1
@@ -2540,6 +2554,7 @@ def served_totals() -> dict[str, Any]:
     separates a route degraded on every request from one outlier.
     """
     with _Handler._stats_lock:
+        latency_ms_total = _latency_ms_from_ns(_Handler._latency_ns_total)
         totals = {
             "requests": _Handler._requests,
             "server_errors": _Handler._server_errors,
@@ -2549,11 +2564,9 @@ def served_totals() -> dict[str, Any]:
             "busy_refusals": _Handler._busy_refusals,
             "slow_requests": _Handler._slow_requests,
             "slowest_ms": round(_Handler._slowest_ms, 1),
-            "latency_ms_total": round(_Handler._latency_ms_total, 1),
+            "latency_ms_total": round(latency_ms_total, 1),
             "latency_ms_avg": (
-                round(_Handler._latency_ms_total / _Handler._requests, 1)
-                if _Handler._requests
-                else 0.0
+                round(latency_ms_total / _Handler._requests, 1) if _Handler._requests else 0.0
             ),
             "latency_buckets": list(_Handler._latency_ms_buckets),
             "per_route": {
@@ -2561,10 +2574,23 @@ def served_totals() -> dict[str, Any]:
                     "requests": int(entry["requests"]),
                     "server_errors": int(entry["server_errors"]),
                     "client_errors": int(entry["client_errors"]),
-                    "latency_ms_total": round(entry["latency_ms_total"], 1),
+                    "latency_ms_total": round(
+                        _latency_ms_from_ns(entry["latency_ns_total"])
+                        if "latency_ns_total" in entry
+                        else _finite_latency_ms(entry.get("latency_ms_total", 0.0)),
+                        1,
+                    ),
                     "latency_ms_max": round(entry["latency_ms_max"], 1),
                     "latency_ms_avg": (
-                        round(entry["latency_ms_total"] / entry["requests"], 1)
+                        round(
+                            (
+                                _latency_ms_from_ns(entry["latency_ns_total"])
+                                if "latency_ns_total" in entry
+                                else _finite_latency_ms(entry.get("latency_ms_total", 0.0))
+                            )
+                            / entry["requests"],
+                            1,
+                        )
                         if entry["requests"]
                         else 0.0
                     ),
@@ -2589,6 +2615,22 @@ def _metrics_text(totals: dict[str, Any]) -> str:
     along: a dead collector is invisible in request totals, and the gauge
     on the health body has no scrape to alert on.
     """
+    # served_totals() already snapshots export stats into the totals dict;
+    # reuse it instead of a second telemetry call per scrape when present.
+    if "trace_spans_queued" in totals:
+        _export_stats = {
+            "queued": totals["trace_spans_queued"],
+            "dropped": totals.get("trace_spans_dropped", 0),
+            "failed": totals.get("trace_spans_failed", 0),
+        }
+    else:
+        _export_stats = telemetry.export_stats()
+    _per_route = sorted(totals["per_route"].items())
+    _cumulative: list[int] = []
+    _running = 0
+    for _bucket in totals.get("latency_buckets", []):
+        _running += _bucket
+        _cumulative.append(_running)
     lines = [
         "# HELP rebrew_dashboard_requests_total Total dashboard requests answered.",
         "# TYPE rebrew_dashboard_requests_total counter",
@@ -2622,18 +2664,18 @@ def _metrics_text(totals: dict[str, Any]) -> str:
         f"rebrew_dashboard_active_connections {totals['active_connections']}",
         "# HELP rebrew_dashboard_trace_spans_dropped_total Finished spans dropped because the export queue was full.",
         "# TYPE rebrew_dashboard_trace_spans_dropped_total counter",
-        f"rebrew_dashboard_trace_spans_dropped_total {telemetry.export_stats()['dropped']}",
+        f"rebrew_dashboard_trace_spans_dropped_total {_export_stats['dropped']}",
         "# HELP rebrew_dashboard_trace_spans_failed_total Finished spans lost to a failed export POST.",
         "# TYPE rebrew_dashboard_trace_spans_failed_total counter",
-        f"rebrew_dashboard_trace_spans_failed_total {telemetry.export_stats()['failed']}",
+        f"rebrew_dashboard_trace_spans_failed_total {_export_stats['failed']}",
         "# HELP rebrew_dashboard_trace_spans_queued Finished spans waiting for export.",
         "# TYPE rebrew_dashboard_trace_spans_queued gauge",
-        f"rebrew_dashboard_trace_spans_queued {telemetry.export_stats()['queued']}",
+        f"rebrew_dashboard_trace_spans_queued {_export_stats['queued']}",
         "# HELP rebrew_dashboard_latency Latency of answered requests, in milliseconds.",
         "# TYPE rebrew_dashboard_latency histogram",
         *(
             f'rebrew_dashboard_latency_bucket{{le="{"+Inf" if bound == float("inf") else bound}"}} '
-            f"{sum(totals.get('latency_buckets', [])[: i + 1])}"
+            f"{_cumulative[i] if i < len(_cumulative) else _running}"
             for i, bound in enumerate(LATENCY_BUCKETS_MS)
         ),
         f"rebrew_dashboard_latency_count {totals['requests']}",
@@ -2642,37 +2684,37 @@ def _metrics_text(totals: dict[str, Any]) -> str:
         "# TYPE rebrew_dashboard_per_route_requests_total counter",
         *(
             f'rebrew_dashboard_per_route_requests_total{{route="{route}"}} {entry["requests"]}'
-            for route, entry in sorted(totals["per_route"].items())
+            for route, entry in _per_route
         ),
         "# HELP rebrew_dashboard_per_route_server_errors_total 5xx responses per route.",
         "# TYPE rebrew_dashboard_per_route_server_errors_total counter",
         *(
             f'rebrew_dashboard_per_route_server_errors_total{{route="{route}"}} {entry["server_errors"]}'
-            for route, entry in sorted(totals["per_route"].items())
+            for route, entry in _per_route
         ),
         "# HELP rebrew_dashboard_per_route_client_errors_total 4xx responses per route.",
         "# TYPE rebrew_dashboard_per_route_client_errors_total counter",
         *(
             f'rebrew_dashboard_per_route_client_errors_total{{route="{route}"}} {entry["client_errors"]}'
-            for route, entry in sorted(totals["per_route"].items())
+            for route, entry in _per_route
         ),
         "# HELP rebrew_dashboard_per_route_latency_ms_total Total latency per route, in milliseconds.",
         "# TYPE rebrew_dashboard_per_route_latency_ms_total counter",
         *(
             f'rebrew_dashboard_per_route_latency_ms_total{{route="{route}"}} {entry["latency_ms_total"]:.1f}'
-            for route, entry in sorted(totals["per_route"].items())
+            for route, entry in _per_route
         ),
         "# HELP rebrew_dashboard_per_route_latency_ms_max Maximum latency per route, in milliseconds.",
         "# TYPE rebrew_dashboard_per_route_latency_ms_max gauge",
         *(
             f'rebrew_dashboard_per_route_latency_ms_max{{route="{route}"}} {entry["latency_ms_max"]:.1f}'
-            for route, entry in sorted(totals["per_route"].items())
+            for route, entry in _per_route
         ),
         "# HELP rebrew_dashboard_per_route_slow_requests_total Slow requests per route.",
         "# TYPE rebrew_dashboard_per_route_slow_requests_total counter",
         *(
             f'rebrew_dashboard_per_route_slow_requests_total{{route="{route}"}} {entry["slow_requests"]}'
-            for route, entry in sorted(totals["per_route"].items())
+            for route, entry in _per_route
         ),
     ]
     return "\n".join(lines) + "\n"
@@ -2826,7 +2868,7 @@ app = typer.Typer(
         "  /api/functions?target= · ·  Function rows (status/module/q/limit/offset)\n\n"
         "  /api/sections?target= · · · Per-section cell stats\n\n"
         "  /api/globals?target= · · ·  Global data rows (module/q/limit/offset)\n\n"
-        "  /api/history?target= · · ·  Status-change history (limit/offset)\n\n"
+        "  /api/history?target= · · ·  Status-change history (q/limit/offset)\n\n"
         '[dim]Read-only: project inputs and snapshot files are only read. Target-scoped routes need ?target= (400 if missing, 404 if unknown; in portable mode a target is one readable coverage-<target>.toml; an unknown status= is 400, not an empty page). A present empty module= matches a blank module. Non-GET/HEAD on a served route → 405 with Allow: GET, HEAD; a path the server does not serve → 404 whatever the method; a source with no readable target → 500 database_error on /api/health. A connection past the in-flight cap → 503 server_busy with Retry-After. Error bodies are {"error": "<message>", "code": "<code>"}; branch on code.[/dim]'
     ),
 )
@@ -2895,6 +2937,31 @@ def main(
     # has nothing to wait on and returns while an idle keep-alive client is
     # still up; block_on_close is deliberately not set either.
     server.daemon_threads = True
+    # Warm the blobs' max-effort precompression (measured ~52 ms for shell +
+    # client across zstd/br/gzip, ~22 ms for the lazy routes) here, off the
+    # first visitor's cold flight: lazy-on-first-request otherwise makes that
+    # visitor pay the brotli passes (~40 ms) before the shell and client can
+    # paint/boot, and the first lazy-tab switch pay its chunk's (~15 ms br)
+    # before the view can paint.  Favicon and share card ride along so their
+    # first (and only, immutable) fetch is never the cold one either.
+    for warm in (
+        index_html_zstd,
+        index_html_br,
+        index_html_gzip,
+        app_js_zstd,
+        app_js_br,
+        app_js_gzip,
+        views_js_zstd,
+        views_js_br,
+        views_js_gzip,
+        favicon_zstd,
+        favicon_br,
+        favicon_gzip,
+        social_zstd,
+        social_br,
+        social_gzip,
+    ):
+        warm()
     _Handler.dashboard = Dashboard(
         source,
         snapshots=snapshots is not None,

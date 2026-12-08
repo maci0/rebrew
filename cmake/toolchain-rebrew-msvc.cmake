@@ -14,7 +14,10 @@ else()
   find_program(_REBREW_EXECUTABLE NAMES rebrew)
 endif()
 if(NOT _REBREW_EXECUTABLE)
-  message(FATAL_ERROR "rebrew not found on PATH; activate the Rebrew environment")
+  message(FATAL_ERROR "REBREW_EXECUTABLE is not set and no rebrew was found on PATH; set REBREW_EXECUTABLE to an existing absolute executable path (the venv-managed rebrew) and reconfigure")
+endif()
+if(NOT IS_ABSOLUTE "${_REBREW_EXECUTABLE}" OR NOT EXISTS "${_REBREW_EXECUTABLE}" OR IS_DIRECTORY "${_REBREW_EXECUTABLE}")
+  message(FATAL_ERROR "resolved rebrew at ${_REBREW_EXECUTABLE} is not an existing absolute executable file; activate the Rebrew environment and reconfigure")
 endif()
 set(CMAKE_C_COMPILER "${_REBREW_EXECUTABLE}")
 set(CMAKE_C_COMPILER_ARG1 "build driver cl -- /REBREW_TOOLCHAIN:${_rebrew_cmake_profile}")
@@ -37,6 +40,14 @@ set(CMAKE_SHARED_LIBRARY_SUFFIX ".dll")
 set(CMAKE_IMPORT_LIBRARY_PREFIX "")
 set(CMAKE_IMPORT_LIBRARY_SUFFIX ".lib")
 set(CMAKE_EXECUTABLE_SUFFIX ".exe")
+
+# Shipped mode is Release: an omitted CMAKE_BUILD_TYPE leaves CMake's
+# default (no optimization flags), which rebrew then compares against
+# native bytes built optimized. Default here; an explicit
+# -DCMAKE_BUILD_TYPE=... on the command line or in the project still wins.
+if(NOT DEFINED CMAKE_BUILD_TYPE OR CMAKE_BUILD_TYPE STREQUAL "")
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type")
+endif()
 
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)

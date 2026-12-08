@@ -110,6 +110,8 @@ lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.bindings import BindingConflictError
 lazy from rebrew.utils import read_json_text, sha256_file
 
+_GENERATED_REPORT_RE = re.compile(r"reports/generated/[0-9a-f]{32}")
+
 if TYPE_CHECKING:
     from rebrew.ops.requests import (
         AddressRequest,
@@ -406,11 +408,12 @@ def decompile(config: WorkerConfig, req: DecompileRequest) -> dict[str, Any]:
     if req.named:
         from rebrew.c_syntax.name_decomp import apply_known_names
         from rebrew.c_syntax.struct_recover import existing_structs
-        from rebrew.source.discovery import iter_library_headers, iter_sources
+        from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 
+        scanned = scan_files(cfg.reversed_dir)
         sources = [
-            *iter_sources(cfg.reversed_dir, cfg),
-            *iter_library_headers(cfg.reversed_dir, cfg),
+            *iter_sources(cfg.reversed_dir, cfg, scanned=scanned),
+            *iter_library_headers(cfg.reversed_dir, cfg, scanned=scanned),
         ]
         pointer_width = int(getattr(cfg, "pointer_size", 4) or 4)
         code = apply_known_names(code, existing_structs(sources), pointer_width=pointer_width).code
@@ -516,23 +519,38 @@ def binary_operand_locations(config: WorkerConfig, req: OperandLocationsRequest)
             raise invalid_request("operand locations are outside their bounds")
     with binary_file(config, req.file, req.url, req.sha256, "file") as path:
         info = load_binary(path)
-        decoder = capstone_handle(*capstone_config_for(info), detail=True)
+        cs_arch, cs_mode = capstone_config_for(info)
+        lite = capstone_handle(cs_arch, cs_mode, detail=False)
+        detail = capstone_handle(cs_arch, cs_mode, detail=True)
         results: list[list[list[int]]] = []
         for function in req.functions:
             code = extract_bytes_at_va(info, function.va, function.size, trim_padding=False)
             if code is None or len(code) != function.size:
                 raise invalid_request("operand extent is not file backed")
             wanted = set(function.locations)
+            if not wanted:
+                results.append([])
+                continue
+            wanted_offs = {off for off, _idx in wanted}
+            max_off = max(wanted_offs)
+            mv = memoryview(code)
             valid: set[tuple[int, int]] = set()
-            for instruction in decoder.disasm(code, function.va):
-                offset = int(instruction.address) - function.va
-                valid.update(
-                    (offset, index)
-                    for index in range(len(instruction.operands))
-                    if (offset, index) in wanted
-                )
-                if valid == wanted:
+            for addr, size, _mnem, _op_str in lite.disasm_lite(mv, function.va):
+                offset = int(addr) - function.va
+                if offset > max_off:
                     break
+                if offset in wanted_offs:
+                    for instruction in detail.disasm(
+                        mv[offset : offset + int(size)], int(addr), count=1
+                    ):
+                        valid.update(
+                            (offset, index)
+                            for index in range(len(instruction.operands))
+                            if (offset, index) in wanted
+                        )
+                        break
+                    if valid == wanted:
+                        break
             results.append([list(location) for location in sorted(valid)])
     return {"locations": results}
 
@@ -546,7 +564,7 @@ def binary_function_digests(config: WorkerConfig, req: FunctionDigestsRequest) -
     or one whose every byte is a fixup, fails the whole call.
     """
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
-    from rebrew.formats.relocations import relocation_spans
+    from rebrew.formats.relocations import relocation_spans, spans_in_range
     from rebrew.matcher.scoring import normalize_with_reloc_offsets
 
     if not 1 <= len(req.functions) <= ops_binding("DIGEST_MAX_FUNCTIONS", DIGEST_MAX_FUNCTIONS):
@@ -564,19 +582,14 @@ def binary_function_digests(config: WorkerConfig, req: FunctionDigestsRequest) -
             spans = relocation_spans(info)
         except NotImplementedError as exc:
             raise invalid_request(bounded(str(exc))) from None
+        starts = [address for address, _width in spans]
         identities = []
         for extent in req.functions:
             va, size = extent.va, extent.size
             code = extract_bytes_at_va(info, va, size, trim_padding=False)
             if code is None or len(code) != size:
                 raise invalid_request("function digest extent is not file backed")
-            masked = sorted(
-                {
-                    offset - va
-                    for address, width in spans
-                    for offset in range(max(va, address), min(va + size, address + width))
-                }
-            )
+            masked = spans_in_range(spans, starts, va, size)
             if len(masked) == size:
                 raise invalid_request("function has no unmasked bytes")
             normalized = normalize_with_reloc_offsets(code, masked, pointer_size=1)
@@ -815,7 +828,7 @@ def report(config: WorkerConfig, req: ReportRequest) -> dict[str, Any]:
     if req.files:
         if req.coverage_input.version != 1 or not req.coverage_input_digest:
             verified_coverage_inputs_required()
-        if not re.fullmatch(r"reports/generated/[0-9a-f]{32}", req.output_dir):
+        if not _GENERATED_REPORT_RE.fullmatch(req.output_dir):
             raise invalid_request("retained report output must have a unique generated path")
         if out != config.require_workspace() / req.output_dir:
             raise invalid_request("retained report output must not traverse symlinks")
@@ -1379,13 +1392,18 @@ def capture_project(
     max_files = ops_binding("MAX_READSET_FILES", MAX_READSET_FILES)
     max_bytes = ops_binding("MAX_READSET_BYTES", MAX_READSET_BYTES)
     max_file_bytes = ops_binding("MAX_READSET_FILE_BYTES", MAX_READSET_FILE_BYTES)
-    captured_count = sum(1 for path in paths if path.resolve().is_relative_to(root))
+    target_binary = cfg.target_binary.resolve()
+    # Resolve each readset path once: the count pass and the capture loop
+    # both need the resolved spelling, and resolve() is a per-component
+    # lstat walk.
+    resolved_paths = {path: path.resolve() for path in paths}
+    captured_count = sum(1 for r in resolved_paths.values() if r.is_relative_to(root))
     if captured_count > max_files:
         raise readset_limit(f"{what} capture", captured_count, max_files)
     for path in sorted(
         paths, key=lambda value: str(value).encode("utf-8", errors="surrogateescape")
     ):
-        resolved = path.resolve()
+        resolved = resolved_paths[path]
         if not resolved.is_relative_to(root):
             if path.exists() or path.is_symlink():
                 raise capture_failed(f"{what} reads an ambient input")
@@ -1402,7 +1420,7 @@ def capture_project(
             raise capture_failed(f"{what} readset contains an unsupported directory")
         if "verify_cache" in path.name:
             raise capture_failed(f"{what} capture must not contain verification cache")
-        if resolved == cfg.target_binary.resolve():
+        if resolved == target_binary:
             entries.append(
                 {
                     "path": relative,
@@ -2195,16 +2213,28 @@ def project_report(
         cfg = load_config(root, target=name) if include_source else None
         resolved_root = root.resolve() if include_source else root
 
+        # Many rows name the same file; resolve()+is_file() per row repeats
+        # the same stats. Memoize the resolved relative spelling per value.
+        _resolved_files: dict[str, str | None] = {}
+
         def source_path(
             row: Any,
             source_dir: Path = cfg.reversed_dir if cfg else root,
             project_root: Path = resolved_root,
+            resolved_files: dict[str, str | None] = _resolved_files,
         ) -> str:
             paths: set[str] = set()
             for value in row.files:
-                path = (source_dir / value).resolve()
-                if path.is_relative_to(project_root) and path.is_file():
-                    paths.add(path.relative_to(project_root).as_posix())
+                if value not in resolved_files:
+                    path = (source_dir / value).resolve()
+                    resolved_files[value] = (
+                        path.relative_to(project_root).as_posix()
+                        if path.is_relative_to(project_root) and path.is_file()
+                        else None
+                    )
+                resolved = resolved_files[value]
+                if resolved is not None:
+                    paths.add(resolved)
             return next(iter(paths)) if len(paths) == 1 else ""
 
         binary = target_binary(root, entry) if entry else None

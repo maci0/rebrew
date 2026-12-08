@@ -563,15 +563,28 @@ class TestRawCompilerCacheKey:
         )
         assert not res.ok
         expected = (
-            {"PATH": "/vc/bin", "INCLUDE": "/vc/include", "LIB": "/vc/lib", "LC_ALL": "C"}
+            {
+                "PATH": "/vc/bin",
+                "INCLUDE": "/vc/include",
+                "LIB": "/vc/lib",
+                "LC_ALL": "C",
+                "TZ": "UTC0",
+                "ZERO_AR_DATE": "1",
+            }
             if caller_env
             else {
                 "PATH": "/usr/bin",
                 "HOME": str(tmp_path),
                 "TMPDIR": str(tmp_path),
                 "LC_ALL": "C",
+                "TZ": "UTC0",
+                "ZERO_AR_DATE": "1",
             }
         )
+        # Workdir is a random temp dir: only its ``=.`` suffix is pinned.
+        prefix_map = seen[0].pop("BUILD_PATH_PREFIX_MAP", "")
+        assert prefix_map.endswith("=.")
+        assert len(prefix_map) > 2
         assert seen == [expected]
 
 
@@ -609,4 +622,9 @@ class TestCandidateCompileCache:
         )
         assert res.ok
         assert seen["use_cache"] is False
-        assert seen.get("cache") is None
+        # Production omits ``cache`` entirely (its default is None), so
+        # ``seen.get("cache") is None`` passed even if the call never
+        # happened. The regression being pinned is forwarding the caller's
+        # cache: it must not be the object passed in, whichever way the
+        # omission is spelled.
+        assert seen.get("cache") is not unused_cache

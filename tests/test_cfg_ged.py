@@ -261,6 +261,74 @@ def _with_table(entries: list[int]) -> bytes:
     return INFLATE[:off] + b"".join(e.to_bytes(4, "little") for e in entries)
 
 
+def _scalar(target_code: bytes, candidate_code: bytes, va: int) -> dict[str, Any]:
+    """Scalar reference for ``cfg_similarity`` (greedy cosine matching)."""
+    import math
+    from collections import Counter
+
+    from rebrew.utils import floor_pct
+
+    def _cosine(left: list[str], right: list[str]) -> float:
+        lcounts, rcounts = Counter(left), Counter(right)
+        if not lcounts or not rcounts:
+            return 0.0
+        dot = sum(lcounts[m] * rcounts.get(m, 0) for m in lcounts)
+        lnorm = math.sqrt(sum(v * v for v in lcounts.values()))
+        rnorm = math.sqrt(sum(v * v for v in rcounts.values()))
+        if lnorm == 0.0 or rnorm == 0.0:
+            return 0.0
+        cosine = min(1.0, max(0.0, dot / (lnorm * rnorm)))
+        # Mirror the production few-ulp snap to 1.0.
+        return 1.0 if cosine > 1.0 - 8 * 2.220446049250313e-16 else cosine
+
+    target = build_cfg(target_code, va, capstone.CS_MODE_32)
+    cand = build_cfg(candidate_code, va, capstone.CS_MODE_32)
+    tblocks, cblocks = target["blocks"], cand["blocks"]
+    tedges, cedges = target["edges"], cand["edges"]
+    if not tblocks or not cblocks:
+        return {
+            "node_sim": 0.0,
+            "edge_sim": 0.0,
+            "overall": 0.0,
+            "target_blocks": len(tblocks),
+            "candidate_blocks": len(cblocks),
+            "matched_blocks": 0,
+        }
+    sizes = [s for _, s, _ in tblocks]
+    used: set[int] = set()
+    match_map: dict[int, int] = {}
+    score_weight = 0.0
+    for ti in sorted(range(len(tblocks)), key=lambda i: -sizes[i]):
+        best_c, best_score = None, 0.0
+        for ci in range(len(cblocks)):
+            if ci in used:
+                continue
+            score = _cosine(tblocks[ti][2], cblocks[ci][2])
+            if score > best_score:  # argmax keeps the first on ties
+                best_c, best_score = ci, score
+        if best_c is not None and best_score > 0.0:
+            match_map[ti] = best_c
+            used.add(best_c)
+            score_weight += best_score * sizes[ti]
+    node_sim = score_weight / sum(sizes) if sum(sizes) else 0.0
+    cedge_set = set(cedges)
+    edge_matches = sum(
+        1
+        for a, b in tedges
+        if a in match_map and b in match_map and (match_map[a], match_map[b]) in cedge_set
+    )
+    edge_union = len(tedges) + len(cedges) - edge_matches
+    edge_sim = edge_matches / edge_union if edge_union else 1.0
+    return {
+        "node_sim": floor_pct(node_sim, 1.0, 1),
+        "edge_sim": floor_pct(edge_sim, 1.0, 1),
+        "overall": floor_pct(0.5 * node_sim + 0.5 * edge_sim, 1.0, 1),
+        "target_blocks": len(tblocks),
+        "candidate_blocks": len(cblocks),
+        "matched_blocks": len(match_map),
+    }
+
+
 class TestJumpTables:
     def test_inflate_dispatch_has_one_switch_edge_per_case(self) -> None:
         view = build_cfg_view(INFLATE, INFLATE_VA)
@@ -433,9 +501,31 @@ class TestCfgSimilarity:
         assert r["edge_sim"] == 100.0
 
     def test_different_structures_score_lower(self) -> None:
-        same = cfg_similarity(IFELSE, IFELSE, 0x1000)["overall"]
-        other = cfg_similarity(IFELSE, LOOP, 0x1000)["overall"]
-        assert other < same
+        same = cfg_similarity(IFELSE, IFELSE, 0x1000)
+        other = cfg_similarity(IFELSE, LOOP, 0x1000)
+        # node 40.2 / edge 0.0 averaged to 20.1; ``other < same`` alone
+        # also passes 99.9 (a dropped back-edge term) or 0.0.
+        assert other == {
+            "node_sim": 40.2,
+            "edge_sim": 0.0,
+            "overall": 20.1,
+            "target_blocks": 4,
+            "candidate_blocks": 3,
+            "matched_blocks": 2,
+        }
+        assert same["overall"] == 100.0
+        assert other["overall"] < same["overall"]
+
+    def test_one_swap_in_million_block_is_not_perfect(self) -> None:
+        # True cosine of a one-instruction swap in a million-instruction
+        # block is 1 - 5e-13; an absolute 1e-12 snap floored it to a perfect
+        # 100.0. The few-ulp snap keeps the imperfect 99.9.
+        block = b"\x90" * 1_000_000
+        swapped = b"\x90" * 999_999 + b"\x31\xc0"
+        r = cfg_similarity(block, swapped)
+        assert r["node_sim"] == 99.9
+        assert r["overall"] == 99.9
+        assert cfg_similarity(block, block)["node_sim"] == 100.0
 
     def test_loop_vs_straight_low(self) -> None:
         r = cfg_similarity(LOOP, STRAIGHT, 0x1000)
@@ -491,70 +581,6 @@ class TestCfgSimilarity:
         here is compared on the full returned dict (node/edge/overall plus
         block counts) for identical, disjoint, empty and tied inputs.
         """
-        import math
-        from collections import Counter
-
-        def _scalar(target_code: bytes, candidate_code: bytes, va: int) -> dict[str, Any]:
-            target = build_cfg(target_code, va, capstone.CS_MODE_32)
-            cand = build_cfg(candidate_code, va, capstone.CS_MODE_32)
-            tblocks, cblocks = target["blocks"], cand["blocks"]
-            tedges, cedges = target["edges"], cand["edges"]
-            if not tblocks or not cblocks:
-                return {
-                    "node_sim": 0.0,
-                    "edge_sim": 0.0,
-                    "overall": 0.0,
-                    "target_blocks": len(tblocks),
-                    "candidate_blocks": len(cblocks),
-                    "matched_blocks": 0,
-                }
-
-            def _cosine(left: list[str], right: list[str]) -> float:
-                lcounts, rcounts = Counter(left), Counter(right)
-                if not lcounts or not rcounts:
-                    return 0.0
-                dot = sum(lcounts[m] * rcounts.get(m, 0) for m in lcounts)
-                lnorm = math.sqrt(sum(v * v for v in lcounts.values()))
-                rnorm = math.sqrt(sum(v * v for v in rcounts.values()))
-                if lnorm == 0.0 or rnorm == 0.0:
-                    return 0.0
-                return min(1.0, max(0.0, dot / (lnorm * rnorm)))
-
-            sizes = [s for _, s, _ in tblocks]
-            used: set[int] = set()
-            match_map: dict[int, int] = {}
-            score_weight = 0.0
-            for ti in sorted(range(len(tblocks)), key=lambda i: -sizes[i]):
-                best_c, best_score = None, 0.0
-                for ci in range(len(cblocks)):
-                    if ci in used:
-                        continue
-                    score = _cosine(tblocks[ti][2], cblocks[ci][2])
-                    if score > best_score:  # argmax keeps the first on ties
-                        best_c, best_score = ci, score
-                if best_c is not None and best_score > 0.0:
-                    match_map[ti] = best_c
-                    used.add(best_c)
-                    score_weight += best_score * sizes[ti]
-            node_sim = score_weight / sum(sizes) if sum(sizes) else 0.0
-            cedge_set = set(cedges)
-            edge_matches = sum(
-                1
-                for a, b in tedges
-                if a in match_map and b in match_map and (match_map[a], match_map[b]) in cedge_set
-            )
-            edge_union = len(tedges) + len(cedges) - edge_matches
-            edge_sim = edge_matches / edge_union if edge_union else 1.0
-            from rebrew.utils import floor_pct
-
-            return {
-                "node_sim": floor_pct(node_sim, 1.0, 1),
-                "edge_sim": floor_pct(edge_sim, 1.0, 1),
-                "overall": floor_pct(0.5 * node_sim + 0.5 * edge_sim, 1.0, 1),
-                "target_blocks": len(tblocks),
-                "candidate_blocks": len(cblocks),
-                "matched_blocks": len(match_map),
-            }
 
         cases = [
             (IFELSE, IFELSE),
@@ -569,6 +595,87 @@ class TestCfgSimilarity:
             ),
         ]
         for target_code, candidate_code in cases:
+            assert cfg_similarity(target_code, candidate_code, 0x1000) == _scalar(
+                target_code, candidate_code, 0x1000
+            )
+
+        # Varied large graphs (>16 blocks/side, the vector branch) with
+        # several block shapes: identical blocks alone cannot catch a
+        # greedy/availability or vocabulary drift, since every lane ties.
+        chunks = [
+            bytes.fromhex("85 c0 74 02 40 48"),
+            bytes.fromhex("b8 01 00 00 00 83 c0 01"),
+            bytes.fromhex("83 f8 01 74 07 b8 02 00 00 00"),
+        ]
+        varied_t = b"".join(chunks[i % 3] for i in range(40)) + b"\xc3"
+        varied_c = b"".join(chunks[(i + 1) % 3] for i in range(35)) + b"\xc3"
+        for target_code, candidate_code in (
+            (varied_t, varied_c),
+            (varied_c, varied_t),
+            (varied_t, LOOP),
+            (LOOP, varied_t),
+        ):
+            assert cfg_similarity(target_code, candidate_code, 0x1000) == _scalar(
+                target_code, candidate_code, 0x1000
+            ), (len(target_code), len(candidate_code))
+
+        # Random multi-block graphs (vector branch, >16 blocks/side) whose
+        # blocks repeat mnemonics: near-tie cosines are where a reassociated
+        # dot (pre-normalised rows through BLAS) flipped the greedy match —
+        # and with it the edge map — by 1 ulp. Hand-picked shapes above tie
+        # exactly, so they never exercised that boundary.
+        import random
+
+        pool = [
+            b"\x90",
+            b"\x31\xc0",
+            b"\x89\xd8",
+            b"\x01\xd8",
+            b"\x83\xc0\x01",
+            b"\x8b\xc6",
+            b"\x99",
+            b"\x0f\xb6\xc6",
+        ]
+        rng = random.Random(5)
+
+        def _rand_code(nblocks: int) -> bytes:
+            out = bytearray()
+            for _ in range(nblocks):
+                for _ in range(rng.randint(2, 12)):
+                    out += rng.choice(pool)
+                out += b"\xc3" if rng.random() < 0.8 else b"\xeb\x00"
+            return bytes(out)
+
+        for _ in range(120):
+            nblocks = rng.randint(17, 26)
+            left, right = _rand_code(nblocks), _rand_code(nblocks)
+            assert cfg_similarity(left, right) == _scalar(left, right, 0)
+
+    def test_mixed_size_vector_lane_matches_scalar_greedy(self) -> None:
+        """Mixed-size pairs take the vector lane and must match scalar.
+
+        ``cfg_similarity`` picks the scalar lane only when BOTH sides have
+        at most 16 blocks, so a 55x7 (or 7x55) pair runs the numpy cosine
+        and greedy lanes.  The oracle test above compares both-small
+        (scalar) and both-large (vector) pairs, but never a mixed pair
+        against the scalar form: a lane drift that only shows when the
+        candidate side is the short one (transposed vocabulary build,
+        greedy availability over a short row) would stay green there.
+        Both directions must equal the scalar dict exactly.
+        """
+
+        chunks = [
+            bytes.fromhex("85 c0 74 02 40 48"),
+            bytes.fromhex("b8 01 00 00 00 83 c0 01"),
+            bytes.fromhex("83 f8 01 74 07 b8 02 00 00 00"),
+        ]
+        big = b"".join(chunks[i % 3] for i in range(40)) + b"\xc3"
+        small = b"".join(chunks[i % 3] for i in range(5)) + b"\xc3"
+        # Guard the seam: both sides of the lane split must be exercised,
+        # or this compares the scalar lane with itself.
+        assert len(build_cfg(big, 0x1000, capstone.CS_MODE_32)["blocks"]) > 16
+        assert len(build_cfg(small, 0x1000, capstone.CS_MODE_32)["blocks"]) <= 16
+        for target_code, candidate_code in ((big, small), (small, big)):
             assert cfg_similarity(target_code, candidate_code, 0x1000) == _scalar(
                 target_code, candidate_code, 0x1000
             )

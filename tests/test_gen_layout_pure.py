@@ -562,6 +562,24 @@ def _exercise_parse_pe(blob: bytes) -> None:
     _assert_parsed(blob, sections, exports, imports, pe)
 
 
+def test_parse_pe_examples_reach_their_documented_verdicts() -> None:
+    """The hypothesis examples are not vacuous ``ValueError`` returns.
+
+    ``_exercise_parse_pe`` returns silently on ``ValueError``, so a
+    ``parse_pe`` that rejected every input would pass the property below
+    without ever checking a parsed table.  Pin each example's verdict:
+    the valid images parse (the non-ASCII name decodes Latin-1, not
+    UTF-8) and the truncated optional header raises.
+    """
+    for blob in (_FIXTURE.read_bytes(), _deep_pe(), _non_ascii_section_name()):
+        _exercise_parse_pe(blob)
+    sections, _, imports, _pe = parse_pe(_non_ascii_section_name())
+    assert [s.name for s in sections] == ["\x01\x01\x01Â\x80"]
+    assert [(i.dll, i.name, i.ordinal) for i in imports] == [("KERNEL32.dll", "GetTickCount", None)]
+    with pytest.raises(ValueError, match="truncated optional header"):
+        parse_pe(_short_optional_header())
+
+
 @settings(max_examples=60, deadline=None)
 @given(_pe_shaped())
 @example(_short_optional_header())

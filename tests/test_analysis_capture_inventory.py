@@ -234,7 +234,12 @@ def test_installed_http_worker_captures_inventory(tmp_path: Path) -> None:
     try:
         deadline = time.monotonic() + 30
         while True:
-            assert worker.poll() is None and time.monotonic() < deadline
+            # Separate checks with the exit code: a combined assert fires
+            # bare on a loaded host before the server listens and hides why.
+            if worker.poll() is not None:
+                pytest.fail(f"ops serve exited early with {worker.returncode}")
+            if time.monotonic() >= deadline:
+                pytest.fail("ops serve did not start listening within 30s")
             try:
                 socket.create_connection(("127.0.0.1", port), timeout=1).close()
                 break

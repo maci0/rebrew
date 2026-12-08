@@ -23,7 +23,7 @@ lazy from rebrew.formats.ne_analysis import (
     score_region,
 )
 lazy from rebrew.formats.ne_loader import NeParseError
-lazy from rebrew.utils import parse_int_literal
+lazy from rebrew.utils import numpy_module, parse_int_literal
 
 app = typer.Typer(
     help="Compare NE file/segment bytes and report separate content overlap.",
@@ -35,6 +35,40 @@ app = typer.Typer(
         "Content overlap is not source recovery; exit status follows complete file equality."
     ),
 )
+
+
+_MATCH_CHUNK = 16 * 1024 * 1024
+
+
+def _count_matching_bytes(left: bytes, right: bytes) -> int:
+    """Count positions where *left* and *right* hold the same byte."""
+    n = min(len(left), len(right))
+    if n == 0:
+        return 0
+    if left is right:
+        return n
+    if n < 512:
+        return sum(x == y for x, y in zip(left, right, strict=False))
+    np = numpy_module()
+    if np is not None:
+        total = 0
+        for offset in range(0, n, _MATCH_CHUNK):
+            chunk = min(_MATCH_CHUNK, n - offset)
+            a_arr = np.frombuffer(left, dtype=np.uint8, count=chunk, offset=offset)
+            b_arr = np.frombuffer(right, dtype=np.uint8, count=chunk, offset=offset)
+            total += int(np.count_nonzero(a_arr == b_arr))
+        return total
+    # No numpy: big-int XOR runs in C words, ~6x the Python per-byte loop
+    # at 1 MiB (measured), and chunked so a 256 MiB image never materializes
+    # one giant int + bytes copy. Same trick as status.compare_file_bytes.
+    total = 0
+    for offset in range(0, n, _MATCH_CHUNK):
+        chunk = min(_MATCH_CHUNK, n - offset)
+        xor = int.from_bytes(left[offset : offset + chunk], "little") ^ int.from_bytes(
+            right[offset : offset + chunk], "little"
+        )
+        total += xor.to_bytes(chunk, "little").count(0)
+    return total
 
 
 def compare_images(
@@ -95,11 +129,12 @@ def compare_images(
                 "relocation_types": dict(rtypes),
             }
         )
+    same_offset_bytes = _count_matching_bytes(a.data, b.data)
     return {
         "original": inventories[0],
         "rebuilt": inventories[1],
         "identical": a.data == b.data,
-        "same_offset_bytes": sum(x == y for x, y in zip(a.data, b.data, strict=False)),
+        "same_offset_bytes": same_offset_bytes,
         "original_bytes": total,
         "rebuilt_bytes": len(b.data),
         "window": window,

@@ -6,6 +6,8 @@ helpers that extend the packaged tables from the toolchain registry.  init.py
 keeps the interactive wizard and the CLI and imports everything here.
 """
 
+import threading
+
 DEFAULT_REBREW_TOML = """# rebrew project configuration
 # This file defines the target binaries, source layout, compiler, and
 # architecture so that every tool reads from a single source of truth.
@@ -39,7 +41,7 @@ jobs = {default_jobs}              # default parallelism for verify/batch/GA
 [targets."{target_name}"]
 binary = "original/{binary_name}"
 format = "__TARGET_FORMAT__"               # pe | elf | macho | ne | mz
-arch = "__TARGET_ARCH__"               # x86_16 | x86_32 | x86_64 | arm32 | arm64
+arch = "__TARGET_ARCH__"               # any ARCH_PRESETS key: x86_16, x86_32, x86_64, arm32, arm64, mips32, mips64, ppc32, ppc64, sh2, xtensa, alpha, alpha64, ia64
 reversed_dir = "src/{target_name}"   # directory containing reversed .c files
 bin_dir = "bin/{target_name}"        # directory for extracted .bin files
 source_ext = ".c"                      # source file extension (.c, .cpp, etc.)
@@ -576,6 +578,14 @@ def withdrawn_profile_reason(profile: str) -> str | None:
     return spec.withdrawn or None if spec is not None else None
 
 
+_profile_defaults_cache: tuple[object, dict[str, dict[str, str]]] | None = None
+#: Serializes the merge in :func:`profile_defaults`: concurrent first calls
+#: (verify/GA workers, dashboard threads) must not each merge and publish
+#: their own copy of one registry generation. The cached mapping is shared
+#: read-only; every caller copies the inner dicts on return.
+_profile_defaults_lock = threading.Lock()
+
+
 def profile_defaults() -> dict[str, dict[str, str]]:
     """Defaults for every known profile: :data:`COMPILER_DEFAULTS` merged
     with registry-derived entries.
@@ -586,26 +596,44 @@ def profile_defaults() -> dict[str, dict[str, str]]:
     ``toolchain list`` name is accepted by ``init``/``cfg target set-compiler``.
     The binary is detection-corrected at write time when it is in place, so
     the synthesized format/arch only matter for empty projects.
+
+    The merge runs once per toolchain-registry generation (keyed by the
+    registry mapping's identity): 346 specs were re-synthesized on every
+    lookup, and wizard/init paths call this several times per command.
+    Callers that mutate the result would poison later callers, so each
+    call returns fresh inner dicts.
     """
+    global _profile_defaults_cache
     from rebrew.compiler.toolchain import TOOLCHAINS
 
-    merged = dict(COMPILER_DEFAULTS)
-    for name, spec in TOOLCHAINS.items():
-        if name in merged:
-            continue
-        posix = spec.flags_style == "posix"
-        merged[name] = {
-            "runner": "",
-            "command": spec.binary if spec.image is None else "",
-            "includes": "",
-            "libs": "",
-            "cflags": "-O2" if posix else "/O2 /Gd",
-            "base_cflags": "" if posix else "/nologo /c",
-            "format": "elf" if posix and spec.image is None else "pe",
-            "arch": "x86_16" if spec.bits == 16 else "x86_32",
-            "lang": "C99" if posix else "C89",
-        }
-    return merged
+    # Fast path reads the published pair without the lock: a refresh rebinds
+    # TOOLCHAINS to a new generation, and a stale generation only costs a
+    # re-merge (correct), never a torn read (the pair is one tuple).
+    cached = _profile_defaults_cache
+    if cached is not None and cached[0] is TOOLCHAINS:
+        return {name: dict(entry) for name, entry in cached[1].items()}
+    with _profile_defaults_lock:
+        cached = _profile_defaults_cache
+        if cached is not None and cached[0] is TOOLCHAINS:
+            return {name: dict(entry) for name, entry in cached[1].items()}
+        merged = dict(COMPILER_DEFAULTS)
+        for name, spec in TOOLCHAINS.items():
+            if name in merged:
+                continue
+            posix = spec.flags_style == "posix"
+            merged[name] = {
+                "runner": "",
+                "command": spec.binary if spec.image is None else "",
+                "includes": "",
+                "libs": "",
+                "cflags": "-O2" if posix else "/O2 /Gd",
+                "base_cflags": "" if posix else "/nologo /c",
+                "format": "elf" if posix and spec.image is None else "pe",
+                "arch": "x86_16" if spec.bits == 16 else "x86_32",
+                "lang": "C99" if posix else "C89",
+            }
+        _profile_defaults_cache = (TOOLCHAINS, merged)
+        return {name: dict(entry) for name, entry in merged.items()}
 
 
 def profile_hint(answer: str) -> str:

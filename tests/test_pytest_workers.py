@@ -150,6 +150,31 @@ class TestSuiteWorkers:
         pytest_load_initial_conftests(_early(["tests/"], xdist=False), None, args)
         assert args == ["tests/", "-q"]
 
+    def test_full_suite_serial_fallback_is_named(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # No xdist (or a one-CPU host) leaves the full suite serial; the
+        # injection used to return silently, so a green serial run read
+        # as the parallel full suite. Name the skip; a subset stays quiet.
+        import pytest_ansi_env
+
+        _quiet(monkeypatch)
+        args = ["tests/", "-q"]
+        pytest_load_initial_conftests(_early(["tests/"], xdist=False), None, args)
+        assert args == ["tests/", "-q"]
+        assert "SKIPPED-xdist:" in capsys.readouterr().out
+
+        monkeypatch.setattr(pytest_ansi_env, "_cpu_count", lambda: 1)
+        args = ["tests/", "-q"]
+        pytest_load_initial_conftests(_early(["tests/"]), None, args)
+        assert args == ["tests/", "-q"]
+        assert "SKIPPED-xdist:" in capsys.readouterr().out
+
+        args = ["tests/test_core.py", "-q"]
+        pytest_load_initial_conftests(_early(["tests/test_core.py"], xdist=False), None, args)
+        assert args == ["tests/test_core.py", "-q"]
+        assert capsys.readouterr().out == ""
+
 
 class TestMissingExtrasWarning:
     """Bare pytest without CI extras never reads as a full green run."""
@@ -171,7 +196,7 @@ class TestMissingExtrasWarning:
         for paths in ([], ["tests"], ["tests/"], ["tests/."], ["./tests"]):
             capsys.readouterr()
             _warn_missing_test_extras(self._config(paths))
-            assert "WARNING: full-suite pytest without" in capsys.readouterr().out, paths
+            assert "SKIPPED-tests: full-suite pytest without" in capsys.readouterr().out, paths
 
     def test_gated_single_file_names_its_skip(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -195,6 +220,35 @@ class TestMissingExtrasWarning:
         out = capsys.readouterr().out
         assert "SKIPPED-similarity:" in out
         assert "SKIPPED-prove:" not in out
+        # declib gates whole binsync files the same way: name it, or a
+        # venv without the binsync extra reads as a full green run.
+        monkeypatch.setattr(
+            "pytest_ansi_env._missing_extras",
+            lambda: [("declib", "'binsync' extra (declib)")],
+        )
+        _warn_missing_test_extras(self._config(["tests/test_binsync_roundtrip.py"]))
+        out = capsys.readouterr().out
+        assert "SKIPPED-binsync:" in out
+        assert "SKIPPED-prove:" not in out
+
+    def test_binsync_file_names_declib_skip(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # ``test_binsync_cli.py`` importorskip("declib") at module scope
+        # collects zero tests without the extra, so ``-rs`` shows nothing;
+        # the plugin names the gate, as it does for prove.
+        monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+        monkeypatch.setattr(
+            "pytest_ansi_env._missing_extras",
+            lambda: [
+                ("angr", "'prove' extra (angr)"),
+                ("declib", "'binsync' extra (declib)"),
+            ],
+        )
+        _warn_missing_test_extras(self._config(["tests/test_binsync_cli.py"]))
+        out = capsys.readouterr().out
+        assert "SKIPPED-binsync:" in out
+        assert "SKIPPED-prove:" not in out
 
     def test_unrelated_single_file_stays_silent(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -209,6 +263,93 @@ class TestMissingExtrasWarning:
 
     def test_selection_paths_normalize_separators(self) -> None:
         assert _selection_paths(self._config(["tests\\test_prove.py"])) == ["tests/test_prove.py"]
+
+    def test_gated_files_match_actual_gates(self) -> None:
+        # ``_GATED_FILES`` is hand-copied: a new ``importorskip`` file added
+        # without an entry collects zero tests without the extra and ``-rs``
+        # stays silent, so a bare run reads as full green while CI (which
+        # syncs the extras) runs the file. Derive the expected map from the
+        # test sources' gate spellings and require exact equality;
+        # ``test_binsync_init`` was listed without any declib gate and
+        # named a skip its tests never take. Duplicated dict keys and
+        # ``_MISSING_GROUPS`` entries are invisible to equality alone, so
+        # it also fails on either: a shadowed entry silently drops the
+        # files only the first copy named.
+        import re
+
+        import pytest_ansi_env
+
+        source = Path(pytest_ansi_env.__file__).read_text(encoding="utf-8")
+        missing_groups = pytest_ansi_env._MISSING_GROUPS
+        modules = [module for module, _label, _skip in missing_groups]
+        assert len(modules) == len(set(modules)), "duplicate _MISSING_GROUPS module"
+        # Each ``_GATED_FILES`` key appears once in source (the dict literal).
+        for module in modules:
+            count = len(re.findall(rf'(?m)^    "{re.escape(module)}":', source))
+            assert count == 1, f"_GATED_FILES repeats {module!r} ({count} keys)"
+
+        probes = {
+            module: re.compile(rf'(?:importorskip|find_spec)\(\s*["\']{re.escape(module)}["\']')
+            for module in modules
+        }
+        from tools.coverage_shards import discover_test_files
+
+        expected: dict[str, set[str]] = {module: set() for module in modules}
+        for path in discover_test_files(_ROOT / "tests"):
+            if path.name == Path(__file__).name:
+                continue
+            text = path.read_text(encoding="utf-8")
+            for module, pattern in probes.items():
+                if pattern.search(text):
+                    expected[module].add(path.stem)
+        # ``test_pytest_workers`` / ``test_package_metadata`` mention the
+        # gate strings in prose and in ``_warn_missing_test_extras`` mocks;
+        # they do not gate their own tests on the extras, so their prose
+        # hits name no skip. Drop files whose only hit is prose: a file
+        # that references this plugin's map by name is not itself gated.
+        for module in modules:
+            expected[module].discard("test_pytest_workers")
+            expected[module].discard("test_package_metadata")
+        actual = {module: set(files) for module, files in pytest_ansi_env._GATED_FILES.items()}
+        assert actual == expected, (
+            "_GATED_FILES drifted from the test gates; update"
+            " tests/pytest_ansi_env.py _GATED_FILES to match:"
+            f" expected={ {k: sorted(v) for k, v in expected.items()} }"
+            f" actual={ {k: sorted(v) for k, v in actual.items()} }"
+        )
+        # A whole-module gate on a module absent from ``_MISSING_GROUPS``
+        # derives nothing above (the probes only cover listed modules),
+        # so it would collect zero tests without its dependency and read
+        # as full green — ``test_drift`` on capstone did exactly this.
+        # Per-test ``importorskip`` calls inside a body still collect
+        # their test and ``-rs`` names them, so only column-0 calls count.
+        import ast
+
+        unlisted: set[str] = set()
+        listed = set(modules)
+        for path in discover_test_files(_ROOT / "tests"):
+            if path.name == Path(__file__).name:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in tree.body:
+                value: ast.expr | None = None
+                if isinstance(node, ast.Expr | ast.Assign | ast.AnnAssign):
+                    value = node.value
+                if (
+                    isinstance(value, ast.Call)
+                    and isinstance(value.func, ast.Attribute)
+                    and value.func.attr == "importorskip"
+                    and value.args
+                    and isinstance(value.args[0], ast.Constant)
+                    and isinstance(value.args[0].value, str)
+                    and value.args[0].value.split(".", 1)[0] not in listed
+                ):
+                    unlisted.add(f"{path.name}: {value.args[0].value}")
+        assert not unlisted, (
+            "whole-module importorskip gates on modules missing from "
+            "_MISSING_GROUPS (add the module there and to _GATED_FILES, "
+            f"or move the gate into the test body): {sorted(unlisted)}"
+        )
 
 
 def test_the_frozen_graph_is_released_at_session_end(tmp_path: Path) -> None:

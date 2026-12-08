@@ -7,9 +7,8 @@ import typer
 lazy from rebrew.cli import (
     EXIT_MISMATCH,
     EXPECTED_DIGEST_HELP,
-    console,
     error_exit,
-    json_print,
+    print_report,
     require_config,
     run_cli,
 )
@@ -76,10 +75,7 @@ def review_cmd(
         )
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    if json_output:
-        json_print(report)
-    else:
-        console.print(report)
+    print_report(report, json_output=json_output)
     if report["problems"] or report["unknown"]:
         raise typer.Exit(code=EXIT_MISMATCH)
 
@@ -116,10 +112,7 @@ def guards_cmd(
         )
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    if json_output:
-        json_print(report)
-    else:
-        console.print(report)
+    print_report(report, json_output=json_output)
     if report["declaration_conflicts"] or report["problems"] or report["unknown"]:
         raise typer.Exit(code=EXIT_MISMATCH)
 
@@ -138,10 +131,7 @@ def check_cmd(
         report = check_reorganization(before, after)
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    if json_output:
-        json_print(report)
-    else:
-        console.print(report)
+    print_report(report, json_output=json_output)
     if not report["match"]:
         raise typer.Exit(code=EXIT_MISMATCH)
 

@@ -310,6 +310,29 @@ class TestCollectStrings:
         payload = collect_strings(path, section_names=[".text"], xref=True, json_output=True)
         assert payload["strings"][0]["xrefs"] == [{"kind": "push", "from_va": TEXT_VA}]
 
+    def test_paging_limits_rows_and_xref_scope(self, tmp_path: Path) -> None:
+        """Offset/limit page before xref/materialisation; count stays total."""
+        code = b"".join(f"StringNumber{i:03d}\x00".encode() for i in range(20)) + b"\xc3"
+        path = _write_probe(tmp_path, code)
+        payload = collect_strings(
+            path, section_names=[".text"], json_output=True, offset=5, limit=3
+        )
+        assert payload["count"] == 20
+        assert [s["text"] for s in payload["strings"]] == [
+            "StringNumber005",
+            "StringNumber006",
+            "StringNumber007",
+        ]
+        result = runner.invoke(
+            app,
+            ["--json", "--offset", "5", "--limit", "3", "--section", ".text", str(path)],
+        )
+        assert result.exit_code == 0
+        cli = cli_payload(result)
+        assert cli["count"] == 20
+        assert cli["truncated"] is True
+        assert [s["text"] for s in cli["strings"]] == [s["text"] for s in payload["strings"]]
+
     def test_empty_result_payload(self, tmp_path: Path) -> None:
         path = _write_probe(tmp_path, b"Hello World\x00" + b"\xc3")
         payload = collect_strings(path, json_output=True)

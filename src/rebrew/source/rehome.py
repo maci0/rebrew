@@ -79,7 +79,7 @@ def _rows_naming(
             function_rows_for_file(
                 path,
                 metadata_dir,
-                load_metadata(metadata_dir, deepcopy=False),
+                load_metadata(metadata_dir, deepcopy=False, slim=True),
                 project_root=cfg.root,
             )
         ),
@@ -110,7 +110,7 @@ def _check_definition_ownership(cfg: Any, rows: list[dict[str, Any]]) -> None:
 
     # The property probes the stores for every ancestor; read it once.
     metadata_dir = cfg.metadata_dir
-    stored = load_metadata(metadata_dir, deepcopy=False)
+    stored = load_metadata(metadata_dir, deepcopy=False, slim=True)
     changes = {
         (row["module"], row["va"]): stored.get((row["module"], row["va"]), {}) | row["identity"]
         for row in rows
@@ -161,7 +161,7 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
         raise ValueError("no target module configured to address the function metadata")
     # One snapshot for every spec: a get_entry per spec re-fingerprints and
     # re-hashes the whole store each time.  Entries are only read here.
-    stored = load_metadata(metadata_dir, deepcopy=False)
+    stored = load_metadata(metadata_dir, deepcopy=False, slim=True)
     module_key = unicodedata.normalize("NFC", module)
     defined_by_path: dict[Path, set[str]] = {}
     rows: list[dict[str, Any]] = []
@@ -242,12 +242,9 @@ def retarget_file(
         raise ValueError(f"--from and --to name the same file: {new_rel}")
     functions, data = _rows_naming(cfg, old_path)
     if not functions and not data:
-        # A rerun after a partial first pass (functions moved, data not yet)
-        # or a complete one already sits at *new*: success, not an error.
-        # Only a path nothing ever named is a typo worth refusing.
-        at_new_functions, at_new_data = _rows_naming(cfg, new_path)
-        if at_new_functions or at_new_data:
-            return [], []
+        # Nothing records where rows at *new* came from, so a finished
+        # rehome cannot be told from a mistyped *old*.  A partial first pass
+        # (functions moved, data not yet) still has rows naming *old*.
         raise ValueError(f"no function or data row names {old_rel}")
     defined = _defined_names(new_path)
     function_rows: list[dict[str, Any]] = []

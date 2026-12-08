@@ -67,7 +67,7 @@ from rebrew.cross_import.matching import (
 lazy from rebrew.cli import console
 lazy from rebrew.compare.similar import disasm_signature, similarity_score, similarity_scores
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 if TYPE_CHECKING:
@@ -669,7 +669,12 @@ def main(
         src_va, score = matches[dst_va]
         src_status, src_file = statuses_src.get(src_va, ("", ""))
         dst_status, dst_file = statuses.get(dst_va, ("", ""))
-        dst_size = int(entries[dst_va].get("canonical_size") or 0) if dst_va in entries else 0
+        # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+        dst_size = (
+            (try_parse_int(entries[dst_va].get("canonical_size") or 0) or 0)
+            if dst_va in entries
+            else 0
+        )
         disasm_size: int | None = None
         if dst_va in disasm_sized:
             dst_size = len(dest_bytes[dst_va])

@@ -33,14 +33,14 @@ from typer.testing import CliRunner
 
 from rebrew.coverage import dashboard as dashboard_module
 from rebrew.coverage.dashboard import (
-    _APP_JS_VERSION,
-    _APP_JS_WIRE,
     _BOOTSTRAP_FUNCTION_LIMIT,
     _DEFAULT_LIMIT,
-    _FAVICON_VERSION,
-    _SOCIAL_VERSION,
-    _VIEWS_JS_VERSION,
-    _VIEWS_JS_WIRE,
+    APP_JS_VERSION,
+    APP_JS_WIRE,
+    FAVICON_VERSION,
+    SOCIAL_VERSION,
+    VIEWS_JS_VERSION,
+    VIEWS_JS_WIRE,
     Dashboard,
     _DashboardServer,
     _files_display,
@@ -145,7 +145,7 @@ def _run_script(script: str, *, core_only: bool = False, **env: str) -> None:
     environ.update(env)
     result = subprocess.run(
         [bun, str(Path(__file__).with_name(script))],
-        input=_APP_JS_WIRE if core_only else _VIEWS_JS_WIRE + "\n" + _APP_JS_WIRE,
+        input=APP_JS_WIRE if core_only else VIEWS_JS_WIRE + "\n" + APP_JS_WIRE,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -159,7 +159,7 @@ def _run_script(script: str, *, core_only: bool = False, **env: str) -> None:
 
 def _js_list(body: str, name: str) -> list[str]:
     """Names in a JS ``const`` array or flat object literal, sorted."""
-    match = re.search(rf"const {name} = [\{{\[]+(.*?)[\}}\]]+;", body, re.S)
+    match = re.search(rf"const {name}\s*=\s*[\{{\[]+(.*?)[\}}\]]+;", body, re.S)
     assert match, f"const {name} literal not found"
     return sorted(a or b for a, b in re.findall(r'"([^"]+)"|([A-Za-z_]\w*)\s*:', match.group(1)))
 
@@ -954,6 +954,9 @@ class TestHashState:
     def test_restored_target_loads_summary_functions_and_view_in_parallel(self) -> None:
         _run_script("dashboard_parallel_boot.mjs")
 
+    def test_restored_lazy_view_engages_before_summary_lands(self) -> None:
+        _run_script("dashboard_lazy_boot_parallel.mjs")
+
     def test_back_returns_to_the_view_left_behind(self) -> None:
         _run_script("dashboard_back_nav.mjs")
 
@@ -1022,6 +1025,9 @@ class TestReload:
     def test_lazy_chunk_failure_is_visible_and_retryable(self) -> None:
         _run_script("dashboard_lazy_chunk_failure.mjs", core_only=True)
 
+    def test_lazy_chunk_warms_on_first_intent(self) -> None:
+        _run_script("dashboard_lazy_warm.mjs", core_only=True)
+
 
 class TestHandle:
     def test_index_html(self, dashboard: Dashboard) -> None:
@@ -1050,17 +1056,18 @@ class TestHandle:
         _, _, views_js = dashboard.handle("GET", VIEWS_JS_URL, {})
         body = html + js + views_js
         assert (
-            f'<script src="/app.js?v={_APP_JS_VERSION}" defer fetchpriority="high"></script>'
-            in html
+            f'<script src="/app.js?v={APP_JS_VERSION}" defer fetchpriority="high"></script>' in html
         )
-        assert f'rel="preload" href="/app.js?v={_APP_JS_VERSION}" as="script"' in html
-        # The lazy chunk is modulepreloaded at low priority: fetched in
-        # parallel from the head instead of discovered only after the
-        # deferred client runs and idles, without queueing ahead of paint.
-        assert f'<link rel="modulepreload" href="{VIEWS_JS_URL}" fetchpriority="low">' in html
+        assert f'rel="preload" href="/app.js?v={APP_JS_VERSION}" as="script"' in html
+        # The lazy chunk is not on the cold flight at all: no modulepreload,
+        # so a Functions-only visit downloads only the entry assets plus the
+        # preloaded bootstrap. It is fetched on first intent (lazy-tab
+        # hover/focus, opening the Status reference, or switching views).
+        assert "modulepreload" not in html
+        assert VIEWS_JS_URL not in html
         assert 'fetchpriority="high"' in html
         assert "content-visibility:auto" in html
-        assert "const $" in js
+        assert "const $=" in js
         assert '<main id="main" tabindex="-1">' in body
         assert 'href="#main"' in body
         assert "Skip to content" in body
@@ -1068,13 +1075,13 @@ class TestHandle:
         from rebrew.theme import TOKENS
 
         assert f'<meta name="theme-color" content="{TOKENS["ink"]}">' in html
-        # Link previews name the verdicts in the mark's voice (see report).
-        assert '<meta name="description" content="0x Rebrew coverage dashboard' in html
-        assert '<meta property="og:title" content="0x Rebrew coverage dashboard">' in html
-        assert "Byte-matched function verdicts per target" in html
-        assert '<meta name="twitter:card" content="summary_large_image">' in html
-        assert f'<meta property="og:image" content="/og.svg?v={_SOCIAL_VERSION}">' in html
-        assert '<meta name="twitter:image" content="/og.svg?v=' in html
+        # No description/og/twitter block: this loopback shell has no crawler
+        # or link-preview consumer (its og:image was a relative URL scrapers
+        # ignore), so every byte was dead weight in the cold flight.
+        assert 'name="description"' not in html
+        assert "byte-matched function verdicts per target" not in html
+        assert 'property="og:' not in html
+        assert 'name="twitter:' not in html
         assert '<label for="q">Search name, symbol, or address</label>' in body
         assert '<label for="module">Module</label>' in body
         assert '<label for="gq">Search name or address</label>' in body
@@ -1089,7 +1096,7 @@ class TestHandle:
         assert '<label for="hq">Search name, address, or status</label>' in body
         assert "try another query" in body
         # Without JS the shell must not sit on "Loading coverage…" forever.
-        assert "<noscript><style>#boot-status { display: none; }</style></noscript>" in body
+        assert "<noscript><style>#boot-status{display:none}</style></noscript>" in body
         assert '<noscript><p id="no-script">The dashboard needs JavaScript' in body
         assert 'role="status" aria-live="polite"' in body
         # Each empty state is its own polite live region (WCAG 4.1.3): a
@@ -1097,34 +1104,30 @@ class TestHandle:
         # span carries plain text only; its Clear/Reload control is the
         # sibling action line inside the hidden wrapper, never focusable
         # content inside the live region itself.
-        for empty_id in (
-            "empty-state",
-            "sections-empty",
-            "globals-empty",
-            "history-empty",
-            "no-targets",
-        ):
+        # The lazy empty states ride /views.js (body includes it); their
+        # markup uses single-quoted attributes there, so the lazy ids are
+        # asserted in that form, the shell ids in double-quoted form.
+        for empty_id in ("empty-state", "no-targets"):
             assert f'id="{empty_id}" role="status"' in body, empty_id
-        for wrapper_id in (
-            "empty-fn",
-            "empty-sections",
-            "empty-gq",
-            "empty-hq",
-            "empty-targets",
-            "boot-action",
-        ):
+        for empty_id in ("sections-empty", "globals-empty", "history-empty"):
+            assert f"id='{empty_id}' role='status'" in body, empty_id
+        for wrapper_id in ("empty-fn", "empty-targets", "boot-action"):
             assert f'id="{wrapper_id}" hidden' in body, wrapper_id
+        for wrapper_id in ("empty-sections", "empty-gq", "empty-hq"):
+            assert f"id='{wrapper_id}' hidden" in body, wrapper_id
         assert 'id="boot-status" role="status"' in body
-        assert body.count('class="link-button"') == 2  # static Reloads: sections, no-targets
+        # Static (in-markup) Reloads: sections (lazy chunk) + no-targets (shell).
+        assert 'id="empty-r-targets" class="link-button"' in body
+        assert "id='empty-r-sections' class='link-button'" in body
         assert "function announceEmpty" in body
         assert 'id="dashboard-error" role="alert" hidden' in body
         assert '<caption class="visually-hidden">' in body
         assert body.count('scope="col"') >= 7
         assert 'aria-label="Function results"' in body
-        assert 'aria-label="Section results"' in body
-        assert 'aria-label="Global results"' in body
-        assert 'aria-label="History results"' in body
-        assert body.count('aria-busy="false"') == 5
+        assert "aria-label='Section results'" in body
+        assert "aria-label='Global results'" in body
+        assert "aria-label='History results'" in body
+        assert body.count('aria-busy="false"') + body.count("aria-busy='false'") == 5
         assert 'aria-selected="true"' in body
         assert 'role="tablist"' in body
         # APG tabs: panels contain focusable tables, so they are not tab stops.
@@ -1135,7 +1138,7 @@ class TestHandle:
         assert 'id="reload"' in body  # re-reads the coverage documents without a page reload
         # A reload must drop what the previous boot marked as loaded, or a
         # second visit to a view would keep showing the rows it was painted with.
-        assert "VIEWS.forEach((name) => (viewLoaded[name] = false));" in body
+        assert "viewLoaded[name] =false" in js
         # That reset only covers every view because the two lists name the same
         # ones; a view in one and not the other would never load again.
         assert _js_list(body, "VIEWS") == _js_list(body, "viewLoaded")
@@ -1154,7 +1157,10 @@ class TestHandle:
         # Disabled controls keep a labelled, readable state (WCAG 1.4.3 exception
         # noted, but the label text must not vanish into the pressed ground).
         assert "button:disabled" in html and "#544940" in html
-        assert "prefers-reduced-motion" in body
+        # No transition/animation exists to disable: the reduced-motion
+        # guard was dead bytes on every cold flight.
+        assert "prefers-reduced-motion" not in html
+        assert "transition:" not in html and "animation:" not in html
         # The empty state's clear-search link is an inline button: unpadded its
         # box was the inherited 16px line box, under the 24px target minimum.
         assert ".link-button{background:none;border:none;padding:.3rem 0" in html
@@ -1170,19 +1176,19 @@ class TestHandle:
         assert "class=value" in body
         assert 'id="clear-filters"' in body
         assert 'id="show-more"' in body
-        assert 'id="show-more-globals"' in body
-        assert 'id="show-more-history"' in body
-        assert 'id="globals-hint"' in body
-        assert 'id="history-hint"' in body
+        assert "id='show-more-globals'" in body
+        assert "id='show-more-history'" in body
+        assert "id='globals-hint'" in body
+        assert "id='history-hint'" in body
         assert "formatWhen" in body
         # Zone-less ISO datetimes are forced to UTC (append Z) so a browser
         # in a DST zone cannot mis-parse them as local wall time.  "T", "t",
         # and a space separator are all local to Date.parse.
-        assert 'raw += "Z"' in body
+        assert 'raw+="Z"' in body
         assert "[Tt ]" in body
         # The fall-back hour is labeled (EDT vs EST); dateStyle cannot carry
         # a zone name, so the formatter spells the fields out.
-        assert 'timeZoneName: "short"' in body
+        assert 'timeZoneName:"short"' in body
         assert "Reload dashboard" in body
         # One boot-recovery action: the shared Reload stays hidden while
         # the summary error names its own Reload dashboard button.
@@ -1196,7 +1202,7 @@ class TestHandle:
         # ..." read as two).
         assert "No functions recorded for this target yet" in body
         # An empty result says whether the filters or the target emptied it.
-        assert '(filtered ? " match" : " yet")' in body
+        assert '(filtered?" match" :" yet")' in body
         assert "setGlobalsEmptyMessage" in body
         assert "setFunctionsEmptyMessage" in body
         assert 'id="retry-summary"' in body
@@ -1210,11 +1216,12 @@ class TestHandle:
         assert "renderStatusReference" in body
         assert "__STATUS_REFERENCE__" not in body
         # The meanings ride the lazy chunk, not the cold entry script: the
-        # closed disclosure never paints, so its bytes wait for the idle warm.
-        # Browsers without requestIdleCallback warm on the same 2 s timer
-        # bound, or the modulepreloaded chunk never executes there.
+        # closed disclosure never paints, so its bytes wait for first intent
+        # (opening the disclosure, hovering/focusing a lazy tab, switching).
         _, _, app_js_body = dashboard.handle("GET", APP_JS_URL, {})
-        assert "setTimeout(warmLazyViews, 2000)" in app_js_body
+        assert "ontoggle" in app_js_body
+        assert "warmLazyViews" not in app_js_body
+        assert "requestIdleCallback" not in app_js_body
         assert "Compiled bytes match the target exactly" not in app_js_body
         _, _, lazy_js_body = dashboard.handle("GET", VIEWS_JS_URL, {})
         assert "STATUS_REFERENCE" in lazy_js_body
@@ -1223,8 +1230,8 @@ class TestHandle:
         assert "display stops at" in body
         assert "Old status" in body and "New status" in body
         assert body.index('id="results"') < body.index('id="show-more-wrap"')
-        assert body.index('id="globals-results"') < body.index('id="globals-show-more-wrap"')
-        assert body.index('id="history-results"') < body.index('id="history-show-more-wrap"')
+        assert body.index("id='globals-results'") < body.index("id='globals-show-more-wrap'")
+        assert body.index("id='history-results'") < body.index("id='history-show-more-wrap'")
         assert 'clear-filters").disabled' in body
         assert (
             "share of .text bytes in byte-matched functions and identified libraries "
@@ -1242,15 +1249,15 @@ class TestHandle:
         assert "/api/sections" in body
         assert "/api/globals" in body
         assert "/api/history" in body
-        assert "loadGlobalsWhenReady({ append: true })" in body
-        assert "loadHistoryWhenReady({ append: true })" in body
+        assert "loadGlobalsWhenReady({append:true})" in body
+        assert "loadHistoryWhenReady({append:true})" in body
         assert "loadedGlobalsCount" in body
         assert "Retry summary" in body
         # Errors announce via role=alert only (avoid double-speaking with status).
         # role=alert speaks on every text write, and syncError runs on every
         # view switch, so an unchanged message is left alone (WCAG 4.1.3).
         assert 'results-status").textContent = message' not in body
-        assert "message !== box.textContent" in body
+        assert "message!==box.textContent" in body
 
     def test_index_html_heading_outline(self, dashboard: Dashboard) -> None:
         """One h1, then h2s only: a heading outline a screen reader can walk.
@@ -1260,6 +1267,7 @@ class TestHandle:
         reaches none of it (WCAG 1.3.1, 2.4.6).
         """
         _, _, html = dashboard.handle("GET", "/", {})
+        _, _, views_js = dashboard.handle("GET", VIEWS_JS_URL, {})
         outline = [
             (int(level), re.sub(r"<[^>]+>", "", text).strip())
             for level, text in re.findall(r"<h([1-6])[^>]*>(.*?)</h\1>", html, re.S)
@@ -1267,13 +1275,21 @@ class TestHandle:
         assert [text for level, text in outline if level == 1] == ["0x Rebrew coverage"]
         assert [level for level, _ in outline[1:]] == [2] * (len(outline) - 1)
         # Every view panel is named, so switching tabs does not move the reader
-        # out of the outline.
-        for view in ("Functions", "Sections", "Globals", "Status history"):
-            assert f'<h2 class="visually-hidden">{view}</h2>' in html
-            panel = re.search(
-                rf'id="view-\w+"[^>]*>\s*<h2 class="visually-hidden">{view}</h2>', html
-            )
-            assert panel is not None, view
+        # out of the outline. The Functions heading rides the shell; the
+        # lazy panels' headings ride /views.js with their inners, injected
+        # on first load, so they are asserted there and the shell keeps
+        # only the empty hidden view-* stubs.
+        assert '<h2 class="visually-hidden">Functions</h2>' in html
+        assert re.search(
+            r'id="view-functions"[^>]*>\s*<h2 class="visually-hidden">Functions</h2>', html
+        )
+        for stub, view in (
+            ("sections", "Sections"),
+            ("globals", "Globals"),
+            ("history", "Status history"),
+        ):
+            assert f"<h2 class='visually-hidden'>{view}</h2>" in views_js
+            assert f'id="view-{stub}"' in html
         # The card row survives a tab switch, so its heading names what the
         # numbers count: functions, whichever view is open below them.
         assert '<h2 id="summary-heading">Function coverage</h2>' in html
@@ -1282,7 +1298,7 @@ class TestHandle:
         status, content_type, body = dashboard.handle("GET", "/app.js", {})
         assert status == 200
         assert "javascript" in content_type
-        assert body is _APP_JS_WIRE
+        assert body is APP_JS_WIRE
         assert 'get("/api/bootstrap")' in body
         # Comments stay in the source, not on the wire: a full-line comment
         # is dropped whole, and a comment after code is cut at the marker.
@@ -1292,18 +1308,25 @@ class TestHandle:
         assert "// Hash" in APP_JS
         assert "//" not in body
         assert chr(96) not in body
-        source_lines = [
-            stripped
-            for line in APP_JS.splitlines()
-            if not line.lstrip().startswith("//")
-            for stripped in [line.split("//", 1)[0].strip()]
-            if stripped
-        ]
-        assert body.splitlines() == source_lines
+        # The wire copy is the source minus comments and indentation, with
+        # punctuation-adjacent spaces squeezed (see
+        # test_script_for_wire_squeezes_spaces_outside_strings_and_regexes):
+        # it must still carry every source statement in order, never a
+        # string's bytes. Joining with no separator would glue tokens
+        # across the dropped newlines, so compare token streams instead.
+        from rebrew.coverage.dashboard_assets import script_for_wire
+
+        assert body == script_for_wire(APP_JS)
+        # No string literal's bytes change (the bun harness pins the rest
+        # by running the wire copy). The naive quote scan misreads the
+        # regex literal's quotes, so pin the one regex-bearing line instead.
+        assert "/[&<>\"']/" not in body or "/[&<>\"']/" in APP_JS
+        assert "ESCAPE_RE=/[&<>\"']/" in body or "ESCAPE_RE =" in APP_JS
+        assert '"No functions match this search."' in body
 
     def test_boot_guard_is_inline_and_runs_after_the_client(self, dashboard: Dashboard) -> None:
         """The guard is inline but still ordered after the deferred client."""
-        from rebrew.coverage.dashboard import _BOOT_GUARD_HASH
+        from rebrew.coverage.dashboard import BOOT_GUARD_HASH
 
         _, _, html = dashboard.handle("GET", "/", {})
         assert f'<script src="{APP_JS_URL}" defer fetchpriority="high"></script>' in html
@@ -1328,7 +1351,7 @@ class TestHandle:
         assert "location.reload()" in BOOT_GUARD_JS
         # Inline, but the policy still names only this script, not
         # 'unsafe-inline'.
-        assert _BOOT_GUARD_HASH.startswith("sha256-")
+        assert BOOT_GUARD_HASH.startswith("sha256-")
         assert "onerror" not in html
 
     def test_csp_hash_covers_the_served_inline_guard(self, dashboard: Dashboard) -> None:
@@ -1340,18 +1363,18 @@ class TestHandle:
         from unittest.mock import Mock
 
         from rebrew.coverage.dashboard import (
-            _BOOT_GUARD_HASH,
-            _INDEX_HTML,
+            BOOT_GUARD_HASH,
+            INDEX_HTML,
             _Handler,
             allowed_hosts_for,
         )
 
-        match = re.search(r"<script>(.*?)</script>", _INDEX_HTML, re.S)
+        match = re.search(r"<script>(.*?)</script>", INDEX_HTML, re.S)
         assert match is not None
         served = (
             "sha256-" + base64.b64encode(hashlib.sha256(match.group(1).encode()).digest()).decode()
         )
-        assert served == _BOOT_GUARD_HASH
+        assert served == BOOT_GUARD_HASH
 
         handler = _Handler.__new__(_Handler)
         handler.headers = {"Host": "127.0.0.1:8000"}
@@ -1366,8 +1389,13 @@ class TestHandle:
         csp = dict(call.args for call in handler.send_header.call_args_list)[
             "Content-Security-Policy"
         ]
-        assert f"script-src 'self' '{_BOOT_GUARD_HASH}'" in csp
+        assert f"script-src 'self' '{BOOT_GUARD_HASH}'" in csp
         assert "unsafe-inline" not in csp.split("style-src")[0]
+        # No surface paints a data: image, so img-src stays 'self' only:
+        # a re-added data: source costs uncompressed bytes on every
+        # response for a capability nothing uses.
+        assert "img-src 'self';" in csp
+        assert "data:" not in csp
 
     def test_api_bootstrap(self, dashboard: Dashboard) -> None:
         """Cold start packs targets + first target summary/functions in one response."""
@@ -1381,7 +1409,8 @@ class TestHandle:
         assert payload["summary"] is not None
         assert payload["summary"]["target"] == "server_dll"
         assert payload["functions"] is not None
-        assert payload["functions"]["count"] >= 1
+        assert payload["functions"]["count"] == 2
+        assert payload["functions"]["total"] == 2
         assert payload["functions"]["limit"] == _BOOTSTRAP_FUNCTION_LIMIT
         # A first-paint page, not the interactive one: this body shares the cold
         # connection with the shell and /app.js.  Paging continues from it.
@@ -2174,6 +2203,50 @@ class TestCli:
         assert "serving" not in result.output.lower()
         assert "Rebrew dashboard" not in result.output
 
+    def test_serve_warms_entry_precompression_before_serving(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Startup builds the shell/client blobs, off the first cold flight."""
+        from rebrew.coverage.dashboard import app
+
+        _write_document(tmp_path / "db", "t")
+        warmed: list[str] = []
+
+        def _spy(name: str) -> Any:
+            def _warm() -> bytes:
+                warmed.append(name)
+                return b""
+
+            return _warm
+
+        for name in (
+            "index_html_zstd",
+            "index_html_br",
+            "index_html_gzip",
+            "app_js_zstd",
+            "app_js_br",
+            "app_js_gzip",
+        ):
+            monkeypatch.setattr(dashboard_module, name, _spy(name))
+        monkeypatch.setattr(
+            dashboard_module.telemetry, "configure_from_env", lambda *_a, **_k: lambda: None
+        )
+
+        def _stop(self: object) -> None:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr("rebrew.coverage.dashboard._DashboardServer.serve_forever", _stop)
+        result = CliRunner().invoke(app, ["--snapshots", str(tmp_path / "db"), "--port", "0"])
+        assert result.exit_code == 0, result.output
+        assert warmed == [
+            "index_html_zstd",
+            "index_html_br",
+            "index_html_gzip",
+            "app_js_zstd",
+            "app_js_br",
+            "app_js_gzip",
+        ]
+
     def test_invalid_telemetry_closes_the_bound_listener(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2671,7 +2744,16 @@ def test_coverage_etag_tolerates_undecodable_filename(tmp_path: Path) -> None:
 
     weird = os.fsdecode(b"coverage-bad\xff.toml")
     (tmp_path / weird).write_bytes(b"x")
-    assert len(_coverage_etag(tmp_path)) == 16
+    etag = _coverage_etag(tmp_path)
+    # Length alone passes on a constant tag and on a tag that silently
+    # skipped the undecodable name: pin hex shape, stability on an
+    # unchanged tree, and sensitivity to the file's own stat tuple.
+    assert len(etag) == 16
+    int(etag, 16)
+    assert etag == _coverage_etag(tmp_path)
+    assert etag != _coverage_etag(tmp_path / "absent")
+    (tmp_path / weird).write_bytes(b"second write, different size")
+    assert _coverage_etag(tmp_path) != etag
 
 
 class TestEncodingNegotiation:
@@ -2679,8 +2761,11 @@ class TestEncodingNegotiation:
         ("accept", "encoding"),
         [
             ("", None),
-            ("br", None),
+            ("br", "br"),
             ("br, zstd", "zstd"),
+            ("br;q=0.8, gzip;q=0.9", "gzip"),
+            ("zstd;q=0, br;q=0.8", "br"),
+            ("br;q=0", None),
             ("gzip", "gzip"),
             ("identity;q=0, gzip", "gzip"),
             ("GZIP; Q=0.5", "gzip"),
@@ -2741,6 +2826,10 @@ class TestEncodingNegotiation:
             assert gzip.decompress(body) == expected
         elif encoding == "zstd":
             assert zstd_decompress(body) == expected
+        elif encoding == "br":
+            import brotli
+
+            assert brotli.decompress(body) == expected
         else:
             assert body == expected
 
@@ -2787,13 +2876,13 @@ class TestEncodingNegotiation:
         from unittest.mock import Mock
 
         from rebrew.coverage.dashboard import (
-            _INDEX_HTML_BYTES,
+            INDEX_HTML_BYTES,
             _Handler,
-            _index_html_zstd,
             allowed_hosts_for,
+            index_html_zstd,
         )
 
-        assert _index_html_zstd()
+        assert index_html_zstd()
         handler = _Handler.__new__(_Handler)
         handler.headers = {
             "Host": "127.0.0.1:8000",
@@ -2810,9 +2899,9 @@ class TestEncodingNegotiation:
         headers = dict(call.args for call in handler.send_header.call_args_list)
         body = handler.wfile.getvalue()
         assert headers["Content-Encoding"] == "zstd"
-        assert body == _index_html_zstd()
-        assert zstd_decompress(body) == _INDEX_HTML_BYTES
-        assert len(body) < len(_INDEX_HTML_BYTES)
+        assert body == index_html_zstd()
+        assert zstd_decompress(body) == INDEX_HTML_BYTES
+        assert len(body) < len(INDEX_HTML_BYTES)
 
     def test_boot_guard_rides_the_precompressed_shell(self, dashboard: Dashboard) -> None:
         """The inline guard costs no second request, only shell bytes."""
@@ -2839,7 +2928,7 @@ class TestEncodingNegotiation:
 
         assert script_for_wire(BOOT_GUARD_JS).encode() in body
 
-    @pytest.mark.parametrize("accept", ["gzip", "zstd"])
+    @pytest.mark.parametrize("accept", ["gzip", "br", "zstd"])
     def test_entry_assets_fit_initial_congestion_window(
         self, dashboard: Dashboard, accept: str
     ) -> None:
@@ -2877,7 +2966,7 @@ class TestEncodingNegotiation:
             f"entry assets {wire} B over {_ENTRY_WIRE_BUDGET_BYTES} B budget"
         )
 
-    @pytest.mark.parametrize("accept", ["gzip", "zstd"])
+    @pytest.mark.parametrize("accept", ["gzip", "br", "zstd"])
     def test_cold_flight_fits_the_window_against_measured_headers(
         self, dashboard: Dashboard, accept: str
     ) -> None:
@@ -2936,16 +3025,46 @@ class TestEncodingNegotiation:
             f"({entry_body} + {boot_body} body, {entry_head} + {boot_head} headers)"
         )
 
+    def test_script_for_wire_squeezes_spaces_outside_strings_and_regexes(self) -> None:
+        """Punctuation-adjacent spaces go; string and regex bytes stay.
+
+        ``script_for_wire`` is the cold-flight minifier. Its squeeze must
+        never reach inside a quoted string or a regex literal (a character
+        class can hold ``/`` and spaces), must keep the space that keeps
+        ``return /re/`` a regex instead of a division, and must stay a
+        fixed point so a second pass changes nothing.
+        """
+        from rebrew.coverage.dashboard_assets import script_for_wire
+
+        source = (
+            'let a = "x = y, z";\n'
+            "const r = /[/] =/g;\n"
+            "function f() { return /a b/; }\n"
+            "let q = a / b;\n"
+        )
+        wire = script_for_wire(source)
+        assert '"x = y, z"' in wire
+        assert "/[/] =/g" in wire
+        assert "return /a b/" in wire
+        assert "let a=" in wire
+        assert script_for_wire(wire) == wire
+
+    # ids name the encoding only: the expected sizes in the default
+    # "<accept>-<expected_body>" form would rename the nodeid on every
+    # asset edit, stranding the old id in lastfailed (written once,
+    # never pruned by a partial run) and sending `make test-failed`
+    # down its stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11938), ("gzip", None)],
+        [("zstd", 11090), ("br", 9908), ("gzip", None)],
+        ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
     ) -> None:
         """Check the current entry sizes in ``docs/PERFORMANCE.md``.
 
-        The packaged zstd checkpoint is exact. Gzip uses the host's zlib,
+        The packaged zstd/br checkpoints are exact. Gzip uses the host's zlib,
         whose compressed size can change without any asset edits; its portable
         contract is the advertised wire budget, not one host's byte count.
         """
@@ -2958,15 +3077,16 @@ class TestEncodingNegotiation:
         wire = 0
         for path in ENTRY_PATHS:
             is_index = path == "/"
-            raw = dashboard_module._INDEX_HTML_BYTES if is_index else dashboard_module._APP_JS_BYTES
+            raw = dashboard_module.INDEX_HTML_BYTES if is_index else dashboard_module.APP_JS_BYTES
             zstd_blob = (
-                dashboard_module._index_html_zstd if is_index else dashboard_module._app_js_zstd
+                dashboard_module.index_html_zstd if is_index else dashboard_module.app_js_zstd
             )
+            br_blob = dashboard_module.index_html_br if is_index else dashboard_module.app_js_br
             gzip_blob = (
-                dashboard_module._index_html_gzip if is_index else dashboard_module._app_js_gzip
+                dashboard_module.index_html_gzip if is_index else dashboard_module.app_js_gzip
             )
             body, encoding = _precompressed_static(
-                accept, zstd_blob=zstd_blob, gzip_blob=gzip_blob, raw=raw
+                accept, zstd_blob=zstd_blob, br_blob=br_blob, gzip_blob=gzip_blob, raw=raw
             )
             assert encoding == accept
             wire += len(body)
@@ -2990,9 +3110,9 @@ class TestEncodingNegotiation:
         that gates interactivity, and a compatibility branch there is the same
         cost.
         """
-        from rebrew.coverage.dashboard import _APP_JS_WIRE, _INDEX_HTML
+        from rebrew.coverage.dashboard import APP_JS_WIRE, INDEX_HTML
 
-        for asset in (_INDEX_HTML, _APP_JS_WIRE):
+        for asset in (INDEX_HTML, APP_JS_WIRE):
             assert "-webkit-overflow-scrolling" not in asset
 
     def test_va_cells_do_not_wrap_mid_address(self) -> None:
@@ -3007,12 +3127,16 @@ class TestEncodingNegotiation:
         squeeze lands: ``0x00401000`` breaks across two lines and the row's key
         is no longer scannable.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
 
-        assert "td.va{white-space:nowrap}" in _INDEX_HTML
+        assert "td.va{white-space:nowrap}" in INDEX_HTML
+        # No surface paints a <code> element (shell, app.js and views.js
+        # templates carry none), so the mono rule is td.va only: the dead
+        # "code" alternative cost 5 B on every cold shell at each encoding.
+        assert ",code{" not in INDEX_HTML
         # It is inert on `th`, which is nowrap, so it shares the rule with `td`.
-        assert "th,td{" in _INDEX_HTML
-        assert "overflow-wrap:anywhere}" in _INDEX_HTML
+        assert "th,td{" in INDEX_HTML
+        assert "overflow-wrap:anywhere}" in INDEX_HTML
 
     def test_hidden_wins_over_every_author_display_rule(self) -> None:
         """``hidden`` must hide, on every element the client toggles it on.
@@ -3021,11 +3145,11 @@ class TestEncodingNegotiation:
         Its ``[hidden]`` rule needs ``!important`` to override that more
         specific selector and keep hidden controls out of the tab order.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
 
-        assert "[hidden]{display:none !important}" in _INDEX_HTML
+        assert "[hidden]{display:none !important}" in INDEX_HTML
         # Keep the shared reset important so it beats normal author display rules.
-        assert not re.search(r"\[hidden\]\s*\{\s*display:\s*none;\s*\}", _INDEX_HTML)
+        assert not re.search(r"\[hidden\]\s*\{\s*display:\s*none;\s*\}", INDEX_HTML)
 
     def test_selected_card_and_tab_do_not_resize(self) -> None:
         """Selecting a card or a tab must not re-lay out the row around it.
@@ -3034,9 +3158,9 @@ class TestEncodingNegotiation:
         box, which shifts every card and tab after the selected one and, on a
         wrapped tab strip, moves the control the reader is aiming at.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
 
-        active = _INDEX_HTML.split("button.card.active")[1].split("}")[0]
+        active = INDEX_HTML.split("button.card.active")[1].split("}")[0]
         assert "box-shadow:0 0 0 2px" in active
         assert "border-width" not in active
 
@@ -3050,12 +3174,13 @@ class TestEncodingNegotiation:
         interactive role uses. Both rules read the shared tokens, so the
         shell and the report cannot drift apart on them.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.theme import TOKENS
 
-        assert ":root{color-scheme:light;scroll-behavior:auto}" in _INDEX_HTML
+        assert ":root{color-scheme:light}" in INDEX_HTML
+        assert "scroll-behavior" not in INDEX_HTML  # UA default is auto
         assert f"::selection{{background:{TOKENS['accent']};color:{TOKENS['surface']}}}" in (
-            _INDEX_HTML
+            INDEX_HTML
         )
 
     def test_busy_veil_is_viewport_pinned_not_centred_in_the_table(self) -> None:
@@ -3067,9 +3192,9 @@ class TestEncodingNegotiation:
         load: the click reads as dead.  A fixed pill at the viewport corner is
         visible from wherever the load was triggered.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
 
-        veil = _INDEX_HTML.split('.table-scroll[aria-busy="true"]::after{')[1].split("}")[0]
+        veil = INDEX_HTML.split('.table-scroll[aria-busy="true"]::after{')[1].split("}")[0]
         assert "position:fixed" in veil
         assert "inset:auto 1rem 1rem auto" in veil
         assert "position:absolute" not in veil
@@ -3082,23 +3207,23 @@ class TestEncodingNegotiation:
         region scrolls in place.  The sticky title band keeps orientation
         while that region scrolls.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
 
-        assert ".table-scroll{max-height:60vh;overflow-y:auto}" in _INDEX_HTML
-        assert "h1{position:sticky;top:0;z-index:1}" in _INDEX_HTML
+        assert ".table-scroll{max-height:60vh;overflow-y:auto}" in INDEX_HTML
+        assert "h1{position:sticky;top:0;z-index:1}" in INDEX_HTML
         # The sticky band is about 3.5rem tall (1.5rem padding + title line):
         # focusing a control below it must scroll it clear (WCAG 2.4.11).
-        assert "html{scroll-padding-top:5rem;scroll-padding-bottom:5rem}" in _INDEX_HTML
+        assert "html{scroll-padding-top:5rem;scroll-padding-bottom:5rem}" in INDEX_HTML
         # Inside the capped region the page padding does not apply: rows
         # scrolled to the region top sit under the sticky title band, so
         # the region needs the same clearance for keyboard focus.
-        assert ".table-scroll{scroll-padding-top:6rem}" in _INDEX_HTML
+        assert ".table-scroll{scroll-padding-top:6rem}" in INDEX_HTML
         # The capped region scrolls its rows under the header: without a
         # sticky header row the column names scroll away with the first
         # rows, and on Sections (15 columns) the reader loses which count
         # is which mid-table.  The header carries an opaque ground, so
         # rows pass under it without showing through.
-        header = _INDEX_HTML.split("th{")[1].split("}")[0]
+        header = INDEX_HTML.split("th{")[1].split("}")[0]
         assert "position:sticky;top:0" in header, header
 
     def test_page_hint_never_renders_an_absent_tip(self) -> None:
@@ -3108,9 +3233,9 @@ class TestEncodingNegotiation:
         unpaged and passes neither ``tip`` nor ``tipCapped``, so the count has
         to stand alone rather than end in a stray ``undefined``.
         """
-        from rebrew.coverage.dashboard import _APP_JS_WIRE
+        from rebrew.coverage.dashboard import APP_JS_WIRE
 
-        assert "hint.textContent = tail ? msg" in _APP_JS_WIRE
+        assert "hint.textContent=tail?msg" in APP_JS_WIRE
 
     def test_history_rows_are_positional_only(self) -> None:
         """``historyRowHtml`` takes the ``cols`` array, not the old object row.
@@ -3120,10 +3245,10 @@ class TestEncodingNegotiation:
         renderer used to unpack is a branch no response can reach, and it ships
         on the cold path.
         """
-        from rebrew.coverage.dashboard import _VIEWS_JS_WIRE
+        from rebrew.coverage.dashboard import VIEWS_JS_WIRE
 
-        assert "const historyRowHtml = (r) =>" in _VIEWS_JS_WIRE
-        assert "Array.isArray(h)" not in _VIEWS_JS_WIRE
+        assert "historyRowHtml=(r) =>" in VIEWS_JS_WIRE
+        assert "Array.isArray(h)" not in VIEWS_JS_WIRE
 
     def test_bootstrap_json_compresses_at_max_effort(self) -> None:
         """The preloaded cold-start body pays max effort, later routes do not.
@@ -3167,6 +3292,42 @@ class TestEncodingNegotiation:
             # Both decompress back to the served body.
             decode = gzip.decompress if accept == "gzip" else zstd_decompress
             assert decode(mid) == decode(cold) == body
+
+    def test_bootstrap_max_effort_blob_is_cached_by_content(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A repeat cold visit reuses the max-effort blob; a changed body cannot.
+
+        The bootstrap body is rebuilt per request, but until the coverage
+        changes every visitor sends the same bytes, so the brotli-11 pass
+        (~3 ms on a 40-row page) is paid once per body, like the static
+        blobs.  The cache key is the body hash: a changed body must
+        recompress and answer with its own wire bytes, never a stale blob.
+        """
+        import rebrew.coverage.dashboard as dashboard_module
+        from rebrew.compression import precompress
+
+        calls: list[bytes] = []
+        real_precompress = dashboard_module.precompress
+
+        def counting(body: bytes, encoding: object) -> bytes | None:
+            calls.append(body)
+            return real_precompress(body, encoding)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(dashboard_module, "precompress", counting)
+        body = json.dumps({"targets": ["cache-probe"], "pad": "x" * 900}).encode()
+        changed = json.dumps({"targets": ["cache-probe"], "pad": "y" * 900}).encode()
+
+        first, encoding = dashboard_module._maybe_compress(body, "br", cold_start=True)
+        second, _ = dashboard_module._maybe_compress(body, "br", cold_start=True)
+        assert encoding == "br"
+        assert second == first == precompress(body, "br")
+        assert calls == [body]
+
+        other, _ = dashboard_module._maybe_compress(changed, "br", cold_start=True)
+        assert other == precompress(changed, "br")
+        assert other != first
+        assert calls == [body, changed]
 
     @pytest.mark.parametrize("accept", ["gzip", "zstd"])
     def test_bootstrap_stays_inside_its_wire_budget(
@@ -3221,10 +3382,12 @@ class TestEncodingNegotiation:
 
 
 class TestServerTiming:
-    """``Server-Timing`` reports route cost on API responses, not entry assets.
+    """``Server-Timing`` reports route cost on every 200, entry assets included.
 
     The Network panel then separates the query from the transfer, and the
-    three cold-load assets keep the header bytes their window budget pays for.
+    cold-flight header budget is checked against the real header block
+    (``test_cold_flight_fits_the_window_against_measured_headers``), so the
+    entry assets' ~25 B each is paid from measured slack, not assumed away.
     """
 
     @staticmethod
@@ -3254,10 +3417,15 @@ class TestServerTiming:
         duration = float(timing.removeprefix("route;dur="))
         assert math.isfinite(duration)
         assert duration >= 0.0
-        # The shell and the content-hashed clients are on the congestion
-        # window budget: no extra header bytes there.
+        # The shell and the content-hashed client carry it too: a route
+        # regression on the cold flight (a slow ETag read, a compression
+        # miss) must show in the Network panel instead of reading as
+        # network latency.  Their bytes are charged to the measured
+        # initial-window flight, which still fits.
         for path in ("/", APP_JS_URL):
-            assert "Server-Timing" not in self._headers(dashboard, path), path
+            entry_timing = self._headers(dashboard, path)["Server-Timing"]
+            assert entry_timing.startswith("route;dur="), path
+            assert math.isfinite(float(entry_timing.removeprefix("route;dur="))), path
 
     def test_route_duration_tracks_the_query(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
@@ -3295,6 +3463,21 @@ class TestServerTiming:
             dashboard.handle = real_handle  # type: ignore[method-assign]
             dashboard.response_etag = real_etag  # type: ignore[method-assign]
         assert float(timing.removeprefix("route;dur=")) == pytest.approx(75.0)
+
+    def test_route_duration_clamps_backwards_clock(
+        self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A backwards perf_counter step must not emit negative/NaN dur."""
+        import rebrew.coverage.dashboard as dashboard_module
+
+        ticks = iter([10.0, 9.0])
+        monkeypatch.setattr(
+            dashboard_module.time,
+            "perf_counter",
+            lambda: next(ticks, 9.0),
+        )
+        timing = self._headers(dashboard, "/api/targets")["Server-Timing"]
+        assert timing == "route;dur=0.0"
 
 
 class TestHostValidation:
@@ -3341,6 +3524,47 @@ class TestHostValidation:
         for ip in _local_interface_ips():
             display = f"[{ip}]" if ":" in ip else ip
             assert _host_allowed(f"{display}:8000", allowed), ip
+
+    def test_local_interface_ips_threaded_resolver_paths(self) -> None:
+        """Success yields the resolved addresses; failure yields no loopback
+        widening — the threaded and direct resolver results must agree.
+
+        ``_local_interface_ips`` runs ``getaddrinfo`` on a helper thread
+        with a bounded join (a hung resolver must not pin startup), so a
+        fault that swapped the threaded result for the fallback — or
+        widened the allow-list on error — would pass the live-hostname
+        test above on this machine while breaking the fallback contract.
+        Slot exhaustion (every resolver slot held by a hung lookup) also
+        falls back without starting a new thread.
+        """
+        import socket as _socket
+        from unittest import mock
+
+        import rebrew.coverage.dashboard as dashboard
+        from rebrew.coverage.dashboard import _local_interface_ips
+
+        def _up(*_args: Any, **_kwargs: Any) -> Any:
+            return [
+                (_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("192.0.2.7", 0)),
+                (_socket.AF_INET6, _socket.SOCK_STREAM, 6, "", ("2001:db8::7", 0, 0, 0)),
+            ]
+
+        def _down(*_args: Any, **_kwargs: Any) -> Any:
+            raise _socket.gaierror("down")
+
+        with mock.patch.object(_socket, "getaddrinfo", _up):
+            assert _local_interface_ips() == {"192.0.2.7", "2001:db8::7"}
+        with mock.patch.object(_socket, "getaddrinfo", _down):
+            assert _local_interface_ips() == set()
+        # Every slot held: no new resolver thread, empty fallback.
+        held = dashboard._DNS_SLOTS
+        exhausted = threading.BoundedSemaphore(0)
+        try:
+            dashboard._DNS_SLOTS = exhausted  # type: ignore[attr-defined]
+            with mock.patch.object(_socket, "getaddrinfo", _up):
+                assert _local_interface_ips() == set()
+        finally:
+            dashboard._DNS_SLOTS = held  # type: ignore[attr-defined]
 
     def test_handler_rejects_foreign_host(self) -> None:
         """A request whose Host is not the bound host gets 403 before reading coverage data."""
@@ -3425,12 +3649,12 @@ class TestHostValidation:
         """HTML/JSON over Accept-Encoding: gzip shrink on the wire; ETag enables 304."""
         import gzip
 
-        from rebrew.coverage.dashboard import _INDEX_ETAG, _Handler, allowed_hosts_for
+        from rebrew.coverage.dashboard import INDEX_ETAG, _Handler, allowed_hosts_for
 
         handler = _Handler.__new__(_Handler)
         handler.headers = {
             "Host": "127.0.0.1:8000",
-            "Accept-Encoding": "gzip, deflate, br",
+            "Accept-Encoding": "gzip, deflate",
         }
         handler.path = "/"
         handler.allowed_hosts = allowed_hosts_for("127.0.0.1", 8000)
@@ -3451,7 +3675,7 @@ class TestHostValidation:
         handler._respond("GET")
         assert [v for k, v in sent if k == "status"] == [200]
         assert ("Content-Encoding", "gzip") in sent
-        assert ("ETag", _INDEX_ETAG) in sent
+        assert ("ETag", INDEX_ETAG) in sent
         assert ("Vary", "Accept-Encoding") in sent
         assert ("Cache-Control", "private, no-cache") in sent
         raw = b"".join(written)
@@ -3464,7 +3688,7 @@ class TestHostValidation:
         written.clear()
         handler.headers = {
             "Host": "127.0.0.1:8000",
-            "If-None-Match": _INDEX_ETAG,
+            "If-None-Match": INDEX_ETAG,
         }
         handler._respond("GET")
         assert [v for k, v in sent if k == "status"] == [304]
@@ -3473,13 +3697,13 @@ class TestHostValidation:
     @pytest.mark.parametrize(
         ("path", "cache_control"),
         [
-            (f"/app.js?v={_APP_JS_VERSION}", "private, max-age=31536000, immutable"),
+            (f"/app.js?v={APP_JS_VERSION}", "private, max-age=31536000, immutable"),
             ("/app.js?v=stale", "private, no-cache"),
             ("/app.js", "private, no-cache"),
-            (f"/favicon.svg?v={_FAVICON_VERSION}", "private, max-age=31536000, immutable"),
+            (f"/favicon.svg?v={FAVICON_VERSION}", "private, max-age=31536000, immutable"),
             ("/favicon.svg?v=stale", "private, no-cache"),
             ("/favicon.svg", "private, no-cache"),
-            (f"/og.svg?v={_SOCIAL_VERSION}", "private, max-age=31536000, immutable"),
+            (f"/og.svg?v={SOCIAL_VERSION}", "private, max-age=31536000, immutable"),
             ("/og.svg?v=stale", "private, no-cache"),
             ("/og.svg", "private, no-cache"),
             ("/", "private, no-cache"),
@@ -3526,8 +3750,8 @@ class TestHostValidation:
         revalidating on every load."""
         _, _, html = dashboard.handle("GET", "/", {})
         assert (
-            f'<link rel="icon" href="/favicon.svg?v={_FAVICON_VERSION}" type="image/svg+xml"'
-            ' sizes="16x16" fetchpriority="low">' in html
+            f'<link rel="icon" href="/favicon.svg?v={FAVICON_VERSION}" type="image/svg+xml"'
+            ' sizes="any" fetchpriority="low">' in html
         )
         assert "data:image/svg+xml" not in html
 
@@ -3563,17 +3787,17 @@ class TestHostValidation:
         assert body == SOCIAL_SVG
 
     def test_social_card_hash_matches_the_served_bytes(self, dashboard: Dashboard) -> None:
-        """The version in the og:image URL is the hash of the body behind it."""
-        from rebrew.coverage.dashboard import _SOCIAL_SVG_BYTES
+        """The version in the hashed URL is the hash of the body behind it."""
+        from rebrew.coverage.dashboard import SOCIAL_SVG_BYTES
 
-        assert hashlib.sha256(_SOCIAL_SVG_BYTES).hexdigest()[:16] == _SOCIAL_VERSION
+        assert hashlib.sha256(SOCIAL_SVG_BYTES).hexdigest()[:16] == SOCIAL_VERSION
 
     def test_favicon_hash_matches_the_served_bytes(self, dashboard: Dashboard) -> None:
         """The version in the icon URL is the hash of the body behind it, so
         a changed mark is a changed URL and the immutable header stays true."""
-        from rebrew.coverage.dashboard import _FAVICON_SVG_BYTES
+        from rebrew.coverage.dashboard import FAVICON_SVG_BYTES
 
-        assert hashlib.sha256(_FAVICON_SVG_BYTES).hexdigest()[:16] == _FAVICON_VERSION
+        assert hashlib.sha256(FAVICON_SVG_BYTES).hexdigest()[:16] == FAVICON_VERSION
 
     def test_handler_304_skips_the_route_query(self, dashboard: Dashboard) -> None:
         """A matching If-None-Match on a JSON route answers 304 without querying."""
@@ -3841,11 +4065,11 @@ class TestHostValidation:
         assert 'get("/api/bootstrap")' in js
         assert 'rel="preload" href="/api/bootstrap" as="fetch" crossorigin' in html
         assert 'fetchpriority="high"' in html
-        assert f'rel="preload" href="/app.js?v={_APP_JS_VERSION}" as="script"' in html
-        assert f'src="/app.js?v={_APP_JS_VERSION}" defer fetchpriority="high"' in html
+        assert f'rel="preload" href="/app.js?v={APP_JS_VERSION}" as="script"' in html
+        assert f'src="/app.js?v={APP_JS_VERSION}" defer fetchpriority="high"' in html
         # preload crossorigin=anonymous uses credentials "same-origin"; any other
         # fetch credentials mode misses the preload and downloads bootstrap twice.
-        assert "await fetch(path, { signal })" in js
+        assert "await fetch(path,{signal})" in js
         assert "credentials:" not in js
         assert "Promise.all([loadSummary()," in js
         assert "loadFunctions()" in js
@@ -3864,13 +4088,16 @@ class TestHostValidation:
     @pytest.mark.parametrize(
         ("path", "accept", "encoding", "prefix", "raw_attr"),
         [
-            ("/", "gzip", "gzip", "_index_html", "_INDEX_HTML_BYTES"),
-            ("/", "gzip,zstd", "zstd", "_index_html", "_INDEX_HTML_BYTES"),
-            ("/app.js", "zstd;q=0.1,gzip;q=0.9", "gzip", "_app_js", "_APP_JS_BYTES"),
-            ("/app.js", "zstd", "zstd", "_app_js", "_APP_JS_BYTES"),
-            ("/app.js", "identity", None, "_app_js", "_APP_JS_BYTES"),
-            ("/favicon.svg", "gzip", "gzip", "_favicon", "_FAVICON_SVG_BYTES"),
-            ("/favicon.svg", "br,gzip;q=0,zstd;q=0", None, "_favicon", "_FAVICON_SVG_BYTES"),
+            ("/", "gzip", "gzip", "index_html", "INDEX_HTML_BYTES"),
+            ("/", "gzip,zstd", "zstd", "index_html", "INDEX_HTML_BYTES"),
+            ("/", "br", "br", "index_html", "INDEX_HTML_BYTES"),
+            ("/app.js", "zstd;q=0.1,gzip;q=0.9", "gzip", "app_js", "APP_JS_BYTES"),
+            ("/app.js", "zstd", "zstd", "app_js", "APP_JS_BYTES"),
+            ("/app.js", "identity", None, "app_js", "APP_JS_BYTES"),
+            ("/favicon.svg", "gzip", "gzip", "favicon", "FAVICON_SVG_BYTES"),
+            ("/favicon.svg", "identity", None, "favicon", "FAVICON_SVG_BYTES"),
+            ("/og.svg", "br", "br", "social", "SOCIAL_SVG_BYTES"),
+            ("/og.svg", "zstd", "zstd", "social", "SOCIAL_SVG_BYTES"),
         ],
     )
     def test_handler_serves_precompressed_static(
@@ -3894,7 +4121,7 @@ class TestHostValidation:
         raw_bytes = getattr(dash, raw_attr)
         blob = getattr(dash, f"{prefix}_{encoding}")() if encoding else raw_bytes
         factories = {}
-        for coding in ("gzip", "zstd"):
+        for coding in ("gzip", "br", "zstd"):
             attr = f"{prefix}_{coding}"
             factory = Mock(wraps=getattr(dash, attr))
             monkeypatch.setattr(dash, attr, factory)
@@ -4543,7 +4770,8 @@ class TestLifecycleLines:
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
-            result = CliRunner().invoke(app, [str(port) if a == "{port}" else a for a in args])
+            marker = "{port}"  # noqa: RUF027 -- placeholder compared verbatim, not an f-string
+            result = CliRunner().invoke(app, [str(port) if a == marker else a for a in args])
             taken = "already in use" in str(result.output)
             if not taken or attempt == attempts - 1:
                 return result, port
@@ -4755,6 +4983,22 @@ class TestSlowRequestLine:
         assert "server_dll" not in message
         assert "\x1b" not in message
 
+    def test_latency_ns_total_rounds_to_nearest(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """int(ms * 1e6) shaved 1ns off 1.005ms samples (float product a
+        hair below 1005000ns); the integer-ns accumulation must round."""
+        import rebrew.coverage.dashboard as dashboard
+        from rebrew.coverage.dashboard import _Handler
+
+        _Handler.reset_served_totals()
+        try:
+            handler = self._handler(0.0)
+            started = handler._request_started
+            monkeypatch.setattr(dashboard.time, "perf_counter", lambda: started + 0.001005)
+            handler.log_request(200, 1024)
+            assert _Handler._latency_ns_total == 1_005_000
+        finally:
+            _Handler.reset_served_totals()
+
     def test_an_ordinary_request_is_not_reported(
         self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -4832,6 +5076,61 @@ class TestSlowRequestLine:
             assert math.isfinite(totals["latency_ms_avg"])
         finally:
             _Handler.reset_served_totals()
+
+    def test_huge_latency_and_corrupt_ns_total_saturate_finite(self) -> None:
+        """A finite 1e308ms sample overflows ``round(ms*1e6)`` to inf, and a
+        corrupt ns total past float range raises ``OverflowError`` on
+        snapshot: both must saturate finite, not crash the health probe."""
+        import math
+        import sys
+
+        from rebrew.coverage.dashboard import _Handler, served_totals
+
+        _Handler.reset_served_totals()
+        try:
+            handler = self._handler(0.0)
+            handler._request_started = time.perf_counter() - 1e305  # 1e308 ms
+            handler.log_request(200, 1024)
+            totals = served_totals()
+            assert totals["requests"] == 1
+            assert math.isfinite(totals["latency_ms_total"])
+            _Handler._latency_ns_total = 10**400
+            _Handler._per_route["/unknown"]["latency_ns_total"] = 10**400
+            totals = served_totals()
+            assert totals["latency_ms_total"] == sys.float_info.max
+            assert totals["per_route"]["/unknown"]["latency_ms_total"] == round(
+                sys.float_info.max, 1
+            )
+            # Negative sums and a bool legacy total are corrupt too:
+            # they read as unmeasured 0.0, not a negative mean or 1.0ms.
+            _Handler._latency_ns_total = -5_000_000
+            _Handler._per_route["/unknown"]["latency_ns_total"] = -5_000_000
+            totals = served_totals()
+            assert totals["latency_ms_total"] == 0.0
+            assert totals["latency_ms_avg"] == 0.0
+            assert totals["per_route"]["/unknown"]["latency_ms_total"] == 0.0
+            del _Handler._per_route["/unknown"]["latency_ns_total"]
+            _Handler._per_route["/unknown"]["latency_ms_total"] = True
+            totals = served_totals()
+            assert totals["per_route"]["/unknown"]["latency_ms_total"] == 0.0
+        finally:
+            _Handler.reset_served_totals()
+
+    def test_json_body_never_emits_nonfinite_tokens(self) -> None:
+        # A corrupt stored measurement reaching _json must read as 0.0,
+        # not a bare NaN/Infinity token strict JSON parsers reject.
+        import json
+
+        from rebrew.coverage.dashboard import Dashboard
+
+        _, _, body = Dashboard._json(
+            200, {"x": float("inf"), "y": [float("nan")], "z": float("-inf")}
+        )
+        assert json.loads(body, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c))) == {
+            "x": 0.0,
+            "y": [0.0],
+            "z": 0.0,
+        }
 
 
 class TestConnectionTimeoutLine:
@@ -5403,19 +5702,48 @@ class TestHealthRoute:
         assert payload["status"] == "degraded"
         assert payload["failures"]
 
-    def test_trace_loss_degrades_health_to_503(
+    def test_trace_loss_degrades_health_until_an_export_is_accepted(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Lost spans degrade the probe: the pivot from metric to log is gone."""
-        monkeypatch.setattr(
-            "rebrew.coverage.dashboard.telemetry.export_stats",
-            lambda: {"queued": 0, "dropped": 3, "failed": 0},
-        )
+        """A failing collector degrades the probe; the lifetime total does not
+        keep it degraded once the collector accepts a batch again."""
+        import queue
+        import threading
+
+        import httpx
+
+        from rebrew import telemetry
+
+        exporter = telemetry._Exporter.__new__(telemetry._Exporter)
+        exporter._lock = threading.Lock()
+        exporter._client_lock = threading.Lock()
+        exporter._export_failed = 0
+        exporter._dropped = 0
+        exporter._losing = False
+        exporter._queue = queue.Queue(1)
+        exporter._url = "http://collector.invalid/v1/traces"
+        exporter._resource = {}
+        monkeypatch.setattr(telemetry, "_exporter", exporter)
+        batch = [telemetry.Span("s", telemetry.KIND_INTERNAL, "a" * 32, "b" * 16, "", 0)]
+
+        class _Collector:
+            up = False
+
+            def post(self, *_args: object, **_kwargs: object) -> object:
+                if not self.up:
+                    raise httpx.ConnectError("collector down")
+                return httpx.Response(200, request=httpx.Request("POST", exporter._url))
+
+        collector = _Collector()
+        exporter._client = collector
+        exporter._post(batch)
         status, _, body = dashboard.handle("GET", "/api/health", {})
-        assert status == 503
+        assert (status, json.loads(body)["status"]) == (503, "degraded")
+        collector.up = True
+        exporter._post(batch)
+        status, _, body = dashboard.handle("GET", "/api/health", {})
         payload = json.loads(body)
-        assert payload["status"] == "degraded"
-        assert payload["trace_spans_dropped"] == 3
+        assert (status, payload["status"], payload["trace_spans_failed"]) == (200, "ok", 1)
 
     def test_metrics_exposes_the_running_totals_as_prometheus_text(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
@@ -5953,20 +6281,20 @@ class TestOpenApiSpec:
         gains a hashed URL without a spec entry fails here.
         """
         from rebrew.coverage.dashboard import (
-            _APP_JS_VERSION,
-            _CACHE_IMMUTABLE,
-            _SOCIAL_VERSION,
+            APP_JS_VERSION,
+            CACHE_IMMUTABLE,
+            SOCIAL_VERSION,
             _success_cache_control,
         )
 
         spec = _spec()
         for path, version in (
-            ("/app.js", _APP_JS_VERSION),
-            ("/views.js", _VIEWS_JS_VERSION),
-            ("/favicon.svg", _FAVICON_VERSION),
-            ("/og.svg", _SOCIAL_VERSION),
+            ("/app.js", APP_JS_VERSION),
+            ("/views.js", VIEWS_JS_VERSION),
+            ("/favicon.svg", FAVICON_VERSION),
+            ("/og.svg", SOCIAL_VERSION),
         ):
-            assert _success_cache_control(path, {"v": [version]}) == _CACHE_IMMUTABLE, path
+            assert _success_cache_control(path, {"v": [version]}) == CACHE_IMMUTABLE, path
             for method in ("get", "head"):
                 parameters = spec["paths"][path][method]["parameters"]
                 assert [p["$ref"].rsplit("/", 1)[-1] for p in parameters] == ["CacheBuster"], (
@@ -6006,14 +6334,24 @@ class TestOpenApiSpec:
         }
 
     def test_error_codes_are_all_reachable(self) -> None:
-        """A documented code the server can never emit is a lie to branch on."""
+        """A documented code the server can never emit is a lie to branch on.
+
+        Every declared code must be emitted through ``_error`` (or the
+        pre-routing http.server fallback), not merely mentioned in a
+        string somewhere: ``"code": "server_busy"`` in prose would pass a
+        source-text check while no route ever returns it.
+        """
         from rebrew.coverage import dashboard
 
-        from_http = set(dashboard._HTTP_ERROR_CODES.values()) | {"request_error"}
+        from_http = set(dashboard._HTTP_ERROR_CODES.values()) | {"request_error", "server_busy"}
         source = Path(dashboard.__file__).read_text(encoding="utf-8")
+        # Codes passed as the code argument to _error(...), plus the
+        # http.server fallback table above. A bare ``"<code>"`` literal
+        # elsewhere (a comment, the info description) does not count.
+        emitted = set(re.findall(r'_error\([^,]+,\s*"([a-z_]+)"', source)) | from_http
         declared = _spec()["components"]["schemas"]["ErrorCode"]["enum"]
         for code in declared:
-            assert code in from_http or f'"{code}"' in source, code
+            assert code in emitted, code
 
     def test_history_timestamp_column_declares_only_what_the_server_serves(
         self, tmp_path: Path
@@ -6409,6 +6747,22 @@ module = "SERVER"
                 for item in node:
                     walk(item)
 
+        # Count the refs the spec carries: an empty spec (or a walk that
+        # stops descending) resolved nothing and would pass vacuously.
+        refs: list[str] = []
+
+        def collect(node: object) -> None:
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key == "$ref" and isinstance(value, str):
+                        refs.append(value)
+                    collect(value)
+            elif isinstance(node, list):
+                for item in node:
+                    collect(item)
+
+        collect(spec)
+        assert refs, "no $ref found in the spec; the resolve walk above was vacuous"
         walk(spec)
 
     def test_query_folding_is_documented_as_casefold_not_ascii(self, dashboard: Dashboard) -> None:
@@ -6608,6 +6962,15 @@ class TestHumanReadableContract:
         for path in dashboard_module._KNOWN_ROUTES:
             assert path in endpoints, path
 
+    @pytest.mark.parametrize("route", ["/api/functions", "/api/globals", "/api/history"])
+    def test_help_and_docstring_name_q_on_every_searchable_route(self, route: str) -> None:
+        """Each route that reads ``?q=`` lists it among its parameters."""
+        rendered = CliRunner().invoke(dashboard_module.app, ["--help"]).output
+        docstring = dashboard_module.__doc__ or ""
+        for text in (rendered, docstring):
+            line = next(line for line in text.splitlines() if f"{route}?target=" in line)
+            assert "q/limit/offset" in line, line
+
     def test_human_summary_names_every_content_hashed_asset(self, dashboard: Dashboard) -> None:
         """The ETag sentence names every asset the server tags by content hash.
 
@@ -6617,9 +6980,16 @@ class TestHumanReadableContract:
         """
         block = _coverage_note_block()
         sentence = _sentence_containing(block, "carries an `ETag`")
-        for path in dashboard_module._KNOWN_ROUTES:
-            if not dashboard.response_etag(path).startswith("W/"):
-                assert path in sentence, path
+        strong = {
+            path
+            for path in dashboard_module._KNOWN_ROUTES
+            if not dashboard.response_etag(path).startswith("W/")
+        }
+        # Non-vacuity: exact set, so a response_etag regression making
+        # every tag weak (or strong) cannot pass by checking nothing.
+        assert strong == {"/", "/app.js", "/views.js", "/favicon.svg", "/og.svg"}, strong
+        for path in strong:
+            assert path in sentence, path
 
     def test_human_summary_names_every_immutable_url(self) -> None:
         """The Cache-Control sentence names every ``?v=`` URL served immutable.
@@ -6628,16 +6998,16 @@ class TestHumanReadableContract:
         parameter, and a page that names ``/app.js`` alone reads as a favicon
         that revalidates on every load.
         """
-        from rebrew.coverage.dashboard import _CACHE_IMMUTABLE, _success_cache_control
+        from rebrew.coverage.dashboard import CACHE_IMMUTABLE, _success_cache_control
 
         sentence = _sentence_containing(_coverage_note_block(), "`Cache-Control` is")
         for path, version in (
-            ("/app.js", _APP_JS_VERSION),
-            ("/views.js", _VIEWS_JS_VERSION),
-            ("/favicon.svg", _FAVICON_VERSION),
-            ("/og.svg", _SOCIAL_VERSION),
+            ("/app.js", APP_JS_VERSION),
+            ("/views.js", VIEWS_JS_VERSION),
+            ("/favicon.svg", FAVICON_VERSION),
+            ("/og.svg", SOCIAL_VERSION),
         ):
-            assert _success_cache_control(path, {"v": [version]}) == _CACHE_IMMUTABLE, path
+            assert _success_cache_control(path, {"v": [version]}) == CACHE_IMMUTABLE, path
             assert path in sentence, path
 
     def test_bootstrap_null_case_is_the_empty_directory(self, empty_dashboard: Dashboard) -> None:

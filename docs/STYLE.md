@@ -19,8 +19,8 @@ schema, and edge-case details. See the [documentation index](README.md).
 - Apply the [prose and comment rules](../AGENTS.md)
   whenever editing documentation.
 - Lead with the task or contract and its command, file, field, or result.
-- Use exact spellings for command names, options, fields, and paths. Mark
-  placeholders and show the prerequisites for runnable examples.
+  Use exact spellings for command names, options, fields, and paths; mark
+  placeholders and show prerequisites for runnable examples.
 - Link to flag and lint-code tables. Explain only what the next step requires.
 - Keep published changelog entries and historical ADRs as dated records.
   Label proposed commands and historical examples where readers might try
@@ -41,8 +41,8 @@ Validate references:
 
 ```bash
 make gen-skills-check
-uv run --frozen python tools/validate_skill_commands.py --docs
-uv run --frozen pytest -q tests/test_docs_hygiene.py tests/test_docs_links.py tests/test_env_docs.py tests/test_render_skills.py tests/test_init.py
+uv run --frozen --managed-python --python 3.15.2 --no-default-groups python tools/validate_skill_commands.py --docs
+uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev pytest -q tests/test_docs_hygiene.py tests/test_docs_links.py tests/test_env_docs.py tests/test_render_skills.py tests/test_init.py
 ```
 
 The validator checks command paths and documented long options with `--help`.

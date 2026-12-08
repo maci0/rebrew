@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import importlib
 import importlib.util
 import inspect
@@ -12,6 +13,7 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+lazy from collections.abc import Generator, Iterator
 
 import pytest
 from cli_json import cli_payload
@@ -157,7 +159,6 @@ class TestErrorsLazyExports:
             "MetadataSetError",
             "MetadataStorageError",
             "MetadataUnavailableError",
-            "Msvc16Error",
             "NeParseError",
             "NoDecompilationError",
             "NotLzexeError",
@@ -177,7 +178,6 @@ class TestErrorsLazyExports:
             "SignatureIndexKeyError",
             "SimilarityUnavailable",
             "SourceRefusal",
-            "Tc16Error",
             "ToolchainError",
             "UnboundVaError",
             "UnresolvedSymbolError",
@@ -238,7 +238,6 @@ class TestErrorsLazyExports:
             "MetadataSetError",
             "MetadataStorageError",
             "MetadataUnavailableError",
-            "Msvc16Error",
             "NeParseError",
             "NoDecompilationError",
             "NotLzexeError",
@@ -260,7 +259,6 @@ class TestErrorsLazyExports:
             "SignatureIndexKeyError",
             "SimilarityUnavailable",
             "SourceRefusal",
-            "Tc16Error",
             "ToolchainError",
             "ToolchainErrorKind",
             "UnboundVaError",
@@ -837,16 +835,31 @@ class TestGhidraClientInjection:
             def raise_for_status(self) -> None:
                 return None
 
+            def iter_bytes(self) -> Iterator[bytes]:
+                return iter([self.text.encode()])
+
             def close(self) -> None:
                 return None
 
         class FakeMcpClient:
             def __init__(self) -> None:
-                self.calls: list[str] = []
+                self.calls: list[tuple[str, str | None]] = []
+
+            def _record(self, kwargs: dict[str, object]) -> None:
+                payload = kwargs.get("json") or {}
+                params = payload.get("params") if isinstance(payload, dict) else None
+                name = params.get("name") if isinstance(params, dict) else None
+                method = payload.get("method") if isinstance(payload, dict) else None
+                self.calls.append((str(method), name if isinstance(name, str) else None))
 
             def post(self, url: str, **kwargs: object) -> McpResponse:
-                self.calls.append(url)
+                self._record(kwargs)
                 return FakeResponse(ok_body)
+
+            @contextlib.contextmanager
+            def stream(self, method: str, url: str, **kwargs: object) -> Generator[McpResponse]:
+                self._record(kwargs)
+                yield FakeResponse(ok_body)
 
             def delete(self, url: str, **kwargs: object) -> McpResponse:
                 return FakeResponse("")
@@ -862,7 +875,14 @@ class TestGhidraClientInjection:
         assert success == 1
         assert errors == 0
         assert (result.success, result.errors) == (1, 0)
-        assert len(fake.calls) >= 2  # init + command
+        # Exactly initialize -> initialized -> the one tools/call: a skipped
+        # init (or a duplicated/replayed command) must fail here, not hide
+        # behind a loose ``>= 2``.
+        assert fake.calls == [
+            ("initialize", None),
+            ("notifications/initialized", None),
+            ("tools/call", "create-function"),
+        ]
 
 
 class TestDocumentedLibrarySurface:
@@ -1158,6 +1178,13 @@ class TestDocumentedTransportInjection:
     The compile and decomp.me clients accept a stand-in with ``post`` and
     ``get`` accepting ``**kwargs``. ReVa uses ``post`` and ``delete``.
     """
+
+    def test_api_guide_names_the_introduced_stand_in_shape(self) -> None:
+        readme = (ROOT / "docs" / "PYTHON_API.md").read_text(encoding="utf-8")
+        assert "class FakeService:" in readme
+        assert "def post(self, url, **kwargs)" in readme
+        assert "def get(self, url, **kwargs)" in readme
+        assert "`upload_scratch` itself needs only `post`" in readme
 
     def test_kwargs_fake_satisfies_both_client_protocols(self) -> None:
         from rebrew.compiler.recompile_client import HttpClient

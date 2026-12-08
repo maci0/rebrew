@@ -49,9 +49,11 @@ def test_flag_search_snapshot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     monkeypatch.setattr("rebrew.config.load_config", lambda *_, **__: SimpleNamespace())
     monkeypatch.setattr(ops, "remote_header_refusal", lambda *_: None)
 
-    seen = []
+    seen: list[tuple[list[str], int, bool]] = []
 
-    def run(args, project, timeout, *, outcome_exit=False):
+    def run(
+        args: list[str], project: Path, timeout: int, *, outcome_exit: bool = False
+    ) -> dict[str, object]:
         assert project != root
         assert (project / "f.c").read_bytes() == source.read_bytes()
         assert (project / "original/game.exe").read_bytes() == binary.read_bytes()

@@ -1,5 +1,7 @@
 """Tests for compiler/compile.py classification — the central status decisions."""
 
+import random
+
 import pytest
 
 from rebrew.compiler.compile import (
@@ -74,9 +76,29 @@ class TestMatchedByteCount:
             == 4
         )
 
+    def test_floored_percent_never_reads_imperfect_share_as_whole(self) -> None:
+        # (2**54 - 1) / 2**54 * 100 is 100.0 in float: one matching unit
+        # short of whole must stay below 100.0 in integers, and an exact
+        # share keeps 100.0.
+        from rebrew.compiler.result import floored_match_percent
+
+        n = 2**54
+        assert floored_match_percent(n - 1, n) < 100.0
+        assert floored_match_percent(n, n) == 100.0
+        assert floored_match_percent(1, 3) == 33.333333
+        assert floored_match_percent(0, 3) == 0.0
+        assert floored_match_percent(3, 0) == 0.0
+
     def test_huge_int_and_bool_percent_do_not_overflow(self) -> None:
         assert matched_byte_count(10**400, matched=False, compared_len=10, total=10) == 10
         assert matched_byte_count(True, matched=False, compared_len=100, total=100) == 0
+
+    def test_epsilon_never_credits_phantom_byte_at_huge_length(self) -> None:
+        # At 1e12 compared bytes the relative epsilon alone exceeds one
+        # byte: a 999999999999/1e12 percent reconstructed as full length.
+        total = 10**12
+        pct = ((total - 1) / total) * 100
+        assert matched_byte_count(pct, matched=False, compared_len=total, total=total) == total - 1
 
 
 class TestClassifyCompareResult:
@@ -181,6 +203,63 @@ class TestClassifyCompareResult:
         )
         assert r.status == "STUB"
         assert r.delta == 5
+
+    def test_vector_mask_matches_scalar_mask_on_every_lane(self) -> None:
+        """The NumPy diff/reloc mask must equal a lane-for-lane scalar scan.
+
+        ``classify_compare_result`` masks each reloc's 4-byte span with
+        NumPy slices, then derives percent, delta, and stored match_count
+        from the surviving lanes. Cases span truncated and padded sides,
+        relocs before/after the common prefix, one straddling its end,
+        duplicates, and a nonzero ``size_delta``, so a slice-clip or
+        negative-index drift changes a lane the percent or delta must
+        expose instead of being read as a byte verdict.
+        """
+        rng = random.Random(42)
+
+        def _scalar(
+            target: bytes, obj: bytes, relocs: list[int] | None, size_delta: int
+        ) -> tuple[float, int, int]:
+            cmp_len = min(len(target), len(obj))
+            masked: set[int] = set()
+            for r in relocs or []:
+                if 0 <= r < cmp_len:
+                    masked.update(range(r, min(r + 4, cmp_len)))
+            mismatches = sum(1 for i in range(cmp_len) if target[i] != obj[i] and i not in masked)
+            matching = cmp_len - mismatches
+            # Integer-floored percent: float matching/len*100 rounds a
+            # share one unit short of a whole percent up to it at scale.
+            percent = (matching * 100_000_000 // len(target)) / 1_000_000 if target else 0.0
+            delta = max(abs(len(target) - len(obj)), size_delta) + mismatches
+            return percent, delta, matching
+
+        cases: list[tuple[bytes, bytes, list[int] | None, int]] = [
+            (b"\x01\x02\x03\x04\x05", b"\x01\x02\x09\x04\x05", [2], 0),
+            (b"\x01\x02\x03\x04", b"\x09\x02\x03\x09", [-1, 4, 3], 0),
+            (b"\x01\x02", b"\x01\x02\x03\x04", [1], 7),
+            (b"", b"\x01\x02", [0], 0),
+            (b"\x01", b"", None, 3),
+            (b"\xaa" * 6, b"\xbb" * 6, [0, 0, 5, -4, 99], 0),
+        ]
+        for _ in range(80):
+            n = rng.choice([0, 1, 2, 5, 17, 80])
+            m = max(0, n + rng.choice([-3, -1, 0, 0, 1, 5]))
+            target = bytes(rng.randrange(256) for _ in range(n))
+            obj = bytes(rng.randrange(256) for _ in range(m))
+            relocs = (
+                [rng.randint(-2, n + 2) for _ in range(rng.randint(0, 5))]
+                if rng.random() < 0.8
+                else None
+            )
+            cases.append((target, obj, relocs, rng.choice([0, 0, 3, 9])))
+        for target, obj, relocs, size_delta in cases:
+            result = classify_compare_result(
+                False, "diff", target, obj, relocs, size_delta=size_delta
+            )
+            want_percent, want_delta, want_count = _scalar(target, obj, relocs, size_delta)
+            assert result.match_percent == want_percent, (target, obj, relocs, size_delta)
+            assert result.delta == want_delta, (target, obj, relocs, size_delta)
+            assert result.match_count == want_count, (target, obj, relocs, size_delta)
 
     def test_reloc_slots_masked_in_percent(self) -> None:
         # Masking the differing byte at relocation offset 1 leaves a zero delta.
@@ -401,8 +480,14 @@ class TestClassifyMatchStatus:
 
 class TestIsMatched:
     def test_matched_statuses(self) -> None:
-        for status in ("EXACT", "RELOC"):
-            assert is_matched(status) is True
+        # Pin against the owner set, not a literal duplicate: if
+        # MATCHED_STATUSES gains/loses a member (e.g. PROVEN, ADR 024),
+        # this test must notice via is_matched disagreeing with the set.
+        from rebrew.workspace.status import MATCHED_STATUSES
+
+        assert MATCHED_STATUSES == ("EXACT", "RELOC")
+        for status in MATCHED_STATUSES:
+            assert is_matched(status) is True, status
 
     def test_matched_statuses_canonicalized(self) -> None:
         """Hand-edited lowercase / NEAR_MATCH alias still count as matched."""
@@ -411,8 +496,9 @@ class TestIsMatched:
 
     def test_unmatched_statuses(self) -> None:
         # PROVEN bytes differ from the target: not matched.
-        for status in ("STUB", "NEAR_MATCHING", "SIZE_MISMATCH", "", "COMPILE_ERROR", "PROVEN"):
-            assert is_matched(status) is False
+        unmatched = ("STUB", "NEAR_MATCHING", "SIZE_MISMATCH", "", "COMPILE_ERROR", "PROVEN")
+        for status in unmatched:
+            assert is_matched(status) is False, status
 
     def test_real_tiny_function_not_stub(self) -> None:
         """A genuinely tiny candidate (5B) against a small target (8B) is not

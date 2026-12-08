@@ -35,7 +35,7 @@ class TestCflagsEquivalent:
     def test_never_raises_and_is_reflexive(self) -> None:
         @given(stored=_cflags, current=_cflags)
         @settings(max_examples=300)
-        def check(stored: str, current: str) -> None:
+        def check(stored: str, current: str) -> None:  # type: ignore[misc]
             result = cflags_equivalent(stored, current)
             assert isinstance(result, bool)
             assume(_tokenizes(stored) and _tokenizes(current))
@@ -47,7 +47,7 @@ class TestCflagsEquivalent:
     def test_empty_side_is_never_equivalent(self) -> None:
         @given(text=_cflags, side=st.sampled_from(["stored", "current"]))
         @settings(max_examples=200)
-        def check(text: str, side: str) -> None:
+        def check(text: str, side: str) -> None:  # type: ignore[misc]
             pair = ("", text) if side == "stored" else (text, "")
             assert not cflags_equivalent(*pair)
 
@@ -56,7 +56,7 @@ class TestCflagsEquivalent:
     def test_unterminated_quote_is_a_cache_miss(self) -> None:
         @given(broken=st.sampled_from(['"', "'", '/O2 "x', "/O2 'x", '"']))
         @settings(max_examples=50)
-        def check(broken: str) -> None:
+        def check(broken: str) -> None:  # type: ignore[misc]
             assume(not _tokenizes(broken))
             assert not cflags_equivalent(broken, "/O2")
             assert not cflags_equivalent("/O2", broken)
@@ -71,7 +71,7 @@ class TestCflagsEquivalent:
             right=st.lists(st.sampled_from(["/O2", "/Gd", "/Ot"]), min_size=1, max_size=3),
         )
         @settings(max_examples=200)
-        def check(left: list[str], right: list[str]) -> None:
+        def check(left: list[str], right: list[str]) -> None:  # type: ignore[misc]
             assert cflags_equivalent(" ".join(left), " ".join(right)) == (left == right)
 
         check()
@@ -79,7 +79,7 @@ class TestCflagsEquivalent:
     def test_same_group_order_is_material(self) -> None:
         @given(first=st.sampled_from(["/O2", "/Ot"]), second=st.sampled_from(["/O2", "/Ot"]))
         @settings(max_examples=50)
-        def check(first: str, second: str) -> None:
+        def check(first: str, second: str) -> None:  # type: ignore[misc]
             assume(first != second)
             assert not cflags_equivalent(f"{first} {second}", f"{second} {first}")
 

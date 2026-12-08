@@ -35,15 +35,12 @@ keeps the JSON seeds valid).
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 import warnings
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-import atheris  # type: ignore[import-untyped]
+from fuzz_harness import run_main
 
 from rebrew.catalog.loaders import (
     load_function_structure,
@@ -137,7 +134,7 @@ def _assert_catalog_json(data: bytes, *, labels: bool) -> None:
         ]
 
 
-def TestOneInput(data: bytes) -> None:
+def run_one_input(data: bytes) -> None:
     """Only documented failures; every accepted value keeps its shape."""
     if len(data) > _MAX_BYTES:
         return
@@ -169,6 +166,10 @@ def TestOneInput(data: bytes) -> None:
     _assert_catalog_json(body, labels=False)
 
 
+def TestOneInput(data: bytes) -> None:
+    """Atheris entry point; delegates to ``run_one_input``."""
+    run_one_input(data)
+
+
 if __name__ == "__main__":
-    atheris.Setup(sys.argv, TestOneInput)
-    atheris.Fuzz()
+    run_main(TestOneInput)

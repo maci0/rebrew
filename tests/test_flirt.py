@@ -211,8 +211,8 @@ class TestAmbiguousReporting:
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data["match_count"] == 0  # all four are ambiguous
-        assert data["skipped_ambiguous"] >= 1
-        assert len(data["ambiguous_matches"]) >= 1
+        assert data["skipped_ambiguous"] == 3
+        assert len(data["ambiguous_matches"]) == 3
         first = data["ambiguous_matches"][0]
         # Sorted: python-flirt returns a match's signatures in no fixed order (D-engines8-043).
         assert first["names"] == ["_isalpha", "_isdigit", "_islower", "_isupper"]
@@ -242,7 +242,7 @@ class TestAmbiguousReporting:
         result = CliRunner().invoke(flirt_mod.app, ["--json"])
         assert result.exit_code == 0
         data = cli_payload(result)
-        assert data["skipped_ambiguous"] >= 1
+        assert data["skipped_ambiguous"] == 3
         assert data["ambiguous_matches"] == []  # not collected by default
 
     def test_names_capped_at_report_limit(

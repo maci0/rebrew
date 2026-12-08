@@ -19,14 +19,14 @@ def _cfg(tmp_path: Path) -> SimpleNamespace:
 def _patch_cache(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    stats: dict | None = None,
+    stats: dict[str, object] | None = None,
     count: int = 3,
 ) -> None:
     class _FakeCache:
         def __init__(self, cache_dir: Path) -> None:
             pass
 
-        def stats(self) -> dict:
+        def stats(self) -> dict[str, object]:
             return (
                 stats
                 if stats is not None

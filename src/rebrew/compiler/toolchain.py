@@ -43,7 +43,11 @@ lazy from pathlib import Path, PurePosixPath
 lazy from types import MappingProxyType
 
 from rebrew.errors import RebrewError
-lazy from rebrew.compiler.toolchain_data import BUILTIN_TOOLCHAINS, IMAGE_ENTRYPOINTS
+lazy from rebrew.compiler.toolchain_data import (
+    BUILTIN_TOOLCHAINS,
+    IMAGE_ENTRYPOINTS,
+    TOOLCHAINS_RELEASE,
+)
 lazy from rebrew.compiler.toolchain_paths import TOOLCHAINS_REPO_URL, toolchains_repo
 lazy from rebrew.compiler.toolchain_spec import (
     ToolchainSpec,
@@ -53,6 +57,7 @@ lazy from rebrew.compiler.toolchain_spec import (
 )
 lazy from rebrew.config import (
     PE_RUNNERS,
+    SHA256_HEX_RE,
     TOOLCHAIN_OVERLAY_ENV,
     ConfigError,
     env_dir_path,
@@ -180,15 +185,24 @@ class RunResult:
 
     @property
     def ok(self) -> bool:
+        """True when the run exited 0."""
         return self.returncode == 0
 
 
 def require_toolchains_repo() -> Path:
-    """The toolchains checkout, or an actionable error when missing.
+    """The toolchains checkout, at the vendored release, or an actionable error.
 
     Only commands that actually consume the build source (``rebrew
     toolchain build``/``vendor``/``update``) call this — plain
-    registry/status commands never touch the checkout."""
+    registry/status commands never touch the checkout.
+
+    A checkout that is a git repository must sit at ``v<TOOLCHAINS_RELEASE>``:
+    the Dockerfiles and wrappers under it are part of the image build, so
+    building from whatever commit happens to be checked out would stamp
+    different bytes under the same image tag, while the vendored manifest's
+    source pins are verified against :data:`TOOLCHAINS_RELEASE`'s manifest
+    hash. A directory with no ``.git`` (a release tarball unpack) carries no
+    commit to check and passes on the directory check alone."""
     repo = toolchains_repo()
     if not repo.is_dir():
         raise ToolchainError(
@@ -197,6 +211,46 @@ def require_toolchains_repo() -> Path:
             "into ../recompile-toolchains, or set REBREW_TOOLCHAINS_DIR=<path>)",
             kind="missing",
         )
+    if (repo / ".git").exists():
+        # Plain `git` argv, never a shell, and the caller's GIT_* scrub is
+        # irrelevant here: `git -C <repo>` names the tree explicitly, so an
+        # exported GIT_DIR from a hook cannot retarget the probe.
+        tag = f"v{TOOLCHAINS_RELEASE}"
+        try:
+            result = run_process_group(
+                [
+                    "git",
+                    "-C",
+                    str(repo),
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    f"refs/tags/{tag}^{{commit}}",
+                ],
+                timeout=30,
+                capture_output=True,
+                text=True,
+            )
+            pinned = result.stdout.strip() if result.returncode == 0 else ""
+            head = ""
+            if pinned:
+                head_result = run_process_group(
+                    ["git", "-C", str(repo), "rev-parse", "HEAD"],
+                    timeout=30,
+                    capture_output=True,
+                    text=True,
+                )
+                head = head_result.stdout.strip() if head_result.returncode == 0 else ""
+        except OSError, subprocess.SubprocessError:
+            pinned, head = "", ""
+        if not pinned or pinned != head:
+            raise ToolchainError(
+                f"recompile-toolchains checkout at {repo} is not at release v{TOOLCHAINS_RELEASE} "
+                f"(HEAD {head or 'unreadable'}, tag {tag} resolves to {pinned or 'unreadable'}) — "
+                f"check out {tag} (git -C {repo} checkout {tag}) or point "
+                "REBREW_TOOLCHAINS_DIR at a checkout of it",
+                kind="validation",
+            )
     return repo
 
 
@@ -776,10 +830,14 @@ def _runtime_probe_fresh(cache: dict[Any, float], key: Any) -> bool:
 
 
 def docker_available(runtime: str | None = None) -> bool:
-    """True when docker is installed and its daemon responds.
+    """True when the selected container frontend is installed and responds.
+
+    The frontend is *runtime* or ``REBREW_CONTAINER_RUNTIME`` (default
+    ``docker``; podman and the containerd shims name their own frontend).
+    Despite the name, this does not probe docker specifically.
 
     Only a positive result is memoized, per validated runtime.  A miss /
-    daemon blip is rechecked on the next call so a briefly-down dockerd is
+    daemon blip is rechecked on the next call so a briefly-down daemon is
     not frozen as unavailable for the process lifetime (same discipline as
     :func:`image_present`).
     """
@@ -1307,7 +1365,9 @@ def _match_binary(directory: Path, binary: str) -> Path | None:
     norm_bin = unicodedata.normalize("NFC", binary).casefold()
     want = {norm_bin, norm_bin + ".exe"}
     try:
-        for entry in directory.iterdir():
+        # Sorted: two entries can fold to one name (cl.exe / CL.EXE) on a
+        # case-sensitive tree; readdir order must not pick the compiler.
+        for entry in sorted(directory.iterdir()):
             if entry.is_file() and unicodedata.normalize("NFC", entry.name).casefold() in want:
                 return entry
     except OSError as exc:
@@ -1349,9 +1409,9 @@ def vendored_binary(spec: ToolchainSpec) -> Path | None:
             # Direct child first, then product trees nested one level
             # deeper (VC98/Bin for MSVC 6 master and SP5, Vc7/bin for 7.0/7.1,
             # VC/bin for 8.0+): look for <top>/<wrapper>/<host_bin>/<binary>.
-            parents = [host] + [w for w in host.iterdir() if w.is_dir()]
+            parents = [host] + [w for w in sorted(host.iterdir()) if w.is_dir()]
             for parent in parents:
-                for entry in parent.iterdir():
+                for entry in sorted(parent.iterdir()):
                     if (
                         entry.is_dir()
                         and unicodedata.normalize("NFC", entry.name).casefold() == norm_host_bin
@@ -1374,22 +1434,43 @@ def vendored_binary(spec: ToolchainSpec) -> Path | None:
 _NATIVE_COMPILER_ENV = frozenset({"PATH", "HOME", "TMPDIR", "TEMP", "TMP"})
 
 
-def native_compiler_env(source: Mapping[str, str], keep: Iterable[str] = ()) -> dict[str, str]:
+def native_compiler_env(
+    source: Mapping[str, str],
+    keep: Iterable[str] = (),
+    *,
+    workdir: str | Path | None = None,
+) -> dict[str, str]:
     """*source* cut to ``_NATIVE_COMPILER_ENV`` and *keep*, plus the build clock.
 
-    TZ changes ``__DATE__``/``__TIME__`` expansion but the key hashes only
-    ``SOURCE_DATE_EPOCH``, so an epoch pins ``TZ=UTC0`` and no epoch leaves
-    both unset.  ``LC_ALL=C`` is pinned unconditionally: compiler diagnostic
-    and message-catalog language reaches object bytes (ordering, embedded
-    strings) without reaching the cache key, so an ambient locale must not
-    leak in.  Raises :class:`ConfigError` for an invalid epoch.
+    TZ and ``LC_ALL`` are pinned unconditionally beside the allow-list:
+    ``__DATE__``/``__TIME__`` expand in the ambient zone and compiler
+    diagnostic and message-catalog language reaches object bytes
+    (ordering, embedded strings) without reaching the cache key, which
+    hashes only ``SOURCE_DATE_EPOCH``, so no epoch must not mean either
+    one leaks in.  With an epoch the epoch rides along too.  Raises
+    :class:`ConfigError` for an invalid epoch.
+
+    *workdir*, when given, is mapped to ``.`` via
+    ``BUILD_PATH_PREFIX_MAP`` (gcc/clang honor it for ``__FILE__`` and
+    debug paths): a native compile runs with the workdir as cwd, so an
+    absolute include path or ``-g`` would otherwise embed the random
+    temp/workdir path in the object, varying by checkout.  The map is
+    host-side only and never reaches the compile-cache key (the staged
+    source name is already relative), so it changes no key.
+    ``ZERO_AR_DATE=1`` is pinned alongside: ``ar`` otherwise stamps
+    members with the current time, so two runs at different seconds
+    archive-test differently under the same cache key.
     """
     names = _NATIVE_COMPILER_ENV.union(keep)
     env = {name: value for name, value in source.items() if name in names}
     env["LC_ALL"] = "C"
+    env["TZ"] = "UTC0"
+    env["ZERO_AR_DATE"] = "1"
+    if workdir is not None:
+        env["BUILD_PATH_PREFIX_MAP"] = f"{Path(workdir)}=."
     epoch = source_date_epoch()
     if epoch is not None:
-        env |= {"SOURCE_DATE_EPOCH": epoch, "TZ": "UTC0"}
+        env |= {"SOURCE_DATE_EPOCH": epoch}
     return env
 
 
@@ -1478,8 +1559,8 @@ def docker_hardening_args(
     """Shared ``docker run`` isolation flags for every compile-only container.
 
     One place so a new ``docker run`` call cannot ship without the cap drop,
-    the ``--pull=never`` ban, and resource bounds the Go jobs service already
-    enforces.  ``--read-only`` is deliberately absent: toolchain images write a wineprefix under
+    the ``--pull=never`` ban, and resource bounds.  ``--read-only`` is
+    deliberately absent: toolchain images write a wineprefix under
     ``/opt/wineprefix`` and ``$HOME`` on every compile, and a read-only rootfs
     would need a per-image tmpfs exception for each. The container root and work
     directory are writable. Additional include mounts are read-only. The
@@ -1678,7 +1759,7 @@ def _compile_container_id(cidfile: Path) -> str:
         value = cidfile.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         return ""
-    return value if re.fullmatch(r"[0-9a-f]{64}", value) else ""
+    return value if SHA256_HEX_RE.fullmatch(value) else ""
 
 
 def _nerdctl_task_exited(runtime: str, container_id: str, exit_code: int) -> bool:
@@ -1775,9 +1856,27 @@ def select_host_pe_runner(runner: str) -> str:
     return selected if selected and selected != name else runner
 
 
-def image_compile_env(spec: ToolchainSpec) -> dict[str, str]:
-    """Environment shared by image-backed compiler and linker wrappers."""
+def image_compile_env(spec: ToolchainSpec, *, workdir: str | Path | None = None) -> dict[str, str]:
+    """Environment shared by image-backed compiler and linker wrappers.
+
+    ``LC_ALL=C`` and ``TZ=UTC0`` are pinned unconditionally, as in
+    :func:`native_compiler_env`: the image's own locale and zone reach
+    object bytes via diagnostic / message-catalog language and
+    ``__DATE__``/``__TIME__`` expansion without reaching the
+    compile-cache key, so the container build must not let either leak in.
+    ``TZ`` must not ride only with an epoch: with none set the key hashes
+    no clock at all, so an image defaulting to a non-UTC zone would emit
+    different bytes than a host compile of the same source.
+    """
     env = image_msvc_env(spec)
+    env["LC_ALL"] = "C"
+    env["TZ"] = "UTC0"
+    env["ZERO_AR_DATE"] = "1"
+    if workdir is not None:
+        # Same-path mounts (cmake driver binds the project root at its
+        # host path) leak that path via ``__FILE__``/debug info; map it
+        # out.  ``/work`` container runs pass no workdir (already stable).
+        env["BUILD_PATH_PREFIX_MAP"] = f"{Path(workdir)}=."
     runner = image_runner_override(spec)
     if runner:
         env["REBREW_RUNNER"] = runner
@@ -1785,7 +1884,7 @@ def image_compile_env(spec: ToolchainSpec) -> dict[str, str]:
     if epoch is not None:
         if (runner or spec.runtime) == "wibo":
             raise ConfigError("SOURCE_DATE_EPOCH clock requires the wine runner")
-        env.update(SOURCE_DATE_EPOCH=epoch, TZ="UTC0")
+        env["SOURCE_DATE_EPOCH"] = epoch
     return env
 
 
@@ -1967,7 +2066,7 @@ def _run_native_compiler(run: _ToolchainRun) -> RunResult:
     # executed directly.  No wine glue is involved.
     binary = _resolve_binary(spec)
     try:
-        env = native_compiler_env(os.environ)
+        env = native_compiler_env(os.environ, workdir=run.workdir)
     except ConfigError as exc:
         raise ToolchainError(str(exc), kind="validation", name=spec.name) from exc
     try:
@@ -2238,6 +2337,7 @@ __all__ = [
     "cached_image_digest",
     "check_experimental_unshare",
     "compiler_backend_identity",
+    "container_runtime",
     "containerd_image_id",
     "docker_available",
     "docker_hardening_args",

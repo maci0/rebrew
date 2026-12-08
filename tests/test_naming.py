@@ -72,6 +72,14 @@ class TestParseByteDelta:
     def test_empty_string(self) -> None:
         assert parse_byte_delta("") is None
 
+    def test_oversized_counts_read_as_none(self) -> None:
+        # A hand-edited blocker with thousands of digits must not raise
+        # past the interpreter int-conversion limit, nor overflow signed 64.
+        assert parse_byte_delta("(" + "9" * 5000 + "B diff)") is None
+        assert parse_byte_delta("9223372036854775808B diff") is None
+        assert parse_byte_delta("9223372036854775807B diff") == 9223372036854775807
+        assert parse_byte_delta("9" * 5000 + "B vs 1B") is None
+
 
 class TestEstimateDifficulty:
     def test_ignored_symbol(self) -> None:
@@ -98,20 +106,18 @@ class TestEstimateDifficulty:
 
 
 class TestSanitizeName:
-    def test_fun_prefix(self) -> None:
-        assert sanitize_name("FUN_10001000") == "func_10001000"
-
-    def test_special_chars_replaced(self) -> None:
-        assert sanitize_name("my-func!name") == "my_func_name"
-
-    def test_leading_digit_prefixed(self) -> None:
-        assert sanitize_name("123abc") == "_123abc"
-
-    def test_all_invalid_becomes_unnamed(self) -> None:
-        assert sanitize_name("!!!") == "unnamed"
-
-    def test_underscore_collapse(self) -> None:
-        assert sanitize_name("a__b") == "a_b"
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("FUN_10001000", "func_10001000"),
+            ("my-func!name", "my_func_name"),
+            ("123abc", "_123abc"),
+            ("!!!", "unnamed"),
+            ("a__b", "a_b"),
+        ],
+    )
+    def test_sanitize_name(self, raw: str, expected: str) -> None:
+        assert sanitize_name(raw) == expected
 
     def test_unicode_nfc_nfd_sanitization(self) -> None:
         # NFC and NFD spellings must yield the exact same sanitized ASCII name,
@@ -343,6 +349,119 @@ class TestNeighborFileSkipsHeaders:
             )
             == "func_a.c"
         )
+
+
+class TestInsideAnnotatedVasLanes:
+    def test_numpy_lanes_match_scalar_on_random_spans(self) -> None:
+        """At/above the numpy threshold the lanes equal the scalar predicate.
+
+        ``inside_annotated_vas`` switches at >=4096 spans and >=1024 probes
+        to searchsorted over prefix-max ends; a lane drift there drops or
+        invents pseudo-functions in status/todo. Compared exactly against
+        the strict-interior scalar form on random overlapping, inverted
+        and duplicate spans, including probes on span boundaries.
+        """
+        import random
+
+        from rebrew.naming import inside_annotated_vas
+
+        rng = random.Random(3)
+        for n_spans in (4096, 5000):
+            existing: dict[int, dict[str, str]] = {}
+            for _ in range(n_spans):
+                va = rng.randint(0, 100_000)
+                existing[va] = {"size": str(rng.randint(-5, 5000))}
+            funcs = [SimpleNamespace(va=rng.randint(0, 100_000)) for _ in range(2000)]
+            funcs += [SimpleNamespace(va=v) for v in list(existing)[:50]]
+            # Endpoint probes: span end itself is outside, end-1 inside.
+            # A dedicated isolated span guarantees probe==end hits a lane
+            # whose prefix-max end is exactly that probe (random spans can
+            # nest an endpoint inside a wider span, hiding an off-by-one).
+            existing[900_000] = {"size": "100"}
+            funcs += [SimpleNamespace(va=900_100), SimpleNamespace(va=900_099)]
+            spans = [
+                (va, va + int(info["size"]))
+                for va, info in existing.items()
+                if info["size"].strip().isdecimal()
+            ]
+            probes = {f.va for f in funcs if f.va not in existing}
+            want = {p for p in probes if any(s < p < e for s, e in spans)}
+            assert inside_annotated_vas(funcs, existing) == want
+
+    def test_numpy_lanes_forced_when_numpy_imported(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The lane gate needs numpy imported; forcing it must keep the scalar result.
+
+        ``inside_annotated_vas`` takes the NumPy lanes only when numpy is
+        already in ``sys.modules`` (or at 100k spans), so the threshold
+        test above runs the scalar predicate against itself in a worker
+        where nothing imported numpy. Importing numpy first forces the
+        lanes; the scalar oracle must still agree exactly. The import
+        assert proves the lanes ran (a drift in the searchsorted /
+        prefix-max lanes would drop or invent pseudo-functions).
+        """
+        import random
+        import sys
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setitem(sys.modules, "numpy", np)
+
+        from rebrew.naming import inside_annotated_vas
+
+        rng = random.Random(31)
+        for n_spans in (4096, 5000):
+            existing: dict[int, dict[str, str]] = {}
+            for _ in range(n_spans):
+                va = rng.randint(0, 100_000)
+                existing[va] = {"size": str(rng.randint(-5, 5000))}
+            existing[900_000] = {"size": "100"}
+            funcs = [SimpleNamespace(va=rng.randint(0, 100_000)) for _ in range(2000)]
+            funcs += [SimpleNamespace(va=v) for v in list(existing)[:50]]
+            funcs += [SimpleNamespace(va=900_100), SimpleNamespace(va=900_099)]
+            spans = [
+                (va, va + int(info["size"]))
+                for va, info in existing.items()
+                if info["size"].strip().isdecimal()
+            ]
+            probes = {f.va for f in funcs if f.va not in existing}
+            want = {p for p in probes if any(s < p < e for s, e in spans)}
+            assert "numpy" in sys.modules
+            assert inside_annotated_vas(funcs, existing) == want
+
+
+class TestClipToNextStartLanes:
+    def test_batch_lanes_match_scalar_clip_on_random_inventory(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """At/above 4096 funcs with numpy imported, ``_clip_to_next_start`` equals scalar ``clip_span``.
+
+        The gate delegates to ``clip_spans_batch`` (tested in isolation);
+        a drift in the gate's va/size lists or the in-place assign would
+        clip inventoried sizes wrong while the batch test stays green.
+        Overlapping, inverted (negative) and duplicate-VA entries and
+        annotated-only starts must agree exactly.
+        """
+        import random
+        import sys
+
+        np = pytest.importorskip("numpy")
+        import rebrew.naming as naming_mod
+        from rebrew.utils import clip_span
+
+        monkeypatch.setitem(sys.modules, "numpy", np)
+        rng = random.Random(41)
+        for n in (4096, 5000):
+            funcs = [
+                SimpleNamespace(va=rng.randint(0, 100_000), size=rng.randint(-5, 5000))
+                for _ in range(n)
+            ]
+            # Duplicate VA: both entries clip at the same next start.
+            funcs[1].va = funcs[0].va
+            annotated = {rng.randint(0, 100_000) for _ in range(100)}
+            starts = sorted({f.va for f in funcs} | annotated)
+            want = [clip_span(starts, f.va, max(f.size, 0)) for f in funcs]
+            assert "numpy" in sys.modules
+            naming_mod._clip_to_next_start(funcs, annotated)
+            assert [f.size for f in funcs] == want
 
 
 class TestUnmatchableStopsAtFunctionEnd:

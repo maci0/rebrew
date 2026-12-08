@@ -3,6 +3,7 @@
 import contextlib
 import logging
 import threading
+from collections import OrderedDict
 lazy import hashlib
 lazy import os
 lazy import sqlite3
@@ -20,6 +21,11 @@ from rebrew.errors import RebrewError
 lazy from rebrew.metadata import lazydoc, rendered_toml
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import file_transaction, project_transaction
+lazy from rebrew.utils import clone_plain, resolved_path
+
+_SQLITE_PARSED_DOCS: OrderedDict[tuple[str, str, int, str], dict[str, Any]] = OrderedDict()
+_SQLITE_PARSED_DOCS_MAX = 8
+_SQLITE_PARSED_LOCK = threading.Lock()
 
 __all__ = [
     "BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S",
@@ -40,7 +46,10 @@ __all__ = [
     "metadata_paths",
     "preserve_displaced",
     "preserve_prune_snapshot",
+    "preserve_sqlite_before_prune",
+    "preserved_copies",
     "prune_backup_generations",
+    "prune_snapshot_path",
     "read_metadata_database_documents",
     "reading",
     "restore_metadata_database",
@@ -56,8 +65,21 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+_READER_PRAGMAS = (
+    "PRAGMA busy_timeout = 30000",
+    "PRAGMA cache_size = -65536",
+    "PRAGMA temp_store = MEMORY",
+    "PRAGMA mmap_size = 268435456",
+)
+
+
+def _apply_reader_pragmas(connection: sqlite3.Connection) -> None:
+    for pragma in _READER_PRAGMAS:
+        connection.execute(pragma)
+
+
 DATABASE_FILENAME = "rebrew-metadata.sqlite3"
-_SCHEMA_VERSION = 7
+_SCHEMA_VERSION = 8
 #: Canonical-key CHECK on ``path``: exactly the shape the writer emits
 #: (``Path.relative_to(root).as_posix()``) and the isolated-database reader
 #: already enforces — nonempty, relative, no empty/``.``/``..`` segment.
@@ -94,21 +116,35 @@ _PATH_CHECK = _V4_PATH_CHECK + " AND substr(path, -2) <> '/.' AND substr(path, -
 _PATH_TYPE_CHECK = f"typeof(path) = 'text' AND instr(path, char(0)) = 0 AND ({_PATH_CHECK})"
 _REVISION_TYPE_CHECK = "typeof(revision) = 'integer' AND revision > 0"
 _CONTENT_TYPE_CHECK = "typeof(content) = 'text'"
-#: The one DDL this store creates.  ``_check_schema`` compares the stored
-#: ``CREATE TABLE`` against it so a database whose table was hand-altered to
-#: drop the primary key or the revision check is rejected instead of being
-#: trusted — ``user_version`` alone cannot tell those apart.  The integer
-#: primary key makes SQLite pick a rowid alias (the ``UNIQUE`` on ``path``
-#: still gets ``sqlite_autoindex_metadata_documents_1``), so the
-#: no-extra-indexes clause of ``_check_schema`` can stay narrowly pinned to
-#: that autoindex plus the path-tail indexes below; ``path`` keeps a UNIQUE
-#: constraint and every column keeps its NOT NULL/CHECK, so the store's own
-#: access by ``path`` still resolves on an index.
+_SHA256_TYPE_CHECK = (
+    "content_sha256 IS NULL OR (typeof(content_sha256) = 'text' AND length(content_sha256) = 64)"
+)
+#: The one DDL this store creates (schema v8).  ``content_sha256`` sits BEFORE
+#: ``content`` so SQLite stores the 64-byte hash inline in the B-tree leaf page
+#: instead of walking overflow pages of multi-megabyte TOML payloads during
+#: ``digest()``, ``_read_named_digests()``, and no-op ``write_text()`` checks.
 _EXPECTED_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
     f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
+    f"content_sha256 TEXT DEFAULT NULL CHECK ({_SHA256_TYPE_CHECK}), "
     f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
+)
+#: DDL of schema v6/v7 (before inline ``content_sha256``).
+_V6_DDL = (
+    "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
+    f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
+    f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
+    f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
+)
+#: Invalidate cached ``content_sha256`` when external SQL updates ``content``
+#: without updating ``content_sha256``.
+_SHA256_TRIGGER_NAME = "metadata_documents_invalidate_sha256"
+_SHA256_TRIGGER_DDL = (
+    "CREATE TRIGGER metadata_documents_invalidate_sha256 "
+    "AFTER UPDATE OF content ON metadata_documents "
+    "WHEN NEW.content_sha256 IS OLD.content_sha256 "
+    "BEGIN UPDATE metadata_documents SET content_sha256 = NULL WHERE id = NEW.id; END"
 )
 #: DDL of schema v5 (the canonical-key CHECK without the type guards).  A
 #: v5 database whose rows all carry the declared types — every row this
@@ -181,15 +217,15 @@ _ROOT_INDEX_DDL = (
 _ROOT_INDEX_NAME = "metadata_documents_path_root"
 _NAMED_DIGESTS_SQL = {
     17: (
-        "SELECT path, content FROM metadata_documents "
+        "SELECT path, content_sha256 FROM metadata_documents "
         "WHERE path = ? OR substr(path, -17) = ? ORDER BY path"
     ),
     18: (
-        "SELECT path, content FROM metadata_documents "
+        "SELECT path, content_sha256 FROM metadata_documents "
         "WHERE path = ? OR substr(path, -18) = ? ORDER BY path"
     ),
     22: (
-        "SELECT path, content FROM metadata_documents "
+        "SELECT path, content_sha256 FROM metadata_documents "
         "WHERE path = ? OR substr(path, -22) = ? ORDER BY path"
     ),
 }
@@ -206,7 +242,12 @@ _CONNECTIONS = threading.local()
 
 
 _BACKUP_TABLES = frozenset(
-    {"metadata_documents_v3", "metadata_documents_v4", "metadata_documents_v5"}
+    {
+        "metadata_documents_v3",
+        "metadata_documents_v4",
+        "metadata_documents_v5",
+        "metadata_documents_v7",
+    }
 )
 
 
@@ -216,19 +257,57 @@ def _allowed_schema_objects() -> set[tuple[str, str]]:
         *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
         ("index", _ROOT_INDEX_NAME),
         ("index", "sqlite_autoindex_metadata_documents_1"),
+        ("trigger", _SHA256_TRIGGER_NAME),
+    }
+
+
+def _table_ddl_matches(connection: sqlite3.Connection, expected_ddl: str) -> bool:
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
+    ).fetchone()
+    return row is not None and " ".join(str(row[0]).split()) == expected_ddl
+
+
+def _schema_objects(connection: sqlite3.Connection) -> list[tuple[str, str]]:
+    # ``substr`` compares the prefix literally; ``NOT LIKE 'sqlite_%'`` would
+    # filter out decoys such as ``sqliteXevil`` (``_`` is a wildcard).
+    return connection.execute(
+        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
+    ).fetchall()
+
+
+def _indexes_match(connection: sqlite3.Connection, expected: dict[str, str]) -> bool:
+    indexes = {
+        str(name): " ".join(str(sql).split())
+        for name, sql in connection.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type='index'"
+        ).fetchall()
+    }
+    return all(indexes.get(name) == ddl for name, ddl in expected.items())
+
+
+def _expected_indexes(*, with_root: bool) -> dict[str, str]:
+    expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
+    if with_root:
+        expected[_ROOT_INDEX_NAME] = _ROOT_INDEX_DDL
+    return expected
+
+
+def _allowed_v6_objects() -> set[tuple[str, str]]:
+    return {
+        ("table", "metadata_documents"),
+        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
+        ("index", "sqlite_autoindex_metadata_documents_1"),
     }
 
 
 def _reject_extra_schema_objects(
     connection: sqlite3.Connection, location: Path, version: int
 ) -> None:
-    # ``NOT LIKE 'sqlite_%'`` would filter out decoys such as ``sqliteXevil``
-    # (``_`` is a wildcard), letting a hand-added object pass this check;
-    # compare the prefix literally instead.
-    objects = connection.execute(
-        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-    ).fetchall()
-    if [obj for obj in objects if obj not in _allowed_schema_objects()]:
+    # ``_schema_objects`` compares the prefix literally (see there).
+    objects = _schema_objects(connection)
+    allowed = _allowed_schema_objects()
+    if [obj for obj in objects if obj not in allowed]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
 
 
@@ -249,23 +328,33 @@ def _check_database_schema(
             return False
     if version != _SCHEMA_VERSION:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
-    row = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-    ).fetchone()
-    if row is None or " ".join(str(row[0]).split()) != _EXPECTED_DDL:
+    if not _table_ddl_matches(connection, _EXPECTED_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     _reject_extra_schema_objects(connection, location, version)
-    indexes = {
-        str(name): " ".join(str(sql).split())
-        for name, sql in connection.execute(
-            "SELECT name, sql FROM sqlite_master WHERE type='index'"
-        ).fetchall()
-    }
-    expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
-    expected[_ROOT_INDEX_NAME] = _ROOT_INDEX_DDL
-    if any(indexes.get(name) != ddl for name, ddl in expected.items()):
+    if not _indexes_match(connection, _expected_indexes(with_root=True)):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
+    trigger = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
+        (_SHA256_TRIGGER_NAME,),
+    ).fetchone()
+    if trigger is None or " ".join(str(trigger[0]).split()) != _SHA256_TRIGGER_DDL:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     return True
+
+
+def _backfill_content_sha256(connection: sqlite3.Connection) -> None:
+    """Populate inline ``content_sha256`` for rows migrated from older schemas."""
+    updates = [
+        (hashlib.sha256(str(content).encode("utf-8")).hexdigest(), int(row_id))
+        for row_id, content in connection.execute(
+            "SELECT id, content FROM metadata_documents WHERE content_sha256 IS NULL"
+        ).fetchall()
+    ]
+    if updates:
+        connection.executemany(
+            "UPDATE metadata_documents SET content_sha256 = ? WHERE id = ?",
+            updates,
+        )
 
 
 def _migrate_legacy_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -300,9 +389,11 @@ def _migrate_legacy_schema(connection: sqlite3.Connection, location: Path) -> No
     if drifted is not None:
         raise MetadataStorageError(f"{location}: legacy metadata migration dropped {drifted[0]!r}")
     connection.execute("DROP TABLE metadata_documents_legacy")
+    _backfill_content_sha256(connection)
     for ddl in _INDEX_DDLS:
         connection.execute(ddl)
     connection.execute(_ROOT_INDEX_DDL)
+    connection.execute(_SHA256_TRIGGER_DDL)
     connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
     # A legacy database may carry stray indexes from the old UNIQUE/PK; the
     # rebuild above drops them with the old table, so only the new
@@ -321,10 +412,7 @@ def _upgrade_v2_schema(connection: sqlite3.Connection, location: Path) -> None:
     After adding the indexes it chains into ``_upgrade_v3_schema`` in the
     same transaction, so a v2 database lands directly on the v6 DDL.
     """
-    row = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-    ).fetchone()
-    if row is None or " ".join(str(row[0]).split()) != _V3_DDL:
+    if not _table_ddl_matches(connection, _V3_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 2")
     extra = connection.execute(
         "SELECT type, name FROM sqlite_master "
@@ -369,10 +457,7 @@ def _rebuild_metadata_schema(
     # would run unchecked.
     if backup_table not in _BACKUP_TABLES:
         raise MetadataStorageError(f"{location}: unknown metadata backup table {backup_table!r}")
-    row = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-    ).fetchone()
-    if row is None or " ".join(str(row[0]).split()) != from_ddl:
+    if not _table_ddl_matches(connection, from_ddl):
         raise MetadataStorageError(f"{location}: unsupported metadata schema {from_version}")
     _reject_extra_schema_objects(connection, location, from_version)
     connection.execute(f"ALTER TABLE metadata_documents RENAME TO {backup_table}")
@@ -455,7 +540,7 @@ def _upgrade_v5_schema(connection: sqlite3.Connection, location: Path) -> None:
         location,
         from_version=5,
         from_ddl=_V5_DDL,
-        to_ddl=_EXPECTED_DDL,
+        to_ddl=_V6_DDL,
         backup_table="metadata_documents_v5",
         stamp_version_first=True,
     )
@@ -463,60 +548,106 @@ def _upgrade_v5_schema(connection: sqlite3.Connection, location: Path) -> None:
 
 
 def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Add the root-level partial index to a schema-v6 database.
-
-    Runs inside the caller's ``BEGIN IMMEDIATE`` transaction.  The v6 table
-    DDL is the current DDL (v7 changes only the index set), so eligibility
-    is the exact current table DDL, the exact tail indexes, and no other
-    object; anything else is rejected rather than trusted.  The partial
-    index is created last, then the version is stamped and the object set
-    re-checked, so a v6 database lands directly on v7.
-    """
-    row = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-    ).fetchone()
-    if row is None or " ".join(str(row[0]).split()) != _EXPECTED_DDL:
+    """Add the root-level partial index to a schema-v6 database, then upgrade to v8."""
+    if not _table_ddl_matches(connection, _V6_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
-    objects = connection.execute(
-        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-    ).fetchall()
-    allowed_v6 = {
-        ("table", "metadata_documents"),
-        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-        ("index", "sqlite_autoindex_metadata_documents_1"),
-    }
-    if [obj for obj in objects if obj not in allowed_v6]:
+    allowed_v6 = _allowed_v6_objects()
+    if [obj for obj in _schema_objects(connection) if obj not in allowed_v6]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
-    indexes = {
-        str(name): " ".join(str(sql).split())
-        for name, sql in connection.execute(
-            "SELECT name, sql FROM sqlite_master WHERE type='index'"
-        ).fetchall()
-    }
-    expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
-    if any(indexes.get(name) != ddl for name, ddl in expected.items()):
+    if not _indexes_match(connection, _expected_indexes(with_root=False)):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
     connection.execute(_ROOT_INDEX_DDL)
+    connection.execute("PRAGMA user_version = 7")
+    _upgrade_v7_schema(connection, location)
+
+
+def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Rebuild a schema-v7 database under schema v8 with inline ``content_sha256``."""
+    if not _table_ddl_matches(connection, _V6_DDL):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 7")
+    allowed_v7 = _allowed_v6_objects() | {("index", _ROOT_INDEX_NAME)}
+    if [obj for obj in _schema_objects(connection) if obj not in allowed_v7]:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 7")
+    if not _indexes_match(connection, _expected_indexes(with_root=True)):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 7")
+    _rebuild_metadata_schema(
+        connection,
+        location,
+        from_version=7,
+        from_ddl=_V6_DDL,
+        to_ddl=_EXPECTED_DDL,
+        backup_table="metadata_documents_v7",
+    )
+    _backfill_content_sha256(connection)
+    connection.execute(_ROOT_INDEX_DDL)
+    connection.execute(_SHA256_TRIGGER_DDL)
     connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-    _reject_extra_schema_objects(connection, location, 6)
+    _reject_extra_schema_objects(connection, location, 7)
 
 
-def _has_upgradable_schema(location: Path, version: int, ddl: str) -> bool:
+def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int) -> None:
+    """Upgrade a schema-v1..v7 database to the current schema; other versions are left as found."""
+    if version == 1:
+        if not _table_ddl_matches(connection, _LEGACY_DDL):
+            raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
+        _migrate_legacy_schema(connection, location)
+    elif version == 2:
+        _upgrade_v2_schema(connection, location)
+    elif version == 3:
+        _upgrade_v3_schema(connection, location)
+    elif version == 4:
+        _upgrade_v4_schema(connection, location)
+    elif version == 5:
+        _upgrade_v5_schema(connection, location)
+    elif version == 6:
+        _upgrade_v6_schema(connection, location)
+    elif version == 7:
+        _upgrade_v7_schema(connection, location)
+
+
+def _check_isolated_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Validate a backup or snapshot database, accepting a schema an earlier release wrote.
+
+    The file is not changed: an older schema is upgraded in an in-memory copy
+    through the chain a live database runs on first open, and the result is
+    validated as current.
+    """
+    try:
+        _check_database_schema(connection, location)
+    except MetadataStorageError:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if not 1 <= version < _SCHEMA_VERSION:
+            raise
+    else:
+        return
+    with contextlib.closing(sqlite3.connect(":memory:", isolation_level=None)) as copy:
+        connection.backup(copy)
+        _upgrade_schema(copy, location, version)
+        _check_database_schema(copy, location)
+
+
+def _has_upgradable_schema(
+    location: Path,
+    version: int,
+    ddl: str,
+    *,
+    allowed: set[tuple[str, str]] | None = None,
+    with_root: bool | None = None,
+) -> bool:
     try:
         with contextlib.closing(
             sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
         ) as connection:
             if connection.execute("PRAGMA user_version").fetchone()[0] != version:
                 return False
-            row = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-            ).fetchone()
-            if row is None or " ".join(str(row[0]).split()) != ddl:
+            if not _table_ddl_matches(connection, ddl):
                 return False
-            objects = connection.execute(
-                "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-            ).fetchall()
-            return not [obj for obj in objects if obj not in _allowed_schema_objects()]
+            allowed_objects = allowed if allowed is not None else _allowed_schema_objects()
+            if [obj for obj in _schema_objects(connection) if obj not in allowed_objects]:
+                return False
+            return with_root is None or _indexes_match(
+                connection, _expected_indexes(with_root=with_root)
+            )
     except sqlite3.Error as exc:
         # A present-but-unreadable database is not "no upgrade path": the
         # caller re-raises its schema error, so name the probe failure here
@@ -531,45 +662,21 @@ def _is_upgradable_v5(location: Path) -> bool:
 
 
 def _is_upgradable_v6(location: Path) -> bool:
-    """Whether *location* is a schema-v6 database eligible for the v7 index.
+    """Whether *location* is a schema-v6 database eligible for the v7->v8 upgrade."""
+    return _has_upgradable_schema(
+        location, 6, _V6_DDL, allowed=_allowed_v6_objects(), with_root=False
+    )
 
-    The v6 object set is the current set minus the root partial index, so
-    ``_has_upgradable_schema`` (which allows the current set) cannot be
-    reused: a v6 database already carrying ``metadata_documents_path_root``
-    with a drifted definition must be rejected, not silently stamped v7.
-    """
-    try:
-        with contextlib.closing(
-            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
-        ) as connection:
-            if connection.execute("PRAGMA user_version").fetchone()[0] != 6:
-                return False
-            row = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-            ).fetchone()
-            if row is None or " ".join(str(row[0]).split()) != _EXPECTED_DDL:
-                return False
-            objects = connection.execute(
-                "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-            ).fetchall()
-            allowed_v6 = {
-                ("table", "metadata_documents"),
-                *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-                ("index", "sqlite_autoindex_metadata_documents_1"),
-            }
-            if [obj for obj in objects if obj not in allowed_v6]:
-                return False
-            indexes = {
-                str(name): " ".join(str(sql).split())
-                for name, sql in connection.execute(
-                    "SELECT name, sql FROM sqlite_master WHERE type='index'"
-                ).fetchall()
-            }
-            expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
-            return all(indexes.get(name) == ddl for name, ddl in expected.items())
-    except sqlite3.Error as exc:
-        logger.warning("metadata schema probe failed for %s (v6): %s", location, exc)
-        return False
+
+def _is_upgradable_v7(location: Path) -> bool:
+    """Whether *location* is a schema-v7 database eligible for the v8 rebuild."""
+    return _has_upgradable_schema(
+        location,
+        7,
+        _V6_DDL,
+        allowed=_allowed_v6_objects() | {("index", _ROOT_INDEX_NAME)},
+        with_root=True,
+    )
 
 
 def _is_upgradable_v4(location: Path) -> bool:
@@ -588,13 +695,9 @@ def _is_migratable_legacy(location: Path) -> bool:
         with contextlib.closing(
             sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
         ) as connection:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version != 1:
-                return False
-            row = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-            ).fetchone()
-            return row is not None and " ".join(str(row[0]).split()) == _LEGACY_DDL
+            return connection.execute("PRAGMA user_version").fetchone()[0] == 1 and (
+                _table_ddl_matches(connection, _LEGACY_DDL)
+            )
     except sqlite3.Error as exc:
         logger.warning("metadata schema probe failed for %s (legacy): %s", location, exc)
         return False
@@ -602,27 +705,15 @@ def _is_migratable_legacy(location: Path) -> bool:
 
 def _is_upgradable_v2(location: Path) -> bool:
     """Whether *location* is a schema-v2 database eligible for the index upgrade."""
-    try:
-        with contextlib.closing(
-            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
-        ) as connection:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version != 2:
-                return False
-            row = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-            ).fetchone()
-            if row is None or " ".join(str(row[0]).split()) != _V3_DDL:
-                return False
-            extra = connection.execute(
-                "SELECT type, name FROM sqlite_master "
-                "WHERE substr(name, 1, 7) != 'sqlite_' AND NOT (type='table' AND name='metadata_documents') "
-                "AND NOT (type='index' AND name='sqlite_autoindex_metadata_documents_1')"
-            ).fetchall()
-            return not extra
-    except sqlite3.Error as exc:
-        logger.warning("metadata schema probe failed for %s (v2): %s", location, exc)
-        return False
+    return _has_upgradable_schema(
+        location,
+        2,
+        _V3_DDL,
+        allowed={
+            ("table", "metadata_documents"),
+            ("index", "sqlite_autoindex_metadata_documents_1"),
+        },
+    )
 
 
 class MetadataStorageError(RebrewError, ValueError):
@@ -754,7 +845,17 @@ class SqliteStore:
         """Open a checked read-only connection, or return None before the first commit."""
         connection = sqlite3.connect(self.location.as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
-            connection.execute("PRAGMA busy_timeout = 30000")
+            try:
+                _apply_reader_pragmas(connection)
+            except sqlite3.OperationalError as exc:
+                # A hot journal surfaces on the first cache_size PRAGMA too
+                # (it forces header recovery), before the schema check below
+                # can rescue it; roll back through the write path here too.
+                if exc.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
+                    raise
+                with self.transaction():
+                    pass
+                _apply_reader_pragmas(connection)
             try:
                 if not _check_database_schema(connection, self.location, allow_unprovisioned=True):
                     connection.close()
@@ -782,6 +883,7 @@ class SqliteStore:
                     or _is_upgradable_v4(self.location)
                     or _is_upgradable_v5(self.location)
                     or _is_upgradable_v6(self.location)
+                    or _is_upgradable_v7(self.location)
                 ):
                     raise
                 with self.transaction():
@@ -816,22 +918,89 @@ class SqliteStore:
         *,
         validate: Callable[[Any], Any] | None = None,
         roundtrip: bool = False,
+        clone: bool = True,  # noqa: ARG002 - protocol parity; cache hits always clone
     ) -> dict[str, Any]:
         """Read a committed document without creating a missing database."""
+        if not roundtrip:
+            cache_key: tuple[str, str, int, str] | None = None
+            with self._reader() as (connection, _stat, reader_cache):
+                if connection is None:
+                    return {}
+                if reader_cache is not None:
+                    try:
+                        meta = connection.execute(
+                            "SELECT revision, content_sha256 FROM metadata_documents WHERE path = ?",
+                            (self.key,),
+                        ).fetchone()
+                    except sqlite3.OperationalError:
+                        meta = None
+                    else:
+                        if meta is None:
+                            return {}
+                        rev, sha = meta
+                        if isinstance(rev, int) and isinstance(sha, str) and sha:
+                            cache_key = (str(self.location), self.key, rev, sha)
+                            with _SQLITE_PARSED_LOCK:
+                                hit = _SQLITE_PARSED_DOCS.get(cache_key)
+                                if hit is not None:
+                                    _SQLITE_PARSED_DOCS.move_to_end(cache_key)
+                            if hit is not None:
+                                # Never hand out the cached parse: a
+                                # concurrent reader mutating its copy must
+                                # not corrupt the entry others validate.
+                                doc = cast("dict[str, Any]", clone_plain(hit))
+                                if validate is not None:
+                                    validate(doc)
+                                return doc
+                row = connection.execute(
+                    "SELECT content, revision FROM metadata_documents WHERE path = ?",
+                    (self.key,),
+                ).fetchone()
+                if row is None:
+                    return {}
+                if not isinstance(row[0], str) or not isinstance(row[1], int):
+                    raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
+                content = row[0]
+            if (
+                cache_key is not None
+                and hashlib.sha256(content.encode("utf-8")).hexdigest() != cache_key[3]
+            ):
+                # A commit landed between the probe and the content read.
+                cache_key = None
+            try:
+                parsed = lazydoc.loads(content)
+            except (tomllib.TOMLDecodeError, ParseError) as exc:
+                raise MetadataStorageError(
+                    f"{self.location}: invalid {description} for {self.key}: {exc}"
+                ) from exc
+            if cache_key is not None:
+                retained = parsed
+                with _SQLITE_PARSED_LOCK:
+                    existing = _SQLITE_PARSED_DOCS.get(cache_key)
+                    if existing is None:
+                        _SQLITE_PARSED_DOCS[cache_key] = parsed
+                    else:
+                        retained = existing
+                    _SQLITE_PARSED_DOCS.move_to_end(cache_key)
+                    while len(_SQLITE_PARSED_DOCS) > _SQLITE_PARSED_DOCS_MAX:
+                        _SQLITE_PARSED_DOCS.popitem(last=False)
+                # Hand out a copy of the retained parse; ``parsed`` itself
+                # stays cache-owned when it won the race to be stored.
+                doc = cast("dict[str, Any]", clone_plain(retained))
+            else:
+                doc = parsed
+            if validate is not None:
+                validate(doc)
+            return doc
         row = self._row()
         if row is None:
             return {}
         try:
-            if roundtrip:
-                return parse_roundtrip(row[0], validate)
-            doc = lazydoc.loads(row[0])
+            return parse_roundtrip(row[0], validate)
         except (tomllib.TOMLDecodeError, ParseError) as exc:
             raise MetadataStorageError(
                 f"{self.location}: invalid {description} for {self.key}: {exc}"
             ) from exc
-        if validate is not None:
-            validate(doc)
-        return doc
 
     def write(self, doc: dict[str, Any], _description: str) -> None:
         """Replace a document atomically, advancing its revision only on change."""
@@ -901,28 +1070,61 @@ class SqliteStore:
         # case no longer over-matches.  Only the four managed names (see
         # ``_TAIL_LENGTHS``) have an index; any other name keeps the old scan
         # form with bound parameters and no formatted SQL.
+        # Digest-less rows (migrated/corrupt) hash their content. One
+        # batched IN lookup replaces the former per-row query (N+1); the
+        # common all-digested case adds no second query.
         if len(name) + 1 in _TAIL_LENGTHS:
             rows = connection.execute(
-                _NAMED_DIGESTS_SQL[len(name) + 1],
-                (name, "/" + name),
+                _NAMED_DIGESTS_SQL[len(name) + 1], (name, "/" + name)
             ).fetchall()
         else:
-            # No tail index for this length, but keep the exact suffix
-            # predicate: ``LIKE '%/' || name`` is ASCII case-insensitive and
-            # treats ``%``/``_`` in *name* as wildcards, leaking decoy
-            # documents (``weirdXname.toml``, ``WEIRD_NAME.TOML``) into the
-            # digest token.  Length and suffix are both bound parameters
-            # (``substr`` takes the length as an ordinary expression), so
-            # no SQL text is built from the name.
             rows = connection.execute(
-                "SELECT path, content FROM metadata_documents "
+                "SELECT path, content_sha256 FROM metadata_documents "
                 "WHERE path = ? OR substr(path, -(length(?)+1)) = ? ORDER BY path",
                 (name, name, "/" + name),
             ).fetchall()
-        return tuple(
-            (str(path), hashlib.sha256(str(content).encode("utf-8")).hexdigest())
-            for path, content in rows
-        )
+        result: list[tuple[str, str]] = []
+        missing: list[str] = []
+        missing_at: list[int] = []
+        for path, sha in rows:
+            path_str = str(path)
+            if isinstance(sha, str) and len(sha) == 64:
+                result.append((path_str, sha))
+            else:
+                missing_at.append(len(result))
+                missing.append(path_str)
+                result.append((path_str, ""))
+        if missing:
+            # Chunk under SQLite's bound-parameter limit (999 on older builds).
+            by_path: dict[str, object] = {}
+            for start in range(0, len(missing), 900):
+                chunk = missing[start : start + 900]
+                placeholders = ",".join("?" for _ in chunk)
+                by_path.update(
+                    {
+                        str(p): c
+                        for p, c in connection.execute(
+                            "SELECT path, content FROM metadata_documents "  # noqa: S608
+                            f"WHERE path IN ({placeholders})",
+                            chunk,
+                        )
+                    }
+                )
+            kept: list[tuple[str, str]] = []
+            miss_iter = iter(zip(missing_at, missing, strict=True))
+            next_miss = next(miss_iter, None)
+            for index, (path_str, digest) in enumerate(result):
+                if next_miss is not None and index == next_miss[0]:
+                    content = by_path.get(path_str)
+                    if content is not None:
+                        kept.append(
+                            (path_str, hashlib.sha256(str(content).encode("utf-8")).hexdigest())
+                        )
+                    next_miss = next(miss_iter, None)
+                else:
+                    kept.append((path_str, digest))
+            result = kept
+        return tuple(result)
 
     def text(self) -> str | None:
         """The stored document text; None when absent."""
@@ -931,13 +1133,24 @@ class SqliteStore:
 
     def write_text(self, content: str) -> None:
         """Replace a document with rendered text, advancing its revision only on change."""
+        sha = hashlib.sha256(content.encode("utf-8")).hexdigest()
         with self.transaction():
             connection = _connections()[self.location]
+            existing = connection.execute(
+                "SELECT content_sha256 FROM metadata_documents WHERE path = ?",
+                (self.key,),
+            ).fetchone()
+            if existing is not None and existing[0] == sha:
+                return
             connection.execute(
-                "INSERT INTO metadata_documents(path, content, revision) VALUES (?, ?, 1) "
-                "ON CONFLICT(path) DO UPDATE SET content=excluded.content, revision=revision+1 "
-                "WHERE metadata_documents.content != excluded.content",
-                (self.key, content),
+                "INSERT INTO metadata_documents(path, revision, content_sha256, content) "
+                "VALUES (?, 1, ?, ?) "
+                "ON CONFLICT(path) DO UPDATE SET "
+                "content_sha256=excluded.content_sha256, "
+                "content=excluded.content, "
+                "revision=CASE WHEN metadata_documents.content_sha256 != excluded.content_sha256 "
+                "THEN revision+1 ELSE revision END",
+                (self.key, sha, content),
             )
 
     def exists(self) -> bool:
@@ -1012,10 +1225,44 @@ class SqliteStore:
         row = self._row()
         return row[0].encode("utf-8") if row else None
 
+    def _read_digest_from(self, connection: sqlite3.Connection) -> str | None:
+        row = connection.execute(
+            "SELECT content_sha256 FROM metadata_documents WHERE path = ?", (self.key,)
+        ).fetchone()
+        if row is None:
+            return None
+        if isinstance(row[0], str) and len(row[0]) == 64:
+            return row[0]
+        content_row = connection.execute(
+            "SELECT content FROM metadata_documents WHERE path = ?", (self.key,)
+        ).fetchone()
+        if content_row is None:
+            return None
+        if not isinstance(content_row[0], str):
+            raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
+        return hashlib.sha256(content_row[0].encode("utf-8")).hexdigest()
+
     def digest(self) -> str | None:
         """Hash the logical document used by reviewed edits."""
-        content = self.snapshot()
-        return hashlib.sha256(content).hexdigest() if content is not None else None
+        with self._reader() as (connection, stat, cache):
+            if connection is None:
+                return None
+            if cache is not None and stat is not None:
+                version = (
+                    int(connection.execute("PRAGMA data_version").fetchone()[0]),
+                    stat.st_mtime_ns,
+                    stat.st_ctime_ns,
+                    stat.st_size,
+                )
+                cache_map = cast("dict[str, Any]", cache)
+                cache_key = "\0digest:" + self.key
+                cached = cache_map.get(cache_key)
+                if cached is not None and cached[0] == version:
+                    return cast("str | None", cached[1])
+                result = self._read_digest_from(connection)
+                cache_map[cache_key] = (version, result)
+                return result
+            return self._read_digest_from(connection)
 
     @contextlib.contextmanager
     def transaction(self) -> Generator[None]:
@@ -1059,27 +1306,10 @@ class SqliteStore:
                         for ddl in _INDEX_DDLS:
                             connection.execute(ddl)
                         connection.execute(_ROOT_INDEX_DDL)
+                        connection.execute(_SHA256_TRIGGER_DDL)
                         connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-                    elif version == 1:
-                        row = connection.execute(
-                            "SELECT sql FROM sqlite_master WHERE type='table' "
-                            "AND name='metadata_documents'"
-                        ).fetchone()
-                        if row is None or " ".join(str(row[0]).split()) != _LEGACY_DDL:
-                            raise MetadataStorageError(
-                                f"{self.location}: unsupported metadata schema {version}"
-                            )
-                        _migrate_legacy_schema(connection, self.location)
-                    elif version == 2:
-                        _upgrade_v2_schema(connection, self.location)
-                    elif version == 3:
-                        _upgrade_v3_schema(connection, self.location)
-                    elif version == 4:
-                        _upgrade_v4_schema(connection, self.location)
-                    elif version == 5:
-                        _upgrade_v5_schema(connection, self.location)
-                    elif version == 6:
-                        _upgrade_v6_schema(connection, self.location)
+                    else:
+                        _upgrade_schema(connection, self.location, version)
                     self._check_schema(connection)
                     connections[self.location] = connection
                     try:
@@ -1137,9 +1367,14 @@ class SqliteStore:
                 )
                 params = ()
             elif recursive:
+                # ``prefix`` sorts strictly before ``prefix + "/"`` under BINARY
+                # collation, so UNION ALL preserves ORDER BY path without a
+                # MULTI-INDEX OR temp B-tree.
                 query = (
                     "SELECT path FROM metadata_documents WHERE path = ? "
-                    "OR (path >= ? AND path < ?) ORDER BY path"
+                    "UNION ALL "
+                    "SELECT path FROM (SELECT path FROM metadata_documents "
+                    "WHERE path >= ? AND path < ? ORDER BY path)"
                 )
                 params = (prefix, *under)
             else:
@@ -1149,6 +1384,7 @@ class SqliteStore:
                 )
                 params = (*under, str(len(prefix) + 2))
             result = []
+            resolved_root = self.root.resolve()
             for (key,) in connection.execute(query, params):
                 if key == ".rebrew/metadata-replication.toml":
                     continue
@@ -1168,7 +1404,7 @@ class SqliteStore:
                     or not key
                     or any(part in ("", ".", "..") for part in key.split("/"))
                     or Path(key).is_absolute()
-                    or not path.resolve().is_relative_to(self.root)
+                    or not resolved_path(path).is_relative_to(resolved_root)
                 ):
                     raise MetadataStorageError(f"{self.location}: invalid metadata path {key!r}")
                 result.append(path)
@@ -1223,22 +1459,6 @@ BACKUP_RECEIPT_REL = Path(".rebrew") / "backup-receipt.json"
 BACKUP_RECEIPT_STALE_SECONDS = 7 * 24 * 60 * 60
 
 
-def _now_ns() -> int:
-    """Wall-clock nanoseconds, pinned when ``SOURCE_DATE_EPOCH`` is set.
-
-    Writer-only: :func:`backup_receipt_age` stays on the real wall clock,
-    so a pinned-epoch receipt reads as old (honest: the backup was not
-    taken just now) rather than fresh.  The
-    :func:`rebrew.metadata.replication._now_ns` precedent."""
-
-    from rebrew.config import source_date_epoch
-
-    epoch = source_date_epoch()
-    if epoch is not None:
-        return int(epoch) * 1_000_000_000
-    return time.time_ns()
-
-
 def _record_backup_receipt(root: Path, *, backend: str, files: int) -> None:
     """Leave the in-tree backup receipt after a bundle publishes.
 
@@ -1247,8 +1467,7 @@ def _record_backup_receipt(root: Path, *, backend: str, files: int) -> None:
     full) must not fail the backup — doctor then simply reports no
     recorded backup, which is the honest state. The receipt is written
     through the shared atomic/fsynced replace, never a bare write.
-    ``SOURCE_DATE_EPOCH`` pins ``recorded_at_ns`` (via :func:`_now_ns`), so
-    a seeded replay writes byte-identical receipt bytes.
+    ``recorded_at_ns`` is when the backup ran, never ``SOURCE_DATE_EPOCH``.
     """
     import json as _json
 
@@ -1256,7 +1475,7 @@ def _record_backup_receipt(root: Path, *, backend: str, files: int) -> None:
 
     receipt = root / BACKUP_RECEIPT_REL
     payload = _json.dumps(
-        {"backend": backend, "files": files, "recorded_at_ns": _now_ns()},
+        {"backend": backend, "files": files, "recorded_at_ns": time.time_ns()},
         separators=(",", ":"),
         sort_keys=True,
     ).encode("utf-8")
@@ -1309,7 +1528,13 @@ def backup_receipt_age(root: Path) -> tuple[float, str] | None:
     # ``True``, an ``int`` subclass, and a boolean stamp is not an instant.
     if type(recorded) is not int or not isinstance(backend, str):
         return None
-    age = (time.time_ns() - recorded) / 1_000_000_000
+    try:
+        age = (time.time_ns() - recorded) / 1_000_000_000
+    except OverflowError:
+        # A hand-crafted ns stamp past float range is not an instant a
+        # float age can name; read it as no receipt, like the bool stamp
+        # above, instead of crashing doctor.
+        return None
     if age < 0.0:
         age = max(0.0, -age - BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S)
     return age, backend
@@ -1376,6 +1601,8 @@ _BEFORE_RESTORE_GLOB = DATABASE_FILENAME + ".before-restore*"
 #: prune deleted on the backends with no git history to fall back on.
 _PRUNE_SNAPSHOT_DIR_REL = Path(".rebrew") / "prune-snapshots"
 _PRUNE_SNAPSHOT_SUFFIX = ".before-prune"
+#: Numbered siblings ``rotate_preserved_copy`` may create per preserved copy.
+_PRESERVED_COPY_SLOTS = 1024
 _SNAPSHOTS_DIR_REL = Path("snapshots")
 #: GA search resume state: per-run ``<output>/ga_runs/<symbol>/checkpoints/*.json``
 #: plus the champion sources beside them (``best.c``, ``<symbol>.best.c``).
@@ -1535,7 +1762,7 @@ def _validate_extra(source: Path) -> None:
             return
         check = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
-            _check_database_schema(check, source)
+            _check_isolated_schema(check, source)
             if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise MetadataStorageError(f"{source}: corrupt backup: integrity check failed")
         except sqlite3.Error as exc:
@@ -1647,6 +1874,29 @@ def preserve_displaced(dest: Path, current: bytes, mode: int) -> None:
         atomic_write_bytes(preserved, current, mode=mode)
 
 
+def prune_snapshot_path(root: Path, logical: Path) -> Path:
+    """Return where :func:`preserve_prune_snapshot` keeps *logical*'s newest copy."""
+    try:
+        rel = logical.relative_to(root)
+    except ValueError:
+        rel = logical.resolve().relative_to(Path(root).resolve())
+    return (root / _PRUNE_SNAPSHOT_DIR_REL / rel.as_posix()).with_name(
+        logical.name + _PRUNE_SNAPSHOT_SUFFIX
+    )
+
+
+def preserved_copies(target: Path) -> list[Path]:
+    """Return *target* and its :func:`rotate_preserved_copy` siblings that exist."""
+    found = [target] if target.is_file() else []
+    for index in range(1, _PRESERVED_COPY_SLOTS + 1):
+        sibling = target.with_name(f"{target.name}.{index}")
+        if not sibling.exists():
+            break
+        if sibling.is_file():
+            found.append(sibling)
+    return found
+
+
 def preserve_prune_snapshot(root: Path, logical: Path, current: bytes) -> Path:
     """Record *current*, a logical store's pre-delete bytes, for recovery.
 
@@ -1659,15 +1909,9 @@ def preserve_prune_snapshot(root: Path, logical: Path, current: bytes) -> Path:
     overwrite the live file's own restore copy.  Returns the snapshot
     path.  Raises on a failed copy so the caller aborts before deleting.
     """
-    from rebrew.utils import atomic_write_bytes
+    from rebrew.utils import atomic_write_bytes, file_bytes_equal
 
-    try:
-        rel = logical.relative_to(root)
-    except ValueError:
-        rel = logical.resolve().relative_to(Path(root).resolve())
-    target = (root / _PRUNE_SNAPSHOT_DIR_REL / rel.as_posix()).with_name(
-        logical.name + _PRUNE_SNAPSHOT_SUFFIX
-    )
+    target = prune_snapshot_path(root, logical)
     target.parent.mkdir(parents=True, exist_ok=True)
     with file_transaction(target.parent, target.name):
         if target.is_file():
@@ -1676,9 +1920,32 @@ def preserve_prune_snapshot(root: Path, logical: Path, current: bytes) -> Path:
                 return target
             rotate_preserved_copy(target, held)
         atomic_write_bytes(target, current, mode=0o444)
-        if target.read_bytes() != current:
+        if not file_bytes_equal(target, current):
             raise MetadataStorageError(f"{target}: prune snapshot verification failed")
     return target
+
+
+def preserve_sqlite_before_prune(location: Path) -> Path:
+    """Snapshot the SQLite store at *location* beside it, rotated on a differing re-run.
+
+    ``<db>.before-prune`` beside the live database, so a mistaken prune is
+    recoverable and the copy rides in backup bundles.
+    """
+    from rebrew.utils import atomic_write_bytes
+
+    dest = location.with_name(location.name + _PRUNE_SNAPSHOT_SUFFIX)
+    # Hold the sidecar transaction across read-snapshot-rotate-write, like
+    # preserve_displaced/preserve_prune_snapshot: snapshot_metadata_database
+    # writes *dest* itself, so two concurrent prunes otherwise snapshot
+    # onto the same 0444 destination (readonly-database failures) and
+    # rotate/write interleaved, losing or duplicating generations.
+    with file_transaction(dest.parent, dest.name):
+        previous = dest.read_bytes() if dest.is_file() else None
+        fresh_bytes = snapshot_metadata_database(location.parent, dest).read_bytes()
+        if previous is not None and previous != fresh_bytes:
+            rotate_preserved_copy(dest, previous)
+            atomic_write_bytes(dest, fresh_bytes, mode=0o444)
+    return dest
 
 
 def rotate_preserved_copy(target: Path, held: bytes) -> None:
@@ -1703,11 +1970,13 @@ def rotate_preserved_copy(target: Path, held: bytes) -> None:
     with file_transaction(target.parent, target.name):
         # Bounded: one sibling per prior rotation of this sidecar; past the
         # bound the directory holds copies no restore path will reach.
-        for index in range(1, 1025):
+        from rebrew.utils import file_bytes_equal
+
+        for index in range(1, _PRESERVED_COPY_SLOTS + 1):
             sibling = target.with_name(f"{target.name}.{index}")
             if not sibling.exists():
                 break
-            if sibling.is_file() and sibling.read_bytes() == held:
+            if sibling.is_file() and file_bytes_equal(sibling, held):
                 from rebrew.utils import unlink_readonly
 
                 unlink_readonly(target)
@@ -1717,7 +1986,7 @@ def rotate_preserved_copy(target: Path, held: bytes) -> None:
         from rebrew.utils import atomic_write_bytes, unlink_readonly
 
         atomic_write_bytes(sibling, held, mode=target.stat().st_mode & 0o777)
-        if sibling.read_bytes() != held:
+        if not file_bytes_equal(sibling, held):
             raise OSError(f"preserved copy verification failed for {sibling}")
         unlink_readonly(target)
 
@@ -1841,7 +2110,7 @@ def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
         database = root_dir / database_rel
         check = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
-            _check_database_schema(check, database)
+            _check_isolated_schema(check, database)
             if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise MetadataStorageError(f"{database}: corrupt backup: integrity check failed")
             documents = check.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0]
@@ -2009,8 +2278,19 @@ def extra_durable_sources(root: Path) -> list[Path]:
             sources.append(candidate)
     targets_dir = root / _VERIFY_TARGETS_REL
     if targets_dir.is_dir():
-        sources.extend(sorted(p for p in targets_dir.rglob("verify_cache.toml") if _kept(p)))
-        sources.extend(sorted(p for p in targets_dir.rglob("verify_baseline.toml") if _kept(p)))
+        # One walk collects all four carried names; four rglob passes each
+        # re-walked the whole per-target tree. Bucket order below matches
+        # the former per-pattern extends.
+        carried: dict[str, list[Path]] = {
+            "verify_cache.toml": [],
+            "verify_baseline.toml": [],
+            "verify_cache.json": [],
+            "verify_baseline.toml.json": [],
+        }
+        for p in targets_dir.rglob("*"):
+            bucket = carried.get(p.name)
+            if bucket is not None and _kept(p):
+                bucket.append(p)
         # The per-target JSON sidecar of a carried verify cache rides with
         # it, exactly as the root sidecar does below; leaving it behind
         # costs a re-parse, never a wrong verdict.  The baseline has no
@@ -2018,10 +2298,8 @@ def extra_durable_sources(root: Path) -> list[Path]:
         # same way (below), so a stray beside a carried baseline rides
         # too — a cleared-but-never-restored sidecar would silently
         # lose bytes a manual copy kept.
-        sources.extend(sorted(p for p in targets_dir.rglob("verify_cache.json") if _kept(p)))
-        sources.extend(
-            sorted(p for p in targets_dir.rglob("verify_baseline.toml.json") if _kept(p))
-        )
+        for bucket in carried.values():
+            sources.extend(sorted(bucket))
     ghidra_state = root / _GHIDRA_SYNC_STATE_REL
     if _kept(ghidra_state):
         sources.append(ghidra_state)
@@ -2499,13 +2777,14 @@ def uncarried_backup_references(
         raise MetadataStorageError(f"{config}: cannot read backup references: {exc}") from exc
     # An absolute/parent-relative [project].output_dir puts GA checkpoints
     # outside the bundle; name it (third tuple) only when a ga_runs tree
-    # actually exists there. Default ``output`` is carried.
+    # actually exists there (under *root*, as GA writes it, not the CWD).
+    # Default ``output`` is carried.
     ga_skipped: list[Path] = []
     project_table = raw.get("project")
     output_entry = project_table.get("output_dir") if isinstance(project_table, dict) else None
     if isinstance(output_entry, str) and output_entry.strip():
         base = Path(output_entry.strip())
-        if (base.is_absolute() or ".." in base.parts) and (base / _GA_RUNS_DIR_REL).is_dir():
+        if (base.is_absolute() or ".." in base.parts) and (root / base / _GA_RUNS_DIR_REL).is_dir():
             ga_skipped.append(Path(output_entry.strip()))
     targets = raw.get("targets")
     if not isinstance(targets, dict):
@@ -2918,7 +3197,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
     project has no TOML stores. Raise ``ValueError`` when *backup_dir* is
     inside *root*: an in-tree bundle shares the tree's failure domain.
     """
-    from rebrew.utils import atomic_write_bytes
+    from rebrew.utils import atomic_write_bytes, file_bytes_equal
 
     _refuse_pgsql_config(root)
     backup_dir = _require_off_tree(root, backup_dir)
@@ -2957,8 +3236,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
                     root / rel,
                 )
         _warn_uncarried_backup_references(root)
-        for rel in target_binary_relpaths(root, required=True):
-            sources.append(root / rel)
+        sources.extend(root / rel for rel in target_binary_relpaths(root, required=True))
         for rel in binsync_state_relpaths(root, required=True):
             sources.extend(sorted(p for p in (root / rel).rglob("*") if p.is_file()))
         sources.extend(extras)
@@ -2969,7 +3247,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
                 payload = source.read_bytes()
                 mode = _BINSYNC_MODE if _is_in_binsync_state(root, source) else _extra_mode(source)
                 atomic_write_bytes(dest, payload, mode=mode)
-                if dest.read_bytes() != payload:
+                if not file_bytes_equal(dest, payload):
                     raise MetadataStorageError(f"{dest}: backup verification failed")
                 written.append((str(source.relative_to(root)), payload))
             _write_backup_manifest(bundle, written)
@@ -2987,7 +3265,7 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
     paths still resolve. Preserve bytes displaced or removed by the restore
     as ``<file>.before-restore``.
     """
-    from rebrew.utils import atomic_write_bytes, load_tomllib
+    from rebrew.utils import atomic_write_bytes, file_bytes_equal, load_tomllib
 
     if not bundle.is_dir():
         raise FileNotFoundError(f"no metadata backup bundle at {bundle}")
@@ -3068,7 +3346,7 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
                     preserve_displaced(dest, *original)
                 changed.append(dest)
                 atomic_write_bytes(dest, raw, mode=mode)
-                if dest.read_bytes() != raw:
+                if not file_bytes_equal(dest, raw):
                     raise MetadataStorageError(f"{dest}: restored copy verification failed")
                 installed.append(dest)
             for rel in removed:
@@ -3212,7 +3490,7 @@ def _read_metadata_database(database: Path, convert: Callable[[str], Any]) -> di
             sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=30)
         ) as connection:
             connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, database.stat().st_size)
-            _check_database_schema(connection, database)
+            _check_isolated_schema(connection, database)
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise MetadataStorageError(f"{database}: metadata integrity check failed")
             documents: dict[str, Any] = {}
@@ -3239,7 +3517,7 @@ def metadata_database_documents(database: Path) -> dict[str, str]:
     """Validate an isolated database and hash every persisted logical document."""
 
     def digest(content: str) -> str:
-        tomllib.loads(content)
+        rendered_toml.loads(content)
         return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
     return cast("dict[str, str]", _read_metadata_database(database, digest))
@@ -3257,7 +3535,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
     bundle shares the tree's failure domain.  Internal snapshot callers
     staging inside the tree use :func:`snapshot_metadata_database`.
     """
-    from rebrew.utils import atomic_write_bytes
+    from rebrew.utils import atomic_write_bytes, file_bytes_equal
 
     _refuse_pgsql_config(root)
     backup_dir = _require_off_tree(root, backup_dir)
@@ -3277,7 +3555,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
             payload = (root / rel).read_bytes()
             copied = bundle / rel
             atomic_write_bytes(copied, payload, mode=0o444)
-            if copied.read_bytes() != payload:
+            if not file_bytes_equal(copied, payload):
                 raise MetadataStorageError(f"{copied}: backup verification failed")
             written.append((str(rel), payload))
         config = _project_config(root)
@@ -3292,7 +3570,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
             copied_extra = bundle / extra.relative_to(root)
             mode = extra.stat().st_mode & 0o777 if extra == config else _extra_mode(extra)
             atomic_write_bytes(copied_extra, payload, mode=mode)
-            if copied_extra.read_bytes() != payload:
+            if not file_bytes_equal(copied_extra, payload):
                 raise MetadataStorageError(f"{copied_extra}: backup verification failed")
             written.append((str(extra.relative_to(root)), payload))
         for rel in binsync_state_relpaths(root, required=True):
@@ -3300,7 +3578,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
                 payload = source.read_bytes()
                 copied_file = bundle / source.relative_to(root)
                 atomic_write_bytes(copied_file, payload, mode=_BINSYNC_MODE)
-                if copied_file.read_bytes() != payload:
+                if not file_bytes_equal(copied_file, payload):
                     raise MetadataStorageError(f"{copied_file}: backup verification failed")
                 written.append((str(source.relative_to(root)), payload))
         _write_backup_manifest(bundle, written)
@@ -3354,15 +3632,14 @@ def prune_backup_generations(
         children = list(dest_dir.iterdir())
     except OSError:
         return []
-    generations: list[Path] = []
-    for child in children:
-        if (
-            child.name.startswith(prefix)
-            and child.is_dir()
-            and not child.is_symlink()
-            and exclude != child.resolve()
-        ):
-            generations.append(child)
+    generations: list[Path] = [
+        child
+        for child in children
+        if child.name.startswith(prefix)
+        and child.is_dir()
+        and not child.is_symlink()
+        and exclude != child.resolve()
+    ]
 
     def newest_first(path: Path) -> tuple[int, str]:
         try:
@@ -3417,7 +3694,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         raise MetadataStorageError(f"{backup}: database is absent from the backup manifest")
     check = sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True, timeout=30)
     try:
-        _check_database_schema(check, backup)
+        _check_isolated_schema(check, backup)
         integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
         try:
             count = check.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0]
@@ -3481,13 +3758,27 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             # the sidecar is the only copy of what the first restore
             # displaced.  Compare logical snapshots so a re-run is a no-op
             # for the sidecar even if the physical file was rewritten.
-            def _snapshot(db: Path) -> list[tuple[str, str]] | None:
+            def _snapshot(db: Path, connection: sqlite3.Connection) -> tuple[str, ...] | None:
+                # Hash each row while streaming it: comparing three full
+                # ``fetchall()`` snapshots held every document's text in
+                # memory at once; the digest tuple is the same equality
+                # test with O(rows) small strings instead of O(bytes).
+                try:
+                    return tuple(
+                        hashlib.sha256(f"{path}\0{content}".encode()).hexdigest()
+                        for path, content in connection.execute(
+                            "SELECT path, content FROM metadata_documents ORDER BY path"
+                        )
+                    )
+                except sqlite3.Error as exc:
+                    logger.warning("cannot snapshot metadata database %s for restore: %s", db, exc)
+                    return None
+
+            def _snapshot_file(db: Path) -> tuple[str, ...] | None:
                 try:
                     conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=30)
                     try:
-                        return conn.execute(
-                            "SELECT path, content FROM metadata_documents ORDER BY path"
-                        ).fetchall()
+                        return _snapshot(db, conn)
                     finally:
                         conn.close()
                 except sqlite3.Error as exc:
@@ -3501,15 +3792,17 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             location.chmod(0o644)
             try:
                 with contextlib.closing(sqlite3.connect(location, timeout=30)) as live:
-                    current_content = (
-                        live.execute(
-                            "SELECT path, content FROM metadata_documents ORDER BY path"
-                        ).fetchall()
-                        if live.execute(
-                            "SELECT 1 FROM sqlite_master WHERE name = 'metadata_documents'"
-                        ).fetchone()
-                        else []
-                    )
+                    if live.execute(
+                        "SELECT 1 FROM sqlite_master WHERE name = 'metadata_documents'"
+                    ).fetchone():
+                        current_content = _snapshot(location, live)
+                        if current_content is None:
+                            raise MetadataStorageError(
+                                f"{location}: cannot read the live database to preserve "
+                                "it before restore"
+                            )
+                    else:
+                        current_content = ()
             except sqlite3.Error as exc:
                 raise MetadataStorageError(
                     f"{location}: cannot read the live database to preserve it before "
@@ -3517,8 +3810,8 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                 ) from exc
             finally:
                 os.chmod(location, 0o444)
-            preserved_content = _snapshot(preserved) if preserved.is_file() else None
-            backup_content = _snapshot(backup)
+            preserved_content = _snapshot_file(preserved) if preserved.is_file() else None
+            backup_content = _snapshot_file(backup)
             # A re-run of the same restore finds the live database already
             # carrying the backup's content; preserving again would replace
             # the sidecar with the restored bytes.  A later restore of a
@@ -3560,6 +3853,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         import time
 
         from rebrew.utils import atomic_write_bytes as _awb
+        from rebrew.utils import file_bytes_equal as _fbe
 
         # Snapshot the extras' current bytes first, so a failure while
         # staging the database rolls the extras back instead of leaving a
@@ -3598,7 +3892,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                     mode = _extra_mode(_dest)
                 _installed.append(_dest)
                 _awb(_dest, _raw, mode=mode)
-                if _dest.read_bytes() != _raw:
+                if not _fbe(_dest, _raw):
                     raise MetadataStorageError(f"{_dest}: restored copy verification failed")
         except BaseException as original_error:
             restore_errors = rollback_siblings()
@@ -3613,8 +3907,15 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         try:
             db_source = sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True, timeout=30)
             try:
-                with contextlib.closing(sqlite3.connect(tmp, timeout=30)) as target:
+                with contextlib.closing(
+                    sqlite3.connect(tmp, timeout=30, isolation_level=None)
+                ) as target:
                     db_source.backup(target)
+                    # A backup an earlier release wrote is installed under the current schema.
+                    target.execute("BEGIN IMMEDIATE")
+                    version = target.execute("PRAGMA user_version").fetchone()[0]
+                    _upgrade_schema(target, backup, version)
+                    target.execute("COMMIT")
             finally:
                 db_source.close()
             # Verify the staged copy before it becomes the live database.
@@ -3665,7 +3966,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             # directory O_RDONLY, and the replace above already published.
             # An unguarded open here would fail a good restore and roll
             # back siblings for a durability nicety. Same discipline as
-            # utils._fsync_path.
+            # utils.fsync_path.
             with contextlib.suppress(OSError):
                 dir_fd = os.open(location.parent, os.O_RDONLY)
                 try:

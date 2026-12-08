@@ -109,7 +109,14 @@ def test_real_exec_and_http_transport(scan_request: tuple[WorkerConfig, dict]) -
         check=False,
     )
     assert result.returncode == 0, result.stdout
-    assert json.loads(result.stdout)["result"]["count"] > 0
+    exec_reply = json.loads(result.stdout)
+    exec_result = exec_reply["result"]
+    # Pin the exact finding, not just non-emptiness: a scan that reported a
+    # spurious extra rule (or the wrong file) would still satisfy count>0.
+    assert exec_result["count"] == len(exec_result["findings"]) == 1, exec_result
+    assert exec_result["findings"][0]["rule"] == "unbounded-copy"
+    assert exec_result["findings"][0]["file"] == "src/mini/vulnerable.c"
+    assert exec_reply["source_snapshot_sha256"] == req["source_snapshot_sha256"]
     port, token = _free_port(), secrets.token_hex(16)
     process = subprocess.Popen(
         [*argv, "serve", *worker_args, "--port", str(port), "--allowed-hosts", f"127.0.0.1:{port}"],
@@ -120,7 +127,13 @@ def test_real_exec_and_http_transport(scan_request: tuple[WorkerConfig, dict]) -
     try:
         deadline = time.monotonic() + 30
         while True:
-            assert process.poll() is None and time.monotonic() < deadline
+            # Assert after the loop, not inside it: an assert here fires on
+            # the first poll before the server has had a chance to listen
+            # if poll/deadline ordering races, and hides the exit code.
+            if process.poll() is not None:
+                pytest.fail(f"ops serve exited early with {process.returncode}")
+            if time.monotonic() >= deadline:
+                pytest.fail("ops serve did not start listening within 30s")
             try:
                 socket.create_connection(("127.0.0.1", port), timeout=1).close()
                 break
@@ -136,7 +149,11 @@ def test_real_exec_and_http_transport(scan_request: tuple[WorkerConfig, dict]) -
             )
             response = connection.getresponse()
             payload = json.loads(response.read())
-            assert response.status == 200 and payload["result"]["count"] > 0, payload
+            assert response.status == 200, payload
+            # Same finding over HTTP as over exec transport (see above).
+            assert payload["result"]["count"] == len(payload["result"]["findings"]) == 1, payload
+            assert payload["result"]["findings"][0]["rule"] == "unbounded-copy"
+            assert payload["result"]["findings"][0]["file"] == "src/mini/vulnerable.c"
             assert payload["source_snapshot_sha256"] == req["source_snapshot_sha256"]
         finally:
             connection.close()
@@ -206,8 +223,13 @@ def test_refuses_parser_disappearing_during_scan(
         return original() if calls == 1 else None
 
     monkeypatch.setattr(scanner, "get_ts_parser", disappearing)
-    status, _ = _call(config, req)
-    assert status != 200
+    status, reply = _call(config, req)
+    # A disappearing parser is a server-side engine failure, not a caller
+    # refusal: 400 here would blame the request for a missing backend, and
+    # a clean 200 with zero findings would read as a clean scan.
+    assert status == 500, reply
+    assert reply["error"] == "engine-error", reply
+    assert "tree-sitter C parser is unavailable" in reply["detail"], reply
 
 
 def test_refuses_parser_import_failure_during_scan(
@@ -221,8 +243,13 @@ def test_refuses_parser_import_failure_during_scan(
         raise ImportError("parser missing")
 
     monkeypatch.setattr(scanner, "parse_c_source", unavailable)
-    status, _ = _call(config, req)
-    assert status != 200
+    status, reply = _call(config, req)
+    # Same contract as the disappearing-parser case: the scan cannot run,
+    # so the refusal is the 500 engine error naming the unavailable
+    # parser, never a 400 blaming the snapshot or a 200 with no findings.
+    assert status == 500, reply
+    assert reply["error"] == "engine-error", reply
+    assert "tree-sitter C parser is unavailable" in reply["detail"], reply
 
 
 def test_refuses_unscanned_retained_file(

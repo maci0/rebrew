@@ -30,7 +30,7 @@ class JsonRpcError:
             code = -1
         return cls(
             code=code,
-            message=str(d.get("message", "Unknown error")),
+            message=str(d.get("message") or "Unknown error"),
             data=d.get("data"),
         )
 
@@ -57,7 +57,7 @@ class JsonRpcResponse:
         request_id = d.get("id")
         result = d.get("result")
         return cls(
-            jsonrpc=str(d.get("jsonrpc", "2.0")),
+            jsonrpc=str(d.get("jsonrpc") or "2.0"),
             id=request_id if isinstance(request_id, (int, str)) else None,
             result=result if isinstance(result, dict) else None,
             # Presence, not truthiness: an empty ``{}`` error object is a
@@ -77,7 +77,9 @@ class McpToolContent:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> McpToolContent:
         """Build from one decoded MCP tool-result content item."""
-        return cls(type=str(d.get("type", "")), text=str(d.get("text", "")))
+        # ``str(None)`` would leak the literal ``"None"`` for a JSON null
+        # field; a null type/text is an absent field, like a missing key.
+        return cls(type=str(d.get("type") or ""), text=str(d.get("text") or ""))
 
 
 @dataclass

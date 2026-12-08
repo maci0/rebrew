@@ -92,6 +92,7 @@ class AlignedMatcher(SequenceMatcher[str]):
 
     @override
     def get_matching_blocks(self) -> list[Match]:
+        """Equal blocks via LCSseq, cached; stdlib fallback when junk filtering applies."""
         if self.matching_blocks is not None:
             return self.matching_blocks
         if self.isjunk is not None or self.autojunk:
@@ -145,7 +146,14 @@ def record_alignment(
         result.alignment = measure_alignment(cfg, target, candidate, section_va)
     except capstone.CsError, ValueError:
         return
-    result.similarity = float(result.alignment["similarity"]) * 100
+    # Floored to 6dp in integers, like every gated score: the raw float
+    # product can round a just-below-100 share (19999/20000 pairs) up to
+    # a stored 100.0 while an instruction still differs.
+    _pairs = int(result.alignment["aligned_pairs"])
+    _total = int(result.alignment["target_instructions"]) + int(
+        result.alignment["candidate_instructions"]
+    )
+    result.similarity = (200_000_000 * _pairs // _total) / 1_000_000 if _total else 0.0
     if evidence is not None:
         evidence.update(result.alignment)
         evidence["similarity"] = result.similarity

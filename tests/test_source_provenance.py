@@ -80,6 +80,83 @@ class TestSourceProvenance:
         assert load_metadata(tmp_path) == {}
         assert not (tmp_path / "rebrew-data.toml").exists()
 
+    def test_an_nfd_key_from_an_older_store_reads_back_and_migrates_on_write(
+        self, tmp_path: Path
+    ) -> None:
+        # 6.116 stored the file key as the path spelled it, so a macOS (NFD)
+        # name landed decomposed; 6.117 refused that store on every load.
+        import unicodedata
+
+        from rebrew.metadata.functions import load_metadata
+
+        nfc = unicodedata.normalize("NFC", "café.c")
+        nfd = unicodedata.normalize("NFD", nfc)
+        file = tmp_path / nfc
+        file.write_text(SOURCE, encoding="utf-8")
+        document_assembly(tmp_path, file, "fill0", "CLIENT", "Original macro at 0x401000")
+        path = tmp_path / SOURCE_PROVENANCE_FILENAME
+        path.chmod(0o644)
+        path.write_text(path.read_text(encoding="utf-8").replace(nfc, nfd), encoding="utf-8")
+        assert nfd in path.read_text(encoding="utf-8")
+
+        assert load_metadata(tmp_path) == {}
+        assert [(r.file, r.module) for r in load_source_provenance(tmp_path)] == [(nfc, "CLIENT")]
+        document_assembly(tmp_path, file, "fill0", "SERVER", "Original macro at 0x401000")
+        text = path.read_text(encoding="utf-8")
+        assert nfd not in text
+        assert sorted((r.file, r.module) for r in load_source_provenance(tmp_path)) == [
+            (nfc, "CLIENT"),
+            (nfc, "SERVER"),
+        ]
+
+    @staticmethod
+    def _both_spellings(tmp_path: Path, nfd_evidence: str) -> tuple[Path, str]:
+        """A store recording CLIENT under the NFC key and SERVER plus
+        CLIENT (*nfd_evidence*) under the NFD key, as 6.116 could write
+        from a typed path and a macOS directory listing."""
+        import unicodedata
+
+        import tomlkit
+
+        nfc = unicodedata.normalize("NFC", "café.c")
+        file = tmp_path / nfc
+        file.write_text(SOURCE, encoding="utf-8")
+        document_assembly(tmp_path, file, "fill0", "CLIENT", "Original macro at 0x401000")
+        path = tmp_path / SOURCE_PROVENANCE_FILENAME
+        path.chmod(0o644)
+        doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+        definitions = doc["source"]["definitions"]
+        entry = definitions[nfc]["fill0"]["CLIENT"].unwrap()
+        definitions[unicodedata.normalize("NFD", nfc)] = {
+            "fill0": {"SERVER": entry, "CLIENT": {**entry, "evidence": nfd_evidence}}
+        }
+        path.write_text(tomlkit.dumps(doc), encoding="utf-8")
+        return file, nfc
+
+    def test_both_unicode_spellings_of_a_file_read_as_one_before_and_after_a_write(
+        self, tmp_path: Path
+    ) -> None:
+        import unicodedata
+
+        file, nfc = self._both_spellings(tmp_path, "Original macro at 0x401000")
+        path = tmp_path / SOURCE_PROVENANCE_FILENAME
+        expected = [(nfc, "fill0", "CLIENT"), (nfc, "fill0", "SERVER")]
+        before = sorted((r.file, r.symbol, r.module) for r in load_source_provenance(tmp_path))
+        assert before == expected
+        document_assembly(tmp_path, file, "fill0", "CLIENT", "Original macro at 0x401000")
+        assert unicodedata.normalize("NFD", nfc) in path.read_text(encoding="utf-8")
+        document_assembly(tmp_path, file, "fill0", "SERVER", "Reviewed again at 0x401000")
+        assert unicodedata.normalize("NFD", nfc) not in path.read_text(encoding="utf-8")
+        after = sorted((r.file, r.symbol, r.module) for r in load_source_provenance(tmp_path))
+        assert after == expected
+
+    def test_both_spellings_recording_one_target_differently_are_refused(
+        self, tmp_path: Path
+    ) -> None:
+        self._both_spellings(tmp_path, "A different review")
+        with pytest.raises(ValueError, match="differently under two Unicode spellings"):
+            load_source_provenance(tmp_path)
+
     def test_dry_run_creates_no_store_or_lock(self, tmp_path: Path) -> None:
         file = _source(tmp_path)
         report = document_assembly(

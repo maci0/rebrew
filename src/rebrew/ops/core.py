@@ -38,6 +38,8 @@ lazy from rebrew.metadata.bindings import DATA_KINDS
 lazy from rebrew.utils import atomic_write_text, read_toml_text, sha256_file
 lazy from rebrew.utils import escape_log_text as escape_log_text
 
+_ERR_CODE_RE = re.compile(r"[a-z][a-z_]{0,63}")
+
 
 def ops_binding(name: str, default: Any) -> Any:
     """Resolve *name* from ``rebrew.ops`` when loaded so monkeypatches take effect."""
@@ -47,12 +49,9 @@ def ops_binding(name: str, default: Any) -> Any:
 
 logger = logging.getLogger(__name__)
 
-#: Level column width matching the dashboard's server log format.
-_LOG_LEVEL_FORMAT = "%(levelname)-8s"
-_LOG_TIME_FORMAT = "%H:%M:%S UTC"
+#: Handler names, so a re-attach replaces the previous run's handler.
 _OPS_HANDLER_NAME = "rebrew-ops"
 _PACKAGE_HANDLER_NAME = "rebrew-ops-package"
-_PACKAGE_LOGGER_NAME = __name__.partition(".")[0]
 
 #: Correlation id per ops request, mirroring the dashboard's ``r<N>``: the
 #: ``X-Request-Id`` header, the access line, and every error line of one
@@ -94,21 +93,8 @@ def trace_id() -> str:
     return telemetry.current_trace_id()
 
 
-class _EscapingFormatter(logging.Formatter):
-    """A formatter that escapes the rendered line: no forged second log line.
-
-    Both server handlers use it. The ops logger's own records already escape
-    their remote-controlled parts at the call site, but a record that does
-    not (a child-process stderr tail, a library string interpolated by a
-    handler) must not be able to newline-forge an access line or leak a
-    home path / query token into the retained log. A backslash in text a
-    call site already escaped is doubled by the second pass; the escapes
-    themselves survive, so nothing reopens.
-    """
-
-    @override
-    def format(self, record: logging.LogRecord) -> str:
-        return escape_log_text(super().format(record))
+class _EscapingFormatter(telemetry.EscapingFormatter):
+    """The shared escaping formatter (see ``rebrew.telemetry.EscapingFormatter``)."""
 
 
 class CorrelatedFormatter(_EscapingFormatter):
@@ -122,6 +108,7 @@ class CorrelatedFormatter(_EscapingFormatter):
 
     @override
     def format(self, record: logging.LogRecord) -> str:
+        """Prefix request/trace ids when stamped; escape embedded newlines."""
         req_id = request_id()
         line = super().format(record)
         if req_id == "-":
@@ -142,69 +129,15 @@ def attach_server_log_handler() -> Callable[[], None]:
     the rendered line (:class:`_EscapingFormatter`).  Returns a
     disposer restoring both loggers.
     """
-    from rebrew.utils import remove_identity
-
-    handler = logging.StreamHandler(console.file)
-    formatter = _EscapingFormatter(f"%(asctime)s {_LOG_LEVEL_FORMAT} %(message)s", _LOG_TIME_FORMAT)
-    formatter.converter = time.gmtime
-    handler.setFormatter(formatter)
-    handler.set_name(_OPS_HANDLER_NAME)
-    replaced = [h for h in logger.handlers if h.get_name() == handler.get_name()]
-    previous_level = logger.level
-    previous_propagate = logger.propagate
-
-    package_log = logging.getLogger(_PACKAGE_LOGGER_NAME)
-    package_handler = logging.StreamHandler(console.file)
-    package_formatter = CorrelatedFormatter(
-        f"%(asctime)s {_LOG_LEVEL_FORMAT} %(message)s", _LOG_TIME_FORMAT
+    fmt = telemetry.SERVER_LOG_TIME_FORMAT
+    return telemetry.attach_server_log_handler(
+        logger,
+        stream=console.file,
+        handler_name=_OPS_HANDLER_NAME,
+        package_handler_name=_PACKAGE_HANDLER_NAME,
+        own_formatter=telemetry.utc_formatter(fmt, cls=_EscapingFormatter),
+        package_formatter=telemetry.utc_formatter(fmt, cls=CorrelatedFormatter),
     )
-    package_formatter.converter = time.gmtime
-    package_handler.setFormatter(package_formatter)
-    package_handler.set_name(_PACKAGE_HANDLER_NAME)
-    package_replaced = [
-        h for h in package_log.handlers if h.get_name() == package_handler.get_name()
-    ]
-    package_previous_propagate = package_log.propagate
-
-    swapped = False
-    package_swapped = False
-    disposed = False
-
-    def restore() -> None:
-        nonlocal disposed, swapped, package_swapped
-        if disposed:
-            return
-        disposed = True
-        if swapped:
-            remove_identity(logger.handlers, handler)
-            for existing in replaced:
-                logger.addHandler(existing)
-            logger.setLevel(previous_level)
-            logger.propagate = previous_propagate
-            swapped = False
-        if package_swapped:
-            remove_identity(package_log.handlers, package_handler)
-            for existing in package_replaced:
-                package_log.addHandler(existing)
-            package_log.propagate = package_previous_propagate
-            package_swapped = False
-
-    try:
-        for existing in replaced:
-            logger.removeHandler(existing)
-        swapped = True
-        logger.addHandler(handler)
-        logger.setLevel(logging.INFO)
-        logger.propagate = False
-        for existing in package_replaced:
-            package_log.removeHandler(existing)
-        package_swapped = True
-        package_log.addHandler(package_handler)
-        package_log.propagate = False
-    except BaseException:
-        restore()
-        raise
-    return restore
 
 
 # ---------------------------------------------------------------------------
@@ -286,7 +219,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "1f15a44ce86251b3d8d02a4ee04ed58bd9ed57f18d283c1ca1c763ee1234d5f4"
+DISPATCH_SCHEMA_SHA256 = "6790f9447af14629567f311bac29ae9646348cdacfc1c09b7f5d0d07b95b711d"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -325,6 +258,11 @@ IDEMPOTENCY_MAX_ENTRIES = 1024
 #: (``rebrew.compiler.compile.CALL_DEADLINE_ENV``) ends this long before the
 #: worker stops it, so its remote compiles stop retrying in time.
 CHILD_REPORT_SECONDS = 30
+
+#: Ceiling on a ``Retry-After`` wait: a hostile or broken child reply naming
+#: 1e308 seconds would otherwise emit a 309-digit header. One day bounds any
+#: real refusal here (the state window is 30 s, a child report 30 s).
+RETRY_AFTER_MAX_SECONDS = 86_400
 
 #: Seconds between checks for a running call's caller having given up, and
 #: for its child command's call being cancelled or past its deadline.
@@ -555,6 +493,10 @@ class OpsError(RebrewError):
             or (isinstance(retry_after, float) and not math.isfinite(retry_after))
         ):
             self.retry_after = None
+        # Compare in the input type first: math.ceil(10**400) is exact
+        # but unbounded, and a 1e308 float wait ceils to a 309-digit int.
+        elif retry_after > RETRY_AFTER_MAX_SECONDS:
+            self.retry_after = RETRY_AFTER_MAX_SECONDS
         else:
             seconds = math.ceil(retry_after)
             self.retry_after = seconds if seconds > 0 else None
@@ -1013,7 +955,7 @@ def not_run_detail(error: Any) -> str:
     named = [
         _NOT_RUN_KINDS.get(str(fields.get("kind")), "an error"),
         *([f"HTTP {status}"] if isinstance(status, int) and not isinstance(status, bool) else []),
-        *([code] if isinstance(code, str) and re.fullmatch(r"[a-z][a-z_]{0,63}", code) else []),
+        *([code] if isinstance(code, str) and _ERR_CODE_RE.fullmatch(code) else []),
     ]
     return (
         f"the recompile service did not run the compile ({', '.join(named)}): nothing was applied"
@@ -1246,7 +1188,9 @@ def error_body(
     # personal-data redaction, but several exception texts name the staged
     # database or config by its worker path; without this the workspace
     # layout and scratch ids ride the refusal to any bearer caller.
-    detail = _ABSOLUTE_PATH_TEXT.sub(lambda match: re.split(r"[/\\]+", match.group(0))[-1], detail)
+    detail = _ABSOLUTE_PATH_TEXT.sub(
+        lambda match: match.group(0).replace("\\", "/").rsplit("/", 1)[-1], detail
+    )
     if remote_compile is None and op in COMPILING_OPS:
         remote_compile = dict.fromkeys(("count", "billed_undelivered", "unsettled", "wait_ms"), 0)
     return msgspec.json.encode(
@@ -1289,9 +1233,11 @@ _URL_TEXT = re.compile(r"https?://[^\s'\"<>]+")
 #: (``\\srv\...``).  On a Windows host the compiler's diagnostics spell paths
 #: with backslashes, and a POSIX-only pattern left the whole host root in the
 #: refusal instead of cutting it.
+#: A POSIX path needs two components: one alone is spelled like an MSVC option
+#: (``/Fo``, ``/link``), and a root-level name shows no host layout.
 _ABSOLUTE_PATH_TEXT = re.compile(
     r"(?<![\w.~/-])(?:\\\\[\w.@+~-]+(?:\\[\w.@+~-]+)+|[A-Za-z]:[\\/][\w.@+~-]+(?:[\\/][\w.@+~-]+)*"
-    r"|/(?:[\w.@+~-]+/)*[\w.@+~-]+)"
+    r"|/(?:[\w.@+~-]+/)+[\w.@+~-]+)"
 )
 
 
@@ -1494,6 +1440,7 @@ class WorkerConfig:
     call_scans: CallScans | None = None
 
     def require_filestore(self) -> Path:
+        """Configured filestore path, or ``OpsError`` when unset."""
         if self.filestore is None:
             raise OpsError("the rebrew worker has no filestore configured (--filestore)")
         return self.filestore
@@ -1513,6 +1460,7 @@ class WorkerConfig:
                 raise OpsError(f"{name} must be an integer in 1..{ceiling}")
 
     def require_workspace(self) -> Path:
+        """Configured workspace path, or ``OpsError`` when unset."""
         if self.workspace is None:
             raise OpsError("the rebrew worker has no workspace configured (--workspace)")
         return self.workspace
@@ -1695,7 +1643,6 @@ def _check_decompme_context(raw: dict[str, Any]) -> None:
 
 
 APPLY_METADATA_FILE = "rebrew-functions.toml"
-EXITS = (KeyboardInterrupt, SystemExit, GeneratorExit)
 REPLY_HEADERS_VAR: ContextVar[dict[str, str] | None] = ContextVar(
     "rebrew_ops_reply_headers", default=None
 )

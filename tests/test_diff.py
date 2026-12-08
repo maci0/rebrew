@@ -2,6 +2,7 @@
 
 from io import StringIO
 from types import SimpleNamespace
+from typing import Any
 lazy from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from rebrew.compare.diff import classify_blockers
 from rebrew.matching.sweep import print_structural_similarity
 
 
-def _row(match: str, t_asm: str, c_asm: str) -> dict:
+def _row(match: str, t_asm: str, c_asm: str) -> dict[str, Any]:
     return {"match": match, "target": {"disasm": t_asm}, "candidate": {"disasm": c_asm}}
 
 
@@ -211,16 +212,19 @@ def test_unresolved_call_row_carries_the_candidate_relocation_symbol() -> None:
     """
     from rebrew.compare.diff import _annotate_candidate_relocations
 
-    summary = {
+    summary: dict[str, Any] = {
         "instructions": [
             {"match": "==", "candidate": {"bytes": "55"}},
             {"match": "XX", "candidate": {"bytes": "e800000000"}},
         ]
     }
-    bindings = [{"offset": 2, "symbol": "_gm_FindNextFilteredEntity", "status": "UNRESOLVED"}]
+    bindings: list[dict[str, Any]] = [
+        {"offset": 2, "symbol": "_gm_FindNextFilteredEntity", "status": "UNRESOLVED"}
+    ]
     _annotate_candidate_relocations(summary, bindings)
-    second = summary["instructions"][1]["candidate"]
+    instructions: list[dict[str, Any]] = summary["instructions"]
+    second: dict[str, Any] = instructions[1]["candidate"]
     assert second["relocations"] == [
         {"offset": 2, "symbol": "_gm_FindNextFilteredEntity", "status": "UNRESOLVED"}
     ]
-    assert "relocations" not in summary["instructions"][0]["candidate"]
+    assert "relocations" not in instructions[0]["candidate"]

@@ -33,7 +33,11 @@ class TestScoreMatrix:
 
     def test_disjoint_histograms_low(self) -> None:
         m = score_matrix([_sig(MOV_RET)], [_sig(PUSH_POP)])
-        assert m[0][0] < 60.0
+        # Only shared mnemonic is ``ret``: cosine 1/sqrt(5*6), so
+        # 60 * cosine + 19 + 19 for the two 0-vs-0 agreement terms.
+        # ``< 60`` alone also passes a cosine of 0.5 (score 68-equivalent
+        # weight shifts); pin the floored six-decimal value.
+        assert m[0][0] == 48.944271
 
     def test_call_agreement_weighting(self) -> None:
         # The 1:10 call ratio earns 2 of the 20 call-agreement points.
@@ -48,10 +52,144 @@ class TestScoreMatrix:
         m = score_matrix(
             [_sig(MOV_RET, calls=749, branches=1000)], [_sig(MOV_RET, calls=1000, branches=1000)]
         )
-        assert m[0][0] < 95.0
+        assert m[0][0] == 94.98  # not merely < 95: 94.97 would also pass the loose form
 
     def test_empty_side(self) -> None:
         assert score_matrix([], [_sig(MOV_RET)]).shape == (0, 1)
+        assert score_matrix([_sig(MOV_RET)], []).shape == (1, 0)
+
+    def test_best_matches_empty_b(self) -> None:
+        """Empty B reads unmatched (-1/0.0), not a ZeroDivisionError."""
+        import numpy as np
+
+        import rebrew.binary.similarity as sim
+
+        idx, scores = sim._best_matches([_sig(MOV_RET), _sig(MOV_RET)], [])
+        assert idx.tolist() == [-1, -1]
+        assert scores.tolist() == [0.0, 0.0]
+        assert np.array_equal(sim._best_matches([], [_sig(MOV_RET)])[1], np.zeros(0))
+        assert np.array_equal(sim._best_matches([], [])[1], np.zeros(0))
+
+    def test_blocked_rows_match_single_block_rows(self) -> None:
+        """Blocked score_matrix rows equal the one-row (single-block) lanes.
+
+        The block loop splits *sigs_a* at ``_SCORE_BLOCK_CELLS // len(b)`` rows;
+        a row computed in a later block must carry the same bits as the same
+        row computed alone, including at the block boundary (first row of
+        block 2) and the last row. Zero-count histograms and disjoint
+        vocabularies ride along so empty lanes cannot hide a shift.
+        """
+        import random
+
+        import rebrew.binary.similarity as sim
+
+        rng = random.Random(11)
+        vocab = [f"op{i}" for i in range(20)]
+
+        def _one() -> dict:
+            return {
+                "histogram": {m: rng.randint(0, 3) for m in rng.sample(vocab, rng.randint(0, 8))},
+                "calls": rng.randint(0, 4),
+                "branches": rng.randint(0, 4),
+            }
+
+        rows, cols = 300, 120
+        sigs_a = [_one() for _ in range(rows)]
+        sigs_b = [_one() for _ in range(cols)]
+        blocked = score_matrix(sigs_a, sigs_b)
+        assert blocked.shape == (rows, cols)
+        per_block = max(1, sim._SCORE_BLOCK_CELLS // cols)
+        probes = {0, 1, per_block - 1, per_block, per_block + 1, rows - 1}
+        for i in sorted(p for p in probes if 0 <= p < rows):
+            single = score_matrix([sigs_a[i]], sigs_b)[0]
+            assert (blocked[i] == single).all(), i
+
+    def test_similarity_scores_match_scalar_oracle(self) -> None:
+        """Batch ``similarity_scores`` lanes equal the scalar oracle to 1e-6.
+
+        ``similarity_score`` is the scalar reference; ``similarity_scores``
+        recomputes the cosine with a BLAS matmul, whose reassociation moves
+        the final 6-decimal score by 1e-6 on a large share of inputs. The
+        cross-import gates (``min_score``, tie/gap) read these scores, so
+        the batch form must stay within the stated rounding quantum of the
+        scalar form — a drift past 1e-6 (a changed weight, a dropped
+        agreement term) would silently move matches across the gate.
+        """
+        import random
+
+        from rebrew.compare.similar import similarity_score, similarity_scores
+
+        rng = random.Random(99)
+        vocab = [f"op{i}" for i in range(12)]
+
+        def _sig_rand() -> dict:
+            return {
+                "histogram": {m: rng.randint(0, 5) for m in rng.sample(vocab, rng.randint(0, 6))},
+                "calls": rng.choice([0, 1, 4]),
+                "branches": rng.choice([0, 2]),
+                "size": rng.choice([0, 10, 100]),
+            }
+
+        for _ in range(500):
+            query = _sig_rand()
+            candidates = [_sig_rand() for _ in range(rng.randint(0, 20))]
+            expected = [similarity_score(query, sig) for sig in candidates]
+            actual = list(similarity_scores(query, candidates))
+            assert len(actual) == len(expected)
+            for want, got in zip(expected, actual, strict=True):
+                # Both forms round to 6 decimals, so a lane reassociation
+                # can land two quanta (2e-6) apart after the combined gate
+                # (batch cosine plus scalar combine); a real drift (weight
+                # or term change) exceeds that by orders of magnitude.
+                assert abs(got - want) <= 3e-6, (want, got)
+
+    def test_similarity_scores_match_scalar_on_edges_and_long_batches(self) -> None:
+        """Edge counts and >256-candidate batches stay within the quantum.
+
+        The oracle above uses small batches (<=20) with small counts.
+        ``similarity_scores`` switches at 256 rows to blocked matmul
+        lanes and converts counts through float64, so this extends the
+        same 3e-6 bound (see ``test_similarity_scores_match_scalar_oracle``)
+        to batch sizes spanning the block seam and to edge counts
+        (zero, negative, NaN, inf, huge, bool) on both sides: a lane
+        that dropped an edge term or misindexed a later block would
+        move a score past the bound instead of hiding under it.
+        """
+        import math
+        import random
+
+        from rebrew.compare.similar import similarity_score, similarity_scores
+
+        rng = random.Random(42)
+
+        def _sig(hist: object, calls: object, branches: object, size: object) -> dict:
+            return {"histogram": hist, "calls": calls, "branches": branches, "size": size}
+
+        edge_counts = [0, 1, 5, -5, float("nan"), float("inf"), 10**400, True, 1e308]
+        queries = [
+            _sig({}, 0, 0, 0),
+            _sig({"mov": 1}, 1, 1, 10),
+            _sig({"mov": float("nan")}, float("nan"), 1, 10),
+            _sig({"mov": 10**400}, 1, 2, 100),
+            _sig({"mov": 2, "ret": 1}, 1, 2, 100),
+        ]
+        candidates = [
+            _sig(
+                {"mov": rng.randint(0, 5), "ret": rng.randint(0, 5)},
+                rng.choice(edge_counts[:5]),
+                rng.choice([0, 1, 2]),
+                rng.choice([0, 10, 100]),
+            )
+            for _ in range(400)
+        ]
+        for query in queries:
+            expected = [similarity_score(query, sig) for sig in candidates]
+            actual = list(similarity_scores(query, candidates))
+            assert len(actual) == len(expected)
+            for want, got in zip(expected, actual, strict=True):
+                if math.isnan(want) and math.isnan(got):
+                    continue
+                assert abs(got - want) <= 3e-6, (query, want, got)
 
 
 class TestAggregateSimilarity:
@@ -68,8 +206,10 @@ class TestAggregateSimilarity:
         a = [_fn(0x1000, 100, "f1", MOV_RET, calls=1), _fn(0x1100, 10, "f2", XOR_RET)]
         b = [_fn(0x2000, 100, "g1", MOV_RET, calls=1), _fn(0x2100, 10, "g2", _SYSENTER)]
         r = aggregate_similarity(a, b)
-        assert r["overall"] > r["mean"]  # weighting favours the 100B exact match
-        assert r["overall"] > 90.0
+        # f1 scores 100 (100 bytes), f2 scores 40 (10 bytes): byte-weighted
+        # (100*100 + 10*40) / 110 = 94.5, plain mean (100 + 40) / 2 = 70.
+        assert r["overall"] == 94.5
+        assert r["mean"] == 70.0
 
     def test_buckets_byte_shares(self) -> None:
         a = [_fn(0x1000, 100, "f1", MOV_RET), _fn(0x1100, 100, "f2", XOR_RET)]
@@ -80,6 +220,27 @@ class TestAggregateSimilarity:
         diverged = buckets["< 60 (diverged)"]
         assert near["count"] == 1
         assert diverged["count"] == 1
+
+    def test_mean_median_exact_at_tenth_boundary(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A float64 mean of three 57.3 scores is 57.29999999999999, which
+        # floored to 57.2. Mean/median floor the exact Fraction instead.
+        import numpy as np
+
+        import rebrew.binary.similarity as similarity
+
+        a = [_fn(0x1000 + i * 0x100, 100, f"f{i}", MOV_RET) for i in range(3)]
+        b = [_fn(0x2000, 100, "g1", MOV_RET)]
+        monkeypatch.setattr(
+            similarity,
+            "_best_matches",
+            lambda _a, _b: (
+                np.zeros(3, dtype=np.intp),
+                np.full(3, 57.3),
+            ),
+        )
+        r = aggregate_similarity(a, b)
+        assert r["mean"] == 57.3
+        assert r["median"] == 57.3
 
     def test_bucket_percents_floor_not_round_to_100(self) -> None:
         # 99999/100000 bytes near-identical floored 99.9%; rounding to
@@ -93,6 +254,22 @@ class TestAggregateSimilarity:
         r = aggregate_similarity(a, b)
         buckets = {bk["label"]: bk for bk in r["buckets"]}
         assert buckets[">= 95 (near-identical)"]["percent"] == 99.9
+        assert r["overall"] == 99.9
+        assert r["overall"] < 100.0
+
+    def test_bucket_percents_exact_at_huge_sizes(self) -> None:
+        # Scaled-float weights (size/max_size) underflowed the 1-byte
+        # diverged function to 0.0 beside a 10**17-byte one: its bucket
+        # read 100.0% and overall read 100.0 while a byte still diverged.
+        a = [
+            _fn(0x1000, 10**17, "big", MOV_RET),
+            _fn(0x2000, 1, "small", _SYSENTER),
+        ]
+        b = [_fn(0x3000, 100, "g1", MOV_RET)]
+        r = aggregate_similarity(a, b)
+        buckets = {bk["label"]: bk for bk in r["buckets"]}
+        assert buckets[">= 95 (near-identical)"]["percent"] == 99.9
+        assert buckets["< 60 (diverged)"]["bytes"] == 1
         assert r["overall"] == 99.9
         assert r["overall"] < 100.0
 
@@ -120,6 +297,25 @@ class TestAggregateSimilarity:
         assert r["low"][0]["va"] == "0x00001100"
         assert r["low"][0]["name"] == "f2"
         assert r["low"][0]["matches"] == {"va": "0x00002000", "size": 10, "name": "g1"}
+
+    def test_low_list_tied_scores_keep_inventory_order(self) -> None:
+        """Tied scores in ``low`` keep inventory order, as the scalar oracle does.
+
+        Two near-identical rows score 100; the remaining 498 diverged rows
+        tie at one score. At n=500 the default unstable ``argsort`` put
+        a327 first among the ties; a scalar
+        ``sorted(range(n), key=scores.__getitem__)`` (stable) puts a2
+        first. The low list is reported output, so equal scores must not
+        reorder by sort internals.
+        """
+        a = [
+            _fn(0x1000, 16, "a0", MOV_RET),
+            _fn(0x1010, 16, "a1", MOV_RET),
+        ] + [_fn(0x1020 + i * 0x10, 16, f"a{i + 2}", _SYSENTER) for i in range(498)]
+        b = [_fn(0x2000, 16, "b0", MOV_RET)]
+        r = aggregate_similarity(a, b, low_count=6)
+        assert [entry["name"] for entry in r["low"]] == [f"a{i}" for i in range(2, 8)]
+        assert all(entry["score"] == r["low"][0]["score"] for entry in r["low"])
 
     def test_negative_size_skipped(self) -> None:
         # A negative byte size is not a weight: it made the byte-weighted
@@ -228,11 +424,91 @@ class TestAggregateSimilarity:
         from rebrew.binary.similarity import _count_agreement, _pair_ratio
 
         vals = [0.0, 1.0, 2.0, 5.0, -1.0, float("nan"), float("inf")]
-        for size in (3, 120):
-            a = np.array([vals[i % len(vals)] for i in range(size)], dtype=float)
-            b = np.array([vals[(i + 3) % len(vals)] for i in range(size)], dtype=float)
+        # 100x100 sits exactly at _COUNT_TABLE_MIN_CELLS; 99x102 below it.
+        for size_a, size_b in ((3, 3), (99, 102), (100, 100), (120, 120)):
+            a = np.array([vals[i % len(vals)] for i in range(size_a)], dtype=float)
+            b = np.array([vals[(i + 3) % len(vals)] for i in range(size_b)], dtype=float)
             want = 0.2 * _pair_ratio(a[:, None], b[None, :]) * 100.0
-            assert np.array_equal(_count_agreement(a, b), want)
+            assert np.array_equal(_count_agreement(a, b), want), (size_a, size_b)
+        # The table path must actually run at the threshold size: a
+        # one-cell table gather proves the lanes above compared two
+        # direct forms with themselves.
+        import rebrew.binary.similarity as sim
+
+        widths: list[tuple] = []
+        real_ratio = sim._pair_ratio
+
+        def _spy(left, right):
+            widths.append((left.shape, right.shape))
+            return real_ratio(left, right)
+
+        orig_ratio = sim._pair_ratio
+        sim._pair_ratio = _spy  # type: ignore[misc]
+        try:
+            a = np.array([vals[i % len(vals)] for i in range(100)], dtype=float)
+            b = np.array([vals[(i + 3) % len(vals)] for i in range(100)], dtype=float)
+            _count_agreement(a, b)
+        finally:
+            sim._pair_ratio = orig_ratio  # type: ignore[misc]
+        assert widths == [((7, 1), (1, 7))], widths
+
+    def test_count_agreement_precomputed_matches_direct_on_every_lane(self) -> None:
+        """The precomputed-b lane must equal the direct ratio lanes.
+
+        ``_count_agreement`` assembles its own unique table per call;
+        ``_count_agreement_precomputed`` reuses the right-hand uniques
+        ``_prepare_score_inputs`` built once for every row block, and is
+        what ``score_matrix``/``_best_matches`` actually run above
+        ``_COUNT_TABLE_MIN_CELLS``. The existing table test covers only
+        ``_count_agreement``, so a gather drift here (swapped inverse
+        indices, a stale ``ib`` from a different right vector) would
+        misroute count-agreement lanes in every large matrix while the
+        small-matrix tests stay green. Compared lane-for-lane against
+        the direct ``_pair_ratio`` form, including non-finite, negative
+        and huge counts ``_ratio`` cleans to zero, and a spy proves the
+        table path inside the precomputed form actually runs.
+        """
+        import numpy as np
+
+        import rebrew.binary.similarity as sim
+        from rebrew.binary.similarity import _count_agreement_precomputed, _pair_ratio
+
+        vals = [0.0, 1.0, 2.0, 5.0, -1.0, -5.0, float("nan"), float("inf"), float("-inf"), 1e308]
+        # Sizes straddle the in-function table threshold (10_000 cells
+        # with reuse): 100x100 sits exactly on it with repeats, the
+        # non-square pairs above it keep row/column gathers distinct
+        # (a transposed gather must fail, not read as a square matrix),
+        # and 3x3 / 50x50 below it take the direct fallback inside the form.
+        for size_a, size_b in ((3, 3), (50, 50), (100, 100), (200, 80), (80, 150)):
+            a = np.array([vals[i % len(vals)] for i in range(size_a)], dtype=float)
+            b = np.array([vals[(i + 3) % len(vals)] for i in range(size_b)], dtype=float)
+            ub, ib = np.unique(b, return_inverse=True)
+            got = _count_agreement_precomputed(a, b, ub, ib)
+            want = 0.2 * _pair_ratio(a[:, None], b[None, :]) * 100.0
+            assert np.array_equal(got, want), (size_a, size_b)
+        # The reusable-right table must actually run above the threshold:
+        # a one-cell unique-pair spy proves the lanes above compared the
+        # table gather, not two direct forms with themselves, and that
+        # score_matrix routes its large-matrix blocks through this form.
+        widths: list[tuple] = []
+        orig_precomputed = sim._count_agreement_precomputed
+        real_precomputed = orig_precomputed
+
+        def _spy(left, right, ub_opt, ib_opt):
+            result = real_precomputed(left, right, ub_opt, ib_opt)
+            widths.append((left.shape, right.shape, ub_opt.shape))
+            return result
+
+        sim._count_agreement_precomputed = _spy  # type: ignore[misc]
+        try:
+            nan_sig = _sig(MOV_RET, calls=float("nan"), branches=1)
+            score_matrix([nan_sig] * 600, [nan_sig] * 300)
+        finally:
+            sim._count_agreement_precomputed = orig_precomputed
+        # One call per count axis per row block, each with the single
+        # distinct right-hand count value; >= proves both axes routed here.
+        assert len(widths) >= 2, widths
+        assert all(w[2] == (1,) for w in widths), widths
 
     def test_score_matrix_histogram_lanes_match_scalar_cosine(self) -> None:
         """Every histogram lane must match the scalar cosine form exactly.
@@ -274,12 +550,12 @@ class TestAggregateSimilarity:
             nb = math.sqrt(sum(v * v for v in hb.values()))
             cos = dot / (na * nb) if na > 0 and nb > 0 else 0.0
             cos = min(1.0, max(0.0, cos))
-            return round(
+            raw = (
                 0.6 * cos * 100.0
                 + 0.2 * _ratio(sa["calls"], sb["calls"]) * 100.0
-                + 0.2 * _ratio(sa["branches"], sb["branches"]) * 100.0,
-                6,
+                + 0.2 * _ratio(sa["branches"], sb["branches"]) * 100.0
             )
+            return math.floor(round(raw * 1_000_000, 6)) / 1_000_000
 
         for _ in range(30):
             a = [sig() for _ in range(rng.randint(1, 9))]
@@ -288,6 +564,65 @@ class TestAggregateSimilarity:
             want = np.array([[scalar(x, y) for y in b] for x in a], dtype=float)
             assert got.shape == want.shape
             assert np.array_equal(got, want)
+
+    def test_blocked_table_lanes_match_scalar_with_cleaned_counts(self) -> None:
+        """Blocked rows through the distinct-pair table keep scalar bits.
+
+        ``score_matrix`` combines two lane splits the targeted tests cover
+        separately: row blocking at ``_SCORE_BLOCK_CELLS`` cells and the
+        ``_count_agreement`` distinct-pair gather at
+        ``_COUNT_TABLE_MIN_CELLS`` cells.  A 120x100 matrix crosses both
+        splits, and its first rows carry the counts ``clean_count``
+        zeroes (huge int past float range, inf/nan, bool, negative) in
+        both histogram and call/branch lanes, so a drift in cleaning,
+        scaling, blocking or the gather that only shows past a split
+        fails here lane for lane against the scalar form (cleaned counts,
+        per-row scale, ``_ratio``), not through the final aggregate.
+        """
+        import math
+
+        import numpy as np
+
+        from rebrew.compare.similar import _ratio, clean_count
+
+        def scalar(sa: dict, sb: dict) -> float:
+            ha = {m: clean_count(c) for m, c in sa["histogram"].items()}
+            hb = {m: clean_count(c) for m, c in sb["histogram"].items()}
+            for hist in (ha, hb):
+                if hist:
+                    scale = max(hist.values())
+                    if scale > 0:
+                        for m in hist:
+                            hist[m] /= scale
+            dot = sum(ha.get(m, 0.0) * hb.get(m, 0.0) for m in ha.keys() | hb.keys())
+            na = math.sqrt(sum(v * v for v in ha.values()))
+            nb = math.sqrt(sum(v * v for v in hb.values()))
+            cos = dot / (na * nb) if na > 0 and nb > 0 else 0.0
+            cos = min(1.0, max(0.0, cos))
+            raw = (
+                0.6 * cos * 100.0
+                + 0.2 * _ratio(clean_count(sa["calls"]), clean_count(sb["calls"])) * 100.0
+                + 0.2 * _ratio(clean_count(sa["branches"]), clean_count(sb["branches"])) * 100.0
+            )
+            return math.floor(round(raw * 1_000_000, 6)) / 1_000_000
+
+        vals = [0, 1, 2, 5]
+        pool = [
+            _sig(
+                {"mov": vals[i % 4], "ret": vals[(i + 1) % 4]},
+                calls=vals[i % 4],
+                branches=vals[(i + 2) % 4],
+            )
+            for i in range(120)
+        ]
+        pool[0] = _sig({"mov": 10**400}, calls=float("nan"), branches=1)
+        pool[1] = _sig({"mov": 1e308, "ret": 1e308}, calls=1, branches=float("inf"))
+        pool[2] = _sig({"mov": True, "ret": -5}, calls=-5, branches=2)
+        pool[3] = _sig({"mov": 1.0}, calls=10**400, branches=0)
+        got = score_matrix(pool, pool[:100])
+        want = np.array([[scalar(x, y) for y in pool[:100]] for x in pool], dtype=float)
+        assert got.shape == want.shape
+        assert np.array_equal(got, want)
 
     def test_undecodable_skipped(self) -> None:
         a = [
@@ -298,6 +633,127 @@ class TestAggregateSimilarity:
         r = aggregate_similarity(a, b)
         assert r["functions_a"] == 1  # the None-signature function is dropped
         assert r["overall"] == 100.0
+
+    def test_best_matches_blocked_rows_match_score_matrix_argmax(self) -> None:
+        """``_best_matches`` blocked rows equal the ``score_matrix`` argmax.
+
+        ``aggregate_similarity`` streams row blocks through ``_best_matches``
+        (one block of scratch at a time) instead of materialising the full
+        matrix.  A row split at the block boundary (``_SCORE_BLOCK_CELLS //
+        len(b)`` rows) must still pick the same best B function and the
+        same best score, lane for lane, as ``argmax`` over the full
+        ``score_matrix`` — including ties (``argmax`` keeps the first) and
+        an empty first row (cosine 0 everywhere, count points only).  The odd row count
+        (fewer rows than bands, plus a short last batch) catches a band
+        that starts a row late.  The block count is asserted so the test
+        cannot pass by comparing the single-block path with itself.
+        """
+        import random
+
+        import numpy as np
+
+        import rebrew.binary.similarity as sim
+
+        rng = random.Random(23)
+        vocab = [f"op{i}" for i in range(16)]
+
+        def _one() -> dict:
+            return {
+                "histogram": {m: rng.randint(0, 4) for m in rng.sample(vocab, rng.randint(0, 7))},
+                "calls": rng.randint(0, 4),
+                "branches": rng.randint(0, 4),
+            }
+
+        rows, cols = 700, 400
+        sigs_a = [_one() for _ in range(rows)]
+        sigs_b = [_one() for _ in range(cols)]
+        # Ties and an empty row: duplicate the first B signature so two
+        # columns tie exactly, and empty the first A signature so its
+        # cosine lane is 0 everywhere (only count agreement remains).
+        sigs_b[1] = dict(sigs_b[0])
+        sigs_a[0] = {"histogram": {}, "calls": 0, "branches": 0}
+        per_block = max(1, sim._SCORE_BLOCK_CELLS // cols)
+        assert rows > per_block, "rows must span more than one block or the split is untested"
+
+        idx, scores = sim._best_matches(sigs_a, sigs_b)
+        full = score_matrix(sigs_a, sigs_b)
+        want_idx = np.argmax(full, axis=1)
+        want_scores = full[np.arange(rows), want_idx]
+        assert np.array_equal(idx, want_idx)
+        assert np.array_equal(scores, want_scores)
+
+    def test_aggregate_blocked_rows_match_scalar_oracle(self) -> None:
+        """Blocked ``aggregate_similarity`` equals the scalar oracle, lane for lane.
+
+        ``aggregate_similarity`` streams ``_best_matches`` row blocks; a
+        band starting one row late past the first block would misassign
+        that row's best match while the small-matrix tests stay green.
+        With rows spanning several blocks and a short last batch, the
+        full aggregate dict (overall/mean/median/buckets/low) must equal
+        a scalar oracle built from ``score_matrix`` argmax, and the
+        ``_best_matches`` call count asserted so the split is real.
+        """
+        import random
+
+        import numpy as np
+
+        import rebrew.binary.similarity as sim
+        from rebrew.utils import floor_pct
+
+        rng = random.Random(31)
+        vocab = [f"op{i}" for i in range(16)]
+
+        def _sig() -> dict:
+            return {
+                "histogram": {m: rng.randint(0, 4) for m in rng.sample(vocab, rng.randint(0, 7))},
+                "calls": rng.randint(0, 4),
+                "branches": rng.randint(0, 4),
+            }
+
+        rows, cols = 700, 400
+        sigs_a = [_sig() for _ in range(rows)]
+        sigs_b = [_sig() for _ in range(cols)]
+        funcs_a = [
+            {"va": 0x1000 + i * 0x10, "size": 10 + (i % 7) * 10, "name": f"a{i}", "signature": s}
+            for i, s in enumerate(sigs_a)
+        ]
+        funcs_b = [
+            {"va": 0x2000 + i * 0x10, "size": 20, "name": f"b{i}", "signature": s}
+            for i, s in enumerate(sigs_b)
+        ]
+        per_block = max(1, sim._SCORE_BLOCK_CELLS // cols)
+        assert rows > per_block, "rows must span more than one block or the split is untested"
+
+        # Scalar oracle from the full matrix (same rounding floor_pct uses).
+        full = score_matrix(sigs_a, sigs_b)
+        want_idx = np.argmax(full, axis=1)
+        want_scores = full[np.arange(rows), want_idx]
+        got = aggregate_similarity(funcs_a, funcs_b)
+        assert got["functions_a"] == rows and got["functions_b"] == cols
+        # mean/median/overall: oracle floors of the same scores.
+        assert got["mean"] == floor_pct(float(want_scores.mean()), 100.0, 1)
+        assert got["median"] == floor_pct(float(np.median(want_scores)), 100.0, 1)
+        import math
+
+        for bucket in got["buckets"]:
+            label = bucket["label"]
+            if label.startswith("\u003e= 95"):
+                want_count = int((want_scores >= 95.0).sum())
+            elif label.startswith("85"):
+                want_count = int(((want_scores >= 85.0) & (want_scores < 95.0)).sum())
+            elif label.startswith("60"):
+                want_count = int(((want_scores >= 60.0) & (want_scores < 85.0)).sum())
+            else:
+                want_count = int((want_scores < 60.0).sum())
+            assert bucket["count"] == want_count, label
+        # Low list: lowest scores first, each naming the oracle best match.
+        # Stable order, matching aggregate_similarity: tied scores keep
+        # inventory order (the unstable default reorders ties by n).
+        order = np.argsort(want_scores, kind="stable")
+        for entry, i in zip(got["low"], order[:10], strict=True):
+            assert entry["va"] == f"0x{funcs_a[int(i)]['va']:08x}"
+            assert entry["matches"]["va"] == f"0x{funcs_b[int(want_idx[i])]['va']:08x}"
+            assert math.isfinite(entry["score"])
 
 
 class TestCli:

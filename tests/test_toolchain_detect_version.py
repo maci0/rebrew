@@ -43,7 +43,7 @@ class TestVersionTables:
     def test_rich_build_profiles_sp_levels(self) -> None:
         """The VC 6.0 SP builds are distinct compilers in the Rich header.
         (Empirically dumped from the rebrew images: 8168 RTM, 8447 SP3,
-        8966 SP5, 9782 SP6.)"""
+        8966 SP5, 9782 SP6.)."""
         # 8168 is the C1 build for VC6 RTM through SP2 (SP3 bumped it to
         # 8447) — every profile carrying that build can byte-match.
         assert "msvc-6.0" in RICH_BUILD_PROFILES[8168]
@@ -256,6 +256,34 @@ class TestIs16bitTarget:
     def test_arch_x86_16_is_16bit(self, tmp_path: Path) -> None:
         info = ToolchainInfo(family="msvc", arch="x86_16")
         assert _is_16bit_target(info, self._write(tmp_path, b"not-mz")) is True
+
+    def test_second_call_reuses_header_read_until_rewrite(self, tmp_path: Path) -> None:
+        """Memoised on stat identity: repeat calls skip the open; a rewrite re-reads."""
+        from rebrew.toolchain_detect.codegen import _is16_cache
+
+        _is16_cache.clear()
+        path = self._write(tmp_path, b"MZ" + b"\x00" * 30)
+        info = ToolchainInfo(family="unknown")
+        opens = 0
+        real_open = Path.open
+
+        def counting_open(self_path: Path, *args: object, **kwargs: object):
+            nonlocal opens
+            opens += 1
+            return real_open(self_path, *args, **kwargs)
+
+        import unittest.mock as mock
+
+        with mock.patch.object(Path, "open", counting_open):
+            assert _is_16bit_target(info, path) is True
+            assert _is_16bit_target(info, path) is True
+            assert opens == 1
+            # Rewrite with different size -> stat identity changes -> re-read.
+            # (write_bytes itself opens the path, hence snapshots of `opens`.)
+            before = opens
+            path.write_bytes(b"not-mz-at-all")
+            assert _is_16bit_target(info, path) is False
+            assert opens == before + 2  # write_bytes open + header re-read
 
     def test_reads_only_the_header(self, tmp_path: Path, monkeypatch) -> None:
         # The check needs the DOS header and the PE signature, not the image:

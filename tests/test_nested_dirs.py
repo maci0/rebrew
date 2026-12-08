@@ -258,7 +258,7 @@ class TestFindAllStubsNested:
         _make_c(tmp_path, "big/func.c", 0x10002000, size=200)
         _make_c(tmp_path, "small/func.c", 0x10001000, size=32)
         stubs = find_all_stubs(tmp_path)
-        assert stubs[0].size <= stubs[1].size
+        assert [s.size for s in stubs] == [32, 200]
 
 
 # ---------------------------------------------------------------------------
@@ -288,7 +288,9 @@ class TestFindNearMissNested:
         data[("SERVER", 0x10001000)] = entry
         save_metadata(meta_dir, data)
         results = find_near_miss(tmp_path, max_delta=10)
-        assert len(results) == 1
+        assert [(r.va, r.symbol, r.status, r.delta) for r in results] == [
+            ("0x10001000", "_func_10001000", "NEAR_MATCHING", 5)
+        ]
 
 
 # ---------------------------------------------------------------------------

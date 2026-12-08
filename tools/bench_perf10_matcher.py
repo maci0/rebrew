@@ -35,6 +35,24 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 lazy from typing import Any
 
+# ``from tools.bench_hotpaths import ...`` below needs the repo root on
+# sys.path when this file runs as ``python tools/<name>.py`` (the documented
+# invocation); pytest and ``python -m`` already put it there.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools.bench_hotpaths import CLOCK as CLOCK
+from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
+from tools.bench_hotpaths import HASH_SEED as HASH_SEED
+from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
+from tools.bench_hotpaths import (
+    _child_cpu_ns,
+    _GcFrozen,
+    _self_cpu_ns,
+    check_timed_medians,
+    git_provenance,
+    refuse_optimized_mode,
+)
+
 # One BLAS thread: process_time sums every thread's CPU, and spinning workers
 # on a loaded host inflate it.  Set before numpy is first imported.
 for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
@@ -61,7 +79,10 @@ MUTATION_FRACTION = (0.01, 0.2)  # share of a function's instructions edited per
 X86_ADDR_BASE = 0x10000000
 
 EXPECTED_DIGEST = {
-    "binary_similarity_aggregate": "b68d79de9a0c597c090defc2a001ced3d30cbec5ea6049585723069739ba3cb6",
+    # Re-pinned 2026-12-08: low-list scores now floor (``floor_pct``) instead
+    # of rounding (e8659e4e8) — a semantics change, not drift. Cross-checked
+    # against the independent ``_reference_score`` in ``verify`` below.
+    "binary_similarity_aggregate": "ddfbb8f7187426474c80d9ebf0ac9fa65e79f37b02467ff61f44c50e937b0fa2",
     # The shipped scorer aligns mnemonics by LCS. Both versions agree on every byte score.
     "score_candidate_heuristic": "dbbe8dfab4cdf8d2bc26634100097a6cc1219553f9e4f52ca64aa26e25019719",
 }
@@ -278,7 +299,8 @@ def _workload_score_candidate() -> dict[str, Any]:
         },
         "cache_state": (
             "warm: per-thread capstone handles built by the untimed warm-up and the targets "
-            "precomputed; score_candidate memoizes nothing per candidate"
+            "precomputed; score_candidate's heuristic path never builds register-mask "
+            "plans (those belong to diff_functions), so no plan memo is warmed or timed"
         ),
         "run": run,
         "verify": verify,
@@ -307,40 +329,68 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
     if expected:
         assert digest == expected, f"{wl['name']}: result digest {digest} != {expected}"
     cpu: list[int] = []
+    child_cpu: list[int] = []
     wall: list[int] = []
     timed_results: list[Any] = []
-    for _ in range(SAMPLES):
-        c0, w0 = time.process_time_ns(), time.perf_counter_ns()
-        # Sink raw only: canonicalizing inside the window charged harness
-        # json/sha256 over up to 1.5M pairs to the timed sample, so a
-        # kernel regression sank under digest speed. Digest check after.
-        timed_results.append(run())
-        c1, w1 = time.process_time_ns(), time.perf_counter_ns()
-        cpu.append(c1 - c0)
-        wall.append(w1 - w0)
+    # Cyclic gc frozen across the timed samples (see
+    # ``tools.bench_hotpaths._GcFrozen``): a collection landing in one
+    # sample charges harness garbage to it, not the kernel timed.
+    with _GcFrozen():
+        for _ in range(SAMPLES):
+            c0, k0, w0 = _self_cpu_ns(), _child_cpu_ns(), time.perf_counter_ns()
+            # Sink raw only: canonicalizing inside the window charged harness
+            # json/sha256 over up to 1.5M pairs to the timed sample, so a
+            # kernel regression sank under digest speed. Digest check after.
+            timed_results.append(run())
+            c1, k1, w1 = _self_cpu_ns(), _child_cpu_ns(), time.perf_counter_ns()
+            cpu.append(c1 - c0)
+            child_cpu.append(k1 - k0)
+            wall.append(w1 - w0)
     assert len(timed_results) == SAMPLES, f"{wl['name']}: every timed run must produce output"
     for result in timed_results:
-        assert _canonical_digest(result) == digest, f"{wl['name']}: result changed between runs"
-    cpu_median = int(statistics.median(cpu))
-    wall_median = int(statistics.median(wall))
-    if (
-        cpu_median <= 0
-        or wall_median <= 0
-        or not all(s > 0 for s in cpu)
-        or not all(s > 0 for s in wall)
-        or cpu_median != statistics.median(cpu)
-        or wall_median != statistics.median(wall)
-    ):
+        # Work proof per timed run, not digest equality alone: a run that
+        # returns the first result from cache without scoring passes the
+        # digest while timing no work (verify pins shape/spread on the
+        # first run only). Re-verifying here, outside the window, refuses
+        # an emptied timed repeat instead of reading it as a speedup.
+        # Pin to the absolute EXPECTED_DIGEST, not ``digest`` (the first
+        # run's): a shortcut returning a canned result on every run --
+        # warm-up included -- made the first run the reference, so the
+        # repeats compared equal to the canned shape.
+        wl["verify"](result)
+        _d = _canonical_digest(result)
+        # ``expected`` empty only in tests stubbing the pin off; the
+        # real workloads always pin. Fall back to the first run then.
+        assert _d == (expected or digest), f"{wl['name']}: timed result digest != pinned expected"
+    # ``check_timed_medians`` scales pairing by seconds, so convert the
+    # nanosecond samples for the check; medians stay in nanoseconds.
+    _cpu_s = [s / 1e9 for s in cpu]
+    _wall_s = [s / 1e9 for s in wall]
+    try:
+        check_timed_medians(_cpu_s, _wall_s)
+    except RuntimeError:
         raise RuntimeError(
-            f"{wl['name']}: non-positive CPU/wall median (cpu={cpu_median!r}, wall={wall_median!r}); "
+            f"{wl['name']}: non-positive CPU/wall median"
+            f" (cpu={statistics.median(cpu)!r}, wall={statistics.median(wall)!r}); "
             "refusing to report a rate"
+        ) from None
+    # Child CPU beside self CPU, never summed into the window figure
+    # (see ``bench_hotpaths._child_cpu_ns``).
+    if any(s < 0 for s in child_cpu):
+        raise RuntimeError(
+            f"{wl['name']}: child CPU counter decreased ({child_cpu!r});"
+            " refusing to report a rate over a reaped-child clock that does not accumulate"
         )
+    cpu_median = statistics.median(cpu)
+    wall_median = statistics.median(wall)
     return {
         "dimensions": wl["dimensions"],
         "cache_state": wl["cache_state"],
         "result_sha256": digest,
+        "output_sha256": digest,
         "cpu_ns": {"median": cpu_median, "samples": cpu},
         "wall_ns": {"median": wall_median, "samples": wall},
+        "child_cpu_ns": {"median": statistics.median(child_cpu), "samples": child_cpu},
     }
 
 
@@ -352,64 +402,108 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args(argv)
-    if BUILD_MODE != "standard":
-        parser.error(
-            "refusing to benchmark under -O: asserts are stripped, so figures "
-            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
-        )
-    fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    saved: dict[str, Any] | None = None
-    if args.compare:
-        from tools.bench_hotpaths import validate_compare_baseline
+    refuse_optimized_mode(parser, BUILD_MODE)
+    from tools.bench_hotpaths import (
+        apply_compare_verdicts,
+        compare_exit_code,
+        load_compare_baseline,
+        runner_fingerprint,
+        validate_current,
+    )
 
-        before = json.loads(args.compare.read_text(encoding="utf-8"))
-        saved = before.get("workloads") if isinstance(before, dict) else None
-        rows = {
-            name: (
-                (row.get("cpu_ns") or {}).get("median"),
-                (row.get("cpu_ns") or {}).get("samples"),
-                (row.get("wall_ns") or {}).get("median"),
-                (row.get("wall_ns") or {}).get("samples"),
-            )
-            for name, row in (saved or {}).items()
-            if isinstance(row, dict)
-        }
-        try:
-            validate_compare_baseline(
-                before,
-                fingerprint=fingerprint,
-                workload_names=WORKLOAD_NAMES,
-                rows=rows,
-            )
-        except ValueError as exc:
-            parser.error(str(exc))
+    fingerprint = runner_fingerprint(Path(__file__))
+    extract = lambda row: (  # noqa: E731
+        (row.get("cpu_ns") or {}).get("median"),
+        (row.get("cpu_ns") or {}).get("samples"),
+        (row.get("wall_ns") or {}).get("median"),
+        (row.get("wall_ns") or {}).get("samples"),
+    )
+    saved = (
+        load_compare_baseline(
+            parser,
+            args.compare,
+            fingerprint=fingerprint,
+            workload_names=WORKLOAD_NAMES,
+            extract=extract,
+            outputs=dict(EXPECTED_DIGEST),
+        )
+        if args.compare
+        else None
+    )
 
     results: dict[str, Any] = {}
     for build in WORKLOADS:
         wl = build()
+        # A repeated name overwrites the earlier row: fewer results than
+        # cases would emit a short report a gate reads as a pass.
+        if wl["name"] in results:
+            parser.error(f"{wl['name']}: duplicate workload name; refusing a short report")
         results[wl["name"]] = _measure(wl)
+    if len(results) != len(WORKLOADS):
+        parser.error(
+            f"measured {len(results)} of {len(WORKLOADS)} workloads;"
+            " refusing a short report (fewer results than cases)"
+        )
+    validate_current(parser, results, extract=extract, outputs=dict(EXPECTED_DIGEST))
     if saved is not None:
+
+        def flat(row: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "cpu_median": row["cpu_ns"]["median"],
+                "cpu_samples": row["cpu_ns"]["samples"],
+                "wall_median": row["wall_ns"]["median"],
+                "wall_samples": row["wall_ns"]["samples"],
+            }
+
+        _flat_results = {
+            name: flat(row) | {"output_sha256": row["output_sha256"]}
+            for name, row in results.items()
+        }
+        apply_compare_verdicts(
+            parser,
+            {
+                name: flat(row) | {"output_sha256": row["output_sha256"]}
+                for name, row in saved.items()
+            },
+            _flat_results,
+            cpu_median=lambda row: row["cpu_median"],
+            verdict_keys=("cpu_median", "cpu_samples", "wall_median", "wall_samples"),
+        )
         for name, row in results.items():
-            row["speedup"] = saved[name]["cpu_ns"]["median"] / row["cpu_ns"]["median"]
+            row["verdict"] = _flat_results[name]["verdict"]
+            if "speedup" in _flat_results[name]:
+                row["speedup"] = _flat_results[name]["speedup"]
     doc = {
         "benchmark_sha256": fingerprint,
         "python": sys.version,
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
         "native_threads": 1,
-        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
+        "hash_randomization": HASH_RANDOMIZATION,
+        "hash_seed": HASH_SEED,
+        "clock": CLOCK,
+        "child_cpu_counted": _child_cpu_counted(),
+        **git_provenance(),
         "workloads": results,
     }
     if args.json:
         print(json.dumps(doc, indent=2, allow_nan=False))
     else:
         for name, r in results.items():
-            suffix = f", speedup {r['speedup']:.2f}x" if "speedup" in r else ""
+            suffix = (
+                f", speedup {r['speedup']:.2f}x"
+                if "speedup" in r and r.get("verdict") == "speedup"
+                else f"  [{r['verdict']}]"
+                if r.get("verdict") == "regression"
+                else ", inconclusive"
+                if r.get("verdict") == "inconclusive"
+                else ""
+            )
             print(
                 f"{name}: cpu median {r['cpu_ns']['median'] / 1e6:.1f} ms, "
                 f"wall median {r['wall_ns']['median'] / 1e6:.1f} ms  [{BUILD_MODE}]{suffix}"
             )
-    return 0
+    return compare_exit_code(r.get("verdict") for r in results.values())
 
 
 if __name__ == "__main__":

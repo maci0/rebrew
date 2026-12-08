@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from dataclasses import dataclass
+from typing import override
 lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
@@ -174,25 +176,37 @@ class CrtIndex(list[CrtSourceEntry]):
         self._raw: dict[tuple[str, str], tuple[CrtSourceEntry, ...]] | None = None
         self._norm: dict[tuple[str, str], tuple[CrtSourceEntry, ...]] | None = None
         self._built_for = -1
+        # Guards the (_raw, _norm, _built_for) triple: publishing _raw
+        # before _norm / _built_for let a peer answer from a torn pair
+        # (new raw with stale norm, or a stale length).  Build and read
+        # are one section; appends after a build still rebuild below.
+        self._hits_lock = threading.Lock()
 
     def hits(
         self, module_upper: str, binary_raw: str, binary_norm: str
     ) -> tuple[tuple[CrtSourceEntry, ...], tuple[CrtSourceEntry, ...]]:
         """Entries of *module_upper* whose raw or normalized name matches."""
-        if self._raw is None or self._built_for != len(self):
-            raw: dict[tuple[str, str], list[CrtSourceEntry]] = {}
-            norm: dict[tuple[str, str], list[CrtSourceEntry]] = {}
-            for entry in self:
-                raw.setdefault((entry.module_upper, entry.name_raw), []).append(entry)
-                norm.setdefault((entry.module_upper, entry.name_norm), []).append(entry)
-            self._raw = {key: tuple(items) for key, items in raw.items()}
-            self._norm = {key: tuple(items) for key, items in norm.items()}
-            self._built_for = len(self)
-        assert self._norm is not None
-        return (
-            self._raw.get((module_upper, binary_raw), ()),
-            self._norm.get((module_upper, binary_norm), ()),
-        )
+        with self._hits_lock:
+            if self._raw is None or self._built_for != len(self):
+                raw: dict[tuple[str, str], list[CrtSourceEntry]] = {}
+                norm: dict[tuple[str, str], list[CrtSourceEntry]] = {}
+                for entry in self:
+                    raw.setdefault((entry.module_upper, entry.name_raw), []).append(entry)
+                    norm.setdefault((entry.module_upper, entry.name_norm), []).append(entry)
+                self._raw = {key: tuple(items) for key, items in raw.items()}
+                self._norm = {key: tuple(items) for key, items in norm.items()}
+                self._built_for = len(self)
+            assert self._norm is not None and self._raw is not None
+            return (
+                self._raw.get((module_upper, binary_raw), ()),
+                self._norm.get((module_upper, binary_norm), ()),
+            )
+
+    @override
+    def __add__(self, other: list[Any], /) -> CrtIndex:  # type: ignore[override]
+        if isinstance(other, list):
+            return CrtIndex([*self, *other])
+        return NotImplemented
 
 
 def build_crt_index(source_dir: Path, module: str) -> CrtIndex:
@@ -357,6 +371,7 @@ def collect_library_annotations(
     """
     annotations: list[tuple[Path, SourceBinding]] = []
     library_modules = {preset_module_key(m) for m in getattr(cfg, "library_modules", [])}
+    from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
     # Read the store once per walk. Otherwise read_source_bindings repeats
@@ -364,6 +379,9 @@ def collect_library_annotations(
     metadata_dir = getattr(cfg, "metadata_dir", None)
     function_entries = (
         load_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
+    )
+    data_entries = (
+        load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
     )
     project_root = getattr(cfg, "root", None)
 
@@ -379,6 +397,7 @@ def collect_library_annotations(
             metadata_dir=metadata_dir,
             project_root=project_root,
             function_entries=function_entries,
+            data_entries=data_entries,
         ):
             module_key = preset_module_key(ann.module or "")
             if ann.kind not in ("FUNCTION", "LIBRARY"):
@@ -432,10 +451,12 @@ def _canonical_size(cfg: ProjectConfig, va: int) -> int:
         return 0
     if entry is None:
         return 0
-    try:
-        return int(entry["size"])
-    except TypeError, ValueError, KeyError:
-        return 0
+    # try_parse_int, not int(): int(12.9) truncates the reported extent,
+    # int(inf) raises OverflowError.
+    from rebrew.utils import try_parse_int
+
+    size = try_parse_int(entry["size"])
+    return size if size is not None and size > 0 else 0
 
 
 def match_all(cfg: ProjectConfig) -> list[CrtMatch]:

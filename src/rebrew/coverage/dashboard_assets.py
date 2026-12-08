@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import re
-from functools import lru_cache
+from functools import cache
 lazy import base64
 lazy import hashlib
 lazy import json
+lazy from collections.abc import Callable
+lazy from pathlib import Path
 
-from rebrew.compression import precompress
+from rebrew.compression import WireEncoding, precompress
 from rebrew.status_style import STATUS_LEGEND_ORDER, STATUS_SUMMARIES, status_text_css
 from rebrew.theme import FAVICON_SVG as FAVICON_SVG
 from rebrew.theme import SOCIAL_SVG as SOCIAL_SVG
@@ -32,1103 +34,16 @@ STATUS_REFERENCE_JS = json.dumps(
     separators=(",", ":"),
 )
 
-APP_JS = """
-const $ = (id) => document.getElementById(id);
-// The status meanings ride the lazy /views.js chunk (globalThis.STATUS_REFERENCE):
-// the closed Status reference disclosure is never part of the first paint, so
-// its 815 raw bytes stay out of the cold entry flight. renderStatusReference
-// keeps the last summary's statuses so the chunk can paint them on arrival.
-let targets = [];
-let searchTimer = null;
-let globalsSearchTimer = null;
-let historySearchTimer = null;
-let functionsSeq = 0;
-let summarySeq = 0;
-let viewSeq = 0;
-let initSeq = 0;
-let functionsController = null;
-let summaryController = null;
-let viewController = null;
-let loadedCount = 0;
-let loadedGlobalsCount = 0;
-let loadedHistoryCount = 0;
-let retryAppend = false;
-let retryGlobalsAppend = false;
-let retryHistoryAppend = false;
-let currentView = "functions";
-let pendingStatus = "";
-let pendingModule = "";
-// Hash ``module=`` (present, empty) restores the blank-module filter.
-let pendingModuleBlank = false;
-// Hash writes start once init has restored state, so a reload keeps it.
-let hashReady = false;
-let lastNav = "";
-let whenFormat = null;
-const VIEWS = ["functions", "sections", "globals", "history"];
-const PAGE_LIMIT = 100;
-const PAGE_STEP = 500;
-const PAGE_MAX = 5000;
-const loadErrors = { summary: "", functions: "", view: "" };
-const busyCounts = new Map();
-const viewLoaded = { functions: false, sections: false, globals: false, history: false };
-async function get(path, signal) {
-  let r;
-  try {
-    r = await fetch(path, { signal });
-  } catch (error) {
-    if (signal && signal.aborted) throw error;
-    throw new Error("the dashboard server did not respond; check that rebrew coverage serve is still running");
-  }
-  if (!r.ok) {
-    let detail = "";
-    try {
-      detail = (await r.json()).error || "";
-    } catch {
-      // A non-JSON body leaves only the status code.
-    }
-    throw new Error("server returned " + r.status + (detail ? ", " + detail : ""));
-  }
-  return r.json();
-}
-const reason = (error) => (error && error.message ? " (" + error.message + ")" : "");
-async function whileBusy(id, operation) {
-  const element = $(id);
-  const count = (busyCounts.get(id) || 0) + 1;
-  busyCounts.set(id, count);
-  element.setAttribute("aria-busy", "true");
-  try {
-    return await operation();
-  } finally {
-    const remaining = (busyCounts.get(id) || 1) - 1;
-    busyCounts.set(id, remaining);
-    if (remaining === 0) element.setAttribute("aria-busy", "false");
-  }
-}
-// One table, not one per matched character: esc() runs per cell per row.
-const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-const ESCAPE_RE = /[&<>"']/g;
-function esc(s) {
-  return String(s).replace(ESCAPE_RE, (c) => ESCAPES[c]);
-}
-function announceEmpty(el) {
-  // An empty result replaces the table, so a reader still needs the spoken
-  // sentence and its action (WCAG 4.1.3). Callers fill textContent (the
-  // role=status span) and the sibling action line while the wrapper is
-  // hidden; unhiding speaks the sentence. No focusable control lives inside
-  // the live region: the Clear/Reload action is its sibling, so the
-  // announcement stays plain text and the control is reached by tabbing on
-  // from the sentences that name it. Already visible means this reveal
-  // already spoke; a later textContent change announces on its own.
-  if (!el.hidden) return;
-  el.hidden = false;
-}
-function setFunctionsEmptyMessage() {
-  const el = $("empty-state");
-  const action = $("empty-fn-action");
-  if (filtersActive("functions")) {
-    const m = moduleFilterState();
-    const onlyQuery = !$("status").value && !m.blank && !m.value && !!$("q").value.trim();
-    if (onlyQuery) {
-      el.textContent = "No functions match this search.";
-      action.innerHTML = "<button type='button' id='empty-clear-fn' class='link-button'>Clear filters</button> or try another query.";
-    } else {
-      el.textContent = "No functions match these filters.";
-      action.innerHTML = "<button type='button' id='empty-clear-fn' class='link-button'>Clear filters</button>, or broaden Status and Module.";
-    }
-    bindEmptyClear("empty-clear-fn", "q");
-  } else {
-    el.textContent = "No functions recorded for this target yet. Register their source bindings, then Reload.";
-    action.innerHTML = "<button type='button' id='empty-r-fn' class='link-button'>Reload</button>.";
-  }
-}
-function bindEmptyClear(btnId, inputId) {
-  const btn = $(btnId);
-  if (btn) btn.onclick = () => { $(inputId).focus(); $("clear-filters").click(); };
-}
-function setHistoryEmptyMessage() {
-  const el = $("history-empty");
-  const action = $("empty-hq-action");
-  if ($("hq").value.trim()) {
-    el.textContent = "No history entries match this search.";
-    action.innerHTML = "<button type='button' id='empty-clear-hq' class='link-button'>Clear search</button> or try another query.";
-    bindEmptyClear("empty-clear-hq", "hq");
-  } else {
-    el.textContent = "No status changes recorded for this target yet. Comparisons record history, then Reload.";
-    action.innerHTML = "<button type='button' id='empty-r-history' class='link-button'>Reload</button>.";
-  }
-}
-function setGlobalsEmptyMessage() {
-  const el = $("globals-empty");
-  const action = $("empty-gq-action");
-  if (filtersActive("globals")) {
-    el.textContent = "No globals match this search.";
-    action.innerHTML = "<button type='button' id='empty-clear-gq' class='link-button'>Clear search</button> or try another query.";
-    bindEmptyClear("empty-clear-gq", "gq");
-  } else {
-    el.textContent = "No globals recorded for this target yet. Register globals in data metadata, then Reload.";
-    action.innerHTML = "<button type='button' id='empty-r-gq' class='link-button'>Reload</button>.";
-  }
-}
-function syncError() {
-  const message = loadErrors.summary
-    || (currentView === "functions" ? loadErrors.functions : "")
-    || (currentView !== "functions" ? loadErrors.view : "");
-  const box = $("dashboard-error");
-  // A new alert scrolls into view: it renders above the tables, off screen.
-  // role=alert announces every textContent write, and this runs on every view
-  // switch, so an unchanged message must not be rewritten (WCAG 4.1.3).
-  if (message && message !== box.textContent) {
-    box.textContent = message;
-    box.hidden = false;
-    box.scrollIntoView?.({ block: "nearest", behavior: "auto" });
-  } else if (message) {
-    box.hidden = false;
-  } else {
-    box.textContent = "";
-    box.hidden = true;
-  }
-  // Reload re-reads every input, so it is the way out of any load failure.
-  // A failed bootstrap is the exception: the summary error already names its
-  // own "Reload dashboard" button, so the shared Reload beside it is the
-  // same action twice (and focus can land on either).
-  const bootFailed = !targets.length && !!loadErrors.summary && !loadErrors.functions && !loadErrors.view;
-  if ((loadErrors.summary || loadErrors.functions || loadErrors.view) && !bootFailed) $("reload").hidden = false;
-  $("retry-summary").hidden = !loadErrors.summary;
-  $("retry-functions").hidden = !(loadErrors.functions && currentView === "functions");
-  const showViewRetry = !!(loadErrors.view && currentView !== "functions");
-  $("retry-view").hidden = !showViewRetry;
-  // The one view whose load reports through its own button never shows this.
-  $("retry-view").textContent = "Retry" + (currentView === "functions" ? "" : " " + currentView);
-}
-// Hiding or disabling the focused control drops focus to <body> (WCAG 2.4.3),
-// so move it to the first usable id.  No-op when focus is held.
-function restoreFocus(ids) {
-  const active = document.activeElement;
-  if (active && active !== document.body) return;
-  for (const id of ids) {
-    const el = $(id);
-    if (el && !el.disabled && !el.closest("[hidden]")) {
-      el.focus();
-      return;
-    }
-  }
-}
-function setLoadError(source, message) {
-  loadErrors[source] = message || "";
-  syncError();
-}
-function moduleFilterState() {
-  const select = $("module");
-  const chosen = select.selectedOptions && select.selectedOptions[0];
-  if (chosen && chosen.dataset && chosen.dataset.filter === "blank") {
-    return { blank: true, value: "" };
-  }
-  return { blank: false, value: select.value || "" };
-}
-function selectAnyModule() {
-  const select = $("module");
-  select.value = "";
-  pendingModule = "";
-  pendingModuleBlank = false;
-  // Two options share value="": "any" is first, "(no module)" is data-filter=blank.
-  const any = select.querySelector && select.querySelector("option[value='']");
-  if (any && (!any.dataset || any.dataset.filter !== "blank")) any.selected = true;
-}
-function filtersActive(view = currentView) {
-  if (view === "globals") return !!$("gq").value.trim();
-  if (view === "history") return !!$("hq").value.trim();
-  if (view !== "functions") return false;
-  const moduleState = moduleFilterState();
-  return !!($("status").value || moduleState.blank || moduleState.value || $("q").value.trim());
-}
-function updateFilterActions() {
-  // Mounted even when hidden, so enabling Clear never moves the tabs.
-  const canFilter = currentView === "functions" || currentView === "globals" || currentView === "history";
-  $("filter-actions").hidden = !canFilter;
-  $("clear-filters").disabled = !filtersActive();
-  $("clear-filters").textContent = currentView === "functions" ? "Clear filters" : "Clear search";
-  // With a target per tab, the title is the only orientation cue.
-  const t = $("target").value;
-  if (t) {
-    document.title = t + " - " + currentView[0].toUpperCase() + currentView.slice(1)
-      + " - Rebrew coverage";
-  }
-  writeHash();
-}
-function writeHash() {
-  if (!hashReady) return;
-  const params = new URLSearchParams({ target: $("target").value });
-  if (currentView !== "functions") params.set("view", currentView);
-  const status = $("status").value || pendingStatus;
-  const moduleState = moduleFilterState();
-  if (status) params.set("status", status);
-  if (moduleState.blank || pendingModuleBlank) params.set("module", "");
-  else if (moduleState.value || pendingModule) params.set("module", moduleState.value || pendingModule);
-  if ($("q").value.trim()) params.set("q", $("q").value.trim());
-  if ($("gq").value.trim()) params.set("gq", $("gq").value.trim());
-  if ($("hq").value.trim()) params.set("hq", $("hq").value.trim());
-  // A view or target change is a place Back can return to, so it gets its
-  // own entry; filter edits replace it, or typing floods the history.
-  const url = "#" + params;
-  if (lastNav === $("target").value + "|" + currentView) history.replaceState(null, "", url);
-  else {
-    lastNav = $("target").value + "|" + currentView;
-    history.pushState(null, "", url);
-  }
-}
-function syncViewChrome() {
-  const isFunctions = currentView === "functions";
-  const isGlobals = currentView === "globals";
-  const isHistory = currentView === "history";
-  $("filter-status").hidden = !isFunctions;
-  $("filter-module").hidden = !isFunctions;
-  $("filter-q").hidden = !isFunctions;
-  $("filter-gq").hidden = !isGlobals;
-  $("filter-hq").hidden = !isHistory;
-  VIEWS.forEach(name => {
-    $("view-" + name).hidden = name !== currentView;
-  });
-  document.querySelectorAll("#views button[data-view]").forEach(btn => {
-    const on = btn.getAttribute("data-view") === currentView;
-    btn.classList.toggle("active", on);
-    btn.setAttribute("aria-selected", on ? "true" : "false");
-    btn.tabIndex = on ? 0 : -1;
-  });
-  updateFilterActions();
-  syncCardActive();
-  syncError();
-}
-function syncCardActive() {
-  const current = currentView === "functions" ? $("status").value : "";
-  document.querySelectorAll("#cards button[data-status]").forEach(btn => {
-    const on = btn.getAttribute("data-status") === current;
-    btn.classList.toggle("active", on);
-    btn.setAttribute("aria-pressed", on ? "true" : "false");
-  });
-}
-let statusReferenceByStatus = null;
-function renderStatusReference(byStatus) {
-  statusReferenceByStatus = byStatus;
-  const reference = globalThis.STATUS_REFERENCE;
-  if (!reference) {
-    // The meanings ride /views.js (warmed on idle): keep the disclosure
-    // visible with a loading row instead of flashing it away, and paint
-    // the real rows when the chunk lands; a failed chunk swaps in a note.
-    $("status-reference-list").innerHTML = "<dd>Loading status meanings…</dd>";
-    $("status-reference").hidden = false;
-    if (typeof ensureLazyViews === "function") {
-      void ensureLazyViews().then(() => {
-        if (statusReferenceByStatus !== byStatus) return;
-        if (globalThis.STATUS_REFERENCE) renderStatusReference(byStatus);
-        else $("status-reference-list").innerHTML =
-          "<dd>Status meanings failed to load. <button type='button' id='empty-r-ref' class='link-button'>Reload dashboard</button> to try again.</dd>";
-      });
-    }
-    return;
-  }
-  const rows = reference.filter(([status]) =>
-    Object.prototype.hasOwnProperty.call(byStatus, status));
-  $("status-reference-list").innerHTML = rows.map(([status, meaning]) =>
-    "<dt class='" + statusMark(status) + "'>" + esc(status) + "</dt><dd>" + esc(meaning) + "</dd>").join("");
-  $("status-reference").hidden = rows.length === 0;
-}
-function setStatusOptions(byStatus) {
-  const select = $("status");
-  const previous = select.value || pendingStatus;
-  const names = Object.keys(byStatus || {}).sort();
-  select.innerHTML = "<option value=''>any</option>"
-    + names.map(s => "<option value='" + esc(s) + "'>" + esc(s) + "</option>").join("");
-  if (previous && names.includes(previous)) select.value = previous;
-  else select.value = "";
-}
-function setModuleOptions(byModule) {
-  const select = $("module");
-  const previous = pendingModuleBlank ? "" : (select.value || pendingModule);
-  const wasBlank = pendingModuleBlank || moduleFilterState().blank;
-  const names = Object.keys(byModule || {}).filter((m) => m !== "").sort();
-  const hasBlank = !!(byModule && Object.prototype.hasOwnProperty.call(byModule, ""));
-  let html = "<option value=''>any</option>";
-  if (hasBlank) html += "<option value='' data-filter='blank'>(no module)</option>";
-  html += names.map((m) => "<option value='" + esc(m) + "'>" + esc(m) + "</option>").join("");
-  select.innerHTML = html;
-  if (!wasBlank && previous && names.includes(previous)) select.value = previous;
-  else if (wasBlank && hasBlank) {
-    const blank = select.querySelector("option[data-filter=blank]");
-    if (blank) blank.selected = true;
-    else select.value = "";
-  } else select.value = "";
-  // Pending stays until renderSummary: loadSummary paints an empty menu first.
-}
-function setListPageMessage(opts) {
-  const { count, total, noun, nounOne, hintId, moreWrapId, moreBtnId, tip, tipCapped, filtered } = opts;
-  const hint = $(hintId);
-  const more = moreWrapId ? $(moreWrapId) : null;  // null: sections is unpaged
-  if (!total) {
-    // "No functions match" is a claim about the filters, not the target.
-    $("results-status").textContent = "No " + noun + (filtered ? " match" : " yet");
-    hint.hidden = true;
-    hint.textContent = "";
-    if (more) more.hidden = true;
-    return;
-  }
-  if (count < total) {
-    const msg = "Showing " + count + " of " + total + " " + noun;
-    const capped = count >= PAGE_MAX;
-    $("results-status").textContent = msg;
-    const tail = capped ? tipCapped : tip;
-    hint.textContent = tail ? msg + ". " + tail : msg;
-    hint.hidden = false;
-    const next = Math.min(count + PAGE_STEP, total, PAGE_MAX);
-    if (more) {
-      more.hidden = capped;
-      // The label counts this click; the running total is in the hint.
-      const step = next - count;
-      $(moreBtnId).textContent = "Show " + step + " more " + (step === 1 ? nounOne : noun);
-    }
-  } else {
-    $("results-status").textContent = count + " " + (count === 1 ? nounOne : noun) + " shown";
-    hint.textContent = "Showing " + (count === 1 ? ("1 " + nounOne) : (count + " " + noun));
-    hint.hidden = false;
-    if (more) more.hidden = true;
-  }
-}
-// Drop rows, hint, and Show more before a fresh load: the busy veil is
-// translucent, so stale rows would read as the new page's data.
-function resetList(tableId, hintId, moreWrapId) {
-  $(tableId).querySelector("tbody").innerHTML = "";
-  $(hintId).hidden = true;
-  if (moreWrapId) $(moreWrapId).hidden = true;
-}
-function resetPaging() {
-  loadedCount = 0;
-  retryAppend = false;
-}
-function resetGlobalsPaging() {
-  loadedGlobalsCount = 0;
-  retryGlobalsAppend = false;
-}
-function resetHistoryPaging() {
-  loadedHistoryCount = 0;
-  retryHistoryAppend = false;
-}
-function statusMark(s) {
-  return /^[A-Z][A-Z0-9_]*$/.test(s || "") ? "st s-" + s : "";
-}
-function statusCell(s) {
-  const mark = statusMark(s);
-  return (mark ? "<td class='" + mark + "'>" : "<td>") + esc(s) + "</td>";
-}
-// Rows are positional arrays named by the response's ``cols``.
-const rowHtml = (r) => {
-  return "<tr><td class=va>" + esc(r[0] ?? "") + "</td><td>" + esc(r[1] || "")
-    + "</td><td>" + esc(r[2] || "") + "</td><td>" + esc(r[3] ?? "")
-    + "</td>" + statusCell(r[4] || "") + "<td>" + esc(r[5] || "")
-    + "</td><td>" + esc(r[6] || "") + "</td></tr>";
-};
-function renderFunctions(data, options) {
-  const append = !!(options && options.append);
-  const body = $("rows").querySelector("tbody");
-  if (append) {
-    body.insertAdjacentHTML("beforeend", data.functions.map(rowHtml).join(""));
-    loadedCount += data.functions.length;
-  } else {
-    loadedCount = data.functions.length;
-    body.innerHTML = data.functions.map(rowHtml).join("");
-  }
-  const total = data.total ?? data.count;
-  const shown = append ? loadedCount : data.count;
-  setListPageMessage({
-    count: shown,
-    total,
-    noun: "functions",
-    nounOne: "function",
-    hintId: "results-hint",
-    moreWrapId: "show-more-wrap",
-    moreBtnId: "show-more",
-    tip: "Use Show more below, or narrow Status, Module, or Search.",
-    tipCapped: "Narrow Status, Module, or Search: display stops at " + PAGE_MAX + " rows.",
-    filtered: filtersActive("functions"),
-  });
-  setFunctionsEmptyMessage();
-  if (!shown) announceEmpty($("empty-fn"));
-  else $("empty-fn").hidden = true;
-  $("results").hidden = shown === 0;
-  viewLoaded.functions = true;
-  syncError();
-}
-async function loadFunctions(options) {
-  const grow = !!(options && options.append && viewLoaded.functions);
-  clearTimeout(searchTimer);
-  const t = $("target").value; if (!t) return;
-  const seq = ++functionsSeq;
-  if (functionsController) functionsController.abort();
-  functionsController = new AbortController();
-  const { signal } = functionsController;
-  const offset = grow ? loadedCount : 0;
-  const params = new URLSearchParams({
-    target: t,
-    limit: String(grow ? PAGE_STEP : PAGE_LIMIT),
-    offset: String(offset),
-  });
-  if ($("status").value) params.set("status", $("status").value);
-  const moduleState = moduleFilterState();
-  if (moduleState.blank) params.set("module", "");
-  else if (moduleState.value) params.set("module", moduleState.value);
-  if ($("q").value.trim()) params.set("q", $("q").value.trim());
-  updateFilterActions();
-  try {
-    setLoadError("functions", "");
-    $("results").hidden = false;
-    $("empty-fn").hidden = true;
-    if (!grow) {
-      resetPaging();
-      viewLoaded.functions = false;
-      resetList("rows", "results-hint", "show-more-wrap");
-    }
-    // aria-busy only: a polite-live "Loading…" per debounced keystroke is
-    // chatter (WCAG 4.1.3).
-    const data = await whileBusy("results", () => get("/api/functions?" + params, signal));
-    if (seq !== functionsSeq || signal.aborted) return;
-    renderFunctions(data, { append: grow });
-  } catch (error) {
-    if (seq !== functionsSeq || signal.aborted) return;
-    retryAppend = grow;
-    if (!grow) {
-      loadedCount = 0;
-      $("rows").querySelector("tbody").innerHTML = "";
-    }
-    $("results").hidden = loadedCount === 0;
-    $("empty-fn").hidden = true;
-    // Loaded rows keep the count that hints at them.
-    if (!loadedCount) {
-      $("show-more-wrap").hidden = true;
-      $("results-hint").hidden = true;
-    }
-    setLoadError("functions", grow && loadedCount > 0
-      ? "Could not load more functions" + reason(error) + ". The rows already shown are unchanged; use Retry functions to fetch the next page again."
-      : "Functions could not be loaded" + reason(error) + ". Use Retry functions to try again with the same filters.");
-  }
-}
-function renderSummary(s) {
-  const byStatus = s.function_stats.by_status || {};
-  renderStatusReference(byStatus);
-  setStatusOptions(byStatus);
-  setModuleOptions(s.function_stats.by_module_counts || {});
-  pendingStatus = "";
-  pendingModule = "";
-  pendingModuleBlank = false;
-  $("status").disabled = false;
-  $("module").disabled = false;
-  const cards = [
-    ["Functions", s.function_stats.total, null,
-      "Functions — total for this target (cards below filter the Functions view)"],
-    ["Matched coverage", (s.coverage_pct ?? 0).toFixed(1) + "%", null,
-      "Matched coverage — share of .text bytes in byte-matched functions and identified libraries (cards below filter the Functions view). Alignment padding is not included."],
-    ["Identified coverage", (s.identified_pct ?? 0).toFixed(1) + "%", null,
-      "Identified coverage — share of .text bytes covered by any known function, including stubs (cards below filter the Functions view)"],
-  ];
-  // Same order as the Status select.
-  for (const k of Object.keys(byStatus).sort()) cards.push([k, byStatus[k], k, "Filter Functions by " + k]);
-  // A div cannot be named, so title rides in a visually-hidden span after the
-  // visible text (WCAG 2.5.3); a button names itself with its visible text
-  // (aria-label) and takes the hint as its accessible description, since
-  // name-from-content would fold the hidden hint into the name and repeat it.
-  $("cards").innerHTML = cards.map(([k, v, status, title], i) => {
-    const mark = status ? statusMark(status) : "";
-    const label = mark ? "<span class='label " + mark + "'>" : "<span class=label>";
-    const inner = "<span class=value>" + esc(v) + "</span> " + label + esc(k) + "</span>";
-    const hintId = "card-desc-" + i;
-    if (status) {
-      const pressed = currentView === "functions" && $("status").value === status;
-      const active = pressed ? " active" : "";
-      return "<button type=button class='card" + active + "' data-status='" + esc(status)
-        + "' aria-label='" + esc(v + " " + k) + "' aria-describedby='" + hintId
-        + "' aria-pressed='" + (pressed ? "true" : "false") + "'>"
-        + inner + "<span class=visually-hidden id='" + hintId + "'>" + esc(title) + "</span></button>";
-    }
-    return "<div class=card>" + inner
-      + "<span class=card-hint>" + esc(title) + "</span></div>";
-  }).join("");
-  $("summary").hidden = false;
-  updateFilterActions();
-}
-async function loadSummary() {
-  const t = $("target").value; if (!t) return;
-  const seq = ++summarySeq;
-  if (summaryController) summaryController.abort();
-  summaryController = new AbortController();
-  const { signal } = summaryController;
-  setStatusOptions({});
-  setModuleOptions({});
-  $("status-reference").hidden = true;
-  $("status").disabled = true;
-  $("module").disabled = true;
-  $("cards").innerHTML = "<p>Loading coverage summary…</p>";
-  $("summary").hidden = false;
-  updateFilterActions();
-  try {
-    setLoadError("summary", "");
-    const s = await whileBusy("summary", () =>
-      get("/api/summary?target=" + encodeURIComponent(t), signal));
-    if (seq !== summarySeq || signal.aborted) return;
-    renderSummary(s);
-    return true;
-  } catch (error) {
-    if (seq !== summarySeq || signal.aborted) return;
-    $("cards").innerHTML = "";
-    $("summary").hidden = true;
-    $("status").disabled = false;  // loadSummary disabled them
-    $("module").disabled = false;
-    setLoadError("summary", "Function coverage could not be loaded" + reason(error) + ". Use Retry summary to try again.");
-    return false;
-  }
-}
-function scheduleSearch() {
-  // Leaving before the debounce fires cancels the load, so the cached rows no
-  // longer match the text still in the box. Reload them if the reader returns.
-  viewLoaded.functions = false;
-  if (functionsController) functionsController.abort();
-  clearTimeout(searchTimer);
-  updateFilterActions();
-  searchTimer = setTimeout(() => {
-    resetPaging();
-    loadFunctions();
-  }, 200);
-}
-function scheduleHistorySearch() {
-  viewLoaded.history = false;
-  if (viewController) viewController.abort();
-  clearTimeout(historySearchTimer);
-  updateFilterActions();
-  historySearchTimer = setTimeout(() => {
-    resetHistoryPaging();
-    loadHistoryWhenReady();
-  }, 200);
-}
-function scheduleGlobalsSearch() {
-  viewLoaded.globals = false;
-  if (viewController) viewController.abort();
-  clearTimeout(globalsSearchTimer);
-  updateFilterActions();
-  globalsSearchTimer = setTimeout(() => {
-    resetGlobalsPaging();
-    loadGlobalsWhenReady();
-  }, 200);
-}
-function onStatusChange() {
-  resetPaging();
-  syncCardActive();
-  updateFilterActions();
-  loadFunctions();
-}
-function onModuleChange() {
-  resetPaging();
-  updateFilterActions();
-  loadFunctions();
-}
-// The Sections, Globals and History loaders ride a second content-hashed
-// chunk (/views.js) fetched on first use, so the Functions first paint does
-// not pay their bytes in the initial congestion window. A failed chunk is a
-// visible error with a Retry (loadCurrentView re-imports), never a silent
-// missing view; loaded once, the immutable URL serves every later visit.
-let lazyViewsPromise = null;
-function viewsChunkReady() {
-  return typeof loadSections === "function";
-}
-async function ensureLazyViews() {
-  if (viewsChunkReady()) return true;
-  lazyViewsPromise ??= import("__VIEWS_JS_URL__").then(() => viewsChunkReady());
-  try {
-    return await lazyViewsPromise;
-  } catch {
-    lazyViewsPromise = null;
-    return false;
-  }
-}
-function failViewsChunk(view) {
-  const label = view[0].toUpperCase() + view.slice(1);
-  setLoadError("view", label + " could not be loaded because its script failed to download. Use Retry " + view + " to try again, or Reload dashboard.");
-  $("retry-view").textContent = "Retry " + view;
-}
-async function loadGlobalsWhenReady(options) {
-  if (viewsChunkReady()) return loadGlobals(options);
-  if (await ensureLazyViews()) return loadGlobals(options);
-  // Typing, Enter, Clear search and Show more reach this wrapper directly:
-  // a failed chunk must say so here too, not silently swallow the keystroke.
-  failViewsChunk("globals");
-}
-async function loadHistoryWhenReady(options) {
-  if (viewsChunkReady()) return loadHistory(options);
-  if (await ensureLazyViews()) return loadHistory(options);
-  failViewsChunk("history");
-}
-async function loadCurrentView(force) {
-  if (currentView === "functions") {
-    if (force || !viewLoaded.functions) { resetPaging(); return loadFunctions(); }
-    return;
-  }
-  if (!force && viewLoaded[currentView]) return;
-  if (!viewsChunkReady() && !(await ensureLazyViews())) {
-    failViewsChunk(currentView);
-    return;
-  }
-  if (currentView === "sections") return loadSections();
-  if (currentView === "globals") {
-    if (force) resetGlobalsPaging();
-    return loadGlobals();
-  }
-  if (currentView === "history") {
-    if (force) resetHistoryPaging();
-    return loadHistory();
-  }
-}
-function setView(name) {
-  if (!VIEWS.includes(name)) return;
-  // A request for the view being left must not repaint or fail the view the
-  // reader just opened. Cached destinations start no request of their own, so
-  // cancel the old one here rather than relying on the next loader to abort it.
-  if (name !== currentView) {
-    viewSeq++;
-    if (viewController) viewController.abort();
-  }
-  currentView = name;
-  if (currentView !== "functions") clearTimeout(searchTimer);
-  if (currentView !== "globals") clearTimeout(globalsSearchTimer);
-  if (currentView !== "history") clearTimeout(historySearchTimer);
-  setLoadError("view", "");
-  syncViewChrome();
-  loadCurrentView(false);
-}
-function bindControls() {
-  // One document holds every view, so Back returns to the previous one:
-  // assignment keeps re-binding idempotent.
-  // Back rebuilds every control, so the focused one is gone and the browser
-  // drops focus to <body> (WCAG 2.4.3).
-  globalThis.onpopstate = () => { void start().then(() => restoreFocus(["main"])); };
-  $("target").onchange = () => {
-    $("status").value = "";
-    selectAnyModule();
-    pendingStatus = "";
-    $("q").value = "";
-    $("gq").value = "";
-    $("hq").value = "";
-    // Every view now shows the old target; each reloads when next shown.
-    VIEWS.forEach((name) => (viewLoaded[name] = false));
-    resetPaging();
-    resetGlobalsPaging();
-    resetHistoryPaging();
-    updateFilterActions();
-    clearTimeout(searchTimer);
-    clearTimeout(globalsSearchTimer);
-    clearTimeout(historySearchTimer);
-    void Promise.all([loadSummary(), (async () => {
-      if (currentView === "functions") await loadFunctions();
-      else await loadCurrentView(true);
-    })()]);
-  };
-  $("status").onchange = onStatusChange;
-  $("module").onchange = onModuleChange;
-  $("q").oninput = scheduleSearch;
-  $("q").onkeydown = (ev) => {
-    if (ev.key === "Enter") {
-      clearTimeout(searchTimer);
-      resetPaging();
-      loadFunctions();
-    } else if (ev.key === "Escape" && $("q").value) {
-      if (ev.preventDefault) ev.preventDefault();
-      $("q").value = "";
-      clearTimeout(searchTimer);
-      resetPaging();
-      loadFunctions();
-      $("q").focus();
-      updateFilterActions();
-    }
-  };
-  $("gq").oninput = scheduleGlobalsSearch;
-  $("gq").onkeydown = (ev) => {
-    if (ev.key === "Enter") {
-      clearTimeout(globalsSearchTimer);
-      resetGlobalsPaging();
-      loadGlobalsWhenReady();
-    } else if (ev.key === "Escape" && $("gq").value) {
-      if (ev.preventDefault) ev.preventDefault();
-      $("gq").value = "";
-      clearTimeout(globalsSearchTimer);
-      resetGlobalsPaging();
-      loadGlobalsWhenReady();
-      $("gq").focus();
-      updateFilterActions();
-    }
-  };
-  $("hq").oninput = scheduleHistorySearch;
-  $("hq").onkeydown = (ev) => {
-    if (ev.key === "Enter") {
-      clearTimeout(historySearchTimer);
-      resetHistoryPaging();
-      loadHistoryWhenReady();
-    } else if (ev.key === "Escape" && $("hq").value) {
-      if (ev.preventDefault) ev.preventDefault();
-      $("hq").value = "";
-      clearTimeout(historySearchTimer);
-      resetHistoryPaging();
-      loadHistoryWhenReady();
-      $("hq").focus();
-      updateFilterActions();
-    }
-  };
-  $("clear-filters").onclick = () => {
-    if (currentView === "globals") {
-      $("gq").value = "";
-      clearTimeout(globalsSearchTimer);
-      resetGlobalsPaging();
-      loadGlobalsWhenReady();
-      updateFilterActions();
-      restoreFocus(["gq", "main"]);
-      return;
-    }
-    if (currentView === "history") {
-      $("hq").value = "";
-      clearTimeout(historySearchTimer);
-      resetHistoryPaging();
-      loadHistoryWhenReady();
-      updateFilterActions();
-      restoreFocus(["hq", "main"]);
-      return;
-    }
-    $("status").value = "";
-    selectAnyModule();
-    pendingStatus = "";
-    $("q").value = "";
-    resetPaging();
-    syncCardActive();
-    updateFilterActions();
-    clearTimeout(searchTimer);
-    loadFunctions();
-    restoreFocus(["q", "main"]);
-  };
-  $("reload").onclick = async () => {
-    $("reload").disabled = true;
-    $("reload").textContent = "Reloading…";
-    try {
-      await start();
-    } finally {
-      $("reload").disabled = false;
-      $("reload").textContent = "Reload";
-    }
-    restoreFocus(["target", "main"]);
-  };
-  $("retry-summary").onclick = async () => {
-    $("retry-summary").disabled = true;
-    try {
-      const loaded = await loadSummary();
-      // Saved Status and Module filters become usable only when the summary
-      // restores their options. Reload rows that may have used the empty fallback.
-      if (loaded) {
-        viewLoaded.functions = false;
-        if (currentView === "functions") {
-          resetPaging();
-          await loadFunctions();
-        }
-      }
-    } finally {
-      $("retry-summary").disabled = false;
-    }
-    restoreFocus(["retry-summary", "main"]);
-  };
-  $("retry-functions").onclick = async () => {
-    $("retry-functions").disabled = true;
-    try {
-      await loadFunctions({ append: retryAppend });
-    } finally {
-      $("retry-functions").disabled = false;
-    }
-    restoreFocus(["retry-functions", "results", "main"]);
-  };
-  $("retry-view").onclick = async () => {
-    $("retry-view").disabled = true;
-    try {
-      if (currentView === "globals" && retryGlobalsAppend && loadedGlobalsCount > 0) {
-        await loadGlobalsWhenReady({ append: true });
-      } else if (currentView === "history" && retryHistoryAppend && loadedHistoryCount > 0) {
-        await loadHistoryWhenReady({ append: true });
-      } else {
-        await loadCurrentView(true);
-      }
-    } finally {
-      $("retry-view").disabled = false;
-    }
-    restoreFocus(["retry-view", currentView + "-results", "results", "main"]);
-  };
-  $("show-more").onclick = async () => {
-    retryAppend = true;
-    const btn = $("show-more");
-    const label = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = "Loading more functions…";
-    try {
-      await loadFunctions({ append: true });
-    } finally {
-      btn.disabled = false;
-      // A landed page repaints the counted label; restore only on failure.
-      if (btn.textContent === "Loading more functions…") btn.textContent = label;
-    }
-    restoreFocus(["show-more", "retry-functions", "results", "main"]);
-  };
-  $("show-more-globals").onclick = async () => {
-    retryGlobalsAppend = true;
-    const btn = $("show-more-globals");
-    const label = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = "Loading more globals…";
-    try {
-      await loadGlobalsWhenReady({ append: true });
-    } finally {
-      btn.disabled = false;
-      if (btn.textContent === "Loading more globals…") btn.textContent = label;
-    }
-    restoreFocus(["show-more-globals", "retry-view", "globals-results", "main"]);
-  };
-  $("show-more-history").onclick = async () => {
-    retryHistoryAppend = true;
-    const btn = $("show-more-history");
-    const label = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = "Loading more history…";
-    try {
-      await loadHistoryWhenReady({ append: true });
-    } finally {
-      btn.disabled = false;
-      if (btn.textContent === "Loading more history…") btn.textContent = label;
-    }
-    restoreFocus(["show-more-history", "retry-view", "history-results", "main"]);
-  };
-  $("cards").onclick = (ev) => {
-    const btn = ev.target.closest("button[data-status]");
-    if (!btn) return;
-    const wasFunctions = currentView === "functions";
-    if (!wasFunctions) setView("functions");
-    const status = btn.getAttribute("data-status");
-    // Cards read as unpressed outside Functions, so clicking one there applies
-    // that status even when the hidden Functions view already had it selected.
-    $("status").value = wasFunctions && $("status").value === status ? "" : status;
-    onStatusChange();
-  };
-  $("views").onclick = (ev) => {
-    const btn = ev.target.closest("button[data-view]");
-    if (!btn) return;
-    setView(btn.getAttribute("data-view"));
-  };
-  $("views").onkeydown = (ev) => {
-    const tab = ev.target.closest("button[data-view]");
-    if (!tab || !$("views").contains(tab)) return;
-    const tabs = Array.from($("views").querySelectorAll("button[data-view]"));
-    const current = tabs.indexOf(tab);
-    if (current < 0) return;
-    // Manual activation (APG tabs): arrows move focus only, Enter/Space
-    // activates the focused tab. Automatic activation switched views (and
-    // fired a load) on every arrow press, so a keyboard or switch user
-    // passing through tabs had no way to inspect them without committing
-    // to each one (WCAG 2.1.1, 3.2.1). Native <button> Space/Enter click
-    // handling still fires onclick for the focused tab.
-    let next = -1;
-    if (ev.key === "ArrowRight" || ev.key === "ArrowDown") next = (current + 1) % tabs.length;
-    else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") next = (current - 1 + tabs.length) % tabs.length;
-    else if (ev.key === "Home") next = 0;
-    else if (ev.key === "End") next = tabs.length - 1;
-    else if (ev.key === "Enter" || ev.key === " ") {
-      ev.preventDefault();
-      setView(tab.getAttribute("data-view"));
-      return;
-    } else return;
-    ev.preventDefault();
-    // Roving tabindex follows focus, not selection (APG tabs): Tab back into
-    // the tablist lands on the tab the reader left, selected or not.
-    tabs.forEach((t) => { t.tabIndex = -1; });
-    tabs[next].tabIndex = 0;
-    tabs[next].focus();
-  };
-}
-async function init() {
-  // A reload or Back navigation can arrive while a page append is still in
-  // flight.  Invalidate those responses before awaiting the new bootstrap so
-  // an old offset cannot append to the freshly rendered first page.
-  const seq = ++initSeq;
-  functionsSeq++;
-  summarySeq++;
-  viewSeq++;
-  if (functionsController) functionsController.abort();
-  if (summaryController) summaryController.abort();
-  if (viewController) viewController.abort();
-  clearTimeout(searchTimer);
-  clearTimeout(globalsSearchTimer);
-  clearTimeout(historySearchTimer);
-  let boot;
-  try {
-    boot = await get("/api/bootstrap");
-  } catch (error) {
-    if (seq !== initSeq) return;
-    throw error;
-  }
-  if (seq !== initSeq) return;
-  $("boot-status").hidden = true;
-  $("boot-status").textContent = "";
-  $("boot-action").hidden = true;
-  $("boot-action").innerHTML = "";
-  VIEWS.forEach((name) => (viewLoaded[name] = false));
-  $("reload").hidden = false;
-  targets = boot.targets || [];
-  if (boot.failures) {
-    // Same sibling-action Reload as the other empty states; the status line
-    // itself stays plain text (no focusable control inside the live region),
-    // and textContent keeps a target or error carrying markup as text.
-    $("boot-status").textContent = Object.entries(boot.failures).map(([target, error]) => target + ": " + error).join("; ")
-      + ". Fix the coverage inputs, then Reload.";
-    $("boot-action").innerHTML = "<button type='button' id='empty-r-boot' class='link-button'>Reload</button>.";
-    $("boot-status").hidden = false;
-    $("boot-action").hidden = false;
-  }
-  bindControls();
-  $("empty-targets").hidden = !!targets.length;
-  if (!targets.length) {
-    $("controls").hidden = true;
-    $("views").hidden = true;
-    $("summary").hidden = true;
-    // Every view is hidden, but their hints and empty states sit outside the
-    // panels: a Reload that lands here must not leave the old target's
-    // "Showing N functions" (or an empty state) speaking beside "No readable
-    // targets".  filter-actions is hidden with the controls it drives.
-    VIEWS.forEach((name) => ($("view-" + name).hidden = true));
-    ["results-hint", "globals-hint", "history-hint", "sections-hint",
-     "empty-fn", "empty-sections", "empty-gq", "empty-hq",
-     "filter-actions"].forEach((id) => { $(id).hidden = true; });
-    ["show-more-wrap", "globals-show-more-wrap", "history-show-more-wrap"]
-      .forEach((id) => { $(id).hidden = true; });
-    $("cards").innerHTML = "";
-    $("target").innerHTML = "";
-    $("target").disabled = true;
-    loadErrors.summary = loadErrors.functions = loadErrors.view = "";
-    syncError();
-    document.title = "Rebrew coverage dashboard";
-    $("results-status").textContent = "No targets in the coverage documents";
-    return;
-  }
-  $("controls").hidden = false;
-  $("views").hidden = false;
-  $("target").innerHTML = targets.map(t =>
-    "<option value='" + esc(t) + "'>" + esc(t) + "</option>").join("");
-  $("target").disabled = false;
-  const saved = new URLSearchParams(location.hash.slice(1));
-  const savedTarget = saved.get("target");
-  const targetRestored = targets.includes(savedTarget);
-  $("target").value = targetRestored ? savedTarget : targets[0];
-  // A shared or bookmarked link naming a removed target must not silently
-  // open the first target as if it were the one asked for: say so, and that
-  // its filters were dropped, where the boot failures and no-targets note
-  // already speak. Reuse boot-status (role=status) so the notice is announced
-  // once. When the boot also failed to read sibling targets, both notices
-  // belong on screen: keep the failure line (with its Reload) and append the
-  // stale-link sentence after it instead of replacing it.
-  if (savedTarget && !targetRestored) {
-    const stale = "Target " + savedTarget + " is no longer in the coverage documents; showing " + targets[0] + " instead, without the saved filters. Pick another target in the Target list below.";
-    // boot.failures already filled the line with its own Reload button, so the
-    // stale-link sentence appends after it rather than replacing it.
-    if (boot.failures) $("boot-status").textContent += " " + stale;
-    else $("boot-status").textContent = stale;
-    $("boot-status").hidden = false;
-  }
-  // The hash is the whole navigation state, so a hash without a view names the
-  // first one: Back to an entry written before the reader switched views
-  // returns to Functions rather than keeping the view they left.
-  currentView = VIEWS.includes(saved.get("view")) ? saved.get("view") : "functions";
-  // Filters belong to the named target. A stale link must not silently apply
-  // them to the first target in the list.
-  pendingStatus = targetRestored ? saved.get("status") || "" : "";
-  pendingModule = targetRestored ? saved.get("module") || "" : "";
-  pendingModuleBlank = targetRestored && saved.has("module") && !saved.get("module");
-  $("q").value = targetRestored ? saved.get("q") || "" : "";
-  $("gq").value = targetRestored ? saved.get("gq") || "" : "";
-  $("hq").value = targetRestored ? saved.get("hq") || "" : "";
-  // The hash is authoritative. Drop values left by the entry being navigated
-  // away from before the summary restores the saved options.
-  $("status").value = "";
-  $("module").value = "";
-  // The bootstrap payload covers the first target with no filters.
-  const bootFits = $("target").value === targets[0];
-  syncViewChrome();
-  let summaryLoad = null;
-  if (boot.summary && bootFits) {
-    setLoadError("summary", "");
-    renderSummary(boot.summary);
-  } else {
-    summaryLoad = loadSummary();
-    // Restored Status/Module values become options only once the summary
-    // renders; without them, functions and the view load alongside it.
-    if (pendingStatus || pendingModule || pendingModuleBlank) await summaryLoad;
-  }
-  if (seq !== initSeq) return;
-  // The restored state is where this session already is, so the first write
-  // replaces the entry the reader arrived on rather than stacking a copy of it.
-  lastNav = $("target").value + "|" + currentView;
-  hashReady = true;
-  updateFilterActions();
-  const moduleState = moduleFilterState();
-  const unfiltered = !$("status").value && !moduleState.blank && !moduleState.value && !$("q").value.trim();
-  let functionsLoad = null;
-  if (boot.functions && bootFits && unfiltered) {
-    setLoadError("functions", "");
-    $("results").hidden = false;
-    renderFunctions(boot.functions);
-  } else {
-    functionsLoad = loadFunctions();
-  }
-  const viewLoad = currentView === "functions" ? null : loadCurrentView(false);
-  await Promise.all([summaryLoad, functionsLoad, viewLoad]);
-  // Warm the lazy chunk on idle so a first tab switch does not wait on it;
-  // off the cold flight either way, and a failure here only costs that
-  // later switch its retryable error. The warm also lands the status
-  // meanings renderStatusReference is waiting on. Browsers without
-  // requestIdleCallback (Safari before 18.4) get the same 2 s bound as a
-  // timer, or the modulepreloaded chunk is fetched but never executed and
-  // the meanings stay on their loading row until a tab switch.
-  const warmLazyViews = () => { void ensureLazyViews().then(() => {
-    if (globalThis.STATUS_REFERENCE && statusReferenceByStatus) renderStatusReference(statusReferenceByStatus);
-  }); };
-  if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(warmLazyViews, { timeout: 2000 });
-  else setTimeout(warmLazyViews, 2000);
-}
-function start() {
-  return init().catch(error => {
-    $("boot-status").hidden = true;
-    $("boot-action").hidden = true;
-    $("reload").hidden = true;
-    $("retry-summary").textContent = "Reload dashboard";
-    setLoadError("summary", "Dashboard failed to load" + reason(error)
-      + ". Use Reload dashboard to try again.");
-    $("retry-summary").onclick = async () => {
-      setLoadError("summary", "");
-      $("retry-summary").textContent = "Retry summary";
-      $("boot-status").hidden = false;
-      $("boot-status").textContent = "Loading coverage…";
-      await start();
-      restoreFocus(["target", "main"]);
-    };
-    // syncError reveals the shared Reload button for every load failure, but a
-    // failed bootstrap runs before bindControls(). Give it the same recovery
-    // action so the visible button is not inert on the first failure.
-    $("reload").onclick = $("retry-summary").onclick;
-    $("retry-summary").focus();
-  });
-}
-document.addEventListener?.("click", (ev) => {
-  const b = ev.target.closest && ev.target.closest("button[id^='empty-r-']");
-  if (b) $("reload").click();
-});
-// Set before start() so the boot guard sees a client that ran; synchronous, so
-// the guard's DOMContentLoaded check (which a deferred client always precedes)
-// sees a client that got this far.
-globalThis.__rebrewBooted = true;
-start();
-"""
+#: Dashboard core client source, loaded from ``dashboard_app.mjs`` beside
+#: this module so Biome lints the shipped JS (see ``biome.json`` overrides
+#: for the cross-chunk globals). Placeholders are replaced below and on the
+#: wire copy alike.
+APP_JS = (
+    Path(__file__)
+    .with_name("dashboard_app.mjs")
+    .read_text(encoding="utf-8")
+    .replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
+)
 
 #: Reports a client that never reached its top-level statement (transfer
 #: aborted, 5xx from a proxy, a syntax error); without it the shell would sit
@@ -1172,24 +87,13 @@ INDEX_HTML = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="__THEME_COLOR__">
-<meta name="description" content="0x Rebrew coverage dashboard: byte-matched function verdicts per target.">
-<meta property="og:title" content="0x Rebrew coverage dashboard">
-<meta property="og:description" content="Byte-matched function verdicts per target: EXACT, RELOC, PROVEN, stubs.">
-<meta property="og:type" content="website">
-<meta property="og:image" content="__SOCIAL__">
-<meta property="og:image:type" content="image/svg+xml">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="__SOCIAL__">
 <title>Rebrew coverage dashboard</title>
 <link rel="preload" href="/api/bootstrap" as="fetch" crossorigin fetchpriority="high">
 <link rel="preload" href="__APP_JS_URL__" as="script" fetchpriority="high">
-<link rel="modulepreload" href="__VIEWS_JS_URL__" fetchpriority="low">
-<link rel="icon" href="__FAVICON__" type="image/svg+xml" sizes="16x16" fetchpriority="low">
+<link rel="icon" href="__FAVICON__" type="image/svg+xml" sizes="any" fetchpriority="low">
 <style>
   [hidden] { display: none !important; }
-  :root { color-scheme: light; scroll-behavior: auto; }
+  :root { color-scheme: light; }
   html { scroll-padding-top: 5rem; scroll-padding-bottom: 5rem; }
   body { font-family: var(--rb-sans); line-height: var(--rb-leading-body); margin: 1.5rem;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
@@ -1210,7 +114,7 @@ INDEX_HTML = """<!doctype html>
   h1 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display);
     margin: -1.5rem -1.5rem 1rem; padding: .75rem 1.5rem;
     background: var(--rb-ink); color: var(--rb-surface); }
-  h1 .mark { font-family: var(--rb-display); font-size: var(--rb-size-heading); color: var(--rb-mark); }
+  h1 .mark { font-size: var(--rb-size-heading); color: var(--rb-mark); }
   h2 { font-family: var(--rb-display); font-size: var(--rb-size-heading); letter-spacing: var(--rb-track-display); margin: 1.5rem 0 .5rem; }
   .cards { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0;
     min-height: 4.3rem; }
@@ -1230,10 +134,6 @@ INDEX_HTML = """<!doctype html>
     border-radius: var(--rb-radius); padding: .6rem 1.1rem; margin: 0 0 1rem; }
   .legend > summary { cursor: pointer; font-weight: 600; min-height: 2.75rem;
     padding: .35rem 0; display: flex; align-items: center; }
-  .legend dl { display: grid; grid-template-columns: max-content 1fr;
-    gap: .35rem 1.25rem; margin: .75rem 0 .25rem; }
-  .legend dt { font-family: var(--rb-mono); font-weight: 600; }
-  .legend dd { margin: 0; }
 __STATUS_CSS__
   .table-scroll { overflow-x: auto; position: relative; min-height: 6rem; }
   .table-scroll[aria-busy="true"]::after {
@@ -1250,16 +150,15 @@ __STATUS_CSS__
   th { background: var(--rb-sunken); white-space: nowrap; font-weight: 600;
     position: sticky; top: 0; z-index: 1; }
   tbody tr:hover { background: var(--rb-hover); }
-  td.va, code { font-family: var(--rb-mono); }
+  td.va { font-family: var(--rb-mono); }
   td.va { white-space: nowrap; }
   #dashboard-error { color: var(--rb-note-ink); background: var(--rb-note-bg);
     border: 1px solid var(--rb-note-ink); border-radius: var(--rb-radius);
     padding: .6rem .8rem; margin: .75rem 0; }
-  #empty-fn, #empty-targets, #empty-sections, #empty-gq, #empty-hq, #boot-action { color: var(--rb-faint); margin: 1rem 0; }
-  #results-hint, #globals-hint, #history-hint, #sections-hint {
+  #empty-fn, #empty-targets, #boot-action { color: var(--rb-faint); margin: 1rem 0; }
+  #results-hint {
     color: var(--rb-faint); font-size: var(--rb-size-note); margin: .25rem 0 .5rem; }
-  #filter-actions, #show-more-wrap, #globals-show-more-wrap, #history-show-more-wrap,
-  #retry-bar { margin: .35rem 0 .75rem; }
+  #filter-actions, #show-more-wrap, #retry-bar { margin: .35rem 0 .75rem; }
   .btn { min-height: 2.75rem; padding: .3rem .75rem; border: 1px solid var(--rb-line);
     border-radius: var(--rb-radius); background: var(--rb-surface);
     color: inherit; font: inherit; cursor: pointer; }
@@ -1286,8 +185,6 @@ __STATUS_CSS__
     .filters > div { flex: 1 1 100%; }
     .card { min-width: 0; flex: 1 1 6rem; padding: .4rem .6rem; }
     .views .btn { flex: 1 1 auto; text-align: center; }
-    .legend dl { grid-template-columns: 1fr; gap: .15rem .5rem; }
-    .legend dd { margin-bottom: .35rem; }
   }
   @media (forced-colors: active) {
     button.card.active, .views button.active {
@@ -1303,12 +200,9 @@ __STATUS_CSS__
     }
 __STATUS_FORCED__
   }
-  @media (prefers-reduced-motion: reduce) {
-    * { transition: none !important; animation: none !important; }
-  }
   tbody tr { content-visibility: auto; contain-intrinsic-size: auto 2.2rem; }
 </style>
-<noscript><style>#boot-status { display: none; }</style></noscript>
+<noscript><style>#boot-status{display:none}</style></noscript>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -1348,11 +242,11 @@ __STATUS_FORCED__
 </div>
 <div id="filter-gq" hidden>
 <label for="gq">Search name or address</label>
-<input id="gq" type="search" size="24" placeholder="e.g. g_flag or 0x401000" autocomplete="off">
+<input id="gq" type="search" size="24" disabled placeholder="e.g. g_flag or 0x401000" autocomplete="off">
 </div>
 <div id="filter-hq" hidden>
 <label for="hq">Search name, address, or status</label>
-<input id="hq" type="search" size="24" placeholder="e.g. WinMain or 0x401000" autocomplete="off">
+<input id="hq" type="search" size="24" disabled placeholder="e.g. WinMain or 0x401000" autocomplete="off">
 </div>
 </div>
 <div id="filter-actions" hidden>
@@ -1371,7 +265,7 @@ __STATUS_FORCED__
 <button type="button" class="btn" id="retry-functions" hidden>Retry functions</button>
 <button type="button" class="btn" id="retry-view" hidden>Retry</button>
 </div>
-<div id="view-functions" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-functions">
+<div id="view-functions" role="tabpanel" tabindex="-1" aria-labelledby="tab-functions">
 <h2 class="visually-hidden">Functions</h2>
 <p id="results-hint" hidden></p>
 <div id="empty-fn" hidden><span id="empty-state" role="status"></span> <span id="empty-fn-action"></span></div>
@@ -1387,52 +281,9 @@ __STATUS_FORCED__
 <button type="button" class="btn" id="show-more">Show more functions</button>
 </div>
 </div>
-<div id="view-sections" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-sections" hidden>
-<h2 class="visually-hidden">Sections</h2>
-<p id="sections-hint" hidden></p>
-<div id="empty-sections" hidden><span id="sections-empty" role="status">No section stats for this target yet. Check the target binary, then Reload.</span> <span><button type="button" id="empty-r-sections" class="link-button">Reload</button>.</span></div>
-<div id="sections-results" class="table-scroll" tabindex="0" role="region"
-  aria-label="Section results" aria-busy="false" hidden>
-<table id="sections-rows"><caption class="visually-hidden">Per-section cell stats</caption><thead><tr>
-  <th scope="col">Section</th><th scope="col">Size</th><th scope="col">Cells</th>
-  <th scope="col">Exact</th><th scope="col">Reloc</th><th scope="col">Near</th>
-  <th scope="col">Stub</th><th scope="col">Proven</th><th scope="col">Size mismatch</th>
-  <th scope="col">Thunk</th><th scope="col">Data</th><th scope="col">Padding</th>
-  <th scope="col">Unclassified</th><th scope="col">Other</th>
-</tr></thead><tbody></tbody></table>
-</div>
-</div>
-<div id="view-globals" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-globals" hidden>
-<h2 class="visually-hidden">Globals</h2>
-<p id="globals-hint" hidden></p>
-<div id="empty-gq" hidden><span id="globals-empty" role="status"></span> <span id="empty-gq-action"></span></div>
-<div id="globals-results" class="table-scroll" tabindex="0" role="region"
-  aria-label="Global results" aria-busy="false" hidden>
-<table id="globals-rows"><caption class="visually-hidden">Global data symbols</caption><thead><tr>
-  <th scope="col">VA</th><th scope="col">Name</th><th scope="col">Decl</th>
-  <th scope="col">Size</th><th scope="col">Module</th>
-</tr></thead><tbody></tbody></table>
-</div>
-<div id="globals-show-more-wrap" hidden>
-<button type="button" class="btn" id="show-more-globals">Show more globals</button>
-</div>
-</div>
-<div id="view-history" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-history" hidden>
-<h2 class="visually-hidden">Status history</h2>
-<p id="history-hint" hidden></p>
-<div id="empty-hq" hidden><span id="history-empty" role="status">No status changes recorded for this target yet. Comparisons record history, then Reload.</span> <span id="empty-hq-action"></span></div>
-<div id="history-results" class="table-scroll" tabindex="0" role="region"
-  aria-label="History results" aria-busy="false" hidden>
-<table id="history-rows"><caption class="visually-hidden">Recent status changes</caption><thead><tr>
-  <th scope="col">VA</th><th scope="col">Name</th>
-  <th scope="col">Old status</th><th scope="col">New status</th>
-  <th scope="col">When</th>
-</tr></thead><tbody></tbody></table>
-</div>
-<div id="history-show-more-wrap" hidden>
-<button type="button" class="btn" id="show-more-history">Show more history</button>
-</div>
-</div>
+<div id="view-sections" role="tabpanel" tabindex="-1" aria-labelledby="tab-sections" hidden></div>
+<div id="view-globals" role="tabpanel" tabindex="-1" aria-labelledby="tab-globals" hidden></div>
+<div id="view-history" role="tabpanel" tabindex="-1" aria-labelledby="tab-history" hidden></div>
 </main>
 <script src="__APP_JS_URL__" defer fetchpriority="high"></script>
 <script>__BOOT_GUARD_JS__</script>
@@ -1440,7 +291,65 @@ __STATUS_FORCED__
 </html>
 """
 
-APP_JS = APP_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
+
+def _squeeze_script_spaces(source: str) -> str:
+    """Drop spaces a tokenizer never needs, outside strings and regex literals.
+
+    Runs on the comment-stripped, dedented copy. A space goes only when a
+    punctuation neighbor on either side separates the tokens already, so
+    ``a = b`` shrinks but ``return x``, ``typeof x`` and ``a instanceof b``
+    keep theirs. String contents pass through byte for byte. A ``/`` opens
+    a regex literal only where an operand cannot precede it (after an
+    operator or opener, never after an identifier, number, ``)`` or ``]``,
+    which make it division); inside a character class a ``/`` is content.
+    Newlines stay: they are what ASI needs where a statement has no ``;``.
+    """
+    out: list[str] = []
+    prev = ""
+    mode = ""
+    index = 0
+    while index < len(source):
+        char = source[index]
+        if mode:
+            out.append(char)
+            if char == "\\" and index + 1 < len(source):
+                out.append(source[index + 1])
+                index += 2
+                continue
+            if mode == "regex" and char == "[":
+                mode = "class"
+            elif mode == "class" and char == "]":
+                mode = "regex"
+            elif char == mode or (mode == "regex" and char == "/"):
+                mode = ""
+                prev = char
+            index += 1
+            continue
+        if char in "'\"":
+            # A quote right after ``return``/``typeof`` still opens a string;
+            # only a quote after an operand is a string too, so every quote
+            # outside a regex opens one here.
+            mode = char
+        elif char == "/" and not (prev.isalnum() or prev in "_$)]"):
+            mode = "regex"
+        elif char == " ":
+            nxt = source[index + 1] if index + 1 < len(source) else ""
+            if prev in "(,=:[!&|?{;+-*%<>^~" or nxt in "),;}]":
+                index += 1
+                continue
+            if (prev.isalnum() or prev in "_$") and nxt in "+-*%=<>!&|?:.,":
+                # Not ``/``: after a keyword (``return /re/``) it opens a
+                # regex, and the space is the separation that says so.
+                index += 1
+                continue
+            if prev in "+-*/%=<>!&|?:." and nxt and (nxt.isalnum() or nxt in "_$'\"/"):
+                index += 1
+                continue
+        out.append(char)
+        if not char.isspace():
+            prev = char
+        index += 1
+    return "".join(out)
 
 
 def script_for_wire(source: str) -> str:
@@ -1456,7 +365,10 @@ def script_for_wire(source: str) -> str:
     dedented; that stays safe only while the client has no template
     literal (a backtick would make leading space part of a string), which
     is why a backtick refuses the transform instead of silently changing
-    a string's bytes.
+    a string's bytes. Spaces next to punctuation go the same way (see
+    ``_squeeze_script_spaces``), and so does the newline after a line
+    ending in ``;``, ``{`` or ``,``: the statement or block already ended
+    there, so ASI never needed it. Newlines elsewhere stay.
     """
     kept: list[str] = []
     for line in source.splitlines():
@@ -1467,275 +379,48 @@ def script_for_wire(source: str) -> str:
         # Blank separators between functions are source layout only; the
         # wire copy joins statements with newlines it already carries.
         if dedented:
-            kept.append(dedented)
+            kept.append(_squeeze_script_spaces(dedented))
     if chr(96) in "\n".join(kept):
         raise ValueError("script_for_wire: template literal would make dedenting unsafe")
+    if not kept:
+        wire = ""
+    else:
+        parts: list[str] = [kept[0]]
+        prev = kept[0]
+        for line in kept[1:]:
+            if not prev.endswith((";", "{", ",")):
+                parts.append("\n")
+            parts.append(line)
+            prev = line
+        wire = "".join(parts)
     if source.endswith("\n"):
-        return "\n".join(kept) + "\n"
-    return "\n".join(kept)
+        return wire + "\n"
+    return wire
 
 
-VIEWS_JS = """
-// The status meanings ride this chunk: the closed Status reference is never
-// first paint, so their bytes stay out of the cold entry flight. The core
-// reads them off globalThis once the chunk lands (idle warm or first tab).
-globalThis.STATUS_REFERENCE = __STATUS_REFERENCE__;
-function formatWhen(value) {
-  if (!value) return "";
-  // Zone-less date-times are stored in UTC.
-  let raw = String(value).trim();
-  if (__ZONELESS_INSTANT_RE__.test(raw)) {
-    raw += "Z";
-  }
-  const parsed = Date.parse(raw);
-  if (Number.isNaN(parsed)) return String(value);
-  try {
-    // Reuse the formatter and distinguish repeated daylight-saving hours.
-    whenFormat ??= new Intl.DateTimeFormat(undefined, {
-      year: "numeric", month: "short", day: "numeric",
-      hour: "numeric", minute: "2-digit",
-      timeZoneName: "short",
-    });
-    return whenFormat.format(parsed);
-  } catch {
-    return String(value);
-  }
-}
-const sectionRowHtml = (r) => {
-  return "<tr><td>" + esc(r[0] || "") + "</td><td>"
-    + esc(r[1] ?? "") + "</td><td>" + esc(r[2] ?? "") + "</td><td>"
-    + esc(r[3] ?? 0) + "</td><td>" + esc(r[4] ?? 0) + "</td><td>"
-    + esc(r[5] ?? 0) + "</td><td>" + esc(r[6] ?? 0) + "</td><td>"
-    + esc(r[7] ?? 0) + "</td><td>" + esc(r[8] ?? 0) + "</td><td>"
-    + esc(r[9] ?? 0) + "</td><td>" + esc(r[10] ?? 0) + "</td><td>"
-    + esc(r[11] ?? 0) + "</td><td>" + esc(r[12] ?? 0) + "</td><td>"
-    + esc(r[13] ?? 0) + "</td></tr>";
-};
-function renderSections(data) {
-  const rows = data.sections || [];
-  const body = $("sections-rows").querySelector("tbody");
-  body.innerHTML = rows.map(sectionRowHtml).join("");
-  if (!rows.length) announceEmpty($("empty-sections"));
-  else $("empty-sections").hidden = true;
-  $("sections-results").hidden = rows.length === 0;
-  syncError();
-  // Unpaged, so the shared message counts the rows as the whole list.
-  setListPageMessage({
-    count: rows.length,
-    total: rows.length,
-    noun: "sections",
-    nounOne: "section",
-    hintId: "sections-hint",
-    moreWrapId: null,
-    filtered: false,
-  });
-}
-const globalRowHtml = (r) => {
-  return "<tr><td class=va>" + esc(r[0] ?? "") + "</td><td>" + esc(r[1] || "")
-    + "</td><td>" + esc(r[2] || "") + "</td><td>" + esc(r[3] ?? "")
-    + "</td><td>" + esc(r[4] || "") + "</td></tr>";
-};
-function renderGlobals(data, options) {
-  const append = !!(options && options.append);
-  const body = $("globals-rows").querySelector("tbody");
-  const rows = data.globals || [];
-  if (append) {
-    body.insertAdjacentHTML("beforeend", rows.map(globalRowHtml).join(""));
-    loadedGlobalsCount += rows.length;
-  } else {
-    loadedGlobalsCount = rows.length;
-    body.innerHTML = rows.map(globalRowHtml).join("");
-  }
-  const total = data.total ?? loadedGlobalsCount;
-  setGlobalsEmptyMessage();
-  if (!loadedGlobalsCount) announceEmpty($("empty-gq"));
-  else $("empty-gq").hidden = true;
-  $("globals-results").hidden = loadedGlobalsCount === 0;
-  setListPageMessage({
-    count: loadedGlobalsCount,
-    total,
-    noun: "globals",
-    nounOne: "global",
-    hintId: "globals-hint",
-    moreWrapId: "globals-show-more-wrap",
-    moreBtnId: "show-more-globals",
-    tip: "Use Show more below, or narrow the search.",
-    tipCapped: "Narrow the search: display stops at " + PAGE_MAX + " rows.",
-    filtered: filtersActive("globals"),
-  });
-  viewLoaded.globals = true;
-  updateFilterActions();
-  syncError();
-}
-const historyRowHtml = (r) => {
-  // A blank old status is the first recorded change, not a missing value.
-  return "<tr><td class=va>" + esc(r[0] ?? "") + "</td><td>" + esc(r[1] || "")
-    + "</td>" + statusCell(r[2] || "(first change)") + statusCell(r[3] || "")
-    + "<td>" + esc(formatWhen(r[4])) + "</td></tr>";
-};
-function renderHistory(data, options) {
-  const append = !!(options && options.append);
-  const body = $("history-rows").querySelector("tbody");
-  const rows = data.history || [];
-  if (append) {
-    body.insertAdjacentHTML("beforeend", rows.map(historyRowHtml).join(""));
-    loadedHistoryCount += rows.length;
-  } else {
-    loadedHistoryCount = rows.length;
-    body.innerHTML = rows.map(historyRowHtml).join("");
-  }
-  setHistoryEmptyMessage();
-  if (!loadedHistoryCount) announceEmpty($("empty-hq"));
-  else $("empty-hq").hidden = true;
-  $("history-results").hidden = loadedHistoryCount === 0;
-  syncError();
-  viewLoaded.history = true;
-  updateFilterActions();
-  const total = data.total ?? loadedHistoryCount;
-  setListPageMessage({
-    count: loadedHistoryCount,
-    total,
-    noun: "history entries",
-    nounOne: "history entry",
-    hintId: "history-hint",
-    moreWrapId: "history-show-more-wrap",
-    moreBtnId: "show-more-history",
-    tip: "Use Show more below to load older entries, or narrow the search.",
-    tipCapped: "Narrow the search: display stops at " + PAGE_MAX + " rows.",
-    filtered: filtersActive("history"),
-  });
-}
-async function loadSections() {
-  const t = $("target").value; if (!t) return;
-  const seq = ++viewSeq;
-  if (viewController) viewController.abort();
-  viewController = new AbortController();
-  const { signal } = viewController;
-  $("empty-sections").hidden = true;
-  viewLoaded.sections = false;
-  resetList("sections-rows", "sections-hint");
-  $("sections-results").hidden = false;
-  try {
-    setLoadError("view", "");
-    const data = await whileBusy("sections-results", () =>
-      get("/api/sections?target=" + encodeURIComponent(t), signal));
-    if (seq !== viewSeq || signal.aborted) return;
-    viewLoaded.sections = true;
-    renderSections(data);
-  } catch (error) {
-    if (seq !== viewSeq || signal.aborted) return;
-    $("sections-results").hidden = true;
-    $("empty-sections").hidden = true;
-    $("sections-hint").hidden = true;
-    setLoadError("view", "Sections could not be loaded" + reason(error) + ". Use Retry sections to try again.");
-  }
-}
-async function loadGlobals(options) {
-  const grow = !!(options && options.append && viewLoaded.globals);
-  clearTimeout(globalsSearchTimer);
-  const t = $("target").value; if (!t) return;
-  const seq = ++viewSeq;
-  if (viewController) viewController.abort();
-  viewController = new AbortController();
-  const { signal } = viewController;
-  const offset = grow ? loadedGlobalsCount : 0;
-  const params = new URLSearchParams({
-    target: t,
-    limit: String(grow ? PAGE_STEP : PAGE_LIMIT),
-    offset: String(offset),
-  });
-  if ($("gq").value.trim()) params.set("q", $("gq").value.trim());
-  updateFilterActions();
-  $("empty-gq").hidden = true;
-  if (!grow) {
-    resetGlobalsPaging();
-    viewLoaded.globals = false;
-    resetList("globals-rows", "globals-hint", "globals-show-more-wrap");
-  }
-  $("globals-results").hidden = false;
-  try {
-    setLoadError("view", "");
-    const data = await whileBusy("globals-results", () =>
-      get("/api/globals?" + params, signal));
-    if (seq !== viewSeq || signal.aborted) return;
-    renderGlobals(data, { append: grow });
-  } catch (error) {
-    if (seq !== viewSeq || signal.aborted) return;
-    retryGlobalsAppend = grow;
-    if (!grow) {
-      loadedGlobalsCount = 0;
-      $("globals-rows").querySelector("tbody").innerHTML = "";
-    }
-    $("globals-results").hidden = loadedGlobalsCount === 0;
-    $("empty-gq").hidden = true;
-    // Loaded rows keep the count that hints at them.
-    if (!loadedGlobalsCount) {
-      $("globals-show-more-wrap").hidden = true;
-      $("globals-hint").hidden = true;
-    }
-    setLoadError("view", grow && loadedGlobalsCount > 0
-      ? "Could not load more globals" + reason(error) + ". The rows already shown are unchanged; use Retry globals to fetch the next page again."
-      : "Globals could not be loaded" + reason(error) + ". Use Retry globals to try again.");
-  }
-}
-async function loadHistory(options) {
-  const grow = !!(options && options.append);
-  clearTimeout(historySearchTimer);
-  const t = $("target").value; if (!t) return;
-  const seq = ++viewSeq;
-  if (viewController) viewController.abort();
-  viewController = new AbortController();
-  const { signal } = viewController;
-  const offset = grow ? loadedHistoryCount : 0;
-  const params = new URLSearchParams({
-    target: t,
-    limit: String(grow ? PAGE_STEP : PAGE_LIMIT),
-    offset: String(offset),
-  });
-  if ($("hq").value.trim()) params.set("q", $("hq").value.trim());
-  updateFilterActions();
-  $("empty-hq").hidden = true;
-  if (!grow) {
-    viewLoaded.history = false;
-    resetList("history-rows", "history-hint", "history-show-more-wrap");
-  }
-  $("history-results").hidden = false;
-  try {
-    setLoadError("view", "");
-    const data = await whileBusy("history-results", () =>
-      get("/api/history?" + params, signal));
-    if (seq !== viewSeq || signal.aborted) return;
-    viewLoaded.history = true;
-    renderHistory(data, { append: grow });
-  } catch (error) {
-    if (seq !== viewSeq || signal.aborted) return;
-    retryHistoryAppend = grow;
-    if (!grow) {
-      loadedHistoryCount = 0;
-      $("history-rows").querySelector("tbody").innerHTML = "";
-    }
-    $("history-results").hidden = loadedHistoryCount === 0;
-    $("empty-hq").hidden = true;
-    // Loaded rows keep the count that hints at them.
-    if (!loadedHistoryCount) {
-      $("history-show-more-wrap").hidden = true;
-      $("history-hint").hidden = true;
-    }
-    setLoadError("view", grow && loadedHistoryCount > 0
-      ? "Could not load more history" + reason(error) + ". The rows already shown are unchanged; use Retry history to fetch the next page again."
-      : "History could not be loaded" + reason(error) + ". Use Retry history to try again.");
-  }
-}
-Object.assign(globalThis, { loadSections, loadGlobals, loadHistory });
-"""
+#: Dashboard lazy-chunk source, loaded from ``dashboard_views.mjs`` beside
+#: this module so Biome lints the shipped JS (see ``biome.json`` overrides
+#: for the cross-chunk globals). Placeholders are replaced below.
+VIEWS_JS = Path(__file__).with_name("dashboard_views.mjs").read_text(encoding="utf-8")
 
 
 #: The Sections/Globals/History chunk ``/views.js`` sends: the loaders the
 #: Functions first paint never calls, split out so their bytes stay out of
 #: the initial congestion window. Imported on first use; its loaders assign
 #: themselves onto ``globalThis`` for the classic core script to call.
-VIEWS_JS = VIEWS_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE).replace(
-    "__STATUS_REFERENCE__", STATUS_REFERENCE_JS
+VIEWS_JS = (
+    VIEWS_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
+    .replace("__STATUS_REFERENCE__", STATUS_REFERENCE_JS)
+    .replace("__FAINT_COLOR__", TOKENS["faint"])
+    # Single-quoted family names: the stack's double quotes would end the
+    # double-quoted JS string it rides in.
+    .replace(
+        "__MONO_STACK__",
+        ",".join(
+            "'" + name.strip('"') + "'" if name.startswith('"') else name
+            for name in (part.strip() for part in TOKENS["mono"].split(","))
+        ),
+    )
 )
 VIEWS_JS_WIRE = script_for_wire(VIEWS_JS)
 VIEWS_JS_BYTES = VIEWS_JS_WIRE.encode("utf-8")
@@ -1775,11 +460,15 @@ FAVICON_ETAG = f'"{FAVICON_VERSION}"'
 #: The shell marks it ``fetchpriority="low"`` because it is discovered in the
 #: head beside the two entry assets and the preloaded bootstrap, all four on
 #: the one cold connection: an unprioritized icon queues with the resources
-#: that paint and spends its 208 gzip bytes and ~600 B of header reserve on
-#: the initial window ahead of them.
+#: that paint and spends its 324 raw bytes and ~600 B of header reserve on
+#: the initial window ahead of them. Precompressed like the entry assets
+#: (324 B raw -> 188 B br / 226 B zstd / 232 B gzip): the immutable URL is
+#: fetched once, so the negotiated-encoding cache variants cost no repeat
+#: transfer, and the first fetch rides the same cold connection smaller.
 FAVICON_URL = f"{FAVICON_PATH}?v={FAVICON_VERSION}"
 #: The share card rides the same content-hashed serving as the mark: a
-#: crawler fetches it once, and a token retune is a new URL.
+#: crawler fetches it once, and a token retune is a new URL. Precompressed
+#: like the mark: 644 B raw -> 252 B br / 306 B zstd / 307 B gzip.
 SOCIAL_SVG_BYTES = SOCIAL_SVG.encode("utf-8")
 SOCIAL_VERSION = hashlib.sha256(SOCIAL_SVG_BYTES).hexdigest()[:16]
 SOCIAL_ETAG = f'"{SOCIAL_VERSION}"'
@@ -1801,7 +490,6 @@ INDEX_HTML = (
     .replace("__VIEWS_JS_URL__", VIEWS_JS_URL)
     .replace("__BOOT_GUARD_JS__", script_for_wire(BOOT_GUARD_JS))
     .replace("__FAVICON__", FAVICON_URL)
-    .replace("__SOCIAL__", SOCIAL_URL)
     # Browser chrome rides the ink token like the report head and the
     # favicon chip: a retune of ``ink`` moves the tab with the title band
     # instead of leaving a stale literal behind.
@@ -1820,8 +508,12 @@ _BODY_WS_RE = re.compile(r">\s*\n\s*<")
 _first_body_ws = _BODY_WS_RE.search(INDEX_HTML, _style_end)
 assert _first_body_ws is not None  # the template breaks lines after the style
 _body_start = _first_body_ws.start() + 1
+# The head segment outside the style pays the same break tax: its inter-tag
+# newlines sit before _style_start, outside the body squeeze's span, so
+# squeeze them here too. The style segment itself is whitespace-significant
+# (descendant combinators), so it keeps squeeze_css's joined copy.
 INDEX_HTML = (
-    INDEX_HTML[:_style_start]
+    _BODY_WS_RE.sub("><", INDEX_HTML[:_style_start])
     + squeeze_css(
         " ".join(
             line.strip()
@@ -1829,8 +521,7 @@ INDEX_HTML = (
             if line.strip()
         )
     )
-    + INDEX_HTML[_style_end:_body_start]
-    + _BODY_WS_RE.sub("><", INDEX_HTML[_body_start:])
+    + _BODY_WS_RE.sub("><", INDEX_HTML[_style_end:])
 )
 del _style_start, _style_end, _body_start, _first_body_ws
 INDEX_HTML_BYTES = INDEX_HTML.encode("utf-8")
@@ -1843,55 +534,31 @@ CACHE_IMMUTABLE = "private, max-age=31536000, immutable"
 #: ~10 ms of import time on every `rebrew` invocation because CLI composition
 #: imports this module for every command.  Build them on the first request that
 #: serves an asset instead; the server is the only caller.
-@lru_cache(maxsize=1)
-def index_html_zstd() -> bytes:
-    """Zstd-compressed dashboard index, built lazily on first request."""
-    return precompress(INDEX_HTML_BYTES, "zstd") or INDEX_HTML_BYTES
+@cache
+def _precompressed(raw: bytes, encoding: WireEncoding) -> bytes:
+    return precompress(raw, encoding) or raw
 
 
-@lru_cache(maxsize=1)
-def index_html_gzip() -> bytes:
-    return precompress(INDEX_HTML_BYTES, "gzip") or INDEX_HTML_BYTES
+def _blob(raw: bytes, encoding: WireEncoding) -> Callable[[], bytes]:
+    """Zero-argument accessor for one lazily built precompressed blob."""
+    return lambda: _precompressed(raw, encoding)
 
 
-@lru_cache(maxsize=1)
-def app_js_zstd() -> bytes:
-    return precompress(APP_JS_BYTES, "zstd") or APP_JS_BYTES
-
-
-@lru_cache(maxsize=1)
-def app_js_gzip() -> bytes:
-    return precompress(APP_JS_BYTES, "gzip") or APP_JS_BYTES
-
-
-@lru_cache(maxsize=1)
-def views_js_zstd() -> bytes:
-    return precompress(VIEWS_JS_BYTES, "zstd") or VIEWS_JS_BYTES
-
-
-@lru_cache(maxsize=1)
-def views_js_gzip() -> bytes:
-    return precompress(VIEWS_JS_BYTES, "gzip") or VIEWS_JS_BYTES
-
-
-@lru_cache(maxsize=1)
-def favicon_zstd() -> bytes:
-    return precompress(FAVICON_SVG_BYTES, "zstd") or FAVICON_SVG_BYTES
-
-
-@lru_cache(maxsize=1)
-def favicon_gzip() -> bytes:
-    return precompress(FAVICON_SVG_BYTES, "gzip") or FAVICON_SVG_BYTES
-
-
-@lru_cache(maxsize=1)
-def social_zstd() -> bytes:
-    return precompress(SOCIAL_SVG_BYTES, "zstd") or SOCIAL_SVG_BYTES
-
-
-@lru_cache(maxsize=1)
-def social_gzip() -> bytes:
-    return precompress(SOCIAL_SVG_BYTES, "gzip") or SOCIAL_SVG_BYTES
+index_html_zstd = _blob(INDEX_HTML_BYTES, "zstd")
+index_html_br = _blob(INDEX_HTML_BYTES, "br")
+index_html_gzip = _blob(INDEX_HTML_BYTES, "gzip")
+app_js_zstd = _blob(APP_JS_BYTES, "zstd")
+app_js_br = _blob(APP_JS_BYTES, "br")
+app_js_gzip = _blob(APP_JS_BYTES, "gzip")
+views_js_zstd = _blob(VIEWS_JS_BYTES, "zstd")
+views_js_br = _blob(VIEWS_JS_BYTES, "br")
+views_js_gzip = _blob(VIEWS_JS_BYTES, "gzip")
+favicon_zstd = _blob(FAVICON_SVG_BYTES, "zstd")
+favicon_br = _blob(FAVICON_SVG_BYTES, "br")
+favicon_gzip = _blob(FAVICON_SVG_BYTES, "gzip")
+social_zstd = _blob(SOCIAL_SVG_BYTES, "zstd")
+social_br = _blob(SOCIAL_SVG_BYTES, "br")
+social_gzip = _blob(SOCIAL_SVG_BYTES, "gzip")
 
 
 __all__ = [
@@ -1930,15 +597,20 @@ __all__ = [
     "VIEWS_JS_VERSION",
     "VIEWS_JS_WIRE",
     "ZONELESS_INSTANT_RE",
+    "app_js_br",
     "app_js_gzip",
     "app_js_zstd",
+    "favicon_br",
     "favicon_gzip",
     "favicon_zstd",
+    "index_html_br",
     "index_html_gzip",
     "index_html_zstd",
     "script_for_wire",
+    "social_br",
     "social_gzip",
     "social_zstd",
+    "views_js_br",
     "views_js_gzip",
     "views_js_zstd",
 ]

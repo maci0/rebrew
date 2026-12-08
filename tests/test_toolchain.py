@@ -7,11 +7,11 @@ import logging
 import re
 import subprocess
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self
 lazy from collections.abc import Callable, Generator, Iterator
 
 import pytest
-from cli_json import cli_payload
+from cli_json import cli_payload, undocumented_members
 
 from rebrew.compiler.toolchain import (
     TOOLCHAINS,
@@ -51,7 +51,7 @@ class _DownloadResponse:
         self._chunks = chunks or (b"payload",)
         self._error = error
 
-    def __enter__(self) -> _DownloadResponse:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *args: object) -> None:
@@ -171,6 +171,7 @@ class TestRegistry:
             "cached_image_digest",
             "check_experimental_unshare",
             "compiler_backend_identity",
+            "container_runtime",
             "containerd_image_id",
             "docker_available",
             "docker_hardening_args",
@@ -533,8 +534,8 @@ class TestRunToolchain:
 
     def test_source_date_epoch_pins_tz_to_utc(self, tmp_path: Path, monkeypatch) -> None:
         """__DATE__/__TIME__ expand in local time but the cache key hashes
-        only the epoch, so the container clock is pinned to UTC when an
-        epoch is set."""
+        only the epoch, so the container clock is pinned to UTC with or
+        without an epoch."""
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "1071482016")
         monkeypatch.setenv("TZ", "Pacific/Kiritimati")
         calls = _monkey_docker(monkeypatch)
@@ -542,9 +543,23 @@ class TestRunToolchain:
         assert run_toolchain(spec, ["/c", "f.c"], workdir=tmp_path).ok
         assert calls[0].index("TZ=UTC0") < calls[0].index(spec.image)
 
+    def test_image_compile_pins_tz_without_epoch(self, tmp_path: Path, monkeypatch) -> None:
+        """Without an epoch the image's ambient zone must not reach the
+        compile: the cache key hashes no clock, so a stale zone would
+        change __DATE__/__TIME__ bytes under the same key."""
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+        monkeypatch.setenv("TZ", "Pacific/Kiritimati")
+        calls = _monkey_docker(monkeypatch)
+        spec = ToolchainSpec(
+            name="t", image="rebrew/t:latest", binary="cl", image_entrypoint="/usr/local/bin/cl"
+        )
+        assert run_toolchain(spec, ["/c", "f.c"], workdir=tmp_path).ok
+        assert "TZ=UTC0" in calls[0]
+        assert "SOURCE_DATE_EPOCH=" not in " ".join(calls[0])
+
     @pytest.mark.parametrize(
         ("epoch", "expected_tz"),
-        [(None, None), ("1071482016", "UTC0")],
+        [(None, "UTC0"), ("1071482016", "UTC0")],
         ids=["without-epoch", "with-epoch"],
     )
     def test_native_runtime_uses_cache_consistent_timezone(
@@ -554,7 +569,8 @@ class TestRunToolchain:
         epoch: str | None,
         expected_tz: str | None,
     ) -> None:
-        """Native compiles use the timezone their cache key describes."""
+        """Native compiles pin TZ=UTC0 with or without an epoch, so an
+        ambient zone never reaches __DATE__/__TIME__ expansion."""
         if epoch is None:
             monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
         else:
@@ -612,6 +628,9 @@ class TestRunToolchain:
             "HOME": str(tmp_path),
             "TMPDIR": str(tmp_path),
             "LC_ALL": "C",
+            "TZ": "UTC0",
+            "ZERO_AR_DATE": "1",
+            "BUILD_PATH_PREFIX_MAP": f"{tmp_path}=.",
         }
 
     def test_docker_compile_runs_as_the_image_user(self, tmp_path: Path, monkeypatch) -> None:
@@ -649,13 +668,23 @@ class TestRunToolchain:
             "-w",
             "/work",
         ]
-        assert calls[0][name_at + 6 : name_at + 9] == [
+        # LC_ALL=C, TZ=UTC0 and ZERO_AR_DATE=1 are pinned unconditionally
+        # (image_compile_env); with no epoch those are the only -e pairs
+        # before --entrypoint.  No BUILD_PATH_PREFIX_MAP: the /work mount
+        # is already a stable spelling.
+        assert calls[0][name_at + 6 : name_at + 15] == [
+            "-e",
+            "LC_ALL=C",
+            "-e",
+            "TZ=UTC0",
+            "-e",
+            "ZERO_AR_DATE=1",
             "--entrypoint",
             "/usr/local/bin/cl",
             "--",
         ]
-        assert calls[0][name_at + 9] == "rebrew/t:latest"
-        assert calls[0][name_at + 10 :] == ["/c", "f.c"]
+        assert calls[0][name_at + 15] == "rebrew/t:latest"
+        assert calls[0][name_at + 16 :] == ["/c", "f.c"]
 
     def test_docker_extra_mounts_are_read_only(self, tmp_path: Path, monkeypatch) -> None:
         """Include trees (the project root included) are mounted read-only so
@@ -769,7 +798,7 @@ class TestRunToolchain:
 
         prefix = "--security-opt=seccomp="
         option = next(arg for arg in docker_hardening_args(backend="sbx") if arg.startswith(prefix))
-        profile = json.loads(Path(option.removeprefix(prefix)).read_text())
+        profile = json.loads(Path(option.removeprefix(prefix)).read_text(encoding="utf-8"))
         rules = {
             name: rule
             for rule in profile["syscalls"]
@@ -817,7 +846,7 @@ class TestRunToolchain:
             if cmd[1] == "image":
                 return _FakeProc(0, f"rebrew/msvc@{image_id}\n" if has_image else "", "")
             if cmd[1] == "run":
-                Path(cmd[cmd.index("--cidfile") + 1]).write_text(container_id)
+                Path(cmd[cmd.index("--cidfile") + 1]).write_text(container_id, encoding="utf-8")
             return _FakeProc(0, "", "")
 
         monkeypatch.setattr(tc, "run_process_group", run)
@@ -864,7 +893,7 @@ class TestRunToolchain:
             calls.append(cmd)
             if cmd[1] == "run":
                 if task_state is not None:
-                    Path(cmd[cmd.index("--cidfile") + 1]).write_text(container_id)
+                    Path(cmd[cmd.index("--cidfile") + 1]).write_text(container_id, encoding="utf-8")
                 return _FakeProc(1, "", "compiler or shim diagnostic")
             return _FakeProc(0, task_state or "", "")
 
@@ -933,7 +962,7 @@ class TestRunToolchain:
                 if run_outcome == "failed-before-create":
                     raise FileNotFoundError("runtime unavailable")
                 receipt = Path(cmd[cmd.index("--cidfile") + 1])
-                receipt.write_text(cid)
+                receipt.write_text(cid, encoding="utf-8")
                 if run_outcome == "timed-out":
                     raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
             if cmd[1:3] == ["container", "inspect"]:
@@ -1161,6 +1190,7 @@ class TestCli:
         assert data["family"] == "msvc"
         assert data["version_hint"] == "MSVC 6.0"
         assert data["confidence"] == "high"
+        assert undocumented_members(data, "toolchain detect") == []
         assert "msvc-6.0" in data["compatible_profiles"]
         assert "profile" not in data and "aligned" not in data
 
@@ -1370,7 +1400,7 @@ class TestPullToolchain:
         bridge and INCLUDE/LIB derivation work for all of them.  (mingw-16.2.0's
         image is wine-driven too but holds a single gcc, no CL/LINK/LIB
         tools, so it declares no tool_root — the bridge refuses it, see
-        tests/test_cmake_tc.py.)"""
+        tests/test_cmake_tc.py.)."""
         from rebrew.compiler.toolchain import TOOLCHAINS
 
         missing = [
@@ -1702,6 +1732,7 @@ class TestResolveBinaryCaseInsensitive:
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data["host_binary_present"] is True
+        assert undocumented_members(data, "toolchain status") == []
 
 
 class TestDockerOnlyGuard:
@@ -1744,6 +1775,22 @@ class TestDockerOnlyGuard:
 
 class TestToolchainSources:
     """Packaged toolchain sources stay pinned to a reproducible archive."""
+
+    def test_every_manifest_source_is_sha256_pinned(self) -> None:
+        """Every vendored profile's source URL is https with a full sha256 pin.
+
+        ``pinned_sources()`` covers only the host-vendored subset; the image
+        profiles' downloads are gated by the pin in this manifest alone, so a
+        re-vendored release that dropped or truncated one would ship an
+        unverifiable toolchain download with no test noticing.
+        """
+        from rebrew.compiler.toolchain_data import toolchains_manifest
+
+        for entry in toolchains_manifest()["toolchains"]:
+            pin = entry["source"]
+            assert pin["url"].startswith("https://"), entry["id"]
+            assert len(pin["sha256"]) == 64, entry["id"]
+            assert all(char in "0123456789abcdef" for char in pin["sha256"]), entry["id"]
 
     def test_sources_are_the_image_pins_of_the_vendored_release(self) -> None:
         """Every pin comes from the vendored recompile-toolchains ``toolchains.json``.
@@ -1853,6 +1900,76 @@ class TestToolchainSources:
             "https://github.com/foo/bar/releases/download/0.7/x.tar.gz",
         ):
             assert not is_moving_release_url(url), url
+        # A `-latest` asset name under a versioned tag can still be
+        # re-cut in place (ps2dev/pspdev in the vendored manifest).
+        for url in (
+            "https://github.com/ps2dev/ps2dev/releases/download/v2.0.0/ps2dev-ubuntu-latest.tar.gz",
+            "https://github.com/pspdev/pspdev/releases/download/v20261001/pspdev-debian-latest.tar.gz",
+        ):
+            assert is_moving_release_url(url), url
+        assert not is_moving_release_url(
+            "https://github.com/ps2dev/ps2dev/releases/download/v2.0.0/ps2dev-ubuntu-2.0.0.tar.gz"
+        )
+
+    def test_manifest_sources_cover_every_profile(self) -> None:
+        """``manifest_sources()`` spans the vendored manifest, not the
+        host-vendored subset: image-only profiles (``gcc-egcs-1.1.2-4`` etc.)
+        carry pins the images build from, so drift checks must see them.
+        Host-dir/layout stay empty — image builds unpack in-container."""
+        from rebrew.compiler.toolchain_data import manifest_sources, toolchains_manifest
+
+        sources = manifest_sources()
+        assert set(sources) == {e["id"] for e in toolchains_manifest()["toolchains"]}
+        for name, src in sources.items():
+            assert len(src.sha256) == 64, name
+        egcs = sources["gcc-egcs-1.1.2-4"]
+        assert "/releases/download/latest/" in egcs.url
+        assert egcs.host_dir == "" and egcs.layout == "tar"
+
+    def test_check_updates_rehashes_image_only_moving_pins(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A ``download/latest/`` pin outside ``pinned_sources()`` is
+        re-downloaded and re-hashed (drift reported), and two profiles
+        sharing one pin cost one download."""
+        import hashlib
+
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+        from rebrew.compiler import toolchain_data
+        from rebrew.compiler.toolchain_spec import ToolchainSource
+
+        payload = b"moved upstream"
+        pin = ToolchainSource(
+            url="https://github.com/x/y/releases/download/latest/y.tar.gz",
+            sha256="0" * 64,
+        )
+        monkeypatch.setattr(
+            toolchain_data,
+            "manifest_sources",
+            lambda: {"gcc-egcs-1.1.2-4": pin, "agbcc": pin},
+        )
+        downloads: list[str] = []
+
+        def download(url: str, dest: Path, **_k: object) -> None:
+            downloads.append(url)
+            dest.write_bytes(payload)
+
+        monkeypatch.setattr("rebrew.toolchain_cli._download_pinned_url", download)
+        result = CliRunner().invoke(umbrella, ["toolchain", "check-updates", "--json"])
+        # Drift is an actionable finding: exit 1 after the report, so a shell
+        # caller gates on the exit code without parsing the JSON.
+        assert result.exit_code == 1, result.output
+        actual = hashlib.sha256(payload).hexdigest()[:12]
+        assert cli_payload(result) == {
+            "toolchains": {
+                "agbcc": f"DRIFTED sha256 {'0' * 12} -> {actual}",
+                "gcc-egcs-1.1.2-4": f"DRIFTED sha256 {'0' * 12} -> {actual}",
+            },
+            "drifted": ["agbcc", "gcc-egcs-1.1.2-4"],
+        }
+        assert len(downloads) == 1
 
 
 class TestCompatLinksRemoved:
@@ -1913,6 +2030,60 @@ class TestToolchainsRepoResolver:
         monkeypatch.setenv("REBREW_TOOLCHAINS_DIR", str(tmp_path / "nope"))
         with pytest.raises(ToolchainError, match="recompile-toolchains"):
             require_toolchains_repo()
+
+    def _git_checkout(self, tmp_path: Path, *, at_release: bool) -> Path:
+        """A minimal git checkout of the toolchains tree at HEAD."""
+        from rebrew.compiler.toolchain_data import TOOLCHAINS_RELEASE
+
+        repo = tmp_path / "recompile-toolchains"
+        repo.mkdir()
+        env = {
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@t",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t",
+        }
+
+        def git(*args: str) -> None:
+            subprocess.run(
+                ["git", "-C", str(repo), *args], check=True, env={**env, "PATH": "/usr/bin:/bin"}
+            )
+
+        git("init", "-q")
+        (repo / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+        git("add", ".")
+        git("commit", "-qm", "tree")
+        if at_release:
+            git("tag", "-a", f"v{TOOLCHAINS_RELEASE}", "-m", "release")
+        return repo
+
+    def test_require_git_checkout_off_release_raises(self, tmp_path: Path, monkeypatch) -> None:
+        """A git checkout at any other commit is refused: its Dockerfiles
+        would otherwise stamp different bytes under the same image tag."""
+        from rebrew.compiler.toolchain import ToolchainError, require_toolchains_repo
+
+        monkeypatch.setenv(
+            "REBREW_TOOLCHAINS_DIR", str(self._git_checkout(tmp_path, at_release=False))
+        )
+        with pytest.raises(ToolchainError, match="not at release"):
+            require_toolchains_repo()
+
+    def test_require_git_checkout_at_release_passes(self, tmp_path: Path, monkeypatch) -> None:
+        from rebrew.compiler.toolchain import require_toolchains_repo
+
+        repo = self._git_checkout(tmp_path, at_release=True)
+        monkeypatch.setenv("REBREW_TOOLCHAINS_DIR", str(repo))
+        assert require_toolchains_repo() == repo
+
+    def test_require_plain_dir_passes(self, tmp_path: Path, monkeypatch) -> None:
+        """A non-git directory (a release tarball unpack) carries no commit
+        to check and passes on the directory check alone."""
+        from rebrew.compiler.toolchain import require_toolchains_repo
+
+        repo = tmp_path / "recompile-toolchains"
+        repo.mkdir()
+        monkeypatch.setenv("REBREW_TOOLCHAINS_DIR", str(repo))
+        assert require_toolchains_repo() == repo
 
 
 class TestDockerfileSanity:
@@ -2193,8 +2364,29 @@ class TestSmokePrintGoldens:
             masked = bytearray(obj)
             masked[4:8] = b"\x00" * 4
             assert payload == {"goldens": {name: hashlib.sha256(masked).hexdigest()}}
+        elif fixture is not None and not print_goldens:
+            # --fixture without --print-goldens is a usage error, not a
+            # smoke result: pin the exact JSON error envelope. The old
+            # `"error" in payload or "FAIL" ...` passed for any error
+            # payload, including a wrong message/kind.
+            # cli_payload maps the clispec envelope to its legacy view.
+            assert payload == {
+                "error": "--fixture requires a named toolchain and --print-goldens",
+                "code": 2,
+            }, payload
         else:
-            assert "error" in payload or "FAIL" in payload["goldens"][name]
+            # No fixture with --print-goldens: the named overlay has no
+            # golden entry, so smoke must FAIL naming the missing fixture
+            # (not silently skip or print a hash).
+            recipe = fixture or name
+            assert payload == {
+                "goldens": {
+                    name: (
+                        f"FAIL (no smoke fixture for {recipe!r}; "
+                        "use --fixture with --print-goldens)"
+                    )
+                }
+            }, payload
         assert before == _SMOKE_GOLDEN
 
     @pytest.mark.parametrize("missing_runner", [False, True])
@@ -2600,11 +2792,6 @@ class TestTrustedToolchainDownload:
             trusted_toolchain_download_url("https://evil.example/payload")
         with pytest.raises(ToolchainError, match="trusted https"):
             trusted_toolchain_download_url("https://169.254.169.254/latest/meta-data")
-        # No pin downloads from archive.org any more (borland-5.5 comes from archaic-toolchains).
-        with pytest.raises(ToolchainError, match="trusted https"):
-            trusted_toolchain_download_url(
-                "https://ia801234.us.archive.org/0/items/BorlandC55/file.zip"
-            )
 
     def test_accepts_pinned_publisher_hosts(self) -> None:
         from rebrew.toolchain_cli.vendor import trusted_toolchain_download_url
@@ -2617,6 +2804,27 @@ class TestTrustedToolchainDownload:
             "https://ftp.gnu.org/gnu/gcc/gcc-14.2.0/gcc-14.2.0.tar.xz"
         )
         assert gnu.startswith("https://ftp.gnu.org/")
+
+    def test_every_manifest_source_host_is_trusted(self) -> None:
+        """A published pin its own downloader rejects can never be vendored.
+
+        ``toolchains.json`` carries non-GitHub publishers (LLVM, GNU,
+        SourceForge, devkitPro, Bootlin, archive.org, a Launchpad PPA,
+        tho-otto.de); the allow-list named only github/gnu, so
+        ``toolchain vendor`` refused those 18 sources before fetching a
+        byte while the sha256 pin sat unused.  The manifest is the
+        publisher list: every host it names must pass the same check
+        the download runs first.
+        """
+        from urllib.parse import urlparse
+
+        from rebrew.compiler.toolchain_data import toolchains_manifest
+        from rebrew.toolchain_cli.vendor import trusted_toolchain_download_url
+
+        for entry in toolchains_manifest()["toolchains"]:
+            url = entry["source"]["url"]
+            trusted_toolchain_download_url(url)  # raises when off-list
+            assert urlparse(url).scheme == "https", entry["id"]
 
     def test_host_folding_accepts_trailing_dot_and_case_variants(self) -> None:
         """``fold_host`` (NFC + casefold + IDNA), not ``lower()``: a trailing-dot
@@ -2859,7 +3067,7 @@ class TestLiveCommitShaReply:
         from rebrew.toolchain_cli.updates import MAX_LIVE_SHA_BYTES
 
         src = toolchain_data.pinned_sources()["msvc-7.1-sp1"]
-        monkeypatch.setattr(toolchain_data, "pinned_sources", lambda: {"msvc-7.1-sp1": src})
+        monkeypatch.setattr(toolchain_data, "manifest_sources", lambda: {"msvc-7.1-sp1": src})
 
         def _github(url: str, *, headers: dict[str, str], **_kw: object) -> httpx.Response:
             request = httpx.Request("GET", url, headers=headers)
@@ -3001,6 +3209,85 @@ class TestVendorRetryAfterPartialFailure:
         result2 = runner.invoke(app, ["vendor", "fake-1.0", "--json"])
         assert result2.exit_code == 0, result2.output
         assert cli_payload(result2)["already_present"] is True
+
+    def test_vendor_runs_serialize(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A concurrent vendor run waits, then sees the finished tree.
+
+        Without the install lock the second run wipes the first run's
+        partial tree mid-extract and both extract into the same host dir.
+        """
+        import hashlib
+        import io
+        import tarfile
+        import threading
+        from dataclasses import replace as dc_replace
+
+        import rebrew.toolchain_cli as tc_mod
+        from rebrew.compiler.toolchain import get_toolchain
+        from rebrew.compiler.toolchain_spec import ToolchainSource
+
+        host = tmp_path / "fake" / "1.0-win32"
+        (host / "source").mkdir(parents=True)
+        (host / "Dockerfile").write_text("# meta\n", encoding="utf-8")
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tf:
+            info = tarfile.TarInfo(name="Bin/CL.EXE")
+            info.size = 2
+            tf.addfile(info, io.BytesIO(b"MZ"))
+        archive = buf.getvalue()
+
+        extracting = threading.Event()
+        release = threading.Event()
+        real_extract = tc_mod._safe_extract_tar
+
+        def slow_extract(archive_path: Path, dest: Path, **_k: object) -> None:
+            extracting.set()
+            assert release.wait(timeout=30)
+            real_extract(archive_path, dest)
+
+        monkeypatch.setattr(
+            "rebrew.toolchain_cli._download_pinned_url",
+            lambda url, dest, **_k: Path(dest).write_bytes(archive),
+        )
+        monkeypatch.setattr("rebrew.toolchain_cli._safe_extract_tar", slow_extract)
+        src = ToolchainSource(
+            url="https://example.invalid/fake.tar",
+            sha256=hashlib.sha256(archive).hexdigest(),
+            host_dir="fake/1.0-win32",
+        )
+        base = get_toolchain("msvc-6.0")
+        fake_spec = dc_replace(base, name="fake-1.0")
+        orig_gt = get_toolchain
+        monkeypatch.setattr("rebrew.compiler.toolchain.require_toolchains_repo", lambda: tmp_path)
+        monkeypatch.setattr(
+            "rebrew.compiler.toolchain_data.pinned_sources", lambda: {"fake-1.0": src}
+        )
+        monkeypatch.setattr(
+            "rebrew.compiler.toolchain.get_toolchain",
+            lambda name: fake_spec if name == "fake-1.0" else orig_gt(name),
+        )
+
+        outcomes: dict[str, int] = {}
+
+        def run(tag: str) -> None:
+            try:
+                tc_mod.vendor_cmd("fake-1.0", json_output=True)
+                outcomes[tag] = 0
+            except SystemExit as exc:
+                outcomes[tag] = int(exc.code or 0)
+
+        first = threading.Thread(target=run, args=("first",))
+        second = threading.Thread(target=run, args=("second",))
+        first.start()
+        assert extracting.wait(timeout=10)
+        second.start()
+        second.join(timeout=2)
+        assert second.is_alive(), "second vendor run overlapped the first extract"
+        release.set()
+        first.join(timeout=10)
+        second.join(timeout=10)
+        assert outcomes == {"first": 0, "second": 0}
+        assert (host / "source" / "Bin" / "CL.EXE").is_file()
 
 
 class TestDockerAvailableCache:
@@ -3156,7 +3443,8 @@ class TestDockerBuildProcessGroup:
         assert calls[0]["argv"] == [
             "docker",
             "build",
-            "--pull=never",
+            "--provenance=false",
+            "--sbom=false",
             "--build-arg",
             "SOURCE_DATE_EPOCH=1767225600",
             "--build-arg",
@@ -3191,6 +3479,8 @@ class TestDockerBuildProcessGroup:
         # Locale/timezone pinned as build args, like the epoch above.
         assert "TZ=UTC" in calls[0]["argv"]
         assert "LC_ALL=C" in calls[0]["argv"]
+        assert "--provenance=false" in calls[0]["argv"]
+        assert "--sbom=false" in calls[0]["argv"]
 
 
 class TestGeneratedBaseDependency:
@@ -3228,6 +3518,72 @@ class TestGeneratedBaseDependency:
         assert calls == [(f"rebrew/{item}:1.0", tmp_path / item) for item in chain] + [
             (spec.image, directory)
         ]
+
+
+class TestBuildPullPolicy:
+    """`rebrew toolchain build` never fetches a `rebrew/` base from a registry.
+
+    `docker build --pull` is a boolean ("always pull"), so a `--pull=never`
+    policy is refused by Docker's flag parser before anything builds.  The
+    command passes no pull flag and checks a `rebrew/` base it does not build
+    itself for local presence instead.
+    """
+
+    @staticmethod
+    def _invoke(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: str, *, present: bool
+    ) -> tuple[Any, list[list[str]], list[str]]:
+        from typer.testing import CliRunner
+
+        import rebrew.compiler.toolchain as tc
+        import rebrew.toolchain_cli as cli
+        from rebrew.app.main import app as umbrella
+
+        spec = ToolchainSpec(name="clock", image="rebrew/msvc:clock-win32")
+        directory = tmp_path / "msvc/clock-win32"
+        directory.mkdir(parents=True)
+        (directory / "Dockerfile").write_text("FROM rebrew/base:1.0\n")
+        argvs: list[list[str]] = []
+        inspected: list[str] = []
+
+        def run(argv: list[str], **_kwargs: object) -> _FakeProc:
+            argvs.append(argv)
+            return _FakeProc(0, "", "")
+
+        def image_present(tag: str, use_cache: bool = True, *, runtime: str | None = None) -> bool:
+            inspected.append(tag)
+            return present
+
+        monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", runtime)
+        monkeypatch.setattr(tc, "get_toolchain", lambda name: spec)
+        monkeypatch.setattr(tc, "require_toolchains_repo", lambda: tmp_path)
+        monkeypatch.setattr(tc, "swap_toolchain_image", lambda image, build: build())
+        monkeypatch.setattr(tc, "image_present", image_present)
+        monkeypatch.setattr(cli, "run_process_group", run)
+        result = CliRunner().invoke(umbrella, ["toolchain", "build", "clock", "--json"])
+        return result, argvs, inspected
+
+    @pytest.mark.parametrize("runtime", ["docker", "podman"])
+    def test_build_passes_no_pull_policy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: str
+    ) -> None:
+        result, argvs, inspected = self._invoke(tmp_path, monkeypatch, runtime, present=True)
+        assert result.exit_code == 0, result.output
+        assert cli_payload(result) == {"built": "rebrew/msvc:clock-win32"}
+        (argv,) = argvs
+        assert argv[:2] == [runtime, "build"]
+        assert not [word for word in argv if word.startswith("--pull")]
+        assert inspected == ["rebrew/base:1.0"]
+
+    def test_missing_unbuilt_base_is_refused_before_building(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result, argvs, inspected = self._invoke(tmp_path, monkeypatch, "docker", present=False)
+        assert result.exit_code == 2, result.output
+        assert argvs == []
+        assert inspected == ["rebrew/base:1.0"]
+        assert "rebrew/base:1.0" in result.output
+        assert "not present locally" in result.output
 
 
 @pytest.mark.parametrize(

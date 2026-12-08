@@ -694,7 +694,13 @@ def test_exec_and_http_transport(sample: tuple[WorkerConfig, dict]) -> None:
         check=False,
     )
     assert result.returncode == 0, result.stdout
-    assert json.loads(result.stdout)["source_snapshot_sha256"] == request["source_snapshot_sha256"]
+    exec_reply = json.loads(result.stdout)
+    assert exec_reply["source_snapshot_sha256"] == request["source_snapshot_sha256"]
+    assert exec_reply["analysis_manifest_sha256"] == request["analysis_manifest_sha256"]
+    # Same decompiler result over exec as in-process (test_real_decompiler_*):
+    # a bare truthy ``code`` passes for a blank stub body.
+    assert exec_reply["code"].strip()
+    assert exec_reply["backend"] == "kuna"
     port = _free_port()
     token = secrets.token_hex(16)
     process = subprocess.Popen(
@@ -706,7 +712,10 @@ def test_exec_and_http_transport(sample: tuple[WorkerConfig, dict]) -> None:
     try:
         deadline = time.monotonic() + 30
         while True:
-            assert process.poll() is None and time.monotonic() < deadline
+            if process.poll() is not None:
+                pytest.fail(f"ops serve exited early with {process.returncode}")
+            if time.monotonic() >= deadline:
+                pytest.fail("ops serve did not start listening within 30s")
             try:
                 socket.create_connection(("127.0.0.1", port), timeout=1).close()
                 break
@@ -724,7 +733,10 @@ def test_exec_and_http_transport(sample: tuple[WorkerConfig, dict]) -> None:
             payload = json.loads(response.read())
             assert response.status == 200, payload
             assert payload["analysis_manifest_sha256"] == request["analysis_manifest_sha256"]
-            assert payload["code"]
+            assert payload["source_snapshot_sha256"] == request["source_snapshot_sha256"]
+            assert payload["code"].strip()
+            assert payload["backend"] == "kuna"
+            assert payload["code"] == exec_reply["code"]
         finally:
             connection.close()
     finally:

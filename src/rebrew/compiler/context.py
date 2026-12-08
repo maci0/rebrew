@@ -58,11 +58,8 @@ def load_compile_context(path: Path | None) -> CompileContext | None:
     that exists but holds nothing yields a :class:`CompileContext` with an
     empty ``text``: its digest still pins "a context was supplied and it was
     empty", while the compile unit stays byte-identical to the bare source.
-
-    Raises:
-        FileNotFoundError: the named file does not exist.  An explicit
-            ``--context`` that points nowhere must fail loud rather than
-            silently compile without the context the user asked for.
+    A named file that does not exist fails loud rather than silently
+    compiling without the context the user asked for.
     """
     if path is None:
         return None

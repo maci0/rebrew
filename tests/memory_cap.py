@@ -41,7 +41,10 @@ def address_space_cap(headroom: int = CAP_HEADROOM_BYTES) -> Generator[None]:
         yield
         return
     soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-    mapped = int(Path("/proc/self/statm").read_text().split()[0]) * resource.getpagesize()
+    mapped = (
+        int(Path("/proc/self/statm").read_text(encoding="utf-8").split()[0])
+        * resource.getpagesize()
+    )
     # Never raise an existing, tighter limit (a run under `prlimit --as`).
     cap = min(
         [mapped + headroom] + [limit for limit in (soft, hard) if limit != resource.RLIM_INFINITY]

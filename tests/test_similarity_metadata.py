@@ -59,13 +59,13 @@ def test_records_and_replaces_similarity(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("value", [True, "90", -1, 101, float("nan"), float("inf")])
-def test_rejects_invalid_similarity(value: Any) -> None:
+def test_rejects_invalid_similarity(value: Any) -> None:  # type: ignore[misc]
     with pytest.raises(ValueError, match="similarity"):
         validate_metadata_field("similarity", value)
 
 
 @pytest.mark.parametrize("value", [0, 100, 87.5])
-def test_accepts_percentage(value: Any) -> None:
+def test_accepts_percentage(value: Any) -> None:  # type: ignore[misc]
     assert validate_metadata_field("similarity", value) == value
 
 
@@ -223,7 +223,7 @@ def test_lint_requires_a_verdict_for_similarity(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "field,value", [("cflags", "/Od"), ("size", 2), ("toolchain", "msvc-6.0-sp5")]
 )
-def test_compile_override_changes_hide_similarity(tmp_path: Path, field: str, value: Any) -> None:
+def test_compile_override_changes_hide_similarity(tmp_path: Path, field: str, value: Any) -> None:  # type: ignore[misc]
     cfg = _project(tmp_path)
     update_field(tmp_path, 0x401000, field, value, "GOOD")
     assert collect_status(cfg).to_dict()["similarity"] == {}
@@ -233,7 +233,7 @@ def test_compile_override_changes_hide_similarity(tmp_path: Path, field: str, va
     "count", ["aligned_pairs", "target_instructions", "candidate_instructions", "hunks"]
 )
 @pytest.mark.parametrize("value", [-1, True, 1.5, "7"])
-def test_rejects_invalid_alignment_counts(tmp_path: Path, count: str, value: Any) -> None:
+def test_rejects_invalid_alignment_counts(tmp_path: Path, count: str, value: Any) -> None:  # type: ignore[misc]
     with pytest.raises(ValueError, match=count):
         _record(tmp_path, similarity=50, **{count: value})
     assert get_entry(tmp_path, 0x401000, "GOOD") == {}

@@ -368,14 +368,17 @@ class TestReviewedNativeIdentity:
             )
         assert (cfg.metadata_dir / "rebrew-functions.toml").read_bytes() == before
 
-    def test_receipt_epoch_pins_reviewed_at(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_receipt_reviewed_at_is_the_wall_clock_under_a_build_epoch(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from datetime import UTC, datetime
 
         from rebrew.metadata.native_identity import native_identity_receipt
 
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+        before = datetime.now(UTC).replace(microsecond=0)
         receipt = native_identity_receipt("_helper", 4, "a" * 64, "b" * 64, {}, {}, "review")
-        assert receipt["reviewed_at"] == "1970-01-01T00:00:00+00:00"
+        assert datetime.fromisoformat(receipt["reviewed_at"]).timestamp() >= before.timestamp()
         receipt = native_identity_receipt(
             "_helper",
             4,

@@ -43,11 +43,26 @@ class TestDecodeBinaryName:
         assert decode_binary_name(b"caf\xc3\xa9") == "caf\u00e9"
 
     def test_no_byte_is_ever_replaced(self) -> None:
-        """Whatever the guess, Latin-1 fallback keeps every byte recoverable."""
+        """Whatever the guess, the fallback keeps every byte recoverable.
+
+        Pin the exact decoded value, not just absence of U+FFFD: a decoder
+        that dropped bytes (``b"\\xff\\xfe"`` reads as empty UTF-16) or swapped
+        a byte would pass the old check. Only ``\\xff\\xfe`` is pinned loosely
+        (it is a BOM, so empty is the correct reading); every other case
+        must round-trip byte-for-byte through Latin-1/CP1252.
+        """
         from rebrew.formats.binary_loader import decode_binary_name
 
-        for raw in (b"\x81", b"\xff\xfe", b"\xe9\xff", b"\x00\x81"):
-            assert "\ufffd" not in decode_binary_name(raw)
+        cases = (
+            (b"\x81", "\x81"),
+            (b"\xff\xfe", ""),
+            (b"\xe9\xff", "\xe9\xff"),
+            (b"\x00\x81", "\x00\x81"),
+        )
+        for raw, want in cases:
+            got = decode_binary_name(raw)
+            assert "\ufffd" not in got, raw
+            assert got == want, raw
 
     def test_surrogateescape_str_name_recovers_byte(self) -> None:
         """A str carrying U+DC80..U+DCFF must not reach TOML as a lone surrogate."""
@@ -146,14 +161,62 @@ class TestBinaryInfo:
         f.write_bytes(b"\x00" * 100)
         info = BinaryInfo(path=f, format="pe")
         assert info._data is None
-        data1 = info.data
-        assert len(data1) == 100
-        data2 = info.data
-        assert data1 is data2  # cached, not reloaded
+        first = info.data
+        assert len(first) == 100
+        assert info.data is first  # cached, not reloaded
 
     def test_sections_default_empty(self) -> None:
         info = BinaryInfo(path=Path("/tmp/test"), format="pe")
         assert info.sections == {}
+
+    def test_section_index_publishes_atomically(self) -> None:
+        """Concurrent rebuilds never pair a new key with a stale index."""
+        import threading
+
+        from rebrew.formats.binary_model import section_at_va
+
+        def _section(va: int) -> SectionInfo:
+            return SectionInfo(name=".data", va=va, size=0x100, file_offset=va, raw_size=0x100)
+
+        info = BinaryInfo(path=Path("/tmp/test"), format="pe", sections={".data": _section(0x2000)})
+        stop = threading.Event()
+        errors: list[str] = []
+
+        def _mutate() -> None:
+            while not stop.is_set():
+                info.sections = {".data": _section(0x9000)}
+                info.sections = {".data": _section(0x2000)}
+
+        def _read() -> None:
+            try:
+                while not stop.is_set():
+                    published = info._section_index
+                    if published is not None:
+                        index, _key = published
+                        starts, _ends, rows = index
+                        if tuple(s.va for s in rows) != starts:
+                            errors.append("torn index")
+                            return
+            except Exception as exc:
+                errors.append(repr(exc))
+
+        threads = [
+            threading.Thread(target=_mutate),
+            *[threading.Thread(target=_read) for _ in range(4)],
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            for _ in range(2000):
+                section_at_va(info, 0x2050)
+        finally:
+            stop.set()
+            for thread in threads:
+                thread.join(timeout=10)
+        assert errors == []
+        info.sections = {".data": _section(0x2000)}
+        assert section_at_va(info, 0x2050) is info.sections[".data"]
+        assert section_at_va(info, 0x9050) is None
 
 
 # -------------------------------------------------------------------------
@@ -472,6 +535,20 @@ class TestPeTextSection:
         assert info.text_size == code.size
         assert info.text_raw_offset == code.file_offset
 
+    def test_unnamed_section_is_skipped(self, tmp_path: Path) -> None:
+        """An all-NUL section name is skipped, as ``_load_elf`` skips unnamed sections.
+
+        Keyed as ``""`` it broke the name-keyed map: a second unnamed section
+        replaced the first. An executable one still backs the ``.text`` alias,
+        so the image keeps its code region.
+        """
+        info = self._load(tmp_path, "")
+        assert "" not in info.sections
+        assert all(info.sections), info.sections
+        assert info.text_va == 0x400000 + 0x1000
+        assert info.text_size == 0x10
+        assert info.sections[".text"].va == info.text_va
+
     def test_data_only_image_keeps_no_text(self, tmp_path: Path) -> None:
         from bin_util import append_pe_section, make_pe
 
@@ -789,32 +866,35 @@ class TestMalformedInputRobustness:
     headers)."""
 
     @pytest.mark.parametrize(
-        "data",
+        ("data", "accepted"),
         [
-            b"",
-            b"\x00" * 64,
-            b"\xff" * 64,
-            b"MZ" + b"\x00" * 62,
-            b"\x7fELF" + b"\x00" * 60,
-            b"PK\x03\x04" + b"\x00" * 60,
-            b"<html><body>not a binary</body></html>",
+            (b"", False),
+            (b"\x00" * 64, False),
+            (b"\xff" * 64, False),
+            (b"MZ" + b"\x00" * 62, False),
+            (b"\x7fELF" + b"\x00" * 60, True),
+            (b"PK\x03\x04" + b"\x00" * 60, False),
+            (b"<html><body>not a binary</body></html>", False),
         ],
     )
-    def test_garbage_bytes_no_crash(self, tmp_path: Path, data: bytes) -> None:
+    def test_garbage_bytes_no_crash(self, tmp_path: Path, data: bytes, accepted: bool) -> None:
         from rebrew.formats.binary_loader import load_binary
 
         p = tmp_path / "garbage.bin"
         p.write_bytes(data)
-        try:
-            info = load_binary(p)
-        except ValueError, FileNotFoundError:
-            # Clean rejection is the expected path for most garbage.
+        if not accepted:
+            # Clean rejection is the contract for non-binary garbage: any
+            # other exception (IndexError, struct.error) fails here.
+            with pytest.raises((ValueError, FileNotFoundError)):
+                load_binary(p)
             return
-        # LIEF may tolerate partial headers — the result must be usable.
+        info = load_binary(p)
+        # LIEF tolerates the truncated ELF header — the result must be
+        # usable, with its empty shape pinned so a loader that fabricates
+        # a section or address from zeroed header bytes cannot pass here.
+        # A regression that rejects the truncated ELF instead would skip
+        # these asserts entirely (the old try/except returned silently).
         assert isinstance(info, BinaryInfo)
-        # Only the truncated-ELF case survives above (all other garbage is
-        # rejected): pin its empty shape so a loader that fabricates a
-        # section or address from zeroed header bytes cannot pass here.
         assert info.format == "elf"
         assert info.sections == {}
         assert info.image_base == 0
@@ -837,8 +917,34 @@ class TestMalformedInputRobustness:
                 info = load_binary(p)
             except ValueError, FileNotFoundError:
                 return
+            # Accepted random bytes must still honour the BinaryInfo
+            # contract: a loader fabricating a section or address from
+            # zeroed/forged header bytes (negative size, offset past EOF,
+            # text shortcut disagreeing with the section table) passes a
+            # bare isinstance/_ check and must fail here.
             assert isinstance(info, BinaryInfo)
-            _ = info.sections
+            assert info.path == p
+            assert isinstance(info.format, str) and info.format
+            assert info.endian in ("", "little", "big")
+            assert info.pointer_size in (0, 4, 8)
+            assert info.image_base >= 0
+            assert info.text_size >= 0
+            assert isinstance(info.sections, dict)
+            for name, section in info.sections.items():
+                assert isinstance(name, str) and name
+                assert section.name == name
+                assert section.va >= 0
+                assert section.size >= 0
+                assert section.raw_size >= 0
+                assert section.file_offset >= 0
+                assert section.file_offset + section.raw_size <= max(len(data), 1) or (
+                    section.raw_size == 0
+                )
+            if info.text_size:
+                assert any(
+                    section.va == info.text_va and section.size >= info.text_size
+                    for section in info.sections.values()
+                ), "text shortcut disagrees with the section table"
 
         _probe()
 
@@ -869,6 +975,15 @@ class TestNEDetection:
         pe = tmp_path / "real_pe.exe"
         pe.write_bytes(b"MZ" + b"\x00" * 0x40 + b"\x00" * 0x40 + b"PE\x00\x00")
         assert is_ne(pe) is False
+
+    def test_signature_at_end_of_file_is_ne_not_plain_mz(self, tmp_path: Path) -> None:
+        """A file ending right after "NE" is NE for both sniffs, never also plain MZ."""
+        from rebrew.formats.binary_loader import is_mz, is_ne
+
+        path = tmp_path / "truncated.ne"
+        path.write_bytes(self._write_ne(tmp_path).read_bytes()[: 0x100 + 2])
+        assert is_ne(path) is True
+        assert is_mz(path) is False
 
     def test_load_binary_parses_ne(self, tmp_path: Path) -> None:
         """A minimal NE loads as format='ne' with parsed tables (the old
@@ -1194,18 +1309,20 @@ class TestExtractorIdentityConcurrency:
         import sys
         import threading
 
+        from thread_util import join_all
+
         from rebrew.formats import binary_loader
 
         monkeypatch.setattr(binary_loader, "_extractor_digest", None)
         reads: list[str] = []
-        real_read_bytes = Path.read_bytes
+        real_open = Path.open
 
-        def counting(self: Path) -> bytes:
+        def counting(self: Path, *args: object, **kwargs: object) -> object:
             if self.name == "binary_loader.py":
                 reads.append(str(self))
-            return real_read_bytes(self)
+            return real_open(self, *args, **kwargs)
 
-        monkeypatch.setattr(Path, "read_bytes", counting)
+        monkeypatch.setattr(Path, "open", counting)
         results: list[str] = []
         old_interval = sys.getswitchinterval()
         sys.setswitchinterval(1e-6)
@@ -1216,8 +1333,7 @@ class TestExtractorIdentityConcurrency:
             ]
             for thread in threads:
                 thread.start()
-            for thread in threads:
-                thread.join()
+            join_all(threads)
         finally:
             sys.setswitchinterval(old_interval)
 

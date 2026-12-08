@@ -7,6 +7,7 @@ Unchanged inputs reuse the same view; a failed target does not hide healthy ones
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from collections import OrderedDict
@@ -14,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 lazy import hashlib
 lazy import time
-lazy from collections.abc import Mapping
+lazy from collections.abc import Generator, Mapping
 lazy from pathlib import Path
 lazy from types import MappingProxyType
 
@@ -26,7 +27,7 @@ from rebrew.coverage.toml import (
     snapshot_from_document,
 )
 from rebrew.errors import RebrewError
-lazy from rebrew.catalog.pipeline import build_catalog_data
+lazy from rebrew.catalog.pipeline import build_catalog_data as build_catalog_data
 lazy from rebrew.coverage.db import import_verify_rows
 lazy from rebrew.data.ownership import ownership_inputs
 lazy from rebrew.formats.binary_loader import load_binary
@@ -39,7 +40,7 @@ lazy from rebrew.metadata.storage import (
     metadata_store,
     project_metadata_stores,
 )
-lazy from rebrew.source.discovery import scan_files
+lazy from rebrew.source.discovery import scan_files as scan_files
 lazy from rebrew.utils import stat_identity
 lazy from rebrew.verify.cache import CACHE_FILENAME, cache_path_for
 lazy from rebrew.workspace import read_config, targets_table
@@ -53,6 +54,8 @@ __all__ = [
 ]
 
 log = logging.getLogger(__name__)
+
+_READ_ERRORS = (OSError, ValueError, KeyError, TypeError, RebrewError)
 
 
 class ProjectCoverageError(RebrewError):
@@ -87,6 +90,9 @@ class _Project:
     view: ProjectCoverageView | None = None
     checked_at: float = 0.0
     lock: Any = field(default_factory=threading.RLock)
+    #: Resolved root, filled on first full check. The 250ms fast path then
+    #: needs no ``Path.resolve()`` (a filesystem walk) per poll.
+    resolved_root: Path | None = None
 
 
 _PROJECTS: OrderedDict[Path, _Project] = OrderedDict()
@@ -96,8 +102,23 @@ _MAX_PROJECTS = 4
 _POLL_INTERVAL = 0.25
 
 
+_META_INPUTS_TLS = threading.local()
+
+
+@contextlib.contextmanager
+def _meta_inputs_scope() -> Generator[None]:
+    """Memoize ``metadata_inputs(meta_dir)`` within one coverage poll on this thread."""
+    prev = getattr(_META_INPUTS_TLS, "cache", None)
+    _META_INPUTS_TLS.cache = {}
+    try:
+        yield
+    finally:
+        _META_INPUTS_TLS.cache = prev
+
+
 def coverage_inputs(
-    cfg: ProjectConfig, scans: dict[Path, tuple[Path, ...]] | None = None
+    cfg: ProjectConfig,
+    scans: dict[Path, tuple[Path, ...]] | None = None,
 ) -> Fingerprint:
     """Stat-identity tuples for every file the coverage frame reads.
 
@@ -126,7 +147,16 @@ def coverage_inputs(
         # A matching legacy cache can be read before the first isolated write.
         cfg.root / ".rebrew" / CACHE_FILENAME,
     }
-    paths.update(metadata_inputs(cfg.metadata_dir))
+    meta_dir = cfg.metadata_dir
+    meta_cache: dict[Path, tuple[Path, ...]] | None = getattr(_META_INPUTS_TLS, "cache", None)
+    if meta_cache is not None:
+        cached_meta = meta_cache.get(meta_dir)
+        if cached_meta is None:
+            cached_meta = tuple(metadata_inputs(meta_dir))
+            meta_cache[meta_dir] = cached_meta
+        paths.update(cached_meta)
+    else:
+        paths.update(metadata_inputs(meta_dir))
     paths.update(ownership_inputs(cfg))
     roots = {cfg.reversed_dir}
     if cfg.shared_dir is not None:
@@ -176,22 +206,28 @@ def _configs(root: Path) -> tuple[dict[str, ProjectConfig], dict[str, str]]:
     for target in targets:
         try:
             configs[target] = load_config(root, target=target)
-        except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
+        except _READ_ERRORS as exc:
             failures[target] = str(exc)
             log.warning("coverage_project: target %s failed to load config: %s", target, exc)
     return configs, failures
 
 
-def _target_view(cfg: ProjectConfig, old: _Target | None, trusted: Any = None) -> _Target:
+def _target_view(
+    cfg: ProjectConfig,
+    old: _Target | None,
+    trusted: Any = None,
+    *,
+    scans: dict[Path, tuple[Path, ...]] | None = None,
+) -> _Target:
     # Never publish a frame assembled across an input change. One retry covers
     # an ordinary atomic metadata replacement; a busy writer stays explicit.
-    for _attempt in range(2):
-        before = _inputs(cfg)
+    for attempt in range(2):
         cfg = load_config(cfg.root, target=cfg.target_name)
         if not cfg.target_binary.is_file():
             raise ProjectCoverageError(
                 f"{cfg.target_name}: target binary missing: {cfg.target_binary}"
             )
+        before = _inputs(cfg, scans if attempt == 0 else None)
         # Validate once and hand the parse to the catalog build, which
         # otherwise re-parses for text_size and again for the grid.
         bin_info = load_binary(cfg.target_binary)
@@ -240,6 +276,28 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
     poll, without replacing successful siblings with a stale whole-project export.
     The view remains immutable and is reused by identity when nothing changed.
     """
+    # Fast path first: a poll inside the window must not pay a resolve()
+    # walk. The dict is keyed by the resolved root, so probe by root
+    # spelling: an already-resolved root hits its own entry; a relative
+    # or symlinked spelling misses and takes the slow path below, which
+    # resolves once and re-keys.
+    with _LOCK:
+        state = _PROJECTS.get(root)
+        if state is None:
+            # A relative spelling of a cached root: match by absolute
+            # spelling before paying for resolve().
+            state = _PROJECTS.get(root.absolute())
+        if state is not None and state.resolved_root is not None:
+            _PROJECTS.move_to_end(state.resolved_root)
+    if (
+        state is not None
+        and state.resolved_root is not None
+        and state.config_key != (0, 0, 0, 0)
+        and not refresh
+        and time.monotonic() - state.checked_at < _POLL_INTERVAL
+    ):
+        assert state.view is not None
+        return state.view
     root = root.resolve()
     with _LOCK:
         state = _PROJECTS.get(root)
@@ -250,6 +308,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
         while len(_PROJECTS) > _MAX_PROJECTS:
             _PROJECTS.popitem(last=False)
     with state.lock:
+        state.resolved_root = root
         stamp = time.monotonic()
         if (
             state.config_key != (0, 0, 0, 0)
@@ -270,63 +329,65 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                 state.failures = failures
                 state.refused = set()
                 state.view = None
-        except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
+        except _READ_ERRORS as exc:
             state.config_key = (0, 0, 0, 0)
             raise ProjectCoverageError(f"{root}: cannot read project coverage: {exc}") from exc
         changed = state.view is None
         failures = dict(state.failures)
         refused = set(state.refused)
         scans: dict[Path, tuple[Path, ...]] = {}
-        for target in sorted(state.configs.keys() | state.failures.keys()):
-            cfg = state.configs.get(target)
-            old = state.targets.get(target)
-            try:
-                fingerprint = _inputs(cfg, scans) if cfg is not None else None
-                if old is not None and old.fingerprint == fingerprint:
+        with _meta_inputs_scope():
+            for target in sorted(state.configs.keys() | state.failures.keys()):
+                cfg = state.configs.get(target)
+                old = state.targets.get(target)
+                try:
+                    fingerprint = _inputs(cfg, scans) if cfg is not None else None
+                    if old is not None and old.fingerprint == fingerprint:
+                        failures.pop(target, None)
+                        refused.discard(target)
+                        continue
+                    if cfg is None:
+                        cfg = load_config(root, target=target)
+                    state.configs[target] = cfg
+                    current = _target_view(cfg, old, scans=scans)
+                    state.targets[target] = current
                     failures.pop(target, None)
                     refused.discard(target)
-                    continue
-                if cfg is None:
-                    cfg = load_config(root, target=target)
-                state.configs[target] = cfg
-                current = _target_view(cfg, old)
-                state.targets[target] = current
-                failures.pop(target, None)
-                refused.discard(target)
-                changed = True
-            except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
-                is_new_failure = target in state.targets or failures.get(target) != str(exc)
-                if is_new_failure:
                     changed = True
-                state.targets.pop(target, None)
-                failures[target] = str(exc)
-                if isinstance(exc, SourceRefusal):
-                    refused.add(target)
-                else:
-                    refused.discard(target)
-                # Log on transition only: a broken target is retried every
-                # poll, and the wire payload withholds the reason on a
-                # non-loopback bind ("inspect the server log"), so the log
-                # must carry the detail — but not at poll rate.
-                if is_new_failure:
-                    log.warning("coverage_project: target %s failed: %s", target, exc)
+                except _READ_ERRORS as exc:
+                    is_new_failure = target in state.targets or failures.get(target) != str(exc)
+                    if is_new_failure:
+                        changed = True
+                    state.targets.pop(target, None)
+                    failures[target] = str(exc)
+                    if isinstance(exc, SourceRefusal):
+                        refused.add(target)
+                    else:
+                        refused.discard(target)
+                    # Log on transition only: a broken target is retried every
+                    # poll, and the wire payload withholds the reason on a
+                    # non-loopback bind ("inspect the server log"), so the log
+                    # must carry the detail — but not at poll rate.
+                    if is_new_failure:
+                        log.warning("coverage_project: target %s failed: %s", target, exc)
         # A shared input can change after an earlier target finished. Validate
         # the complete project frame before publishing any successful target.
         if changed:
             final_scans: dict[Path, tuple[Path, ...]] = {}
-            for target, item in list(state.targets.items()):
-                try:
-                    if item.fingerprint == _inputs(state.configs[target], final_scans):
-                        continue
-                    reason = f"{target}: inputs changed while project coverage was being read"
-                except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
-                    reason = str(exc)
-                if target not in failures or failures[target] != reason:
-                    log.warning("coverage_project: target %s failed: %s", target, reason)
-                state.targets.pop(target)
-                failures[target] = reason
-                refused.discard(target)
-                changed = True
+            with _meta_inputs_scope():
+                for target, item in list(state.targets.items()):
+                    try:
+                        if item.fingerprint == _inputs(state.configs[target], final_scans):
+                            continue
+                        reason = f"{target}: inputs changed while project coverage was being read"
+                    except _READ_ERRORS as exc:
+                        reason = str(exc)
+                    if target not in failures or failures[target] != reason:
+                        log.warning("coverage_project: target %s failed: %s", target, reason)
+                    state.targets.pop(target, None)
+                    failures[target] = reason
+                    refused.discard(target)
+                    changed = True
         if failures != state.failures:
             changed = True
         state.failures = failures

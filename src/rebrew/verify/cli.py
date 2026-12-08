@@ -1,7 +1,7 @@
 """Batch compile-and-compare for eligible function bindings in the selected scope.
 
 Reuse eligible cached verdicts and compile the remaining bound sources.
-:class:`~rebrew.compiler.compile.CompareResult` supplies byte-comparison
+:class:`~rebrew.compiler.result.CompareResult` supplies byte-comparison
 verdicts. Setup and compilation can report failures before comparison.
 
 Record STATUS through :func:`~rebrew.metadata.functions.update_statuses_batch`
@@ -93,6 +93,7 @@ lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS, STATUS_LEG
 lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_text,
+    files_equal,
     floor_pct,
     interruptible_pool,
     preset_module_key,
@@ -141,7 +142,7 @@ def _comparison_fields(result: CompareResult, size: int) -> dict[str, int | None
     """A row's byte counts, as ``rebrew test --json`` reports them; null without compiled bytes.
 
     ``match_count``, ``total`` and ``obj_size`` come from
-    :func:`~rebrew.compiler.compile.comparison_counts` against the annotated
+    :func:`~rebrew.compiler.result.comparison_counts` against the annotated
     *size*; ``reloc_count`` is the number of masked relocation slots.
     """
     if result.obj_bytes is None:
@@ -516,11 +517,6 @@ def verify_entry(
 
         record_instructions(cfg, result, target_bytes, entry.va)
     return result
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 
 
 app = typer.Typer(
@@ -1336,9 +1332,7 @@ def main(
             span_placements=span_data_placements(cfg, built_path),
             # Only the acknowledged raw link counts: a postlinked image that copied sections
             # from the reference would place every record by construction.
-            image_identical=raw_link
-            and built_path.stat().st_size == Path(cfg.target_binary).stat().st_size
-            and built_path.read_bytes() == Path(cfg.target_binary).read_bytes(),
+            image_identical=bool(raw_link) and files_equal(built_path, Path(cfg.target_binary)),
         )
         data_report["link_map"] = str(map_path) if built_symbols is not None else None
         # Library statics are placed from cached stock archives only (a scan never extracts).
@@ -2557,10 +2551,16 @@ def scope_entries(
         # Path-aware containment: a raw string prefix also matched sibling
         # directories (`game_dll_extra` under `game_dll`) and broke on a root
         # with `..` in it; resolve both sides and compare real paths.
+        # The base resolves once, not once per entry: resolve() stats every
+        # component, so per-entry base resolution was O(entries × depth)
+        # identical syscalls.
+        reversed_root = Path(cfg.reversed_dir).resolve()
+        # resolved_path memoizes on lstat identity; bare resolve() re-walks
+        # every component per entry.
         unique_entries = [
             e
             for e in unique_entries
-            if (Path(cfg.reversed_dir) / e.filepath).resolve().is_relative_to(batch_root)
+            if resolved_path(reversed_root / e.filepath).is_relative_to(batch_root)
         ]
     if origin_filter:
         want = preset_module_key(origin_filter)
@@ -2574,8 +2574,9 @@ def scope_entries(
             # reversed dir (foo.c) — whichever names an existing file.
             root_hit = (Path(cfg.root) / raw).resolve()
             target = root_hit if root_hit.is_file() else (Path(cfg.reversed_dir) / raw).resolve()
+        reversed_root = Path(cfg.reversed_dir).resolve()
         unique_entries = [
-            e for e in unique_entries if (Path(cfg.reversed_dir) / e.filepath).resolve() == target
+            e for e in unique_entries if resolved_path(reversed_root / e.filepath) == target
         ]
     if not unique_entries and (batch_dir or origin_filter or batch_file):
         # A scope filter that matched nothing (a mistyped --dir or --module)
@@ -2701,7 +2702,10 @@ def _library_header_rows(cfg: Any) -> dict[int, Mapping[str, str]]:
     rows: dict[int, dict[str, str]] = {}
     for header in headers:
         for e in library_bindings_for_file(
-            header, metadata_dir=metadata_dir, function_entries=function_entries
+            header,
+            metadata_dir=metadata_dir,
+            function_entries=function_entries,
+            inventory_only=True,
         ):
             if preset_module_key(e.module or "") in ("", target_module_name):
                 rows[e.va] = {
@@ -3234,26 +3238,30 @@ def run_verification(
     batch_dirs: list[Path] = []
     try:
         from rebrew.compiler.compile import precompile_batch
-        from rebrew.compiler.overrides import resolve_compile_overrides_cached
+        from rebrew.compiler.overrides import (
+            batch_override_scope,
+            resolve_compile_overrides_cached,
+        )
         from rebrew.verify.hash import comparison_inputs
 
-        for entry in entries_to_verify:
-            source = contained_path(source_roots(cfg), entry.filepath)
-            if source is None:
-                continue
-            toolchain, flags = resolve_compile_overrides_cached(
-                cfg, source.parent, entry.toolchain, entry.cflags, entry.module
-            )
-            entry.comparison_inputs = comparison_inputs(
-                cfg,
-                source,
-                b"",
-                toolchain=toolchain,
-                cflags=flags,
-                module=entry.module,
-                va=entry.va,
-                context_hash=context.sha256 if context is not None else "",
-            )
+        with batch_override_scope():
+            for entry in entries_to_verify:
+                source = contained_path(source_roots(cfg), entry.filepath)
+                if source is None:
+                    continue
+                toolchain, flags = resolve_compile_overrides_cached(
+                    cfg, source.parent, entry.toolchain, entry.cflags, entry.module
+                )
+                entry.comparison_inputs = comparison_inputs(
+                    cfg,
+                    source,
+                    b"",
+                    toolchain=toolchain,
+                    cflags=flags,
+                    module=entry.module,
+                    va=entry.va,
+                    context_hash=context.sha256 if context is not None else "",
+                )
 
         _batch_objs = precompile_batch(
             cfg,
@@ -3797,7 +3805,13 @@ def _print_results(
             if st in ("STUB", "NEAR_MATCHING"):
                 match_pct = _row_match_pct(res_dict)
                 sim = res_dict.get("similarity") if res_dict else None
-                sim_str = f" / sim {sim:.1f}" if isinstance(sim, (int, float)) else ""
+                sim_str = (
+                    f" / sim {floor_pct(sim, 100):.1f}"
+                    if isinstance(sim, (int, float))
+                    and not isinstance(sim, bool)
+                    and (not isinstance(sim, float) or math.isfinite(sim))
+                    else ""
+                )
                 console.print(
                     rf"  [red bold]\[{floor_pct(match_pct, 100):.1f}%{sim_str}][/] "
                     rf"0x{entry.va:08X} {untrusted_ident(entry.name)}{fp_suffix}: "
@@ -3820,7 +3834,6 @@ def _print_results(
                     rf"{untrusted_ident(entry.name)}{fp_suffix}: {untrusted_ident(msg)}"
                 )
 
-    # Summary
     style = "green" if failed == 0 else "red"
     result_text = Text()
     # The headline uses the progress bar and JSON report's combined total.
@@ -3967,7 +3980,7 @@ def render_verify_summary(results: list[dict[str, Any]]) -> None:
         )
         sim = r.get("similarity")
         sim_str = (
-            f"{sim:.1f}%"
+            f"{floor_pct(sim, 100):.1f}%"
             if isinstance(sim, (int, float))
             and not isinstance(sim, bool)
             and (not isinstance(sim, float) or math.isfinite(sim))

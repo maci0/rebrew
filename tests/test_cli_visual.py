@@ -29,6 +29,48 @@ def test_no_color_disables_stdout_consoles() -> None:
     assert out.no_color is True
 
 
+def test_configure_rich_utils_wraps_once_under_concurrency(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Help/error hooks call _configure_rich_utils from whichever thread
+    # formats first; racing threads must not stack rich_format_error hooks
+    # (each layer would re-enter _write_error for one error).
+    import threading
+
+    from thread_util import join_all
+    from typer import rich_utils as ru
+
+    import rebrew.cli as cli
+
+    original = ru.rich_format_error
+    monkeypatch.setattr(cli, "_rich_utils_configured", False)
+    monkeypatch.setattr(ru, "rich_format_error", original, raising=False)
+    barrier = threading.Barrier(16)
+
+    def run() -> None:
+        barrier.wait()
+        cli._configure_rich_utils()
+
+    threads = [threading.Thread(target=run) for _ in range(16)]
+    for thread in threads:
+        thread.start()
+    join_all(threads)
+    wrapped = ru.rich_format_error
+    assert getattr(wrapped, "_rebrew_hook", False)
+    depth = 0
+    seen = wrapped
+    while getattr(seen, "_rebrew_hook", False):
+        depth += 1
+        cells = [cell.cell_contents for cell in (seen.__closure__ or ())]
+        nested = [cell for cell in cells if getattr(cell, "_rebrew_hook", False)]
+        if not nested:
+            break
+        seen = nested[0]
+    assert depth == 1
+    monkeypatch.setattr(ru, "rich_format_error", original, raising=False)
+    monkeypatch.setattr(cli, "_rich_utils_configured", True)
+
+
 def _console(monkeypatch: pytest.MonkeyPatch, module: object) -> StringIO:
     buf = StringIO()
     monkeypatch.setattr(
@@ -65,6 +107,14 @@ def test_large_magnitudes_do_not_overflow_before_division() -> None:
     assert filled_cells(1e308, 1.1e308) == 36
     assert filled_cells(5e307, 1e308) == 20
     assert filled_cells(1.7e308, 1.7e308) == BAR_WIDTH
+
+
+def test_filled_cells_float_exact_share_does_not_truncate() -> None:
+    # 100 * (29.0 / 100.0) is 28.999... in binary float; int() filled 28
+    # cells for an exact 29% share. The float lane floors the exact
+    # quotient instead.
+    assert filled_cells(29.0, 100.0, width=100) == 29
+    assert filled_cells(57.0, 100.0, width=100) == 57
 
 
 def test_filled_cells_clamps_over_full_ratio() -> None:
@@ -278,7 +328,8 @@ def test_data_summary_full_section_bar_is_solid() -> None:
     render_summary(console, scan, {".data": {"va": 0x1000, "size": 4}})
     bar = _bar_line(buf.getvalue())
     assert "░" not in bar
-    assert "100.0%" in buf.getvalue() or "100%" in buf.getvalue()
+    assert "█" in bar
+    assert "100.0%" in buf.getvalue()
 
 
 def test_todo_headline_bar(monkeypatch: pytest.MonkeyPatch) -> None:

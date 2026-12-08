@@ -9,6 +9,7 @@ lazy from typing import IO
 
 import pytest
 from cli_json import cli_payload
+from library_util import library_tree
 
 from rebrew.compiler.overrides import resolve_compile_overrides
 from rebrew.library.cli import app
@@ -18,16 +19,6 @@ from rebrew.metadata.functions import (
     find_library_override,
     parse_library_metadata,
 )
-
-
-def _tree(tmp_path: Path) -> tuple[Path, Path, Path]:
-    """A project root with a nested library and a function dir under it."""
-    proj = tmp_path / "proj"
-    lib = proj / "refs" / "zlib"
-    fn = lib / "f"
-    for d in (proj, lib, fn):
-        d.mkdir(parents=True)
-    return proj, lib, fn
 
 
 class TestLibraryMetadata:
@@ -88,7 +79,7 @@ class TestLibraryMetadata:
     def test_unknown_key_warns_and_still_applies(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        proj, lib, fn = _tree(tmp_path)
+        proj, lib, fn = library_tree(tmp_path)
         (lib / LIBRARY_METADATA_FILE).write_text(
             'toolchain = "msvc-6.0"\ntoolchn = "msvc-6.0-sp6"\n', encoding="utf-8"
         )
@@ -100,7 +91,7 @@ class TestLibraryMetadata:
     def test_unknown_toolchain_and_preset_warn(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        proj, lib, fn = _tree(tmp_path)
+        proj, lib, fn = library_tree(tmp_path)
         (lib / LIBRARY_METADATA_FILE).write_text(
             'toolchain = "msvc-6.0-sp99"\nlibrary = "msvcrt-sttaic"\n', encoding="utf-8"
         )
@@ -114,7 +105,7 @@ class TestLibraryMetadata:
     def test_known_fields_do_not_warn(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        proj, lib, fn = _tree(tmp_path)
+        proj, lib, fn = library_tree(tmp_path)
         (lib / LIBRARY_METADATA_FILE).write_text(
             'library = "msvcrt-static"\ntoolchain = "msvc-6.0"\ncflags = "/O2 /Gd"\n',
             encoding="utf-8",
@@ -125,7 +116,7 @@ class TestLibraryMetadata:
         assert "rebrew-libraries.toml" not in caplog.text
 
     def test_walk_up_finds_nearest(self, tmp_path: Path) -> None:
-        proj, lib, fn = _tree(tmp_path)
+        proj, lib, fn = library_tree(tmp_path)
         (proj / LIBRARY_METADATA_FILE).write_text('toolchain = "msvc-6.0"\n', encoding="utf-8")
         (lib / LIBRARY_METADATA_FILE).write_text('toolchain = "msvc-6.0-sp6"\n', encoding="utf-8")
         ovr = find_library_override(fn, proj)
@@ -133,7 +124,7 @@ class TestLibraryMetadata:
         assert ovr.toolchain == "msvc-6.0-sp6"  # nearest wins
 
     def test_no_override_returns_none(self, tmp_path: Path) -> None:
-        proj, _, fn = _tree(tmp_path)
+        proj, _, fn = library_tree(tmp_path)
         assert find_library_override(fn, proj) is None
 
     def test_presets_fill_missing_fields(self) -> None:
@@ -167,7 +158,7 @@ class TestResolveCompileOverrides:
         return SimpleNamespace(**base)
 
     def test_per_function_beats_library(self, tmp_path: Path) -> None:
-        proj, lib, fn = _tree(tmp_path)
+        proj, lib, fn = library_tree(tmp_path)
         (lib / LIBRARY_METADATA_FILE).write_text(
             'toolchain = "msvc-6.0"\ncflags = "/O2 /Gd"\n', encoding="utf-8"
         )
@@ -181,7 +172,7 @@ class TestResolveCompileOverrides:
         assert cf == "/O1"
 
     def test_library_beats_default(self, tmp_path: Path) -> None:
-        proj, lib, fn = _tree(tmp_path)
+        proj, lib, fn = library_tree(tmp_path)
         (lib / LIBRARY_METADATA_FILE).write_text(
             'toolchain = "msvc-6.0-sp6"\ncflags = "/O2 /Gd /MT"\n', encoding="utf-8"
         )
@@ -190,13 +181,13 @@ class TestResolveCompileOverrides:
         assert cf == "/O2 /Gd /MT"
 
     def test_default_fallback(self, tmp_path: Path) -> None:
-        proj, _, fn = _tree(tmp_path)
+        proj, _, fn = library_tree(tmp_path)
         tc, cf = resolve_compile_overrides(self._cfg(tmp_path, root=proj), fn, None, None)
         assert tc is None  # project default profile
         assert cf == "/O2 /Gd"  # resolve_cflags default
 
     def test_preset_drives_library(self, tmp_path: Path) -> None:
-        proj, lib, fn = _tree(tmp_path)
+        proj, lib, fn = library_tree(tmp_path)
         (lib / LIBRARY_METADATA_FILE).write_text('library = "msvcrt-static"\n', encoding="utf-8")
         tc, cf = resolve_compile_overrides(self._cfg(tmp_path, root=proj), fn, None, None)
         assert tc == "msvc-6.0"
@@ -210,7 +201,7 @@ class TestLibraryCli:
         return CliRunner().invoke(app, list(args))
 
     def test_list_finds_all_overrides(self, tmp_path: Path) -> None:
-        proj, lib, _ = _tree(tmp_path)
+        proj, lib, _ = library_tree(tmp_path)
         (lib / LIBRARY_METADATA_FILE).write_text('toolchain = "msvc-6.0"\n', encoding="utf-8")
         res = self._invoke("list", str(proj), "--json")
         assert res.exit_code == 0, res.output
@@ -237,7 +228,7 @@ class TestLibraryCli:
         assert not (lib / LIBRARY_METADATA_FILE).exists()
 
     def test_show_stops_at_project_root(self, tmp_path: Path) -> None:
-        proj, lib, _ = _tree(tmp_path)
+        proj, lib, _ = library_tree(tmp_path)
         (proj / "rebrew-project.toml").write_text("", encoding="utf-8")
         (tmp_path / LIBRARY_METADATA_FILE).write_text('toolchain = "msvc-6.0"\n', encoding="utf-8")
         shown = self._invoke("show", str(lib), "--json")
@@ -486,7 +477,7 @@ class TestLibraryFingerprintWalk:
             library_override_fingerprint,
         )
 
-        proj, lib, fn = _tree(tmp_path)
+        proj, lib, fn = library_tree(tmp_path)
         # Age the whole watched chain past the racy-stat window: fresh dirs
         # are deliberately re-walked (a same-tick creation could hide), so
         # the memo-hit assertions below need steady-state timestamps.

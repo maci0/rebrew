@@ -19,6 +19,15 @@ def _write_c(tmp_path: Path, name: str, content: str) -> Path:
     return p
 
 
+def _lint_naked(tmp_path: Path, body: str) -> LintResult:
+    content = SourceFixture(
+        "/* ADDRESS: SERVER 0x10008880 */\n" + body,
+        {"SERVER.0x10008880": {"status": "EXACT", "size": 31, "cflags": "/O2 /Gd"}},
+    )
+    f = _write_c(tmp_path, "foo.c", content)
+    return lint_file(f)
+
+
 def _make_cfg(
     module: str = "SERVER",
     base_cflags: str = "/nologo /c /MT",
@@ -137,6 +146,10 @@ class TestMissingFields:
         )
         f = _write_c(tmp_path, "foo.c", content)
         result = lint_file(f)
+        # Positive control: a file with no anchor must error, so the
+        # absence of E005 below cannot pass on an unparsed/empty result.
+        assert lint_file(_write_c(tmp_path, "noanchor.c", "int foo(void) { return 0; }\n")).errors
+        assert result.passed, result.errors
         assert not any((c == "E005" for _, c, _ in result.errors))
 
     def test_missing_size_no_error(self, tmp_path: Path) -> None:
@@ -147,6 +160,8 @@ class TestMissingFields:
         )
         f = _write_c(tmp_path, "foo.c", content)
         result = lint_file(f)
+        assert lint_file(_write_c(tmp_path, "noanchor.c", "int foo(void) { return 0; }\n")).errors
+        assert result.passed, result.errors
         assert not any((c == "E007" for _, c, _ in result.errors))
 
     def test_missing_cflags_no_config(self, tmp_path: Path) -> None:
@@ -166,6 +181,10 @@ class TestMissingFields:
         f = _write_c(tmp_path, "foo.c", content)
         cfg = _make_cfg(cflags="/O2", root=tmp_path)
         result = lint_file(f, cfg=cfg)
+        # Paired positive control: same fixture without cfg warns W018
+        # (test_missing_cflags_no_config), so lint did parse this file.
+        assert any((c == "W018" for _, c, _ in lint_file(f).warnings))
+        assert result.passed, result.errors
         assert not any((c == "W018" for _, c, _ in result.warnings))
 
 
@@ -203,12 +222,18 @@ class TestConfigMarkerValidation:
         )
         f = _write_c(tmp_path, "foo.c", content)
         result = lint_file(f)
+        assert lint_file(_write_c(tmp_path, "noanchor.c", "int foo(void) { return 0; }\n")).errors
+        assert result.passed, result.errors
         assert not any((c == "E006" for _, c, _ in result.errors))
 
     def test_valid_function_with_cfg_no_errors(self, tmp_path: Path) -> None:
         cfg = _make_cfg(root=tmp_path)
         f = _write_c(tmp_path, "bit_reverse.c", VALID_HEADER)
         result = lint_file(f, cfg=cfg)
+        # Control: without any anchor the same linter errors, so the clean
+        # result below is a parsed pass, not an empty sweep.
+        assert lint_file(_write_c(tmp_path, "noanchor.c", "int foo(void) { return 0; }\n")).errors
+        assert result.passed, result.errors
         assert not any((c == "E006" for _, c, _ in result.errors))
 
 
@@ -234,6 +259,9 @@ class TestConfigMarker:
         cfg = _make_cfg(module="SERVER", root=tmp_path)
         f = _write_c(tmp_path, "bit_reverse.c", VALID_HEADER)
         result = lint_file(f, cfg=cfg)
+        # Paired control test_wrong_module_name asserts E012 on a mismatch;
+        # here require a parsed pass, not an empty error list.
+        assert result.passed, result.errors
         assert not any((c == "E012" for _, c, _ in result.errors))
 
 
@@ -568,31 +596,28 @@ class TestVAHexCase:
 
 
 class TestW016Section:
-    def test_w016_global_missing_section(self, tmp_path: Path) -> None:
-        """GLOBAL without SECTION in metadata fires W016."""
+    @pytest.mark.parametrize(
+        ("filename", "decl", "kind", "size"),
+        [
+            ("g_foo.c", "int g_foo;", "GLOBAL", 4),
+            ("s_hello.c", 'char s_hello[] = "hello";', "DATA", 10),
+        ],
+    )
+    def test_w016_missing_section(
+        self, tmp_path: Path, filename: str, decl: str, kind: str, size: int
+    ) -> None:
+        """GLOBAL/DATA without SECTION in metadata fires W016."""
         metadata_toml = tmp_path / "rebrew-data.toml"
         write_store_fixture(
-            metadata_toml, 'format = 2\n["SERVER.0x10050000"]\nsize = 4\n', encoding="utf-8"
+            metadata_toml,
+            f'format = 2\n["SERVER.0x10050000"]\nsize = {size}\n',
+            encoding="utf-8",
         )
         content = SourceFixture(
-            "/* ADDRESS: SERVER 0x10050000 */\nint g_foo;\n",
-            {"SERVER.0x10050000": {"kind": "GLOBAL"}},
+            f"/* ADDRESS: SERVER 0x10050000 */\n{decl}\n",
+            {"SERVER.0x10050000": {"kind": kind}},
         )
-        f = _write_c(tmp_path, "g_foo.c", content)
-        result = lint_file(f)
-        assert any((c == "W016" for _, c, _ in result.warnings))
-
-    def test_w016_data_missing_section(self, tmp_path: Path) -> None:
-        """DATA without SECTION in metadata fires W016."""
-        metadata_toml = tmp_path / "rebrew-data.toml"
-        write_store_fixture(
-            metadata_toml, 'format = 2\n["SERVER.0x10050000"]\nsize = 10\n', encoding="utf-8"
-        )
-        content = SourceFixture(
-            '/* ADDRESS: SERVER 0x10050000 */\nchar s_hello[] = "hello";\n',
-            {"SERVER.0x10050000": {"kind": "DATA"}},
-        )
-        f = _write_c(tmp_path, "s_hello.c", content)
+        f = _write_c(tmp_path, filename, content)
         result = lint_file(f)
         assert any((c == "W016" for _, c, _ in result.warnings))
 
@@ -1069,19 +1094,11 @@ class TestLintFix:
 class TestW020AsmDump:
     """Asm-dump placeholders (__emit / __asm blocks) must be flagged as W020."""
 
-    def _lint(self, tmp_path: Path, body: str) -> LintResult:
-        content = SourceFixture(
-            "/* ADDRESS: SERVER 0x10008880 */\n" + body,
-            {"SERVER.0x10008880": {"status": "EXACT", "size": 31, "cflags": "/O2 /Gd"}},
-        )
-        f = _write_c(tmp_path, "foo.c", content)
-        return lint_file(f)
-
     def test_emit_byte_dump_warns(self, tmp_path: Path) -> None:
         # Whole-function __declspec(naked) + __asm/__emit is now E023 (error),
         # not W020. Only 1-2 nop/0x90/0xCC padding bytes are allowed as naked.
         body = "__declspec(naked) int f(void) {\n    __asm {\n        _emit 0x55\n        _emit 0x8b\n    }\n}\n"
-        result = self._lint(tmp_path, body)
+        result = _lint_naked(tmp_path, body)
         assert any(c == "E023" for _, c, _ in result.errors), (
             f"expected E023, got errors={result.errors} warnings={result.warnings}"
         )
@@ -1091,12 +1108,12 @@ class TestW020AsmDump:
 
     def test_inline_asm_block_warns(self, tmp_path: Path) -> None:
         body = "int f(void) {\n    __asm { mov eax, 1 }\n    return 0;\n}\n"
-        result = self._lint(tmp_path, body)
+        result = _lint_naked(tmp_path, body)
         assert any(c == "W020" for _, c, _ in result.warnings)
 
     def test_plain_c_does_not_warn(self, tmp_path: Path) -> None:
         body = "int f(void) { return 42; }\n"
-        result = self._lint(tmp_path, body)
+        result = _lint_naked(tmp_path, body)
         assert not any(c == "W020" for _, c, _ in result.warnings)
 
     def _pure_c(self, tmp_path: Path, blocker: str | None) -> LintResult:
@@ -1302,13 +1319,13 @@ class TestW020AsmDump:
     def test_bare_emit_spelling_warns(self, tmp_path: Path) -> None:
         """`rebrew binary asm show` writes the bare `_emit 0xNN` form, so W020 must match it."""
         body = "int f(void) {\n    __asm { _emit 0x55 }\n    return 0;\n}\n"
-        result = self._lint(tmp_path, body)
+        result = _lint_naked(tmp_path, body)
         assert any(c == "W020" for _, c, _ in result.warnings)
 
     def test_asm_in_comment_does_not_warn(self, tmp_path: Path) -> None:
         # "// __asm" in a comment is not an implementation.
         body = "// __asm notes about the original\nint f(void) { return 0; }\n"
-        result = self._lint(tmp_path, body)
+        result = _lint_naked(tmp_path, body)
         assert not any(c == "W020" for _, c, _ in result.warnings)
 
     def test_stub_asm_dump_is_documented_placeholder(self, tmp_path: Path) -> None:
@@ -1377,17 +1394,9 @@ class TestW020AsmDump:
 class TestE023NakedAsm:
     """E023: whole-function __declspec(naked)+__asm is an error; minor padding (1-2 nops) is allowed."""
 
-    def _lint(self, tmp_path: Path, body: str) -> LintResult:
-        content = SourceFixture(
-            "/* ADDRESS: SERVER 0x10008880 */\n" + body,
-            {"SERVER.0x10008880": {"status": "EXACT", "size": 31, "cflags": "/O2 /Gd"}},
-        )
-        f = _write_c(tmp_path, "foo.c", content)
-        return lint_file(f)
-
     def test_whole_function_naked_asm_is_error(self, tmp_path: Path) -> None:
         body = "__declspec(naked) int f(void) {\n    __asm { push ebp }\n    __asm { mov eax, 1 }\n    __asm { ret }\n}\n"
-        result = self._lint(tmp_path, body)
+        result = _lint_naked(tmp_path, body)
         assert any(c == "E023" for _, c, _ in result.errors)
         assert not result.passed
         msg = next(m for _, c, m in result.errors if c == "E023")
@@ -1417,38 +1426,38 @@ class TestE023NakedAsm:
         self, tmp_path: Path, assembly: str, is_error: bool
     ) -> None:
         body = "__declspec(naked) void f(void) {\n" + assembly + "\n}\n"
-        result = self._lint(tmp_path, body)
+        result = _lint_naked(tmp_path, body)
         assert any(code == "E023" for _, code, _ in result.errors) is is_error
 
     def test_c_statements_outside_padding_block_are_not_assembly(self, tmp_path: Path) -> None:
         body = "__declspec(naked) void f(int value) {\n (void)value;\n __asm {\n nop\n }\n return;\n}\n"
-        result = self._lint(tmp_path, body)
+        result = _lint_naked(tmp_path, body)
         assert not any(code == "E023" for _, code, _ in result.errors)
 
     def test_whole_function_naked_emit_is_error(self, tmp_path: Path) -> None:
         body = "__declspec(naked) int f(void) {\n    __asm {\n        _emit 0x55\n        _emit 0x8b\n        _emit 0xc3\n    }\n}\n"
-        result = self._lint(tmp_path, body)
+        result = _lint_naked(tmp_path, body)
         assert any(c == "E023" for _, c, _ in result.errors)
 
     def test_naked_minor_padding_one_nop_allowed(self, tmp_path: Path) -> None:
         body = "__declspec(naked) int f(void) {\n    __asm nop\n}\n"
-        result = self._lint(tmp_path, body)
+        result = _lint_naked(tmp_path, body)
         assert not any(c == "E023" for _, c, _ in result.errors)
 
     def test_naked_minor_padding_two_emit_padding_allowed(self, tmp_path: Path) -> None:
         body = "__declspec(naked) int f(void) {\n    __asm { _emit 0x90 }\n    __asm { _emit 0x90 }\n}\n"
-        result = self._lint(tmp_path, body)
+        result = _lint_naked(tmp_path, body)
         assert not any(c == "E023" for _, c, _ in result.errors)
 
     def test_non_naked_asm_still_W020_not_E023(self, tmp_path: Path) -> None:
         body = "int f(void) {\n    __asm { mov eax, 1 }\n    __asm { mov ebx, 2 }\n    __asm { ret }\n}\n"
-        result = self._lint(tmp_path, body)
+        result = _lint_naked(tmp_path, body)
         assert not any(c == "E023" for _, c, _ in result.errors)
         assert any(c == "W020" for _, c, _ in result.warnings)
 
     def test_naked_without_asm_no_error(self, tmp_path: Path) -> None:
         body = "__declspec(naked) int f(void) { return 0; }\n"
-        result = self._lint(tmp_path, body)
+        result = _lint_naked(tmp_path, body)
         assert not any(c == "E023" for _, c, _ in result.errors)
 
     def test_metadata_cflags_rebrew_allow_naked_keeps_e023(self, tmp_path: Path) -> None:
@@ -2343,6 +2352,34 @@ class TestBuildFunctionIndexVaFloor:
         assert [s[2] for s in spans] == ["seg_start", "other"]
 
 
+class TestBuildFunctionIndexCorruptRows:
+    def test_corrupt_va_size_rows_skip_integral_floats_kept(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        # cached_function_list normally validates via FunctionEntry, but
+        # build_function_index must not truncate/crash if a corrupt row
+        # reaches it (other cached-list writers, future loaders).
+        from rebrew.lint import build_function_index
+
+        cfg = _make_cfg(reversed_dir=tmp_path, root=tmp_path)
+        rows = (
+            {"va": 12.9, "size": 8, "name": "trunc"},
+            {"va": "bogus", "size": 8, "name": "badva"},
+            {"va": 0x3000, "size": 12.9, "name": "truncsize"},
+            {"va": 0x4000, "size": float("inf"), "name": "infsize"},
+            {"va": 0x5000, "size": 16.0, "name": "good"},
+        )
+        monkeypatch.setattr("rebrew.catalog.cached_function_list", lambda _cfg: rows)
+        index = build_function_index(cfg)
+        assert index is not None
+        starts, spans = index
+        assert starts == {0x3000, 0x4000, 0x5000}
+        by_name = {name: (start, end) for start, end, name in spans}
+        assert by_name["truncsize"] == (0x3000, 0x3001)
+        assert by_name["infsize"] == (0x4000, 0x4001)
+        assert by_name["good"] == (0x5000, 0x5010)
+
+
 class TestW029RedundantCflags:
     """W029: flag settings that only repeat the fallback chain (now in lint)."""
 
@@ -2385,8 +2422,11 @@ class TestW029RedundantCflags:
             'format = 3\n["SERVER.0x1000"]\ncflags = "/Gd /O2"\n',
             encoding="utf-8",
         )
-        _presets, fns = self._redundant(self._cfg(tmp_path))
-        assert len(fns) == 1
+        presets, fns = self._redundant(self._cfg(tmp_path))
+        # Identity: flagging some other VA (or a preset row) with /Gd /O2
+        # would pass a bare len==1 while missing this function entirely.
+        assert presets == []
+        assert [hit.va for hit in fns] == [0x1000]
 
     def test_extra_flags_not_redundant(self, tmp_path: Path) -> None:
         write_store_fixture(
@@ -4422,6 +4462,68 @@ def test_batch_retired_paths_avoid_revalidating_each_source(
         preloaded_historical_sources={old.resolve()},
     )
     assert result.kind_counts["INACTIVE"] == 1
+
+
+def test_retired_leftover_anchor_free_names_use_one_pass(tmp_path: Path) -> None:
+    """Anchor-free leftovers keep per-name outcomes through the batched lookup.
+
+    Pins the cases the per-definition scan decided: a nameless previous
+    claim retires any name, a previous claim in this file retires none, and
+    a row currently claiming this file under the name retires none.
+    """
+    from rebrew.lint.source_rules import retired_leftover
+
+    def event(previous: dict[str, str]) -> dict[str, Any]:
+        return {
+            "action": "retire",
+            "reason": "reviewed",
+            "changed_at": "2026-01-01T00:00:00+00:00",
+            "previous": previous,
+            "replacement": {},
+            "counterpart_va": 0,
+        }
+
+    def write(name: str, text: str) -> Path:
+        path = tmp_path / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    retired = write("moved.c", "int ret0(void) { return 0; }\n")
+    entries = {
+        ("SERVER", 1): {
+            "file": "elsewhere.c",
+            "name": "ret0",
+            "binding_history": [event({"file": "old.c", "name": "ret0"})],
+        }
+    }
+    assert retired_leftover(retired, entries, tmp_path, tmp_path)
+
+    mixed = write("mixed.c", "int ret0(void) { return 0; }\nint nope(void) { return 1; }\n")
+    assert not retired_leftover(mixed, entries, tmp_path, tmp_path)
+
+    nameless = write("nameless.c", "int anything(void) { return 0; }\n")
+    nameless_entries = {
+        ("SERVER", 1): {
+            "file": "elsewhere.c",
+            "name": "x",
+            "binding_history": [event({"file": "old.c", "name": ""})],
+        }
+    }
+    assert retired_leftover(nameless, nameless_entries, tmp_path, tmp_path)
+
+    here = tmp_path / "old.c"
+    here.write_text("int ret0(void) { return 0; }\n", encoding="utf-8")
+    assert not retired_leftover(here, entries, tmp_path, tmp_path)
+
+    current = write("current.c", "int ret0(void) { return 0; }\n")
+    current_entries = {
+        ("SERVER", 1): {
+            "file": "current.c",
+            "name": "ret0",
+            "binding_history": [event({"file": "old.c", "name": "ret0"})],
+        }
+    }
+    assert not retired_leftover(current, current_entries, tmp_path, tmp_path)
 
 
 def test_file_lint_reuses_batch_metadata_directory(

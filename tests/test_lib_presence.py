@@ -7,7 +7,7 @@ lazy from pathlib import Path
 import pytest
 from bin_util import make_coff_obj, make_pe
 from cli_json import cli_payload
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 _BODY = b"\x55\x8b\xec\x83\xec\x10\x8b\x45\x08\x85\xc0\x74\x0d\x8b\x4d\x0c\x89\x08" + b"\xc3" * 40
 
@@ -32,7 +32,7 @@ def _object(tmp_path: Path, body: bytes) -> Path:
     return obj
 
 
-def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, object_path: Path, *args: str):
+def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, object_path: Path, *args: str) -> Result:
     from rebrew.library.presence import app
 
     monkeypatch.chdir(tmp_path)
@@ -115,3 +115,24 @@ def test_classify_uses_exact_counts_not_rounded_ratio() -> None:
     assert classify(best, True) == "unknown"
     exact = {"ratio": 0.85, "fixed_matched": 85000, "fixed_total": 100000}
     assert classify(exact, True) == "present"
+    # No exact counts: the rounded ratio alone at the threshold cannot
+    # prove present (it may have rounded up from just below).
+    assert classify({"ratio": 0.85, "fixed_matched": 84996}, True) == "unknown"
+    assert classify({"ratio": 0.86, "fixed_matched": 86000}, True) == "present"
+
+
+def test_locate_body_ratio_floors_below_threshold() -> None:
+    from rebrew.library.presence import locate_body
+
+    # 25499/30000 = 0.849966.. rounds to 0.85 at 4dp but is below the
+    # 0.85 threshold: the stored display ratio must floor to 0.8499.
+    total = 30000
+    body = bytes((i % 251) + 1 for i in range(total))
+    text = bytearray(body)
+    for i in range(total - (total - 25499), total):
+        text[i] = 0xFF if body[i] != 0xFF else 0xFE
+    best = locate_body(bytes(text), body, set(), min_fixed=48)
+    assert best is not None
+    assert best["fixed_total"] == total
+    assert best["fixed_matched"] == 25499
+    assert best["ratio"] == 0.8499

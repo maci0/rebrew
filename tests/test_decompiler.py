@@ -1,6 +1,8 @@
 """Tests for rebrew.decompiler backend dispatch and helpers."""
 
+import contextlib
 import importlib.util
+import json
 import shutil
 import subprocess
 import threading
@@ -8,7 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Self
 from unittest.mock import MagicMock, patch
 lazy from collections.abc import Iterator
 
@@ -419,11 +421,18 @@ def _mock_httpx_client(response_json: dict | None, status_code: int = 200) -> Ma
     if response_json is not None:
         mock_resp.json.return_value = response_json
         mock_resp.text = "{}"
+        body = json.dumps(response_json).encode()
     else:
         mock_resp.json.side_effect = ValueError
         mock_resp.text = ""
+        body = b""
+    mock_resp.iter_bytes.side_effect = lambda: iter([body])
     mock_client = MagicMock()
     mock_client.post.return_value = mock_resp
+    # tools/call streams; record it in post's call list beside initialize.
+    mock_client.stream.side_effect = lambda _method, url, **kw: contextlib.nullcontext(
+        mock_client.post(url, **kw)
+    )
     mock_client.__enter__ = lambda self: mock_client
     mock_client.__exit__ = lambda self, *a: None
     return mock_client
@@ -598,10 +607,12 @@ class TestGhidraBackend:
             ),
             patch("httpx.Client", return_value=mock_client),
         ):
-            fetch_ghidra(Path("/fake/target.dll"), 0x1000, endpoint=custom_ep)
+            result = fetch_ghidra(Path("/fake/target.dll"), 0x1000, endpoint=custom_ep)
 
+        assert result == "int x;"
         post_calls = mock_client.post.call_args_list
-        assert any(custom_ep in str(call) for call in post_calls)
+        assert post_calls
+        assert all(custom_ep in str(call) for call in post_calls)
 
     def test_uses_default_endpoint(self) -> None:
         import json
@@ -615,10 +626,12 @@ class TestGhidraBackend:
             ),
             patch("httpx.Client", return_value=mock_client),
         ):
-            fetch_ghidra(Path("/fake/target.dll"), 0x1000)
+            result = fetch_ghidra(Path("/fake/target.dll"), 0x1000)
 
+        assert result == "int x;"
         post_calls = mock_client.post.call_args_list
-        assert any(DEFAULT_MCP_ENDPOINT in str(call) for call in post_calls)
+        assert post_calls
+        assert all(DEFAULT_MCP_ENDPOINT in str(call) for call in post_calls)
 
     def test_sends_correct_program_path(self) -> None:
         import json
@@ -632,14 +645,43 @@ class TestGhidraBackend:
             ),
             patch("httpx.Client", return_value=mock_client),
         ):
-            fetch_ghidra(Path("/some/dir/LEGO1.DLL"), 0xABCD)
+            result = fetch_ghidra(Path("/some/dir/LEGO1.DLL"), 0xABCD)
 
+        assert result == "int x;"
         post_calls = mock_client.post.call_args_list
         tool_call = [c for c in post_calls if "get-decompilation" in str(c)]
-        assert len(tool_call) >= 1
+        assert len(tool_call) == 1
         payload = tool_call[0][1]["json"] if "json" in tool_call[0][1] else tool_call[0][0][1]
         assert payload["params"]["arguments"]["programPath"] == "/LEGO1.DLL"
         assert payload["params"]["arguments"]["functionNameOrAddress"] == "0x0000ABCD"
+
+    def test_configured_program_path_is_used_when_omitted(self, tmp_path) -> None:
+        import json
+        from types import SimpleNamespace
+
+        mock_client = _mock_httpx_client(_mcp_result(json.dumps("int x;")))
+
+        with (
+            patch(
+                "rebrew.decompiler.importlib.import_module",
+                side_effect=_make_sync_import_mock(),
+            ),
+            patch("httpx.Client", return_value=mock_client),
+            patch(
+                "rebrew.config.load_config",
+                return_value=SimpleNamespace(ghidra_program_path="/srv/target.dll"),
+            ) as load_config,
+        ):
+            result = fetch_ghidra(tmp_path / "target.dll", 0x1000, root=tmp_path)
+
+        assert result == "int x;"
+        load_config.assert_called_once_with(root=tmp_path)
+        tool_call = next(
+            c
+            for c in mock_client.post.call_args_list
+            if c.kwargs.get("json", {}).get("method") == "tools/call"
+        )
+        assert tool_call.kwargs["json"]["params"]["arguments"]["programPath"] == "/srv/target.dll"
 
     def test_dispatch_passes_endpoint_for_ghidra(self) -> None:
         mock_fn = MagicMock(return_value="int x;")
@@ -944,7 +986,7 @@ class TestKunaBackend:
             return _R()
 
         monkeypatch.setattr(dc, "run_process_group", _run)
-        assert dc.fetch_kuna(binary, 0x401000, tmp_path) is not None
+        assert dc.fetch_kuna(binary, 0x401000, tmp_path) == "int f(void) { return 0; }"
         assert seen["env"] is None
 
     def test_fetch_kuna_drops_a_blank_specs_override(
@@ -969,7 +1011,7 @@ class TestKunaBackend:
             return _R()
 
         monkeypatch.setattr(dc, "run_process_group", _run)
-        assert dc.fetch_kuna(binary, 0x401000, tmp_path) is not None
+        assert dc.fetch_kuna(binary, 0x401000, tmp_path) == "int f(void) { return 0; }"
         assert "KUNA_SPECS" not in seen["env"]
         assert seen["env"]["PATH"]
 
@@ -996,7 +1038,7 @@ class TestKunaBackend:
             return _R()
 
         monkeypatch.setattr(dc, "run_process_group", _run)
-        assert dc.fetch_kuna(binary, 0x401000, tmp_path) is not None
+        assert dc.fetch_kuna(binary, 0x401000, tmp_path) == "int f(void) { return 0; }"
         assert seen.get("env") is None
 
     def test_fetch_kuna_drops_a_specs_override_that_is_not_a_directory(
@@ -1027,7 +1069,7 @@ class TestKunaBackend:
 
         monkeypatch.setattr(dc, "run_process_group", _run)
         with pytest.warns(ConfigWarning, match="KUNA_SPECS"):
-            assert dc.fetch_kuna(binary, 0x401000, tmp_path) is not None
+            assert dc.fetch_kuna(binary, 0x401000, tmp_path) == "int f(void) { return 0; }"
         assert "KUNA_SPECS" not in seen["env"]
 
     def test_warned_kuna_specs_registry_is_bounded(self, tmp_path: Path, monkeypatch) -> None:
@@ -1897,10 +1939,18 @@ class TestConcurrentRegistryRefresh:
             with dc._BACKEND_REFRESH_LOCK:
                 probed = reader.submit(_probe)
                 # ``started`` proves the reader was scheduled (a plain sleep
-                # would pass vacuously if it had not run yet, lock or not);
-                # the thread must then park on the refresh lock.
+                # would pass vacuously if it had not run yet, lock or not).
+                # ``started`` is set before the probe takes the refresh lock,
+                # so a done-check after 50ms still passes vacuously if the
+                # reader was descheduled between the two statements and the
+                # lock regression shipped.  Poll until the future settles or
+                # the deadline expires: under a correct lock the future can
+                # never complete here, so expiry — not a fixed sleep — is
+                # the proof, and a lock-free reader completes promptly.
                 assert started.wait(timeout=5.0)
-                time.sleep(0.05)
+                deadline = time.monotonic() + 5.0
+                while not probed.done() and time.monotonic() < deadline:
+                    time.sleep(0.01)
                 assert not probed.done(), "auto probe read a half-published refresh"
                 observed.append("blocked")
             # The lock is released before the pool joins: the reader thread
@@ -2050,7 +2100,7 @@ class TestBackendState:
                 self._lookups = 0
                 self.all_looked_up = threading.Event()
 
-            def __enter__(self) -> ObservedLock:
+            def __enter__(self) -> Self:
                 with self._count_lock:
                     self._lookups += 1
                     if self._lookups == 4:
@@ -2058,7 +2108,7 @@ class TestBackendState:
                 self._inner.acquire()
                 return self
 
-            def __exit__(self, *_args: Any) -> None:
+            def __exit__(self, *_args: object) -> None:
                 self._inner.release()
 
         lock = ObservedLock()

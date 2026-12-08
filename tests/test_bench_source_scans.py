@@ -61,19 +61,6 @@ class TestParseCache:
             assert len({variant[:12] for variant in plain}) == 10, case
 
 
-def test_main_refuses_optimized_mode(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # ``-O`` strips asserts, so profiles taken there cannot stand in for
-    # the shipped (standard) interpreter; the runner must refuse.
-    monkeypatch.setattr(sys, "flags", sys.flags.__replace__(optimize=1), raising=False)
-    monkeypatch.setattr(sys, "argv", ["bench", "struct_scan"])
-    with pytest.raises(SystemExit) as exc:
-        scans.main()
-    assert exc.value.code == 2
-    assert "refusing to benchmark under -O" in capsys.readouterr().err
-
-
 def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
     # A repeat must redo the work and return the full result, not a shortcut:
     # exact equality, not merely non-emptiness, so an emptied/truncated or
@@ -113,6 +100,45 @@ def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
         assert again == first, case
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "parse_cache",
+        "signature_walk",
+        "mask_conventions",
+        "variable_text",
+        "variable_lines",
+        "asm_tokens",
+        "pointer_names",
+        "include_scan",
+    ],
+)
+def test_memoized_workloads_clear_parse_caches_themselves(tmp_path: Path, case: str) -> None:
+    # Cold claim travels with the workload: a direct repeat without main()'s
+    # reset must not time memo hits. Spy on the clear the workload itself calls.
+    import rebrew.c_syntax.parser as parser_mod
+
+    clears = {"n": 0}
+    orig_clear = parser_mod.clear_parse_caches
+
+    def counting_clear() -> None:
+        clears["n"] += 1
+        orig_clear()
+
+    run = scans.workload(case, tmp_path)
+    orig = parser_mod.clear_parse_caches
+    vars(parser_mod)["clear_parse_caches"] = counting_clear
+    try:
+        run()
+        # Exactly one clear per run: ``>= 2`` over both runs would pass a
+        # workload that clears twice on the first run and never again.
+        assert clears["n"] == 1, case
+        run()
+    finally:
+        parser_mod.clear_parse_caches = orig
+    assert clears["n"] == 2, case
+
+
 def test_struct_scan_run_clears_parse_memo_itself(tmp_path: Path) -> None:
     # Cold claim must travel with the workload: parse_c_source
     # memoizes per source text, so a direct repeat call without the
@@ -120,20 +146,60 @@ def test_struct_scan_run_clears_parse_memo_itself(tmp_path: Path) -> None:
     import rebrew.c_syntax.parser as parser_mod
 
     run = scans.workload("struct_scan", tmp_path)
-    run()
+    first_result = run()
+    assert len(first_result) == 5
     memo = getattr(parser_mod._tls, "parse_memo", None)
     assert memo, "first struct_scan run must fill the parse memo"
-    run()
+    first_keys = set(memo)
+    second_result = run()
     memo_after = getattr(parser_mod._tls, "parse_memo", None)
-    # The second run clears first, then refills from its own parses:
-    # the memo holds exactly this run's variants, never accumulated
-    # entries from the first run's distinct warm-up state. Pin the
-    # observable contract instead: result is full and repeat-equal.
+    # The second run clears first, then refills from its own parses.
+    # Pin all three: full result, repeat-equal, and memo refilled to
+    # exactly the first run's key set (a run that stopped clearing
+    # would keep accumulating or keep stale entries).
     assert memo_after is not None
-    assert run() == run()
+    assert second_result == first_result
+    assert set(memo_after) == first_keys
 
 
 class TestMainSink:
+    def test_main_rejects_workload_empty_on_every_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Emptied on the first run too: repeats matching ``first`` proved
+        # nothing when ``first`` itself was never pinned, and the empty
+        # hash compared equal against itself as a speedup.
+        def _empty_workload(case: str, root: Path) -> Any:
+            return list
+
+        monkeypatch.setattr(scans, "workload", _empty_workload)
+        monkeypatch.setattr("sys.argv", ["bench", "parse_cache"])
+        with pytest.raises(AssertionError, match="returned no result"):
+            scans.main()
+
+    def test_main_rejects_canned_on_every_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Non-empty canned output on every run: repeats matching
+        # ``first`` passed because first itself was unpinned. The
+        # absolute EXPECTED_DIGEST pin refuses it at the first run.
+        def _canned(case: str, root: Path) -> Any:
+            return lambda: ["canned"]
+
+        monkeypatch.setattr(scans, "workload", _canned)
+        monkeypatch.setattr("sys.argv", ["bench", "parse_cache"])
+        with pytest.raises(AssertionError, match="pinned digest"):
+            scans.main()
+
+    def test_main_rejects_empty_string_first_result(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # mask/asinc/include cases return strings: an emptied first run
+        # passed the old list-only check and hashed consistently.
+        def _empty_workload(case: str, root: Path) -> Any:
+            return lambda: ""
+
+        monkeypatch.setattr(scans, "workload", _empty_workload)
+        monkeypatch.setattr("sys.argv", ["bench", "mask_conventions"])
+        with pytest.raises(AssertionError, match="returned no result"):
+            scans.main()
+
     def test_main_rejects_emptied_timed_repeats(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -190,8 +256,9 @@ def test_main_does_not_serialize_inside_timed_runs(
         return {
             "cpu_seconds": 0.001,
             "wall_seconds": 0.001,
-            "cpu_samples": [0.001],
-            "wall_samples": [0.001],
+            "cpu_samples": [0.001, 0.001, 0.001],
+            "wall_samples": [0.001, 0.001, 0.001],
+            "child_cpu_samples": [0.0, 0.0, 0.0],
         }
 
     monkeypatch.setattr(json_mod, "dumps", spy_dumps)
@@ -205,6 +272,209 @@ def test_main_does_not_serialize_inside_timed_runs(
     assert timed_dumps["n"] == 0, "harness serialization ran inside timed repeats"
 
 
+def test_main_compare_refuses_other_build_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The flat report adapts to the shared validator via runner_sha256 ->
+    # benchmark_sha256 and a workloads map; its build_mode must reach that
+    # validator at the top level, or an optimized baseline compares as a
+    # speedup against a standard run (and vice versa).
+    import hashlib
+    import json as json_mod
+    import platform
+
+    _fp = hashlib.sha256()
+    _fp.update(Path(scans.__file__).read_bytes())
+    _fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
+    baseline = {
+        "case": "struct_scan",
+        "build_mode": "optimized" if scans.BUILD_MODE == "standard" else "standard",
+        "python": sys.version,
+        "platform": platform.platform(),
+        "native_threads": 1,
+        "hash_randomization": scans.HASH_RANDOMIZATION,
+        "hash_seed": scans.HASH_SEED,
+        "clock": scans.CLOCK,
+        "child_cpu_counted": scans._child_cpu_counted(),
+        "output_sha256": "0" * 64,
+        "runner_sha256": _fp.hexdigest(),
+        "cpu_seconds": 0.001,
+        "wall_seconds": 0.001,
+        "cpu_samples": [0.001, 0.001, 0.001],
+        "wall_samples": [0.001, 0.001, 0.001],
+    }
+    report = tmp_path / "before.json"
+    report.write_text(json_mod.dumps(baseline))
+    monkeypatch.setattr("sys.argv", ["bench", "struct_scan", "--compare", str(report)])
+    with pytest.raises(SystemExit) as exc:
+        scans.main()
+    assert exc.value.code == 2
+    assert "same build mode" in capsys.readouterr().err
+
+
+def test_main_compare_refuses_wrong_output_before_timing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A baseline whose output proof differs from the pin must refuse
+    # before timing anything, as the perf10 runners do; without the pin
+    # the shared validator skipped it and the refusal came only after a
+    # full timed run.
+    import hashlib
+    import json as json_mod
+    import platform
+
+    _fp = hashlib.sha256()
+    _fp.update(Path(scans.__file__).read_bytes())
+    _fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
+    baseline = {
+        "case": "struct_scan",
+        "build_mode": scans.BUILD_MODE,
+        "python": sys.version,
+        "platform": platform.platform(),
+        "native_threads": 1,
+        "hash_randomization": scans.HASH_RANDOMIZATION,
+        "hash_seed": scans.HASH_SEED,
+        "clock": scans.CLOCK,
+        "child_cpu_counted": scans._child_cpu_counted(),
+        "output_sha256": "0" * 64,
+        "runner_sha256": _fp.hexdigest(),
+        "cpu_seconds": 0.001,
+        "wall_seconds": 0.001,
+        "cpu_samples": [0.001, 0.001, 0.001],
+        "wall_samples": [0.001, 0.001, 0.001],
+    }
+    report = tmp_path / "before.json"
+    report.write_text(json_mod.dumps(baseline))
+
+    def _boom(case: str, directory: Path) -> Any:
+        raise AssertionError("workload timed despite refused baseline")
+
+    monkeypatch.setattr(scans, "workload", _boom)
+    monkeypatch.setattr("sys.argv", ["bench", "struct_scan", "--compare", str(report)])
+    with pytest.raises(SystemExit) as exc:
+        scans.main()
+    assert exc.value.code == 2
+    assert "output_sha256 differs" in capsys.readouterr().err
+
+
+def test_main_compare_exits_nonzero_on_planted_slowdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Planted slowdown end to end: baseline tight at 1s, timed side
+    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
+    # its verdict to exit 0 would pass a doubled median unseen.
+    import hashlib
+    import json as _json
+    import platform as _platform
+    import statistics as _st
+
+    tight_old = [0.9, 1.0, 1.1]
+    tight_new = [1.9, 2.0, 2.1]
+
+    def fake_measure(fn: Any, **kwargs: Any) -> dict[str, Any]:
+        fn()
+        reset = kwargs.get("reset")
+        for _ in range(kwargs.get("repeat", 9)):
+            if reset is not None:
+                reset()
+            fn()
+        return {
+            "cpu_seconds": 2.0,
+            "wall_seconds": 2.0,
+            "cpu_samples": tight_new,
+            "wall_samples": tight_new,
+            "child_cpu_samples": [0.0] * len(tight_new),
+        }
+
+    # Real output hash for the case, from one untimed run.
+    run = scans.workload("struct_scan", tmp_path)
+    output = hashlib.sha256(
+        _json.dumps(run(), sort_keys=True, default=scans._serialize).encode()
+    ).hexdigest()
+    fp = hashlib.sha256()
+    fp.update(Path(scans.__file__).read_bytes())
+    fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
+    baseline = {
+        "case": "struct_scan",
+        "build_mode": scans.BUILD_MODE,
+        "python": sys.version,
+        "platform": _platform.platform(),
+        "native_threads": 1,
+        "hash_randomization": scans.HASH_RANDOMIZATION,
+        "hash_seed": scans.HASH_SEED,
+        "clock": scans.CLOCK,
+        "child_cpu_counted": scans._child_cpu_counted(),
+        "output_sha256": output,
+        "runner_sha256": fp.hexdigest(),
+        "cpu_seconds": 1.0,
+        "wall_seconds": 1.0,
+        "cpu_samples": tight_old,
+        "wall_samples": tight_old,
+        "child_cpu_samples": [0.0] * len(tight_old),
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(_json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(scans, "measure", fake_measure)
+    monkeypatch.setattr("sys.argv", ["bench", "struct_scan", "--compare", str(report)])
+    assert scans.main() == 1
+    assert _st.median(tight_new) == 2.0
+
+
+def test_main_refuses_current_row_with_too_few_samples(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A 1-sample median recomputes but carries no spread: accepting it
+    # printed a rate over noise and saved a baseline validate_compare_baseline
+    # refuses whole. Mirrors the perf10 runners' current-row refusal.
+    def short_measure(fn: Any, **kwargs: Any) -> dict[str, Any]:
+        fn()
+        for _ in range(kwargs.get("repeat", 9)):
+            reset = kwargs.get("reset")
+            if reset is not None:
+                reset()
+            fn()
+        return {
+            "cpu_seconds": 0.001,
+            "wall_seconds": 0.001,
+            "cpu_samples": [0.001],
+            "wall_samples": [0.001],
+        }
+
+    monkeypatch.setattr(scans, "measure", short_measure)
+    monkeypatch.setattr("sys.argv", ["bench", "struct_scan"])
+    with pytest.raises(SystemExit) as exc:
+        scans.main()
+    assert exc.value.code == 2
+    assert "too few samples" in capsys.readouterr().err
+
+
+def test_main_refuses_current_row_with_unrecomputable_median(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Samples disagreeing with the stored median verdict on a figure no
+    # sample supports; refuse the current row before any rate prints.
+    def lying_measure(fn: Any, **kwargs: Any) -> dict[str, Any]:
+        fn()
+        for _ in range(kwargs.get("repeat", 9)):
+            reset = kwargs.get("reset")
+            if reset is not None:
+                reset()
+            fn()
+        return {
+            "cpu_seconds": 0.001,
+            "wall_seconds": 0.002,
+            "cpu_samples": [0.001, 0.002, 0.003],
+            "wall_samples": [0.001, 0.002, 0.003],
+        }
+
+    monkeypatch.setattr(scans, "measure", lying_measure)
+    monkeypatch.setattr("sys.argv", ["bench", "struct_scan"])
+    with pytest.raises(SystemExit) as exc:
+        scans.main()
+    assert exc.value.code == 2
+    assert "do not recompute its median" in capsys.readouterr().err
+
+
 def _measure_stub(fn: Any, **kwargs: Any) -> dict[str, Any]:
     fn()
     for _ in range(kwargs.get("repeat", 9)):
@@ -215,6 +485,7 @@ def _measure_stub(fn: Any, **kwargs: Any) -> dict[str, Any]:
     return {
         "cpu_seconds": 0.001,
         "wall_seconds": 0.001,
-        "cpu_samples": [0.001],
-        "wall_samples": [0.001],
+        "cpu_samples": [0.001, 0.001, 0.001],
+        "wall_samples": [0.001, 0.001, 0.001],
+        "child_cpu_samples": [0.0, 0.0, 0.0],
     }

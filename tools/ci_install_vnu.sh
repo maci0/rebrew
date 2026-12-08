@@ -104,7 +104,7 @@ while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do
   # (then retry) instead of hanging until the job timeout. The ~66 MB
   # tarball over a healthy link is far above 10 KiB/s; 30 s of near-stall
   # is a dead fetch.
-  if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -sSfL --retry 2 \
+  if env -u CURL_HOME -u XDG_CONFIG_HOME curl --disable --proto '=https' --proto-redir '=https' --tlsv1.2 -sSfL --retry 2 \
     --speed-time 30 --speed-limit 10240 -o "${archive}" "${VNU_URL}"; then
     got="$(sha256_of "${archive}")"
     if [[ "${got}" != "${VNU_SHA256}" ]]; then

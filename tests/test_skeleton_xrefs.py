@@ -1,6 +1,7 @@
 """Tests for skeleton cross-reference generation via Ghidra MCP."""
 
 from pathlib import Path
+from typing import Self
 
 import httpx
 import pytest
@@ -13,7 +14,7 @@ class _DummyClient:
     def __init__(self, timeout: float = 0.0, **kwargs: object) -> None:
         self.timeout = timeout
 
-    def __enter__(self) -> _DummyClient:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:

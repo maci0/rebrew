@@ -109,7 +109,9 @@ class TestReadLayoutHeader:
 
 
 class TestLayoutFirstCallers:
-    def test_config_detect_uses_layout_without_lief(self, tmp_path: Path, monkeypatch) -> None:
+    def test_config_detect_uses_layout_without_lief(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """detect_binary_layout answers from the package; LIEF never loads."""
         import sys
 
@@ -120,7 +122,7 @@ class TestLayoutFirstCallers:
         binp.write_bytes(b"MZ")
         _write_layout(tmp_path)
 
-        def _boom(*a, **k):
+        def _boom(*a: object, **k: object) -> object:
             raise AssertionError("load_binary must not run when the layout is fresh")
 
         monkeypatch.setattr(binary_loader, "load_binary", _boom)
@@ -133,7 +135,9 @@ class TestLayoutFirstCallers:
         assert facts == {"image_base": 0x400000, "text_va": 0x401000, "text_raw_offset": 512}
         assert ("lief" in sys.modules) == before
 
-    def test_text_size_uses_layout_without_lief(self, tmp_path: Path, monkeypatch) -> None:
+    def test_text_size_uses_layout_without_lief(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         import sys
 
         from rebrew.binary.sections import get_text_section_size

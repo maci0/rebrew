@@ -23,7 +23,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 import types
-from typing import Any
+from typing import Any, override
 
 import pytest
 
@@ -51,6 +51,7 @@ def _install_fake_angr(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     class _FakeRegs:
         esp = 0x7FFF0000
 
+        @override
         def __setattr__(self, name: str, value: Any) -> None:
             pass
 
@@ -68,7 +69,7 @@ def _install_fake_angr(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     from angr import claripy
 
     fake = types.ModuleType("angr")
-    fake.claripy = claripy  # type: ignore[attr-defined]
+    vars(fake)["claripy"] = claripy
 
     class _FakeProject:
         def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -88,27 +89,25 @@ def _install_fake_angr(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             pass
 
-    fake.Project = _FakeProject  # type: ignore[attr-defined]
-    fake.SimProcedure = _FakeSimProcedure  # type: ignore[attr-defined]
+    vars(fake)["Project"] = _FakeProject
+    vars(fake)["SimProcedure"] = _FakeSimProcedure
     sim_stubs = {"ReturnUnconstrained": _FakeSimProcedure, "PathTerminator": _FakeSimProcedure}
-    fake.SIM_PROCEDURES = {"stubs": sim_stubs}  # type: ignore[attr-defined]
-    fake.exploration_techniques = types.SimpleNamespace(  # type: ignore[attr-defined]
-        LoopSeer=lambda *a, **k: object()
-    )
-    fake.calling_conventions = types.SimpleNamespace(  # type: ignore[attr-defined]
+    vars(fake)["SIM_PROCEDURES"] = {"stubs": sim_stubs}
+    vars(fake)["exploration_techniques"] = types.SimpleNamespace(LoopSeer=lambda *a, **k: object())
+    vars(fake)["calling_conventions"] = types.SimpleNamespace(
         SimCCCdecl=lambda arch: object(),
         SimCCStdcall=lambda arch: object(),
         SimCCMicrosoftThiscall=lambda arch: object(),
         SimCCMicrosoftFastcall=lambda arch: object(),
     )
-    fake.sim_type = types.SimpleNamespace(  # type: ignore[attr-defined]
+    vars(fake)["sim_type"] = types.SimpleNamespace(
         SimTypeFunction=lambda args, ret: object(),
         SimTypeInt=lambda signed=True: object(),
     )
-    fake.options = types.SimpleNamespace(  # type: ignore[attr-defined]
+    vars(fake)["options"] = types.SimpleNamespace(
         ZERO_FILL_UNCONSTRAINED_MEMORY=1, ZERO_FILL_UNCONSTRAINED_REGISTERS=2
     )
-    fake.factory = _unavailable  # type: ignore[attr-defined]
+    vars(fake)["factory"] = _unavailable
     monkeypatch.setitem(sys.modules, "angr", fake)
     monkeypatch.setattr(prove_mod, "_run_simulation", real_simulation)
     monkeypatch.setattr(simprocs_mod, "_WIN32_SIMPROCS", None)
@@ -193,9 +192,9 @@ class TestTimeoutFailClosed:
         seen: list[Any] = []
         real_fake = prove_mod._run_simulation
 
-        def _capture(proj: object, state: object, **kw: object) -> tuple[list[Any], str | None]:
+        def _capture(proj: Any, state: Any, **kw: Any) -> tuple[list[Any], str | None]:
             seen.append(kw.get("clock"))
-            return real_fake(proj, state, **kw)  # type: ignore[arg-type]
+            return real_fake(proj, state, **kw)
 
         _install_fake_angr(monkeypatch)
         monkeypatch.setattr(prove_mod, "_run_simulation", _capture)
@@ -406,7 +405,7 @@ class TestReturnCoverage:
         def missing(va: int, size: int) -> None:
             from angr.errors import SimMemoryMissingError
 
-            raise SimMemoryMissingError(va, size)
+            raise SimMemoryMissingError(va, size)  # type: ignore[no-untyped-call]
 
         state = SimpleNamespace(solver=claripy.Solver(), memory=SimpleNamespace(load=missing))
         proven, reason = prove_mod._compare_state_pairs(
@@ -458,6 +457,107 @@ class TestRelocCallReturnsFollowTheArguments:
             self._wrapper(4),
             {6: "_g@4"},
             "int __cdecl f(int a, int b)",
+            timeout=60,
+        )
+        assert proven, message
+
+    @staticmethod
+    def _buffer_wrapper(value: int) -> bytes:
+        # sub esp, 4; mov dword [esp], value; push esp; call <external>;
+        # add esp, 8; ret
+        return (
+            bytes.fromhex("83ec04c70424")
+            + value.to_bytes(4, "little")
+            + bytes.fromhex("54e80001000083c408c3")
+        )
+
+    def test_the_same_buffer_address_with_other_contents_is_not_proven(self) -> None:
+        """Equal pointer arguments do not make equal calls (D-engines14-805).
+
+        Both functions pass the address of their local to ``_g@4``, which
+        may read it; the locals hold 1 and 2, so the calls may return
+        different values.
+        """
+        proven, message = prove_mod.prove_equivalence(
+            self._buffer_wrapper(1),
+            self._buffer_wrapper(2),
+            {12: "_g@4"},
+            "int __cdecl f(void)",
+            timeout=60,
+        )
+        assert not proven and "EAX differs" in message, message
+
+    @pytest.mark.parametrize("unbounded", ["address", "width"])
+    def test_an_unbounded_store_leaves_no_memory_key(self, unbounded: str) -> None:
+        """A store with more targets than ``_MAX_WRITE_TARGETS``, or a
+        symbolic width, leaves the readable memory unknown: the fingerprint
+        is None, and the stdcall stub then returns a fresh value per side."""
+        angr = pytest.importorskip("angr")
+        from angr import claripy
+
+        p = angr.load_shellcode(b"\xc3", arch="x86")
+        state = p.factory.call_state(0, ret_addr=prove_mod._RETURN_SENTINEL)
+        state.inspect.b(
+            angr.state_plugins.inspect.EventType.MEM_WRITE,
+            when=angr.BP_BEFORE,
+            action=prove_mod._record_write,
+        )
+        state.memory.store(0x3000, claripy.BVV(1, 32))
+        assert prove_mod._fingerprint_memory(state, ()) is not None
+        if unbounded == "address":
+            ptr = claripy.BVS("ptr", 32)
+            state.solver.add(claripy.UGE(ptr, 0x4000), claripy.ULE(ptr, 0x4000 + 99))
+            state.memory.store(ptr, claripy.BVV(1, 8))
+        else:
+            width = claripy.BVS("width", 32)
+            state.solver.add(claripy.ULE(width, 8))
+            state.memory.store(0x4000, claripy.BVV(0, 64), size=width)
+        assert prove_mod._fingerprint_memory(state, ()) is None
+
+    @pytest.mark.parametrize(("first", "second"), [(1, 2), (1, 1)])
+    def test_a_symbolic_argument_that_may_alias_the_frame_keys_on_it(
+        self, first: int, second: int
+    ) -> None:
+        """An input pointer has no concrete stack subterm but may equal the
+        local's address, so ``_g@4`` may read the local through it."""
+
+        def blob(value: int) -> bytes:
+            # sub esp, 4; mov dword [esp], value; push dword [esp+8];
+            # call <external>; add esp, 8; ret
+            return (
+                bytes.fromhex("83ec04c70424")
+                + value.to_bytes(4, "little")
+                + bytes.fromhex("ff742408e80001000083c408c3")
+            )
+
+        proven, message = prove_mod.prove_equivalence(
+            blob(first), blob(second), {15: "_g@4"}, "int __cdecl f(int *p)", timeout=60
+        )
+        assert proven == (first == second), message
+
+    @pytest.mark.parametrize(("first", "second"), [(1, 2), (1, 1)])
+    def test_a_global_stored_before_the_call_keys_its_return(self, first: int, second: int) -> None:
+        """``_g@0`` may read a global the functions stored before calling it."""
+
+        def blob(value: int) -> bytes:
+            # mov dword [0x3000], value; call <external>; ret
+            return (
+                bytes.fromhex("c70500300000")
+                + value.to_bytes(4, "little")
+                + bytes.fromhex("e800010000c3")
+            )
+
+        proven, message = prove_mod.prove_equivalence(
+            blob(first), blob(second), {11: "_g@0"}, "int __cdecl f(void)", timeout=60
+        )
+        assert proven == (first == second), message
+
+    def test_the_same_buffer_address_with_equal_contents_is_proven(self) -> None:
+        proven, message = prove_mod.prove_equivalence(
+            self._buffer_wrapper(1),
+            self._buffer_wrapper(1),
+            {12: "_g@4"},
+            "int __cdecl f(void)",
             timeout=60,
         )
         assert proven, message

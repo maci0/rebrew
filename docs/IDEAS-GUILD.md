@@ -1,7 +1,9 @@
 # Rebrew ideas: features the guild-rebrew effort needed but lacked
 
 Guild `server.dll` byte-matching proposals, shipped fixes, and evidence.
-Dates and statuses record dispositions. See the [CLI reference](CLI.md).
+Dates and statuses record dispositions. Evidence paths name files in the
+sibling `guild-rebrew` checkout, not this repository. See the
+[CLI reference](CLI.md).
 
 - [October 24 follow-up audit](#october-24-follow-up-audit) summarizes the
   confirmed fixes and open library-provider work as of that pass.
@@ -323,12 +325,16 @@ workflow failures without an additional authority or storage system.
   Pain: `git add -A` swept unmeasured edits once. Feature: `rebrew commit
   --measured` staging only link-tested files. Evidence: workflow-traps §1.
 
-- [ ] **`test`/`verify` must honour the CMake per-file toolchain pin.**
-  Current: `rebrew test` reads the build-tree pin from `flags.make`
-  (`_cmake_pin_for` in `src/rebrew/verify/test.py`). It uses the pinned
-  toolchain when no override supplies one, and the pinned flags when no
-  explicit or metadata flags are supplied. `rebrew verify` resolves its
-  compiler inputs without the CMake pin.
+- [ ] **`rebrew verify` must honour the CMake per-file toolchain pin.**
+  Current: `rebrew test` reads the build-tree pin via
+  `target_file_pin` (`_cmake_pin_for` in `src/rebrew/verify/test.py`, from
+  the CMake File API, `compile_commands.json`, or legacy `flags.make`).
+  It uses the pinned toolchain when no override supplies one, and the
+  pinned flags when no explicit or metadata flags are supplied.
+  `rebrew verify` (`verify_entry` in `src/rebrew/verify/cli.py`) resolves
+  toolchain/flags via `resolve_compile_overrides_cached` only and never
+  reads the pin, so its numbers for a pinned file still describe the
+  default compile.
   Original Guild report: `CMakeLists.txt` pins three files to `/REBREW_TOOLCHAIN:msvc-6.0-sp5-pp`
   and the real link applies it (confirmed in `build.make`), but `rebrew test`
   and `rebrew verify` compile those files with the project default (sp6) and
@@ -365,7 +371,7 @@ workflow failures without an additional authority or storage system.
   line and only one works. That is a trap for anyone following the documented rule
   that the metadata is the source of truth for flags.
   Remaining request: read CMake per-file options during `verify`. Evidence: guild-rebrew `docs/measure-traps.md` §6e,
-  `docs/TODO.md` rounds 842 / 877.
+  guild-rebrew `docs/TODO.md` rounds 842 / 877.
 
 ## Build hygiene
 
@@ -446,6 +452,12 @@ workflow failures without an additional authority or storage system.
 
 - [ ] **`function_extent_from_disasm` stops at the first `jmp`, so it cannot
   bound a function that branches internally.**
+  Current behaviour: the x86 walk continues past a return whose address is
+  below an already-observed forward conditional-branch target (an early exit,
+  not the end), but it still stops at the first unconditional `jmp` and
+  reports kind `"jmp"` with no tail-vs-inner distinction. The reverted
+  round-1085 follow-the-jump walk (below) is still the evidence that simply
+  continuing past `jmp` breaks the callers.
   Pain: the walk is conservative by design -- it stops at `ret`/`jmp`/`int3` --
   and that is correct for a thunk, but a large `switch`-heavy function ends on
   an inner `jmp` long before its real epilogue. On guild-rebrew,
@@ -868,8 +880,9 @@ Evidence: guild-rebrew/.scratch/goal20/asm-context-audit.json and
 names-integration-lint-{server,goldtl,gold}-scoped.json. SERVER findings are
 vfs_AddFile and vfs_fwrite; neither has an identity row or appears in the
 existing raw server map. GOLDTL also has fill helpers without standalone
-identities. Existing block-fill evidence lives in docs/msvc6-allocator.md
-(Finding 19); source comments and historical matches are evidence to review,
+identities. Existing block-fill evidence lives in guild-rebrew
+`docs/msvc6-allocator.md` (Finding 19); source comments and historical matches
+are evidence to review,
 not fresh verification or permission to suppress a whole file.
 
 ## Explicit binding of unbound function references (2026-10-10)
@@ -3439,7 +3452,7 @@ passes still ran, now taking 0.57 seconds combined. These are instrumented
 single-run observations, not an unprofiled performance guarantee.
 
 Replay from Guild with the tooling-development checkout on PYTHONPATH:
-`python -m cProfile -o .scratch/source-binding-profile/profile.pstats .venv/bin/rebrew source binding rebind 0x472380 src/Develop/Units/d2.v1/d2_SetElementValue.c --target Europa1400Gold_TL.exe --name d2_SetElementValue --symbol _d2_SetElementValue --reason 'Read-only profile of unchanged binding' --dry-run --json`.
+`env -u PYTHONOPTIMIZE python -m cProfile -o .scratch/source-binding-profile/profile.pstats .venv/bin/rebrew source binding rebind 0x472380 src/Develop/Units/d2.v1/d2_SetElementValue.c --target Europa1400Gold_TL.exe --name d2_SetElementValue --symbol _d2_SetElementValue --reason 'Read-only profile of unchanged binding' --dry-run --json` (standard mode, `PYTHONOPTIMIZE` unset: the shipped interpreter; `python -O` strips asserts and measures a different program, so `-O` profiles cannot stand in for shipped-mode figures).
 The already-current binding is refused after the measured loading path; no
 identity/verdict/store edit is requested. Guild evidence and profile tables:
 `.scratch/source-binding-profile/REPORT.md`, `profile.pstats`, `profile-top.txt`.
@@ -4953,7 +4966,7 @@ Status: open. In guild-rebrew eight loose zlib functions (`zError`, `zcfree`,
 `deflate_fast`, `deflateCopy`, `inflate_blocks`, `inflate`,
 `inflate_blocks_sync_point`, `inflate_set_dictionary`) match the compiled vendored
 objects byte for byte, but `library bind-source` stops with "source must contain one
-complete definition with matching C symbol". Probe (`rebrew.c_syntax.parser.function_signatures`, `rebrew.source_binding.has_unique_source_definition`)
+complete definition with matching C symbol". Probe (`rebrew.c_syntax.parser.function_signatures`, `rebrew.source.binding.has_unique_source_definition`)
 on the pinned zlib 1.1.3 sources: `has_unique_source_definition` is false for every one of
 `zError`, `zcfree`, `zcalloc`, `deflate_fast`, `deflateCopy`, `inflate_blocks` and `inflate`,
 and `zError`, `inflate_set_dictionary` and `inflate_blocks_sync_point` are also missing from the

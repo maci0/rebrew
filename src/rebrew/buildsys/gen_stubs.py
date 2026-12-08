@@ -49,11 +49,12 @@ lazy from collections.abc import Iterable, Iterator
 import typer
 
 from rebrew.c_syntax.parser import CALLING_CONVENTION  # noqa: F401 - preserve the existing module export
-lazy from rebrew.c_syntax.types import array_declarator_brackets
+lazy from rebrew.c_syntax.types import array_declarator_brackets, unwrap_declarator
 lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_print
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
+    file_bytes_equal,
     is_safe_c_ident,
     load_tomllib,
     parse_c_integer_literal,
@@ -94,6 +95,10 @@ _DEMANGLE_RE = re.compile(r"@\d+$")
 _IMPORT_PREFIX = "__imp_"
 #: MSVC stdcall decoration ``_Name@N``. The byte count is the stack contract.
 _STDCALL_DECORATION = re.compile(r"^_(?!_imp_)(?P<body>.+)@(?P<nbytes>\d+)$")
+#: Most argument bytes a ``name@N`` decoration can count: a stdcall callee pops
+#: its arguments with ``ret imm16`` (at most 65,535 bytes), and a fastcall
+#: callee also takes two register words. A larger ``@N`` is not a decoration.
+_MAX_DECORATED_ARG_BYTES = 0xFFFF + 8
 _STDCALL_CONVENTIONS = frozenset({"__stdcall", "WINAPI", "CALLBACK", "APIENTRY"})
 _KNOWN_CONVENTIONS = frozenset(
     {
@@ -148,7 +153,16 @@ def stdcall_arity(symbol: str) -> int | None:
     match = _STDCALL_DECORATION.match(symbol)
     if match is None:
         return None
-    nbytes = int(match.group("nbytes"))
+    digits = match.group("nbytes")
+    # ``ret imm16`` caps a real decoration at 65,535 stack bytes (plus the two
+    # fastcall register words); more digits than that bound can hold is not a
+    # decoration. Checking length first also keeps ``int()`` off an unbounded
+    # digit string, whose conversion raises past the interpreter limit.
+    if len(digits) > len(str(_MAX_DECORATED_ARG_BYTES)):
+        return None
+    nbytes = int(digits)
+    if nbytes > _MAX_DECORATED_ARG_BYTES:
+        return None
     if nbytes % 4:
         return None
     return nbytes // 4
@@ -382,6 +396,12 @@ def _array_size_text(brackets: str) -> str:
         if n <= 0:
             return "1"
         total *= n
+        # Cap like estimate_type_size: a bound product past the 32-bit
+        # address space cannot be a placeable global; emitting it as the
+        # generated array size asks the compiler for an impossible object
+        # instead of the safe one-element placeholder.
+        if total > 0xFFFFFFFF:
+            return "1"
     return str(total)
 
 
@@ -455,7 +475,7 @@ def _parse_declaration_node(
         if fn_name_node is None or fn_name_node.type != "identifier" or params_node is None:
             return None
         name = node_text(fn_name_node, raw)
-        if name in _C_TYPE_KEYWORDS:
+        if name in _C_TYPE_KEYWORDS or not is_safe_c_ident(name):
             return None
         params = node_text(params_node, raw)
         # Extract raw prefix up to the function identifier to recover calling convention
@@ -490,22 +510,10 @@ def _parse_declaration_node(
     # Variable (scalar, plain array, or parenthesized pointer/function-pointer array).
     # Unwrap outer pointee wrappers (``(*table[2])[3]`` or ``(*cbs[4])(int)``) when
     # a ``parenthesized_declarator`` sits inside them.
-    inner_target = declarator
-    found_paren: typing.Any = None
-    probe = declarator
-    while probe is not None:
-        if probe.type == "parenthesized_declarator":
-            found_paren = probe
-            break
-        if probe.type in ("array_declarator", "function_declarator", "pointer_declarator"):
-            probe = probe.child_by_field_name("declarator")
-        else:
-            break
-    if found_paren is not None:
-        inner_children = [c for c in found_paren.named_children if c.type != "comment"]
-        if len(inner_children) != 1:
-            return None
-        inner_target = inner_children[0]
+    unwrapped = unwrap_declarator(declarator)
+    if unwrapped is None:
+        return None
+    inner_target, _found_paren, _outer_array_count = unwrapped
 
     stars = ""
     quals: list[str] = []
@@ -525,7 +533,7 @@ def _parse_declaration_node(
     if cur is None or cur.type != "identifier":
         return None
     name = node_text(cur, raw)
-    if name in _C_TYPE_KEYWORDS:
+    if name in _C_TYPE_KEYWORDS or not is_safe_c_ident(name):
         return None
     # Innermost array_declarator holds the first source dimension, so reverse.
     bracket_parts.reverse()
@@ -573,8 +581,10 @@ def _parse_declaration_node(
 def parse_extern_decl(decl: str) -> dict[str, typing.Any] | None:
     """Parse a single extern declaration line into structured info via ``tree-sitter-c``.
 
-    Returns ``None`` for a line that is not a declaration, and for one whose
-    type or parameter text carries more than a declarator: the line comes
+    Returns ``None`` for a line that is not a declaration, for one whose name
+    is not an ASCII C89 identifier (``is_safe_c_ident``; tree-sitter-c also
+    takes ``$`` and Unicode), and for one whose type or parameter text
+    carries more than a declarator: the line comes
     from a ``.c`` in the reviewed tree, and ``generate_stubs`` pastes it into
     a file the build compiles.
     """
@@ -739,6 +749,8 @@ def collect_extern_info(src_dir: Path) -> dict[str, dict[str, typing.Any]]:
             if kind == "type_definition":
                 continue
             child_scope = at_file_scope and kind in _FILE_SCOPE_CONTAINERS
+            if not child_scope and raw.find(b"extern", node.start_byte, node.end_byte) < 0:
+                continue
             for child in reversed(node.named_children):
                 stack.append((child, child_scope))
 
@@ -1838,7 +1850,7 @@ def _publish_selected_stubs(
 
     target = target.absolute()
     with file_transaction(target.parent, target.name):
-        if target.is_symlink() or not target.is_file() or target.read_bytes() != original:
+        if target.is_symlink() or not target.is_file() or not file_bytes_equal(target, original):
             raise ValueError("output changed since preview")
         mode = target.stat().st_mode & 0o777
         fd, name = tempfile.mkstemp(prefix=".rebrew-stubs-", dir=target.parent)
@@ -1850,17 +1862,17 @@ def _publish_selected_stubs(
             os.replace(target, backup)
             moved = True
             stage[target] = backup
-            if backup.read_bytes() != original or backup.stat().st_mode & 0o777 != mode:
+            if not file_bytes_equal(backup, original) or backup.stat().st_mode & 0o777 != mode:
                 raise ValueError("output changed during staging")
-            if specials.is_symlink() or specials.read_bytes() != spec:
+            if specials.is_symlink() or not file_bytes_equal(specials, spec):
                 raise ValueError("specials changed during update")
             stage.publish(target, content, mode=mode)
             if (
-                backup.read_bytes() != original
+                not file_bytes_equal(backup, original)
                 or backup.stat().st_mode & 0o777 != mode
                 or not stage.is_unchanged_publication(target)
                 or specials.is_symlink()
-                or specials.read_bytes() != spec
+                or not file_bytes_equal(specials, spec)
             ):
                 raise ValueError("selected update inputs changed during publication")
         except BaseException as publication_error:
@@ -2009,7 +2021,7 @@ def main(
                     raise ValueError("specials must not be a symlink")
                 spec_bytes = specials.read_bytes()
                 selected_spec = _load_specials(specials)
-                if specials.is_symlink() or specials.read_bytes() != spec_bytes:
+                if specials.is_symlink() or not file_bytes_equal(specials, spec_bytes):
                     raise ValueError("specials changed while loading")
             content, changes = _update_selected_stubs(original, selected_spec, update_symbol or [])
             data_rows: list[tuple[str, typing.Any, typing.Any, typing.Any]] = []
@@ -2018,17 +2030,19 @@ def main(
                     raise ValueError("selected data symbols must be distinct")
                 if set(update_data_symbol) & set(update_symbol or []):
                     raise ValueError("selected symbols must be distinct across options")
+                wanted_data = set(update_data_symbol)
+                target_resolved = target.resolve()
                 rows_by_name: dict[str, list[tuple[tuple[str, int], dict[str, typing.Any]]]] = {}
                 for key, row in load_data_metadata(metadata_dir, deepcopy=False).items():
                     row_name = row.get("name")
-                    if not isinstance(row_name, str):
+                    if not isinstance(row_name, str) or row_name not in wanted_data:
                         continue
                     stored_file = row.get("file")
                     if isinstance(stored_file, str) and stored_file:
                         row_path = Path(stored_file)
                         if not row_path.is_absolute():
                             row_path = metadata_dir / row_path
-                        if row_path.resolve() != target.resolve():
+                        if row_path.resolve() != target_resolved:
                             continue
                     rows_by_name.setdefault(row_name, []).append((key, row))
                 defined = _defined_symbols(content)

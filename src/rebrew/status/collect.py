@@ -126,7 +126,6 @@ class StatusReport:
     binary: str = ""
     arch: str = ""
 
-    # Function counts
     total_functions: int = 0
     covered_functions: int = 0
     source_files: int = 0
@@ -181,7 +180,6 @@ class StatusReport:
     library_verified: int = 0
     library_verified_bytes: int = 0
 
-    # Verify cache summary
     verify_info: VerifyInfo | None = None
 
     # Set when the function inventory could not be loaded and every count on
@@ -238,7 +236,6 @@ class StatusReport:
     file_content_window: int = 0
     file_reference_bytes: int = 0
 
-    # Derived percentages
     @property
     def coverage_pct(self) -> float:
         """Percentage of total functions that have a C source file (covered)."""
@@ -433,9 +430,20 @@ def compare_file_bytes(reference: bytes, built: bytes) -> tuple[int, int]:
     span = max(len(reference), len(built))
     if len(reference) == len(built) and reference == built:
         return span, span
+    size = min(len(reference), len(built))
+    if size >= 65536:
+        import numpy as np
+
+        ref_arr = np.frombuffer(reference, dtype=np.uint8, count=size)
+        built_arr = np.frombuffer(built, dtype=np.uint8, count=size)
+        chunk = 4 * 1024 * 1024
+        matches = 0
+        for off in range(0, size, chunk):
+            end = min(off + chunk, size)
+            matches += int(np.count_nonzero(ref_arr[off:end] == built_arr[off:end]))
+        return matches, span
     # A byte matches where the XOR of the two images is zero: the big-integer XOR and
     # bytes.count run over whole words in C instead of one Python comparison per byte.
-    size = min(len(reference), len(built))
     xor = int.from_bytes(reference[:size], "little") ^ int.from_bytes(built[:size], "little")
     return xor.to_bytes(size, "little").count(0), span
 
@@ -762,7 +770,7 @@ def _similarity_mean(values: list[float]) -> float:
 
     ``sum(values) / len(values)`` overflows to inf for hand-edited finite
     similarities near float max (two 1e308 entries), and that inf then
-    breaks JSON output (``allow_nan=False``). The running mean below
+    breaks JSON output (``allow_nan=False``). The scaled ``fsum`` below
     stays finite for every finite input. Empty or non-finite input reads
     as 0.0 (unmeasured) instead of raising ``ZeroDivisionError`` or
     poisoning JSON output with inf/NaN.
@@ -884,12 +892,7 @@ def _text_gap_ranges(
         return None
     # The union of the spans, sorted and disjoint, so each section takes only the
     # spans it overlaps by bisection: an NE target has one code section per segment.
-    merged: list[list[int]] = []
-    for va, size in sorted((va, size) for va, size in spans if size > 0):
-        if merged and va <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], va + size)
-        else:
-            merged.append([va, va + size])
+    merged = merge_claimed([(va, va + size) for va, size in spans if size > 0])
     starts = [lo for lo, _hi in merged]
     ends = [hi for _lo, hi in merged]
     # The sibling half: gap fill is the configured arch's preset table
@@ -1027,6 +1030,39 @@ def merge_claimed(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
     :func:`unclaimed` can bisect to the first overlapping claim instead of
     walking every earlier function in the section.
     """
+    import sys
+
+    n = len(claimed)
+    if n >= 4096 and ("numpy" in sys.modules or n >= 100_000):
+        try:
+            import itertools
+
+            import numpy as np
+
+            arr = np.fromiter(
+                itertools.chain.from_iterable(claimed), dtype=np.int64, count=2 * n
+            ).reshape(-1, 2)
+            starts = arr[:, 0]
+            ends = arr[:, 1]
+            valid = ends > starts
+            if not np.any(valid):
+                return []
+            starts = starts[valid]
+            ends = ends[valid]
+            order = np.argsort(starts, kind="quicksort")
+            starts = starts[order]
+            max_ends = np.maximum.accumulate(ends[order])
+            gap_idx = np.flatnonzero(starts[1:] > max_ends[:-1])
+            out_starts = np.empty(gap_idx.size + 1, dtype=np.int64)
+            out_ends = np.empty(gap_idx.size + 1, dtype=np.int64)
+            out_starts[0] = starts[0]
+            out_ends[-1] = max_ends[-1]
+            if gap_idx.size:
+                out_starts[1:] = starts[gap_idx + 1]
+                out_ends[:-1] = max_ends[gap_idx]
+            return list(zip(out_starts.tolist(), out_ends.tolist(), strict=True))
+        except ImportError, OverflowError, ValueError:
+            pass
     merged: list[tuple[int, int]] = []
     for lo, hi in sorted(claimed):
         if hi <= lo:
@@ -1608,7 +1644,8 @@ def collect_status(
         DATA_STATUS_EXACT,
         data_status_bucket,
         load_data_metadata,
-        module_visible_to_target,
+        module_visible_in_scope,
+        target_scope,
     )
 
     data_spans: dict[str, list[tuple[int, int]]] = {"verified": [], "drift": [], "unchecked": []}
@@ -1616,8 +1653,9 @@ def collect_status(
         postlink_copied_ranges(cfg, loaded[1] if loaded is not None else None)
     )
     embedded: list[tuple[int, int]] = []
+    scope = target_scope(cfg)
     for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
-        if not module_visible_to_target(module, cfg):
+        if not module_visible_in_scope(module, scope):
             continue
         if (
             trusted is None
@@ -1677,16 +1715,44 @@ def collect_status(
     ranges = initialized_data_ranges(cfg, loaded[1] if loaded is not None else None)
     # Count each byte once. DRIFT beats UNCHECKED beats VERIFIED when
     # overlapping symbols disagree, so uncertainty cannot inflate progress.
-    cumulative: list[tuple[int, int]] = []
+    merged_ranges = merge_claimed(ranges) if ranges else []
+    report.data_total_bytes = sum(end - start for start, end in merged_ranges)
+
+    def _clip_merged(merged_spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        if not merged_spans or not merged_ranges:
+            return []
+        out: list[tuple[int, int]] = []
+        ri = 0
+        n_ranges = len(merged_ranges)
+        for lo, hi in merged_spans:
+            while ri < n_ranges and merged_ranges[ri][1] <= lo:
+                ri += 1
+            rj = ri
+            while rj < n_ranges and merged_ranges[rj][0] < hi:
+                s = max(merged_ranges[rj][0], lo)
+                e = min(merged_ranges[rj][1], hi)
+                if e > s:
+                    out.append((s, e))
+                rj += 1
+        return out
+
+    clipped_buckets: dict[str, list[tuple[int, int]]] = {}
+    for bucket in ("drift", "unchecked", "verified"):
+        raw_spans = data_spans[bucket]
+        clipped_buckets[bucket] = (
+            _clip_merged(merge_claimed(raw_spans)) if (raw_spans and merged_ranges) else []
+        )
+    cumulative_merged: list[tuple[int, int]] = []
     previous = 0
     for bucket in ("drift", "unchecked", "verified"):
-        cumulative.extend(data_spans[bucket])
-        covered, report.data_total_bytes = data_byte_coverage(cumulative, ranges)
+        if clipped_buckets[bucket]:
+            cumulative_merged = merge_claimed(cumulative_merged + clipped_buckets[bucket])
+        covered = sum(end - start for start, end in cumulative_merged)
         report.data_bytes[bucket] = covered - previous
         previous = covered
     report.data_bytes["untracked"] = report.data_total_bytes - previous
     report.data_verified_bytes = report.data_bytes["verified"]
-    verified, _ = data_byte_coverage(data_spans["verified"], ranges)
+    verified = sum(end - start for start, end in clipped_buckets["verified"])
     report.data_conflicting_verified_bytes = verified - report.data_verified_bytes
 
     # Verify info

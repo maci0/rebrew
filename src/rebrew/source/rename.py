@@ -43,7 +43,7 @@ lazy from rebrew.source.rename_ops import (
     redecorated_symbol,
     rename_source_name,
 )
-lazy from rebrew.utils import read_source_text, rel_display_path
+lazy from rebrew.utils import read_source_text, rel_display_path, resolved_path
 
 #: Offending sources named in a rename failure, one line each.
 _RENAME_FAILURE_FILE_LIMIT = 10
@@ -545,10 +545,16 @@ def _plan_function(
     pending_owners: dict[Path, Selection] | None = None,
 ) -> tuple[RenamePlan, dict[str, Any]]:
     """Resolve the function identity, then plan its rename."""
+    from rebrew.catalog.loaders import scan_reversed_dir as _real_scan_reversed_dir
     from rebrew.metadata.functions import get_entry
 
     # A rename reads names and identities, not comparison scores.
-    entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg, similarity=False)
+    if scan_reversed_dir is _real_scan_reversed_dir:
+        entries = scan_reversed_dir(
+            cfg.reversed_dir, cfg=cfg, inventory_only=True, similarity=False
+        )
+    else:
+        entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg, similarity=False)
     identity = _parse_identity(target_ident)
     if identity is not None:
         module, va = identity
@@ -692,21 +698,6 @@ def _plan_source_level(
         dry_run=dry_run,
     )
     if not plan.files:
-        # A retry after the first run landed, under either name: the old
-        # token is gone because the rename is done.
-        landed = plan_symbol_rename(
-            cfg,
-            new_name,
-            new_name,
-            store=KIND_FUNCTION,
-            all_modules=all_modules,
-            comments=comments,
-            dry_run=dry_run,
-        )
-        if landed.files:
-            for change in landed.files:
-                change.old_text = change.new_text
-            return landed, {"module": None, "va": None, "already_named": True}
         error_exit(
             f"Could not find function matching '{old_name}'", json_mode=json_output, kind="usage"
         )
@@ -721,6 +712,17 @@ def _match_functions(cfg: Any, entries: list[Any], target_ident: str) -> list[An
     except ValueError, TypeError, AttributeError:
         rev_rel = Path(cfg.reversed_dir)
     target_norm = unicodedata.normalize("NFC", target_ident)
+    # Hoisted out of the per-entry loop: resolve() walks every path component
+    # with an lstat, and re-deriving the reversed root per entry made a
+    # whole-tree rename match O(entries x depth) identical syscalls.
+    # resolved_path memoizes on lstat identity instead.
+    rev_root = Path(cfg.reversed_dir) if hasattr(cfg, "reversed_dir") else None
+    rev_resolved = resolved_path(rev_root) if rev_root is not None else None
+    root_path = Path(getattr(cfg, "root", None) or "")
+    root_resolved = resolved_path(root_path) if str(root_path) else None
+    # The resolved-absolute form can only match an absolute target spelling;
+    # name/VA targets (the common rename) skip the per-entry lstat entirely.
+    want_absolute = Path(target_norm).is_absolute()
     matches = []
     for e in entries:
         if getattr(e, "is_data", False):
@@ -729,16 +731,25 @@ def _match_functions(cfg: Any, entries: list[Any], target_ident: str) -> list[An
         sym = getattr(e, "symbol", "") or ""
         fp = str(getattr(e, "filepath", "") or "")
         va = getattr(e, "va", 0)
+        if va_ident is not None and va == va_ident:
+            matches.append(e)
+            continue
+        # ASCII spellings are already NFC; normalize only the rest.
         forms = {name, sym, fp, Path(fp).name, f"0x{va:x}", f"0x{va:X}", str(va)}
         if fp:
-            root = Path(getattr(cfg, "root", None) or "")
             forms |= {
                 (rev_rel / fp).as_posix(),
                 str(rev_rel / fp),
-                str((root / rev_rel / fp).resolve()),
             }
-        if target_norm in {unicodedata.normalize("NFC", f) for f in forms if f} or (
-            va_ident is not None and va == va_ident
+            if want_absolute and root_resolved is not None:
+                forms.add(str(resolved_path(root_resolved / rev_rel / fp)))
+            elif want_absolute and rev_resolved is not None:
+                forms.add(str(resolved_path(rev_resolved / fp)))
+        if any(
+            f == target_norm
+            or (f and not f.isascii() and unicodedata.normalize("NFC", f) == target_norm)
+            for f in forms
+            if f
         ):
             matches.append(e)
     return matches
@@ -756,11 +767,17 @@ def _plan_data(
     scaffold_paths: list[Path],
 ) -> tuple[RenamePlan, dict[str, Any]]:
     """Resolve the data identity (row or source global), then plan its rename."""
+    from rebrew.catalog.loaders import scan_reversed_dir as _real_scan_reversed_dir
     from rebrew.metadata.data import load_data_metadata
     from rebrew.utils import preset_module_key
 
     # A rename reads names and identities, not comparison scores.
-    entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg, similarity=False)
+    if scan_reversed_dir is _real_scan_reversed_dir:
+        entries = scan_reversed_dir(
+            cfg.reversed_dir, cfg=cfg, inventory_only=True, similarity=False
+        )
+    else:
+        entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg, similarity=False)
     rows = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     scan_files = {
         (getattr(e, "module", "") or "", getattr(e, "va", 0)): getattr(e, "filepath", "")

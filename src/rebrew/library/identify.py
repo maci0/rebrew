@@ -41,6 +41,7 @@ lazy from rebrew.library.flirt import unstated_marks
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import (
     atomic_write_text,
+    floor_places,
     fold_ident,
     library_header_name,
     pe_name_token,
@@ -163,7 +164,16 @@ class LibCandidate:
         reporting the candidate.
         """
         conf = self.confidence
-        safe_conf = round(conf, 2) if math.isfinite(conf) else 0.0
+        # Floor, not round: the auto-write gate reads ``>= 0.85`` on the
+        # raw confidence, and round(0.8499, 2) == 0.85 would report a
+        # candidate as meeting a gate it did not meet. ``math.isfinite``
+        # raises OverflowError on a huge int past float range (a corrupt
+        # backend row), where flooring would read it as a huge confidence;
+        # the except lane reads it as unmeasured instead.
+        try:
+            safe_conf = floor_places(conf, 2) if math.isfinite(conf) else 0.0
+        except OverflowError:
+            safe_conf = 0.0
         return {
             "va": f"0x{self.va:08x}",
             "name": self.name,
@@ -358,6 +368,9 @@ _DOLPHIN_PREFIXES = (
 )
 
 #: Sig-file stem (minus the _vcN suffix) → canonical module.
+_VC_SUFFIX_RE = re.compile(r"_vc\d+$")
+_ORDINAL_RE = re.compile(r"ordinal_(\d+)")
+
 _SIG_FILE_MODULES = {
     "msvcrt": "MSVCRT",
     "libcmt": "MSVCRT",
@@ -420,13 +433,11 @@ def _module_from_sig_file(filename: str, default: str) -> str:
     NFC name from config must attribute to the same module, and ``straße``
     must match ``STRASSE``.
     """
-    import re
-
     stem = fold_ident(Path(filename).stem)
-    stem = re.sub(r"_vc\d+$", "", stem)
+    stem = _VC_SUFFIX_RE.sub("", stem)
     if stem in _SIG_FILE_MODULES:
         return _SIG_FILE_MODULES[stem]
-    stem = re.sub(r"^lib", "", stem)
+    stem = stem[3:] if stem.startswith("lib") else stem
     if stem in _SIG_FILE_MODULES:
         return _SIG_FILE_MODULES[stem]
     return stem.upper() or default
@@ -441,24 +452,23 @@ def _crt_candidates(cfg: Any) -> list[LibCandidate]:
     except Exception as exc:  # best-effort backend
         console.print(f"[yellow]warning:[/yellow] CRT matching skipped: {exc}")
         return []
-    out: list[LibCandidate] = []
     # Same SOURCE spelling as `rebrew library crt-match --fix-source` (file:line for a
     # parsed definition) — the two tools write the same key for the same match.
     from rebrew.library.crt_match import source_ref
 
-    for m in matches:
-        out.append(
-            LibCandidate(
-                va=m.va,
-                name=m.source.name,
-                module=m.source.module.upper(),
-                modules=(m.source.module.upper(),),
-                kind="crt",
-                confidence=m.confidence,
-                source_ref=source_ref(m.source),
-                source_line=m.source.line,
-            )
+    out: list[LibCandidate] = [
+        LibCandidate(
+            va=m.va,
+            name=m.source.name,
+            module=m.source.module.upper(),
+            modules=(m.source.module.upper(),),
+            kind="crt",
+            confidence=m.confidence,
+            source_ref=source_ref(m.source),
+            source_line=m.source.line,
         )
+        for m in matches
+    ]
     return out
 
 
@@ -617,7 +627,7 @@ def _flirt_candidates(
 
     def candidates(matches: list[dict[str, Any]], source: str, source_module: str) -> None:
         for m in matches:
-            # The first real name: a match's names list `?` last.
+            # ``?`` (unknown) names sort last, so fall back to the first listed.
             first = m["name"] or m["names"][0]
             known = source_module or declared.get(first, default_module)
             libraries = sorted(
@@ -718,7 +728,7 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
             continue
         name, dll = by_slot[slot]
         module = dll.rsplit(".", 1)[0].upper() if dll else infer_module(name, default_module)
-        ordinal = re.fullmatch(r"ordinal_(\d+)", name)
+        ordinal = _ORDINAL_RE.fullmatch(name)
         if ordinal:
             # An import by ordinal carries no name; the import library has one.
             name = ordinal_symbols.get((module, int(ordinal[1])), name)

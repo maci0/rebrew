@@ -45,7 +45,9 @@ def _single(va: int, symbol: str, *, status: str = "STUB") -> str:
 
 def _combined(result: Any) -> str:
     """stdout + stderr; the CLIs split user-facing reports across both."""
-    return result.stdout + result.stderr
+    stdout: str = result.stdout
+    stderr: str = result.stderr
+    return stdout + stderr
 
 
 class TestMergeDryRunIdempotent:

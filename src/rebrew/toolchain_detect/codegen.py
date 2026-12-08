@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import sys
+import threading
 from pathlib import Path
 from typing import Any, cast
 lazy import bisect
@@ -25,6 +26,16 @@ from .tables import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: Bounded memo for ``is_16bit_target`` header reads, keyed by
+#: ``(path, mtime_ns, ctime_ns, size)``; a rebuilt binary re-reads.
+#: ``suggest_profile`` runs on ops worker threads, so the get and the
+#: check-clear-store sequence are one critical section each: unlocked,
+#: two workers can both see full, clear the other's entries, and lose
+#: stores (free-threaded builds also race the dict itself).
+_IS16_CACHE_MAX = 64
+_is16_cache: dict[tuple[str, int, int, int], bool] = {}
+_is16_cache_lock = threading.Lock()
 
 #: Printable-ASCII runs used by ``scan_strings`` (module-level so the
 #: pattern compiles once, not per call site).
@@ -63,9 +74,12 @@ def gcc_era_hint(count_modern: int, count_old: int) -> str:
     total = count_modern + count_old
     if total < 4:
         return ""
-    if count_old >= total * 0.6:
+    # Exact integer cross-multiply (5*n >= 3*total): ``total * 0.6``
+    # converts to binary float, overflowing past float range and
+    # rounding a just-below-60% share onto the threshold at scale.
+    if 5 * count_old >= 3 * total:
         return "pre-8 GCC style (push-arg passing)"
-    if count_modern >= total * 0.6:
+    if 5 * count_modern >= 3 * total:
         return "modern GCC style (accumulate-outgoing-args)"
     return "mixed GCC codegen styles"
 
@@ -573,32 +587,55 @@ def detect_with_pe_meta(path: Path) -> ToolchainInfo | None:
 
 
 def is_16bit_target(info: ToolchainInfo, binary: Path | None) -> bool:
-    """True for a detected x86-16 target or a plain DOS MZ image."""
+    """True for a detected x86-16 target or a plain DOS MZ image.
+
+    The header read is memoised on ``(path, mtime_ns, ctime_ns, size)``:
+    ``suggest_profile`` is called per detection pass over the same binary,
+    and the cached ``load_binary`` object already identifies the file the
+    same way.  A stat failure is not cached (the read below reports it).
+    """
     if info.arch == "x86_16":
         return True
     if binary is None:
         return False
     if isinstance(binary, str):
         binary = Path(binary)
+    cache_key: tuple[str, int, int, int] | None = None
+    try:
+        stat = binary.stat()
+        cache_key = (str(binary), stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+        with _is16_cache_lock:
+            hit = _is16_cache.get(cache_key)
+        if hit is not None:
+            return hit
+    except OSError:
+        pass
     try:
         with binary.open("rb") as handle:
             head = handle.read(0x40)
             if len(head) < 2 or head[:2] != b"MZ":
-                return False
-            if len(head) < 0x40:
+                result = False
+            elif len(head) < 0x40:
                 # Too short for e_lfanew: a truncated DOS image, not a PE.
-                return True
-            e_lfanew = int.from_bytes(head[0x3C:0x40], "little")
-            handle.seek(e_lfanew)
-            signature = handle.read(4)
+                result = True
+            else:
+                e_lfanew = int.from_bytes(head[0x3C:0x40], "little")
+                handle.seek(e_lfanew)
+                signature = handle.read(4)
+                # A PE carries the "PE\0\0" signature at e_lfanew — it is NOT
+                # 16-bit.  Only NE (16-bit Windows) and plain DOS MZ executables are.
+                result = signature != b"PE\x00\x00"
     except OSError as exc:
         # Reporting an unreadable binary as "not 16-bit" recommends a 32-bit
         # profile for a 16-bit target and init --guess-compiler writes it.
         logger.warning("cannot read %s, 16-bit detection skipped: %s", binary, exc)
         return False
-    # A PE carries the "PE\0\0" signature at e_lfanew — it is NOT
-    # 16-bit.  Only NE (16-bit Windows) and plain DOS MZ executables are.
-    return signature != b"PE\x00\x00"
+    if cache_key is not None:
+        with _is16_cache_lock:
+            if len(_is16_cache) >= _IS16_CACHE_MAX:
+                _is16_cache.clear()
+            _is16_cache[cache_key] = result
+    return result
 
 
 _ORIG_RUN_PROCESS_GROUP = run_process_group

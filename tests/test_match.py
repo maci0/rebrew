@@ -439,6 +439,87 @@ class TestGAReplay:
 
         assert snapshots[0] == snapshots[1] == snapshots[2] == snapshots[3]
 
+    def test_threaded_pool_matches_serial_run_byte_for_byte(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``num_jobs > 1`` must replay the ``num_jobs=1`` run exactly.
+
+        The completion-order test above varies only the threaded runs
+        among themselves: a pool that collects in completion order, drops
+        the odd tail member, or scores a member twice would still agree
+        with itself while diverging from the serial run. Five members
+        (odd tail past four workers) with per-source fitness and a
+        reversed finish order; result, population, RNG state, best.c and
+        checkpoint bytes must match the serial run, the threaded run must
+        compile exactly the serial run's sources, and it must really use
+        worker threads (else it compares the serial path with itself).
+        """
+        from rebrew.matcher import BuildResult
+
+        population = [f"int f(void) {{ return {i}; }}" for i in range(5)]
+        snapshots: list[tuple[Any, ...]] = []
+        serial_compiled: list[str] = []
+        for jobs in (1, 4):
+            ga = _make_ga(tmp_path / f"jobs{jobs}", num_jobs=jobs, num_generations=5, pop_size=5)
+            ga.population = list(population)
+            compiled: list[str] = []
+            worker_threads: set[int] = set()
+            lock = threading.Lock()
+            main_thread = threading.get_ident()
+
+            def _compile(
+                src: str,
+                _compiled: list[str] = compiled,
+                _lock: threading.Lock = lock,
+                _threads: set[int] = worker_threads,
+            ) -> BuildResult:
+                with _lock:
+                    _compiled.append(src)
+                    _threads.add(threading.get_ident())
+                # Later seed members finish first: completion != submission.
+                # Mutated sources carry no seed index; hash them to a lane.
+                tail = src.removeprefix("int f(void) { return ").removesuffix("; }")
+                idx = int(tail) if tail.isdigit() else sum(src.encode()) % len(population)
+                time.sleep(max(0, len(population) - 1 - idx) * 0.002)
+                # Fitness stays above the exact threshold on every lane, so
+                # all five generations run; idx orders the best member.
+                return BuildResult(ok=True, obj_bytes=b"\x90", fitness=100.0 + float(idx))
+
+            monkeypatch.setattr(ga, "compile_source", _compile)
+            with ga:
+                result = ga.run()
+                # Checkpoint bytes minus args_hash: it folds num_jobs by
+                # design, so it differs between the two runs legitimately;
+                # every search field must still match byte for byte.
+                import json as _json
+
+                ckpt = _json.loads((ga.out_dir / "checkpoints" / "_f.json").read_text())
+                ckpt.pop("args_hash", None)
+                snapshots.append(
+                    (
+                        result,
+                        list(ga.population),
+                        ga.rng.getstate(),
+                        (ga.out_dir / "best.c").read_bytes(),
+                        _json.dumps(ckpt, sort_keys=True).encode(),
+                    )
+                )
+            if jobs == 1:
+                serial_compiled = list(compiled)
+            if jobs > 1:
+                assert worker_threads - {main_thread}, "threaded run used no worker threads"
+                # The fitness memo dedupes repeat elites, so the threaded
+                # run compiles exactly the serial run's sources, in count:
+                # a dropped or doubled submission breaks the count.
+                assert len(compiled) == len(serial_compiled)
+                assert sorted(compiled) == sorted(serial_compiled)
+                assert snapshots[1] == snapshots[0]
+
+        # Sanity: the serial run really wrote artifacts (else both snapshots trivial).
+        assert snapshots[0][0] is not None
+        assert snapshots[0][3]
+        assert snapshots[0][4]
+
 
 class TestGAVirtualClockReplay:
     """``run(clock=)`` is the whole time budget seam: a replay driven by a
@@ -677,6 +758,30 @@ class TestGAMutationRateRamp:
         ga.stagnant_gens = 100
         assert ga._effective_mutation_prob() == _MUTATION_PROB_MAX
 
+    @pytest.mark.parametrize(
+        ("given", "expected"),
+        [
+            (float("nan"), 0.0),
+            (float("-inf"), 0.0),
+            (-1.0, 0.0),
+            (True, 0.0),
+            (2.0, 1.0),
+            (float("inf"), 1.0),
+            (10**400, 1.0),
+            (0.5, 0.5),
+        ],
+    )
+    def test_probabilities_clamp_to_unit_interval(
+        self, tmp_path: Path, given: float, expected: float
+    ) -> None:
+        from rebrew.matching.ga import _clamp_probability
+
+        assert _clamp_probability(given) == expected
+        ga = _make_ga(tmp_path, mutation_prob=given, crossover_prob=given)
+        assert ga.mutation_prob == expected
+        assert ga.crossover_prob == expected
+        assert 0.0 <= ga._effective_mutation_prob() <= 1.0
+
 
 class TestGAStagnationRestart:
     """A flat search reseeds part of its population instead of stopping."""
@@ -776,7 +881,7 @@ class TestRunAllBatch:
         dry_run: bool = False,
         json_output: bool = False,
         min_size: int = 0,
-        max_size: int = 9999,
+        max_size: int | None = None,
         filter_str: str = "",
         max_stubs: int = 0,
         skip_recent_hours: int = 0,
@@ -834,6 +939,40 @@ class TestRunAllBatch:
         assert [item["symbol"] for item in data["items"]] == ["a.c", "b.c"][:expected_count]
         if expected_count == 2:
             assert data["items"][1]["size"] == 200
+
+    @pytest.mark.parametrize(
+        ("max_size", "expected"),
+        [(None, ["a.c", "b.c", "c.c"]), ("20000", ["a.c", "b.c"]), ("100", ["a.c"])],
+    )
+    def test_cli_max_size_bounds_at_every_value(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        max_size: str | None,
+        expected: list[str],
+    ) -> None:
+        import json
+
+        from typer.testing import CliRunner
+
+        from rebrew.matching.cli import app
+
+        stubs = [
+            self._stub("a.c", "0x10001000", 100),
+            self._stub("b.c", "0x10001010", 15000),
+            self._stub("c.c", "0x10001020", 30000),
+        ]
+        monkeypatch.setattr("rebrew.matching.run.find_all_stubs", lambda *a, **k: stubs)
+        cfg = self._cfg(tmp_path)
+        cfg.default_jobs = 1
+        monkeypatch.setattr("rebrew.matching.cli.require_config", lambda **kw: cfg)
+        args = ["batch", "--dry-run", "--json"]
+        if max_size is not None:
+            args += ["--max-size", max_size]
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code == 0, result.output
+        items = json.loads(result.stdout)["items"]
+        assert [item["symbol"] for item in items] == expected
 
     def test_size_and_string_filters(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
@@ -1082,13 +1221,13 @@ class TestRunAllBatch:
         self._run(self._cfg(tmp_path), json_output=True, now=lambda: stamp)
         assert [r["ts"] for r in recorded] == [stamp.isoformat()] * 2
 
-    def test_run_log_stamp_honors_source_date_epoch(
+    def test_run_log_stamp_is_the_wall_clock_under_a_build_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A single seed plus SOURCE_DATE_EPOCH replays a run byte-for-byte:
-        the stamp falls back to the reproducible-builds epoch already
-        honored by the compiler paths, without threading ``now=`` through
-        every batch driver."""
+        """The run log records when a run happened: ``SOURCE_DATE_EPOCH`` pins
+        build outputs, not this stamp."""
+        from datetime import UTC, datetime
+
         stubs = [self._stub("f1.c")]
         monkeypatch.setattr("rebrew.matching.run.find_all_stubs", lambda *a, **k: stubs)
         monkeypatch.setattr(
@@ -1098,16 +1237,17 @@ class TestRunAllBatch:
         recorded: list[dict[str, Any]] = []
         monkeypatch.setattr("rebrew.matcher.record_ga_run", lambda root, **kw: recorded.append(kw))
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+        before = datetime.now(UTC)
         self._run(self._cfg(tmp_path), json_output=True)
-        assert [r["ts"] for r in recorded] == ["1970-01-01T00:00:00+00:00"]
+        (record,) = recorded
+        assert datetime.fromisoformat(record["ts"]) >= before
 
-    def test_skip_recent_window_honors_source_date_epoch(
+    def test_skip_recent_window_ends_at_the_wall_clock_under_source_date_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The ``--skip-recent`` window must end at the same epoch the stamps
-        honor, or a replay under one seed plus ``SOURCE_DATE_EPOCH`` keeps a
-        different stub set than the first run: the record stamped at the
-        epoch is 'now' under the epoch, not ancient under the wall clock."""
+        """``SOURCE_DATE_EPOCH`` pins build outputs, not a runtime window: with
+        it set and no *now*, the ``--skip-recent`` window still ends at the
+        wall clock, so a record stamped at 1970 is not recent."""
         from rebrew.matching.run import _filter_recently_run
 
         runs = tmp_path / ".rebrew" / "ga_runs.jsonl"
@@ -1119,15 +1259,14 @@ class TestRunAllBatch:
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
         stubs = [self._stub("a.c"), self._stub("b.c", "0x10001010")]
         kept = _filter_recently_run(stubs, self._cfg(tmp_path), 24, True)
-        assert [s.symbol for s in kept] == ["b.c"]
+        assert [s.symbol for s in kept] == ["a.c", "b.c"]
 
-    def test_single_ga_elapsed_honors_source_date_epoch(
+    def test_single_ga_elapsed_is_measured_under_source_date_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """Seed+epoch replay: the JSON payload's ``elapsed_sec`` is wall-clock
-        under the default clock, so two replays of one seed differed in that
-        field alone (stamps/checkpoint already pin). Under an epoch with no
-        injected clock it reports 0.0; without an epoch it reports the run."""
+        """``elapsed_sec`` is a duration, which the wall-clock epoch does not
+        fix: under ``SOURCE_DATE_EPOCH`` with no injected clock it is still the
+        measured run, never a 0.0 a reader cannot tell from an instant run."""
         from rebrew.matching.run import run_single_ga
 
         class FakeGA:
@@ -1192,7 +1331,7 @@ class TestRunAllBatch:
             return json.loads(out.strip().splitlines()[-1])
 
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
-        assert _payload()["elapsed_sec"] == 0.0
+        assert _payload()["elapsed_sec"] == 12.34
         monkeypatch.delenv("SOURCE_DATE_EPOCH")
         assert _payload()["elapsed_sec"] == 12.34
 
@@ -1980,7 +2119,7 @@ class TestFindSizeMismatch:
             timeout_min=5,
             dry_run=False,
             min_size=0,
-            max_size=9999,
+            max_size=None,
             filter_str="",
             near_miss=False,
             improve=False,
@@ -2056,6 +2195,7 @@ class TestResolveBuildParamsVATargeting:
                 False,
             )
         assert exc.value.exit_code == 2
+        assert "No annotation for VA 0x1000a010" in exc.value.message  # type: ignore[attr-defined]
 
     def test_va_no_match_allowed_with_symbol(self, tmp_path: Path, monkeypatch: Any) -> None:
         """An explicit --symbol is a deliberate override — VA mismatch is allowed."""

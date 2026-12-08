@@ -1,6 +1,7 @@
 """Cold metadata reads keep isolation, and the perf10 metadata benchmarks measure real work."""
 
 import json
+import sys
 from types import SimpleNamespace
 from typing import Any, override
 lazy from pathlib import Path
@@ -12,6 +13,149 @@ from rebrew.metadata.bindings import iter_source_bindings
 from rebrew.metadata.document import parse_metadata_doc
 from rebrew.metadata.functions import clear_metadata_cache, load_metadata, save_metadata
 from tools import bench_perf10_metadata as bench
+
+
+def test_main_refuses_current_row_with_unrecomputable_median(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake(digest: str) -> Any:
+        def _fake() -> dict[str, Any]:
+            return {
+                "cpu_seconds_median": 0.01,
+                "cpu_samples": [10.0, 10.0, 10.0],
+                "wall_seconds_median": 0.01,
+                "wall_samples": [10.0, 10.0, 10.0],
+                "output_sha256": digest,
+            }
+
+        return _fake
+
+    monkeypatch.setattr(
+        bench,
+        "_BENCHES",
+        {
+            "metadata_cold_load_validate": fake(
+                bench.EXPECTED_DIGEST["metadata_cold_load_validate"]
+            ),
+            "binding_resolution_inventory": fake(
+                bench.EXPECTED_DIGEST["binding_resolution_inventory"]
+            ),
+        },
+    )
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "samples do not recompute its median" in capsys.readouterr().err
+
+
+def test_main_refuses_unpinned_current_output(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake(digest: str) -> Any:
+        def _fake() -> dict[str, Any]:
+            return {
+                "cpu_seconds_median": 1.0,
+                "cpu_samples": [0.9, 1.0, 1.1],
+                "wall_seconds_median": 1.0,
+                "wall_samples": [0.9, 1.0, 1.1],
+                "output_sha256": digest,
+            }
+
+        return _fake
+
+    monkeypatch.setattr(
+        bench,
+        "_BENCHES",
+        {
+            "metadata_cold_load_validate": fake("deadbeef"),
+            "binding_resolution_inventory": fake(
+                bench.EXPECTED_DIGEST["binding_resolution_inventory"]
+            ),
+        },
+    )
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "pinned output_sha256" in capsys.readouterr().err
+
+
+def test_main_compare_exits_nonzero_on_planted_slowdown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Planted slowdown end to end: baseline tight at 1s, current row
+    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
+    # its verdicts to exit 0 would pass a doubled median unseen.
+    import hashlib
+    import platform as _platform
+
+    tight_old = [0.9, 1.0, 1.1]
+    tight_new = [1.9, 2.0, 2.1]
+
+    def fake(digest: str) -> Any:
+        def _fake() -> dict[str, Any]:
+            return {
+                "cpu_seconds_median": 2.0,
+                "cpu_samples": tight_new,
+                "wall_seconds_median": 2.0,
+                "wall_samples": tight_new,
+                "child_cpu_samples": [0.0] * len(tight_new),
+                "output_sha256": digest,
+            }
+
+        return _fake
+
+    monkeypatch.setattr(
+        bench,
+        "_BENCHES",
+        {
+            "metadata_cold_load_validate": fake(
+                bench.EXPECTED_DIGEST["metadata_cold_load_validate"]
+            ),
+            "binding_resolution_inventory": fake(
+                bench.EXPECTED_DIGEST["binding_resolution_inventory"]
+            ),
+        },
+    )
+    own = Path(bench.__file__ or "")
+    fp = hashlib.sha256()
+    fp.update(own.read_bytes())
+    fp.update(own.with_name("bench_hotpaths.py").read_bytes())
+
+    def _row(digest: str) -> dict[str, Any]:
+        return {
+            "cpu_seconds_median": 1.0,
+            "cpu_samples": tight_old,
+            "wall_seconds_median": 1.0,
+            "wall_samples": tight_old,
+            "child_cpu_samples": [0.0] * len(tight_old),
+            "output_sha256": digest,
+        }
+
+    baseline = {
+        "benchmark_sha256": fp.hexdigest(),
+        "build_mode": bench.BUILD_MODE,
+        "native_threads": 1,
+        "hash_randomization": bench.HASH_RANDOMIZATION,
+        "hash_seed": bench.HASH_SEED,
+        "child_cpu_counted": bench._child_cpu_counted(),
+        "clock": bench.CLOCK,
+        "platform": _platform.platform(),
+        "python": sys.version,
+        "workloads": {
+            "metadata_cold_load_validate": _row(
+                bench.EXPECTED_DIGEST["metadata_cold_load_validate"]
+            ),
+            "binding_resolution_inventory": _row(
+                bench.EXPECTED_DIGEST["binding_resolution_inventory"]
+            ),
+        },
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["bench", "--compare", str(report)])
+    assert bench.main() == 1
 
 
 def _project(root: Path, backend: str) -> None:
@@ -119,7 +263,8 @@ class TestColdLoadIsolation:
                     retained.append(doc)
                     return validate(doc) if validate else None
 
-                doc = super().read(description, **{**kwargs, "validate": keep})
+                kwargs["validate"] = keep
+                doc = super().read(description, **kwargs)
                 retained.append(doc)
                 return doc
 
@@ -252,11 +397,28 @@ class TestBenchmarkWorkloads:
     def test_cli_emits_one_document_with_both_workloads(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setattr(bench, "SAMPLES", 2)
+        # ``MIN_COMPARE_SAMPLES`` (3) is the smallest verdictable spread.
+        monkeypatch.setattr(bench, "SAMPLES", 3)
         monkeypatch.setattr(bench, "LOAD_MAIN_ROWS", 60)
         monkeypatch.setattr(bench, "LOAD_DROPIN_ROWS", 10)
         monkeypatch.setattr(bench, "LOAD_SOURCE_DEFINITIONS", 5)
         monkeypatch.setattr(bench, "BIND_SOURCES", 12)
+        # Shrunk fixtures digest differently: pin to this test's fixtures.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as _tmp:
+            _load = bench.build_load_fixture(Path(_tmp))
+            _broot = Path(_tmp) / "b"
+            _broot.mkdir()
+            _bind, _ = bench.build_binding_fixture(_broot)
+        monkeypatch.setattr(
+            bench,
+            "EXPECTED_DIGEST",
+            {
+                "metadata_cold_load_validate": _load.expected["digest"],
+                "binding_resolution_inventory": _bind.expected["digest"],
+            },
+        )
         monkeypatch.setattr("sys.argv", ["bench", "--json"])
         assert bench.main() == 0
         report = json.loads(capsys.readouterr().out)
@@ -265,7 +427,7 @@ class TestBenchmarkWorkloads:
             "binding_resolution_inventory",
         }
         for row in report["workloads"].values():
-            assert len(row["cpu_samples"]) == len(row["wall_samples"]) == 2
+            assert len(row["cpu_samples"]) == len(row["wall_samples"]) == 3
             assert row["cache_state"] and row["dimensions"]
 
     def test_binding_reset_clears_data_index(self, tmp_path: Path) -> None:
@@ -310,7 +472,7 @@ class TestParsedMemberReset:
             parses += 1
             return orig_load(path, raw)
 
-        files._load_member = counting_load
+        vars(files)["_load_member"] = counting_load
         try:
             shutil.rmtree(root / ".rebrew", ignore_errors=True)
             _fully_cold(root)
@@ -355,7 +517,7 @@ class TestColdLoadCopyBudget:
         deepcopies = 0
         doc_clones = 0
         orig_deepcopy = copy.deepcopy
-        orig_doc_clone = document.clone_plain
+        orig_doc_clone = document.__dict__["clone_plain"]
 
         def count_deepcopy(x: Any, *args: Any, **kwargs: Any) -> Any:
             nonlocal deepcopies
@@ -402,8 +564,8 @@ class TestColdLoadCopyBudget:
 
         file_clones = 0
         doc_clones = 0
-        orig_file_clone = files.clone_plain
-        orig_doc_clone = document.clone_plain
+        orig_file_clone = files.__dict__["clone_plain"]
+        orig_doc_clone = document.__dict__["clone_plain"]
 
         def count_file_clone(x: Any) -> Any:
             nonlocal file_clones

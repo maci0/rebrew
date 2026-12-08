@@ -139,8 +139,8 @@ selected library.  MSVC uses `/IZ:`, the wine drive prefix.  There is no lib
 path: `Library.get_include_path` returns only `include/`, and decomp.me never
 links.  Headers alone are sufficient for object-level comparison.
 
-The reviewed configuration used two header-only mirrors with no declared
-license:
+The reviewed configuration used two header-only repositories (three pinned
+branches) with no declared license:
 
 | Repo | Branch | Pinned commit | Covers |
 |---|---|---|---|

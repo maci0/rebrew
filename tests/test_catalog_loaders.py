@@ -60,14 +60,14 @@ class TestLoadFunctionStructure:
         """The decoded payload is memoized: a second load reads the file once total."""
         p = tmp_path / "function_structure.json"
         p.write_text(json.dumps([{"va": "0x10001000", "size": 64, "name": "a"}]), encoding="utf-8")
-        real_read = Path.read_text
+        real_read = Path.read_bytes
         reads: list[Path] = []
 
-        def counting_read(self: Path, *a: Any, **kw: Any) -> str:
+        def counting_read(self: Path, *a: Any, **kw: Any) -> bytes:
             reads.append(self)
             return real_read(self, *a, **kw)
 
-        monkeypatch.setattr(Path, "read_text", counting_read)
+        monkeypatch.setattr(Path, "read_bytes", counting_read)
         assert len(load_function_structure(p)) == 1
         assert len(load_function_structure(p)) == 1
         assert reads == [p]
@@ -236,7 +236,13 @@ class TestScanReversedDirLibraryHeaders:
             metadata_dir=tmp_path, module="SERVER", source_ext=".c", reversed_dir=src
         )
         entries = scan_reversed_dir(src, cfg=cfg)
-        assert any(e.va == 0x1000 and e.kind == "LIBRARY" for e in entries)
+        got = [e for e in entries if e.va == 0x1000]
+        # Exactly one LIBRARY row, carrying the store's identity — not
+        # merely "some entry at this VA with this kind" (a duplicate or a
+        # FUNCTION-kind row for the same VA would pass `any(...)`).
+        assert len(got) == 1
+        assert got[0].kind == "LIBRARY"
+        assert got[0].symbol == "_fflush"
 
     def test_library_rows_load_without_header(self, tmp_path: Path) -> None:
         """A migrated library row names a header that no longer exists."""
@@ -423,7 +429,23 @@ class TestScanReversedDirStoreReads:
             checked.append(entry)
             return 97.5
 
-        monkeypatch.setattr(verify_hash, "current_similarity", current_similarity)
+        def similarity_checker(_cfg: Any) -> Any:
+            # Match the real _SimilarityChecker protocol: scan_reversed_dir
+            # uses it as a context manager (`with similarity_checker(cfg)
+            # as check`), and a bare callable stub diverged from it.
+            class _StubChecker:
+                def __enter__(self) -> Any:
+                    return self
+
+                def __exit__(self, *exc: object) -> None:
+                    return None
+
+                def __call__(self, entry: dict[str, Any]) -> float:
+                    return current_similarity(_cfg, entry)
+
+            return _StubChecker()
+
+        monkeypatch.setattr(verify_hash, "similarity_checker", similarity_checker)
         assert [e.similarity for e in scan_reversed_dir(src, cfg=cfg)] == [97.5]
         checked.clear()
         assert [e.similarity for e in scan_reversed_dir(src, cfg=cfg, similarity=False)] == [None]
@@ -557,7 +579,7 @@ class TestCachedFunctionList:
     def test_by_va_caller_mutation_does_not_poison_cache(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The VA map is handed out by copy: one caller adding or dropping a
+        """The VA map is handed out read-only: one caller adding or dropping a
         VA must not corrupt the shared cache other threads read."""
         from types import SimpleNamespace
 
@@ -573,8 +595,10 @@ class TestCachedFunctionList:
         )
         cfg = SimpleNamespace(reversed_dir=str(tmp_path))
         first = loaders_mod.cached_function_by_va(cfg)
-        first[0xDEAD] = {"va": 0xDEAD}
-        first.pop(0x1000)
+        with pytest.raises(TypeError):
+            first[0xDEAD] = {"va": 0xDEAD}  # type: ignore[index]
+        with pytest.raises(AttributeError):
+            first.pop(0x1000)  # type: ignore[attr-defined]
         second = loaders_mod.cached_function_by_va(cfg)
         assert 0x1000 in second
         assert 0xDEAD not in second

@@ -100,6 +100,7 @@ lazy from rebrew.utils import (
     EXECUTION_BACKEND_ERROR,
     load_tomllib,
 )
+lazy from rebrew.utils import available_cpus as _available_cpus
 lazy from rebrew.workspace import walk_up_to_root
 
 _as_bool = as_bool
@@ -143,8 +144,8 @@ class ProjectConfig:
 
     # --- target fields ---
     target_binary: Path = field(default_factory=lambda: Path())
-    binary_format: str = "pe"  # "pe", "elf", "macho"
-    arch: str = "x86_32"  # "x86_32", "x86_64", etc.
+    binary_format: str = "pe"  # "pe", "elf", "macho", "ne", "mz" (see KNOWN_FORMATS)
+    arch: str = "x86_32"  # any ARCH_PRESETS key, e.g. "x86_32", "x86_64"
 
     # --- per-target sources ---
     reversed_dir: Path = field(default_factory=lambda: Path())
@@ -205,8 +206,8 @@ class ProjectConfig:
     """Base URL of the recompile compile service (e.g. ``http://localhost:8000``).
 
     When set, every compile routes through ``POST /api/v1/compile`` instead
-    of local docker images. Assembly output can be requested separately.
-    Empty (the default) keeps local docker execution.
+    of the local backend (docker by default). Assembly output can be
+    requested separately. Empty (the default) keeps local execution.
     """
     recompile_url_from_project: bool = False
     """Whether :attr:`recompile_url` came from ``[compiler] recompile_url``.
@@ -1228,11 +1229,9 @@ def load_config(
     cfg = ProjectConfig(
         root=root,
         target_name=target or "",
-        # target
         target_binary=bin_path,
         binary_format=fmt_val,
         arch=arch_name,
-        # sources
         reversed_dir=reversed_dir,
         shared_dir=shared_dir,
         bin_dir=bin_dir,
@@ -1513,6 +1512,14 @@ def load_config(
         raise ConfigError(str(exc)) from exc
 
     cfg.validate()
+    # Affinity cap: a pinned process (taskset/cgroup cpuset) still reads the
+    # project default of 4+ bands from os.cpu_count-sized defaults, running
+    # more compile/GA workers than cores it may use. ``available_cpus``
+    # reads sched_getaffinity/process_cpu_count. An explicit operator
+    # --jobs still wins at the call site; only the loaded default clamps.
+    affinity = _available_cpus()
+    cfg.default_jobs = min(cfg.default_jobs, affinity)
+    cfg.recompile_concurrency = min(cfg.recompile_concurrency, affinity)
     limit = worker_jobs_limit()
     if limit is not None:
         cfg.default_jobs = min(cfg.default_jobs, limit)

@@ -7,6 +7,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 lazy import hashlib
@@ -90,6 +91,8 @@ app = typer.Typer(
 
 
 _AGENTS_MD_TEMPLATE = Path(__file__).parent / "AGENTS.md.template"
+_NON_SLUG_RE = re.compile(r"[^a-z0-9_]+")
+_MSVC_PROFILE_RE = re.compile(r"msvc-(ppc-)?(\d+)\.")
 
 # Everything from this line to the end of AGENTS.md belongs to the project:
 # a refresh renders the template above it and keeps the rest verbatim.
@@ -164,10 +167,11 @@ def warn_profile_mismatch(profile: str, binary_format: str, arch: str) -> None:
     registry-merged defaults so newly added 16-bit profiles (borland-3.1,
     watcom-2.0-win16, ...) are covered automatically instead of a hardcoded list.
     """
-    profile_arch = profile_defaults().get(profile, {}).get("arch", "")
+    defaults = profile_defaults()
+    profile_arch = defaults.get(profile, {}).get("arch", "")
     if not profile_arch:
         return
-    _bitness_16 = {name for name, cfg in profile_defaults().items() if cfg.get("arch") == "x86_16"}
+    _bitness_16 = {name for name, cfg in defaults.items() if cfg.get("arch") == "x86_16"}
     if arch == "x86_16" and profile not in _bitness_16:
         msg = (
             f"detected a 16-bit binary ({binary_format}/{arch}) but profile "
@@ -256,6 +260,28 @@ def _iter_skill_tree_files(root: Path) -> list[Path]:
     return found
 
 
+#: Packaged skill bytes, read once per process: ``agent_skill_files`` runs
+#: on every lint scaffold check and every refresh, and the packaged tree
+#: (23 files, ~244K) does not change under a running process.  User
+#: ``REBREW_SKILLS_DIR`` overlays are still read fresh on every call, so an
+#: edited community skill is picked up without a restart.  Guarded by a
+#: lock because lint may check targets concurrently.
+_PACKAGED_SKILL_CACHE_LOCK = threading.Lock()
+_PACKAGED_SKILL_CACHE: dict[str, bytes] | None = None
+
+
+def _packaged_skill_files() -> dict[str, bytes]:
+    """Packaged skill bytes by relative path, memoized for this process."""
+    global _PACKAGED_SKILL_CACHE
+    with _PACKAGED_SKILL_CACHE_LOCK:
+        if _PACKAGED_SKILL_CACHE is None:
+            _PACKAGED_SKILL_CACHE = {
+                src.relative_to(_AGENT_SKILLS_SRC).as_posix(): src.read_bytes()
+                for src in _iter_skill_tree_files(_require_packaged_asset(_AGENT_SKILLS_SRC))
+            }
+        return dict(_PACKAGED_SKILL_CACHE)
+
+
 def agent_skill_files(target_name: str) -> dict[str, bytes]:
     """Expected ``.agents/skills`` contents: relative path -> bytes.
 
@@ -268,9 +294,7 @@ def agent_skill_files(target_name: str) -> dict[str, bytes]:
     packaged one — the same overlay semantics ``rebrew skills list`` serves),
     then the ``<target>`` substitution over ``.md`` files.  One source of truth
     for the initial copy and a later refresh/check."""
-    files: dict[str, bytes] = {}
-    for src in _iter_skill_tree_files(_require_packaged_asset(_AGENT_SKILLS_SRC)):
-        files[src.relative_to(_AGENT_SKILLS_SRC).as_posix()] = src.read_bytes()
+    files: dict[str, bytes] = _packaged_skill_files()
 
     from rebrew.skills import parse_frontmatter, read_skill_md, safe_skill_name, user_skills_dir
 
@@ -629,7 +653,7 @@ def _binary_stem_target(binary_name: str) -> str | None:
     (``日本語.exe``) yields ``None`` so the caller keeps its own default
     rather than being offered a name that is not the binary's.
     """
-    stem = re.sub(r"[^a-z0-9_]+", "_", ascii_slug(Path(binary_name).stem)).strip("_")
+    stem = _NON_SLUG_RE.sub("_", ascii_slug(Path(binary_name).stem)).strip("_")
     return stem or None
 
 
@@ -1075,11 +1099,13 @@ def _refresh_agents(
     stale = _stale_scaffold_files(cwd, expected, manifest)
 
     if check or dry_run:
-        drift: list[dict[str, str]] = [
-            {"path": rel, "reason": "missing" if not (cwd / rel).is_file() else "differs"}
-            for rel, want in expected.items()
-            if not (cwd / rel).is_file() or (cwd / rel).read_bytes() != want
-        ]
+        drift: list[dict[str, str]] = []
+        for rel, want in expected.items():
+            path = cwd / rel
+            if not path.is_file():
+                drift.append({"path": rel, "reason": "missing"})
+            elif path.read_bytes() != want:
+                drift.append({"path": rel, "reason": "differs"})
         drift += [{"path": rel, "reason": reason} for rel, reason in stale]
         if json_output:
             report: dict[str, Any] = {"drift": drift, "count": len(drift)}
@@ -1152,7 +1178,7 @@ def _render_agents_md(
     existing one), so a renamed profile or a template change reaches projects
     already on disk without hand-editing a generated file.
     """
-    msvc = re.match(r"msvc-(ppc-)?(\d+)\.", compiler_profile)
+    msvc = _MSVC_PROFILE_RE.match(compiler_profile)
     if compiler_profile == "delphi-1.0":
         constraints = DELPHI16_CONSTRAINTS
     elif msvc is not None:
@@ -1289,6 +1315,8 @@ def main(
     """Initialize a new rebrew project in the current directory.
 
     Creates a rebrew-project.toml configuration, an AGENTS.md for project workflows, and the necessary directory structure for decompilation.
+
+    A rerun in an initialized directory succeeds without writing only when the project already has the requested target with the same binary and toolchain; otherwise it exits 2.
     """
     cwd = Path.cwd()
     toml_path = cwd / "rebrew-project.toml"
@@ -1337,8 +1365,40 @@ def main(
             existing_toml = None
         if existing_toml is None:
             error_exit(f"A rebrew-project.toml already exists in {cwd}", json_mode=json_output)
+        # Converge only when the project already has what was asked; anything
+        # else is a different project, refused as before reruns converged.
+        targets = existing_toml.get("targets")
+        existing = targets.get(target_name) if isinstance(targets, dict) else None
+        binary = f"original/{binary_name}"
+        mismatch = None
+        toolchain = None
+        if not isinstance(existing, dict):
+            mismatch = f"target {target_name!r} is not defined"
+        else:
+            target_compiler = existing.get("compiler")
+            compiler = existing_toml.get("compiler")
+            toolchain = (
+                target_compiler.get("profile") if isinstance(target_compiler, dict) else None
+            ) or (compiler.get("profile") if isinstance(compiler, dict) else None)
+            if existing.get("binary") != binary:
+                mismatch = f"binary {binary!r} differs from {existing.get('binary')!r}"
+            elif not guess_compiler and toolchain != compiler_profile:
+                mismatch = f"toolchain {compiler_profile!r} differs from {toolchain!r}"
+        if mismatch is not None:
+            error_exit(
+                f"A rebrew-project.toml already exists in {cwd} and does not match: {mismatch}",
+                json_mode=json_output,
+            )
         if json_output:
-            json_print({"already_initialized": True, "path": str(toml_path), "target": target_name})
+            json_print(
+                {
+                    "already_initialized": True,
+                    "path": str(toml_path),
+                    "target": target_name,
+                    "binary": binary,
+                    "toolchain": toolchain,
+                }
+            )
         else:
             console.print(f"[green]Already initialized:[/green] {toml_path} exists; nothing to do.")
             console.print(

@@ -227,11 +227,11 @@ class TestRunStackCmp:
         )
         calls = []
 
-        def resolve(*args, **kwargs):
+        def resolve(*args: object, **kwargs: object) -> SimpleNamespace:
             calls.append("resolve")
             return params
 
-        def compile_(*args, **kwargs):
+        def compile_(*args: object, **kwargs: object) -> SimpleNamespace:
             calls.append("compile")
             return SimpleNamespace(ok=True, obj_bytes=bytes.fromhex("20d04de2"), error_msg="")
 
@@ -244,10 +244,8 @@ class TestRunStackCmp:
         assert arch in result.stderr and "x86" in result.stderr
         assert calls == []
 
-    def _patch(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, obj_bytes: bytes
-    ) -> SimpleNamespace:
-        import rebrew.matching.cli
+    def _patch(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, obj_bytes: bytes) -> Path:
+        import rebrew.matching.sweep
 
         cfg = SimpleNamespace(arch="x86_32", compile_timeout=None)
         src = tmp_path / "f.c"
@@ -319,6 +317,9 @@ class TestRunStackCmp:
         )
         result = CliRunner().invoke(app, [str(src)])
         assert result.exit_code == EXIT_ERROR
+        # Exit code alone also passes when the CLI blames the wrong step
+        # (e.g. frame analysis on empty bytes): pin the compiler failure.
+        assert "cl.exe failed" in result.stderr
 
 
 class TestLeaDestination:

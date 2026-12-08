@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 lazy from collections.abc import Iterator
 
 import typer
@@ -14,6 +14,10 @@ from rebrew.app.builtins import BUILTIN_COMPONENTS, DOMAIN_COMPONENTS
 from rebrew.app.main import app
 from rebrew.cli import SOURCE_HELP
 from rebrew.metadata.document import FORMAT_VERSION, FUNCTION_FORMAT_VERSION
+
+
+def _root() -> Any:
+    return cast("Any", typer.main.get_command(app))
 
 
 def _surfaces(command: Any, route: str = "rebrew") -> Iterator[tuple[str, Any]]:
@@ -31,7 +35,7 @@ class TestHelpCopy:
         assert f"format-{FORMAT_VERSION} data metadata" in rendered
 
     def test_source_resolvers_describe_all_supported_input_forms(self) -> None:
-        root = typer.main.get_command(app)
+        root = _root()
         routes = {
             "test",
             "diff",
@@ -53,6 +57,7 @@ class TestHelpCopy:
             "orphans drop",
             "types apply",
         }
+        assert routes, "no resolver routes listed; loop would be vacuous"
         for route in routes:
             command = root
             for part in route.split():
@@ -61,20 +66,24 @@ class TestHelpCopy:
             assert argument.help.startswith(SOURCE_HELP), route
 
     def test_example_headings_are_styled_at_every_depth(self) -> None:
-        root = typer.main.get_command(app)
+        root = _root()
         for route, command in _surfaces(root):
             assert "[bold]Examples:[/bold]" in (command.epilog or ""), route
             assert command.rich_markup_mode == "rich", route
 
     def test_examples_fit_eighty_columns_without_splitting_commands(self) -> None:
-        root = typer.main.get_command(app)
+        root = _root()
+        checked = 0
         for route, command in _surfaces(root):
             for line in Text.from_markup(command.epilog or "").plain.splitlines():
                 if line.lstrip().startswith(("rebrew ", "execute_process(", "# ")):
+                    checked += 1
                     assert cell_len(line.rstrip()) <= 76, (route, line)
+        # An empty walk (no surfaces or no example lines) must not pass.
+        assert checked > 0, "no example lines were checked"
 
     def test_fallback_summaries_match_the_available_command(self) -> None:
-        root = typer.main.get_command(app)
+        root = _root()
         for domain, components in [("", BUILTIN_COMPONENTS), *DOMAIN_COMPONENTS.items()]:
             parent = root.commands[domain] if domain else root
             for component in components:

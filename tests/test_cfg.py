@@ -163,7 +163,6 @@ class TestAddTarget:
         targets["client.exe"] = tgt
         save_toml(doc, path)
 
-        # Verify
         doc2, _ = load_toml(root)
         assert "client.exe" in doc2["targets"]
         assert doc2["targets"]["client.exe"]["arch"] == "x86_32"
@@ -405,73 +404,43 @@ class TestDetectFormat:
 
 
 class TestDetectFormatAndArch:
-    def test_elf_little_endian_x86(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("ei_class", "ei_data", "endian", "machine", "expected_arch"),
+        [
+            (1, 1, "<", 3, "x86_32"),  # EM_386
+            (2, 1, "<", 62, "x86_64"),  # EM_X86_64
+            (1, 2, ">", 40, "arm32"),  # EM_ARM
+            (2, 2, ">", 183, "arm64"),  # EM_AARCH64
+        ],
+    )
+    def test_elf(
+        self,
+        tmp_path: Path,
+        ei_class: int,
+        ei_data: int,
+        endian: str,
+        machine: int,
+        expected_arch: str,
+    ) -> None:
         import struct
 
         header = bytearray(64)
         header[0:4] = b"\x7fELF"
-        header[4] = 1  # ei_class = 32-bit
-        header[5] = 1  # ei_data = ELFDATA2LSB
-        struct.pack_into("<H", header, 18, 3)  # EM_386
-        f = tmp_path / "le32.elf"
+        header[4] = ei_class
+        header[5] = ei_data
+        struct.pack_into(f"{endian}H", header, 18, machine)
+        f = tmp_path / "test.elf"
         f.write_bytes(bytes(header))
         fmt, arch = _detect_format_and_arch(f)
         assert fmt == "elf"
-        assert arch == "x86_32"
+        assert arch == expected_arch
 
-    def test_elf_little_endian_x86_64(self, tmp_path: Path) -> None:
-        import struct
-
-        header = bytearray(64)
-        header[0:4] = b"\x7fELF"
-        header[4] = 2  # ei_class = 64-bit
-        header[5] = 1  # ei_data = ELFDATA2LSB
-        struct.pack_into("<H", header, 18, 62)  # EM_X86_64
-        f = tmp_path / "le64.elf"
-        f.write_bytes(bytes(header))
-        fmt, arch = _detect_format_and_arch(f)
-        assert fmt == "elf"
-        assert arch == "x86_64"
-
-    def test_elf_big_endian_arm32(self, tmp_path: Path) -> None:
-        import struct
-
-        header = bytearray(64)
-        header[0:4] = b"\x7fELF"
-        header[4] = 1  # ei_class = 32-bit
-        header[5] = 2  # ei_data = ELFDATA2MSB
-        struct.pack_into(">H", header, 18, 40)  # EM_ARM
-        f = tmp_path / "be32.elf"
-        f.write_bytes(bytes(header))
-        fmt, arch = _detect_format_and_arch(f)
-        assert fmt == "elf"
-        assert arch == "arm32"
-
-    def test_elf_big_endian_aarch64(self, tmp_path: Path) -> None:
-        import struct
-
-        header = bytearray(64)
-        header[0:4] = b"\x7fELF"
-        header[4] = 2  # ei_class = 64-bit
-        header[5] = 2  # ei_data = ELFDATA2MSB
-        struct.pack_into(">H", header, 18, 183)  # EM_AARCH64
-        f = tmp_path / "be64.elf"
-        f.write_bytes(bytes(header))
-        fmt, arch = _detect_format_and_arch(f)
-        assert fmt == "elf"
-        assert arch == "arm64"
-
-    def test_pe_x86(self, tmp_path: Path) -> None:
-        f = make_pe_stub(tmp_path / "test.exe", machine=0x14C)
+    @pytest.mark.parametrize(("machine", "expected_arch"), [(0x14C, "x86_32"), (0x8664, "x86_64")])
+    def test_pe(self, tmp_path: Path, machine: int, expected_arch: str) -> None:
+        f = make_pe_stub(tmp_path / "test.exe", machine=machine)
         fmt, arch = _detect_format_and_arch(f)
         assert fmt == "pe"
-        assert arch == "x86_32"
-
-    def test_pe_amd64(self, tmp_path: Path) -> None:
-        f = make_pe_stub(tmp_path / "test.exe", machine=0x8664)
-        fmt, arch = _detect_format_and_arch(f)
-        assert fmt == "pe"
-        assert arch == "x86_64"
+        assert arch == expected_arch
 
     def test_plain_mz_defaults_x86_16(self, tmp_path: Path) -> None:
         """A plain DOS MZ (no NE/PE signature) detects as mz/x86_16, not the
@@ -542,7 +511,8 @@ class TestCLIShow:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(cfg_app, ["show", "nonexistent.key"])
-        assert result.exit_code == 2
+        assert result.exit_code == 2, result.output
+        assert "Key 'nonexistent.key' not found" in result.output
 
 
 class TestCLIAddRemoveTarget:
@@ -598,7 +568,6 @@ class TestCLIAddRemoveTarget:
         assert "Added" in result.output
         assert (tmp_path / "src" / "client.exe").is_dir()
         assert (tmp_path / "bin" / "client.exe").is_dir()
-        # Verify TOML was updated
         doc, _ = load_toml(tmp_path)
         assert "client.exe" in doc["targets"]
 
@@ -612,6 +581,29 @@ class TestCLIAddRemoveTarget:
         )
         assert result.exit_code == 0
         assert "already exists" in result.output
+        # Identical re-add is a no-op: the stored stanza is untouched.
+        doc, _ = load_toml(tmp_path)
+        assert doc["targets"]["server.dll"]["binary"] == "original/Server/server.dll"
+
+    def test_add_target_existing_with_different_binary_conflicts(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        _make_project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        # Same name, different binary: must refuse, not silently no-op —
+        # otherwise the new binary looks registered while the stanza still
+        # points at the old one.
+        for args, field in (
+            (["--binary", "original/other.dll"], "binary"),
+            (["--binary", "original/Server/server.dll", "--arch", "x86_64"], "arch"),
+        ):
+            result = runner.invoke(cfg_app, ["target", "add", "server.dll", *args])
+            assert result.exit_code == 2, result.output
+            assert "already exists with different" in result.output
+            assert field in result.output
+            doc, _ = load_toml(tmp_path)
+            assert doc["targets"]["server.dll"]["binary"] == "original/Server/server.dll"
+            assert doc["targets"]["server.dll"]["arch"] == "x86_32"
 
     def test_add_target_dry_run(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)
@@ -931,11 +923,14 @@ class TestCLISet:
         monkeypatch.chdir(tmp_path)
         api_key = "sk-live-super-secret-value"
         result = runner.invoke(cfg_app, ["set", "llm.api_key", api_key])
-        assert result.exit_code != 0
+        assert result.exit_code == 2
         assert api_key not in result.output
-        assert "refusing" in result.output.lower() or "REBREW_LLM_API_KEY" in result.output
+        # One message names both the refusal and the env alternative; a
+        # bare `or` here passed if either half vanished.
+        assert "refusing to set llm.api_key via CLI" in result.output
+        assert "REBREW_LLM_API_KEY" in result.output
         doc, _ = load_toml(tmp_path)
-        assert "llm" not in doc or doc.get("llm", {}).get("api_key") in (None, "")
+        assert "llm" not in doc
 
     def test_set_api_key_empty_clears(self, tmp_path: Path, monkeypatch) -> None:
         """Empty value clears a committed key without putting a secret on argv."""
@@ -1007,40 +1002,22 @@ class TestCLISet:
         assert refused.exit_code != 0
         assert "new-secret" not in refused.stdout
 
-    def test_set_format_rejects_invalid(self, tmp_path: Path, monkeypatch) -> None:
+    @pytest.mark.parametrize(
+        ("key", "bad", "message"),
+        [
+            ("format", "invalid_fmt", "unknown format"),
+            ("arch", "invalid_arch", "unknown arch"),
+            ("ghidra_backend", "invalid_backend", "unknown ghidra_backend"),
+            ("cache.backend", "invalid_cache", "not a registered backend"),
+            ("llm.model", "latest", "unpinned alias"),
+        ],
+    )
+    def test_set_rejects_invalid(self, tmp_path: Path, monkeypatch, key, bad, message) -> None:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "format", "invalid_fmt"])
+        result = runner.invoke(cfg_app, ["set", key, bad])
         assert result.exit_code != 0
-        assert "unknown format" in result.output
-
-    def test_set_arch_rejects_invalid(self, tmp_path: Path, monkeypatch) -> None:
-        _make_project(tmp_path)
-        monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "arch", "invalid_arch"])
-        assert result.exit_code != 0
-        assert "unknown arch" in result.output
-
-    def test_set_ghidra_backend_rejects_invalid(self, tmp_path: Path, monkeypatch) -> None:
-        _make_project(tmp_path)
-        monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "ghidra_backend", "invalid_backend"])
-        assert result.exit_code != 0
-        assert "unknown ghidra_backend" in result.output
-
-    def test_set_cache_backend_rejects_invalid(self, tmp_path: Path, monkeypatch) -> None:
-        _make_project(tmp_path)
-        monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "cache.backend", "invalid_cache"])
-        assert result.exit_code != 0
-        assert "not a registered backend" in result.output
-
-    def test_set_llm_model_rejects_unpinned(self, tmp_path: Path, monkeypatch) -> None:
-        _make_project(tmp_path)
-        monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "llm.model", "latest"])
-        assert result.exit_code != 0
-        assert "unpinned alias" in result.output
+        assert message in result.output
 
     def test_set_llm_budget_rejects_a_non_integer(self, tmp_path: Path, monkeypatch) -> None:
         """A ceiling the loader refuses is refused where it was typed."""
@@ -1065,53 +1042,51 @@ class TestCLISet:
         doc, _ = load_toml(tmp_path)
         assert doc["llm"]["max_requests"] == 5
 
-    def test_set_bool_rejects_a_non_boolean(self, tmp_path: Path, monkeypatch) -> None:
+    @pytest.mark.parametrize(
+        ("key", "section", "field"),
+        [
+            ("compiler.recompile_emit_assembly", "compiler", "recompile_emit_assembly"),
+            ("link.tsaware", "link", "tsaware"),
+        ],
+    )
+    def test_set_bool_rejects_a_non_boolean(
+        self, tmp_path: Path, monkeypatch, key, section, field
+    ) -> None:
         """A stringified flag is a flag that silently stayed off.
 
         ``cfg set`` takes a string, so ``yes`` would land in the TOML as the
         string "yes" and the loader would keep the default at every read.
+        ``link.tsaware`` sets bit 0x8000 in DllCharacteristics; it was missing
+        from ``_BOOL_CONFIG_KEYS``, so ``cfg set link.tsaware yes`` reported
+        success and wrote the string "yes"; the loader then warned on every
+        later run and left the bit unset. A silent success from the command
+        that sets a flag is worse than a refusal.
         """
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)
         for bad in ("yes", "1", "on"):
-            result = runner.invoke(cfg_app, ["set", "compiler.recompile_emit_assembly", bad])
+            result = runner.invoke(cfg_app, ["set", key, bad])
             assert result.exit_code != 0, bad
             assert "not a boolean" in result.output
         doc, _ = load_toml(tmp_path)
-        assert "recompile_emit_assembly" not in doc.get("compiler", {})
+        assert field not in doc.get(section, {})
 
-    def test_set_bool_writes_a_real_boolean(self, tmp_path: Path, monkeypatch) -> None:
+    @pytest.mark.parametrize(
+        ("key", "section", "field"),
+        [
+            ("compiler.recompile_emit_assembly", "compiler", "recompile_emit_assembly"),
+            ("link.tsaware", "link", "tsaware"),
+        ],
+    )
+    def test_set_bool_writes_a_real_boolean(
+        self, tmp_path: Path, monkeypatch, key, section, field
+    ) -> None:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "compiler.recompile_emit_assembly", "true"])
+        result = runner.invoke(cfg_app, ["set", key, "true"])
         assert result.exit_code == 0
         doc, _ = load_toml(tmp_path)
-        assert doc["compiler"]["recompile_emit_assembly"] is True
-
-    def test_set_link_tsaware_rejects_a_non_boolean(self, tmp_path: Path, monkeypatch) -> None:
-        """``link.tsaware`` sets bit 0x8000 in DllCharacteristics.
-
-        It was missing from ``_BOOL_CONFIG_KEYS``, so ``cfg set link.tsaware
-        yes`` reported success and wrote the string "yes"; the loader then
-        warned on every later run and left the bit unset.  A silent success
-        from the command that sets a flag is worse than a refusal.
-        """
-        _make_project(tmp_path)
-        monkeypatch.chdir(tmp_path)
-        for bad in ("yes", "1", "on"):
-            result = runner.invoke(cfg_app, ["set", "link.tsaware", bad])
-            assert result.exit_code != 0, bad
-            assert "not a boolean" in result.output
-        doc, _ = load_toml(tmp_path)
-        assert "tsaware" not in doc.get("link", {})
-
-    def test_set_link_tsaware_writes_a_real_boolean(self, tmp_path: Path, monkeypatch) -> None:
-        _make_project(tmp_path)
-        monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "link.tsaware", "true"])
-        assert result.exit_code == 0
-        doc, _ = load_toml(tmp_path)
-        assert doc["link"]["tsaware"] is True
+        assert doc[section][field] is True
 
     def test_set_bare_inventory_file_routes_to_target(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)
@@ -1124,11 +1099,11 @@ class TestCLISet:
 
 
 class TestBoolConfigKeysStayInStepWithTheLoader:
-    """A boolean key missing from ``_BOOL_CONFIG_KEYS`` is a silent no-op.
+    """A boolean key missing from ``_BOOL_CONFIG_KEYS`` escapes ``cfg set``.
 
-    ``cfg set`` accepts any string, the loader drops a stringified boolean and
-    keeps the default, so a key added to the loader and missed here turns a
-    flag the user just set into a no-op that the setter reports as success.
+    ``cfg set`` takes any string; without the guard a stringified boolean
+    reaches the TOML and the loader rejects it later with ``ConfigError``,
+    instead of ``cfg set`` refusing it at write time.
     """
 
     def test_every_as_bool_field_is_guarded(self) -> None:
@@ -1489,11 +1464,13 @@ class TestCLIAddTargetMissingBinary:
             cfg_app,
             ["target", "add", "ghost", "--binary", "original/ghost.exe"],
         )
-        assert result.exit_code != 0
+        assert result.exit_code == 2
         combined = result.output + (result.stderr or "")
-        assert (
-            "does not exist" in combined or "not found" in combined or "place" in combined.lower()
-        )
+        assert "does not exist" in combined
+        assert "ghost.exe" in combined
+        assert "--force" in combined
+        doc, _ = load_toml(tmp_path)
+        assert "ghost" not in doc["targets"]
 
     def test_missing_binary_allowed_with_force(self, tmp_path: Path, monkeypatch) -> None:
         """add-target --force writes a stanza with default format/arch when binary missing."""
@@ -1549,7 +1526,8 @@ class TestCLISetCompiler:
         compiler_tbl = doc["targets"]["server.dll"]["compiler"]
         assert compiler_tbl["command"] == ""
         assert compiler_tbl["runner"] == ""
-        assert "Include" in compiler_tbl["includes"] or "include" in compiler_tbl["includes"]
+        assert compiler_tbl["includes"] == "toolchain/msvc/6.0-win32/source/VC98/Include"
+        assert compiler_tbl["libs"] == "toolchain/msvc/6.0-win32/source/VC98/Lib"
         # profile is the routing key every tool reads — must be written too
         # (the old code wrote only command/includes/libs,
         # so the target stayed on the default profile with wrong flag routing).
@@ -1804,13 +1782,19 @@ class TestCfgWriteCommandsJson:
         assert "jobs = 4" in (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
 
     def test_set_dry_run_json_writes_nothing(self, tmp_path: Path, monkeypatch: object) -> None:
+        # Byte-equal, not a substring absence: a dry run that rewrote the
+        # file without adding ``jobs`` still violates writes-nothing.
+        toml = (
+            '[project]\ndefault_target = "main"\n\n'
+            '[targets.main]\nbinary = "test.exe"\ncompiler_command = "cl"\n'
+        )
         result = _invoke_cfg(
-            tmp_path, monkeypatch, ["set", "project.jobs", "4", "--dry-run", "--json"]
+            tmp_path, monkeypatch, ["set", "project.jobs", "4", "--dry-run", "--json"], toml=toml
         )
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data["dry_run"] is True
-        assert "jobs" not in (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
+        assert (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8") == toml
 
     def test_set_error_json_envelope(self, tmp_path: Path, monkeypatch: object) -> None:
         result = _invoke_cfg(tmp_path, monkeypatch, ["set", "targets.main.arch", "z80", "--json"])
@@ -1835,15 +1819,20 @@ class TestCfgWriteCommandsJson:
     def test_set_cflags_dry_run_json_writes_nothing(
         self, tmp_path: Path, monkeypatch: object
     ) -> None:
+        toml = (
+            '[project]\ndefault_target = "main"\n\n'
+            '[targets.main]\nbinary = "test.exe"\ncompiler_command = "cl"\n'
+        )
         result = _invoke_cfg(
-            tmp_path, monkeypatch, ["module", "set-cflags", "ZLIB", "/O2", "--dry-run", "--json"]
+            tmp_path,
+            monkeypatch,
+            ["module", "set-cflags", "ZLIB", "/O2", "--dry-run", "--json"],
+            toml=toml,
         )
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data["dry_run"] is True
-        assert "cflags_presets" not in (tmp_path / "rebrew-project.toml").read_text(
-            encoding="utf-8"
-        )
+        assert (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8") == toml
 
     def test_set_compiler_json(self, tmp_path: Path, monkeypatch: object) -> None:
         result = _invoke_cfg(
@@ -1851,23 +1840,32 @@ class TestCfgWriteCommandsJson:
         )
         assert result.exit_code == 0
         data = cli_payload(result)
-        assert data["target"] == "main"
-        assert data["profile"] == "msvc-6.0"
-        assert data["command"] == ""
-        assert "Include" in data["includes"] or "include" in data["includes"]
+        assert data == {
+            "target": "main",
+            "profile": "msvc-6.0",
+            "path": str(tmp_path / "rebrew-project.toml"),
+            "command": "",
+            "includes": "toolchain/msvc/6.0-win32/source/VC98/Include",
+            "libs": "toolchain/msvc/6.0-win32/source/VC98/Lib",
+        }
 
     def test_set_compiler_dry_run_json_writes_nothing(
         self, tmp_path: Path, monkeypatch: object
     ) -> None:
+        toml = (
+            '[project]\ndefault_target = "main"\n\n'
+            '[targets.main]\nbinary = "test.exe"\ncompiler_command = "cl"\n'
+        )
         result = _invoke_cfg(
             tmp_path,
             monkeypatch,
             ["target", "set-compiler", "main", "msvc-6.0", "--dry-run", "--json"],
+            toml=toml,
         )
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data["dry_run"] is True
-        assert "profile" not in (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
+        assert (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8") == toml
 
     def test_set_compiler_unknown_profile_json(self, tmp_path: Path, monkeypatch: object) -> None:
         result = _invoke_cfg(

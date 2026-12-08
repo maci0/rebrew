@@ -29,11 +29,11 @@ from threading import Lock
 lazy import io
 lazy import math
 lazy import struct
-lazy from collections.abc import Iterator, Sequence
+lazy from collections.abc import Iterable, Iterator, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy from rebrew.c_syntax.types import array_declarator_brackets
+lazy from rebrew.c_syntax.types import array_declarator_brackets, unwrap_declarator
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.metadata.data import iter_data_symbols, load_data_document
@@ -47,6 +47,7 @@ lazy from rebrew.utils import (
     parse_c_integer_literal,
     preset_module_key,
     read_source_text,
+    resolved_path,
     split_source_lines,
 )
 lazy from rebrew.workspace.config import config_path
@@ -62,16 +63,17 @@ def scan_files(src_dir: Path, shared_dir: Path | None = None) -> list[Path]:
     files = files_with_ext(src_dir, {".c"})
     if shared_dir is not None:
         try:
-            is_same = shared_dir.resolve() == src_dir.resolve()
+            is_same = resolved_path(shared_dir) == resolved_path(src_dir)
         except OSError:
             is_same = False
         if not is_same and shared_dir.is_dir():
-            # Resolve each candidate once: the set build and the membership
-            # test previously resolved every shared file twice (and every
-            # src file once) per scan, each resolve walking path components.
-            seen = {p.resolve() for p in files}
+            # Resolve each candidate once via the lstat memo: the set build
+            # and the membership test previously resolved every shared file
+            # twice (and every src file once) per scan, each resolve walking
+            # path components. Repeated scans (status/todo/layout) reuse it.
+            seen = {resolved_path(p) for p in files}
             for p in files_with_ext(shared_dir, {".c"}):
-                if p.resolve() not in seen:
+                if resolved_path(p) not in seen:
                     files.append(p)
     return files
 
@@ -95,6 +97,8 @@ _ARRAY_SIZE_RE = re.compile(r"\[(\d+)\]")
 _NON_WORD_RE = re.compile(r"\W")
 _C_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|__int64")
 _PAD_INSERT_RE = re.compile(r"(\n)(?=\s*(?:extern|static|__declspec|(?://|/\*) ADDRESS:))")
+#: ``converge_layout`` reply reason for a TU it did not measure.
+_SKIP_SOURCE_NEWER = "source newer than object"
 
 
 #: How many offending paths a fix_ownership error or rollback-failure message
@@ -258,13 +262,17 @@ def _obj_table(
         with _OBJ_TABLE_LOCK:
             hit = _OBJ_TABLE_CACHE.get(key)
             if hit is not None:
-                return hit
+                # Hand out copies: the cached dicts are shared across verify
+                # workers, so a caller's in-place write would poison every
+                # later lookup (the omf16 memo copies for the same reason).
+                return dict(hit[0]), dict(hit[1]), hit[2]
     parsed = _parse_obj_sections_and_symbols(obj)
     if not racy:
         with _OBJ_TABLE_LOCK:
             if len(_OBJ_TABLE_CACHE) >= 1024:
                 _OBJ_TABLE_CACHE.clear()
             _OBJ_TABLE_CACHE[key] = parsed
+        return dict(parsed[0]), dict(parsed[1]), parsed[2]
     return parsed
 
 
@@ -467,6 +475,70 @@ def _read_sources_or_fail(files: list[Path]) -> list[tuple[Path, str]]:
     return texts
 
 
+class _IndexedReferences(list[tuple[Path, dict[str, int]]]):
+    """Reference-count table with an inverted ``ident -> [(file_idx, count)]`` index.
+
+    Subclasses ``list`` so callers that iterate, index, compare, or pass a
+    plain ``list[tuple[Path, dict[str, int]]]`` keep identical semantics, while
+    :func:`_owner_from_references` visits only files that mention the queried
+    symbol(s) instead of scanning every source file per symbol.
+    """
+
+    __slots__ = ("_by_ident", "_indexed_len")
+
+    def __init__(self, items: Iterable[tuple[Path, dict[str, int]]] = ()) -> None:
+        super().__init__(items)
+        self._by_ident: dict[str, list[tuple[int, int]]] = {}
+        self._indexed_len = -1
+
+    def _index(self) -> dict[str, list[tuple[int, int]]]:
+        n = len(self)
+        if self._indexed_len != n:
+            by_ident: dict[str, list[tuple[int, int]]] = {}
+            for idx, (_path, counts) in enumerate(self):
+                for ident, count in counts.items():
+                    if count:
+                        postings = by_ident.get(ident)
+                        if postings is None:
+                            by_ident[ident] = [(idx, count)]
+                        else:
+                            postings.append((idx, count))
+            self._by_ident = by_ident
+            self._indexed_len = n
+        return self._by_ident
+
+    def best_owner(self, wanted: set[str]) -> Path | None:
+        """First file in *self* order whose total hit count across *wanted* is strictly highest."""
+        by_ident = self._index()
+        if len(wanted) == 1:
+            (name,) = wanted
+            postings = by_ident.get(name)
+            if not postings:
+                return None
+            best_idx = -1
+            best_n = 0
+            for idx, count in postings:
+                if count > best_n:
+                    best_idx = idx
+                    best_n = count
+            return self[best_idx][0] if best_idx >= 0 else None
+        totals: dict[int, int] = {}
+        for name in wanted:
+            postings = by_ident.get(name)
+            if postings:
+                for idx, count in postings:
+                    totals[idx] = totals.get(idx, 0) + count
+        if not totals:
+            return None
+        best_idx = -1
+        best_n = 0
+        for idx, count in totals.items():
+            if count > best_n or (count == best_n and idx < best_idx):
+                best_idx = idx
+                best_n = count
+        return self[best_idx][0] if best_idx >= 0 else None
+
+
 def reference_counts(files: list[Path]) -> list[tuple[Path, dict[str, int]]]:
     """AST identifier reference counts for each readable file, in *files* order.
 
@@ -476,7 +548,7 @@ def reference_counts(files: list[Path]) -> list[tuple[Path, dict[str, int]]]:
     """
     from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source
 
-    indexed: list[tuple[Path, dict[str, int]]] = []
+    indexed = _IndexedReferences()
     for f, text in _read_sources_or_fail(files):
         tree, data = parse_c_source(mask_msvc_syntax(text))
         counts: dict[str, int] = {}
@@ -501,6 +573,8 @@ def _owner_from_references(
 ) -> Path | None:
     """First file whose whole-word hits of *names* are strictly the most."""
     wanted = set(names)
+    if isinstance(references, _IndexedReferences):
+        return references.best_owner(wanted)
     best: Path | None = None
     best_n = 0
     for path, counts in references:
@@ -540,11 +614,15 @@ def owner_of(
     return max(counts, key=lambda p: counts[p])
 
 
+_HEX_BYTE: tuple[str, ...] = tuple(f"0x{b:02x}" for b in range(256))
+
+
 def hex_list(data: bytes) -> str:
     """A C array-initializer body for *data* (16 bytes per line, comma-separated)."""
-    out = []
-    for i in range(0, len(data), 16):
-        out.append("    " + ", ".join(f"0x{b:02x}" for b in data[i : i + 16]) + ",")
+    lut = _HEX_BYTE
+    out = [
+        "    " + ", ".join(lut[b] for b in data[i : i + 16]) + "," for i in range(0, len(data), 16)
+    ]
     return "{\n" + "\n".join(out) + "\n}"
 
 
@@ -607,27 +685,10 @@ def _analyze_var_declarator(declarator: Any, raw: bytes) -> tuple[str, bool, str
     if declarator is None or declares_function(declarator):
         return None
 
-    outer_array_count = 0
-    found_paren: Any = None
-    probe = declarator
-    while probe is not None:
-        if probe.type == "parenthesized_declarator":
-            found_paren = probe
-            break
-        if probe.type == "array_declarator":
-            outer_array_count += 1
-            probe = probe.child_by_field_name("declarator")
-        elif probe.type in ("function_declarator", "pointer_declarator"):
-            probe = probe.child_by_field_name("declarator")
-        else:
-            break
-
-    inner_target = declarator
-    if found_paren is not None:
-        inner_children = [c for c in found_paren.named_children if c.type != "comment"]
-        if len(inner_children) != 1:
-            return None
-        inner_target = inner_children[0]
+    unwrapped = unwrap_declarator(declarator)
+    if unwrapped is None:
+        return None
+    inner_target, found_paren, outer_array_count = unwrapped
 
     has_ptr = False
     cur = inner_target
@@ -656,7 +717,6 @@ def _analyze_var_declarator(declarator: Any, raw: bytes) -> tuple[str, bool, str
         # Raw text from inside '(' (or start of pointer_declarator) up to the identifier.
         if found_paren is not None:
             open_byte = int(found_paren.start_byte)
-            # Skip '(' itself.
             if open_byte < len(raw) and raw[open_byte : open_byte + 1] == b"(":
                 open_byte += 1
             prefix_raw = raw[open_byte : int(cur.start_byte)].decode(
@@ -771,42 +831,31 @@ def insert_definition(
         def_line += f" = {init_text}"
     def_line += ";"
 
-    extern_span = _find_matching_decl_span(text, name, is_array=is_array, extern=True)
-    if extern_span is not None:
-        start, end = extern_span
+    def _replace_span(span: tuple[int, int]) -> bool:
+        start, end = span
         indent_m = _INDENT_RE.match(text[start:])
         indent = indent_m.group(0) if indent_m else ""
         replacement = indent + def_line
         if text[start:end] != replacement and not dry_run:
             atomic_write_text(f, text[:start] + replacement + text[end:], encoding=encoding)
         return True
+
+    extern_span = _find_matching_decl_span(text, name, is_array=is_array, extern=True)
+    if extern_span is not None:
+        return _replace_span(extern_span)
 
     # Idempotent re-run: an existing definition (with initializer) must be
     # replaced in place — appending would leave two definitions of *name*.
     found = _find_definition(text, name)
     if found is not None:
         start, end, _typ, _sz = found
-        indent_m = _INDENT_RE.match(text[start:])
-        indent = indent_m.group(0) if indent_m else ""
-        replacement = indent + def_line
-        if text[start:end] == replacement:
-            return True
-        new_text = text[:start] + replacement + text[end:]
-        if not dry_run:
-            atomic_write_text(f, new_text, encoding=encoding)
-        return True
+        return _replace_span((start, end))
 
     # No-init pads / tentative defs (``unsigned char _dpad_N[K];``) are not
     # matched by ``_find_definition`` (it requires ``=``) — replace those too.
     existing_span = _find_matching_decl_span(text, name, is_array=is_array, extern=False)
     if existing_span is not None:
-        start, end = existing_span
-        indent_m = _INDENT_RE.match(text[start:])
-        indent = indent_m.group(0) if indent_m else ""
-        replacement = indent + def_line
-        if text[start:end] != replacement and not dry_run:
-            atomic_write_text(f, text[:start] + replacement + text[end:], encoding=encoding)
-        return True
+        return _replace_span(existing_span)
 
     lines = split_source_lines(text)
     lines.append(def_line)
@@ -1146,6 +1195,11 @@ def _element_count_or_none(dimensions: Sequence[int | str | None]) -> int | None
         if n == 0:
             n = 1
         total *= n
+        # Cap like _element_count consumers expect: a product past the
+        # 32-bit address space is not a count `decl_n * elemsize` can
+        # price against a slot; read it as unknown (None).
+        if total > _MAX_ESTIMATED_BYTES:
+            return None
     return total
 
 
@@ -1187,8 +1241,11 @@ def c_type_size(ctype: str) -> int:
     # A bare trailing word with no type before it (`g_thing;`) is unknown.
     text = _ARRAY_SUFFIX_RE.sub("", ctype).strip().rstrip(";").strip()
     words = _C_IDENT_RE.findall(text)
-    while words and words[0] in _NON_TYPE_WORDS:
-        words.pop(0)
+    drop = 0
+    while drop < len(words) and words[drop] in _NON_TYPE_WORDS:
+        drop += 1
+    if drop:
+        del words[:drop]
     while words and words[-1] not in _TYPE_SIZES and " ".join(words[-2:]) not in _TYPE_PHRASES:
         words.pop()
     if not words:
@@ -1243,6 +1300,8 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
             if not isinstance(bound, int) or bound <= 0:
                 return 0
             width *= bound
+            if width > _MAX_ESTIMATED_BYTES:
+                return 0
         return width
     base, dimensions = array_type_shape(type_str)
     if "[" in type_str and not dimensions:
@@ -1304,7 +1363,13 @@ def estimate_type_size(type_str: str) -> int:
     if abstract:
         count = 1
         for bound in abstract:
-            if isinstance(bound, int) and bound > 0:
+            # Same unknown rule as the plain-array leg below: an
+            # unfoldable bound (a name, a negative, a literal past
+            # signed-int range left as a string) is unknown extent, not
+            # one pointer. A folded 0 keeps the one-pointer extent.
+            if not isinstance(bound, int) or bound < 0:
+                return 0
+            if bound > 0:
                 count *= bound
                 # Past the 32-bit address space the product is not a size a
                 # global can have; 0 means unknown, matching an unresolvable
@@ -1315,7 +1380,16 @@ def estimate_type_size(type_str: str) -> int:
     base, dimensions = array_type_shape(text)
     count = 1
     for bound in dimensions:
-        if isinstance(bound, int) and bound > 0:
+        # An unfoldable bound (``char[n]``, or a literal past signed-int
+        # range such as ``char[4294967296]`` that folding leaves a string)
+        # is unknown extent, not one element: silently counting it as 1
+        # reported a 1-byte global where the declaration names an extent
+        # the folder could not price. Zero is the unknown answer here,
+        # matching ``c_type_size`` below. A folded 0 keeps the flexible
+        # ``T[0]`` one-element extent.
+        if not isinstance(bound, int) or bound < 0:
+            return 0
+        if bound > 0:
             count *= bound
             if count > _MAX_ESTIMATED_BYTES:
                 return 0
@@ -1339,15 +1413,54 @@ def typed_array_literal(ctype: str, data: bytes, byte_order: str = "<") -> tuple
     elemsize = c_type_size(ctype)
     if elemsize <= 1:
         return hex_list(data), len(data)
-    usable = len(data) - len(data) % elemsize
-    elems = []
-    for off in range(0, usable, elemsize):
-        lit = _scalar_literal(data[off : off + elemsize], ctype, elemsize, byte_order)
-        if lit is None:
+    count = len(data) // elemsize
+    if count == 0:
+        return "{\n\n}", 0
+    is_ptr = "*" in ctype
+    base = "" if is_ptr else ctype.rstrip("*").strip().lower()
+    if is_ptr and elemsize == 4:
+        vals_u = struct.unpack_from(f"{byte_order}{count}I", data)
+        elems = ["0" if v == 0 else f"(void*) 0x{v:08x}" for v in vals_u]
+    elif base == "float" and elemsize == 4:
+        vals_f = struct.unpack_from(f"{byte_order}{count}f", data)
+        if not all(map(math.isfinite, vals_f)):
+            bad = next(i for i, v in enumerate(vals_f) if not math.isfinite(v))
             raise ValueError(
-                f"{ctype} element at byte {off} has no C89 literal (non-finite float/double bytes)"
+                f"{ctype} element at byte {bad * 4} has no C89 literal"
+                " (non-finite float/double bytes)"
             )
-        elems.append(lit)
+        elems = [f"{v!r}f" for v in vals_f]
+    elif base == "double" and elemsize == 8:
+        vals_d = struct.unpack_from(f"{byte_order}{count}d", data)
+        if not all(map(math.isfinite, vals_d)):
+            bad = next(i for i, v in enumerate(vals_d) if not math.isfinite(v))
+            raise ValueError(
+                f"{ctype} element at byte {bad * 8} has no C89 literal"
+                " (non-finite float/double bytes)"
+            )
+        elems = [repr(v) for v in vals_d]
+    elif not is_ptr and base not in ("float", "double") and elemsize == 2:
+        elems = [str(v) for v in struct.unpack_from(f"{byte_order}{count}H", data)]
+    elif not is_ptr and base not in ("float", "double") and elemsize == 4:
+        elems = [
+            f"0x{v:08x}" if v >= 0x10000000 else str(v)
+            for v in struct.unpack_from(f"{byte_order}{count}I", data)
+        ]
+    elif not is_ptr and base not in ("float", "double") and elemsize == 8:
+        elems = [
+            f"0x{v:016x}" if v else "0" for v in struct.unpack_from(f"{byte_order}{count}Q", data)
+        ]
+    else:
+        usable = count * elemsize
+        elems = []
+        for off in range(0, usable, elemsize):
+            lit = _scalar_literal(data[off : off + elemsize], ctype, elemsize, byte_order)
+            if lit is None:
+                raise ValueError(
+                    f"{ctype} element at byte {off} has no C89 literal"
+                    " (non-finite float/double bytes)"
+                )
+            elems.append(lit)
     lines = ["    " + ", ".join(elems[i : i + 16]) + "," for i in range(0, len(elems), 16)]
     return "{\n" + "\n".join(lines) + "\n}", len(elems)
 
@@ -1688,6 +1801,8 @@ def _declared_element_count(suffix: str) -> int | None:
         if count is None:
             return None
         total *= count
+        if total > _MAX_ESTIMATED_BYTES:
+            return None
     return total
 
 
@@ -1786,9 +1901,9 @@ def fix_ownership(
     }
     new_owner: dict[str, Path] = {}
     if len(data_tus) > 1:
-        gaps = []
-        for i in range(1, len(all_syms)):
-            gaps.append((toml[all_syms[i]][0] - toml[all_syms[i - 1]][0], i))
+        gaps = [
+            (toml[all_syms[i]][0] - toml[all_syms[i - 1]][0], i) for i in range(1, len(all_syms))
+        ]
         cuts = sorted(i for _, i in sorted(gaps, reverse=True)[: len(data_tus) - 1])
         seg = 0
         for i, n in enumerate(all_syms):
@@ -1874,8 +1989,17 @@ def fix_ownership(
                     s, e, _, _ = r
                     spans.append((s, e, _definition_to_extern(text[s:e])))
                     n_edit += 1
-            for s, e, repl in sorted(spans, reverse=True):
-                text = text[:s] + repl + text[e:]
+            if spans:
+                parts: list[str] = []
+                pos = 0
+                for s, e, repl in sorted(spans):
+                    if s < pos:
+                        continue
+                    parts.append(text[pos:s])
+                    parts.append(repl)
+                    pos = e
+                parts.append(text[pos:])
+                text = "".join(parts)
             if not dry_run:
                 atomic_write_text(tu, text, encoding=encoding)
         for tu, lines in additions.items():
@@ -2055,7 +2179,10 @@ def converge_layout(
     hold a config should pass ``config.target_name``; the backstop read of
     ``rebrew-project.toml`` is only for direct (test/helper) callers.
 
-    Returns per-round pad adjustments.
+    Returns per-round pad adjustments, and under ``skipped`` each TU left
+    unmeasured because its source is newer than its object (it may still be
+    off until the next build). Raises :class:`ValueError` when *rounds* is
+    below 1 and :class:`FileNotFoundError` when the built binary is missing.
     """
     if rounds < 1:
         raise ValueError(f"rounds must be at least 1, got {rounds}")
@@ -2072,17 +2199,26 @@ def converge_layout(
         raise FileNotFoundError(f"build output not found: {dll} — build the project first")
 
     changes: list[dict[str, Any]] = []
+    skipped: dict[str, str] = {}
     # The build output does not change between rounds (see docstring), so its
     # .data VA is read once, not re-parsed per round.
     data_va = built_data_va(dll)
     for _rnd in range(rounds):
         tot = 0
-        rows: list[tuple[Path, int, dict[str, int]]] = []
+        rows: list[tuple[Path, int, dict[str, int], int | None]] = []
         for obj in link_objects(root, dll.name):
             dsize, syms = obj_data_symbol_offsets(obj)
-            rows.append((obj, data_va + tot, {s: off for s, off in syms.items() if s in toml}))
+            # Stat once here: the retry check below compared against this
+            # same object, re-statting it per TU with symbols (and per round).
+            try:
+                obj_mtime_ns: int | None = obj.stat().st_mtime_ns
+            except OSError:
+                obj_mtime_ns = None
+            rows.append(
+                (obj, data_va + tot, {s: off for s, off in syms.items() if s in toml}, obj_mtime_ns)
+            )
             tot += dsize
-        for obj, start, syms in rows:
+        for obj, start, syms, obj_mtime_ns in rows:
             if not syms:
                 continue
             first = min(syms, key=lambda s: toml[s])
@@ -2102,10 +2238,16 @@ def converge_layout(
             # double-click) before the next build must skip the TU. A rebuild
             # makes the object newer than the source and re-arms measuring.
             try:
-                if f.stat().st_mtime_ns > obj.stat().st_mtime_ns:
-                    continue
+                src_mtime_ns = f.stat().st_mtime_ns
             except OSError:
-                pass
+                src_mtime_ns = None
+            if (
+                src_mtime_ns is not None
+                and obj_mtime_ns is not None
+                and src_mtime_ns > obj_mtime_ns
+            ):
+                skipped.setdefault(f.relative_to(root).as_posix(), _SKIP_SOURCE_NEWER)
+                continue
             text, encoding = read_source_text(f)
             pad_info = _find_dlead_pad(text)
             old_size = pad_info[3] if pad_info else 0
@@ -2147,4 +2289,12 @@ def converge_layout(
                     "pad": f"0x{new_size:x}",
                 }
             )
-    return {"rounds": rounds, "adjustments": changes}
+    # A TU this call adjusted is newer than its object in later rounds by design.
+    adjusted = {change["tu"] for change in changes}
+    return {
+        "rounds": rounds,
+        "adjustments": changes,
+        "skipped": [
+            {"tu": tu, "reason": reason} for tu, reason in skipped.items() if tu not in adjusted
+        ],
+    }

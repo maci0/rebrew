@@ -28,17 +28,33 @@ from pathlib import Path
 lazy import argparse
 lazy import hashlib
 lazy import json
-lazy import math
 lazy import os
 lazy import platform
 lazy import random
 lazy import shutil
-lazy import statistics
 lazy import sys
 lazy import tempfile
 lazy import time
 lazy from collections.abc import Callable
 lazy from typing import Any
+
+# ``from tools.bench_hotpaths import ...`` below needs the repo root on
+# sys.path when this file runs as ``python tools/<name>.py`` (the documented
+# invocation); pytest and ``python -m`` already put it there.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools.bench_hotpaths import CLOCK as CLOCK
+from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
+from tools.bench_hotpaths import HASH_SEED as HASH_SEED
+from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
+from tools.bench_hotpaths import (
+    _child_cpu_ns,
+    _GcFrozen,
+    _self_cpu_ns,
+    check_timed_medians,
+    git_provenance,
+    refuse_optimized_mode,
+)
 
 SEED = 20260610
 SAMPLES = 9
@@ -49,6 +65,14 @@ SAMPLES = 9
 for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_var] = "1"
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
+# Absolute output pins (sha256 of the canonical seeded fixture digests;
+# see EXPECTED_DIGEST in bench_perf10_matcher). Without a pin a renamed
+# workload key or a wrong fixture digest passed plain runs and could
+# only be refused by a later ``--compare`` against a stale baseline.
+EXPECTED_DIGEST = {
+    "metadata_cold_load_validate": "0a3402803d2794b81e514674e0cf3cd385df24d8812a9bae23e32c0d736536b2",
+    "binding_resolution_inventory": "c3322695d265e3265406162d02d662b0806b14f0fdeb0ab6ade94685d5fa3bb0",
+}
 MODULES = ("SERVER", "CLIENT", "TOOLS")
 STATUSES = ("EXACT", "RELOC", "NEAR_MATCHING", "STUB", "PROVEN")
 CFLAGS = ("/O2 /Gd", "/O1 /Gr", "/Ox /Gz /MT")
@@ -70,39 +94,40 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
     """Run ``before`` then ``fn`` per sample; time only ``fn``.
 
     One untimed warm-up call runs first so lazy imports are not in a sample.
+
+    Cyclic gc is frozen across the warm-up and timed samples (see
+    ``tools.bench_hotpaths._GcFrozen``) and restored afterwards.
     """
-    before()
-    fn()
-    cpu: list[float] = []
-    wall: list[float] = []
-    for _ in range(SAMPLES):
+    with _GcFrozen():
         before()
-        w0 = time.perf_counter_ns()
-        c0 = time.process_time_ns()
         fn()
-        cpu.append((time.process_time_ns() - c0) / 1e9)
-        wall.append((time.perf_counter_ns() - w0) / 1e9)
-    # A zero/non-finite median means the workload did no work or the clock
-    # failed; a ratio over it reads as infinite. Refuse, as bench_hotpaths does.
-    cpu_median = statistics.median(cpu)
-    wall_median = statistics.median(wall)
-    if (
-        not math.isfinite(cpu_median)
-        or cpu_median <= 0
-        or not math.isfinite(wall_median)
-        or wall_median <= 0
-        or not all(math.isfinite(s) and s > 0 for s in cpu)
-        or not all(math.isfinite(s) and s > 0 for s in wall)
-    ):
+        cpu: list[float] = []
+        wall: list[float] = []
+        child_cpu: list[float] = []
+        for _ in range(SAMPLES):
+            before()
+            w0 = time.perf_counter_ns()
+            c0 = _self_cpu_ns()
+            k0 = _child_cpu_ns()
+            fn()
+            cpu.append((_self_cpu_ns() - c0) / 1e9)
+            child_cpu.append((_child_cpu_ns() - k0) / 1e9)
+            wall.append((time.perf_counter_ns() - w0) / 1e9)
+    # Child CPU beside self CPU, never summed into the window figure
+    # (see ``bench_hotpaths._child_cpu_ns``: cumulative deltas attribute
+    # by reap time, not by which sample's work the child did).
+    if any(s < 0 for s in child_cpu):
         raise RuntimeError(
-            f"non-positive or non-finite timed median (cpu={cpu_median!r}, wall={wall_median!r}); "
-            "refusing to report a rate"
+            f"child CPU counter decreased ({child_cpu!r}); refusing to report a rate"
+            " over a reaped-child clock that does not accumulate"
         )
+    cpu_median, wall_median = check_timed_medians(cpu, wall)
     return {
         "cpu_seconds_median": cpu_median,
         "wall_seconds_median": wall_median,
         "cpu_samples": cpu,
         "wall_samples": wall,
+        "child_cpu_samples": child_cpu,
     }
 
 
@@ -300,6 +325,7 @@ def bench_cold_load_validate() -> dict[str, Any]:
                 "loaded rows differ from the generated store"
             )
         return {
+            "output_sha256": fixture.expected["digest"],
             "cache_state": "cold: in-memory document cache, parsed-TOML-member memo, and persisted "
             "parsed-document cache cleared before each sample; every sample parses and validates the TOML",
             "dimensions": fixture.dims,
@@ -368,7 +394,8 @@ def bench_binding_resolution() -> dict[str, Any]:
                 "bindings differ from the store"
             )
         return {
-            "cache_state": "warm document caches (function and data stores already loaded); "
+            "output_sha256": fixture.expected["digest"],
+            "cache_state": "warm: document caches (function and data stores already loaded); "
             "per-store file index and parse caches cleared before each sample, so each "
             "sample rebuilds the index and re-resolves every source",
             "dimensions": fixture.dims,
@@ -395,40 +422,37 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
-    if BUILD_MODE != "standard":
-        parser.error(
-            "refusing to benchmark under -O: asserts are stripped, so figures "
-            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
-        )
-    fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    saved: dict[str, Any] | None = None
-    if args.compare:
-        from tools.bench_hotpaths import validate_compare_baseline
+    refuse_optimized_mode(parser, BUILD_MODE)
+    from tools.bench_hotpaths import (
+        apply_compare_verdicts,
+        compare_exit_code,
+        load_compare_baseline,
+        runner_fingerprint,
+        validate_current,
+    )
 
-        before = json.loads(args.compare.read_text(encoding="utf-8"))
-        saved = before.get("workloads") if isinstance(before, dict) else None
-        rows = {
-            name: (
-                row.get("cpu_seconds_median"),
-                row.get("cpu_samples"),
-                row.get("wall_seconds_median"),
-                row.get("wall_samples"),
-            )
-            for name, row in (saved or {}).items()
-            if isinstance(row, dict)
-        }
-        try:
-            validate_compare_baseline(
-                before,
-                fingerprint=fingerprint,
-                workload_names=_BENCHES,
-                rows=rows,
-            )
-        except ValueError as exc:
-            parser.error(str(exc))
+    fingerprint = runner_fingerprint(Path(__file__))
+    extract = lambda row: (  # noqa: E731
+        row.get("cpu_seconds_median"),
+        row.get("cpu_samples"),
+        row.get("wall_seconds_median"),
+        row.get("wall_samples"),
+    )
+    saved = (
+        load_compare_baseline(
+            parser,
+            args.compare,
+            fingerprint=fingerprint,
+            workload_names=_BENCHES,
+            extract=extract,
+            outputs=dict(EXPECTED_DIGEST),
+        )
+        if args.compare
+        else None
+    )
     report: dict[str, Any] = {
-        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
-        "wall_clock": "perf_counter_ns (wall, labeled column only)",
+        "clock": CLOCK,
+        "wall_clock": "perf_counter_ns (wall, regression veto)",
         "benchmark_sha256": fingerprint,
         "seed": SEED,
         "samples": SAMPLES,
@@ -436,22 +460,45 @@ def main() -> int:
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
         "native_threads": 1,
+        "hash_randomization": HASH_RANDOMIZATION,
+        "hash_seed": HASH_SEED,
+        "child_cpu_counted": _child_cpu_counted(),
+        **git_provenance(),
         "workloads": {name: bench() for name, bench in _BENCHES.items()},
     }
+    validate_current(parser, report["workloads"], extract=extract, outputs=dict(EXPECTED_DIGEST))
     if saved is not None:
-        for name, row in report["workloads"].items():
-            row["speedup"] = saved[name]["cpu_seconds_median"] / row["cpu_seconds_median"]
+        apply_compare_verdicts(
+            parser,
+            saved,
+            report["workloads"],
+            cpu_median=lambda row: row["cpu_seconds_median"],
+            verdict_keys=(
+                "cpu_seconds_median",
+                "cpu_samples",
+                "wall_seconds_median",
+                "wall_samples",
+            ),
+        )
     if args.json:
         json.dump(report, sys.stdout, indent=2, allow_nan=False)
         sys.stdout.write("\n")
     else:
         for name, row in report["workloads"].items():
-            suffix = f"  {row['speedup']:.2f}x" if "speedup" in row else ""
+            suffix = (
+                f"  {row['speedup']:.2f}x"
+                if "speedup" in row and row.get("verdict") == "speedup"
+                else f"  [{row['verdict']}]"
+                if row.get("verdict") == "regression"
+                else "  inconclusive"
+                if row.get("verdict") == "inconclusive"
+                else ""
+            )
             print(
                 f"{name:34s} cpu {row['cpu_seconds_median'] * 1000:9.2f} ms"
                 f"  wall {row['wall_seconds_median'] * 1000:9.2f} ms  [{BUILD_MODE}]{suffix}"
             )
-    return 0
+    return compare_exit_code(row.get("verdict") for row in report["workloads"].values())
 
 
 if __name__ == "__main__":

@@ -85,6 +85,12 @@ _IMAGE_SYM_CLASS_EXTERNAL = 2
 _SECTION_CHARS = _IMAGE_SCN_CNT_CODE | _IMAGE_SCN_MEM_EXECUTE | _IMAGE_SCN_MEM_READ
 
 
+#: Largest ``.text`` body either writer can name: COFF stores the section
+#: size in a u32, so a bigger placement would wrap/truncate there and, in the
+#: packer, attempt a multi-gigabyte zero pad before any pack could refuse it.
+_MAX_PLACED_SECTION_BYTES = 0xFFFFFFFF
+
+
 def _pack_placed_functions(
     functions: list[tuple[str, int, bytes]],
 ) -> tuple[bytes, list[tuple[str, int, int]]]:
@@ -94,6 +100,19 @@ def _pack_placed_functions(
     body = bytearray()
     symbols: list[tuple[str, int, int]] = []
     for name, offset, blob in functions:
+        # ``type(offset) is int`` excludes bool (``True`` silently placed at
+        # 1) and float (``1.5`` died mid-pack on the pad multiply); a negative
+        # offset only read as "overlap" against a body that had already grown.
+        if type(offset) is not int:
+            raise ValueError(
+                f"placement offset for {name!r} must be an int, got {type(offset).__name__}"
+            )
+        if offset < 0:
+            raise ValueError(f"negative placement offset {offset} for {name!r}")
+        if offset + len(blob) > _MAX_PLACED_SECTION_BYTES:
+            raise ValueError(
+                f"placement for {name!r} at offset {offset} ({len(blob)} bytes) exceeds the {_MAX_PLACED_SECTION_BYTES}-byte section limit"
+            )
         pad = offset - len(body)
         if pad > 0:
             body += b"\x00" * pad
@@ -270,14 +289,12 @@ def write_coff_object(
     body, placed = _pack_placed_functions(functions)
     symbols = [(name, offset) for name, offset, _size in placed]
 
-    # --- section header ---
     raw_offset = 20 + 40  # file header + one section header
     sec_name = b".text"
     sec_hdr = sec_name.ljust(8, b"\x00") + struct.pack(
         "<IIIIIIHHI", len(body), 0, len(body), raw_offset, 0, 0, 0, 0, _SECTION_CHARS
     )
 
-    # --- symbol table ---
     sym_entries: list[bytes] = []
     long_names: list[bytes] = []
 
@@ -326,14 +343,37 @@ def _synthesize_target_objects(cfg: Any, out_dir: Path) -> list[dict[str, Any]]:
     units: list[dict[str, Any]] = []
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    from rebrew.formats.binary_loader import extract_raw_bytes
+    from rebrew.formats.binary_loader import extract_bytes_at_va, extract_raw_bytes, load_binary
+    from rebrew.metadata.bindings import iter_source_bindings as _real_iter_source_bindings
 
-    for path, annos in iter_source_bindings(
-        sources,
-        target=target_module_name,
-        metadata_dir=cfg.metadata_dir,
-        project_root=getattr(cfg, "root", None),
-    ):
+    # Respect monkeypatches of binary_loader.extract_raw_bytes in tests; in
+    # production load the binary once instead of re-entering load_binary per fn.
+    use_cached_bin = getattr(extract_raw_bytes, "__module__", "") == "rebrew.formats.binary_loader"
+    bin_info = None
+    bin_load_error: Exception | None = None
+    if use_cached_bin:
+        try:
+            bin_info = load_binary(cfg.target_binary)
+        except Exception as exc:
+            bin_load_error = exc
+
+    bindings_iter = (
+        iter_source_bindings(
+            sources,
+            target=target_module_name,
+            metadata_dir=cfg.metadata_dir,
+            project_root=getattr(cfg, "root", None),
+            inventory_only=True,
+        )
+        if iter_source_bindings is _real_iter_source_bindings
+        else iter_source_bindings(
+            sources,
+            target=target_module_name,
+            metadata_dir=cfg.metadata_dir,
+            project_root=getattr(cfg, "root", None),
+        )
+    )
+    for path, annos in bindings_iter:
         fns: list[tuple[str, int, bytes]] = []
         for a in annos:
             if a.is_data:
@@ -343,7 +383,12 @@ def _synthesize_target_objects(cfg: Any, out_dir: Path) -> list[dict[str, Any]]:
             if size <= 0:
                 continue
             try:
-                raw = extract_raw_bytes(cfg.target_binary, va, size)
+                if use_cached_bin:
+                    if bin_info is None:
+                        raise bin_load_error or RuntimeError("target binary unavailable")
+                    raw = extract_bytes_at_va(bin_info, va, size) or b""
+                else:
+                    raw = extract_raw_bytes(cfg.target_binary, va, size)
             except Exception as exc:
                 console.print(
                     f"[yellow]warning:[/yellow] skipping 0x{va:08x} "

@@ -97,6 +97,8 @@ class TestCmdExtract:
         with pytest.raises(typer.Exit) as exc:
             extract_mod.cmd_extract(self._info(), [(0x1000, 4, "f")], 0x1000, tmp_path)
         assert exc.value.exit_code == 2
+        assert exc.value.message == "Failed to extract bytes at VA 0x00001000"  # type: ignore[attr-defined]
+        assert not (tmp_path / "func_0x00001000.bin").exists()
 
     def test_va_not_found_errors(self, tmp_path: Path) -> None:
         import typer
@@ -106,6 +108,7 @@ class TestCmdExtract:
         with pytest.raises(typer.Exit) as exc:
             extract_mod.cmd_extract(self._info(), [(0x2000, 4, "f")], 0x1000, tmp_path)
         assert exc.value.exit_code == 2
+        assert exc.value.message == "VA 0x00001000 not found in candidate list"  # type: ignore[attr-defined]
 
     def test_disasm_failure_errors(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         import typer
@@ -121,6 +124,8 @@ class TestCmdExtract:
         with pytest.raises(typer.Exit) as exc:
             extract_mod.cmd_extract(self._info(), [(0x1000, 4, "f")], 0x1000, tmp_path)
         assert exc.value.exit_code == 2
+        assert exc.value.message == "no capstone"  # type: ignore[attr-defined]
+        assert not (tmp_path / "func_0x00001000.bin").exists()
 
     def test_json_success(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: object

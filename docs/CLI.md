@@ -99,9 +99,10 @@ columns. JSON and source/assembly exports retain their machine-readable formats.
 A confirmation prompt rejects non-terminal stdin before reading it.
 `cache clear`, `cfg target remove`, `cfg module remove`,
 `coverage catalog --fix-sizes`, `source merge`, and `source split` need a
-terminal or `--force`. A piped answer does not approve. The refusal exits 2.
+terminal or `--force`; `export decompme` needs a terminal or `--publish`.
+A piped answer does not approve. The refusal exits 2.
 In JSON mode the kind is `confirmation_required`, and those writes require
-`--force` instead of prompting.
+`--force` (or `--publish` for `export decompme`) instead of prompting.
 A compile the toolchain ran and rejected (`rebrew test`'s COMPILE ERROR) exits 2
 with kind `toolchain_rejected` and the compiler's diagnostics as the message; a
 toolchain or compile service that could not run yields `NOT_RUN`. `test` exits 2
@@ -157,15 +158,15 @@ itself and its nested operations.
 | [`rebrew todo`](#rebrew-todo) | 1 | Prioritized actions by overall impact, then estimated effort. |
 | [`rebrew doctor`](#rebrew-doctor) | 1 | Diagnostic checks for rebrew project health. |
 | [`rebrew schema`](#rebrew-schema) | 1 | Print the clispec 0.3 JSON document for this CLI. |
-| [`rebrew ops`](#rebrew-ops) | 3 | Answer one op over stdin/stdout or serve `POST /<op>` over HTTP behind a bearer token. |
+| [`rebrew ops`](#rebrew-ops) | 3 | Answer the relumea backend's rebrew ops over stdin/stdout or HTTP. |
 | [`rebrew prove`](#rebrew-prove) | 1 | Prove semantic equivalence of eligible functions via symbolic execution. |
 | [`rebrew recommend`](#rebrew-recommend) | 1 | Deterministic project advice: TU layout, hygiene, next steps. |
 | [`rebrew sync`](#rebrew-sync) | 8 | Exchange metadata with Ghidra through BinSync and perform structural operations. |
 | [`rebrew data`](#rebrew-data) | 20 | Inspect global data, edit metadata, and generate declarations and layout repairs. |
-| [`rebrew metadata`](#rebrew-metadata) | 7 | Transfer metadata storage, reconcile replicas, and back up or restore metadata. |
+| [`rebrew metadata`](#rebrew-metadata) | 8 | Manage metadata storage and preview backend transfers. |
 | [`rebrew blocker`](#rebrew-blocker) | 4 | Record, inspect, and clear function blockers in dedicated metadata. |
 | [`rebrew orphans`](#rebrew-orphans) | 4 | List or prune metadata rows without a live source binding. |
-| [`rebrew types`](#rebrew-types) | 8 | Manage type bindings and declaration contracts, check layouts, and recover structures. |
+| [`rebrew types`](#rebrew-types) | 8 | Manage types, audit contracts, reconcile headers, and check layouts. |
 | [`rebrew cfg`](#rebrew-cfg) | 18 | Read and edit rebrew-project.toml programmatically. |
 | [`rebrew cache`](#rebrew-cache) | 3 | Manage the compile result cache (.rebrew/compile_cache/). |
 | [`rebrew skills`](#rebrew-skills) | 3 | Discover and display agent skills bundled with rebrew. |
@@ -176,7 +177,7 @@ itself and its nested operations.
 | [`rebrew build`](#rebrew-build) | 28 | Generate build inputs and inspect linked artifacts. |
 | [`rebrew diagnose`](#rebrew-diagnose) | 7 | Explain compiler configuration and locate byte mismatches. |
 | [`rebrew binary`](#rebrew-binary) | 33 | Inspect binaries and extract functions or resources. |
-| [`rebrew coverage`](#rebrew-coverage) | 7 | Inspect live coverage, manage portable exports/history, and serve reports. |
+| [`rebrew coverage`](#rebrew-coverage) | 7 | View live project coverage, export portable snapshots, and serve reports. |
 | [`rebrew match`](#rebrew-match) | 10 | Search source mutations, compiler flags, and toolchains for byte matches. |
 | [`rebrew similarity`](#rebrew-similarity) | 3 | Compare function structure within or between binaries. |
 | [`rebrew dev`](#rebrew-dev) | 2 | Inspect the Python repository for contributor maintenance. |
@@ -376,7 +377,7 @@ operand across the extended native window before writing metadata.
 | `--all` | flag | `False` | Every reversed .c file in the selected target. Does not select other targets. |
 | `--dir` | path | none | Restrict to this subdirectory of reversed_dir. Requires --all (exit 2 without it) |
 | `--module` | str | none | Restrict to one module (e.g. GAME). Requires --all (exit 2 without it) |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4). Requires --all (exit 2 without it) |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs). Requires --all (exit 2 without it) |
 | `--no-promote` | flag | `False` | Measure without metadata writes. Otherwise records STATUS and explicit --cflags/--toolchain/--size overrides for future runs. Use this when trying candidate settings |
 | `--force-status` | flag | `False` | Write the STATUS even where the promotion policy refuses it: unpark a SKIP function or replace a STUB with SIZE_MISMATCH (single-function only) |
 | `--fix-sizes` | flag | `False` | Fix stale SIZE metadata when all common bytes match: writes the compiled size into metadata and reclassifies as EXACT/RELOC.  No-op when the mismatch is a real byte difference |
@@ -584,7 +585,7 @@ Output prefixes for unambiguous parsing:
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `FILE` | path | none | Restrict to one source file (e.g. src/x/foo.c) for per-file CI gating |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4) |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs) |
 | `--compile-timeout` | int range (≥ 1) | none | Override the compile subprocess timeout in seconds for this invocation |
 | `--summary` / `-s` | flag | `False` | Show summary table with STATUS breakdown and match percentages |
 | `--compare` | flag | `False` | Compare against the saved baseline and detect regressions |
@@ -640,6 +641,20 @@ disassembly extent runs past it; a truncated discovery entry),
 skeleton warns with the real extent and suggests `rebrew binary asm show --size <extent>` /
 `rebrew test --fix-sizes`; JSON output carries `size_warning`.
 
+A rerun that would write what is already there writes nothing, prints
+`PRESENT` and exits 0: a single VA whose generated file is byte-equal to the
+existing one, or an `--append` whose block is already in the file. Its JSON
+reply has `"action": "already_present"` with `dry_run`, `file`, `va`, `size`
+and `symbol`; the single-VA form adds `size_warning`, `test_command`,
+`diff_command` and `replaced_backup` (`null`). An existing file with other
+content still exits 2 without `--force`. In `--batch` mode, a VA whose name
+sanitizes to a file this batch already wrote is skipped with a `SKIP` line,
+even under `--force`.
+
+A single VA that an existing source already covers writes nothing and exits 0;
+its JSON reply has `action` `"none"`, `covered_by` (that source file) and
+`message`.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `VA` | str | none | Function VA in hex (e.g. 0x10003da0). Excludes --batch |
@@ -647,7 +662,7 @@ skeleton warns with the real extent and suggests `rebrew binary asm show --size 
 | `--batch` | int range (≥ 0) | none | Generate N skeletons (smallest first; 0 generates none). Excludes a function VA, --name, --output, and --append (exit 2) |
 | `--skip-fragments` | flag | `False` | (batch) Exclude entries whose first bytes look like data/fragments (no common function-start prefix); don't waste skeleton slots on non-code |
 | `--min-size` | int | `10` | Minimum function size |
-| `--max-size` | int | `9999` | Maximum function size; `9999` or more means no upper bound |
+| `--max-size` | int | none | Maximum function size; unset means no upper bound |
 | `--force` | flag | `False` | Overwrite existing files |
 | `--append` | path | none | Append function to an existing .c file (multi-function file). Excludes --batch |
 | `--decomp` | flag | `False` | Embed decompilation in skeleton |
@@ -802,6 +817,14 @@ Packaged profiles use compiler images. Pull or build the selected image
 before compiling. `--link-tools-from` can link a vendored host tree into
 `toolchain/` for access to its files. See [compile backends](TOOLCHAIN.md#compile-backends).
 
+A rerun in a directory that already holds a `rebrew-project.toml` writes
+nothing. It exits 0 only when the project already defines `--target` with the
+same `--binary` and `--toolchain` (the target's own `[compiler] profile`, else
+the global one; not compared under `--guess-compiler`), printing
+`{"already_initialized": true, "path", "target", "binary", "toolchain"}` with
+the project's values under `--json`. A different request, or a file that does
+not parse, exits 2 naming what differs.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--binary` / `-b` | str | `program.exe` | Name of the executable binary file (an 'original/' prefix is accepted and stripped) |
@@ -899,6 +922,15 @@ and `.rdata`. The symbol table beside it is a count, including `.bss`, and
 does not print a second percentage while the byte percentage is shown.
 `decompiled_pct` excludes matched `source = "naked"` assembly reconstructions.
 When any of those are byte-matched, the terminal prints `N/M functions decompiled`.
+JSON `naked_matched` and `naked_bytes` count those reconstructions and their
+bytes; both are already inside the matched counts and `matched_bytes`.
+`source_files` is the number of source files scanned under the reversed tree.
+`library_bytes`, `library_verified` and `library_verified_bytes` are filled
+only under trusted coverage (the coverage report and the ops worker), where a
+library row counts as matched only with a trusted verdict: `library_bytes` is
+every library row's extent, `library_verified`/`library_verified_bytes` the
+rows and bytes a trusted verdict matched. `library_verified_bytes` is inside
+`matched_bytes`; do not add it. `rebrew status` itself reports all three as 0.
 `Verify cache` prints `N/M byte-matched` across cached game-function verdicts,
 including older verdicts preserved by scoped runs. Its timestamp is the cache's
 last modification time, not a per-function verification time.
@@ -1011,7 +1043,11 @@ NEAR_MATCHING, and STUB stay visible at zero. `--json` keeps
 `coverage.pct_matched` as the function ratio. `coverage.byte_coverage_pct`
 is the code account, or null when `.text` was not measured.
 `coverage.statuses` counts every covered function once. `documented` is how
-many of the STUB rows are marked non-targets.
+many of the STUB rows are marked non-targets. `coverage.ghidra_funcs` is the
+function denominator `rebrew status` reports as `functions.total` (tracked
+rows plus discovered functions, without library rows and switch arms).
+`total_items` counts every action before `--offset` and `--limit`; `count` is
+the length of the returned page.
 
 `start-data` is the unchecked data lane after import slots, BSS, and
 zero-fill tails are skipped. It is not the status data table, which counts
@@ -1202,6 +1238,14 @@ merges into its own new `<first file stem>_twins.c` in the project's `shared_dir
 (numbered past an existing file, never replacing one); with no `shared_dir` the
 lane fails with status 2.
 
+`--json` prints `recommendations`, a list of rows. Each row has `kind` (the lane),
+`cluster_id` (the `cu-map` cluster, the twin group for `shared-twins`, `-1`
+for the other lanes without clusters),
+`confidence`, `functions` (`va`, `name`), `files`, `evidence`, `command` (empty
+when there is nothing to run) and `applyable` (whether `--apply` runs it).
+`--apply --json` prints `applied`, plus `failed` when a child failed; each
+entry is the child command line with its exit status.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--category` / `-c` | tu / hygiene / next | none | Filter lanes: tu, hygiene, next |
@@ -1346,6 +1390,12 @@ Renames a function, a global (`--data`), a type (`--type`) or a struct/union
 member (`--field`) across every source and header, and the metadata rows bound
 to it. The whole rename is planned first; nothing is written when any part is
 refused.
+
+Rerunning a function rename that already landed succeeds without writing when
+a metadata row ties the old name to the definition now carrying the new name;
+its JSON adds `already_named: true`.
+A function with no row has no such record: once the old name is gone, a rerun
+is refused like a mistyped name.
 
 Moves and owner-row updates use a coordinated TOML or SQLite transaction;
 other metadata backends are refused for those operations. A move of a file
@@ -1888,7 +1938,7 @@ regex over the raw text.
 |------|---------|-----|----------|------------|
 | `unbounded-copy` | `strcpy`, `strcat`, `sprintf`, `vsprintf`, `gets`, `lstrcpyA/W`, `lstrcatA/W`, `wcscpy`, `wcscat` | CWE-120 | high | high |
 | `format-string` | `printf`, `fprintf`, `sprintf`, `snprintf`, `vprintf`, `vfprintf`, `vsnprintf` with a non-literal format argument | CWE-134 | medium | medium |
-| `command-exec` | `system`, `popen`, `WinExec`, `ShellExecuteA/W`, `CreateProcessA/W` | CWE-78 | medium | medium |
+| `command-exec` | `system`, `_wsystem`, `popen`, `_popen`, `_wpopen`, `WinExec`, `ShellExecuteA/W`, `ShellExecuteExA/W`, `CreateProcessA/W`, `CreateProcessAsUserA/W`, `CreateProcessWithLogonW`, and every `exec`/`spawn` form (`l`, `le`, `lp`, `lpe`, `v`, `ve`, `vp`, `vpe`) bare, with `_` and with `_w` | CWE-78 | medium | medium |
 | `unchecked-memcpy` | `memcpy`, `memmove`, `RtlCopyMemory`, `CopyMemory` with a non-literal size argument | CWE-787 | low | low |
 | `insecure-random` | `rand`, `srand`, `random`, `srandom` used as a value source | CWE-338 | low | low |
 | `stack-alloc` | `alloca`, `_alloca` with a non-literal size | CWE-770 | low | low |
@@ -1930,6 +1980,8 @@ anchors remain declaration-bound; no legacy blocks are read.
 
 With `--va`, extract a **single function** into its own file (into a subdirectory named after the source file, such as `multi_c/`) and remove it from the original. This also rewrites the source, so a non-interactive run passes `--force`. A piped answer does not approve the prompt. `--dry-run` previews the move and writes nothing. This is useful for isolating a function to iterate on independently.
 
+A rerun of a split that already landed writes nothing; its JSON adds `already_split: true`, and each `files` row lists `retargeted: []`. The ops `retained_source_operation` split answers the same member. The existing output must be tied to the named source: by the default output directory, which is named after it, or, with `--output`, by the `<source>.bak` a split leaves of a consumed source; otherwise the rerun reports a missing source as "Source file not found".
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SOURCE` | path | required | Path to a multi-function source file |
@@ -1952,6 +2004,9 @@ Use `--shared` only for identical bodies across targets: one definition carries
 stacked ADDRESS anchors and one metadata row per target. Different bodies are
 refused. Preview with `--dry-run`; `--force` permits noninteractive application.
 A piped answer does not approve the prompt.
+Nothing records which inputs a merge consumed, so rerunning a `--delete` merge
+whose inputs are gone is refused like a mistyped one (`Merge requires at least
+two source files`, exit 2) and writes nothing.
 
 The plain merge reports `extern_conflicts` for file-scope prototype
 declarations that name one symbol with different prototype types (including
@@ -1969,7 +2024,7 @@ wants the hoisted, conflict-resolving merge instead.
 | `--consolidate` | flag | `False` | Hoist unique includes/externs/typedefs/intrinsics to the top of the merged TU. Without it, a conflicting extern/prototype pair is reported in extern_conflicts and a non-dry-run apply is refused, since the plain output would not compile |
 | `--shared` | flag | `False` | Combine identical bodies across targets into one definition with stacked ADDRESS anchors; retarget all input metadata rows. Different bodies are refused |
 | `--guarded-interleave` | flag | `False` | Interleave the supported bounded guarded functions after all-target review; requires `--delete` and an expected digest to apply |
-| `--accept-include` | str (repeatable) | none | Accept a reviewed unresolved include header name reported by the include closure check; bare header names or relative include paths only, no absolute paths and no `..`; accepted names are sorted into the reviewed input digest and reported as `accepted_unresolved_includes` plus `tolerated_unresolved_includes` in the JSON payload; without this option unresolved includes still refuse |
+| `--accept-include` | str (repeatable) | `[]` | Accept a reviewed unresolved include header name reported by the include closure check; bare header names or relative include paths only, no absolute paths and no `..`; accepted names are sorted into the reviewed input digest and reported as `accepted_unresolved_includes` plus `tolerated_unresolved_includes` in the JSON payload; without this option unresolved includes still refuse |
 | `--expected-digest` | sha256 | none | Require the digest from the reviewed preview |
 | `--output` / `-o` | path | required | Output merged source file |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
@@ -2114,7 +2169,7 @@ Set a function row's `file` to PATH after a definition moved by hand between mul
 
 `0xVA=PATH:NAME` binds the row to the definition NAME in PATH instead: the row's `name` becomes NAME and its `symbol` keeps its decoration around NAME (`_fcn_x@8` becomes `_NAME@8`). A client row whose code a shared file already defines joins that definition this way; its old placeholder definition is left for the caller to delete. `--json` adds `old_name` and `symbol` to such a row.
 
-`--from OLD --to NEW` follows a renamed or moved file (`git mv`): every function row and data row, in every module, whose stored `file` equals OLD after slash and Unicode normalization moves to NEW. OLD may already be gone. NEW must exist and define every moved function by name; data rows need only NEW to exist. Nothing is written unless every row passes. Each store takes one locked write, functions first; a failed data write leaves the function rows moved, and re-running the same command moves the rest. Re-running after every row has moved is a no-op success (`changed: false` in JSON): rows already at NEW are left alone, and a path no row names — at OLD or NEW — is an error. `--json` prints `rows` (function rows) and `data` (data rows), each with `module`, `va`, `name`, `old_file`, `file`, plus `changed`.
+`--from OLD --to NEW` follows a renamed or moved file (`git mv`): every function row and data row, in every module, whose stored `file` equals OLD after slash and Unicode normalization moves to NEW. OLD may already be gone. NEW must exist and define every moved function by name; data rows need only NEW to exist. Nothing is written unless every row passes. Each store takes one locked write, functions first; a failed data write leaves the function rows moved, and re-running the same command moves the rest. Once every row has moved, no row names OLD, and a rerun is refused like a mistyped OLD (`no function or data row names OLD`, exit 2): nothing records where rows at NEW came from. `--json` prints `rows` (function rows) and `data` (data rows), each with `module`, `va`, `name`, `old_file`, `file`, plus `changed`.
 
 Documented original-assembly evidence follows each move. A move it cannot follow (the new path already holds evidence for that definition, or lies outside the metadata directory) refuses the run before any row is written, naming the path; `--dry-run` reports the same refusal.
 
@@ -2286,7 +2341,7 @@ missing relocation sites and active compiler declarations. They preview
 function pointer and IAT call rewrites with `--dry-run`. The command
 leaves shadowed names and incompatible source expressions for review.
 
-Rewrite raw absolute addresses in a C source to the globals the original code named. A cast such as `*(int *) 0x10034618` can match the instruction bytes while the image lacks the base relocation the reference has at that operand. For each function whose row names the file and whose symbol the link map places in the file's object (`net.c.obj` or `net.obj`), the reference's base relocations are compared with the raw link's at the same offsets from the function start, so a build whose layout drifted still compares. A fixup the build lacks becomes a rewrite when its target lies inside a named `rebrew-data.toml` row whose native symbol (`link_symbol`, else `_` + `name`) the map defines: `&name` at the row's start, `((char *) &name + 0xOFF)` inside it. Layout spans (`storage_kind = "span"`) and import slots are never targets. Only `(T *) <integer>` casts inside that function's own body change.
+Rewrite raw absolute addresses in a C source to the symbols the original code named (`--kind data` by default; `--kind code` and `--kind imports` rewrite code addresses and import calls). A cast such as `*(int *) 0x10034618` can match the instruction bytes while the image lacks the base relocation the reference has at that operand. For each function whose row names the file and whose symbol the link map places in the file's object (`net.c.obj` or `net.obj`), the reference's base relocations are compared with the raw link's at the same offsets from the function start, so a build whose layout drifted still compares. A fixup the build lacks becomes a rewrite when its target lies inside a named `rebrew-data.toml` row whose native symbol (`link_symbol`, else `_` + `name`) the map defines: `&name` at the row's start, `((char *) &name + 0xOFF)` inside it. Layout spans (`storage_kind = "span"`) and import slots are never targets for `--kind data`. Only `(T *) <integer>` casts inside that function's own body change.
 
 Reads the target's `raw_link` and the `.map` beside it, so build first. Function sites whose target has no defined row are listed as unresolved; functions the map links from another object are listed as unlinked.
 
@@ -2295,9 +2350,9 @@ Re-test the file afterwards (`rebrew test <file>`). A symbol can change register
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SOURCE` | path | required | C source to rewrite |
-| `--kind` | str | `data` | Rewrite data addresses, code addresses or import calls |
+| `--kind` | str | `data` | Operand kind: data, code, or imports (`--declare` applies only to `data`) |
 | `--skip` | str (repeatable) | `[]` | Leave this function's body unchanged (repeatable) |
-| `--declare` | str (repeatable) | `[]` | Append 'extern char NAME[];' to the first top-level extern line (repeatable) |
+| `--declare` | str (repeatable) | `[]` | Declare NAME on an existing extern line or a blank line before the first function (repeatable; `data` only) |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source document-assembly`
@@ -2414,7 +2469,7 @@ generation seed. See the [LLM budget settings](CONFIG.md#llm-seeding-llm).
 | `--lib` | path | none | Lib dir |
 | `--link` | str | none | Linker command (auto from project config) |
 | `--ldflags` | str | none | Linker flags |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4) |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs) |
 | `--ignore-lint` | flag | `False` | Continue even if source binding lint errors exist |
 | `--seed` | int | none | RNG seed for reproducible GA runs |
 | `--seed-file` | path (repeatable) | none | Extra .c file(s) to seed GA population from solved functions. Ignored if --no-seeds is also passed |
@@ -2434,7 +2489,7 @@ generation seed. See the [LLM budget settings](CONFIG.md#llm-seeding-llm).
 
 `rebrew match batch [OPTIONS]`
 
-Select project functions and run `--algorithm ga`, `flags`, or `flags-then-ga`. `--target` and `--all-targets` are mutually exclusive. `--max-stubs 0` means unlimited; `--max-size` defaults to `9999`, which disables the upper size cap (a smaller value keeps only functions at or below it). `--seed-llm` is confined to `match run`.
+Select project functions and run `--algorithm ga`, `flags`, or `flags-then-ga`. `--target` and `--all-targets` are mutually exclusive. `--max-stubs 0` means unlimited; `--max-size` is unset by default (no upper size cap); a given value keeps only functions at or below it. `--seed-llm` is confined to `match run`.
 
 `--all-targets` continues after a compiler or config exception on one target.
 `errors` counts those targets, and the command exits 2, including
@@ -2450,7 +2505,7 @@ before compiling, so `failed` stays 0 on that preview.
 | `--mutation-focus` | register / equivalent / structural | none | Bias every selected function toward register, equivalent, or structural mutations. Suggested operators get 6x selection weight |
 | `--generations` / `-g` | int | `100` | Number of GA generations |
 | `--pop-size` / `-p` | int | `64` | Population size per generation |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4) |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs) |
 | `--skip-recent` | int | `0` | Skip stubs with a GA run record within the last N hours |
 | `--seed-solutions-file` | path | none | Additional GA run log for cross-project seeds (e.g. runs.jsonl) |
 | `--resume` | flag | `False` | Resume interrupted GA runs from their per-function checkpoints |
@@ -2461,7 +2516,7 @@ before compiling, so `failed` stays 0 on that preview.
 | `--fix-cflags` | flag | `False` | With --algorithm flags: auto-update CFLAGS metadata on exact match |
 | `--max-stubs` | int range (≥ 0) | `0` | Maximum functions to process (0 means all) |
 | `--min-size` | int | `10` | Min target size to attempt |
-| `--max-size` | int | `9999` | Max target size to attempt |
+| `--max-size` | int | none | Max target size to attempt (default: no bound) |
 | `--filter` | str | `""` | Only process functions matching substring |
 | `--timeout-min` | int | `30` | Per-function GA timeout (minutes) |
 | `--seed-solved` / `--no-seed-solved` | flag | `True` | Seed GA population from similar solved functions |
@@ -2488,7 +2543,7 @@ rebrew match flags src/game/f.c --tier quick --json
 | `--symbol` | str | none | Symbol to match (default: C definition or metadata) |
 | `--va` | str | none | Target VA in hex (default: from metadata) |
 | `--size` | int | none | Target size in bytes (default: stored SIZE) |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4) |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs) |
 | `--tier` | quick / targeted / normal / thorough / full | `targeted` | Flag sweep tier: quick, targeted, normal, thorough, or full |
 | `--ignore-lint` | flag | `False` | Continue even if source binding lint errors exist |
 | `--count` | flag | `False` | Print how many compiles the search would make, and compile nothing |
@@ -2512,7 +2567,7 @@ rebrew match toolchains src/game/f.c --toolchains msvc-6.0,msvc-7.0 --json
 | `--symbol` | str | none | Symbol to match (default: C definition or metadata) |
 | `--va` | str | none | Target VA in hex (default: from metadata) |
 | `--size` | int | none | Target size in bytes (default: stored SIZE) |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4). Requires --flags |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs). Requires --flags |
 | `--tier` | quick / targeted / normal / thorough / full | `targeted` | Flag sweep tier: quick, targeted, normal, thorough, or full. Requires --flags |
 | `--flags` | flag | `False` | Search flags for each compiler profile |
 | `--toolchains` | str | `""` | Comma-separated profiles or version prefixes to compare (e.g. msvc-6.0,7.0) |
@@ -2648,7 +2703,7 @@ file errors before any source edit; it cannot reuse the first function's identit
 | `--va` | str | none | Target VA in hex (default: from metadata) |
 | `--symbol` | str | none | COFF symbol (default: from metadata) |
 | `--rounds` | int | `4` | Sweep rounds (stops early on convergence) |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4) |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs) |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Diagnose
@@ -3809,28 +3864,35 @@ in the extent history and does not change source identity, ownership or STATUS.
 head row, the inverse of a split: the head extent grows to the tail's end and the
 tail row is removed, with its own extent history preserved on the head.
 `--retire 0xVA` removes a reviewed erroneous inventory row and requires a
-preview's `--expected-digest` before it can apply. A merge head cannot also be
+preview's `--expected-digest` before it can apply. A row retired inside a retained
+extent leaves an `extent_history` event on that extent's row naming the retired
+`va`, `size` and `name`; replaying the retirement converges only when such an event
+names the address, so an address that never held a row is refused (exit 2). A
+replayed merge or retirement is not applied again: its `merges` or `retirements`
+entry carries `already_applied: true` (with `old_size: null` or `row: null`), and
+a run whose every change is such an entry exits 0 without writing. A merge
+head cannot also be
 resized, and a retired row cannot also be resized or merged. Neither option
 touches source bindings or earned verdicts; retire those through their own
 reviewed writers.
 
-Preview with `--dry-run --json`, then repeat the same operation with
-`--expected-digest HASH` to guard its updates, reason, admission policy and complete
-inventory/binary inputs under the inventory lock. `--target` selects
-the inventory and binary; `--json` emits one result document. Native inventory
-regeneration and selected repairs share the output-file lock. Regeneration refuses
-to replace reviewed extent history; reconcile the inventory or choose a new output.
+Preview with `--dry-run --json`, then repeat with `--expected-digest HASH` to
+guard updates, reason, admission policy, and complete inventory/binary inputs
+under the inventory lock. `--target` selects the inventory and binary; `--json`
+emits one result document. Regeneration and selected repairs share the
+output-file lock; regeneration refuses to replace reviewed extent history
+(reconcile the inventory or choose a new output).
 
 ```bash
 rebrew binary repair-extents 0x401000=16 --reason proof --dry-run
 rebrew binary repair-extents 0x401010=3 --add-missing --reason proof --dry-run
+rebrew binary repair-extents --retire 0xVA --reason TEXT --dry-run --json
 ```
-`binary repair-extents --retire 0xVA --reason TEXT --dry-run --json` previews
-erroneous inventory-row retirement. Save its receipt: `retirements` contains
-complete original rows and their history. Applying requires `--expected-digest`
-from that preview. Combine retirement with `0xNEW=SIZE --add-missing` to replace
-an interior discovery artifact in one locked write. Metadata source identities
-and verdicts are unchanged.
+
+Save the retire preview's receipt: `retirements` holds complete original rows
+and their history, and applying requires its `--expected-digest`. Combine
+retirement with `0xNEW=SIZE --add-missing` to replace an interior discovery
+artifact in one locked write. Metadata source identities and verdicts are unchanged.
 
 
 | Argument or option | Type | Default | Meaning |
@@ -3839,8 +3901,8 @@ and verdicts are unchanged.
 | `--reason` | str | required | Reviewed native boundary evidence |
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
 | `--add-missing` | flag | `False` | Explicitly admit reviewed functions absent from the inventory |
-| `--merge` | str (repeatable) | none | Absorb a following inventory row: --merge 0xHEAD=0xTAIL (repeatable, in order) |
-| `--retire` | str (repeatable) | none | Retire a reviewed erroneous inventory row (repeatable; requires preview digest) |
+| `--merge` | str (repeatable) | `[]` | Absorb a following inventory row: --merge 0xHEAD=0xTAIL (repeatable, in order) |
+| `--retire` | str (repeatable) | `[]` | Retire a reviewed erroneous inventory row (repeatable; requires preview digest) |
 | `--sync-rows` | flag | `False` | Also set the matching function row SIZE to the reviewed extent |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
@@ -3912,7 +3974,7 @@ stay in place. Repeat with `--expected-digest HASH` to apply under the TOML lock
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--module` | str (repeatable) | none | Modules to separate explicitly |
+| `--module` | str (repeatable) | `[]` | Modules to separate explicitly |
 | `--expected-digest` | str | none | Apply a reviewed preview |
 | `--target` / `-t` | str | none | Select the project target |
 | `--dry-run`, `--json` | | | [Shared options](#shared-options) |
@@ -3971,7 +4033,7 @@ when the project configuration and GA log are present.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--dir` | path | required | Directory to copy the active metadata backend's stores (with GA log and BinSync baselines) into |
-| `--keep` | integer | unset (keep all) | After publishing, delete older backup generations beyond the newest N (the canonical bundle and the just-published generation are never deleted; JSON reports the `pruned` paths) |
+| `--keep` | integer | unset (keep all) | After publishing, delete older backup generations beyond the newest N (the canonical bundle and the just-published generation are never deleted; JSON reports the `pruned` paths). A value below 1 exits 2 before anything is written |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew metadata verify-backup`
@@ -4186,7 +4248,9 @@ compared the reference bytes at the old address, and the next
 `rebrew verify --data` measures the new one. The row is stamped
 `updated_by = "data"`. Refused, with nothing written: equal addresses, no row
 at `OLD_VA`, a row already at `NEW_VA`, and a row whose `file` still carries an
-ADDRESS anchor for `OLD_VA` (update or remove that anchor first). The
+ADDRESS anchor for `OLD_VA` (update or remove that anchor first). A rerun
+after the move landed is refused as "no data row" too: nothing records the
+address a row moved from. The
 move checks addresses only: `rebrew lint` W038 reports an extent that now
 overlaps another row. JSON: `{dry_run, moved: {module, from, to, name, status_was}}`.
 
@@ -4470,6 +4534,10 @@ rebrew data layout fix-ownership --dry-run --json
 
 Adjust leading data padding using measured object placement.
 
+A TU whose source is newer than its object is not measured, so a rerun
+before the next build never applies the same delta twice. Each one is listed
+under `skipped` (`{"tu", "reason": "source newer than object"}`) and counted
+in the text line; it may still be off until you rebuild and rerun.
 
 ```bash
 rebrew data layout converge --dry-run --json
@@ -5127,7 +5195,7 @@ drops files absent from the original.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `FILES` | path… | required | Source files to order |
-| `--first-va` | str (repeatable) | `[]` | File basename=0xVA for files without bound functions (repeatable) |
+| `--first-va` | str (repeatable) | `[]` | File basename=0xVA for files without bound functions (repeatable). A key with a directory (`zlib/a.c`, `./.cfg/a.c`) names only the input whose path ends with it, after leading `./` and `../` segments |
 | `--first-va-file` | path | none | Read `FILE=0xVA` lines (one per line, `#` comments allowed) for files without bound functions; a conflicting VA is refused |
 | `--exclude` | str (repeatable) | `[]` | File basenames absent from the original (repeatable) |
 | `--module` | str | `""` | Metadata module to order by (e.g. SERVER) for multi-target sources |
@@ -5577,7 +5645,8 @@ Use `rebrew coverage <operation> --help` for exact arguments and examples.
 renders the status summary. Use `--mode map` for the address-ordered map or
 `--mode data` for separate data-byte and placement accounting. With no input
 path it reads stdin. The map also checks current project inventory against
-the status snapshot. Use `--date` for a fixed snapshot label.
+the status snapshot and draws Reloc C blocks hollow, so they read apart from
+Exact C without hue. Use `--date` for a fixed snapshot label.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -5822,6 +5891,14 @@ its fetch).
 `operations` on a preview. A non-zero `errors` count exits 2 after that
 document.
 
+The rest of the `--json` document is the [`rebrew binsync import`](#rebrew-binsync-import)
+reply: `state_dir`, the counts `applied_names`, `applied_prototypes`,
+`applied_globals`, `applied_structs`, `applied_enums`, `applied_typedefs`,
+`applied_locals`, `applied_comments` and `applied_notes`, `health`, `conflicts`,
+`skipped`, `touched_vas`, `created_vas`, and when present `proposed`,
+`skipped_details`, `conflict_details`,
+`module` and `peers`.
+
 
 ```bash
 rebrew sync pull --dry-run --json
@@ -5981,6 +6058,9 @@ created from the root if missing. That covers a second user joining and a
 rerun after a crash past the root commit. A root `binary_hash` that differs
 from the target binary's MD5 errors.
 
+`--json` prints `state_dir`, `target`, `user`, `binary_hash`, `root_branch`
+(`binsync/__root__`), `user_branch` (`binsync/<user>`) and `dry_run`.
+
 A directory that is already a git repository with commits or staged files, and
 no `binsync/__root__`, is refused (with `--dry-run` too): the root is an orphan
 commit, which would carry that index, so the project's sources and binary would
@@ -6034,6 +6114,15 @@ resolves it; the command exits `1` while any conflict is unresolved. That exit
 comes after the run: without `--dry-run`, non-conflicting fields and definitions
 are already written. Use `--dry-run` to preview before writing.
 
+`--json` prints `state_dir`, `from_target` (the source target), `target`,
+`dry_run`, `matches` (structurally matched functions), the counts
+`applied_names`, `applied_prototypes`, `applied_notes`, `applied_globals`,
+`applied_structs`, `applied_enums`, `applied_typedefs`, `applied_locals`,
+`applied_comments` and `applied_ghidra` (BinSync names kept as the `ghidra`
+field under `--accept-local`), `skipped`, `touched_vas` (destination VAs whose
+metadata was written), `conflicts`, and `proposed` in the
+[`rebrew binsync import`](#rebrew-binsync-import) row shape.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `STATE_DIR` | path | required | BinSync state directory of the related target |
@@ -6071,6 +6160,8 @@ Import the other BinSync users' branches into the project.
 In a BinSync repo every binsync/<user> branch except rebrew's own is
 imported (fetched from --remote first when it is configured); a plain
 state directory is fast-forwarded and imported from its working tree.
+`--json` prints the [`rebrew binsync import`](#rebrew-binsync-import) reply,
+with `peers` in a BinSync repo.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -6118,6 +6209,14 @@ prototype is read from its C definition. JSON `warnings` lists a VA with two
 identities and a row name that is not a C identifier (exported as
 `func_<va>`). State files are written mode 0644 so BinSync can commit over them.
 
+`--json` also prints `outdir`, `dry_run`, the counts `functions`, `globals`,
+`structs`, `enums`, `typedefs` and `comments`, and the files written:
+`function_files` and `struct_files` (lists), `global_vars_file`, `enums_file`,
+`typedefs_file`, `comments_file` and `metadata_file` (`null` when not written).
+When present: `user` (the BinSync user written as), `health`, `cleaned` (stale
+state files `--clean` removed), `clean_skipped` (why `--clean` removed
+nothing), `commit` and `module`.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `OUTDIR` | path | required | Output directory for the BinSync state |
@@ -6133,8 +6232,24 @@ identities and a row name that is not a C identifier (exported as
 
 Import a BinSync state directory into rebrew metadata.  Also reads the project
 file / catalog so that BinSync names for **catalog-known but not yet reversed**
-functions surface as `proposed_missing`; pass `--create-missing` to materialize
-them as STUB files.
+functions surface in `proposed` (`field` `new_function`); pass
+`--create-missing` to materialize them as STUB files.
+
+`--json` prints `state_dir`, `dry_run`, one count per field kind applied
+(under `--dry-run`, the count that would apply): `applied_names`,
+`applied_prototypes`, `applied_globals`, `applied_structs`, `applied_enums`,
+`applied_typedefs`, `applied_locals`, `applied_comments`, `applied_notes`; then
+`health` ([BINSYNC_INTEGRATION.md](BINSYNC_INTEGRATION.md#field-ownership-reconciliation-and-provenance)),
+the counts `conflicts` and `skipped`, `touched_vas` (VAs whose source or
+metadata the import wrote, created stubs included) and `created_vas` (VAs whose
+STUB file `--create-missing` wrote; under `--dry-run`, would write), as
+`0x%08x` strings. Present only when non-empty:
+`proposed`, one row per change previewed, held as a conflict, or proposed for a
+catalog-only function (`va`, `field`, `local`, `binsync`, and `action` when the
+row needs one; a struct member row has `type` instead of `va`);
+`skipped_details` (`va`, `field`, `reason`); `conflict_details`. `module`
+appears with `--module`, and `peers` (the BinSync users imported) when the
+state directory is a BinSync repo.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -6313,7 +6428,8 @@ would leave a second identical scratch on the service.  The created slug
 goes to `.rebrew/decompme-uploads.json` keyed by a digest of the payload
 (form data plus the uploaded object bytes, per `--api`), and a repeat
 prints the same claim URL and reports `"reused": true` under `--json`.
-Entries older than 90 days are dropped on write, and the file is capped at
+Entries older than 90 days (wall-clock time; `SOURCE_DATE_EPOCH` does not
+apply) are not reused and are dropped on write, and the file is capped at
 500 entries.  `--reupload` uploads anyway.
 
 Retained `rebrew ops` exports create a public scratch. Send `context_mode`
@@ -6898,9 +7014,15 @@ List known toolchains and how each is invoked.
 | `--json` | flag | `False` | Output results as JSON |
 
 JSON is one document with `items` and `toolchains` naming the same page, plus
-`total`, `offset`, `limit`, `truncated`, and `docker_available`. Omitting
+`total`, `offset`, `limit`, `truncated`, and `docker_available`. Each row
+carries the `--fields` names: `name`, `image`, `binary`, `runtime`,
+`flags_style`, `obj_ext`, `host_path` (the vendored host tree the native
+runner searches for `binary`, or null for an image-only profile),
+`description`, `withdrawn`, `origin`, and `docker`. Omitting
 `--limit` lists every toolchain; a truncated page says so instead of silently
-cutting the list.
+cutting the list. `items` is the canonical key, the collection key every list
+command uses; `toolchains` is the same page under the original key, kept for
+SDK readers.
 
 ### `rebrew toolchain status`
 
@@ -6913,6 +7035,13 @@ Podman or experimental unshare via `compiler.execution_backend`), so the image
 state is the primary signal; the vendored tree is informational (it is
 the byte-identical source the image builds from).
 
+`--json` prints `name`, `image`, `binary`, `description`, `image_pulled`
+(`null` with no image, no container runtime, or a failed inspect),
+`host_binary_present` (the vendored tree's binary, or for an image-less
+toolchain the binary on `PATH`; `null` when there is neither or the probe
+failed), `resolved_host` (the vendored binary's path) and `host_probe_error`
+(why the vendored probe failed).
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `NAME` | str | required | Toolchain name (e.g. msvc-6.0, delphi-1.0) |
@@ -6923,6 +7052,16 @@ the byte-identical source the image builds from).
 `rebrew toolchain detect [OPTIONS] BINARY`
 
 Detect which compiler/toolchain built a binary; check profile alignment.
+
+`--json` prints `binary`, `family` (`msvc`, `mingw`, `zig`, `delphi`, a plugin family,
+`unknown`), `version_hint`, `confidence` (`low`, `medium`, `high`),
+`detected_by` (the backend), `arch`, `flags`, `evidence`, `crt`, `crt_linkage`
+(`dynamic`, `static`, or `null` when unknown), `base_cflags_hint` (suggested
+`base_cflags` when the imports identify a CRT), `packed`, `packer`, `codegen`,
+`msvc_version` (the exact compiler version from PE metadata),
+`suggested_profiles` (version-exact profiles) and `compatible_profiles` (every
+profile that can match the detected family). `null` means not determined. Inside a project
+it adds `profile`, `aligned` and `explanation` for the configured profile.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -6990,6 +7129,12 @@ supplies an expected hash for that profile.
 `rebrew toolchain build [OPTIONS] NAME`
 
 Build a toolchain's docker image from the recompile-toolchains checkout.
+
+Local `rebrew/` bases build first, oldest first. A `rebrew/` base the
+checkout has no Dockerfile for must be present locally; it is never pulled,
+and its absence exits 2 before anything builds. The build passes no `--pull`
+flag, so the digest-pinned distribution base at the bottom of the chain is
+pulled when it is missing.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -7205,7 +7350,7 @@ rebrew cfg target add CLIENT --binary original/client.dll --dry-run
 | --- | --- | --- | --- |
 | `NAME` | str | required | Target name (e.g. 'mygame') |
 | `--binary` / `-b` | path | required | Path to the original binary |
-| `--arch` / `-a` | str | none | Architecture: xtensa, x86_16, x86_32, x86_64, arm32, arm64, mips32, mips64, ppc32, ppc64, sh2 (auto-detected if omitted) |
+| `--arch` / `-a` | str | none | Architecture: xtensa, x86_16, x86_32, x86_64, arm32, arm64, mips32, mips64, ppc32, ppc64, sh2, alpha, alpha64, ia64 (auto-detected if omitted) |
 | `--format` / `-f` | pe / elf / macho / ne / mz | none | Binary format: pe, elf, macho, ne, mz (auto-detected if omitted) |
 | `--modules` | str | none | Comma-separated module list (inherits from project or defaults to GAME) |
 | `--source-ext` | str | none | Source file extension (e.g. .c, .cpp). Auto-detected from binary if omitted |
@@ -7487,6 +7632,8 @@ Delete one VA's metadata block from rebrew-functions.toml / rebrew-data.toml.
 rebrew orphans drop 0x401000 --dry-run --json
 ```
 
+A retry of a finished drop succeeds with `dropped: 0` and "Already dropped" when a pre-delete snapshot (`.rebrew/prune-snapshots/`, or `<db>.before-prune` and its numbered siblings on SQLite) holds the block or support-file purpose. A block or purpose that no snapshot holds, such as a mistyped VA or a file under the wrong module, exits 2 with "nothing to drop".
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `FUNCTION` | str | required | Source file, symbol name, or VA (hex) |
@@ -7565,8 +7712,11 @@ there are no `install`/`remove` subcommands.
 `rebrew skills list [OPTIONS]`
 
 List all available agent skills with a short description. JSON output is
-`{"items":[{"name","description","origin"}],"total":N}`.
-`total` counts all available skills before paging.
+`{"items":[{"name","description","origin"}],"total":N,"offset":N,"limit":N,"truncated":bool}`.
+`total` counts all available skills before paging; `offset` and `limit` echo
+the request (`limit` is `null` when unset), and `truncated` is true when
+skills remain after the page. The text table is
+command output on stdout; the note that a page was truncated goes to stderr.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -7658,7 +7808,9 @@ An engine failure without a more specific refusal answers
 named step, and logs its traceback on stderr. For example, a step can stage
 the retained snapshot or check the sources for remote compilation. Refusal
 details replace URLs with `<url>` and show absolute paths relative to the
-project, retained snapshot, workspace, or filestore, or by file name.
+project, retained snapshot, workspace, or filestore, or by file name. A POSIX
+absolute path counts only with two or more components, so a single `/name`
+(an MSVC option such as `/Fo` or `/link`) is shown as sent.
 
 Binaries are referenced, never sent:
 
@@ -7667,7 +7819,8 @@ Binaries are referenced, never sent:
   `--filestore`, the backend's local filestore directory; one that is
   absolute, contains `.`/`..`, or resolves outside the directory (through a
   symlink, say) is refused. A `url` is a presigned HTTPS GET: the worker
-  downloads it into `<workspace>/.scratch` without following redirects,
+  downloads it into `<workspace>/.scratch` without following redirects (any
+  3xx answers 500 `engine-error`, as an upstream 5xx does, its `Location` unread),
   refuses a body over `--max-download`, and deletes the file when the
   call ends. Either way the bytes must hash to `sha256`. A refusal never
   echoes the URL, whose query string is a credential. A well-formed key that
@@ -7871,7 +8024,8 @@ Op details the contract leaves open:
   422 `project-import-refused` naming the entry or setting; a
   `rebrew-project.toml` rebrew cannot read is 400 `invalid-project-config`, as for
   `rebrew.project_targets` and retained snapshots; a capture over the
-  readset bounds is 422 `readset-too-large`.
+  readset bounds is 422 `readset-too-large`; a failed write on the worker
+  while unpacking (a full disk, a quota, `EACCES`, `EIO`) is 500 `engine-error`.
   Unpacked files are written 0644 and directories with the worker's default
   mode; no mode, owner or link from the archive is kept. Replacing an existing
   project requires atomic directory exchange support on the workspace filesystem.
@@ -8198,7 +8352,8 @@ command exits 143.
 `rebrew ops serve [OPTIONS]`
 
 Serves `POST /<op>` until interrupted. `GET` and `HEAD` on `/health` (JSON
-running totals, `"status"` `up` or `draining`) and `/metrics` (Prometheus
+running totals, `"status"` `up` with HTTP 200, or `draining` with HTTP 503 once
+the server stops admitting calls) and `/metrics` (Prometheus
 `rebrew_ops_*` text) also answer, bearer-gated like every other route; other
 methods on those paths answer 405 `Allow: GET, HEAD`. Every request needs
 `Authorization: Bearer $REBREW_OPS_TOKEN`; the command exits 2 when the
@@ -8228,12 +8383,17 @@ answers 504 `deadline-exceeded`, or 499 `caller-gone` to a closed caller. Work
 an op runs in the worker process itself is not interrupted and holds the slot
 until it returns.
 
-A caller may name one logical call across its retries with an `Idempotency-Key` header. A repeated key with a byte-identical body replays the first reply instead of running the op again; a duplicate that arrives while the first call is still running waits for that reply (bounded by its `X-Rebrew-Timeout` budget, if set) and then replays it, drawing 409 `idempotency-key-in-progress` only when the budget expires first. The same key with a different body is answered 409 (`idempotency-key-reused`). Completed replies are kept for one hour and at most 1024 keys; a retry after that re-runs the op. Without a key a call runs as before.
+A caller may name one logical call across its retries with an `Idempotency-Key` header. The key binds the op name and the body: a repeated key on the same op with a byte-identical body replays the first reply instead of running the op again; a duplicate that arrives while the first call is still running waits for that reply (at most its `X-Rebrew-Timeout` budget, or 60 seconds without that header) and then replays it, drawing 409 `idempotency-key-in-progress` only when that wait runs out first. The same key with a different body or on another op is answered 409 (`idempotency-key-reused`). A call that ended 499 `caller-gone` or 504 `deadline-exceeded` is not kept: the retry runs the op. The key stays in progress until the first call has answered, which is after its op stopped, so a retry never runs beside it. Completed replies are kept for one hour and at most 1024 keys; a retry after that re-runs the op. Without a key a call runs as before.
 
 Requests with an unlisted HTTP `Host` authority get 403. `--allowed-hosts`
 (or `REBREW_OPS_ALLOWED_HOSTS`) adds exact names and ports to the automatic
 Host allow-list; wildcard entries are refused. Include the port when the
 client's `Host` header carries it.
+
+With `REBREW_OTLP_ENDPOINT` set, spans export to that collector. It must be
+`https`, or `http` to loopback; plain `http` to another host exits 2 at start
+unless `REBREW_OTLP_ALLOW_HTTP=1`, which serves and logs one warning naming the
+endpoint ([CONFIG](CONFIG.md)).
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -8288,8 +8448,9 @@ immediates to `IMM`), and reports every maximal common run of at least
 `--min-run` instructions as `(left_va, right_va, length)` with the matched
 text. A score is one number with no offsets, so it cannot say which part of
 one function corresponds to which part of the other.
-`difflib`'s LCS alignment is quadratic in the two instruction counts, so it is
-a per-pair operation and refuses a pair above 5000 instructions either side;
+The LCS alignment (rapidfuzz `LCSseq`, difflib-shaped opcodes) is quadratic
+in the two instruction counts, so it is a per-pair operation and refuses a
+pair above 5000 instructions either side;
 no common run yields an empty list, not an error.
 
 `--cluster` groups functions whose normalized instruction sequence is

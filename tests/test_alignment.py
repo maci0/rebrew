@@ -2,6 +2,7 @@
 
 from difflib import Match, SequenceMatcher
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from hypothesis import given, settings
@@ -15,12 +16,15 @@ from rebrew.compare.alignment import (
 )
 from rebrew.compiler.compile import CompareResult
 from rebrew.verify.test import build_result_dict_from_compare
+lazy from rebrew.config import ProjectConfig
 
 
 class TestAlignment:
     @pytest.mark.parametrize("candidate", [b"\x90\x50\x58\xc3", b"\x50\x58\xc3\x90"])
     def test_insertions_keep_pairs_and_penalize_extra_instructions(self, candidate: bytes) -> None:
-        metrics = measure_alignment(SimpleNamespace(), b"\x50\x58\xc3", candidate, 0x401000)
+        metrics = measure_alignment(
+            cast("ProjectConfig", SimpleNamespace()), b"\x50\x58\xc3", candidate, 0x401000
+        )
         assert metrics == {
             "aligned_pairs": 3,
             "target_instructions": 3,
@@ -40,20 +44,48 @@ class TestAlignment:
             full_obj_bytes=b"\x90\x50\x58\xc3",
             full_obj_size=4,
         )
-        evidence = {"input_hash": "unchanged"}
-        record_alignment(SimpleNamespace(), cmp, b"\x50\x58\xc3", 0x401000, evidence)
+        evidence: dict[str, object] = {"input_hash": "unchanged"}
+        record_alignment(
+            cast("ProjectConfig", SimpleNamespace()), cmp, b"\x50\x58\xc3", 0x401000, evidence
+        )
         result = build_result_dict_from_compare("a.c", "_f", "0x401000", 3, cmp, b"\x50\x58\xc3")
         assert CompareResult.from_dict(cmp.to_dict()).alignment == cmp.alignment
         assert result["aligned_pairs"] == 3
         assert result["candidate_instructions"] == 4
         assert result["similarity"] == 6 / 7
         assert result["status"] == "SIZE_MISMATCH"
-        assert evidence["similarity"] == pytest.approx(600 / 7)
+        # Floored to 6dp in integers (85.714285), never the raw float
+        # product: a just-below-100 share must not store as 100.0.
+        assert evidence["similarity"] == 85.714285
+        assert cmp.similarity == 85.714285
         assert evidence["input_hash"] == "unchanged"
 
+    def test_just_below_perfect_similarity_floors_below_100(self) -> None:
+        # 19999/20000 pairs on each side: raw percent is 99.995, which
+        # ``:.1f`` renders as 100.0. The stored similarity floors to
+        # 6dp from the integer counts, so it stays below 100.
+        from rebrew.compare.alignment import AlignedMatcher
+
+        a = ["x"] * 19999 + ["a"]
+        b = ["x"] * 19999 + ["b"]
+        matcher = AlignedMatcher(a=a, b=b, autojunk=False)
+        pairs = sum(blk.size for blk in matcher.get_matching_blocks()[:-1])
+        total = len(a) + len(b)
+        assert pairs == 19999
+        assert (200_000_000 * pairs // total) / 1_000_000 == 99.995
+        assert (200_000_000 * pairs // total) / 1_000_000 < 100.0
+
     def test_empty_and_undecodable_are_not_perfect(self) -> None:
-        assert measure_alignment(SimpleNamespace(), b"", b"", 0)["similarity"] == 0
-        assert measure_alignment(SimpleNamespace(), b"\x0f", b"\x0f", 0)["similarity"] == 0
+        assert (
+            measure_alignment(cast("ProjectConfig", SimpleNamespace()), b"", b"", 0)["similarity"]
+            == 0
+        )
+        assert (
+            measure_alignment(cast("ProjectConfig", SimpleNamespace()), b"\x0f", b"\x0f", 0)[
+                "similarity"
+            ]
+            == 0
+        )
 
 
 # Few distinct tokens force repeated instructions.
@@ -63,7 +95,7 @@ _TOKENS = st.lists(st.integers(min_value=1, max_value=4), max_size=64)
 class TestAlignedMatcher:
     @settings(max_examples=300, deadline=None)
     @given(_TOKENS, _TOKENS)
-    def test_the_blocks_are_optimal_lcs(self, left: list[int], right: list[int]) -> None:
+    def test_the_blocks_are_optimal_lcs(self, left: list[int], right: list[int]) -> None:  # type: ignore[misc]
         a, b = [str(t) for t in left], [str(t) for t in right]
         matcher = AlignedMatcher(a=a, b=b, autojunk=False)
         blocks = matcher.get_matching_blocks()

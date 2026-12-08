@@ -194,22 +194,25 @@ def shared_preamble(raw: bytes, spans: list[SourceSpan], extents: list[tuple[int
     return "".join(pieces)
 
 
-def _matching_rows(
-    entries: dict[tuple[str, int], dict[str, Any]],
-    rel: str,
-    definition: str,
-) -> list[tuple[str, int, dict[str, Any]]]:
-    rows: list[tuple[str, int, dict[str, Any]]] = []
+def _rows_by_label(
+    entries: dict[tuple[str, int], dict[str, Any]], rel: str
+) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
+    """Function rows for *rel* indexed by label; built once per split.
+
+    Lookup was a full entries scan per function definition (O(functions x
+    rows), each step re-normalizing the stored file and rebuilding the
+    label set); one pass here answers every definition.
+    """
+    by_label: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     for (module, va), entry in entries.items():
         kind = str(entry.get("kind") or "FUNCTION")
         if kind not in FUNCTION_KINDS:
             continue
         if not stored_file_matches(str(entry.get("file") or ""), rel):
             continue
-        if definition not in row_labels(entry):
-            continue
-        rows.append((module, va, entry))
-    return rows
+        for label in row_labels(entry):
+            by_label.setdefault(label, []).append((module, va, entry))
+    return by_label
 
 
 def _split_definitions(
@@ -239,7 +242,8 @@ def _split_definitions(
         error_exit(str(exc), json_mode=json_output)
     functions = [span for span in spans if span.kind == "function"]
     stores = [span for span in spans if span.kind == "storage"]
-    entries = load_metadata(meta, deepcopy=False)
+    entries = load_metadata(meta, deepcopy=False, slim=True)
+    by_label = _rows_by_label(entries, rel)
     eol = source_newline(text)
 
     selected: list[SourceSpan]
@@ -313,7 +317,7 @@ def _split_definitions(
         for span in functions:
             rows = [
                 row
-                for row in _matching_rows(entries, rel, span.name)
+                for row in by_label.get(span.name, [])
                 if not target_module_name or preset_module_key(row[0]) == target_module_name
             ]
             if rows:
@@ -372,7 +376,7 @@ def _split_definitions(
     seen_paths: dict[Path, str] = {}
     claimed: dict[tuple[str, int], str] = {}
     for span in selected:
-        rows = _matching_rows(entries, rel, span.name)
+        rows = list(by_label.get(span.name, []))
         if requested is not None:
             rows.sort(key=lambda item: item[1] != requested)
         if not rows:
@@ -441,10 +445,9 @@ def _split_definitions(
     for plan in plans:
         span = plan["span"]
         direct = _uses_at(raw, span)
-        extras: list[str] = []
-        for store in stores:
-            if store.name in direct and store.extern_line:
-                extras.append(store.extern_line)
+        extras: list[str] = [
+            store.extern_line for store in stores if store.name in direct and store.extern_line
+        ]
         for other in functions:
             if other is span or other.name not in direct or not other.proto:
                 continue
@@ -469,11 +472,16 @@ def _split_definitions(
             content += eol
         rendered.append((plan, content))
 
-    remove_ranges = [extents[id(plan["span"])] for plan in plans]
-    remainder_raw = raw
-    for start, end in sorted(remove_ranges, reverse=True):
-        remainder_raw = remainder_raw[:start] + remainder_raw[end:]
-    remainder = remainder_raw.decode("utf-8", errors="surrogateescape")
+    remove_ranges = sorted(extents[id(plan["span"])] for plan in plans)
+    parts_rem: list[bytes] = []
+    pos = 0
+    for start, end in remove_ranges:
+        if start < pos:
+            continue
+        parts_rem.append(raw[pos:start])
+        pos = end
+    parts_rem.append(raw[pos:])
+    remainder = b"".join(parts_rem).decode("utf-8", errors="surrogateescape")
     leftover_functions = [span for span in functions if id(span) not in extents]
     drop_source = not leftover_functions and not stores
 
@@ -642,7 +650,7 @@ def _already_split_va(
     target_module_name = preset_module_key(cfg.module) if cfg.module else ""
     matched = [
         (module, entry)
-        for (module, row_va), entry in load_metadata(meta, deepcopy=False).items()
+        for (module, row_va), entry in load_metadata(meta, deepcopy=False, slim=True).items()
         if row_va == target_va
         and (not target_module_name or preset_module_key(module) == target_module_name)
         and str(entry.get("kind") or "FUNCTION") in FUNCTION_KINDS
@@ -662,15 +670,29 @@ def _already_split_va(
         return None
     if out_path.resolve() == source_path.resolve() or not out_path.is_file():
         return None
-    try:
-        text, _encoding = read_source_text(out_path)
-        _raw, spans = source_layout(text)
-    except OSError, ValueError, ImportError:
-        return None
     names = row_labels(entry)
-    if not any(span.kind == "function" and span.name in names for span in spans):
+    if not _defines_function(out_path, names):
+        return None
+    # The default output directory is named after the source, which ties the
+    # output to it; an explicit one does not, so then only the backup a split
+    # leaves of a consumed source shows that this source held the function.
+    if output_dir is not None and not _defines_function(
+        source_path.with_suffix(source_path.suffix + ".bak"), names
+    ):
         return None
     return out_path, symbol
+
+
+def _defines_function(path: Path, names: set[str]) -> bool:
+    """Whether *path* is a readable source defining a function named in *names*."""
+    if not path.is_file():
+        return False
+    try:
+        text, _encoding = read_source_text(path)
+        _raw, spans = source_layout(text)
+    except OSError, ValueError, ImportError:
+        return False
+    return any(span.kind == "function" and span.name in names for span in spans)
 
 
 def _already_split_all(
@@ -698,7 +720,7 @@ def _already_split_all(
     functions = [span for span in spans if span.kind == "function"]
     if len(functions) < 2:
         return None
-    entries = load_metadata(meta, deepcopy=False)
+    entries = load_metadata(meta, deepcopy=False, slim=True)
     target_module_name = preset_module_key(cfg.module) if cfg.module else ""
     exts = source_exts(cfg) or [".c"]
     ext = source_path.suffix or exts[0]
@@ -708,15 +730,22 @@ def _already_split_all(
         # A whole-file split writes beside the source (only --va extraction
         # defaults to the ``<stem>_<ext>`` subdirectory).
         dest_dir = source_path.parent.resolve()
+    # One label index over the store, built once: scanning every entry per
+    # function (and rebuilding row_labels per entry) made a rerun over F
+    # functions in an E-row store O(F x E).  Unlike _rows_by_label, rows are
+    # NOT filtered by their stored file here: the check below validates the
+    # retargeted output file per row.
+    by_label: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+    for (module, row_va), entry in entries.items():
+        if target_module_name and preset_module_key(module) != target_module_name:
+            continue
+        if str(entry.get("kind") or "FUNCTION") not in FUNCTION_KINDS:
+            continue
+        for label in row_labels(entry):
+            by_label.setdefault(label, []).append((module, row_va, entry))
     files: list[dict[str, Any]] = []
     for span in functions:
-        matched = [
-            (module, row_va, entry)
-            for (module, row_va), entry in entries.items()
-            if (not target_module_name or preset_module_key(module) == target_module_name)
-            and str(entry.get("kind") or "FUNCTION") in FUNCTION_KINDS
-            and span.name in row_labels(entry)
-        ]
+        matched = by_label.get(span.name, [])
         if len(matched) != 1:
             return None
         _module, row_va, entry = matched[0]

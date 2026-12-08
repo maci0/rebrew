@@ -84,25 +84,39 @@ _GOOD_TARGET = _target(
 
 @settings(max_examples=200, deadline=None)
 @given(_JSON_VALUE)
-def test_compile_commands_survive_arbitrary_json(payload: Any) -> None:
-    """Invalid JSON / non-list roots give ``None``; entries keep their shape."""
+def test_compile_commands_survive_arbitrary_json(payload: Any) -> None:  # type: ignore[misc]
+    """Invalid JSON / non-list roots give ``None``; entries keep their shape.
+
+    A list root carrying a well-formed entry must yield that entry with
+    its file/directory/output/tokens intact — otherwise a parser that
+    dropped every entry (or returned ``[]``/``None`` for valid input)
+    would pass vacuously below.
+    """
     with tempfile.TemporaryDirectory() as td:
         root = _case_dir(Path(td))
         raw = payload if isinstance(payload, str) else json.dumps(payload)
         (root / "compile_commands.json").write_text(raw, encoding="utf-8")
         entries = parse_compile_commands(root)
     if entries is None:
+        # None is only the absent/unreadable/non-list outcome.
+        assert not (isinstance(payload, list) and payload), payload
         return
     for entry in entries:
         assert isinstance(entry["file"], str)
         assert isinstance(entry["directory"], str)
         assert isinstance(entry["output"], str)
         assert all(isinstance(tok, str) for tok in entry["tokens"])
+    if isinstance(payload, list):
+        for raw_entry in payload:
+            if isinstance(raw_entry, dict) and isinstance(raw_entry.get("file"), str):
+                # A string-file entry is kept (see parser contract); its
+                # tokens come from arguments/command when present.
+                assert any(e["file"] == raw_entry["file"] for e in entries), raw_entry
 
 
 @settings(max_examples=200, deadline=None)
 @given(_JSON_VALUE, _JSON_VALUE)
-def test_cmake_file_api_survive_arbitrary_json(index_doc: Any, codemodel: Any) -> None:
+def test_cmake_file_api_survive_arbitrary_json(index_doc: Any, codemodel: Any) -> None:  # type: ignore[misc]
     """Any JSON in the reply files yields ``None`` or a well-typed result, never a crash."""
     with tempfile.TemporaryDirectory() as td:
         root = _reply_tree(
@@ -125,7 +139,7 @@ def test_cmake_file_api_survive_arbitrary_json(index_doc: Any, codemodel: Any) -
 
 @settings(max_examples=200, deadline=None)
 @given(st.one_of(st.integers(-2, 3), st.booleans(), st.text(max_size=8), st.none()))
-def test_cmake_file_api_rejects_non_list_and_bool_fields(idx: Any) -> None:
+def test_cmake_file_api_rejects_non_list_and_bool_fields(idx: Any) -> None:  # type: ignore[misc]
     """Scalar ``objects``/``targets``/``sources``/fragments and bool indices are dropped."""
     with tempfile.TemporaryDirectory() as td:
         root = _reply_tree(
@@ -158,9 +172,37 @@ def test_cmake_file_api_rejects_non_list_and_bool_fields(idx: Any) -> None:
         assert all(isinstance(tok, str) for tok in tokens)
 
 
+def test_cmake_file_api_reads_a_well_formed_reply() -> None:
+    """Pinned happy path: the arbitrary-JSON property above returns early on
+    ``None``, so without this a parser rejecting every reply (including a
+    valid one) would pass vacuously."""
+    with tempfile.TemporaryDirectory() as td:
+        root = _reply_tree(
+            _case_dir(Path(td)),
+            {
+                "index-1.json": {
+                    "objects": [
+                        {
+                            "kind": "codemodel",
+                            "version": {"major": 2},
+                            "jsonFile": "codemodel-v2-1.json",
+                        }
+                    ]
+                },
+                "codemodel-v2-1.json": _codemodel([{"jsonFile": "target-1.json"}]),
+                "target-1.json": _GOOD_TARGET,
+            },
+        )
+        result = parse_cmake_file_api(root)
+    assert result is not None
+    assert result["sources"] == {"src/a.c": {"/O2", "/Gd"}}
+    assert result["order"] == ["src/a.c"]
+    assert result["source_root"] == Path("/src")
+
+
 @settings(max_examples=200, deadline=None)
 @given(st.text(max_size=512))
-def test_text_parsers_survive_arbitrary_text(text: str) -> None:
+def test_text_parsers_survive_arbitrary_text(text: str) -> None:  # type: ignore[misc]
     """``flags.make`` / ``build.make`` readers never raise on arbitrary text."""
     recorded = parse_recorded(text)
     for obj, tokens in recorded.items():
@@ -174,7 +216,7 @@ def test_text_parsers_survive_arbitrary_text(text: str) -> None:
 
 @settings(max_examples=100, deadline=None)
 @given(st.text(max_size=300))
-def test_text_parsers_idempotent_on_own_output(text: str) -> None:
+def test_text_parsers_idempotent_on_own_output(text: str) -> None:  # type: ignore[misc]
     """Re-feeding canonical compile lines reproduces the same objects."""
     once = parse_compile_lines(text)
     rebuilt = "\n".join(line for _, line in once)

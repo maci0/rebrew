@@ -36,7 +36,7 @@ from rebrew.metadata.bindings import (
     read_function_fields,
     read_source_bindings,
 )
-from rebrew.utils import read_compile_source, safe_shlex_split
+from rebrew.utils import floor_pct, floor_places, read_compile_source, safe_shlex_split
 lazy from rebrew.matching.batch import (
     StubInfo,
 )
@@ -59,9 +59,12 @@ def print_structural_similarity(sim: Any) -> None:
         f"{sim.register_only} register, {sim.structural} structural "
         f"(of {sim.total_insns} total)"
     )
+    # Floored to a tenth of a percent, like every progress figure: the
+    # ``:.1%`` format rounds to nearest, so a stored 0.9999 read "100.0%"
+    # for sequences that are not identical.
     console.print(
-        f"  Mnemonic match: {sim.mnemonic_match_ratio:.1%}  |  "
-        f"Structural ratio: {sim.structural_ratio:.1%}"
+        f"  Mnemonic match: {floor_pct(sim.mnemonic_match_ratio, 1.0):.1f}%  |  "
+        f"Structural ratio: {floor_pct(sim.structural_ratio, 1.0):.1f}%"
     )
 
 
@@ -465,7 +468,11 @@ def run_single_flag_sweep(
 
     if json_output:
         sweep_items = [
-            {"score": round(s, 2), "flags": f, "exact": s < EXACT_SCORE_THRESHOLD}
+            {
+                "score": floor_places(s, 2) if math.isfinite(s) else None,
+                "flags": f,
+                "exact": s < EXACT_SCORE_THRESHOLD,
+            }
             for s, f in results[:20]
         ]
         payload: dict[str, Any] = {
@@ -473,7 +480,7 @@ def run_single_flag_sweep(
             "symbol": p.symbol,
             "mode": "flag_sweep",
             "tier": tier,
-            "best_score": round(best_score, 2) if math.isfinite(best_score) else None,
+            "best_score": floor_places(best_score, 2) if math.isfinite(best_score) else None,
             "best_flags": results[0][1] if results else None,
             "exact": best_score < EXACT_SCORE_THRESHOLD,
             "results": sweep_items,
@@ -819,7 +826,7 @@ def run_single_toolchain_sweep(
                         # Failed compiles carry the inf sentinel; JSON cannot
                         # represent it (json_print uses allow_nan=False), so
                         # emit null like the other sweep reports.
-                        "score": round(score, 2) if math.isfinite(score) else None,
+                        "score": floor_places(score, 2) if math.isfinite(score) else None,
                         "matched": matched,
                         "bytes": f"{count}/{total}",
                     }
@@ -910,7 +917,7 @@ def run_single_toolchain_flag_sweep(
         rows.append(
             {
                 "toolchain": profile,
-                "best_score": round(best_score, 2) if math.isfinite(best_score) else None,
+                "best_score": floor_places(best_score, 2) if math.isfinite(best_score) else None,
                 "flags": best_flags,
                 "exact": best_score < EXACT_SCORE_THRESHOLD,
             }

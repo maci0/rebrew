@@ -57,8 +57,9 @@ def verify_data_bytes(
     when the link map does not name a matching symbol.
     """
     from rebrew.data.layout import data_symbol_size
-    from rebrew.metadata.data import module_visible_to_target
+    from rebrew.metadata.data import module_visible_in_scope, target_scope
 
+    scope = target_scope(cfg)
     db = load_data_document(metadata_path)
     matched = 0
     mismatched: list[dict[str, Any]] = []
@@ -67,7 +68,7 @@ def verify_data_bytes(
     results: list[dict[str, Any]] = []
     row_meta: list[tuple[str, int, dict[str, Any]]] = []
     for module, va, fields in iter_data_symbols(db, section=None):
-        if not fields.get("name") or not module_visible_to_target(module, cfg):
+        if not fields.get("name") or not module_visible_in_scope(module, scope):
             continue
         name = str(fields["name"])
         size = data_symbol_size(fields, arch=getattr(cfg, "arch", "x86_32"))
@@ -102,16 +103,24 @@ def verify_data_bytes(
             row["status"] = "DRIFT"
             missing.append(name)
             continue
-        exp_slice = exp[:size]
-        got_slice = got[:size]
-        if exp_slice == got_slice:
+        exp_mv = memoryview(exp)[:size]
+        got_mv = memoryview(got)[:size]
+        if exp_mv == got_mv:
             row["status"] = "VERIFIED"
             matched += 1
             continue
-        first_diff = next(
-            (i for i, (a, b) in enumerate(zip(exp_slice, got_slice, strict=False)) if a != b),
-            min(len(exp_slice), len(got_slice)),
-        )
+        lo, hi = 0, size
+        while hi - lo > 64:
+            mid = (lo + hi) // 2
+            if exp_mv[lo:mid] == got_mv[lo:mid]:
+                lo = mid
+            else:
+                hi = mid
+        first_diff = hi
+        for i in range(lo, hi):
+            if exp_mv[i] != got_mv[i]:
+                first_diff = i
+                break
         row["status"] = "DRIFT"
         row["first_diff"] = first_diff
         mismatched.append(dict(row))
@@ -119,39 +128,43 @@ def verify_data_bytes(
     displaced: list[dict[str, Any]] = []
     unplaced = 0
     if built_symbols is not None or image_identical:
+        from collections import deque
+
         built_symbols = built_symbols or {}
-        resolved = {}
+        resolved: dict[tuple[str, int], tuple[int, str]] = {}
         by_name: dict[tuple[str, str], list[tuple[str, int, dict[str, Any]]]] = {}
         for module, va, fields in iter_data_symbols(db, section=None):
-            if not module_visible_to_target(module, cfg):
+            if not module_visible_in_scope(module, scope):
                 continue
             name = str(fields.get("name") or "")
             by_name.setdefault((module, name), []).append((module, va, fields))
             direct = _built_va(name, fields, built_symbols)
             if direct is not None:
                 resolved[module, va] = (direct, "link-symbol")
-        for _ in range(len(row_meta)):
-            changed = False
-            for row, (_, va, fields) in zip(results, row_meta, strict=True):
-                key = row["module"], va
-                if key in resolved or fields.get("storage_kind") != "alias":
-                    continue
-                backings = by_name.get((key[0], str(fields.get("backing") or "")), [])
-                if len(backings) != 1:
-                    continue
-                _, base, parent = backings[0]
-                size = data_symbol_size(parent, arch=getattr(cfg, "arch", "x86_32"))
-                placed = resolved.get((key[0], base))
-                if (
-                    placed
-                    and va - base >= 0
-                    and row["size"] > 0
-                    and va + row["size"] <= base + size
-                ):
-                    resolved[key] = (placed[0] + va - base, "backing-offset")
-                    changed = True
-            if not changed:
-                break
+        arch_name = getattr(cfg, "arch", "x86_32")
+        alias_children: dict[tuple[str, int], list[tuple[tuple[str, int], int]]] = {}
+        for row, (_, va, fields) in zip(results, row_meta, strict=True):
+            key = row["module"], va
+            if key in resolved or fields.get("storage_kind") != "alias":
+                continue
+            backings = by_name.get((key[0], str(fields.get("backing") or "")), [])
+            if len(backings) != 1:
+                continue
+            _, base, parent = backings[0]
+            parent_size = data_symbol_size(parent, arch=arch_name)
+            if va - base >= 0 and row["size"] > 0 and va + row["size"] <= base + parent_size:
+                alias_children.setdefault((key[0], base), []).append((key, va - base))
+        queue = deque(resolved.keys())
+        while queue:
+            parent_key = queue.popleft()
+            children = alias_children.get(parent_key)
+            if not children:
+                continue
+            parent_placed_va = resolved[parent_key][0]
+            for child_key, delta in children:
+                if child_key not in resolved:
+                    resolved[child_key] = (parent_placed_va + delta, "backing-offset")
+                    queue.append(child_key)
         for row, (_, va, fields) in zip(results, row_meta, strict=True):
             if not _section_selected(str(fields.get("section") or ""), sections):
                 continue
@@ -189,7 +202,9 @@ def verify_data_bytes(
         "total": total,
         "compared": compared,
         "not_comparable": total - compared,
-        "coverage": (compared / total) if total else 0.0,
+        # Floored in integers like every stored percent: a float share
+        # can round up to 1.0 (full coverage) below the true ratio.
+        "coverage": (compared * 1_000_000 // total) / 1_000_000 if total else 0.0,
         "exact": exact,
         "displaced": displaced,
         "unplaced": unplaced,
@@ -257,8 +272,9 @@ def section_symbol_bytes(
     """
     from rebrew.data.layout import data_symbol_size
     from rebrew.formats.binary_loader import load_binary
-    from rebrew.metadata.data import module_visible_to_target
+    from rebrew.metadata.data import module_visible_in_scope, target_scope
 
+    scope = target_scope(cfg)
     db = load_data_document(metadata_path)
     info = load_binary(binary_path)
     by_va: dict[int, bytes] = {}
@@ -269,7 +285,7 @@ def section_symbol_bytes(
             continue
         if not val.get("name"):
             continue
-        if not module_visible_to_target(module, cfg):
+        if not module_visible_in_scope(module, scope):
             continue
         size = data_symbol_size(
             val, arch=getattr(info, "arch", "") or getattr(cfg, "arch", "x86_32")

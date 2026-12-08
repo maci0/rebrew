@@ -109,7 +109,10 @@ lazy from rebrew.utils import floor_pct, truncate_text, untrusted_ident
 log = logging.getLogger(__name__)
 
 # In multi-function output, show NEAR_MATCHING in bold yellow at this ratio.
-_NEAR_MATCHING_BOLD_THRESHOLD = 0.97
+# Exact fraction, cross-multiplied below: ``match_count / total`` in float
+# rounds a just-below-97% share (97*10**15-1 / 10**17) up onto 0.97.
+_NEAR_MATCHING_BOLD_NUM = 97
+_NEAR_MATCHING_BOLD_DEN = 100
 
 # Single-file `rebrew test` is one process per invocation. The name map and
 # each file's parse facts are remembered here and under the project `.rebrew`
@@ -991,14 +994,28 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
     if len(obj_bytes) == len(target_bytes):
         reloc_set = _expand_reloc_offsets(relocs, len(target_bytes))
         inv_reloc_set = _expand_reloc_offsets(inv_relocs, len(target_bytes))
-        diff: list[str] = [
-            f"  [{i:3d}] target={target_bytes[i]:02x} got={obj_bytes[i]:02x}"
-            for i in range(len(target_bytes))
-            if (target_bytes[i] != obj_bytes[i] or i in inv_reloc_set) and i not in reloc_set
-        ]
+        diff: list[str] = []
+        n = len(target_bytes)
+        if n >= 4096 and not inv_reloc_set:
+            import numpy as np
+
+            ta = np.frombuffer(target_bytes, dtype=np.uint8)
+            oa = np.frombuffer(obj_bytes, dtype=np.uint8)
+            for idx in np.flatnonzero(ta != oa):
+                i = int(idx)
+                if i not in reloc_set:
+                    diff.append(f"  [{i:3d}] target={target_bytes[i]:02x} got={obj_bytes[i]:02x}")
+                    if len(diff) == 20:
+                        break
+        else:
+            for i in range(n):
+                if (target_bytes[i] != obj_bytes[i] or i in inv_reloc_set) and i not in reloc_set:
+                    diff.append(f"  [{i:3d}] target={target_bytes[i]:02x} got={obj_bytes[i]:02x}")
+                    if len(diff) == 20:
+                        break
         if diff:
             console.print("Diffs (non-reloc):")
-            for d in diff[:20]:
+            for d in diff:
                 console.print(d)
 
 
@@ -1358,11 +1375,8 @@ def _lint_preamble(
     The map is reused across single-file invocations while its inputs match.
     One changed source is read again; the other files' facts stay.
     A failed scan still exits: the relocations are not checked against an
-    empty map, and the failure is not cached.
-
-    Raises:
-        typer.Exit: The VA-map scan failed (fail closed, never mask the
-            relocations against an empty map).
+    empty map (fail closed, never mask the relocations against an empty
+    map), and the failure is not cached.
     """
     try:
         name_to_va = _load_test_name_map(cfg)
@@ -1391,17 +1405,20 @@ def _inventory_size(cfg: ProjectConfig, va_str: str, json_output: bool) -> int |
     """The function inventory's SIZE for *va_str*, or None when absent or unreadable."""
     try:
         from rebrew.catalog import cached_function_by_va, cached_function_list
+        from rebrew.utils import try_parse_int
 
         va_int = parse_va(va_str, json_mode=json_output)
         entry = cached_function_by_va(cfg).get(va_int)
         if entry is None:
             return None
-        size = int(entry["size"])
+        # try_parse_int, not int(): int(12.9) would compare against a
+        # truncated extent, int(inf) raises OverflowError.
+        size = try_parse_int(entry["size"]) or 0
         if size > 0:
             return size
         # The index keeps the first row, which can have an unknown extent.
         for candidate in cached_function_list(cfg):
-            if candidate["va"] == va_int and (size := int(candidate["size"])) > 0:
+            if candidate["va"] == va_int and (size := try_parse_int(candidate["size"]) or 0) > 0:
                 return size
     except (ValueError, OSError, KeyError, TypeError) as exc:
         # The size is the only thing that turns a missing-size error into a
@@ -2022,10 +2039,8 @@ def run_test(
     is returned for both match and mismatch, and *no_promote* keeps the
     engine from writing STATUS/SIZE back into the project metadata.
 
-    Raises:
-        UnboundVaError: *va* is no address a binding of the source has.
-        typer.Exit: A tooling failure that the CLI reports through
-            ``error_exit`` (compile error, unextractable target bytes).
+    An unbound *va* propagates as an error; a tooling failure (compile
+    error, unextractable target bytes) exits through ``error_exit``.
     """
     resolved = str(require_source_arg(cfg, str(source), json_mode=json_output))
     no_promote, status_skip_reason = _status_skip_for_source(cfg, resolved, no_promote)
@@ -2514,10 +2529,12 @@ def _test_multi(
                     )
             else:
                 color = STATUS_COLORS.get(new_status, "red")
-                if new_status == "NEAR_MATCHING" and total > 0:
-                    ratio = match_count / total
-                    if ratio >= _NEAR_MATCHING_BOLD_THRESHOLD:
-                        color = "bold yellow"
+                if (
+                    new_status == "NEAR_MATCHING"
+                    and total > 0
+                    and match_count * _NEAR_MATCHING_BOLD_DEN >= total * _NEAR_MATCHING_BOLD_NUM
+                ):
+                    color = "bold yellow"
                 console.print(
                     f"[{color}]{untrusted_ident(new_status)}[/{color}] "
                     f"{untrusted_ident(sym)} — {match_count}/{total}B"
@@ -2869,7 +2886,7 @@ def print_test_summary(deferred: list[tuple[SourceBinding, str, int]], total_fil
         if old != new:
             transition_counts[(old, new)] = transition_counts.get((old, new), 0) + 1
     console.print()
-    console.print("[bold]━━━ Batch Summary ━━━[/bold]")
+    console.print("[bold]Batch Summary[/bold]")
     console.print()
     console.print(
         f"  [bold]{len(transitions)}[/bold] functions tested across {total_files} file(s)"

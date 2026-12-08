@@ -204,13 +204,12 @@ def _build_import_directory(
             blob += entry
         name_rva = base + len(blob)
         blob += dll_name.encode("ascii") + b"\x00"
-        # Fill the INT and IAT arrays.
+        # INT and IAT arrays hold the same hint/name RVAs.
         for i, rva in enumerate(hint_rvas):
             struct.pack_into(entry_fmt, blob, int_rva - base + thunk_size * i, rva)
             struct.pack_into(entry_fmt, blob, iat_rva - base + thunk_size * i, rva)
         desc_entries.append((int_rva, name_rva, iat_rva))
 
-    # Fill the descriptor table.
     for i, (int_rva, name_rva, iat_rva) in enumerate(desc_entries):
         off = desc_start + 20 * i
         struct.pack_into("<IIIII", blob, off, int_rva, 0, 0, name_rva, iat_rva)
@@ -697,7 +696,7 @@ def _make_dynamic_elf(
 
     # One GOT slot per symbol, and the relocation that resolves it there.
     rel = bytearray()
-    for index, (_symbol, _library, _version) in enumerate(imported_symbols):
+    for index in range(len(imported_symbols)):
         rel += struct.pack("<II", image_base + got_offset + 4 * index, (index + 1) << 8 | 7)
 
     def _va(offset: int) -> int:

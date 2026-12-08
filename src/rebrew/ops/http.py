@@ -24,6 +24,7 @@ lazy from urllib.parse import urlsplit
 
 lazy import msgspec
 
+from rebrew.errors import EXITS as _EXITS
 from rebrew.ops.core import (
     AUTH_THROTTLED,
     BUSY_RETRY_AFTER_SECONDS,
@@ -33,7 +34,6 @@ from rebrew.ops.core import (
     CROSS_ORIGIN,
     DNS_TIMEOUT_SECONDS,
     ENGINE_ERROR,
-    EXITS,
     HOST_NOT_ALLOWED,
     IDEMPOTENCY_HEADER,
     IDEMPOTENCY_KEY_IN_PROGRESS,
@@ -69,21 +69,19 @@ from rebrew.ops.core import (
     trace_id,
 )
 lazy from rebrew import telemetry
-lazy from rebrew.utils import fold_host
+lazy from rebrew.utils import SECURITY_HEADERS as _SECURITY_HEADERS
+lazy from rebrew.utils import fold_host, parse_header_q
 
-_SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
-    ("X-Content-Type-Options", "nosniff"),
-    ("X-Frame-Options", "DENY"),
-    ("Referrer-Policy", "no-referrer"),
-    ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"),
-    ("Strict-Transport-Security", "max-age=31536000"),
-)
 _CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 #: The one JSON media type this server answers with, charset included (the
 #: dashboard and the overload reply spell it the same way).  Requests are
 #: only accepted with media type ``application/json`` (any parameter), but
 #: replies are always UTF-8 JSON, so the parameter is stated, not inherited.
 _JSON_CONTENT_TYPE = "application/json; charset=utf-8"
+#: Statuses never kept as an ``Idempotency-Key`` replay: 499 ``caller-gone``
+#: and 504 ``deadline-exceeded`` stop the op unfinished, and a retry after
+#: either is what the key exists for.
+_NOT_REPLAYED = frozenset({499, 504})
 
 #: Authentication throttling: after this many bearer failures from one
 #: peer inside the window, further attempts are refused 429 without a
@@ -102,6 +100,53 @@ _AUTH_MAX_PEERS = 4096
 #: to loopback aliases until one finishes (mirrors ops staging's DNS slots).
 _DNS_RESOLUTION_LIMIT = 4
 _DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
+
+#: Largest finite sample that still converts to integer ns: past it
+#: ``elapsed_ms * 1_000_000`` overflows to inf and ``round`` raises.
+#: (``float_info.max / 1e6 * 1e6`` itself rounds up to inf.)
+_MAX_LATENCY_MS = 1e302
+
+
+def _latency_ms_from_ns(ns: float) -> float:
+    """Integer-ns latency sum as float ms, saturating past float range.
+
+    ``huge_int / 1_000_000`` raises ``OverflowError`` (a corrupt or
+    test-built total past float max), and a legacy float total can be
+    inf: both read as the largest finite ms instead of crashing the
+    scrape or emitting a bare ``inf`` Prometheus gauge.
+    """
+    if isinstance(ns, bool):
+        return 0.0
+    if isinstance(ns, float) and not math.isfinite(ns):
+        return sys.float_info.max if ns > 0 else 0.0
+    try:
+        # A negative sum is corrupt (samples are clamped non-negative
+        # before they accumulate): read 0.0, not a negative total/mean.
+        if ns <= 0:
+            return 0.0
+        return ns / 1_000_000
+    except OverflowError:
+        return sys.float_info.max if ns > 0 else 0.0
+
+
+def _finite_latency_ms(value: Any) -> float:
+    """A legacy already-ms total as finite float ms (``+inf`` saturates)."""
+    if isinstance(value, float):
+        if value == float("inf"):
+            return sys.float_info.max
+        return value if math.isfinite(value) and value > 0 else 0.0
+    if isinstance(value, int) and not isinstance(value, bool):
+        return _latency_ms_from_ns(value * 1_000_000)
+    return 0.0
+
+
+def _finite_count(value: Any) -> int:
+    """Counter as int, or 0 when corrupt: ``int(2.9)`` truncates, ``int(inf)`` raises."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) and value.is_integer() else 0
+    return value
 
 
 #: One claimed ``Idempotency-Key``: in flight (``done`` unset) or holding the
@@ -129,7 +174,7 @@ def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
     and localhost aliases; a wildcard bind also accepts the machine's own
     addresses. Anything else gets 403 before the bearer check.
     """
-    wildcard = host in ("0.0.0.0", "::", "")
+    wildcard = host in ("0.0.0.0", "::", "")  # noqa: S104 -- host classification, not a bind
     loopback = wildcard or host in ("127.0.0.1", "localhost", "::1")
     names = {host} if host else set()
     if loopback:
@@ -258,7 +303,7 @@ class OpsServer(ThreadingHTTPServer):
             self._error_count = 0
             self._server_error_count = 0
             self._client_error_count = 0
-            self._latency_ms_total = 0.0
+            self._latency_ns_total = 0
             self._latency_ms_max = 0.0
             self._latency_ms_buckets = [0] * len(LATENCY_BUCKETS_MS)
             self._started_at = ops_binding("time", time).monotonic()
@@ -283,7 +328,7 @@ class OpsServer(ThreadingHTTPServer):
             # plus "/unknown" for paths outside it.  Without it a metric anomaly
             # cannot say which op is slow or failing; the access line names the
             # op but no counter does.
-            self._per_op: dict[str, dict[str, float]] = {}
+            self._per_op: dict[str, dict[str, Any]] = {}
             self._auth_fail_lock = threading.Lock()
             self._auth_fails: dict[str, tuple[int, float]] = {}
             self._idempotency_lock = threading.Lock()
@@ -332,6 +377,7 @@ class OpsServer(ThreadingHTTPServer):
 
     @override
     def process_request_thread(self, request: Any, client_address: Any) -> None:
+        """Run one request thread, releasing its connection slot on exit."""
         try:
             super().process_request_thread(request, client_address)
         finally:
@@ -516,6 +562,7 @@ class OpsServer(ThreadingHTTPServer):
             entry.done.set()
 
     def record_request(self, code: int, elapsed_ms: float, op: str = "/unknown") -> None:
+        """Record one answered request; bad latencies count as zero."""
         # A non-finite or negative latency poisons every aggregate:
         # NaN makes the average NaN (invalid JSON, invalid Prometheus
         # text), ``max`` keeps NaN depending on argument order, and a
@@ -523,6 +570,18 @@ class OpsServer(ThreadingHTTPServer):
         # the measurement.
         if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
             elapsed_ms = 0.0
+        # A finite sample past float-max ns still counts (buckets/max
+        # keep it), but ``round(elapsed_ms * 1e6)`` would overflow to inf
+        # and raise; saturate only the integer-ns contribution.
+        elapsed_for_ns = min(elapsed_ms, _MAX_LATENCY_MS)
+        # Accumulate in integer nanoseconds: a float running sum over a
+        # long-lived server drifts (each add rounds), so the reported
+        # total/mean slowly walk away from the sum of the samples. Integer
+        # ns sums exactly; the snapshot converts back to float ms once.
+        # Round to nearest, not truncate: ``int(1.005 * 1e6)`` is 1004999
+        # (the float product lands a hair below 1005000), silently
+        # shaving 1ns off every such sample.
+        elapsed_ns = round(elapsed_for_ns * 1_000_000)
         with self._metrics_lock:
             self._request_count += 1
             entry = self._per_op.setdefault(
@@ -531,13 +590,13 @@ class OpsServer(ThreadingHTTPServer):
                     "count": 0.0,
                     "server_errors": 0.0,
                     "client_errors": 0.0,
-                    "latency_ms": 0.0,
+                    "latency_ns": 0,
                     "latency_ms_max": 0.0,
                     "slow_requests": 0.0,
                 },
             )
             entry["count"] += 1
-            entry["latency_ms"] += elapsed_ms
+            entry["latency_ns"] = entry.get("latency_ns", 0) + elapsed_ns
             entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
             slow = elapsed_ms >= SLOW_REQUEST_MS
             if slow:
@@ -550,7 +609,7 @@ class OpsServer(ThreadingHTTPServer):
                 entry["server_errors"] += 1
             elif code >= 400:
                 entry["client_errors"] += 1
-            self._latency_ms_total += elapsed_ms
+            self._latency_ns_total = getattr(self, "_latency_ns_total", 0) + elapsed_ns
             self._latency_ms_max = max(self._latency_ms_max, elapsed_ms)
             for index, bound in enumerate(LATENCY_BUCKETS_MS):
                 if elapsed_ms <= bound:
@@ -642,6 +701,7 @@ class OpsServer(ThreadingHTTPServer):
     def metrics_snapshot(
         self,
     ) -> tuple[dict[str, float | int], list[int], dict[str, dict[str, float]]]:
+        """Metrics snapshot: counters, connection gauge, per-op latencies."""
         # ``_active`` is written under ``_idle`` by the admission/release
         # paths, not under ``_metrics_lock``; read it under its own lock
         # first (sequentially, never nested) so the gauge is not a torn
@@ -658,15 +718,30 @@ class OpsServer(ThreadingHTTPServer):
             with _lock:
                 connections = self._connections
         with self._metrics_lock:
+            # Guarded like every other elapsed read in this module: a
+            # non-finite or backwards clock step would otherwise serve
+            # inf/NaN uptime to /health (msgspec nulls it) and /metrics
+            # (bare ``inf``/``nan`` gauges), reading as unmeasured 0.0.
+            uptime = ops_binding("time", time).monotonic() - self._started_at
+            if not math.isfinite(uptime) or uptime < 0:
+                uptime = 0.0
+            # Convert the exact integer-ns sum to float ms once, here:
+            # ``getattr`` keeps a bare (test-built) server with only the
+            # legacy float field reporting its value instead of raising.
+            latency_ms_total = getattr(self, "_latency_ns_total", None)
+            if latency_ms_total is None:
+                latency_ms_total = _finite_latency_ms(getattr(self, "_latency_ms_total", 0.0))
+            else:
+                latency_ms_total = _latency_ms_from_ns(latency_ms_total)
             return (
                 {
                     "request_count": self._request_count,
                     "error_count": self._error_count,
                     "server_error_count": self._server_error_count,
                     "client_error_count": self._client_error_count,
-                    "latency_ms_total": self._latency_ms_total,
+                    "latency_ms_total": latency_ms_total,
                     "latency_ms_max": self._latency_ms_max,
-                    "latency_ms_avg": (self._latency_ms_total / self._request_count)
+                    "latency_ms_avg": (latency_ms_total / self._request_count)
                     if self._request_count
                     else 0.0,
                     "in_flight": active,
@@ -676,10 +751,20 @@ class OpsServer(ThreadingHTTPServer):
                     "slow_requests": getattr(self, "_slow_requests", 0),
                     "unhandled_errors": self._unhandled_errors,
                     "timeouts": self._timeouts,
-                    "uptime_seconds": ops_binding("time", time).monotonic() - self._started_at,
+                    "uptime_seconds": uptime,
                 },
                 list(self._latency_ms_buckets),
-                {op: dict(entry) for op, entry in self._per_op.items()},
+                {
+                    op: {
+                        **entry,
+                        # Exact integer-ns sum converted once; legacy
+                        # entries carrying only float ms keep their value.
+                        "latency_ms": _latency_ms_from_ns(entry["latency_ns"])
+                        if "latency_ns" in entry
+                        else _finite_latency_ms(entry.get("latency_ms", 0.0)),
+                    }
+                    for op, entry in self._per_op.items()
+                },
             )
 
 
@@ -697,20 +782,7 @@ def accepts_progress(accept: str) -> bool:
         media = media.strip().lower()
         if media not in (PROGRESS_MEDIA_TYPE, "*/*"):
             continue
-        weight = 1.0
-        for parameter in parameters:
-            name, _, value = parameter.partition("=")
-            if name.strip().lower() == "q":
-                text = value.strip()
-                try:
-                    # float() accepts underscores ("0.9_9" -> 0.99); an HTTP
-                    # q-value never does.
-                    weight = 0.0 if "_" in text else float(text)
-                except ValueError:
-                    weight = 0.0
-                if not math.isfinite(weight) or not 0 <= weight <= 1:
-                    weight = 0.0
-                break
+        weight = parse_header_q(parameters)
         if media == PROGRESS_MEDIA_TYPE:
             return weight > 0
         wildcard = weight
@@ -733,18 +805,7 @@ def identity_refused(accept_encoding: str) -> bool:
         coding = coding.strip().lower()
         if coding not in ("identity", "*"):
             continue
-        weight = 1.0
-        for parameter in parameters:
-            name, _, value = parameter.partition("=")
-            if name.strip().lower() == "q":
-                text = value.strip()
-                try:
-                    weight = 0.0 if "_" in text else float(text)
-                except ValueError:
-                    weight = 0.0
-                if not math.isfinite(weight) or not 0 <= weight <= 1:
-                    weight = 0.0
-                break
+        weight = parse_header_q(parameters)
         if coding == "identity":
             identity = weight
         else:
@@ -764,14 +825,20 @@ class ProgressStream:
         self._handler = handler
         self._cancellation = cancellation
         self.started = False
+        # The stream sink can be invoked from worker threads the op spawns
+        # (progress relay threads), so the started check-then-set and each
+        # frame write need one lock: without it two threads can both start
+        # the stream, and their frames can interleave on the socket.
+        self._lock = threading.Lock()
 
     def send(self, done: int, total: int) -> None:
         """Write one count, starting the answer on the first; a caller gone cancels the call."""
         try:
-            if not self.started:
-                self.started = True
-                self._handler._start_stream()
-            self._handler.wfile.write(progress_frame(done, total))
+            with self._lock:
+                if not self.started:
+                    self.started = True
+                    self._handler._start_stream()
+                self._handler.wfile.write(progress_frame(done, total))
         except OSError:
             self._cancellation.cancel("the caller closed the connection", CALLER_GONE, 499)
 
@@ -781,19 +848,32 @@ class ProgressStream:
         if (retry := headers.get("Retry-After")) is not None:
             head["retry_after"] = int(retry)
         last = msgspec.json.encode(head)[:-1] + b', "reply": ' + reply + b"}\n"
-        self._handler._complete_idempotency(status, reply, headers)
-        self._handler._free_slot()
-        self._handler.wfile.write(last)
-        self._handler._record_answer(status)
+        with self._lock:
+            self._handler._complete_idempotency(status, reply, headers)
+            self._handler._free_slot()
+            self._handler.wfile.write(last)
+            self._handler._record_answer(status)
 
 
 class OpsHandler(BaseHTTPRequestHandler):
+    """One HTTP connection's ops dispatch: admission, auth, idempotency, routing.
+
+    ``OpsServer`` owns the admission slots and metrics; this handler stamps
+    the per-request correlation id, claims an idempotency entry where the
+    client sent one, and answers through :meth:`_route`'s bounded label so
+    the access line never retains a raw request path.
+    """
+
     timeout: typing.ClassVar[float | None] = SOCKET_TIMEOUT_SECONDS
     #: Correlation id of the request in flight; stamped per request in
     #: ``handle_one_request`` so a keep-alive connection never reuses one.
     request_id: str = "-"
     #: Monotonic start of the request in flight, for the access line.
     _request_started: float = 0.0
+    #: Elapsed milliseconds measured once by :meth:`_record_answer`, spent
+    #: by both the metrics counter and the access line so the two never
+    #: disagree across the slow-request threshold. ``None`` until measured.
+    _answer_elapsed_ms: float | None = None
     #: This request holds one of ``OpsServer.slots``; see :meth:`_free_slot`.
     _holds_slot: bool = False
     #: The ``(key, entry)`` this request claimed, until its reply publishes it.
@@ -801,7 +881,9 @@ class OpsHandler(BaseHTTPRequestHandler):
 
     @override
     def handle_one_request(self) -> None:  # (http.server API)
+        """Stamp a fresh request id and start timing before dispatch."""
         self._request_started = time.perf_counter()
+        self._answer_elapsed_ms = None
         self.request_id = next_request_id()
         self._idempotency_claim = None
         self.path = ""
@@ -821,9 +903,11 @@ class OpsHandler(BaseHTTPRequestHandler):
         The elapsed time is the one number that says the engine, not the
         network, is what a slow call spent its time on.
         """
-        elapsed_ms = (time.perf_counter() - self._request_started) * 1000.0
-        if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
-            elapsed_ms = 0.0
+        elapsed_ms = self._answer_elapsed_ms
+        if elapsed_ms is None:
+            elapsed_ms = (time.perf_counter() - self._request_started) * 1000.0
+            if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
+                elapsed_ms = 0.0
         route = self._route() if getattr(self, "server", None) is not None else "/unknown"
         op = escape_log_text(route.removeprefix("/")) or "-"
         logger.info(
@@ -881,12 +965,20 @@ class OpsHandler(BaseHTTPRequestHandler):
 
     @override
     def send_response(self, code: int, message: str | None = None) -> None:
+        """Record the answer, then send the status line (no Server banner)."""
         self._record_answer(code)
         self._send_status_line(code, message)
 
     def _record_answer(self, code: int) -> None:
         """Count, log and trace the answer's status; a progress stream does it when it ends."""
+        # One clock read for the metrics counter and the access line:
+        # a second read in ``log_request`` could straddle the slow
+        # threshold, warning about (or missing) a slow request the
+        # counter recorded the other way.
         elapsed_ms = (time.perf_counter() - self._request_started) * 1000.0
+        if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
+            elapsed_ms = 0.0
+        self._answer_elapsed_ms = elapsed_ms
         with contextlib.suppress(AttributeError):
             server = typing.cast("OpsServer", self.server)
             # The span route (_route) names /health and /metrics apart;
@@ -923,6 +1015,7 @@ class OpsHandler(BaseHTTPRequestHandler):
     def send_error(  # (http.server API)
         self, code: int, message: str | None = None, explain: str | None = None
     ) -> None:
+        """Answer stdlib errors with the JSON envelope, never an HTML page."""
         # http.server's own errors (400/414/431/505) must not leak the
         # stdlib HTML page or the request line; answer with the JSON envelope.
         # 501 means a method with no do_* handler (e.g. TRACE): route it
@@ -1005,9 +1098,18 @@ class OpsHandler(BaseHTTPRequestHandler):
     def _complete_idempotency(
         self, status: int, body: bytes, headers: Mapping[str, str] | None
     ) -> None:
-        """Publish this call's reply to its idempotency entry, once."""
+        """Publish this call's reply to its idempotency entry, once.
+
+        A status in :data:`_NOT_REPLAYED` is abandoned, not published, so the
+        retry runs the op. The entry stays in flight until the call has
+        answered, which is after the op stopped (a supervised child killed
+        and its processes swept), so a retry never runs beside it.
+        """
         claim = getattr(self, "_idempotency_claim", None)
         if claim is None:
+            return
+        if status in _NOT_REPLAYED:
+            self._abandon_idempotency()
             return
         _key, entry = claim
         server = typing.cast("OpsServer", self.server)
@@ -1132,6 +1234,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         return True
 
     def do_POST(self) -> None:  # (http.server API)
+        """Traced POST dispatch."""
         self._traced("POST", self._post)
 
     def _post(self) -> None:
@@ -1265,9 +1368,20 @@ class OpsHandler(BaseHTTPRequestHandler):
         while True:
             existing = server._idempotency_claim(key, fingerprint)
             if existing is None:
+                # Re-read under the ledger lock: the claim just inserted
+                # this entry, but a racing abandon (the leader's escape
+                # path) plus a fresh claim can have replaced it between
+                # ``_idempotency_claim`` returning and this store, which
+                # would bind this request to the predecessor's dead entry
+                # (its reply never publishes here, and its completion
+                # never reaches the live entry's waiters).  Loop until the
+                # stored entry is the one still in the ledger.
                 with server._idempotency_lock:
-                    self._idempotency_claim = (key, server._idempotency[key])
-                return True
+                    current = server._idempotency.get(key)
+                    if current is not None and current.fingerprint == fingerprint:
+                        self._idempotency_claim = (key, current)
+                        return True
+                continue
             if existing.fingerprint != fingerprint:
                 self._refuse(
                     IDEMPOTENCY_KEY_REUSED,
@@ -1321,8 +1435,18 @@ class OpsHandler(BaseHTTPRequestHandler):
         try:
             if not lengths:
                 raise ValueError
-            length = int(lengths[0])
-            if any(int(value) != length for value in lengths[1:]) or length < 0:
+            # Strict decimal digits only: bare int() reads "1_0", "+10",
+            # or non-ASCII digits as the same length, so a smuggled
+            # duplicate spelling varied the body bound while comparing
+            # equal. HTTP field values arrive stripped of OWS already.
+            parsed_lengths: list[int] = []
+            for raw_length in lengths:
+                text = raw_length.strip()
+                if not text or not text.isascii() or not text.isdigit():
+                    raise ValueError
+                parsed_lengths.append(int(text))
+            length = parsed_lengths[0]
+            if any(value != length for value in parsed_lengths[1:]) or length < 0:
                 raise ValueError
         except ValueError, IndexError:
             self._refuse(INVALID_REQUEST, "Content-Length is required", 411)
@@ -1380,7 +1504,7 @@ class OpsHandler(BaseHTTPRequestHandler):
             status, reply = server.answer(
                 server.config, urlsplit(self.path).path.removeprefix("/"), body
             )
-        except EXITS:
+        except _EXITS:
             self._abandon_idempotency()
             raise
         except BaseException:  # no call ends without a reply
@@ -1478,6 +1602,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path in ("/health", "/metrics") and self.command in ("GET", "HEAD"):
             snapshot, latency_buckets, per_op = server.metrics_snapshot()
+            _export_stats = telemetry.export_stats()
             if path == "/health":
                 # Readiness distinct from liveness: a draining server refuses
                 # new ops calls 503, so a probe must not keep routing to it
@@ -1497,9 +1622,9 @@ class OpsHandler(BaseHTTPRequestHandler):
                     "slow_requests": snapshot.get("slow_requests", 0),
                     "unhandled_errors": snapshot.get("unhandled_errors", 0),
                     "timeouts": snapshot.get("timeouts", 0),
-                    "trace_spans_queued": telemetry.export_stats()["queued"],
-                    "trace_spans_dropped": telemetry.export_stats()["dropped"],
-                    "trace_spans_failed": telemetry.export_stats()["failed"],
+                    "trace_spans_queued": _export_stats["queued"],
+                    "trace_spans_dropped": _export_stats["dropped"],
+                    "trace_spans_failed": _export_stats["failed"],
                 }
                 body = msgspec.json.encode(payload)
                 # Draining answers 503, not 200: probes read the status
@@ -1507,6 +1632,12 @@ class OpsHandler(BaseHTTPRequestHandler):
                 # already refusing them. Body unchanged for debuggers.
                 self._send(503 if snapshot.get("draining") else 200, body)
                 return
+            _sorted_per_op = sorted(per_op.items())
+            _cumulative: list[int] = []
+            _running = 0
+            for _bucket in latency_buckets:
+                _running += _bucket
+                _cumulative.append(_running)
             lines = [
                 "# HELP rebrew_ops_requests_total Total ops requests answered.",
                 "# TYPE rebrew_ops_requests_total counter",
@@ -1555,19 +1686,19 @@ class OpsHandler(BaseHTTPRequestHandler):
                 f"rebrew_ops_timeouts_total {snapshot.get('timeouts', 0)}",
                 "# HELP rebrew_ops_trace_spans_dropped_total Finished spans dropped because the export queue was full.",
                 "# TYPE rebrew_ops_trace_spans_dropped_total counter",
-                f"rebrew_ops_trace_spans_dropped_total {telemetry.export_stats()['dropped']}",
+                f"rebrew_ops_trace_spans_dropped_total {_export_stats['dropped']}",
                 "# HELP rebrew_ops_trace_spans_failed_total Finished spans lost to a failed export POST.",
                 "# TYPE rebrew_ops_trace_spans_failed_total counter",
-                f"rebrew_ops_trace_spans_failed_total {telemetry.export_stats()['failed']}",
+                f"rebrew_ops_trace_spans_failed_total {_export_stats['failed']}",
                 "# HELP rebrew_ops_trace_spans_queued Finished spans waiting for export.",
                 "# TYPE rebrew_ops_trace_spans_queued gauge",
-                f"rebrew_ops_trace_spans_queued {telemetry.export_stats()['queued']}",
+                f"rebrew_ops_trace_spans_queued {_export_stats['queued']}",
                 "# HELP rebrew_ops_latency Latency of answered ops requests, in milliseconds.",
                 "# TYPE rebrew_ops_latency histogram",
                 # The last bound is infinity, written +Inf as the exposition format spells it: one +Inf bucket.
                 *(
                     f'rebrew_ops_latency_bucket{{le="{"+Inf" if bound == float("inf") else bound}"}} '
-                    f"{sum(latency_buckets[: i + 1])}"
+                    f"{_cumulative[i] if i < len(_cumulative) else _running}"
                     for i, bound in enumerate(LATENCY_BUCKETS_MS)
                 ),
                 f"rebrew_ops_latency_count {snapshot['request_count']}",
@@ -1576,37 +1707,37 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# TYPE rebrew_ops_per_op_requests_total counter",
                 *(
                     f'rebrew_ops_per_op_requests_total{{op="{op}"}} {int(entry["count"])}'
-                    for op, entry in sorted(per_op.items())
+                    for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_server_errors_total 5xx responses per op.",
                 "# TYPE rebrew_ops_per_op_server_errors_total counter",
                 *(
                     f'rebrew_ops_per_op_server_errors_total{{op="{op}"}} {int(entry["server_errors"])}'
-                    for op, entry in sorted(per_op.items())
+                    for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_client_errors_total 4xx responses per op.",
                 "# TYPE rebrew_ops_per_op_client_errors_total counter",
                 *(
                     f'rebrew_ops_per_op_client_errors_total{{op="{op}"}} {int(entry["client_errors"])}'
-                    for op, entry in sorted(per_op.items())
+                    for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_latency_ms_total Total latency per op, in milliseconds.",
                 "# TYPE rebrew_ops_per_op_latency_ms_total counter",
                 *(
                     f'rebrew_ops_per_op_latency_ms_total{{op="{op}"}} {entry["latency_ms"]:.3f}'
-                    for op, entry in sorted(per_op.items())
+                    for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_latency_ms_max Maximum latency per op, in milliseconds.",
                 "# TYPE rebrew_ops_per_op_latency_ms_max gauge",
                 *(
                     f'rebrew_ops_per_op_latency_ms_max{{op="{op}"}} {entry.get("latency_ms_max", 0.0):.3f}'
-                    for op, entry in sorted(per_op.items())
+                    for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_slow_requests_total Slow requests per op.",
                 "# TYPE rebrew_ops_per_op_slow_requests_total counter",
                 *(
-                    f'rebrew_ops_per_op_slow_requests_total{{op="{op}"}} {int(entry.get("slow_requests", 0.0))}'
-                    for op, entry in sorted(per_op.items())
+                    f'rebrew_ops_per_op_slow_requests_total{{op="{op}"}} {_finite_count(entry.get("slow_requests", 0.0))}'
+                    for op, entry in _sorted_per_op
                 ),
             ]
             body = ("\n".join(lines) + "\n").encode("utf-8")

@@ -188,8 +188,8 @@ is *that* MSVC6 shape."
 
 guild-rebrew already has the enum:
 
-- `docs/msvc6-c-shapes.md`: 167 numbered source shapes.
-- `docs/msvc6-allocator.md`: live-range / GRA findings.
+- guild-rebrew `docs/msvc6-c-shapes.md`: 167 numbered source shapes.
+- guild-rebrew `docs/msvc6-allocator.md`: live-range / GRA findings.
 - rebrew `src/rebrew/agent-skills/rebrew-matching/references/codegen-hints.md`:
   `/O1` vs `/O2`, `volatile`, `dllimport`, loop form.
 
@@ -456,7 +456,7 @@ model extracts, Jev verifies / selects, code applies, escalate
 when confidence is low.
 
 guild-rebrew already has the closed sets this needs
-(`docs/naming_conventions.md`):
+(guild-rebrew `docs/naming_conventions.md`):
 
 - **Tree** attested from `__FILE__` / PDB: `DieGildeAddOn/{command,game,loadsave,auxillary}/…`, `Units/{Error,m_alloc,net,vfs}/…`.
 - **Module prefixes**: `cm_ gm_ lb_ ahm_ gv_ sim_ amt_ ls_ plt_ m_ vfs_ srv_`.

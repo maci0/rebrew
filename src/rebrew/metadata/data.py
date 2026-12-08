@@ -13,8 +13,8 @@ from __future__ import annotations
 import logging
 import threading
 from typing import TYPE_CHECKING, Any
+lazy import bisect
 lazy import contextlib
-lazy import copy
 lazy import hashlib
 lazy import os
 lazy import unicodedata
@@ -40,6 +40,7 @@ lazy from rebrew.metadata.document import (
     build_metadata_key_index,
     clear_metadata_doc_cache,
     copy_file_index,
+    delete_metadata_entries,
     load_metadata_doc,
     load_metadata_for_write,
     parse_stamp,
@@ -49,7 +50,7 @@ lazy from rebrew.metadata.document import (
     stamp_format,
 )
 lazy from rebrew.metadata.storage import metadata_store, metadata_write_lock
-lazy from rebrew.utils import posix_child, resolved_path
+lazy from rebrew.utils import clone_plain, posix_child, resolved_path
 
 if TYPE_CHECKING:
     from rebrew.metadata.bindings import SourceBinding
@@ -101,27 +102,33 @@ def _invalidate_data_cache(path: Path) -> None:
 
 def data_file_index(
     directory: Path | str | Any,
+    *,
+    copy: bool = True,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
     """Index ``rebrew-data.toml`` rows by their stored ``file`` path.
 
-    Each row is a shallow copy of the cached entry: the index outlives the
-    fingerprint check that guards the document cache, so a caller mutating
-    a returned row (status overlays do) must not rewrite the cached
-    document or strand the row under its old path.  Top-level field edits
-    stay local to the copy; nested containers (``origins``,
-    ``verification``) still alias the cache and must not be mutated.
-    An empty store returns an empty index.
+    When *copy* is True (default), each row is a shallow copy of the cached
+    entry: the index outlives the fingerprint check that guards the document
+    cache, so a caller mutating a returned row (status overlays do) must not
+    rewrite the cached document or strand the row under its old path.
+    Read-only callers may pass ``copy=False`` to avoid cloning the full table.
+    When *data_entries* is supplied, it is indexed directly without re-reading
+    or hashing the store on disk.  An empty store returns an empty index.
     """
-    dir_path = resolve_metadata_dir(directory)
-    path = resolved_path(dir_path / DATA_METADATA_FILENAME)
-    cached = load_metadata_doc(
-        path,
-        _data_metadata_cache,
-        "data metadata",
-        deepcopy=False,
-        known_fields=DATA_METADATA_FIELDS,
-        resolved=True,
-    )
+    if data_entries is not None:
+        cached = data_entries
+    else:
+        dir_path = resolve_metadata_dir(directory)
+        path = resolved_path(dir_path / DATA_METADATA_FILENAME)
+        cached = load_metadata_doc(
+            path,
+            _data_metadata_cache,
+            "data metadata",
+            deepcopy=False,
+            known_fields=DATA_METADATA_FIELDS,
+            resolved=True,
+        )
     if not cached:
         return {}
     key = id(cached)
@@ -129,27 +136,26 @@ def data_file_index(
         if _DATA_FILE_INDEX_OWNER.get(key) is cached:
             found = _DATA_FILE_INDEX.get(key)
             if found is not None:
-                return copy_file_index(found)
+                return copy_file_index(found) if copy else found
     index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     for (module, va), entry in cached.items():
         stored = str(entry.get("file", "")).replace("\\", "/")
         if stored:
             # NFC on both sides, as in _metadata_file_index: a decomposing
             # volume hands back NFD spellings that must hit NFC identities.
-            index.setdefault(unicodedata.normalize("NFC", stored), []).append(
-                (module, va, dict(entry))
-            )
+            norm = stored if stored.isascii() else unicodedata.normalize("NFC", stored)
+            index.setdefault(norm, []).append((module, va, dict(entry)))
     with _DATA_FILE_INDEX_LOCK:
         existing_index = _DATA_FILE_INDEX.get(key)
         if existing_index is not None and _DATA_FILE_INDEX_OWNER.get(key) is cached:
-            return copy_file_index(existing_index)
+            return copy_file_index(existing_index) if copy else existing_index
         _DATA_FILE_INDEX[key] = index
         _DATA_FILE_INDEX_OWNER[key] = cached
         while len(_DATA_FILE_INDEX) > _DATA_FILE_INDEX_MAX:
             oldest = next(iter(_DATA_FILE_INDEX))
             del _DATA_FILE_INDEX[oldest]
             _DATA_FILE_INDEX_OWNER.pop(oldest, None)
-    return copy_file_index(index)
+    return copy_file_index(index) if copy else index
 
 
 def _data_index_rows(
@@ -158,33 +164,12 @@ def _data_index_rows(
     """Copies of the cached-index rows for one ``file`` key only.
 
     ``data_rows_for_path`` runs once per source file; copying the whole
-    index per call made a whole-tree scan O(files x rows).  Falls back to
-    one whole-index copy on the cold build.  Row dicts stay isolated, as
-    in :func:`data_file_index`.
+    index per call made a whole-tree scan O(files x rows).  Row dicts stay
+    isolated, as in :func:`data_file_index`.
     """
-    dir_path = resolve_metadata_dir(directory)
-    path = resolved_path(dir_path / DATA_METADATA_FILENAME)
-    cached = load_metadata_doc(
-        path,
-        _data_metadata_cache,
-        "data metadata",
-        deepcopy=False,
-        known_fields=DATA_METADATA_FIELDS,
-        resolved=True,
-    )
-    if not cached:
-        return []
-    key = id(cached)
-    candidate = unicodedata.normalize("NFC", rel)
-    with _DATA_FILE_INDEX_LOCK:
-        if _DATA_FILE_INDEX_OWNER.get(key) is cached:
-            found = _DATA_FILE_INDEX.get(key)
-            if found is not None:
-                return [(module, va, dict(entry)) for module, va, entry in found.get(candidate, ())]
-    return [
-        (module, va, dict(entry))
-        for module, va, entry in data_file_index(directory).get(candidate, ())
-    ]
+    candidate = rel if rel.isascii() else unicodedata.normalize("NFC", rel)
+    found = data_file_index(directory, copy=False)
+    return [(module, va, dict(entry)) for module, va, entry in found.get(candidate, ())]
 
 
 def data_rows_for_path(
@@ -344,6 +329,7 @@ __all__ = [
     "load_data_document",
     "load_data_metadata",
     "merge_into_data_binding",
+    "module_visible_in_scope",
     "module_visible_to_target",
     "move_data_entry",
     "patch_data_fields_batch",
@@ -351,13 +337,10 @@ __all__ = [
     "save_data_metadata",
     "set_data_field",
     "set_data_fields_batch",
+    "target_scope",
     "validate_data_field",
+    "visible_modules_in_scope",
 ]
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def validate_data_field(key: str, value: Any) -> Any:
@@ -489,9 +472,19 @@ def module_visible_to_target(module: str, cfg: Any) -> bool:
     """
     if cfg is None:
         return True
+    return module_visible_in_scope(module, _target_scope(cfg))
+
+
+def module_visible_in_scope(module: str, scope: tuple[str, frozenset[str]]) -> bool:
+    """Apply the :func:`module_visible_to_target` rule to a precomputed scope.
+
+    A whole-tree pass holds one scope for every row instead of rebuilding
+    the memo key and lock per row; the caller recomputes it if ``cfg``
+    mutates mid-pass.  :func:`visible_modules_in_scope` is the batch form.
+    """
     from rebrew.utils import preset_module_key
 
-    active, others = _target_scope(cfg)
+    active, others = scope
     if not active:
         return True
     mod = preset_module_key(module)
@@ -500,6 +493,23 @@ def module_visible_to_target(module: str, cfg: Any) -> bool:
     if not others:
         return False
     return mod not in others
+
+
+def target_scope(cfg: Any) -> tuple[str, frozenset[str]]:
+    """Scope snapshot for a whole-tree pass: ``(active key, target keys)``.
+
+    ``None`` config yields the all-visible scope ``("", frozenset())`` that
+    :func:`module_visible_in_scope` reads through.  Recompute after any
+    ``cfg`` edit; do not hold across a mutation.
+    """
+    if cfg is None:
+        return "", frozenset()
+    return _target_scope(cfg)
+
+
+def visible_modules_in_scope(modules: Any, scope: tuple[str, frozenset[str]]) -> frozenset[str]:
+    """Keys of *modules* visible under *scope*, folded once per distinct key."""
+    return frozenset(m for m in modules if module_visible_in_scope(m, scope))
 
 
 def data_address_owners(cfg: Any, addresses: list[int], *, width: int = 1) -> list[dict[str, Any]]:
@@ -514,22 +524,46 @@ def data_address_owners(cfg: Any, addresses: list[int], *, width: int = 1) -> li
         and (row.get("size") or 0) > 0
         and row.get("storage_kind", "object") in {"object", "literal"}
     ]
+    # Sorted by VA so each address bisects to its candidate window instead of
+    # scanning every row: the old per-address scan was O(addresses * rows).
+    rows.sort(key=lambda entry: entry[1])
+    starts = [va for _module, va, _row in rows]
+    # ``prefix_end[i]`` is the furthest end among rows[0..i].  Walking back
+    # from the bisect point stops as soon as it drops below the probe end:
+    # no earlier row can contain the access.  Overlapping aliases still all
+    # report, because the walk visits every row that can reach the address.
+    prefix_end: list[int] = []
+    furthest = 0
+    for _module, va, row in rows:
+        furthest = max(furthest, va + row["size"])
+        prefix_end.append(furthest)
+
+    def _owners_for(address: int) -> list[dict[str, Any]]:
+        owners: list[dict[str, Any]] = []
+        probe_end = address + width
+        idx = bisect.bisect_right(starts, address) - 1
+        while idx >= 0 and prefix_end[idx] >= probe_end:
+            module, va, row = rows[idx]
+            if va <= address and probe_end <= va + row["size"]:
+                owners.append(
+                    {
+                        "module": module,
+                        "name": row["name"],
+                        "address": f"{va:#x}",
+                        "size": row["size"],
+                        "offset": address - va,
+                        "type": row.get("type"),
+                        "storage_kind": row.get("storage_kind", "object"),
+                        "link_symbol": row.get("link_symbol"),
+                    }
+                )
+            idx -= 1
+        owners.reverse()
+        return owners
+
     items = []
     for address in addresses:
-        owners = [
-            {
-                "module": module,
-                "name": row["name"],
-                "address": f"{va:#x}",
-                "size": row["size"],
-                "offset": address - va,
-                "type": row.get("type"),
-                "storage_kind": row.get("storage_kind", "object"),
-                "link_symbol": row.get("link_symbol"),
-            }
-            for module, va, row in rows
-            if va <= address and address + width <= va + row["size"]
-        ]
+        owners = _owners_for(address)
         state = "ambiguous" if len(owners) > 1 else "resolved" if owners else "unresolved"
         items.append({"address": f"{address:#x}", "state": state, "owners": owners})
     return items
@@ -599,7 +633,7 @@ def get_data_entry(directory: Path | str | Any, va: int, module: str) -> dict[st
 
     """
     dir_path = resolve_metadata_dir(directory)
-    path = (dir_path / DATA_METADATA_FILENAME).resolve()
+    path = resolved_path(dir_path / DATA_METADATA_FILENAME)
     cached = load_metadata_doc(
         path,
         _data_metadata_cache,
@@ -609,7 +643,7 @@ def get_data_entry(directory: Path | str | Any, va: int, module: str) -> dict[st
         resolved=True,
     )
     entry = cached.get((unicodedata.normalize("NFC", module), va))
-    return copy.deepcopy(entry) if entry is not None else {}
+    return clone_plain(entry) if entry is not None else {}
 
 
 def set_data_field(
@@ -765,21 +799,21 @@ def patch_data_fields_batch(
     directory = resolve_metadata_dir(directory)
     path = directory / DATA_METADATA_FILENAME
 
-    def prepare() -> tuple[Any, str, int]:
+    def prepare(*, locked: bool) -> tuple[Any, str, int]:
         digest = _data_document_digest(path)
         if expected_digest is not None and digest != expected_digest:
             raise ValueError("data metadata changed since preview; review a new preview")
         doc = load_metadata_for_write(path, "data metadata", known_fields=DATA_METADATA_FIELDS)
-        if _data_document_digest(path) != digest:
+        if not locked and _data_document_digest(path) != digest:
             raise ValueError("data metadata changed while reading; retry")
         changed = _patch_data_document(doc, normalized, now=now)
         return doc, digest, changed
 
-    # Validate the whole operation before the lock can create any files.
-    doc, digest, changed = prepare()
-    if not dry_run:
+    if dry_run:
+        _doc, digest, changed = prepare(locked=False)
+    else:
         with metadata_write_lock(directory, DATA_METADATA_FILENAME):
-            doc, digest, changed = prepare()
+            doc, digest, changed = prepare(locked=True)
             if changed:
                 stamp_format(doc)
                 metadata_store(path).write(doc, "metadata")
@@ -879,7 +913,6 @@ def delete_data_entries_batch(directory: Path | str | Any, targets: list[tuple[s
     path = (dir_path / DATA_METADATA_FILENAME).resolve()
     if not metadata_store(path).exists():
         return 0
-    removed = 0
     # Same rule as the function store, and checked before the store is
     # opened so a bad target cannot land a partial delete.
     for module, va in targets:
@@ -887,16 +920,7 @@ def delete_data_entries_batch(directory: Path | str | Any, targets: list[tuple[s
             raise ValueError(f"data entry delete missing module: {(module, va)!r}")
     with metadata_write_lock(dir_path, DATA_METADATA_FILENAME):
         doc = load_metadata_for_write(path, "data metadata", known_fields=DATA_METADATA_FIELDS)
-        key_index = build_metadata_key_index(doc)
-        for module, va in targets:
-            va_int = int(va)
-            norm_mod = unicodedata.normalize("NFC", str(module))
-            toml_key = resolve_metadata_key(doc, norm_mod, va_int, index=key_index)
-            if toml_key not in doc:
-                continue
-            del doc[toml_key]
-            key_index.pop((norm_mod, va_int), None)
-            removed += 1
+        removed = delete_metadata_entries(doc, targets)
         if removed:
             stamp_format(doc)
             metadata_store(path).write(doc, "metadata")
@@ -956,23 +980,8 @@ def move_data_entry(
         index = build_metadata_key_index(doc)
         old_key = index.get((module, old_va))
         new_key = index.get((module, new_va))
-        # Converge a replayed move: the row already sits at new_va and its
-        # source slot is empty, so the first run landed.  A distinct row
-        # still occupying new_va is the refusal below, not a replay.
-        if (
-            (old_key is None or old_key not in doc)
-            and new_key is not None
-            and new_key in doc
-            and isinstance(doc[new_key], dict)
-        ):
-            landed = doc[new_key]
-            return {
-                "module": module,
-                "from": f"0x{old_va:x}",
-                "to": f"0x{new_va:x}",
-                "name": landed.get("name"),
-                "status_was": landed.get("status"),
-            }
+        # Nothing records the address a row moved from, so a replayed move
+        # cannot be told from a mistyped old_va aimed at an occupied address.
         if old_key is None or old_key not in doc:
             raise ValueError(f"no data row at {module}.0x{old_va:x}")
         if new_key is not None and new_key in doc:

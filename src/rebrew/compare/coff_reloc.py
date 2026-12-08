@@ -202,6 +202,12 @@ _RELOC_ALIGNMENT = 4
 def _ppc_field(rec: CoffRelocRecord) -> tuple[int, int] | None:
     """The offset of the 4-byte word a PowerPC record writes and the bits it writes
     there, or None when the type has no field model."""
+    # A negative offset satisfies Python's ``%`` alignment tests
+    # (-2 % 2 == 0, -4 % 4 == 0) and ``& ~3`` stays negative, so a
+    # corrupt record would carry a negative slot downstream instead of
+    # reading as unaligned/invalid at its own offset.
+    if rec.offset < 0:
+        return None
     if rec.format == "elf-ppc":
         if rec.type in _PPC_HALF16_TYPES:
             if rec.offset % 2:
@@ -569,7 +575,9 @@ def build_name_to_va(
             from rebrew.metadata.bindings import read_source_bindings
             from rebrew.metadata.data import data_file_index, data_rows_for_path
 
-            index = data_file_index(metadata_dir)
+            # Read-only per-file join below (data_rows_for_path): copy=False
+            # avoids cloning every data row for the whole-tree walk.
+            index = data_file_index(metadata_dir, copy=False, data_entries=meta)
             annotations = []
             for path in iter_sources(cfg.reversed_dir, cfg):
                 try:
@@ -820,7 +828,7 @@ def _validate_dir32(
     offset: int,
     symbol: str,
     name_to_va: dict[str, int],
-    catalog_va_set: frozenset[int],
+    catalog_vas: frozenset[int],
     iat_region: frozenset[int] | None = None,
     reloc_table: str = "coff-i386",
     *,
@@ -854,7 +862,7 @@ def _validate_dir32(
     # addend) & mask.  O(1) instead of scanning the catalog per failing
     # DIR32.
     other = (actual - addend) & 0xFFFFFFFF
-    return other not in catalog_va_set or other == target_va
+    return other not in catalog_vas or other == target_va
 
 
 def _validate_rel32(
@@ -886,10 +894,10 @@ def _validate_rel32(
 
 
 _CATALOG_VA_SET_LOCK = threading.Lock()
-_catalog_va_set_memo: tuple[dict[str, int], frozenset[int]] | None = None
+catalog_va_set_memo: tuple[dict[str, int], frozenset[int]] | None = None
 
 
-def _catalog_va_set(name_to_va: dict[str, int] | None) -> frozenset[int]:
+def catalog_va_set(name_to_va: dict[str, int] | None) -> frozenset[int]:
     """``set(name_to_va.values())``, memoised against the last map seen.
 
     Identity, not equality, so a fresh ``build_name_to_va`` result builds its
@@ -900,20 +908,20 @@ def _catalog_va_set(name_to_va: dict[str, int] | None) -> frozenset[int]:
     after the first call still gets the set taken before the edit.  Every
     caller in the tree hands over a map ``build_name_to_va`` just built, so
     that does not arise; a caller that reuses and mutates one must pass a copy
-    (or clear ``_catalog_va_set_memo``).
+    (or clear ``catalog_va_set_memo``).
     """
-    global _catalog_va_set_memo
+    global catalog_va_set_memo
     if not name_to_va:
         return frozenset()
     # Build under the lock: concurrent compares share one ``name_to_va``
     # across workers, so an unlocked ``set(values())`` could iterate a map
     # another thread is publishing, and two builders could race the slot.
     with _CATALOG_VA_SET_LOCK:
-        memo = _catalog_va_set_memo
+        memo = catalog_va_set_memo
         if memo is not None and memo[0] is name_to_va:
             return memo[1]
         result = frozenset(name_to_va.values())
-        _catalog_va_set_memo = (name_to_va, result)
+        catalog_va_set_memo = (name_to_va, result)
         return result
 
 
@@ -1230,13 +1238,26 @@ def smart_reloc_compare(
             )
         except UnresolvedSymbolError, ValueError, NotImplementedError:
             return False, 0, max(len(obj_bytes), len(target_bytes)), [], [r.offset for r in records]
-        count = sum(a == b for a, b in zip(resolved, target_bytes, strict=False))
+        # numpy count (same deferral as the main path below): the Python
+        # generator re-walked every resolved byte of large xtensa objects.
+        import numpy as np
+
+        _common = min(len(resolved), len(target_bytes))
+        count = (
+            int(
+                np.count_nonzero(
+                    np.frombuffer(resolved, dtype=np.uint8, count=_common)
+                    == np.frombuffer(target_bytes, dtype=np.uint8, count=_common)
+                )
+            )
+            if _common
+            else 0
+        )
         return resolved == target_bytes, count, max(len(resolved), len(target_bytes)), [], []
 
     min_len = min(len(obj_bytes), len(target_bytes))
     max_len = max(len(obj_bytes), len(target_bytes))
 
-    # Trivial case: both empty → vacuous match
     if max_len == 0:
         return True, 0, 0, [], []
 
@@ -1248,7 +1269,7 @@ def smart_reloc_compare(
     # threaded through a whole compare run (it is built once per config, not per
     # function), so the derived set is memoised against that exact object instead
     # of being rebuilt for every function compared.
-    catalog_va_set: frozenset[int] = _catalog_va_set(name_to_va)
+    catalog_vas: frozenset[int] = catalog_va_set(name_to_va)
 
     if coff_relocs is not None:
         # Prefer typed CoffRelocRecord sequence when present.  Fail closed on
@@ -1345,7 +1366,7 @@ def smart_reloc_compare(
                             r,
                             rec.symbol,
                             name_to_va,
-                            catalog_va_set,
+                            catalog_vas,
                             iat_region,
                             rec.format if mips_elf or ppc else own,
                             strict=strict,
@@ -1386,7 +1407,7 @@ def smart_reloc_compare(
                         r,
                         str(raw_sym),
                         name_to_va,
-                        catalog_va_set,
+                        catalog_vas,
                         iat_region,
                         reloc_table,
                         strict=strict,
@@ -1413,17 +1434,21 @@ def smart_reloc_compare(
         and min_len >= _RELOC_ALIGNMENT
         and b"\x00" * _RELOC_ALIGNMENT in obj_bytes[:min_len]
     ):
-        i = 0
-        while i <= min_len - _RELOC_ALIGNMENT:
-            if (
-                i % _RELOC_ALIGNMENT == 0
-                and obj_bytes[i : i + _RELOC_ALIGNMENT] == b"\x00" * _RELOC_ALIGNMENT
-                and obj_bytes[i : i + _RELOC_ALIGNMENT] != target_bytes[i : i + _RELOC_ALIGNMENT]
-            ):
-                valid_relocs.append(i)
-                i += _RELOC_ALIGNMENT
-            else:
-                i += 1
+        if _RELOC_ALIGNMENT == 4:
+            import numpy as np
+
+            n_dwords = min_len // 4
+            ou4 = np.frombuffer(obj_bytes, dtype="<u4", count=n_dwords)
+            tu4 = np.frombuffer(target_bytes, dtype="<u4", count=n_dwords)
+            valid_relocs.extend((np.flatnonzero((ou4 == 0) & (tu4 != 0)) * 4).tolist())
+        else:
+            zero_slot = b"\x00" * _RELOC_ALIGNMENT
+            for i in range(0, min_len - _RELOC_ALIGNMENT + 1, _RELOC_ALIGNMENT):
+                if (
+                    obj_bytes[i : i + _RELOC_ALIGNMENT] == zero_slot
+                    and target_bytes[i : i + _RELOC_ALIGNMENT] != zero_slot
+                ):
+                    valid_relocs.append(i)
 
     # Ambiguous claims cannot inherit the tolerant policy for unknown names.
     claimed_records = (
@@ -1457,16 +1482,23 @@ def smart_reloc_compare(
         if isinstance(coff_relocs, (list, tuple))
         else {}
     )
-    for r in valid_relocs:
-        end = min(r + width_by_offset.get(r, 4), min_len)
-        if r < min_len:
-            reloc_mask[r:end] = True
+    if valid_relocs and not width_by_offset:
+        r_arr = np.asarray(valid_relocs, dtype=np.intp)
+        r_arr = r_arr[(r_arr >= 0) & (r_arr < min_len)]
+        if r_arr.size:
+            for delta in range(4):
+                pos = r_arr + delta
+                reloc_mask[pos[pos < min_len]] = True
+    else:
+        for r in valid_relocs:
+            if 0 <= r < min_len:
+                reloc_mask[r : min(r + width_by_offset.get(r, 4), min_len)] = True
 
-    obj_arr = np.frombuffer(obj_bytes[:min_len], dtype=np.uint8)
-    target_arr = np.frombuffer(target_bytes[:min_len], dtype=np.uint8)
+    obj_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=min_len)
+    target_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
     match_mask = reloc_mask | (obj_arr == target_arr)
     match_count = int(np.count_nonzero(match_mask))
-    has_mismatch = not np.all(match_mask)
+    has_mismatch = match_count < min_len
 
     masked_match = (
         not has_mismatch

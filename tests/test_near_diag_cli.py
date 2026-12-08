@@ -1,6 +1,7 @@
 """CLI tests for ``rebrew diagnose near``: main() with stubbed compile/extract."""
 
 from types import SimpleNamespace
+from typing import Any
 lazy from pathlib import Path
 
 import pytest
@@ -42,14 +43,14 @@ def _setup(
     obj = tmp_path / "out.obj"
     obj.write_bytes(b"x")
 
-    def _compile(cfg, src, cflags, workdir, **kwargs):
+    def _compile(cfg: Any, src: Any, cflags: Any, workdir: Any, **kwargs: Any) -> tuple[Any, Any]:
         if compile_error is not None:
             return None, compile_error
         return obj, None
 
     monkeypatch.setattr("rebrew.compiler.compile.compile_to_obj", _compile)
 
-    def _symbols(obj_path, symbol):
+    def _symbols(obj_path: Any, symbol: Any) -> tuple[Any, Any, Any]:
         if symbol_found:
             return _CODE, {}, []
         return None, {}, []
@@ -59,7 +60,7 @@ def _setup(
 
 
 def _write_src(cfg: SimpleNamespace, text: str) -> Path:
-    path = cfg.reversed_dir / "f.c"
+    path: Path = cfg.reversed_dir / "f.c"
     fields = (
         {key: {"size": 12, **value} for key, value in text.metadata_fields.items()}
         if isinstance(text, SourceFixture)

@@ -109,58 +109,40 @@ class TestCrtIndexBuilding:
 
 
 class TestNameNormalization:
-    def test_normalize_strips_underscore(self) -> None:
-        assert normalize_name("_malloc") == "malloc"
-
-    def test_normalize_preserves_double_underscore(self) -> None:
-        assert normalize_name("__allmul") == "__allmul"
-
-    def test_normalize_strips_imp(self) -> None:
-        assert normalize_name("__imp__malloc") == "malloc"
-
-    def test_normalize_lowercase(self) -> None:
-        assert normalize_name("MALLOC") == "malloc"
-
-    def test_normalize_imp_chkstk(self) -> None:
-        assert normalize_name("__imp___chkstk") == "__chkstk"
-
-    def test_normalize_imp_memcpy(self) -> None:
-        assert normalize_name("__imp__memcpy") == "memcpy"
-
-    def test_normalize_imp_no_underscore(self) -> None:
-        assert normalize_name("__imp_memcpy") == "memcpy"
-
-    def test_normalize_stdcall_suffix(self) -> None:
-        assert normalize_name("_malloc@4") == "malloc"
-
-    def test_normalize_stdcall_preserves_non_numeric(self) -> None:
-        assert normalize_name("foo@bar") == "foo@bar"
-
-    def test_normalize_empty(self) -> None:
-        assert normalize_name("") == ""
-
-    def test_normalize_whitespace(self) -> None:
-        assert normalize_name("  _malloc  ") == "malloc"
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("_malloc", "malloc"),
+            ("__allmul", "__allmul"),
+            ("__imp__malloc", "malloc"),
+            ("MALLOC", "malloc"),
+            ("__imp___chkstk", "__chkstk"),
+            ("__imp__memcpy", "memcpy"),
+            ("__imp_memcpy", "memcpy"),
+            ("_malloc@4", "malloc"),
+            ("foo@bar", "foo@bar"),
+            ("", ""),
+            ("  _malloc  ", "malloc"),
+        ],
+    )
+    def test_normalize_name(self, raw: str, expected: str) -> None:
+        assert normalize_name(raw) == expected
 
 
 class TestAsmOnlyDetection:
-    def test_is_asm_only_memcpy(self) -> None:
-        assert is_asm_only("memcpy") is True
-
-    def test_is_asm_only_malloc(self) -> None:
-        assert is_asm_only("malloc") is False
-
-    def test_is_asm_only_chkstk(self) -> None:
-        assert is_asm_only("_chkstk") is True
-
-    def test_is_asm_only_underscored_memcpy(self) -> None:
-        assert is_asm_only("_memcpy") is True
-
-    def test_is_asm_only_imp_strlen(self) -> None:
-        assert is_asm_only("__imp__strlen") is True
-
-    def test_is_asm_only_double_underscore_allmul(self) -> None:
-        assert is_asm_only("__allmul") is True
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("memcpy", True),
+            ("malloc", False),
+            ("_chkstk", True),
+            ("_memcpy", True),
+            ("__imp__strlen", True),
+            ("__allmul", True),
+        ],
+    )
+    def test_is_asm_only(self, name: str, expected: bool) -> None:
+        assert is_asm_only(name) is expected
 
 
 class TestFunctionMatching:
@@ -171,8 +153,13 @@ class TestFunctionMatching:
 
         matches = match_function("_malloc", 64, "MSVCRT", index)
 
-        assert matches
+        assert len(matches) == 1
         assert matches[0].source.file == "MALLOC.C"
+        assert matches[0].confidence == 0.90
+        assert matches[0].binary_name == "_malloc"
+        assert matches[0].binary_size == 64
+        assert matches[0].is_asm_only is False
+        assert matches[0].va == 0
 
     def test_match_filename_based(self) -> None:
         index = [
@@ -181,8 +168,11 @@ class TestFunctionMatching:
 
         matches = match_function("_qsort", 80, "MSVCRT", index)
 
-        assert matches
+        assert len(matches) == 1
         assert matches[0].confidence == 0.85
+        assert matches[0].source.file == "QSORT.C"
+        assert matches[0].source.line == 0
+        assert matches[0].reason == "filename-based source match"
 
     def test_match_asm_function(self) -> None:
         index = [
@@ -191,8 +181,10 @@ class TestFunctionMatching:
 
         matches = match_function("strlen", 25, "MSVCRT", index)
 
-        assert matches
+        assert len(matches) == 1
         assert matches[0].is_asm_only is True
+        assert matches[0].confidence == 0.95
+        assert matches[0].source.file == "STRLEN.ASM"
 
     def test_match_no_match(self) -> None:
         index = [
@@ -215,9 +207,8 @@ class TestFunctionMatching:
         matches = match_function("_malloc", 64, "MSVCRT", index)
         confidences = [match.confidence for match in matches]
 
-        assert confidences[0] == 0.95
-        assert 0.90 in confidences
-        assert 0.85 in confidences
+        assert confidences == [0.95, 0.90, 0.85]
+        assert [m.source.file for m in matches] == ["EXACT.C", "NORMALIZED.C", "FILENAME.C"]
 
     def test_match_filename_does_not_shadow_exact(self) -> None:
         index = [
@@ -227,8 +218,11 @@ class TestFunctionMatching:
 
         matches = match_function("malloc", 64, "MSVCRT", index)
 
+        assert len(matches) == 2
         assert matches[0].confidence == 0.95
         assert matches[0].source.line == 42
+        assert matches[1].confidence == 0.85
+        assert matches[1].source.line == 0
 
     def test_match_filters_by_origin(self) -> None:
         index = [
@@ -248,7 +242,9 @@ class TestFunctionMatching:
 
         matches = match_function("malloc", 64, "MSVCRT", index, va=0x10006C00)
 
+        assert len(matches) == 1
         assert matches[0].va == 0x10006C00
+        assert matches[0].confidence == 0.95
 
     def test_match_stdcall_decorated(self) -> None:
         index = [
@@ -257,8 +253,10 @@ class TestFunctionMatching:
 
         matches = match_function("_foo@8", 32, "MSVCRT", index)
 
-        assert matches
+        assert len(matches) == 1
         assert matches[0].confidence == 0.90
+        assert matches[0].source.file == "FOO.C"
+        assert matches[0].binary_name == "_foo@8"
 
 
 class TestSourceRef:
@@ -588,7 +586,7 @@ class TestCrtMatchCli:
         result = CliRunner().invoke(app, ["--index", "--json"])
         assert result.exit_code == 0
         data = cli_payload(result)
-        assert data["count"] >= 2  # function entry + filename entry
+        assert data["count"] == 2  # function entry + filename entry, exactly
         assert all(e["module"] == "MSVCRT" for e in data["entries"])
 
     def test_missing_va_and_all_errors(

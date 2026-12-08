@@ -86,7 +86,7 @@ def _mz_file(draw: st.DrawFn) -> bytes:
 
 @settings(max_examples=300, deadline=None)
 @given(_mz_file())
-def test_parse_mz_header_invariants(mz_dir: Path, blob: bytes) -> None:
+def test_parse_mz_header_invariants(mz_dir: Path, blob: bytes) -> None:  # type: ignore[misc]
     """Fuzz: a link-shaped MZ header.  Either the parser refuses with
     ``ValueError``, or every field is in range: the code region is
     non-negative, ends inside the file, and the entry lands in real-mode
@@ -107,7 +107,7 @@ def test_parse_mz_header_invariants(mz_dir: Path, blob: bytes) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(_mz_file())
-def test_mz_section_round_trips_header_geometry(mz_dir: Path, blob: bytes) -> None:
+def test_mz_section_round_trips_header_geometry(mz_dir: Path, blob: bytes) -> None:  # type: ignore[misc]
     """Pair assertion across the header-to-image boundary: the pseudo
     ``.text`` section the loader builds must describe the same code region the
     header parser reported, and the bytes it holds are the file's bytes at
@@ -139,7 +139,7 @@ def test_mz_section_round_trips_header_geometry(mz_dir: Path, blob: bytes) -> No
 
 @settings(max_examples=200, deadline=None)
 @given(_mz_file())
-def test_mz_code_spans_lie_in_the_load_module(mz_dir: Path, blob: bytes) -> None:
+def test_mz_code_spans_lie_in_the_load_module(mz_dir: Path, blob: bytes) -> None:  # type: ignore[misc]
     """The code spans read from a forged relocation table and CS/SS are
     ordered, disjoint, non-empty and inside the pseudo ``.text`` section."""
     from rebrew.formats.binary_loader import load_binary, mz_code_spans, parse_mz_header
@@ -158,7 +158,7 @@ def test_mz_code_spans_lie_in_the_load_module(mz_dir: Path, blob: bytes) -> None
 
 @settings(max_examples=300, deadline=None)
 @given(st.binary(max_size=1024), st.integers(min_value=0, max_value=0x10000))
-def test_mz_probes_reject_non_mz_bytes(mz_dir: Path, blob: bytes, lfanew: int) -> None:
+def test_mz_probes_reject_non_mz_bytes(mz_dir: Path, blob: bytes, lfanew: int) -> None:  # type: ignore[misc]
     """Fuzz: arbitrary bytes with an arbitrary ``e_lfanew``.  Whatever the
     verdict, the parser either refuses with ``ValueError`` or describes a code
     region that lies inside the file, and a success implies the input really
@@ -179,9 +179,42 @@ def test_mz_probes_reject_non_mz_bytes(mz_dir: Path, blob: bytes, lfanew: int) -
     assert header["code_offset"] + header["code_size"] <= len(data)
 
 
+def test_wellformed_mz_header_and_load_round_trip(mz_dir: Path) -> None:
+    """A link-shaped MZ parses to its exact geometry — anchors the fuzz above.
+
+    Each property returns early on ``ValueError``, so a parser that
+    refused every header would pass them while checking nothing.  This
+    header (one page, four header paragraphs, 32-byte body) must succeed
+    with the code region at offset 64, and the load path must hand back
+    the body's first bytes.
+    """
+    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary, parse_mz_header
+
+    body = b"\x90\xc3" + b"\x00" * 30
+    header = bytearray(_HEADER_SIZE)
+    header[0:2] = b"MZ"
+    struct.pack_into("<H", header, 0x02, 0)  # e_cblp: ends on a page boundary
+    struct.pack_into("<H", header, 0x04, 1)  # e_cp: one page
+    struct.pack_into("<H", header, 0x08, 4)  # e_cparhdr: 4 paragraphs = 64 bytes
+    blob = bytes(header) + body
+    path = _write(mz_dir, "wellformed.exe", blob)
+
+    assert parse_mz_header(path) == {
+        "code_offset": 64,
+        "code_size": 32,
+        "entry_va": 0,
+        "va_base": 0,
+    }
+    info = load_binary(path)
+    assert info.format == "mz"
+    assert info.arch == "x86_16"
+    assert info.text_size == 32
+    assert extract_bytes_at_va(info, 0, 4, trim_padding=False) == b"\x90\xc3\x00\x00"
+
+
 @settings(max_examples=200, deadline=None)
 @given(st.integers(min_value=0, max_value=0x10000))
-def test_is_mz_rejects_wrappers(mz_dir: Path, lfanew: int) -> None:
+def test_is_mz_rejects_wrappers(mz_dir: Path, lfanew: int) -> None:  # type: ignore[misc]
     """A 16-bit or 32-bit wrapper signature at ``e_lfanew`` means the file is
     not a plain MZ, so ``load_binary`` must not route it to the DOS path; a
     signature that is absent or unreachable leaves it a plain MZ."""

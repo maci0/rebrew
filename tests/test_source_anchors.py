@@ -234,7 +234,7 @@ def test_second_write_failure_restores_sources_and_metadata(
     )
     preview = materialize_anchors(cfg, [source, second])
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
-    write = rename_ops.atomic_write_text
+    from rebrew.utils import atomic_write_text as write
 
     def fail(path: Path, text: str, *, encoding: str = "utf-8") -> None:
         if path == second and "ADDRESS:" in text:

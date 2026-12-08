@@ -1,10 +1,20 @@
 # See https://pre-commit.com for more information
-# Install: uv run --frozen pre-commit install
-# Run all: uv run --frozen pre-commit run --all-files
+# Install hooks and sync the full dev environment (extras + similarity):
+#   make setup
+# Run all hooks with the pinned environment (make check names any hook it
+# skips for a missing sibling/extras instead of failing it late):
+#   make check
 
 # `default_install_hook_types` makes plain `pre-commit install`
 # (`make setup`) install the pre-push hook. Without this key only the
 # pre-commit type is installed, and the pytest and idempotency hooks below never run.
+# Every hook entry that runs Python drops ambient PYTHONOPTIMIZE
+# (`env -u PYTHONOPTIMIZE ...`): `make check` scrubs it before
+# `pre-commit run`, but a direct `pre-commit run` / installed hook
+# (the documented local path) inherits the caller's export, so
+# `PYTHONOPTIMIZE=1` would strip asserts and `__debug__` branches
+# from the gate tools — the same silent mode mix the Makefile scrubs.
+# Ruff/agentskills binaries are not Python, so they need no scrub.
 default_install_hook_types: [pre-commit, pre-push]
 
 repos:
@@ -44,37 +54,196 @@ repos:
         # The skills-ref package exposes the `agentskills` binary; the old
         # hook checked for a nonexistent `skills-ref` command and silently
         # exited 0, so a broken SKILL.md passed CI.
-        entry: bash -c 'for f in "$@"; do uv run --frozen agentskills validate "$f" || exit 1; done' --
+        entry: >-
+          bash -c 'for f in "$@"; do env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u
+          GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u
+          GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u
+          GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u
+          UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u
+          UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY
+          -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD
+          -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u
+          UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u
+          UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u
+          UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u
+          UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u
+          UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u
+          UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
+          -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
+          -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
+          RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
+          --python 3.15.2 --no-default-groups --group dev agentskills validate "$f" || exit 1; done' --
         language: system
         pass_filenames: true
         # Only actual SKILL.md files — the broader dir pattern matched
         # references/*.md too, which agentskills validate rejects ("Not a
         # directory"), failing `pre-commit run --all-files` (CI) on a
-        # valid tree.
-        files: ^src/rebrew/agent-skills/[^/]+/SKILL\.md$
+        # valid tree. The rendered `.agents/skills/` copies are SKILL.md
+        # files this repo checks in and edits (test_skills_sync pins them
+        # to the canonical tree), so they validate here too instead of
+        # only at the pre-push pytest hook.
+        files: ^(src/rebrew/agent-skills/[^/]+/SKILL\.md|\.agents/skills/[^/]+/SKILL\.md)$
 
       - id: ruff-check
         name: Ruff Lint
-        entry: uv run --frozen ruff check
+        entry: env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u
+          GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX
+          -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u
+          GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u
+          UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u
+          UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u
+          UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u
+          UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u
+          UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u
+          UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u
+          UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u
+          UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u
+          UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u
+          UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
+          -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
+          -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
+          RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
+          --python 3.15.2 --no-default-groups --group dev ruff check
         language: system
-        types: [python]
+        # `types_or` (not `types`, which requires every listed tag on
+        # one file): identify tags stubs `pyi`, not `python`, but
+        # `ruff check .` (CI lint) reads them, so a stub-only edit must
+        # reach this hook instead of passing locally untouched.
+        types_or: [python, pyi]
 
       - id: ruff-format
         name: Ruff Format
-        entry: uv run --frozen ruff format
+        entry: env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u
+          GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX
+          -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u
+          GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u
+          UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u
+          UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u
+          UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u
+          UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u
+          UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u
+          UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u
+          UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u
+          UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u
+          UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u
+          UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
+          -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
+          -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
+          RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
+          --python 3.15.2 --no-default-groups --group dev ruff format --check
         language: system
-        types: [python]
+        types_or: [python, pyi]
+
+      # pyproject.toml carries the [tool.ruff] and [tool.ruff.format]
+      # config both hooks above read, but it is not a python file, so a
+      # config-only edit triggers neither locally (pre-commit runs them
+      # on "(no files to check) Skipped"); a typo'd key then reaches CI,
+      # where `make lint` (`ruff check .`) fails on the parse. This hook
+      # runs both commands on the whole tree, mirroring the
+      # .shellcheckrc hook below: the config is checked as config, and
+      # ruff parses it the same way it does for a code file (exit 2 on
+      # an unknown field or bad type), so a broken edit fails here.
+      # Whole-tree because a tightening edit (a newly selected rule, a
+      # dropped per-file ignore) is only judged against the files it
+      # newly flags; judging the config file alone passes every edit
+      # that parses, and the findings surface only in CI's lint job.
+      - id: ruff-config
+        name: Ruff config (pyproject.toml)
+        entry: >-
+          bash -c 'env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u
+          GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX
+          -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u
+          GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u
+          UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u
+          UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u
+          UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u
+          UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u
+          UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u
+          UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u
+          UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u
+          UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u
+          UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u
+          UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
+          -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
+          -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
+          RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
+          --python 3.15.2 --no-default-groups --group dev ruff check . &&
+          env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u
+          GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u
+          GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u
+          GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u
+          UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u
+          UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u
+          UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u
+          UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE
+          -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u
+          UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u
+          UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES
+          -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED
+          -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP
+          -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u
+          UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u
+          UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u
+          UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1
+          RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
+          RUSTC_WORKSPACE_WRAPPER= uv run --frozen
+          --managed-python --python 3.15.2 --no-default-groups --group dev ruff
+          format
+          --check .' --
+        language: system
+        pass_filenames: false
+        files: ^(pyproject\.toml|ruff\.toml|\.ruff\.toml)$
 
       - id: import-cycles
         name: Detect module-level import cycles
-        entry: uv run --frozen python tools/detect_cycles.py
+        entry: env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u
+          GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX
+          -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u
+          GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u
+          UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u
+          UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u
+          UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u
+          UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u
+          UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u
+          UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u
+          UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u
+          UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u
+          UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u
+          UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
+          -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
+          -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
+          RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
+          --python 3.15.2 --no-default-groups --group dev python tools/detect_cycles.py
         language: system
         pass_filenames: false
         always_run: true
 
       - id: import-layering
         name: Detect wrong-direction imports
-        entry: uv run --frozen python tools/check_layering.py
+        entry: env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u
+          GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX
+          -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u
+          GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u
+          UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u
+          UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u
+          UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u
+          UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u
+          UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u
+          UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u
+          UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u
+          UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u
+          UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u
+          UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
+          -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
+          -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
+          RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
+          --python 3.15.2 --no-default-groups --group dev python tools/check_layering.py
         language: system
         pass_filenames: false
         always_run: true
@@ -85,35 +254,153 @@ repos:
         name: ShellCheck
         entry: >-
           bash -c 'command -v shellcheck 2>/dev/null ||
-          { echo "SKIPPED-shellcheck: not on PATH (CI installs it)"; exit 0; };
+          { echo "SKIPPED-shellcheck: not on PATH (CI installs it)" >&2; exit 0; };
+          shellcheck --version >/dev/null 2>&1 ||
+          { echo "SKIPPED-shellcheck: launcher present but broken (CI installs a working shellcheck)" >&2; exit 0; };
           exec shellcheck "$@"' --
         language: system
         types: [shell]
+
+      # .shellcheckrc carries enable=all, the strictness the shell files
+      # above are judged by, but it is not a shell file (no pre-commit
+      # type tags), so the shellcheck hook never receives it and an
+      # rc-only edit triggers no hook locally; a typo'd directive key is
+      # silently ignored by shellcheck, dropping enable=all so
+      # style-class findings vanish with no red step. This hook runs on
+      # that edit and fails closed unless enable=all is the only directive;
+      # a mere presence check let a disable= line ride along and weaken
+      # the gate silently. The exact contents (one directive) are pinned
+      # in tests/test_ci_pins.py. The rc is checked as config here, never
+      # passed to shellcheck as a script (its comments parse as broken
+      # directives there).
+      - id: shellcheckrc
+        name: ShellCheck config (.shellcheckrc)
+        entry: >-
+          bash -c 'directives=$(grep -vE "^[[:space:]]*(#|$)" "$@" || true);
+          if [ "$directives" = "enable=all" ]; then exit 0; fi;
+          echo "shellcheckrc: .shellcheckrc must carry exactly enable=all (pinned in tests/test_ci_pins.py)"; exit 1' --
+        language: system
+        files: ^\.shellcheckrc$
+
+      # Makefile recipes and the workflows'/uv-env action's run: blocks
+      # are shell no hook parses: types:[shell] never selects the
+      # Makefile (identify tags it makefile), and yamllint judges the
+      # YAML only as data. Full ShellCheck is unsound on these bodies
+      # (make word-splitting idioms, ${{...}} expressions), so this
+      # hook parse-checks instead (tools/check_shell_syntax.py,
+      # fail-closed): an unbalanced if/missing fi fails here instead
+      # of at the next make of that target or CI run of that job. A
+      # missing parser names its skip (SKIPPED-shell-syntax) rather
+      # than passing silently. The parser itself is in `files:` so a
+      # parser-only edit re-runs the gate; the entry drops it (the
+      # parser is not a gate file check_files would accept) and
+      # checks the gate files by the tool's no-argument default, which
+      # globs Makefile, this config's hook entries, tool shell scripts,
+      # workflows and actions so a new gate file is parse-checked
+      # without editing this entry.
+      - id: shell-syntax
+        name: Shell syntax (Makefile recipes, workflow/action run blocks)
+        entry: >-
+          bash -c 'command -v sh >/dev/null 2>&1 || command -v bash >/dev/null 2>&1 ||
+          { echo "SKIPPED-shell-syntax: no sh/bash on PATH (CI provides both)" >&2; exit 0; };
+          env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u
+          GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u
+          GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u
+          GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u
+          UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u
+          UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY
+          -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD
+          -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u
+          UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u
+          UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u
+          UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u
+          UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u
+          UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u
+          UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
+          -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
+          -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
+          RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
+          --python 3.15.2 --no-default-groups --group dev python tools/check_shell_syntax.py' --
+        language: system
+        files: ^(Makefile|\.pre-commit-config\.yaml|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/[^/]+\.sh)$
 
       # Apply strict YAML lint rules after check-yaml. CI installs yamllint.
       - id: yamllint
         name: yamllint
         entry: >-
           bash -c 'command -v yamllint 2>/dev/null ||
-          { echo "SKIPPED-yaml: not on PATH (CI installs it)"; exit 0; };
+          { echo "SKIPPED-yaml: not on PATH (CI installs it)" >&2; exit 0; };
+          yamllint --version >/dev/null 2>&1 ||
+          { echo "SKIPPED-yaml: launcher present but broken (CI installs a working yamllint)" >&2; exit 0; };
           exec yamllint --strict "$@"' --
         language: system
         types: [yaml]
         # Same binary fuzz seed as check-yaml: yamllint crashes decoding it.
         exclude: ^tests/fixtures/review_fixes/garbage\.yaml$
 
-      # Dashboard interaction tests are the repo's only JS; biome is the
-      # de-facto linter/formatter for that tree. Same skip-if-absent shape
-      # as shellcheck/yamllint: CI's pre-commit job installs biome, and
-      # `make check` warns locally when missing (warn-biome).
+      # .yamllint.yml is the rule set the hook above runs under, but as a
+      # YAML file it is only linted as data: an unknown rule key or a
+      # bad-typed rule value passes that data check (exit 0) and only
+      # fails when a later run loads it as config (exit 255). This hook
+      # runs yamllint with the config as config on the whole tree on a
+      # config edit, so a broken rule set fails here, mirroring the
+      # shellcheckrc hook. Whole-tree because a tightening edit (a
+      # newly enabled rule) is only judged against the files it newly
+      # flags; judging .yamllint.yml alone passes every edit that
+      # parses, and the findings surface only in CI. The fuzz seed the
+      # yamllint hook excludes crashes this run on decode too, so the
+      # tree is linted file by file minus that seed.
+      # .pre-commit-config.yaml is in files: this hook lints it plus the
+      # whole tree, so an edit breaking its own YAML (a bad scalar a
+      # stricter load rejects) must re-run this gate, not slip past the
+      # commit stage untouched until CI.
+      - id: yamllint-config
+        name: yamllint config (.yamllint.yml)
+        entry: >-
+          bash -c 'command -v yamllint 2>/dev/null ||
+          { echo "SKIPPED-yaml-config: not on PATH (CI installs it)" >&2; exit 0; };
+          yamllint --version >/dev/null 2>&1 ||
+          { echo "SKIPPED-yaml-config: launcher present but broken (CI installs a working yamllint)" >&2; exit 0; };
+          yamllint --strict -c .yamllint.yml .yamllint.yml || exit 1;
+          git ls-files "*.yml" "*.yaml" | grep -v "^tests/fixtures/review_fixes/garbage\.yaml$" |
+          xargs -r yamllint --strict -c .yamllint.yml' --
+        language: system
+        pass_filenames: false
+        files: ^(Makefile|\.yamllint\.yml|\.pre-commit-config\.yaml)$
+
+      # Dashboard interaction tests' .mjs files are the only JS biome
+      # lints; biome is the de-facto linter/formatter for that tree.
+      # Same skip-if-absent shape as shellcheck/yamllint: CI's
+      # pre-commit job installs biome, and `make check` warns locally
+      # when missing (warn-biome). biome.json is in the files list too:
+      # it selects the includes and linter rules the hook runs, so a
+      # config-only edit must trigger it. dashboard_assets.py holds the
+      # shipped JS the .mjs tests load, so its edit must trigger the
+      # hook too (the check still covers only biome.json includes).
+      # The hook checks the whole includes set, not just the staged
+      # files: one dashboard script imports another (dashboard_dom.mjs),
+      # so editing a helper alone leaves its importers unchecked when
+      # only the named files reach `biome check "$@"`. biome.json's
+      # files.includes selects the same set, so named-file selection
+      # only ever checked a subset of the gate. The Makefile is in the
+      # files list too: it carries the biome-check/biome-format recipes,
+      # so a recipe-only edit re-runs this same `biome check` here
+      # instead of passing the commit stage untouched. The shipped
+      # .mjs pair is in the list too: biome.json includes both, so an
+      # edit to either must trigger the hook instead of passing the
+      # commit stage untouched.
       - id: biome-check
         name: Biome Check (dashboard JS)
         entry: >-
           bash -c 'command -v biome 2>/dev/null ||
-          { echo "SKIPPED-biome: not on PATH (CI installs it)"; exit 0; };
-          exec biome check "$@"' --
+          { echo "SKIPPED-biome: not on PATH (CI installs it)" >&2; exit 0; };
+          biome --version >/dev/null 2>&1 ||
+          { echo "SKIPPED-biome: launcher present but broken (CI installs a working biome)" >&2; exit 0; };
+          exec biome check' --
         language: system
-        files: ^tests/dashboard_.*\.mjs$
+        pass_filenames: false
+        files: ^(Makefile|tests/dashboard_.*\.mjs|biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard_assets\.py|src/rebrew/coverage/dashboard_(app|views)\.mjs)$
 
       - id: ty
         name: ty type check
@@ -150,6 +437,35 @@ repos:
         always_run: true
         stages: [pre-push]
 
+      # .clang-format/.clang-tidy carry the rules clang-format-check /
+      # clang-tidy-check judge the shipped C by, but neither file itself
+      # runs either gate: a config-only edit (a wrong ColumnLimit, a
+      # disabled check) triggered no hook locally and `make check` never
+      # re-judged the C either, since those targets are prerequisites of
+      # `make all`, not of `check`. This hook runs both gates on such an
+      # edit, mirroring the ruff-config hook above; the gates themselves
+      # warn-and-skip without their binaries, so the skip stays named.
+      # The CI pre-commit job SKIPs it (the lint job runs both gates); a
+      # local `make check` runs it, so `check` no longer depends on the
+      # C gates directly and never pays them twice.
+      # Shipped .c edits trigger it too: the files list also matches the
+      # shipped C sources themselves, and the gates derive their set from
+      # `find src -name '*.c'`, so a C edit that only reformatted its own
+      # file (or broke tidy) passed every local hook while CI's lint job
+      # caught it after push. Headers match too: clang-tidy reads the
+      # headers a shipped source includes, so a header-only edit must
+      # re-judge the includers instead of triggering nothing. Makefile
+      # matches too: the gates' own recipes live there, so a recipe-only
+      # edit must re-run them. pass_filenames stays false: both targets
+      # re-derive the whole shipped set themselves.
+      - id: clang-config
+        name: Clang config (.clang-format/.clang-tidy) and shipped C
+        entry: >-
+          bash -c 'make --no-print-directory clang-format-check && make --no-print-directory clang-tidy-check' --
+        language: system
+        pass_filenames: false
+        files: ^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h))$
+
       - id: validate-skill-commands
         name: Validate SKILL.md command lines
         # Pre-commit stage, not manual: a manual-stage hook runs from no
@@ -157,7 +473,26 @@ repos:
         # pre-commit job skipped it and a stale flag in a SKILL.md passed
         # every gate. Files are not passed because the validator scans the
         # whole agent-skills tree itself.
-        entry: uv run --frozen python tools/validate_skill_commands.py
+        entry: >-
+          env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u
+          GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX
+          -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u
+          GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u
+          UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u
+          UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u
+          UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u
+          UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u
+          UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u
+          UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u
+          UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u
+          UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u
+          UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u
+          UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
+          -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
+          -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
+          RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
+          --python 3.15.2 --no-default-groups --group dev python tools/validate_skill_commands.py
         language: system
         pass_filenames: false
         always_run: true

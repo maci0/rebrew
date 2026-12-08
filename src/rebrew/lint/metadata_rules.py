@@ -113,7 +113,6 @@ class LintResult:
     # Counters collected during lint for --summary (avoids re-reading files).
     status_counts: Counter[str] = field(default_factory=Counter)
     kind_counts: Counter[str] = field(default_factory=Counter)
-    # Lines of the file for style checks
     lines: list[str] = field(default_factory=list)
     # Address anchors parsed from lines — reused by the batch W029 VA index
     # instead of re-parsing every file (was a second full header pass).
@@ -130,7 +129,7 @@ class LintResult:
     @property
     def passed(self) -> bool:
         """True if no errors were recorded."""
-        return len(self.errors) == 0
+        return not self.errors
 
     def display_lines(self, quiet: bool = False) -> list[str]:
         """Formatted error/warning lines; callers batch them into one print."""
@@ -292,7 +291,9 @@ def check_E015_kind_consistency(
     # (status lives in rebrew-functions.toml per the metadata convention), so
     # both are allowed. Explicit LIBRARY bindings may use the target module
     # for vendored source.
-    lib_modules = cfg.library_modules if cfg and cfg.library_modules is not None else set()
+    lib_modules = getattr(cfg, "library_modules", None) if cfg is not None else None
+    if lib_modules is None:
+        lib_modules = set()
     if module in lib_modules or kind == "LIBRARY":
         expected_kind = "LIBRARY"
         allowed = {"LIBRARY"}
@@ -379,7 +380,9 @@ def check_W006_source(
     result: LintResult, module: str, found_keys: dict[str, str], cfg: ProjectConfig | None = None
 ) -> None:
     """Warn when a library module entry lacks SOURCE reference metadata (W006)."""
-    lib_modules = cfg.library_modules if cfg and cfg.library_modules is not None else set()
+    lib_modules = getattr(cfg, "library_modules", None) if cfg is not None else None
+    if lib_modules is None:
+        lib_modules = set()
     if module in lib_modules and "SOURCE" not in found_keys:
         result.warning(
             result.binding_line,
@@ -468,7 +471,34 @@ def check_W016_section(
 # ---------------------------------------------------------------------------
 
 
-def check_W031_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
+def _read_store_doc(
+    path: Path,
+    description: str,
+    raw_docs: dict[Path, tuple[Any, Exception | None]] | None,
+) -> tuple[Any, Exception | None]:
+    """Read a metadata store once and optionally share across batch checks."""
+    if raw_docs is not None and path in raw_docs:
+        return raw_docs[path]
+    from rebrew.metadata.storage import metadata_store, read_metadata_readonly
+
+    store = metadata_store(path)
+    if not store.exists():
+        entry: tuple[Any, Exception | None] = (None, None)
+    else:
+        try:
+            entry = (read_metadata_readonly(store, description), None)
+        except (OSError, ValueError) as exc:
+            entry = (None, exc)
+    if raw_docs is not None:
+        raw_docs[path] = entry
+    return entry
+
+
+def check_W031_metadata_store(
+    cfg: ProjectConfig,
+    *,
+    raw_docs: dict[Path, tuple[Any, Exception | None]] | None = None,
+) -> list[LintResult]:
     """W031: the metadata TOMLs carry something a reader will not honour.
 
     Report unknown fields, invalid statuses or provenance, duplicate identities,
@@ -489,7 +519,6 @@ def check_W031_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
     )
     from rebrew.metadata.functions import PROVENANCE_TAGS, validate_metadata_field
     from rebrew.metadata.source_schema import validate_source_metadata
-    from rebrew.metadata.storage import metadata_store
     from rebrew.workspace.status import KNOWN_STATUSES
 
     results: list[LintResult] = []
@@ -500,16 +529,15 @@ def check_W031_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
         *,
         data_store: bool,
     ) -> None:
-        if not metadata_store(path).exists():
-            return
-        try:
-            doc = metadata_store(path).read("metadata lint")
-        except (OSError, ValueError) as exc:
+        doc, exc = _read_store_doc(path, "metadata lint", raw_docs)
+        if exc is not None:
             # Returning here would report a clean run over a store this check
             # could not read, losing every W031 finding it holds.
             res = LintResult(path)
             res.warning(1, "W031", f"store could not be parsed, contents unchecked: {exc}")
             results.append(res)
+            return
+        if doc is None:
             return
         if not isinstance(doc, dict):
             res = LintResult(path)
@@ -525,7 +553,9 @@ def check_W031_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
             )
         elif isinstance(stamp, bool) or stamp != expected_format:
             problems.append(f"{FORMAT_KEY} = {stamp!r}, this rebrew reads {expected_format}")
-        known_fields = {f.upper() for f in fields}
+        known_fields_upper = {f.upper() for f in fields}
+        known_fields_lower = frozenset(f.lower() for f in fields)
+        meta_fields_lower = frozenset(f.lower() for f in METADATA_FIELDS)
         identities: dict[tuple[str, int], str] = {}
         for key, entry in doc.items():
             if key == FORMAT_KEY:
@@ -551,22 +581,28 @@ def check_W031_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
                 )
             else:
                 identities[identity] = key
-            lower = {str(k).lower() for k in entry}
-            for name in entry:
-                if str(name).upper() not in known_fields:
-                    problems.append(f"{key}: unknown field {name!r} (every reader ignores it)")
-                elif str(name) != str(name).lower():
-                    problems.append(f"{key}: field {name!r} must use lower-case spelling")
+            lower: set[str] = set()
             for name, value in entry.items():
-                if str(name).upper() not in known_fields:
-                    continue
+                name_str = name if isinstance(name, str) else str(name)
+                if name_str in known_fields_lower:
+                    lower.add(name_str)
+                    name_lower = name_str
+                else:
+                    name_lower = name_str.lower()
+                    lower.add(name_lower)
+                    if name_str.upper() not in known_fields_upper:
+                        problems.append(f"{key}: unknown field {name!r} (every reader ignores it)")
+                        continue
+                    if name_str != name_lower:
+                        problems.append(f"{key}: field {name!r} must use lower-case spelling")
                 try:
                     if data_store:
-                        validate_data_field(str(name), value)
-                    elif str(name).upper() in METADATA_FIELDS:
-                        validate_metadata_field(str(name), value)
+                        validate_data_field(name_str, value)
+                    elif name_lower in meta_fields_lower:
+                        validate_metadata_field(name_str, value, validate_only=True)
                         if (
-                            str(name).lower() == "status"
+                            name_lower == "status"
+                            and value not in KNOWN_STATUSES
                             and canonical_status(value) not in KNOWN_STATUSES
                         ):
                             raise ValueError(f"unknown STATUS {value!r}")
@@ -616,25 +652,27 @@ def check_W031_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
     return results
 
 
-def check_W034_identity_paths(cfg: ProjectConfig) -> list[LintResult]:
+def check_W034_identity_paths(
+    cfg: ProjectConfig,
+    *,
+    raw_docs: dict[Path, tuple[Any, Exception | None]] | None = None,
+) -> list[LintResult]:
     """W034: invalid stored file identities or a store that cannot be checked."""
     from rebrew.metadata.data import DATA_METADATA_FILENAME
     from rebrew.metadata.functions import validate_identity_file
-    from rebrew.metadata.storage import metadata_store
 
     results: list[LintResult] = []
     for filename in ("rebrew-functions.toml", DATA_METADATA_FILENAME):
         path = (Path(cfg.metadata_dir) / filename).resolve()
-        if not metadata_store(path).exists():
-            continue
-        try:
-            doc = metadata_store(path).read("metadata identity lint")
-        except (OSError, ValueError) as exc:
+        doc, exc = _read_store_doc(path, "metadata identity lint", raw_docs)
+        if exc is not None:
             # An unreadable store hides every W034 finding in it, which reads
             # as a clean run over identities this check never saw.
             res = LintResult(path)
             res.warning(1, "W034", f"store could not be parsed, identities unchecked: {exc}")
             results.append(res)
+            continue
+        if doc is None:
             continue
         if not isinstance(doc, dict):
             res = LintResult(path)
@@ -661,7 +699,11 @@ def check_W034_identity_paths(cfg: ProjectConfig) -> list[LintResult]:
     return results
 
 
-def check_W035_unknown_modules(cfg: ProjectConfig) -> list[LintResult]:
+def check_W035_unknown_modules(
+    cfg: ProjectConfig,
+    *,
+    preloaded_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
+) -> list[LintResult]:
     """W035: a store row whose module belongs to no target in this project.
 
     ``status`` / ``todo`` / the dashboards filter rows by module, so a row left
@@ -684,12 +726,13 @@ def check_W035_unknown_modules(cfg: ProjectConfig) -> list[LintResult]:
     known.discard("")
     if not known:
         return []
+    entries = (
+        preloaded_metadata
+        if preloaded_metadata is not None
+        else load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+    )
     unknown = sorted(
-        {
-            str(module)
-            for (module, _va) in load_metadata(cfg.metadata_dir, deepcopy=False)
-            if preset_module_key(str(module)) not in known
-        }
+        {str(module) for (module, _va) in entries if preset_module_key(str(module)) not in known}
     )
     if not unknown:
         return []
@@ -737,10 +780,11 @@ def check_W036_stray_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
         if path.name not in store_names:
             continue
         # Ignore project descendants, not a parent hosting this project.
-        parts = path.parent.resolve().relative_to(project_root, walk_up=True).parts
+        parent = path.parent.resolve()
+        parts = parent.relative_to(project_root, walk_up=True).parts
         if any(part in skip for part in parts):
             continue
-        if path.parent.resolve() in dirs:
+        if parent in dirs:
             continue
         res = LintResult(filepath=path)
         res.warning(
@@ -785,7 +829,14 @@ def tiled_extent(
 
 
 def check_W037_data_definition(
-    result: LintResult, text: str, filepath: Path, cfg: ProjectConfig, directory: Path
+    result: LintResult,
+    text: str,
+    filepath: Path,
+    cfg: ProjectConfig,
+    directory: Path,
+    *,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
 ) -> None:
     """W037: a data row's ``type`` / ``size`` disagree with its owning source.
 
@@ -826,10 +877,23 @@ def check_W037_data_definition(
     """
     from rebrew.c_syntax.parser import find_extern_variables, find_variable_roles
     from rebrew.data.layout import data_symbol_size
-    from rebrew.metadata.data import data_rows_for_path, module_visible_to_target
+    from rebrew.metadata.data import (
+        data_file_index,
+        data_rows_for_path,
+        module_visible_to_target,
+    )
 
     try:
-        rows = data_rows_for_path(directory, filepath)
+        index = (
+            data_index
+            if data_index is not None
+            else (
+                data_file_index(directory, copy=False, data_entries=data_entries)
+                if data_entries is not None
+                else None
+            )
+        )
+        rows = data_rows_for_path(directory, filepath, index=index)
     except OSError, ValueError:
         return  # W031 reports an unreadable store.
     rows = [
@@ -840,12 +904,15 @@ def check_W037_data_definition(
     if not rows:
         return
     variables = find_extern_variables(text, include_definitions=True)
+    vars_by_name: dict[str, list[Any]] = {}
+    for var in variables:
+        vars_by_name.setdefault(var.name, []).append(var)
     defined, _declared, _uses = find_variable_roles(text)
     arch = str(getattr(cfg, "arch", "") or "x86_32")
 
     def source_extent(name: str, *, span: bool) -> tuple[str, int, int] | None:
         """``(type, bytes, line)`` of *name*'s definition (or span view) here."""
-        named = [v for v in variables if v.name == name]
+        named = vars_by_name.get(name, ())
         externs = [v for v in named if _EXTERN_DECL_RE.match(v.declaration)]
         if name in defined:
             candidates = [v for v in named if v not in externs] or externs
@@ -917,7 +984,11 @@ def check_W037_data_definition(
         )
 
 
-def check_W038_data_row_overlap(cfg: ProjectConfig) -> list[LintResult]:
+def check_W038_data_row_overlap(
+    cfg: ProjectConfig,
+    *,
+    preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
+) -> list[LintResult]:
     """W038: two named ``rebrew-data.toml`` rows of one module overlap.
 
     Each row's extent is ``[va, va + size)`` with the size from
@@ -934,7 +1005,12 @@ def check_W038_data_row_overlap(cfg: ProjectConfig) -> list[LintResult]:
 
     arch = str(getattr(cfg, "arch", "") or "x86_32")
     by_module: dict[str, list[tuple[int, int, str]]] = {}
-    for (module, va), entry in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
+    entries = (
+        preloaded_data_metadata
+        if preloaded_data_metadata is not None
+        else load_data_metadata(cfg.metadata_dir, deepcopy=False)
+    )
+    for (module, va), entry in entries.items():
         name = str(entry.get("name") or "")
         if not name:
             continue

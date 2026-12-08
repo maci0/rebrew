@@ -67,7 +67,71 @@ class TestGACheckpointData:
             assert GACheckpoint.from_dict(data).best_score == sys.float_info.max
         data = dict(base)
         data["best_score"] = float("-inf")
-        assert GACheckpoint.from_dict(data).best_score == -sys.float_info.max
+        assert GACheckpoint.from_dict(data).best_score == sys.float_info.max
+        # Below the -100 prologue-bonus floor no real score lands: a
+        # hand-edited -101 resumes as unbeatable unless floored to max.
+        for raw in (-101.0, -(10**400)):
+            data = dict(base)
+            data["best_score"] = raw
+            assert GACheckpoint.from_dict(data).best_score == sys.float_info.max
+        data = dict(base)
+        data["best_score"] = -100.0
+        assert GACheckpoint.from_dict(data).best_score == -100.0
+
+    def test_from_dict_rejects_nonintegral_counters(self) -> None:
+        """int(12.9)/int(True) would resume at a generation never reached."""
+        import pytest
+
+        base = GACheckpoint(
+            generation=3,
+            best_score=1.5,
+            best_source="x",
+            population=["a"],
+            rng_state=(3, (1,), None),
+            args_hash="h",
+        ).to_dict()
+        for raw in (12.9, True, float("inf"), -1):
+            data = dict(base)
+            data["generation"] = raw
+            with pytest.raises(ValueError, match="generation"):
+                GACheckpoint.from_dict(data)
+        data = dict(base)
+        data.update(restarts=3.7, stagnant_gens=True)
+        with pytest.raises(ValueError, match="restarts"):
+            GACheckpoint.from_dict(data)
+        data = dict(base)
+        data["stagnant_gens"] = True
+        with pytest.raises(ValueError, match="stagnant_gens"):
+            GACheckpoint.from_dict(data)
+
+    def test_to_dict_saturates_nonfinite_best_score(self) -> None:
+        """A fresh GA (best_score=inf) must serialize as valid JSON.
+
+        ``json.dumps`` writes inf as a bare ``Infinity`` token, which
+        ``allow_nan=False`` readers reject; saturate like from_dict.
+        """
+        import json
+        import sys
+
+        for raw, expected in (
+            (float("inf"), sys.float_info.max),
+            (float("-inf"), sys.float_info.max),
+            (float("nan"), sys.float_info.max),
+            (10**400, sys.float_info.max),
+            (-(10**400), sys.float_info.max),
+            (-1e308, sys.float_info.max),
+        ):
+            ckpt = GACheckpoint(
+                generation=0,
+                best_score=raw,
+                best_source=None,
+                population=[],
+                rng_state=(3, (1,), None),
+                args_hash="h",
+            )
+            data = json.loads(json.dumps(ckpt.to_dict(), allow_nan=False))
+            assert data["best_score"] == expected
+            assert GACheckpoint.from_dict(data).best_score == expected
 
     def test_args_hash_stable(self) -> None:
         h1 = _ga_args_hash(_SOURCE, _TARGET, "_f", "/O2", 4, 5, 1)
@@ -310,3 +374,60 @@ class TestResume:
         ga = _make_ga(tmp_path)
         assert ga._start_generation == 0
         assert _SOURCE in ga.population
+
+
+class TestGAConcurrentFitness:
+    def test_shared_result_no_stripped_window_failure(self, tmp_path: Path) -> None:
+        """Duplicate sources share one BuildResult across workers.
+
+        A peer must never observe the publish/strip window (fitness set,
+        obj stripped, memo not yet stored) as a 1e7 compile failure, nor
+        score the same source twice into divergent fitnesses.
+        """
+        import threading
+        import time
+
+        from thread_util import join_all
+
+        from rebrew.matcher.core import Score
+
+        def _score() -> Score:
+            return Score(
+                length_diff=1,
+                byte_score=1.0,
+                reloc_score=0.0,
+                mnemonic_score=0.0,
+                prologue_bonus=0.0,
+            )
+
+        ga = _make_ga(tmp_path)
+        shared = BuildResult(ok=True, score=_score(), obj_bytes=b"x" * len(_TARGET))
+        calls: list[float] = []
+        errors: list[BaseException] = []
+
+        def _worker() -> None:
+            try:
+                calls.append(ga._compute_fitness(shared, "h", _SOURCE))
+            except BaseException as exc:
+                errors.append(exc)
+
+        import rebrew.matching.ga as ga_mod
+
+        real_candidate = ga_mod.score_candidate
+
+        def _slow_candidate(*a: object, **k: object) -> object:
+            time.sleep(0.01)
+            return real_candidate(*a, **k)  # type: ignore[arg-type]
+
+        ga_mod.score_candidate = _slow_candidate  # type: ignore[assignment]
+        threads = [threading.Thread(target=_worker) for _ in range(8)]
+        try:
+            for t in threads:
+                t.start()
+            join_all(threads)
+        finally:
+            ga_mod.score_candidate = real_candidate  # type: ignore[assignment]
+        assert errors == []
+        assert len(calls) == 8
+        assert len(set(calls)) == 1
+        assert calls[0] != 10000000.0

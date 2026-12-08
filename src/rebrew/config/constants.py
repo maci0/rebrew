@@ -43,8 +43,8 @@ def config_warn(msg: str) -> None:
 # These live here because config is the layer every other module is allowed to
 # import.  Each constant is *used* by a higher layer (``rebrew.metadata.functions``,
 # ``rebrew.compiler.toolchain``, ``rebrew.skills``) but is part of the project layout
-# and environment this module describes, so a reader that needed it used to
-# import the higher module and closed an import cycle.
+# and environment this module describes, so a reader that needs one does
+# not import a higher module and close an import cycle.
 # ---------------------------------------------------------------------------
 
 METADATA_FILENAME = "rebrew-functions.toml"
@@ -149,13 +149,26 @@ OTLP_ENDPOINT_ENV = "REBREW_OTLP_ENDPOINT"
 
 Unset/empty leaves export off.  A set value must be an ``http(s)`` URL with a
 host and no credentials; validated by :func:`validate_http_url` at telemetry
-setup and in ``env_knob_errors``."""
+setup and in ``env_knob_errors``.  Plain ``http://`` to a non-loopback host is
+refused unless :data:`OTLP_ALLOW_HTTP_ENV` is set."""
+
+OTLP_ALLOW_HTTP_ENV = "REBREW_OTLP_ALLOW_HTTP"
+"""Env var letting :data:`OTLP_ENDPOINT_ENV` be plain ``http://`` to a non-loopback host.
+
+For an in-cluster collector behind a network policy.  Unset/empty keeps the
+refusal; parsed strictly by :func:`parse_env_bool`.  When it lets an endpoint
+through, the process logs one warning naming it at telemetry setup."""
 
 #: A local X display, the only form :mod:`rebrew.compiler.headless` can resolve: the
 #: socket probe and the ``/proc`` scan both key on ``/tmp/.X11-unix/X<n>``.
 ENV_DISPLAY_RE = re.compile(r":\d+(?:\.\d+)?")
 
 KEY_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+
+#: Host label validators shared by env/ops entry points; compiled once here
+#: rather than via ``re.fullmatch`` string patterns at each call site.
+HOSTNAME_RE = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?")
+SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 
 # ---------------------------------------------------------------------------
 # Canonical filename for the function structure cache
@@ -341,13 +354,15 @@ ARCH_PRESETS: dict[str, ArchPreset] = {
         "pointer_size": 4,
         "padding_bytes": [0x00],
     },
-    # PE-only arches Capstone cannot disassemble (see capstone_config_for):
+    # PE-only arches the installed Capstone cannot disassemble (see capstone_config_for):
     # the preset carries layout only, so a detected Alpha/IA64 image sizes
     # pointers and padding like every sibling instead of x86 defaults.
+    # IMAGE_FILE_MACHINE_ALPHA images are PE32 (NT on Alpha AXP used 32-bit
+    # pointers); ALPHA64 is the PE32+ machine.
     "alpha": {
         "capstone_arch": "CS_ARCH_ALPHA",
         "capstone_mode": "CS_MODE_LITTLE_ENDIAN",
-        "pointer_size": 8,
+        "pointer_size": 4,
         "padding_bytes": [0x00],
     },
     "alpha64": {
@@ -440,8 +455,7 @@ class LinkConfig:
     Mirrors the ``[link]`` section of ``rebrew-project.toml``.  ``rebrew
     build round-trip --fix-headers`` patches the reasm copy with these values, and
     the round-trip report's ``header_parity`` compares them against the
-    original binary so header mismatches are visible (previously only .text
-    bytes were checked).
+    original binary so header mismatches are visible alongside .text bytes.
     """
 
     file_align: int | None = None
@@ -453,7 +467,10 @@ class LinkConfig:
     subsystem_version: str | None = None  # e.g. "4.0"
     timestamp: int | None = None  # seconds since epoch, hex-accepting
 
-    def _version_pair(self, label: str, ver: str | None) -> tuple[int, int] | None:
+    @staticmethod
+    def _version_pair(
+        label: str, ver: str | None, *, maximum: int = 65535
+    ) -> tuple[int, int] | None:
         """Parse a ``"N.N"`` version string into ``(major, minor)``, or None.
 
         Warns on malformed values (``"5"``, ``"abc"``) instead of silently
@@ -466,7 +483,7 @@ class LinkConfig:
         try:
             major, minor = ver.split(".", 1)
             maj, mn = int(major), int(minor)
-            if not (0 <= maj <= 65535 and 0 <= mn <= 65535):
+            if not (0 <= maj <= maximum and 0 <= mn <= maximum):
                 raise ValueError("out of range")
             return maj, mn
         except ValueError:
@@ -486,7 +503,10 @@ class LinkConfig:
         Without them the existing word is assumed to be 0.
         """
         fields: dict[str, int] = {}
-        vp = self._version_pair("linker_version", self.linker_version)
+        # Linker version members are 1-byte PE fields (255 max); OS and
+        # subsystem members are 2-byte (65535). A member past its field
+        # width would mask-wrap in patch_pe_headers (300 -> 44).
+        vp = self._version_pair("linker_version", self.linker_version, maximum=255)
         if vp is not None:
             fields["linker_version_major"], fields["linker_version_minor"] = vp
         for label, ver in (

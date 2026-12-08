@@ -12,11 +12,13 @@ lazy from typing import Any
 lazy from rebrew.c_syntax.parser import (
     array_type_shape,
     declares_function,
-    find_extern_variables,
     prototype_name_span,
     prototype_type_key,
     replace_function_prototype,
     type_from_declaration,
+)
+lazy from rebrew.c_syntax.parser import (
+    find_extern_variables as find_extern_variables,
 )
 lazy from rebrew.c_syntax.types import type_size
 lazy from rebrew.compiler.cache import scan_include_closure
@@ -24,7 +26,7 @@ lazy from rebrew.compiler.compile import effective_compile_flags, extract_includ
 lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
 lazy from rebrew.compiler.toolchain import ToolchainError, get_toolchain
 lazy from rebrew.config import ProjectConfig, target_module
-lazy from rebrew.metadata.bindings import read_source_bindings
+lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.metadata.storage import (
     input_digest,
     metadata_store_paths,
@@ -34,7 +36,9 @@ lazy from rebrew.metadata.storage import (
 lazy from rebrew.source.c_rename import (
     ParsedSource,
     declarator_name,
-    non_external_function_declarations,
+)
+lazy from rebrew.source.c_rename import (
+    non_external_function_declarations as non_external_function_declarations,
 )
 lazy from rebrew.source.rename_ops import FileChange, RenamePlan, SourceEdit, apply_rename_plan
 lazy from rebrew.source.rewrite_gate import reviewed_link_check, rewrite_diff
@@ -43,6 +47,7 @@ lazy from rebrew.utils import (
     detect_source_encoding,
     read_source_bytes_text,
     read_source_text,
+    resolved_path,
     source_newline,
 )
 
@@ -171,7 +176,7 @@ def contract_contexts(
     metadata_dir = cfg.metadata_dir
     sources, _foreign = collect_target_sources(cfg, module_name)
     if selected_sources is not None:
-        sources = [source for source in sources if source.resolve() in selected_sources]
+        sources = [source for source in sources if resolved_path(source) in selected_sources]
     contexts: dict[Path, set[Path]] = {}
     unknown = []
     backend = getattr(cfg, "execution_backend", "")
@@ -179,93 +184,137 @@ def contract_contexts(
 
     # Read the store once per closure. Otherwise read_source_bindings repeats
     # resolution and fingerprinting per source.
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
-    for source in sources:
-        # One read serves the race guard; read_source_bytes_text also
-        # publishes the source-text memo read_source_bindings reuses.
-        if observed_contents is not None:
-            source_bytes, text, _encoding = read_source_bytes_text(source)
-            previous = observed_contents.setdefault(source.resolve(), source_bytes)
-            if previous != source_bytes:
-                raise ValueError(f"{source}: source changed while scanning includes")
-        else:
-            text, _encoding = read_source_text(source)
-        annotations = read_source_bindings(
-            source,
-            target_name=module_name,
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
+    bindings_by_source = dict(
+        iter_source_bindings(
+            sources,
+            target=module_name,
             metadata_dir=metadata_dir,
             project_root=cfg.root,
+            inventory_only=True,
             function_entries=function_entries,
-            with_prototypes=False,
+            include_evidence=False,
         )
-        flags = {
-            resolve_compile_overrides_cached(
-                cfg, source.parent, a.toolchain or None, a.cflags or None, a.module
-            )
-            for a in annotations
-            if a.kind in {"FUNCTION", "STUB", "LIBRARY"}
-        }
-        if not flags:
-            flags = {resolve_compile_overrides_cached(cfg, source.parent, None, None, module_name)}
-        headers: set[Path] = set()
-        for toolchain, cflags in sorted(flags, key=repr):
-            profile = toolchain or cfg.compiler_profile
-            try:
-                msvc_include_parents = get_toolchain(profile).family == "msvc"
-            except ToolchainError:
-                msvc_include_parents = False
-                unknown.append(
-                    {
-                        "context": str(source),
-                        "reason": f"unknown compiler profile: {profile}",
-                        "missing": [],
-                    }
-                )
-            effective = effective_compile_flags(cfg, None, cflags, source.parent)
-            includes = extract_include_dirs(effective)
-            if cfg.compiler_includes != Path():
-                includes.append(str(cfg.compiler_includes))
-            if image_headers is not None:
-                if any(
-                    flag.lower() in {"/x", "-x"}
-                    or flag.lower().startswith(("/fi", "-fi"))
-                    or flag.startswith("@")
-                    or flag.lower().startswith(("-include", "-imacros", "-isystem"))
-                    for flag in effective
-                ):
-                    raise ValueError(f"{source}: unsupported include-affecting compiler flag")
-                runtime = backend if backend != "unshare" else None
-                includes.append(str(image_headers.get(profile, runtime=runtime)))
-            misses: list[tuple[str, tuple[str, ...]]] = []
-            contents: dict[str, bytes] = {}
-            paths, fallback, _stats, consistent = scan_include_closure(
-                text,
-                str(source.parent),
-                tuple(includes),
-                unresolved=misses,
-                contents=contents if observed_contents is not None else None,
-                lexical=lexical_includes,
-                identities=observed_identities,
-                shadow=include_shadows,
-                probes=include_probes,
-                msvc_include_parents=msvc_include_parents,
-            )
+    )
+    from rebrew.compiler.overrides import batch_override_scope
+
+    # Memoize per-(parent, toolchain, cflags) -> (msvc_include_parents, includes_tuple, unknown_profile)
+    # so thousands of TUs sharing one directory/flag set avoid repeated toolchain & flag parsing.
+    include_cfg_cache: dict[
+        tuple[Path, str | None, str], tuple[bool, tuple[str, ...], str | None]
+    ] = {}
+    resolved_cache: dict[Path, Path] = {}
+    resolved_source: Path | None = None
+    with batch_override_scope():
+        for source in sources:
+            # One read serves the race guard; read_source_bytes_text also
+            # publishes the source-text memo.
             if observed_contents is not None:
-                for header_path, raw in contents.items():
-                    previous = observed_contents.setdefault(Path(header_path), raw)
-                    if previous != raw:
-                        raise ValueError(f"{header_path}: header changed while scanning includes")
-            headers.update(Path(p) for p in paths)
-            if fallback or not consistent or misses:
-                unknown.append(
-                    {
-                        "context": str(source),
-                        "reason": "include closure is incomplete or changed",
-                        "missing": [name for name, _ in misses],
-                    }
+                source_bytes, text, _encoding = read_source_bytes_text(source)
+                cached_source = resolved_cache.get(source)
+                if cached_source is None:
+                    cached_source = resolved_path(source)
+                    resolved_cache[source] = cached_source
+                resolved_source = cached_source
+                previous = observed_contents.setdefault(cached_source, source_bytes)
+                if previous != source_bytes:
+                    raise ValueError(f"{source}: source changed while scanning includes")
+            else:
+                text, _encoding = read_source_text(source)
+            annotations = bindings_by_source.get(source, [])
+            flags = {
+                resolve_compile_overrides_cached(
+                    cfg, source.parent, a.toolchain or None, a.cflags or None, a.module
                 )
-        for path in sorted({source, *headers}):
-            contexts.setdefault(path.resolve(), set()).add(source)
+                for a in annotations
+                if a.kind in {"FUNCTION", "STUB", "LIBRARY"}
+            }
+            if not flags:
+                flags = {
+                    resolve_compile_overrides_cached(cfg, source.parent, None, None, module_name)
+                }
+            headers: set[Path] = set()
+            for toolchain, cflags in sorted(flags, key=repr):
+                cfg_key = (source.parent, toolchain, cflags)
+                cached_inc = include_cfg_cache.get(cfg_key)
+                if cached_inc is None:
+                    profile = toolchain or cfg.compiler_profile
+                    unknown_profile: str | None = None
+                    try:
+                        msvc_include_parents = get_toolchain(profile).family == "msvc"
+                    except ToolchainError:
+                        msvc_include_parents = False
+                        unknown_profile = profile
+                    effective = effective_compile_flags(cfg, None, cflags, source.parent)
+                    includes = extract_include_dirs(effective)
+                    if cfg.compiler_includes != Path():
+                        includes.append(str(cfg.compiler_includes))
+                    if image_headers is not None:
+                        if any(
+                            flag.lower() in {"/x", "-x"}
+                            or flag.lower().startswith(("/fi", "-fi"))
+                            or flag.startswith("@")
+                            or flag.lower().startswith(("-include", "-imacros", "-isystem"))
+                            for flag in effective
+                        ):
+                            raise ValueError(
+                                f"{source}: unsupported include-affecting compiler flag"
+                            )
+                        runtime = backend if backend != "unshare" else None
+                        includes.append(str(image_headers.get(profile, runtime=runtime)))
+                    cached_inc = (msvc_include_parents, tuple(includes), unknown_profile)
+                    include_cfg_cache[cfg_key] = cached_inc
+                msvc_include_parents, includes_tuple, unknown_profile = cached_inc
+                if unknown_profile is not None:
+                    unknown.append(
+                        {
+                            "context": str(source),
+                            "reason": f"unknown compiler profile: {unknown_profile}",
+                            "missing": [],
+                        }
+                    )
+                misses: list[tuple[str, tuple[str, ...]]] = []
+                contents: dict[str, bytes] = {}
+                paths, fallback, _stats, consistent = scan_include_closure(
+                    text,
+                    str(source.parent),
+                    includes_tuple,
+                    unresolved=misses,
+                    contents=contents if observed_contents is not None else None,
+                    lexical=lexical_includes,
+                    identities=observed_identities,
+                    shadow=include_shadows,
+                    probes=include_probes,
+                    msvc_include_parents=msvc_include_parents,
+                )
+                if observed_contents is not None:
+                    for header_path, raw in contents.items():
+                        previous = observed_contents.setdefault(Path(header_path), raw)
+                        if previous != raw:
+                            raise ValueError(
+                                f"{header_path}: header changed while scanning includes"
+                            )
+                headers.update(Path(p) for p in paths)
+                if fallback or not consistent or misses:
+                    unknown.append(
+                        {
+                            "context": str(source),
+                            "reason": "include closure is incomplete or changed",
+                            "missing": [name for name, _ in misses],
+                        }
+                    )
+            for path in sorted({source, *headers}):
+                # Headers repeat across every source that includes them;
+                # resolved_path memoizes on lstat, so reuse it per path.
+                hit: Path | None = None
+                if path == source:
+                    hit = resolved_source
+                if hit is None:
+                    hit = resolved_cache.get(path)
+                if hit is None:
+                    hit = resolved_path(path)
+                    resolved_cache[path] = hit
+                contexts.setdefault(hit, set()).add(source)
     return contexts, unknown
 
 
@@ -453,9 +502,16 @@ def _resolved_contract_sites(
             if not edits:
                 break
             raw = parsed.data
-            for start, end, replacement_bytes in sorted(edits, reverse=True):
-                raw = raw[:start] + replacement_bytes + raw[end:]
-            source = raw.decode("utf-8", errors="surrogateescape")
+            parts_td: list[bytes] = []
+            pos = 0
+            for start, end, replacement_bytes in sorted(edits):
+                if start < pos:
+                    continue
+                parts_td.append(raw[pos:start])
+                parts_td.append(replacement_bytes)
+                pos = end
+            parts_td.append(raw[pos:])
+            source = b"".join(parts_td).decode("utf-8", errors="surrogateescape")
         else:
             uncertain.add("typedef expansion depth")
         if uncertain:
@@ -591,7 +647,7 @@ def _audit_contracts(
                 include = node.child_by_field_name("path")
                 if include is not None and include.type == "string_literal":
                     spelling = parsed.node_text(include)[1:-1]
-                    included = (path.parent / spelling).resolve()
+                    included = resolved_path(path.parent / spelling)
                     if included in contexts and path in contexts[included]:
                         direct_includes.setdefault(
                             (str(path), str(included)), node.start_point[0] + 1
@@ -819,8 +875,17 @@ def _definition_prototype(prototype: str, original: str) -> str:
         ident = identifiers[0]
         edits.append((ident.start_byte, ident.end_byte, name.encode("ascii")))
     raw = canonical.data
-    for start, end, replacement in sorted(edits, reverse=True):
-        raw = raw[:start] + replacement + raw[end:]
+    if edits:
+        parts_sig: list[bytes] = []
+        pos = 0
+        for start, end, replacement in sorted(edits):
+            if start < pos:
+                continue
+            parts_sig.append(raw[pos:start])
+            parts_sig.append(replacement)
+            pos = end
+        parts_sig.append(raw[pos:])
+        raw = b"".join(parts_sig)
     return raw.decode("utf-8", errors="surrogateescape").rstrip(";")
 
 
@@ -876,11 +941,11 @@ def _reconcile_contract(
     ambiguous sites are refused; caller expressions are reported for verification.
     No byte-match status is manufactured by this source-only operation.
     """
-    if not cfgs or any(cfg.root.resolve() != cfgs[0].root.resolve() for cfg in cfgs):
+    root = resolved_path(cfgs[0].root) if cfgs else None
+    if root is None or any(resolved_path(cfg.root) != root for cfg in cfgs):
         raise ValueError("contract reconciliation requires one project")
-    root = cfgs[0].root.resolve()
     linked = reviewed_link_check(root, link_check, verify)
-    header = (root / header).resolve()
+    header = resolved_path(root / header)
     if not header.is_relative_to(root) or not header.is_file() or header.suffix.lower() != ".h":
         raise ValueError("canonical header must be an existing project .h file")
     canonical_sites = _functions(header, header, prototype.rstrip(";") + ";")
@@ -924,7 +989,7 @@ def _reconcile_contract(
     for header_site in _functions(header, header, header_text):
         if header_site.name == name:
             sites[(header_site.file, header_site.start, header_site.end)] = asdict(header_site)
-    if any(not Path(site["file"]).resolve().is_relative_to(root) for site in sites.values()):
+    if any(not resolved_path(Path(site["file"])).is_relative_to(root) for site in sites.values()):
         raise ValueError("contract reconciliation cannot edit external headers or sources")
     if not sites or not any(site["definition"] for site in sites.values()):
         raise ValueError("no selected definition-owned contract")
@@ -1006,7 +1071,7 @@ def _reconcile_contract(
     proposed_declaration = parsed_prototype.tree.root_node.named_children[0]
     return_type = proposed_declaration.child_by_field_name("type")
     declarator = proposed_declaration.child_by_field_name("declarator")
-    returns_void = bool(
+    returns_void = (
         return_type is not None
         and parsed_prototype.node_text(return_type) == "void"
         and declarator is not None
@@ -1074,8 +1139,18 @@ def _reconcile_contract(
     for path in sorted(set(edits) | set(affected)):
         text, encoding = texts[path]
         raw = text.encode("utf-8", errors="surrogateescape")
-        for start, end, replacement_bytes in sorted(edits.get(path, []), reverse=True):
-            raw = raw[:start] + replacement_bytes + raw[end:]
+        path_edits = edits.get(path, [])
+        if path_edits:
+            parts_rc: list[bytes] = []
+            pos = 0
+            for start, end, replacement_bytes in sorted(path_edits):
+                if start < pos:
+                    continue
+                parts_rc.append(raw[pos:start])
+                parts_rc.append(replacement_bytes)
+                pos = end
+            parts_rc.append(raw[pos:])
+            raw = b"".join(parts_rc)
         updated = raw.decode("utf-8", errors="surrogateescape")
         if path != header:
             include = Path(os.path.relpath(header, path.parent)).as_posix()

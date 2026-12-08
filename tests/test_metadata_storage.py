@@ -228,7 +228,7 @@ class TestBackendContract:
             # The v2 upgrade chains through v3/v4/v5 to the current (v6) DDL,
             # which only stores ``user_version`` and the table DDL — the
             # path tail indexes are present either way.
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
             indexes = {
                 name
                 for (name,) in connection.execute(
@@ -271,7 +271,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
 
     def test_v3_schema_with_noncanonical_key_is_rejected_not_rebuilt(self, tmp_path: Path) -> None:
         # A v3 database already holding a row the current CHECK forbids
@@ -326,7 +326,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
 
     def test_v4_schema_with_trailing_segment_key_is_rejected_not_rebuilt(
         self, tmp_path: Path
@@ -386,7 +386,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
             ddl = " ".join(
                 connection.execute(
                     "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
@@ -398,11 +398,7 @@ class TestBackendContract:
         assert "typeof(revision) = 'integer'" in ddl
 
     def test_v6_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
-        # Schema v7 adds only the root-level partial index over the v6
-        # table DDL, so a v6 database upgrades by CREATE INDEX (no copy),
-        # keeps every row, and the root listing is served by the partial
-        # index instead of scanning every nested row.
-        from rebrew.metadata.sqlite import _EXPECTED_DDL, _INDEX_DDLS, _is_upgradable_v6
+        from rebrew.metadata.sqlite import _INDEX_DDLS, _V6_DDL, _is_upgradable_v6
 
         path = tmp_path / DATABASE_FILENAME
         rows = (
@@ -411,7 +407,7 @@ class TestBackendContract:
         )
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA user_version = 6")
-            connection.execute(_EXPECTED_DDL)
+            connection.execute(_V6_DDL)
             for ddl in _INDEX_DDLS:
                 connection.execute(ddl)
             connection.executemany(
@@ -426,7 +422,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
             plan = " ".join(
                 row[-1]
                 for row in connection.execute(
@@ -435,6 +431,57 @@ class TestBackendContract:
                 )
             )
         assert "metadata_documents_path_root" in plan
+
+    def test_v7_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
+        import hashlib
+
+        from rebrew.metadata.sqlite import (
+            _INDEX_DDLS,
+            _ROOT_INDEX_DDL,
+            _V6_DDL,
+            _is_upgradable_v7,
+        )
+
+        path = tmp_path / DATABASE_FILENAME
+        rows = (
+            ("rebrew-functions.toml", 3, "format = 3\n"),
+            ("src/rebrew-data.toml", 1, "format = 2\n"),
+        )
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 7")
+            connection.execute(_V6_DDL)
+            for ddl in _INDEX_DDLS:
+                connection.execute(ddl)
+            connection.execute(_ROOT_INDEX_DDL)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                rows,
+            )
+        assert _is_upgradable_v7(path)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        assert store.digest() == hashlib.sha256(b"format = 3\n").hexdigest()
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            kept = connection.execute(
+                "SELECT path, revision, content FROM metadata_documents ORDER BY path"
+            ).fetchall()
+            assert kept == sorted(rows)
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+            shas = dict(
+                connection.execute("SELECT path, content_sha256 FROM metadata_documents").fetchall()
+            )
+        assert shas["rebrew-functions.toml"] == hashlib.sha256(b"format = 3\n").hexdigest()
+        # External raw UPDATE must invalidate content_sha256 via trigger so digest() stays fresh.
+        path.chmod(0o644)
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "UPDATE metadata_documents SET content = 'format = 3\n# edited\n' "
+                "WHERE path = 'rebrew-functions.toml'"
+            )
+            invalidated = connection.execute(
+                "SELECT content_sha256 FROM metadata_documents WHERE path = 'rebrew-functions.toml'"
+            ).fetchone()[0]
+        assert invalidated is None
+        assert store.digest() == hashlib.sha256(b"format = 3\n# edited\n").hexdigest()
 
     @pytest.mark.parametrize(
         "row",
@@ -863,6 +910,51 @@ class TestReadingSession:
                 other.execute("BEGIN EXCLUSIVE")
                 other.rollback()
 
+    def test_a_commit_between_probe_and_content_read_does_not_poison_the_parse_cache(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.metadata.sqlite import SqliteStore
+
+        _project(tmp_path, "sqlite")
+        path = tmp_path / "rebrew-functions.toml"
+
+        def recreate(name: str) -> None:
+            def run() -> None:
+                writer = SqliteStore(path, tmp_path)
+                writer.remove()
+                writer.write({"format": 3, "who": name}, "test")
+
+            worker = threading.Thread(target=run)
+            worker.start()
+            worker.join()
+
+        store = SqliteStore(path, tmp_path)
+        store.write({"format": 3, "who": "A"}, "test")
+        open_reader = SqliteStore._open_reader
+        raced: list[str] = []
+
+        def traced(self: SqliteStore) -> sqlite3.Connection:
+            connection = open_reader(self)
+            assert connection is not None
+
+            def trace(sql: str) -> None:
+                # Another writer deletes and recreates the row after the
+                # revision/digest probe and before the content read.
+                if not raced and sql.startswith("SELECT content, revision FROM"):
+                    raced.append(sql)
+                    recreate("B")
+
+            connection.set_trace_callback(trace)
+            return connection
+
+        monkeypatch.setattr(SqliteStore, "_open_reader", traced)
+        with reading():
+            assert store.read("test")["who"] == "B"
+            assert raced
+            # Back at revision 1 holding A: the key the probe saw.
+            recreate("A")
+            assert store.read("test")["who"] == "A"
+
     def test_named_document_token_reuses_the_scan_until_a_commit(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -883,7 +975,7 @@ class TestReadingSession:
             assert connection is not None
 
             def trace(sql: str) -> None:
-                if sql.startswith("SELECT path, content FROM metadata_documents"):
+                if sql.startswith("SELECT path, content_sha256 FROM metadata_documents"):
                     scans.append(sql)
 
             connection.set_trace_callback(trace)
@@ -981,7 +1073,10 @@ class TestReadingSession:
         with pytest.raises(RuntimeError, match="abort"), reading():
             get_entry(tmp_path, 0x1000, "GAME")
             raise RuntimeError("abort")
-        assert kept
+        # The read must actually have opened the store (a get_entry that
+        # short-circuited without connecting would leave `kept` empty and
+        # the closed-check loop below vacuous).
+        assert len(kept) >= 1
         for connection in kept:
             with pytest.raises(sqlite3.ProgrammingError, match="closed"):
                 connection.execute("SELECT 1")
@@ -1124,7 +1219,9 @@ class TestStorageBoundary:
     def test_domain_consumers_do_not_import_the_file_backend(self) -> None:
         root = Path(__file__).resolve().parents[1] / "src/rebrew"
         violations = []
+        scanned = 0
         for path in root.rglob("*.py"):
+            scanned += 1
             if path.relative_to(root).as_posix() in {
                 "metadata/files.py",
                 "metadata/storage.py",
@@ -1137,6 +1234,7 @@ class TestStorageBoundary:
             for node in ast.walk(ast.parse(source)):
                 if isinstance(node, ast.ImportFrom) and node.module == "rebrew.metadata.files":
                     violations.append(str(path.relative_to(root)))
+        assert scanned > 100, f"scanned only {scanned} modules — the walk is broken"
         assert violations == []
 
 
@@ -1160,7 +1258,7 @@ class TestBackendIntegration:
             move_data_entry(tmp_path, "GAME", 0x4000, 0x5000, dry_run=dry_run)
         assert database.read_bytes() == old
 
-    def test_data_move_replay_converges_without_rewriting(self, tmp_path: Path) -> None:
+    def test_data_move_replay_is_refused_without_rewriting(self, tmp_path: Path) -> None:
         from rebrew.metadata.data import move_data_entry, set_data_fields_batch
 
         _project(tmp_path, "sqlite")
@@ -1178,10 +1276,9 @@ class TestBackendIntegration:
         assert first["to"] == "0x5000"
         database = tmp_path / DATABASE_FILENAME
         before = database.read_bytes()
-        replay = move_data_entry(tmp_path, "GAME", 0x4000, 0x5000)
-        assert replay["from"] == "0x4000"
-        assert replay["to"] == "0x5000"
-        assert replay["name"] == "g_count"
+        # Nothing records where the row at 0x5000 came from: a replay is a typo.
+        with pytest.raises(ValueError, match="no data row"):
+            move_data_entry(tmp_path, "GAME", 0x4000, 0x5000)
         assert database.read_bytes() == before
         assert get_data_entry(tmp_path, 0x5000, "GAME")["name"] == "g_count"
         with pytest.raises(ValueError, match="no data row"):
@@ -1421,6 +1518,87 @@ def test_project_root_cache_survives_scan_and_rechecks_backend(
     assert all(storage.metadata_store(path).name == "toml" for path in paths)
     config.write_text('[metadata]\nbackend = "sqlite"\n')
     assert all(storage.metadata_store(path).name == "sqlite" for path in paths)
+
+
+def test_routed_store_handles_are_single_instance_under_concurrency(
+    tmp_path: Path,
+) -> None:
+    """Concurrent ``store()`` calls must not mint duplicate handles."""
+    import time
+
+    from rebrew.metadata.files import TomlStore
+    from rebrew.metadata.replication import RoutedStore
+
+    original_init = TomlStore.__init__
+    constructions = 0
+    constructions_lock = threading.Lock()
+
+    def counting_init(self: TomlStore, *args: Any, **kwargs: Any) -> None:
+        nonlocal constructions
+        with constructions_lock:
+            constructions += 1
+        time.sleep(0.02)
+        original_init(self, *args, **kwargs)
+
+    try:
+        TomlStore.__init__ = counting_init  # type: ignore[method-assign]
+        path = tmp_path / "rebrew-functions.toml"
+        routed = RoutedStore(path, tmp_path, ("toml",), ("toml",), {"toml": TomlStore})
+        barrier = threading.Barrier(16)
+
+        def resolve(_index: int) -> Any:
+            barrier.wait()
+            return routed.store("toml", routed.key)
+
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            handles = list(pool.map(resolve, range(64)))
+    finally:
+        TomlStore.__init__ = original_init  # type: ignore[method-assign]
+    assert len({id(handle) for handle in handles}) == 1
+    # One handle from RoutedStore.__init__ plus the single-flighted store() above.
+    assert constructions == 1
+
+
+def test_metadata_store_selection_is_single_instance_under_concurrency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent ``metadata_store()`` for one routed path returns one store."""
+    import time
+
+    import rebrew.metadata.storage as storage
+
+    (tmp_path / "rebrew-project.toml").write_text(
+        '[metadata]\nread_backends = ["sqlite", "toml"]\nwrite_backends = ["sqlite", "toml"]\n'
+    )
+    original_routed = storage.RoutedStore
+    constructions = 0
+    constructions_lock = threading.Lock()
+
+    class SlowRouted(original_routed):  # type: ignore[valid-type, misc]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            nonlocal constructions
+            with constructions_lock:
+                constructions += 1
+            time.sleep(0.02)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(storage, "RoutedStore", SlowRouted)
+    storage._SELECTED_STORES.clear()
+    path = tmp_path / "rebrew-functions.toml"
+    barrier = threading.Barrier(8)
+
+    def resolve(_index: int) -> Any:
+        barrier.wait()
+        return storage.metadata_store(path)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        stores = list(pool.map(resolve, range(32)))
+    assert len({id(store) for store in stores}) == 1
+    # The returned instance is the cached one: construction happens outside
+    # the selected-stores lock, so discarded duplicates may exist, but no
+    # thread may be handed its own.  A fresh lookup must return it verbatim.
+    assert constructions >= 1
+    assert storage.metadata_store(path) is stores[0]
 
 
 def test_project_root_cache_evicts_only_least_recently_used(

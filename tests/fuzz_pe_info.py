@@ -23,13 +23,10 @@ Seed corpus: tests/fixtures/{mini_pe.exe,mini.elf,mini_ne.exe,tc16_hello.exe}
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-import atheris  # type: ignore[import-untyped]
+from fuzz_harness import run_main
 
 from rebrew.binary.pe_info import pe_info
 
@@ -47,7 +44,7 @@ def _run(blob: bytes) -> dict[str, object] | None:
             return None
 
 
-def TestOneInput(data: bytes) -> None:
+def run_one_input(data: bytes) -> None:
     """Only failure mode is ``ValueError``; a parsed payload carries the
     identity keys, reports the file's own size, round-trips through JSON,
     and is identical when the same bytes are parsed again.
@@ -75,6 +72,10 @@ def TestOneInput(data: bytes) -> None:
     assert json.dumps(repeat, sort_keys=True) == json.dumps(payload, sort_keys=True)
 
 
+def TestOneInput(data: bytes) -> None:
+    """Atheris entry point; delegates to ``run_one_input``."""
+    run_one_input(data)
+
+
 if __name__ == "__main__":
-    atheris.Setup(sys.argv, TestOneInput)
-    atheris.Fuzz()
+    run_main(TestOneInput)

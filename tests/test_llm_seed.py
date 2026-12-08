@@ -2063,6 +2063,36 @@ class TestSeedUsage:
         assert usage.model == "mixed models"
         assert usage.total_tokens == 8
 
+    def test_total_only_usage_does_not_invent_zero_split(self) -> None:
+        """Two total-only reports must not sum absence into a measured 0 split."""
+        client = _FakeClient(
+            {
+                "choices": [{"message": {"content": "nothing"}}],
+                "usage": {"total_tokens": 4},
+            }
+        )
+        for source in ("int f(void){return 0;}", "int f(void){return 1;}"):
+            request_seeds(_cfg("https://llm/v1"), source, client=client)
+        usage = seed_usage_total()
+        assert usage is not None
+        assert usage.total_tokens == 8
+        assert usage.prompt_tokens is None
+        assert usage.completion_tokens is None
+        assert "prompt not reported" in usage.describe()
+
+    def test_nonfinite_duration_reads_as_zero(self) -> None:
+        """A patched/exotic clock must not poison the spend summary."""
+        from rebrew.matching.llm_seed import _clean_duration, _record_attempt
+
+        assert _clean_duration(True) == 0.0  # bool is not a duration
+        _record_attempt("m", float("inf"), billed_ceiling=1)
+        _record_attempt("m", float("nan"), billed_ceiling=1)
+        usage = seed_usage_total()
+        assert usage is not None
+        assert usage.duration_s == 0.0
+        assert "infs" not in usage.describe()
+        assert "nans" not in usage.describe()
+
     def test_describe_names_model_prompt_version_and_cost(self) -> None:
         usage = SeedUsage(
             model="gpt-4o-mini-2024-07-18",

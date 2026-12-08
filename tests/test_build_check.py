@@ -218,7 +218,7 @@ def test_not_configured_is_not_ok(tmp_path):
     Pin the distinction at the data level, because ``main`` calls
     ``typer.Exit`` and cannot be asserted on directly here.
     """
-    assert check(tmp_path / "typo")["status"] != "ok"
+    assert check(tmp_path / "typo")["status"] == "not-configured"
 
 
 def test_cli_exits_nonzero_when_not_configured(tmp_path, monkeypatch):
@@ -229,8 +229,13 @@ def test_cli_exits_nonzero_when_not_configured(tmp_path, monkeypatch):
     from rebrew.cli import EXIT_ERROR
 
     runner = CliRunner()
-    result = runner.invoke(app, ["--build-dir", str(tmp_path / "nope")])
+    result = runner.invoke(app, ["--build-dir", str(tmp_path / "nope"), "--json"])
     assert result.exit_code == EXIT_ERROR, result.output
+    # Exit code alone also passes a refusal for the wrong reason: pin the
+    # not-configured verdict the error exit must carry.
+    payload = cli_payload(result)
+    assert payload["status"] == "not-configured"
+    assert "is not configured" in payload["message"]
 
 
 def test_cli_exits_zero_on_a_clean_tree(tmp_path):
@@ -302,8 +307,11 @@ def test_cli_exits_nonzero_on_drift(tmp_path):
 
     edited = BUILD_MAKE.replace("/Ox /Gd", "/Ox /Gd /Ob1")
     runner = CliRunner()
-    result = runner.invoke(app, ["--build-dir", str(_tree(tmp_path, edited))])
+    result = runner.invoke(app, ["--build-dir", str(_tree(tmp_path, edited)), "--json"])
     assert result.exit_code == EXIT_MISMATCH, result.output
+    payload = cli_payload(result)
+    assert payload["status"] == "drift"
+    assert [d["flag"] for d in payload["drift"]] == ["/Ob1"]
 
 
 @pytest.mark.parametrize("token", ["/O2", "/Gd", "/REBREW_TOOLCHAIN:msvc-6.0-sp5-pp"])
@@ -360,8 +368,14 @@ def test_cli_exits_nonzero_on_missing_source(tmp_path):
     from rebrew.cli import EXIT_MISMATCH
 
     runner = CliRunner()
-    result = runner.invoke(app, ["--build-dir", str(_tree(tmp_path, BUILD_MAKE, sources=False))])
+    result = runner.invoke(
+        app, ["--build-dir", str(_tree(tmp_path, BUILD_MAKE, sources=False)), "--json"]
+    )
     assert result.exit_code == EXIT_MISMATCH, result.output
+    payload = cli_payload(result)
+    assert payload["status"] == "drift"
+    assert "no longer exist" in payload["message"]
+    assert any(d["flag"] == "MISSING SOURCE" for d in payload["drift"])
 
 
 def test_cli_json_goes_to_stdout_status_to_stderr(tmp_path) -> None:
@@ -415,6 +429,41 @@ def test_per_file_pin_absent_build_returns_empty(tmp_path: Path) -> None:
     from rebrew.buildsys.check import per_file_pin
 
     assert per_file_pin(tmp_path / "f.c", tmp_path / "no-build") == (None, "")
+
+
+def test_parse_compile_commands_hands_out_copies_not_the_cache(tmp_path: Path) -> None:
+    """A caller mutating its entries must not poison the memoized parse.
+
+    Regression for the concurrency race: the cached list was returned by
+    identity, so one thread appending a token made every later reader
+    (and a concurrent ``check``) treat it as recorded.
+    """
+    import json
+
+    from rebrew.buildsys.check import parse_compile_commands
+
+    build = tmp_path / "cc_build"
+    build.mkdir()
+    (build / "compile_commands.json").write_text(
+        json.dumps(
+            [
+                {
+                    "directory": str(build),
+                    "arguments": ["cl", "/nologo", "/O2", "-c", str(tmp_path / "one.c")],
+                    "file": str(tmp_path / "one.c"),
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    first = parse_compile_commands(build)
+    assert first is not None
+    first[0]["tokens"].append("/OPOISON")
+    first.append({"file": "x.c", "directory": "", "output": "", "tokens": []})
+    second = parse_compile_commands(build)
+    assert second is not None
+    assert "/OPOISON" not in second[0]["tokens"]
+    assert len(second) == 1
 
 
 def _pinned_project(root: Path) -> Path:
@@ -977,6 +1026,33 @@ class TestCMakeFileApiAndCompileCommands:
         tc3, flags3 = per_file_pin(tmp_path / "src/a/one.c", cc_dir)
         assert tc3 == "msvc-6.0"
         assert flags3 == "/O2"
+
+    def test_per_file_pin_cache_sees_a_reconfigured_reply_tree(self, tmp_path: Path) -> None:
+        """The memoized File API model must not serve stale pins after a reconfigure."""
+        import json
+        import os
+
+        from rebrew.buildsys.check import per_file_pin
+
+        build = _file_api_tree(tmp_path)
+        tc, _flags = per_file_pin(tmp_path / "src/a/one.c", build)
+        assert tc == "msvc-6.0-sp5-pp"
+
+        reply = build / ".cmake" / "api" / "v1" / "reply"
+        target = json.loads((reply / "target-server_dll.json").read_text(encoding="utf-8"))
+        target["compileGroups"][0]["compileCommandFragments"][1] = {
+            "fragment": "/REBREW_TOOLCHAIN:msvc-5.0"
+        }
+        target_path = reply / "target-server_dll.json"
+        target_path.write_text(json.dumps(target), encoding="utf-8")
+        # Invalidate by identity, not by wall-clock luck: bump mtime past any
+        # coarse-grained filesystem tick the first write landed on.
+        st = target_path.stat()
+        os.utime(target_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+
+        tc2, flags2 = per_file_pin(tmp_path / "src/a/one.c", build)
+        assert tc2 == "msvc-5.0"
+        assert "/O2" in flags2
 
     def test_compile_commands_only_with_ninja_checks_drift_and_freshness(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

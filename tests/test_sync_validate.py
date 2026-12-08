@@ -1,38 +1,50 @@
 """Tests for rebrew sync validation and config loading."""
 
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
+from types import SimpleNamespace, TracebackType
+from typing import Any, Self, cast
 
-from rebrew.config import load_config
+from rebrew.config import ProjectConfig, load_config
 from rebrew.ghidra.commands import resolve_program_path, validate_program_path
+lazy from rebrew.ghidra.client import McpHttpClient
 
 
 class _FakeClient:
     def __init__(self, timeout: float) -> None:
         _ = timeout
 
-    def __enter__(self) -> _FakeClient:
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         return None
 
 
 class TestResolveProgramPath:
     def test_uses_configured_override(self) -> None:
-        cfg = SimpleNamespace(
-            target_binary=Path("/tmp/server.dll"),
-            ghidra_program_path="/Server/server.dll",
+        cfg = cast(
+            "ProjectConfig",
+            SimpleNamespace(
+                target_binary=Path("/tmp/server.dll"),
+                ghidra_program_path="/Server/server.dll",
+            ),
         )
         assert resolve_program_path(cfg) == "/Server/server.dll"
 
     def test_derives_from_binary_name_when_missing(self) -> None:
-        cfg = SimpleNamespace(target_binary=Path("/tmp/server.dll"))
+        cfg = cast("ProjectConfig", SimpleNamespace(target_binary=Path("/tmp/server.dll")))
         assert resolve_program_path(cfg) == "/server.dll"
 
     def test_derives_from_binary_name_when_empty(self) -> None:
-        cfg = SimpleNamespace(target_binary=Path("/tmp/server.dll"), ghidra_program_path="")
+        cfg = cast(
+            "ProjectConfig",
+            SimpleNamespace(target_binary=Path("/tmp/server.dll"), ghidra_program_path=""),
+        )
         assert resolve_program_path(cfg) == "/server.dll"
 
 
@@ -52,7 +64,9 @@ class TestValidateProgramPath:
             }
 
         monkeypatch.setattr("rebrew.ghidra.commands.fetch_mcp_tool_raw", mock_fetch)
-        result = validate_program_path(None, "http://localhost:8080/mcp/message", "/server.dll", "")
+        result = validate_program_path(
+            cast("McpHttpClient", None), "http://localhost:8080/mcp/message", "/server.dll", ""
+        )
         assert result == "/server.dll"
 
 

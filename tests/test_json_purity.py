@@ -220,7 +220,7 @@ def test_gen_layout_config_json(
     assert payload[key] + "\n" == plain.stdout
 
 
-def test_verify_chatter_goes_to_stderr(project: Path, capsys: pytest.CaptureFixture) -> None:
+def test_verify_chatter_goes_to_stderr(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Human progress lines (verify's "Scanning...") must never reach stdout."""
     result = CliRunner().invoke(app, ["verify", "--dry-run", "--json"])
     assert "Scanning" in result.stderr  # on stderr, where consumers can ignore it

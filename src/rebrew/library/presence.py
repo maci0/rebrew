@@ -14,6 +14,7 @@ selected this member: identical bodies and masked wrappers can overlap.
 
 from __future__ import annotations
 
+from fractions import Fraction
 from operator import eq as _eq
 lazy from pathlib import Path
 lazy from typing import Any
@@ -86,13 +87,18 @@ def locate_body(
             same = sum(map(_eq, window_ref, body, strict=False)) - sum(
                 1 for i in relocs if 0 <= i < len(body) and window_ref[i] == body[i]
             )
-            ratio = same / total
             if best is None or same > best["fixed_matched"]:
                 best = {
                     "offset": base,
                     "fixed_matched": same,
                     "fixed_total": total,
-                    "ratio": round(ratio, 4),
+                    # Floored in integers, not round(): 84996/100000 rounds
+                    # to 0.85 and reads present in the report while the
+                    # exact-count classify below reads it absent. Flooring
+                    # the display ratio keeps both readings on one side of
+                    # the threshold (the no-counts lane of classify compares
+                    # this stored value, strictly above the threshold).
+                    "ratio": (same * 10_000 // total) / 10_000,
                 }
         pos = text.find(window, pos + 1)
     return best
@@ -119,10 +125,23 @@ def classify(
     fixed_total = best.get("fixed_total")
     fixed_matched = best["fixed_matched"]
     if isinstance(fixed_total, int) and fixed_total > 0:
-        present = fixed_matched >= min_fixed and fixed_matched / fixed_total >= min_ratio
-        clearly_absent = fixed_matched / fixed_total < 0.5
+        # Exact integer cross-multiplication against the decimal threshold
+        # the caller typed (0.85 -> 17/20): a float ``a / b >= 0.85`` can
+        # round a just-below share up to the threshold at large counts.
+        # Cross-multiply in integers against the threshold's exact decimal
+        # value: float division can round a just-below share up to
+        # float(0.85) at huge denominators.
+        ratio = Fraction(str(min_ratio))
+        present = (
+            fixed_matched >= min_fixed
+            and fixed_matched * ratio.denominator >= ratio.numerator * fixed_total
+        )
+        clearly_absent = fixed_matched * 2 < fixed_total
     else:
-        present = best["ratio"] >= min_ratio and fixed_matched >= min_fixed
+        # No exact counts: ``ratio`` is the 4dp-rounded stored value, which
+        # can read exactly at the threshold from just below it. Only a
+        # strictly-above reading proves present; at-threshold stays unknown.
+        present = best["ratio"] > min_ratio and fixed_matched >= min_fixed
         clearly_absent = best["ratio"] < 0.5
     if present:
         return "present"

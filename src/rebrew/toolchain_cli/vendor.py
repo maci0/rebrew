@@ -76,11 +76,25 @@ TRACKED_META_PATTERNS = (
 #: Host suffixes pinned toolchain media may resolve to (and redirect through).
 #: A compromised CDN Location must not pivot ``httpx`` at link-local /
 #: intranet listeners (same SSRF class as :mod:`rebrew.wibo`).
+#: Every suffix here is the publisher host of a ``toolchains.json`` source
+#: URL (``tests/test_toolchain.py`` fails when a manifest host drops off
+#: this list, so a new source publisher cannot land un-downloadable);
+#: ``archive.org`` covers the ``ia801234.us.archive.org`` spelling a
+#: source may carry.  The sha256 pin still gates the bytes, so admitting
+#: a publisher host widens the redirect surface, never the trust in the
+#: payload.
 TOOLCHAIN_DOWNLOAD_HOST_SUFFIXES = frozenset(
     {
         "github.com",
         "githubusercontent.com",
         "gnu.org",
+        "archive.org",
+        "bootlin.com",
+        "devkitpro.org",
+        "launchpadcontent.net",
+        "llvm.org",
+        "sourceforge.net",
+        "tho-otto.de",
     }
 )
 
@@ -98,7 +112,7 @@ def trusted_toolchain_download_host(hostname: str | None) -> bool:
 def trusted_toolchain_download_url(url: str) -> str:
     """Return *url* when it is https on an allow-listed download host; else raise.
 
-    Mirrors :func:`rebrew.wibo._trusted_wibo_download_url`: pinned SOURCES URLs
+    Mirrors ``rebrew.wibo._trusted_wibo_download_url``: pinned SOURCES URLs
     and their CDN redirects stay on known publishers; off-list hosts are refused
     before bytes are fetched.
     """
@@ -169,6 +183,13 @@ def safe_extract_tar(archive: Path, dest: Path, *, strip_components: int = 0) ->
                 tf.extract(member, dest, filter="data")
     except (tarfile.TarError, EOFError, KeyError, ValueError) as exc:
         raise ToolchainError(f"refusing unreadable tar archive {archive.name}: {exc}") from exc
+    except RecursionError as exc:
+        # tarfile retries a link it cannot create by extracting the member it
+        # resolves to; a symlink resolving to itself (target "") never ends.
+        raise ToolchainError(
+            f"refusing tar archive {archive.name}: a link member resolves to itself",
+            kind="validation",
+        ) from exc
 
 
 def validate_7z_listing(text: str, dest_root: Path, archive: Path | None = None) -> None:

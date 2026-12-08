@@ -8,12 +8,14 @@ parse_obj_symbol_and_relocs — no MSVC/Wine required.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
+lazy from pathlib import Path
 
 import pytest
 
+from rebrew.compare.coff_reloc import CoffRelocRecord
 from rebrew.compiler.compile import _extract_and_compare
-from rebrew.matcher.parsers import CoffRelocRecord
+lazy from rebrew.config import ProjectConfig
 
 
 def _stub_parser(
@@ -90,7 +92,7 @@ def test_stored_symbol_can_differ_in_decoration_family(
 class TestExtractAndCompare:
     @pytest.mark.parametrize("checked", [False, True])
     def test_public_compare_applies_the_targets_binding_policy(
-        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, checked: bool
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, checked: bool
     ) -> None:
         from types import SimpleNamespace
 
@@ -111,7 +113,7 @@ class TestExtractAndCompare:
         monkeypatch.setattr("rebrew.compiler.compile.build_iat_region", lambda _cfg: frozenset())
         cfg = SimpleNamespace(check_known_bindings=checked)
         result = compile_and_compare(
-            cfg,
+            cast("ProjectConfig", cfg),
             tmp_path / "f.c",
             "_f",
             native,
@@ -223,7 +225,7 @@ class TestExtractAndCompare:
 
     @pytest.mark.parametrize("tail", [b"\x90", b"\xcc"])
     def test_reference_terminal_instruction_does_not_match_shorter_object(
-        self, tmp_path: Any, tail: bytes
+        self, tmp_path: Path, tail: bytes
     ) -> None:
         """A terminal NOP or INT3 is not proven padding by its byte value."""
         from bin_util import make_coff_obj
@@ -242,7 +244,9 @@ class TestExtractAndCompare:
             b"\xcc\x90\x33\xc3",  # padding followed by real code
         ],
     )
-    def test_reference_real_code_gap_stays_a_size_mismatch(self, tmp_path: Any, gap: bytes) -> None:
+    def test_reference_real_code_gap_stays_a_size_mismatch(
+        self, tmp_path: Path, gap: bytes
+    ) -> None:
         """A suffix containing additional code remains a size mismatch."""
         from bin_util import make_coff_obj
 

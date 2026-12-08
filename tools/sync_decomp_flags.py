@@ -5,15 +5,15 @@ Clones the decomp.me repo (sparse, depth-1), reads their flags.py,
 and generates src/rebrew/flag_data.py using rebrew's own
 FlagSet/Checkbox classes (same data structure as decomp.me).
 
-Use ``--ref`` to pin an upstream tag or commit. Each run prints the resolved
+Use ``--ref`` to pin an upstream commit (40 hex). Each run prints the resolved
 commit. Set SOURCE_DATE_EPOCH to control the generated ``Synced:`` date.
 
 Usage:
     export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-    uv run --frozen python tools/sync_decomp_flags.py            # writes flag_data.py
-    uv run --frozen python tools/sync_decomp_flags.py --dry-run  # print to stdout
-    uv run --frozen python tools/sync_decomp_flags.py --check    # fail if a sync would change it
-    uv run --frozen python tools/sync_decomp_flags.py --ref <commit-or-tag>
+    uv run --frozen --managed-python --python 3.15.2 python tools/sync_decomp_flags.py            # writes flag_data.py
+    uv run --frozen --managed-python --python 3.15.2 python tools/sync_decomp_flags.py --dry-run  # print to stdout
+    uv run --frozen --managed-python --python 3.15.2 python tools/sync_decomp_flags.py --check    # fail if a sync would change it
+    uv run --frozen --managed-python --python 3.15.2 python tools/sync_decomp_flags.py --ref <40-hex-commit>
 """
 
 import argparse
@@ -97,9 +97,10 @@ MSVC_SWEEP_TIERS = {
 def clone_decomp_me(tmp_dir: str, ref: str) -> Path:
     """Sparse-clone decomp.me into tmp_dir at *ref*, return repo root.
 
-    *ref* is required and must name a commit (or tag resolving to one):
-    following the remote's default branch makes a sync read whatever
-    upstream pushed last, so the same source would regenerate different
+    *ref* is required and must be a full 40-hex commit:
+    following the remote's default branch (or a retargetable tag) makes a
+    sync read whatever upstream pushed last, so the same source would
+    regenerate different
     ``flag_data.py`` bytes on different days.
     """
     repo_dir = Path(tmp_dir) / "decomp.me"
@@ -115,8 +116,17 @@ def clone_decomp_me(tmp_dir: str, ref: str) -> Path:
         "--filter=blob:none",
         "--sparse",
     ]
-    if ref:
-        command += ["--branch", ref]
+    # `--branch` accepts a tag or branch name whose target can move
+    # upstream between runs; refusing anything but a full 40-hex commit
+    # keeps one ref naming one tree, so a retag cannot silently change
+    # the generated flag_data.py. resolved_commit() below still records
+    # what was cloned, for the header stamp.
+    if not (len(ref) == 40 and all(c in "0123456789abcdef" for c in ref)):
+        raise ValueError(
+            f"--ref must be a full 40-hex decomp.me commit, got {ref!r}; "
+            "a tag/branch name can be retargeted upstream"
+        )
+    command += ["--branch", ref]
     subprocess.run(
         [*command, REPO_URL, str(repo_dir)],
         capture_output=True,
@@ -164,7 +174,15 @@ def sync_date() -> str:
     # ``isdigit`` but ``int()`` raises, and an unbounded digit string lands
     # past year 9999 where ``fromtimestamp``/``strftime`` break.
     significant = epoch.lstrip("0") if epoch.isascii() else ""
-    if epoch.isascii() and epoch.isdecimal() and len(significant) <= 12:
+    # Bound is the epoch value, not the digit count: 12 digits admit
+    # 999999999999 (year 33658), past the datetime range -- same contract as
+    # check_env_source_date_epoch / tools/generate_sbom.py.
+    if (
+        epoch.isascii()
+        and epoch.isdecimal()
+        and len(significant) <= 12
+        and int(significant or "0") <= 253402300799
+    ):
         return datetime.fromtimestamp(int(significant or "0"), UTC).strftime("%Y-%m-%d")
     raise ValueError(
         "SOURCE_DATE_EPOCH must be set (decimal UTC seconds) for a reproducible sync; "
@@ -347,7 +365,7 @@ def main() -> None:
 
     if not args.ref:
         parser.error(
-            "--ref is required (a decomp.me commit or tag); following the remote's "
+            "--ref is required (a 40-hex decomp.me commit); following the remote's "
             "default branch makes the sync non-reproducible"
         )
     source_desc = f"decomp.me@{args.ref}"
@@ -401,7 +419,9 @@ def main() -> None:
             print(f"\n{output_path} matches {source_desc}")
         else:
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(source, encoding="utf-8")
+            # newline="": LF bytes must stay LF on every platform; the
+            # default translates to CRLF on Windows.
+            output_path.write_text(source, encoding="utf-8", newline="")
             print(f"\nWrote {output_path}")
 
 

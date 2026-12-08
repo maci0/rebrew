@@ -21,10 +21,13 @@ the run instead of reaching a scanner as a blank field.
 
 Usage:
 
-    uv run --no-project --offline --python 3.15.2 python tools/generate_sbom.py
-    uv run --no-project --offline --python 3.15.2 \\
+    uv run --no-project --offline --managed-python --python 3.15.2 python tools/generate_sbom.py
+    uv run --no-project --offline --managed-python --python 3.15.2 \\
         python tools/generate_sbom.py -o dist/rebrew.cdx.json
     make sbom
+
+The BOM timestamp comes from SOURCE_DATE_EPOCH (0 when unset/empty), never
+wall-clock time, so the same lockfile yields the same bytes on every run.
 """
 
 from __future__ import annotations
@@ -347,7 +350,7 @@ def _parse_lock(text: str) -> _LockGraph:
             if m and m.group(1) not in hashes:
                 hashes.append(m.group(1))
     flush()
-    components.sort(key=lambda c: (c["name"], c["version"], c.get("bom-ref", "")))
+    components.sort(key=lambda c: (canonicalize(c["name"]), c["version"], c.get("bom-ref", "")))
     return _LockGraph(components, edges)
 
 
@@ -531,15 +534,23 @@ def main(argv: list[str] | None = None) -> int:
     # strings past year 9999 that ``fromtimestamp`` rejects. 12 digits admit
     # 999999999999 (year 33658), past 9999-12-31 (253402300799), so the bound
     # is the epoch value itself, not the digit count.
+    #
+    # An unset or empty epoch defaults to 0, never to wall-clock time: the
+    # BOM ships beside the wheel/sdist and must stay byte-identical for a
+    # given lockfile (reproducible-builds: a shipped artifact's timestamp
+    # comes from SOURCE_DATE_EPOCH or its 0 default, as `make build` wires
+    # it -- on a non-git tree make passes the empty expansion, which the
+    # strip above folds into this same default). A set-but-invalid value
+    # still fails loud above; only unset/empty is the documented default.
     _significant = epoch_raw.lstrip("0") if epoch_raw.isascii() else ""
-    if not (
+    if epoch_raw and not (
         epoch_raw.isascii()
         and epoch_raw.isdecimal()
         and len(_significant) <= 12
         and int(_significant or "0") <= 253402300799
     ):
         print(
-            f"error: SOURCE_DATE_EPOCH must be set to decimal UTC seconds "
+            f"error: SOURCE_DATE_EPOCH must be unset or decimal UTC seconds "
             f"in 0..253402300799 (1970..9999), got {epoch_raw!r}",
             file=sys.stderr,
         )
@@ -554,12 +565,18 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"error: generated SBOM is not scannable: {exc}", file=sys.stderr)
         return 1
-    payload = json.dumps(bom, indent=2, sort_keys=False) + "\n"
+    # ensure_ascii (the json default, spelled out): a license string with
+    # non-ASCII bytes must serialize identically under any locale/encoding
+    # the caller ran with, not as raw bytes whose meaning depends on it.
+    payload = json.dumps(bom, indent=2, sort_keys=False, ensure_ascii=True) + "\n"
     if args.output is None:
         sys.stdout.write(payload)
     else:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(payload, encoding="utf-8")
+        # newline="": LF payload must stay LF on every platform (see
+        # tools/normalize_sdist.py); the default translates to CRLF on
+        # Windows, making the shipped BOM platform-dependent.
+        args.output.write_text(payload, encoding="utf-8", newline="")
         # Pin the mode like tools/normalize_sdist.py pins its artifacts:
         # write_text honours the caller's umask for a new file and keeps a
         # pre-existing file's mode, so `make sbom`'s umask 022 alone still

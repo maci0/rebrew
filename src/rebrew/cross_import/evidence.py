@@ -7,18 +7,18 @@ from typing import Any
 lazy import csv
 lazy from bisect import bisect_right
 lazy from collections import Counter, defaultdict
-lazy from difflib import SequenceMatcher
 lazy from pathlib import Path
 
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.cross_import.matching import (
     matched_source_bytes,
+    score_gap_at_least,
     target_bytes_by_va,
     unmatched_dest_bytes,
 )
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.utils import parse_int_literal
+lazy from rebrew.utils import floor_places, parse_int_literal
 lazy from rebrew.workspace.status import MATCHED_STATUSES, canonical_status
 
 
@@ -185,20 +185,20 @@ def pairing_candidates(
                 unit.append(fragment)
                 size += decoded.size
                 content += decoded.mnemonics
-                ranked = sorted(
-                    (
-                        (
-                            100
-                            * SequenceMatcher(
-                                None, content, donors[source].mnemonics, autojunk=False
-                            ).ratio(),
-                            source,
-                        )
-                        for source in source_vas
-                        if _size_within_band(size, donors[source].size)
-                    ),
-                    reverse=True,
-                )
+                from rapidfuzz.distance import Indel
+
+                cutoff = max(0.0, min_score / 100.0)
+                scored: list[tuple[float, int]] = []
+                for source in source_vas:
+                    if not _size_within_band(size, donors[source].size):
+                        continue
+                    sim = Indel.normalized_similarity(
+                        content, donors[source].mnemonics, score_cutoff=cutoff
+                    )
+                    if sim < cutoff:
+                        continue
+                    scored.append((100.0 * sim, source))
+                ranked = sorted(scored, reverse=True)
                 if not ranked or ranked[0][0] < min_score:
                     continue
                 best = ranked[0][0]
@@ -206,7 +206,9 @@ def pairing_candidates(
                     candidate
                     for candidate in ranked
                     if candidate[0] >= min_score
-                    and (candidate[0] == best or best - candidate[0] < min_gap)
+                    and (
+                        candidate[0] == best or not score_gap_at_least(best, candidate[0], min_gap)
+                    )
                 ]
                 for score, source in competing:
                     if len(unit) == 1 and decoded.masked == donors[source].masked:
@@ -216,7 +218,10 @@ def pairing_candidates(
                             "source_va": f"0x{source:x}",
                             "destination_va": f"0x{destination:x}",
                             "method": "gap",
-                            "score": round(score, 6),
+                            # Gated score: floor, not round-to-nearest, so a
+                            # just-below-min_score score cannot read back as
+                            # meeting the gate (round(94.9999999, 6) == 95.0).
+                            "score": floor_places(score, 6),
                             "conflict": len(competing) > 1,
                             "destination_fragments": [f"0x{va:x}" for va in unit],
                         }
@@ -244,20 +249,24 @@ def global_pair_candidates(
     min_gap: float,
 ) -> list[dict[str, Any]]:
     """Report mutual best mnemonic pairs when link order is unavailable."""
+    from rapidfuzz.distance import Indel
+
     by_source: dict[int, list[tuple[float, int]]] = defaultdict(list)
     by_destination: dict[int, list[tuple[float, int]]] = defaultdict(list)
+    cutoff = max(0.0, (min_score - min_gap) / 100.0)
     for source, left in donors.items():
-        matcher = SequenceMatcher(None, (), left.mnemonics, autojunk=False)
+        left_mnems = left.mnemonics
+        left_size = left.size
         for destination, right in destinations.items():
             # A zero-size side (directly constructed Instructions) would
-            # pass 0 <= 0 <= 0 and score SequenceMatcher([], []) as a
+            # pass 0 <= 0 <= 0 and score Indel([], []) as a
             # perfect 100.0 match; an empty function matches nothing.
-            if not _size_within_band(right.size, left.size):
+            if not _size_within_band(right.size, left_size):
                 continue
-            matcher.set_seq1(right.mnemonics)
-            if 100 * matcher.quick_ratio() < min_score - min_gap:
+            sim = Indel.normalized_similarity(right.mnemonics, left_mnems, score_cutoff=cutoff)
+            if sim < cutoff:
                 continue
-            score = 100 * matcher.ratio()
+            score = 100.0 * sim
             by_source[source].append((score, destination))
             by_destination[destination].append((score, source))
     for ranked in (*by_source.values(), *by_destination.values()):
@@ -265,7 +274,7 @@ def global_pair_candidates(
 
     def unique(ranked: list[tuple[float, int]]) -> bool:
         return len(ranked) == 1 or (
-            ranked[0][0] > ranked[1][0] and ranked[0][0] - ranked[1][0] >= min_gap
+            ranked[0][0] > ranked[1][0] and score_gap_at_least(ranked[0][0], ranked[1][0], min_gap)
         )
 
     items = []
@@ -278,7 +287,7 @@ def global_pair_candidates(
                     "source_va": f"{source:#x}",
                     "destination_va": f"{destination:#x}",
                     "method": "global-mnemonics",
-                    "score": round(score, 6),
+                    "score": floor_places(score, 6),
                     "conflict": False,
                 }
             )

@@ -30,13 +30,36 @@ def _assert_pure_c(text: str) -> None:
         assert token not in text
 
 
+def _cfg_with_function_list(tmp_path: Path) -> SimpleNamespace:
+    import json as _json
+
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(exist_ok=True)
+    (src_dir / "function_structure.json").write_text(
+        _json.dumps([{"va": 0x10001000, "size": 42, "name": "fcn.10001000"}]),
+        encoding="utf-8",
+    )
+    (tmp_path / "game.dll").write_bytes(b"\x00" * 256)
+    return SimpleNamespace(
+        root=tmp_path,
+        reversed_dir=src_dir,
+        metadata_dir=tmp_path,
+        module="GAME",
+        source_ext=".c",
+        target_binary=tmp_path / "game.dll",
+        iat_thunks=set(),
+        dll_exports={},
+        library_modules=set(),
+    )
+
+
 # -------------------------------------------------------------------------
 # generate_test_command
 # -------------------------------------------------------------------------
 
 
 class TestGenerateTestCommand:
-    def test_basic(self) -> None:
+    def test_names_file_without_cflags(self) -> None:
         cmd = generate_test_command("src/game_func.c", "_my_func", 0x10001000, 64)
         assert "rebrew test" in cmd
         assert "src/game_func.c" in cmd
@@ -102,7 +125,7 @@ class TestStaleSizeNote:
 
 
 class TestGenerateDiffCommand:
-    def test_basic(self) -> None:
+    def test_names_file(self) -> None:
         # rebrew diff takes no --symbol/--cflags; it resolves them from source bindings and metadata.
         assert generate_diff_command("src/game_func.c") == "rebrew diff src/game_func.c"
 
@@ -469,27 +492,7 @@ class TestGenerateAnnotationBlock:
 class TestSkeletonListFallback:
     """single-VA mode falls back to the function list when Ghidra lacks the VA."""
 
-    def _cfg(self, tmp_path: Path) -> SimpleNamespace:
-        src_dir = tmp_path / "src"
-        src_dir.mkdir(exist_ok=True)
-        import json as _json
-
-        (src_dir / "function_structure.json").write_text(
-            _json.dumps([{"va": 0x10001000, "size": 42, "name": "fcn.10001000"}]),
-            encoding="utf-8",
-        )
-        (tmp_path / "game.dll").write_bytes(b"\x00" * 256)
-        return SimpleNamespace(
-            root=tmp_path,
-            reversed_dir=src_dir,
-            metadata_dir=tmp_path,
-            module="GAME",
-            source_ext=".c",
-            target_binary=tmp_path / "game.dll",
-            iat_thunks=set(),
-            dll_exports={},
-            library_modules=set(),
-        )
+    _cfg = staticmethod(_cfg_with_function_list)
 
     def test_single_va_generates_from_list_size(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -536,27 +539,7 @@ class TestSkeletonListFallback:
 
 
 class TestSkeletonMetadataSize:
-    def _cfg(self, tmp_path: Path) -> SimpleNamespace:
-        src = tmp_path / "src"
-        src.mkdir(exist_ok=True)
-        import json as _json
-
-        (src / "function_structure.json").write_text(
-            _json.dumps([{"va": 0x10001000, "size": 42, "name": "fcn.10001000"}]),
-            encoding="utf-8",
-        )
-        (tmp_path / "game.dll").write_bytes(b"\x00" * 256)
-        return SimpleNamespace(
-            root=tmp_path,
-            reversed_dir=src,
-            metadata_dir=tmp_path,
-            module="GAME",
-            source_ext=".c",
-            target_binary=tmp_path / "game.dll",
-            iat_thunks=set(),
-            dll_exports={},
-            library_modules=set(),
-        )
+    _cfg = staticmethod(_cfg_with_function_list)
 
     def test_single_va_writes_size_metadata(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -774,6 +757,40 @@ class TestSkeletonDryRun:
         assert "CREATED" not in result.output
         assert not list((tmp_path / "src").glob("*.c"))
 
+    @pytest.mark.parametrize(
+        ("args", "created"),
+        [((), 2), (("--max-size", "20000"), 1), (("--max-size", "9999"), 0)],
+    )
+    def test_batch_max_size_bounds_at_any_value(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        args: tuple[str, ...],
+        created: int,
+    ) -> None:
+        """`--max-size 20000` excludes a 30000-byte function; leaving it unset has no bound."""
+        import json as _json
+
+        from typer.testing import CliRunner
+
+        import rebrew.skeleton as sk
+
+        cfg = self._cfg(tmp_path)
+        (tmp_path / "src" / "function_structure.json").write_text(
+            _json.dumps(
+                [
+                    {"va": 0x10001000, "size": 12000, "name": "fcn.10001000"},
+                    {"va": 0x10002000, "size": 30000, "name": "fcn.10002000"},
+                ]
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(sk, "require_config", lambda target=None, json_mode=False: cfg)
+        result = CliRunner().invoke(sk.app, ["--batch", "5", "--dry-run", *args])
+        assert result.exit_code == 0, result.output
+        assert result.output.count("Would create") == created
+        assert ("10002000" in result.output) == (created == 2)
+
 
 class TestDecompBody:
     """``rebrew skeleton --decomp-body`` writes decompiled C as the function body."""
@@ -967,36 +984,26 @@ class TestThunkFilter:
             target_binary=tmp_path / "x.exe",
         )
 
-    def test_skips_import_thunk(self, tmp_path: Path, monkeypatch: Any) -> None:
+    @pytest.mark.parametrize(
+        ("tool_name", "size", "thunk_bytes"),
+        [
+            ("import_thunk", 16, b"\xff\x25\x00\x00\x00\x00"),
+            ("call_thunk", 32, b"\xe8\x00\x00\x00\x00\xe9\x00\x00\x00\x00"),
+        ],
+    )
+    def test_skips_thunk(
+        self, tmp_path: Path, monkeypatch: Any, tool_name: str, size: int, thunk_bytes: bytes
+    ) -> None:
         from rebrew.skeleton import list_uncovered
 
         cfg = self._cfg(tmp_path)
         ghidra = [
-            FunctionEntry(va=0x10001000, tool_name="import_thunk", size=16),
+            FunctionEntry(va=0x10001000, tool_name=tool_name, size=size),
             FunctionEntry(va=0x10002000, tool_name="real_func", size=64),
         ]
         monkeypatch.setattr(
             "rebrew.formats.binary_loader.extract_raw_bytes",
-            lambda p, va, n: b"\xff\x25\x00\x00\x00\x00" if va == 0x10001000 else b"\x55\x8b\xec",
-        )
-        result = list_uncovered(ghidra, {}, cfg)
-        vas = {va for va, _, _ in result}
-        assert 0x10001000 not in vas
-        assert 0x10002000 in vas
-
-    def test_skips_call_thunk(self, tmp_path: Path, monkeypatch: Any) -> None:
-        from rebrew.skeleton import list_uncovered
-
-        cfg = self._cfg(tmp_path)
-        ghidra = [
-            FunctionEntry(va=0x10001000, tool_name="call_thunk", size=32),
-            FunctionEntry(va=0x10002000, tool_name="real_func", size=64),
-        ]
-        monkeypatch.setattr(
-            "rebrew.formats.binary_loader.extract_raw_bytes",
-            lambda p, va, n: (
-                b"\xe8\x00\x00\x00\x00\xe9\x00\x00\x00\x00" if va == 0x10001000 else b"\x55\x8b\xec"
-            ),
+            lambda p, va, n: thunk_bytes if va == 0x10001000 else b"\x55\x8b\xec",
         )
         result = list_uncovered(ghidra, {}, cfg)
         vas = {va for va, _, _ in result}
@@ -1538,7 +1545,14 @@ class TestAppendCrlfSource:
             False,
         )
 
-        assert b"\r" not in target.read_bytes()
+        raw = target.read_bytes()
+        assert b"\r" not in raw
+        # Sole negative check passes if append wrote nothing (or truncated
+        # the file): pin that the original line survives and a bare-LF
+        # skeleton block was actually appended.
+        assert raw.startswith(b"int keep(void) { return 1; }\n")
+        assert b"fcn.10001000" in raw
+        assert len(raw) > len(b"int keep(void) { return 1; }\n")
 
 
 class TestInertDecompilerFallback:

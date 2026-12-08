@@ -6,7 +6,7 @@ from types import SimpleNamespace
 lazy from pathlib import Path
 
 import pytest
-from cli_json import cli_payload
+from cli_json import cli_payload, undocumented_members
 from typer.testing import CliRunner
 
 import rebrew.ghidra.cli as sync_cli
@@ -117,6 +117,10 @@ def _cfg(tmp_path: Path) -> SimpleNamespace:
 def _patch_cfg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     cfg = _cfg(tmp_path)
     monkeypatch.setattr(sync_cli, "require_config", lambda target=None, json_mode=False: cfg)
+    # These route tests stub export/import, but execute_sync gates push/pull/
+    # summary on declib first, so a sync without the binsync extra would
+    # exit 2 before reaching the stub (the watch test below stubs it too).
+    monkeypatch.setattr("rebrew.binsync.serial.require_declib", lambda: None)
     return cfg
 
 
@@ -519,6 +523,7 @@ class TestSyncCli:
         payload = cli_payload(result)
         assert payload["state_dir"] == str(state)
         assert payload["create_functions"] == {"applied": 1, "errors": 1, "operations": 1}
+        assert undocumented_members(payload, "sync pull") == []
         import json
 
         text = result.stdout.strip()

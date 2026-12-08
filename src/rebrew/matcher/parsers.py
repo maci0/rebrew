@@ -474,7 +474,6 @@ def _parse_elf_symbol_bytes(
     if target_sym.size > 0:
         func_end = func_start + target_sym.size
     else:
-        # Build sorted offsets for this section to find func_end in O(log n)
         sec_offsets = sorted(
             sym.value
             for sym in elf.symbols
@@ -648,7 +647,6 @@ def _parse_macho_symbol_bytes(
     if func_start < 0 or func_start >= len(content):
         return None, None
 
-    # Build sorted offsets for this section to find func_end in O(log n)
     sec_name = getattr(section, "name", None)
     sec_offsets = sorted(
         sym.value - section.virtual_address

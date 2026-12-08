@@ -12,7 +12,7 @@ import rebrew.compare.similar as similar_mod
 runner = CliRunner()
 
 
-def _patch(monkeypatch: pytest.MonkeyPatch, results: list[dict] | None = None) -> None:
+def _patch(monkeypatch: pytest.MonkeyPatch, results: list[dict[str, object]] | None = None) -> None:
     monkeypatch.setattr(
         similar_mod, "require_config", lambda target=None, json_mode=False: SimpleNamespace()
     )
@@ -60,7 +60,7 @@ class TestSimilarCli:
     def test_unknown_va_errors(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A VA with no catalog entry must fail loudly, not print empty results."""
 
-        def _raise(cfg, va, **kw):
+        def _raise(cfg: object, va: object, **kw: object) -> None:
             raise ValueError(f"No function found at VA 0x{va:08x}")
 
         monkeypatch.setattr(

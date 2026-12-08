@@ -2,7 +2,7 @@
 
 Run from the project root, using the selected environment::
 
-    uv run --frozen --no-sync python tools/require_extras.py [--context CONTEXT] [--soft] [RESEMBL_DIR]
+    uv run --frozen --managed-python --python 3.15.2 --no-sync python tools/require_extras.py [--context CONTEXT] [--soft] [RESEMBL_DIR]
 
 The probe checks import availability without loading the packages. It reports
 the first incomplete dependency set and how to install it. Use ``--context test``
@@ -40,10 +40,13 @@ class _Group(NamedTuple):
     why: dict[str, str]
     fix: str
     sibling_hint: str = ""
+    contexts: tuple[str, ...] = CONTEXTS
 
 
 # Checked in order: the `prove` extra first, so a venv missing both is told
-# about the larger dependency tree first.
+# about the larger dependency tree first. The `binsync` extra is last: its
+# tests gate whole files on declib (``pytest.importorskip``), so without it
+# they collect nothing and the suite stays green.
 _GROUPS: tuple[_Group, ...] = (
     _Group(
         # angr 10 bundles Claripy; probing its dotted name would import angr.
@@ -56,7 +59,21 @@ _GROUPS: tuple[_Group, ...] = (
                 " coverage CI's test job runs (CI syncs --all-extras)"
             ),
         },
-        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run.",
+        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run.",
+    ),
+    _Group(
+        modules=("declib",),
+        label="'binsync' extra (declib)",
+        why={
+            "ty": (
+                "ty permits its absence, but CI's lint job syncs --all-extras, which installs it"
+            ),
+            "test": (
+                "the binsync tests skip without it, so a green run here is not the"
+                " coverage CI's test job runs (CI syncs --all-extras)"
+            ),
+        },
+        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run.",
     ),
     _Group(
         modules=("rapidfuzz", "resembl"),
@@ -68,8 +85,23 @@ _GROUPS: tuple[_Group, ...] = (
                 " coverage CI's test job runs (CI syncs --group similarity)"
             ),
         },
-        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run.",
+        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run.",
         sibling_hint=" 'make clone-resembl' fetches the pinned ref.",
+    ),
+    _Group(
+        modules=("m2c",),
+        label="'m2c' group (m2c)",
+        why={
+            "ty": (
+                "ty permits its absence (dynamic find_spec), but CI's test job syncs --group m2c"
+            ),
+            "test": (
+                "the m2c end-to-end test skips without it, so a green run here is not the"
+                " coverage CI's test job runs (CI syncs --group m2c)"
+            ),
+        },
+        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run.",
+        contexts=("test",),
     ),
 )
 
@@ -120,14 +152,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if parsed is None:
         return 2
     context, soft, resembl_dir = parsed
-    level = "WARNING" if soft else "ERROR"
+    level = "SKIPPED-extras" if soft else "ERROR"
     rc = 0 if soft else 1
 
-    # Without the sibling checkout the suggested `uv sync` cannot succeed:
-    # uv resolves the `../resembl` path dep even for a plain sync and dies
-    # with a raw "Distribution not found" naming neither cause nor fix
-    # (the same trap the `audit` preflight documents). Name the clone
-    # before the fix in every failure branch when it is missing.
+    # Without the sibling checkout the suggested full sync (`make setup`:
+    # `--all-extras --group similarity --group m2c`) cannot succeed: the similarity
+    # group resolves the `../resembl` path dep. A default-groups sync
+    # needs no sibling, but it also installs neither group this probe
+    # checks, so name the clone before the fix in every failure branch.
     sibling_missing = not (Path(resembl_dir) / "pyproject.toml").is_file()
     clone_hint = (
         f"sibling resembl checkout missing at {resembl_dir}; "
@@ -139,13 +171,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     venv = _venv_dir()
     if not venv.is_dir():
         print(f"{level}: {venv} does not exist, so no optional group is installed.")
-        print("CI installs the 'prove' extra and the 'similarity' group for lint and tests.")
+        print(
+            "CI installs the 'prove' and 'binsync' extras and the 'similarity'"
+            " and 'm2c' groups for lint and tests."
+        )
         if sibling_missing:
             print(clone_hint)
         print(_GROUPS[0].fix)
         return rc
 
     for group in _GROUPS:
+        if context not in group.contexts:
+            continue
         if _satisfied(group.modules):
             continue
         print(f"{level}: {venv} is missing dependencies for the {group.label}.")

@@ -127,7 +127,7 @@ def mark_import_stubs(
     module_key = preset_module_key(target_module_name)
     retired_owners = {
         va: owner
-        for (owner, va), entry in load_metadata(metadata_dir, deepcopy=False).items()
+        for (owner, va), entry in load_metadata(metadata_dir, deepcopy=False, slim=True).items()
         if preset_module_key(owner) == module_key and retired_binding(entry)
     }
     retired = [va for va in sorted(stubs) if va in retired_owners]

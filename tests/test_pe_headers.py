@@ -100,6 +100,92 @@ class TestPeChecksum:
         # Length term: appending a zero word changes only FileLength.
         assert _pe_checksum(data + b"\x00\x00") == _pe_checksum(data) + 2
 
+    def test_checksum_wraps_at_u32(self) -> None:
+        """Folded sum plus a near-4GiB length wraps as the u32 field does,
+        instead of overflowing ``patch_pe_headers``' ``pack_into``."""
+        from rebrew.formats.pe_headers import _pe_checksum
+
+        class _HugeLen(bytes):
+            def __len__(self) -> int:
+                return 0xFFFFFFFF
+
+        base = _fixture()
+        folded = _pe_checksum(base) - len(base)
+        result = _pe_checksum(_HugeLen(base))
+        assert result == (folded + 0xFFFFFFFF) & 0xFFFFFFFF
+        assert result <= 0xFFFFFFFF
+
+    def test_checksum_matches_scalar_sum_at_odd_lengths(self) -> None:
+        """Every lane of the NumPy word sum equals the spec's scalar sum.
+
+        The implementation pads odd lengths with a zero byte before summing
+        ``<u2`` words; a pad or dtype drift changes only odd-length images,
+        which the even-length fixtures never touch. Pins the exact value
+        against an independent scalar recomputation at odd lengths,
+        checksum field zeroed, length term on the original length.
+        """
+        from rebrew.formats.pe_headers import _pe_checksum, pe_lfanew
+
+        def scalar(data: bytes) -> int:
+            lfanew = pe_lfanew(data)
+            tmp = bytearray(data)
+            if lfanew is not None and lfanew + 0x58 + 4 <= len(tmp):
+                tmp[lfanew + 0x58 : lfanew + 0x58 + 4] = bytes(4)
+            if len(tmp) & 1:
+                tmp.append(0)
+            total = sum(int.from_bytes(tmp[i : i + 2], "little") for i in range(0, len(tmp), 2))
+            while total >> 16:
+                total = (total & 0xFFFF) + (total >> 16)
+            return ((total & 0xFFFF) + len(data)) & 0xFFFFFFFF
+
+        rng = random.Random(7)
+        for extra in range(8):
+            data = _fixture() + bytes(rng.randrange(256) for _ in range(extra))
+            assert _pe_checksum(data) == scalar(data), f"extra={extra} len={len(data)}"
+
+    def test_checksum_matches_scalar_sum_at_odd_lfanew(self) -> None:
+        """A checksum field at an odd offset zeroes lane-for-lane.
+
+        ``_pe_checksum`` subtracts the 4-byte checksum field from the word
+        sum with separate even/odd-offset arithmetic; the fixture's
+        ``e_lfanew`` (0x80) puts the field at an even offset, so an
+        odd-offset drift (a shifted byte in the subtraction) would zero
+        the wrong words on odd-``e_lfanew`` images. Pin the exact value
+        against the spec's scalar sum with the field zeroed, at odd
+        ``e_lfanew`` and odd total length.
+        """
+        from rebrew.formats.pe_headers import _pe_checksum, pe_lfanew
+
+        def scalar(data: bytes) -> int:
+            lfanew = pe_lfanew(data)
+            tmp = bytearray(data)
+            if lfanew is not None and lfanew + 0x58 + 4 <= len(tmp):
+                tmp[lfanew + 0x58 : lfanew + 0x58 + 4] = bytes(4)
+            if len(tmp) & 1:
+                tmp.append(0)
+            total = sum(int.from_bytes(tmp[i : i + 2], "little") for i in range(0, len(tmp), 2))
+            while total >> 16:
+                total = (total & 0xFFFF) + (total >> 16)
+            return ((total & 0xFFFF) + len(data)) & 0xFFFFFFFF
+
+        base = bytearray(_fixture())
+        lfanew = int.from_bytes(base[0x3C:0x40], "little")
+        # Odd e_lfanew: move the PE signature (and its checksum field at
+        # +0x58) by one byte, keeping the rest of the image lane-equal.
+        shifted = bytearray(base[:lfanew])
+        shifted.extend(b"\x00")
+        shifted.extend(base[lfanew:])
+        shifted[0x3C:0x40] = (lfanew + 1).to_bytes(4, "little")
+        # Nonzero field bytes: the fixture's checksum field is zero, which
+        # would make any odd-offset subtraction drift invisible.
+        field = lfanew + 1 + 0x58
+        shifted[field : field + 4] = b"\x01\x02\x03\x04"
+        data = bytes(shifted)
+        assert pe_lfanew(data) == lfanew + 1
+        assert (lfanew + 1 + 0x58) & 1
+        assert _pe_checksum(data) == scalar(data)
+        assert _pe_checksum(data + b"\x5a") == scalar(data + b"\x5a")
+
     def test_checksum_verifies_with_pefile(self) -> None:
         """pefile recomputes the checksum independently; its verifier must
         accept the value patch_pe_headers writes."""

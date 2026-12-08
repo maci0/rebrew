@@ -15,6 +15,7 @@ import re
 import tempfile
 from pathlib import Path
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -82,7 +83,7 @@ def _decode_literal(literal: str) -> bytes:
 
 @settings(max_examples=500, deadline=None)
 @given(st.binary(min_size=0, max_size=64))
-def test_c_literal_roundtrips_arbitrary_bytes(data: bytes) -> None:
+def test_c_literal_roundtrips_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
     """Any byte string, including NULs, quotes, backslashes, and 0x80-0xFF.
 
     ``_decode_literal`` rejects raw control bytes, trailing backslashes, and
@@ -94,7 +95,7 @@ def test_c_literal_roundtrips_arbitrary_bytes(data: bytes) -> None:
 
 @settings(max_examples=300, deadline=None)
 @given(st.binary(min_size=1, max_size=32))
-def test_c_literal_octal_escape_is_not_greedy(data: bytes) -> None:
+def test_c_literal_octal_escape_is_not_greedy(data: bytes) -> None:  # type: ignore[misc]
     """A leading-zero escape must not absorb a following octal digit.
 
     ``b"\\x01" + b"1"`` decodes as ``\\011`` (0x09) under a one-or-two digit
@@ -109,7 +110,7 @@ def test_c_literal_octal_escape_is_not_greedy(data: bytes) -> None:
 
 @settings(max_examples=60, deadline=None)
 @given(st.text(max_size=24), _payload)
-def test_inline_string_uses_writes_compilable_source(name: str, payload: bytes) -> None:
+def test_inline_string_uses_writes_compilable_source(name: str, payload: bytes) -> None:  # type: ignore[misc]
     """The full rewrite path: fuzzed binary bytes land in a ``.c`` file.
 
     The written file must still parse as a C translation unit with no error
@@ -118,7 +119,9 @@ def test_inline_string_uses_writes_compilable_source(name: str, payload: bytes) 
     """
     result = get_ts_parser()
     if result is None:
-        return
+        # A missing tree-sitter backend is a visible skip, not a pass: as a
+        # silent return every example passed while checking nothing.
+        pytest.skip("tree-sitter unavailable")
     parser, _ = result
 
     safe = re.sub(r"[^A-Za-z0-9_]", "_", name) or "s"
@@ -139,7 +142,7 @@ def test_inline_string_uses_writes_compilable_source(name: str, payload: bytes) 
 
 @settings(max_examples=60, deadline=None)
 @given(st.text(max_size=16), _payload)
-def test_define_remaining_strings_keeps_declaration_shape(name: str, payload: bytes) -> None:
+def test_define_remaining_strings_keeps_declaration_shape(name: str, payload: bytes) -> None:  # type: ignore[misc]
     """``define_remaining_strings`` writes ``char s_x[N] = "...";``.
 
     The array is ``len + 1`` so the trailing NUL stays inside the object, and

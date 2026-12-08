@@ -227,6 +227,25 @@ class TestSections:
         assert _section_entropy(SimpleNamespace(entropy=float("nan"))) is None
         assert _section_entropy(SimpleNamespace()) is None
         assert _section_entropy(SimpleNamespace(entropy=6.0)) == 6.0
+        # float(huge int) raises OverflowError; past float range is not
+        # a bits-per-byte measurement either.
+        assert _section_entropy(SimpleNamespace(entropy=10**400)) is None
+
+    def test_entropy_none_outside_byte_domain_and_floored(self) -> None:
+        # Shannon entropy over bytes cannot leave [0, 8]; a LIEF value
+        # outside is not a measurement and must not render as-is.
+        assert _section_entropy(SimpleNamespace(entropy=-1.0)) is None
+        assert _section_entropy(SimpleNamespace(entropy=8.4)) is None
+        assert _section_entropy(SimpleNamespace(entropy=9.5)) is None
+        # Floor to 4dp: round-half-even of 7.99997 would read a perfect 8.0.
+        assert _section_entropy(SimpleNamespace(entropy=7.99997)) == 7.9999
+        assert _section_entropy(SimpleNamespace(entropy=8.0)) == 8.0
+        # Floor the decimal, not the binary product: math.floor(1.005 *
+        # 10000) is 10049 because the float product lands below 10050.
+        assert _section_entropy(SimpleNamespace(entropy=1.005)) == 1.005
+        # -0.0 normalises to 0.0 for JSON/text consumers.
+        negzero = _section_entropy(SimpleNamespace(entropy=-0.0))
+        assert negzero == 0.0 and str(negzero) == "0.0"
 
 
 class TestExports:
@@ -301,6 +320,18 @@ class TestTimestampIso:
         pe = _fake_pe(header=SimpleNamespace(time_date_stamps=float("inf"), characteristics=0))
         payload = _pe_payload(pe, MINI_PE, 1000, "x86")
         assert "timestamp" not in payload
+        assert "timestamp_iso" not in payload
+        # Payload must still be built (not empty/truncated on the bad stamp):
+        # the non-timestamp fields of the fake PE survive intact. A bare
+        # `assert payload` would pass on any non-empty truncation.
+        assert payload["format"] == "pe" and payload["arch"] == "x86"
+        assert payload["image_base"] == MINI_PE_IMAGE_BASE
+        assert payload["entry_point"] == MINI_PE_IMAGE_BASE + 0x1000
+        assert payload["size"] == 1000 and payload["bits"] == 32
+        assert payload["sections"] == [] and payload["exports"] == []
+        # ``bound_image`` is unknown on this fake (no data directories), so
+        # the denominator is the ten measured word items, not eleven.
+        assert payload["security_score"] == {"enabled": 2, "total": 10}
 
 
 class TestResourceCount:
@@ -384,8 +415,15 @@ class TestSecurityChecklist:
         assert score == {"enabled": 2, "total": 11}
 
     def test_score_excludes_unknown_items(self) -> None:
+        # No DllCharacteristics word and no directories: every item is
+        # unknown, so the score is over zero measured items, not a 0/11
+        # that reads as fully unhardened.
         checklist = _security(_fake_pe(optional_header=SimpleNamespace()))
-        assert _security_score(checklist) == {"enabled": 0, "total": 11}
+        assert _security_score(checklist) == {"enabled": 0, "total": 0}
+        # Word known (both inverted items enabled on a zero word), bound
+        # unknown: denominator is the ten measured items.
+        half = _security(_fake_pe(optional_header=SimpleNamespace(dll_characteristics=0)))
+        assert _security_score(half) == {"enabled": 2, "total": 10}
 
     def test_score_counts_true_items(self) -> None:
         directories = [SimpleNamespace(type="BOUND_IMPORT", size=8)]
@@ -524,6 +562,10 @@ class TestNonPe:
             "presence",
         ):
             assert key not in info
+        # info() returning {} passes every omission check above: pin that
+        # the ELF payload carries its real keys.
+        assert info["format"] == "elf"
+        assert info["sections"]
 
 
 class TestRichHeader:

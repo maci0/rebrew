@@ -41,9 +41,9 @@ def _tree(root: Path, name: str = "lib") -> Path:
 
 
 def _replace(manifest: Path, before: str, after: str) -> None:
-    text = manifest.read_text()
+    text = manifest.read_text(encoding="utf-8")
     assert before in text
-    manifest.write_text(text.replace(before, after))
+    manifest.write_text(text.replace(before, after), encoding="utf-8")
 
 
 class TestVendor:
@@ -259,7 +259,9 @@ class TestVendor:
         manifest = _tree(tmp_path)
 
         def hung(*args: object, **kwargs: object) -> None:
-            raise subprocess.TimeoutExpired(cmd=args[0] if args else "patch", timeout=60)
+            cmd = args[0] if args else "patch"
+            cmd_text = cmd if isinstance(cmd, str) else "patch"
+            raise subprocess.TimeoutExpired(cmd=cmd_text, timeout=60)
 
         monkeypatch.setattr("rebrew.library.vendor.run_process_group", hung)
         with pytest.raises(VendorError, match="did not apply within"):

@@ -44,11 +44,6 @@ lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.import_table import parse_import_table
 lazy from rebrew.utils import TerminalTable
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 #: Minimum length for a prefix-less all-letter hex token to read as a VA.
 #: Shorter all-letter tokens (``dead``, ``beef``, ``face``) read as plain
 #: words/names; a full 32-bit width (``deadbeef``) reads as an address.
@@ -101,8 +96,25 @@ def _insn_text_by_va(info: BinaryInfo, wanted: set[int]) -> dict[int, str]:
                 if (insns := iter_instructions(info, va, 5))
             }
         return {}
+    if info.arch != "xtensa":
+        from rebrew.binary.analysis import capstone_for
+
+        raw_len = min(text.raw_size, text.size)
+        raw = info.data[text.file_offset : text.file_offset + raw_len]
+        mv = memoryview(raw)
+        md = capstone_for(info, detail=False)
+        out: dict[int, str] = {}
+        for va in wanted:
+            off = va - text.va
+            if 0 <= off < raw_len:
+                for _addr, _size, mnem, op_str in md.disasm_lite(
+                    mv[off : min(off + 15, raw_len)], va, count=1
+                ):
+                    out[va] = f"{mnem} {op_str}".strip() if op_str else mnem
+                    break
+        return out
     last = max(wanted)
-    out: dict[int, str] = {}
+    out = {}
     for insn in iter_instruction_stream(info, text.va, text.size):
         if insn.va in wanted:
             out[insn.va] = instruction_text(insn)
@@ -219,11 +231,8 @@ def build_xrefs_payload(
     The same object the ``rebrew binary xrefs`` callback prints under ``--json``:
     the target VA, the import-table name when the target is an IAT slot, and
     one ``{kind, from_va, instruction}`` record per reference, optionally
-    narrowed to *kinds*.  An empty reference list is a valid result.
-
-    Raises:
-        OSError: The binary cannot be read.
-        ValueError: The binary cannot be parsed.
+    narrowed to *kinds*.  An empty reference list is a valid result.  An
+    unreadable or unparsable binary propagates the underlying error.
     """
     info = load_binary(binary)
     refs = scan_references(info, target_va=target_va, include_indexed=True)

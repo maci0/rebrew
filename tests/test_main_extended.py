@@ -15,6 +15,12 @@ from rebrew.cli import EXIT_ERROR
 _real_basic_config = cli_mod.logging.basicConfig
 
 
+@pytest.fixture
+def full_app_argv(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Route main() to the module's ``app``: an empty argv (an xdist worker's) takes the root-help fast path."""
+    monkeypatch.setattr("sys.argv", ["rebrew", "no-such-command"])
+
+
 class TestVerbosity:
     def _invoke(self, args: list[str]) -> object:
         levels: list[int] = []
@@ -109,6 +115,7 @@ class TestStubRegistration:
         assert "[red]boom" in cap.get()
 
 
+@pytest.mark.usefixtures("full_app_argv")
 class TestMainEntry:
     def test_value_error_handled(self, monkeypatch: pytest.MonkeyPatch) -> None:
         class _BoomApp:
@@ -133,6 +140,7 @@ class TestMainEntry:
         assert exc.value.code == 130
 
 
+@pytest.mark.usefixtures("full_app_argv")
 class TestMainEntryExitPaths:
     def test_typer_exit_from_subcommand_keeps_code(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """error_exit() raises typer.Exit OUTSIDE click's handler (plain

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from typing import Any
+lazy from pathlib import Path
 
 import pytest
 
 
-def test_annotated_global_at_zero_has_a_location(tmp_path) -> None:
+def test_annotated_global_at_zero_has_a_location(tmp_path: Path) -> None:
     from source_util import write_source
 
     from rebrew.config import ProjectConfig

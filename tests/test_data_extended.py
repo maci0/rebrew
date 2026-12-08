@@ -378,6 +378,10 @@ class TestSetDataType:
         _set(cfg, "type", ["0x1000="])
         text = self._meta(cfg).read_text(encoding="utf-8")
         assert 'type = "int"' not in text
+        # Sole negative check passes if the entry was deleted/truncated:
+        # the row must survive with its other fields, type cleared.
+        assert 'name = "g_x"' in text
+        assert "SERVER.0x1000" in text
 
 
 class TestSetDataName:
@@ -867,8 +871,8 @@ class TestDataCli:
         assert "summary" in data
         row = next(r for r in data["summary"]["sections"] if r["name"] == "unknown")
         # one annotated g_counter → 1 annotated global, 4-byte int.
-        assert row["annotated"] >= 1
-        assert row["annotated_bytes"] >= 4
+        assert row["annotated"] == 1
+        assert row["annotated_bytes"] == 4
 
     def test_conflicts_flag(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cfg = _cfg(tmp_path)
@@ -953,7 +957,7 @@ class TestDataCli:
         assert result.exit_code == 0, result.output
         data = cli_payload(result)
         assert data["written"] is True
-        assert data["globals"] >= 1
+        assert data["globals"] == 1
         assert data["path"] == str(cfg.reversed_dir / "rebrew_globals.h")
         # Re-run with --force: identical body → written=False (nothing rewritten).
         result = self._invoke(tmp_path, monkeypatch, ["header", "--force", "--json"])
@@ -980,8 +984,15 @@ class TestDataCli:
         self._write_global(cfg)
         out = tmp_path / "custom.h"
         result = self._invoke(tmp_path, monkeypatch, ["header", "--output", str(out)])
-        assert result.exit_code == 0
-        assert out.exists()
+        assert result.exit_code == 0, result.output
+        # The custom path must receive the generated header (guard + body),
+        # and the default location must stay unwritten: existence at the
+        # custom path alone passes if --output is ignored and the default
+        # path is written instead under a coincidentally equal name.
+        text = out.read_text(encoding="utf-8")
+        assert "#ifndef REBREW_GLOBALS_H" in text
+        assert "#endif" in text
+        assert not (cfg.reversed_dir / "rebrew_globals.h").exists()
 
     def test_bss_json(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cfg = _cfg(tmp_path)
@@ -1213,6 +1224,26 @@ class TestSectionSummary:
         unknown_row = next(r for r in rows if r["name"] == "unknown")
         assert unknown_row["section_size"] == 0
         assert unknown_row["coverage_pct"] == 0.0
+
+    def test_corrupt_float_section_size_reads_unknown(self) -> None:
+        """Bare int() truncated 100.9 to 100 and raised on inf/nan sections."""
+        from rebrew.data.scan import GlobalEntry, ScanResult
+
+        scan = ScanResult(
+            globals={
+                "g_x": GlobalEntry(
+                    name="g_x", va=0x1000, type_str="int", section=".data", annotated=True
+                )
+            }
+        )
+        for bad in (100.9, float("inf"), float("nan")):
+            rows = section_summary(scan, {".data": {"va": 0x1000, "size": bad}})
+            data_row = next(r for r in rows if r["name"] == ".data")
+            assert data_row["section_size"] == 0
+            assert data_row["coverage_pct"] == 0.0
+        rows = section_summary(scan, {".data": {"va": float("nan"), "size": 0x100}})
+        data_row = next(r for r in rows if r["name"] == ".data")
+        assert data_row["annotated_bytes"] == 0
 
 
 class TestRenderDispatchAndBss:
@@ -1599,7 +1630,12 @@ class TestSetDataSection:
             'format = 2\n["SERVER.0x1000"]\ntype = "int"\n', encoding="utf-8"
         )
         _set(cfg, "section", ["0x1000=.data"], dry_run=True)
-        assert "section" not in self._meta(cfg).read_text(encoding="utf-8")
+        text = self._meta(cfg).read_text(encoding="utf-8")
+        assert "section" not in text
+        # Sole negative check passes if the store was truncated/emptied:
+        # the original row must survive a dry run byte-for-intact fields.
+        assert 'type = "int"' in text
+        assert "SERVER.0x1000" in text
 
     def test_rejects_an_unknown_section(self, tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="--section"):
@@ -1781,6 +1817,8 @@ class TestDataMove:
         [
             ("0x1000", "0x2000", "already holds"),
             ("0x3000", "0x3004", "no data row"),
+            # An empty source aimed at an occupied address is a typo, not a replay.
+            ("0x3000", "0x2000", "no data row"),
             ("0x1000", "0x1000", "same"),
         ],
     )

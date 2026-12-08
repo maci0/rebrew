@@ -39,7 +39,7 @@ Families:
 - ``watcom`` — Watcom C/C++ (watcom-win32 9.x–11.0, Open Watcom).  Evidence:
   underscore-prefixed ``_TEXT``/``_DATA``/``_BSS`` sections and Watcom runtime
   strings.  Byte-matching: ``watcom-2.0-win32`` (wcc386) and ``watcom-2.0-win16`` (wcc, 16-bit
-  DOS) profiles exist; ``rebrew doctor`` no longer flags these as blockers.
+  DOS) profiles exist; both are detected profiles, not doctor blockers.
 
 Usage:
 
@@ -185,6 +185,34 @@ def _lief() -> Any:
 
     globals()["lief"] = _lief
     return _lief
+
+
+def _claim_string_family(
+    info: ToolchainInfo,
+    *,
+    delphi_hits: list[str],
+    borlandc_hits: list[str],
+    extra: tuple[tuple[bool, str, str, str], ...] = (),
+) -> None:
+    """Claim a family from string evidence when none is named yet."""
+    if info.family != "unknown":
+        return
+    candidates = (
+        (bool(delphi_hits), "delphi", "Delphi RTL strings present", "medium"),
+        (
+            bool(borlandc_hits),
+            "borlandc",
+            "Borland C/C++ runtime strings present",
+            "medium",
+        ),
+        *extra,
+    )
+    for hit, family, hint, confidence in candidates:
+        if hit:
+            info.family = family
+            info.confidence = confidence
+            info.version_hint = hint
+            return
 
 
 def _detect_toolchain_core(
@@ -375,15 +403,7 @@ def _detect_toolchain_core(
         logger.warning(
             "binary parse failed for %s (%s); detection uses string evidence only", path, exc
         )
-        if info.family == "unknown":
-            if delphi_hits:
-                info.family = "delphi"
-                info.confidence = "medium"
-                info.version_hint = "Delphi RTL strings present"
-            elif borlandc_hits:
-                info.family = "borlandc"
-                info.confidence = "medium"
-                info.version_hint = "Borland C/C++ runtime strings present"
+        _claim_string_family(info, delphi_hits=delphi_hits, borlandc_hits=borlandc_hits)
         return info
 
     # --- 16-bit NE targets: the segment marker convention tells the family ---
@@ -403,19 +423,24 @@ def _detect_toolchain_core(
         if info.family == "unknown":
             # String evidence outranks the marker heuristic (a synthetic or
             # stripped NE may lack segment markers but still carry RTL strings).
-            if delphi_hits:
-                info.family = "delphi"
-                info.confidence = "medium"
-                info.version_hint = "Delphi RTL strings present"
-            elif marker_segs:
-                info.family = "delphi"
-                info.confidence = "high"
-                info.version_hint = "Borland (Delphi/Turbo Pascal) NE segment markers"
-            elif borlandc_hits:
+            _claim_string_family(
+                info,
+                delphi_hits=delphi_hits,
+                borlandc_hits=[],
+                extra=(
+                    (
+                        bool(marker_segs),
+                        "delphi",
+                        "Borland (Delphi/Turbo Pascal) NE segment markers",
+                        "high",
+                    ),
+                ),
+            )
+            if info.family == "unknown" and borlandc_hits:
                 info.family = "borlandc"
                 info.confidence = "medium"
                 info.version_hint = "Borland C/C++ runtime strings present"
-            elif any(getattr(seg, "length", 0) for seg in ne_segments):
+            elif info.family == "unknown" and any(getattr(seg, "length", 0) for seg in ne_segments):
                 # A real markerless NE with content is MSVC-style 16-bit
                 # (entry code opens ``push ds/pop ax/nop/inc bp``); a
                 # truncated/synthetic NE with no segments stays unknown.
@@ -446,38 +471,34 @@ def _detect_toolchain_core(
     if getattr(binfo, "format", "") == "mz":
         info.arch = "x86_16"
         if info.family == "unknown":
-            if delphi_hits:
-                info.family = "delphi"
-                info.confidence = "medium"
-                info.version_hint = "Delphi RTL strings present"
-            elif borlandc_hits:
-                info.family = "borlandc"
-                info.confidence = "medium"
-                info.version_hint = "Borland C/C++ runtime strings present"
-            elif watcom_hits:
-                info.family = "watcom"
-                info.confidence = "medium"
-                info.version_hint = "Watcom runtime strings present"
-            elif zortech_hits:
-                info.family = "zortech"
-                info.confidence = "medium"
-                info.version_hint = "Zortech C++ runtime strings present"
-            elif symantec_hits:
-                info.family = "symantec"
-                info.confidence = "medium"
-                info.version_hint = "Symantec C++ runtime strings present"
-            elif "__aNchkstk" in probe_hits or "__chkstk" in probe_hits:
-                info.family = "msvc"
-                info.confidence = "medium"
-                info.version_hint = "MSVC (16-bit stack probe symbol)"
-            elif "__CHK" in probe_hits:
-                info.family = "watcom"
-                info.confidence = "medium"
-                info.version_hint = "Watcom (stack probe __CHK)"
-            elif msvc_hits:
-                info.family = "msvc"
-                info.confidence = "medium"
-                info.version_hint = "MSVC CRT strings present"
+            _claim_string_family(
+                info,
+                delphi_hits=delphi_hits,
+                borlandc_hits=borlandc_hits,
+                extra=(
+                    (bool(watcom_hits), "watcom", "Watcom runtime strings present", "medium"),
+                    (
+                        bool(zortech_hits),
+                        "zortech",
+                        "Zortech C++ runtime strings present",
+                        "medium",
+                    ),
+                    (
+                        bool(symantec_hits),
+                        "symantec",
+                        "Symantec C++ runtime strings present",
+                        "medium",
+                    ),
+                    (
+                        "__aNchkstk" in probe_hits or "__chkstk" in probe_hits,
+                        "msvc",
+                        "MSVC (16-bit stack probe symbol)",
+                        "medium",
+                    ),
+                    ("__CHK" in probe_hits, "watcom", "Watcom (stack probe __CHK)", "medium"),
+                    (bool(msvc_hits), "msvc", "MSVC CRT strings present", "medium"),
+                ),
+            )
             if info.family != "unknown":
                 # Only claim the detection when the string evidence itself
                 # named the family — a stronger backend (die/PDB) that ran

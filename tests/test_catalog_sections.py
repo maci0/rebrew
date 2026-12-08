@@ -255,25 +255,19 @@ class TestGetGlobalsSizes:
         )
         return get_globals(tmp_path)
 
-    def test_char_array_size(self, tmp_path: Path) -> None:
-        globals_dict = self._scan(tmp_path, "extern char g_buf[16];")
-        assert globals_dict[0x1000]["size"] == 16
-
-    def test_short_size(self, tmp_path: Path) -> None:
-        globals_dict = self._scan(tmp_path, "extern short g_s;")
-        assert globals_dict[0x1000]["size"] == 2
-
-    def test_char_size(self, tmp_path: Path) -> None:
-        globals_dict = self._scan(tmp_path, "extern char g_c;")
-        assert globals_dict[0x1000]["size"] == 1
-
-    def test_double_size(self, tmp_path: Path) -> None:
-        globals_dict = self._scan(tmp_path, "extern double g_d;")
-        assert globals_dict[0x1000]["size"] == 8
-
-    def test_default_pointer_size(self, tmp_path: Path) -> None:
-        globals_dict = self._scan(tmp_path, "extern int g_i;")
-        assert globals_dict[0x1000]["size"] == 4
+    @pytest.mark.parametrize(
+        ("decl", "size"),
+        [
+            ("extern char g_buf[16];", 16),
+            ("extern short g_s;", 2),
+            ("extern char g_c;", 1),
+            ("extern double g_d;", 8),
+            ("extern int g_i;", 4),
+        ],
+    )
+    def test_decl_size(self, tmp_path: Path, decl: str, size: int) -> None:
+        globals_dict = self._scan(tmp_path, decl)
+        assert globals_dict[0x1000]["size"] == size
 
     def test_sizes_match_shared_estimator(self, tmp_path: Path) -> None:
         """get_globals must size through data_layout.estimate_type_size —

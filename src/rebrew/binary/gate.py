@@ -8,9 +8,10 @@ gate-relevant facts.  The ``verify --whole-binary`` wiring lives in
 """
 
 lazy import io
-lazy import re
 lazy from pathlib import Path
 lazy from typing import Any
+
+lazy from rebrew.config.constants import SHA256_HEX_RE
 
 #: Bytes each section VA, size and the image base occupy in the layout
 #: fingerprint.  Changing it changes every recorded fingerprint.
@@ -242,7 +243,7 @@ def check_layout_freshness(pkg_dir: Path, binary_path: Path) -> dict[str, Any]:
     fingerprint_file = pkg_dir / "layout.fingerprint"
     try:
         expected = fingerprint_file.read_text(encoding="utf-8").strip()
-        if re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+        if SHA256_HEX_RE.fullmatch(expected) is None:
             raise ValueError("expected one lowercase SHA-256 digest")
     except FileNotFoundError:
         return {"match": True, "status": "unknown", "expected": None, "actual": None}

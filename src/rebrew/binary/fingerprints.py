@@ -25,6 +25,7 @@ lazy import importlib.util
 lazy import math
 lazy import struct
 lazy import zlib
+lazy from collections import Counter
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 lazy from typing import Any, cast
@@ -41,7 +42,7 @@ from rebrew.cli import (
     untrusted_ident,
 )
 from rebrew.errors import RebrewError
-lazy from rebrew.utils import TerminalTable, fold_ident
+lazy from rebrew.utils import TerminalTable, floor_places, fold_ident, numpy_module
 
 log = logging.getLogger(__name__)
 
@@ -80,14 +81,16 @@ def _is_pe_file(path: Path) -> bool:
 
 
 def _parse_pe(path: Path) -> Any | None:
-    """Parse *path* as a PE via LIEF, or ``None`` when it is not a PE."""
+    """Parse *path* as a PE via LIEF, or ``None`` when it is not a PE.
+
+    One ``PE.parse`` suffices: LIEF returns ``None`` (not an exception) for a
+    non-PE, so a preceding ``is_pe`` probe only re-read the header bytes.
+    """
     if not path.exists():
         return None
     import lief
 
     try:
-        if not lief.is_pe(str(path)):
-            return None
         pe = lief.PE.parse(str(path))
     except Exception as exc:
         log.debug("LIEF rejected %s: %s", path, exc)
@@ -242,13 +245,11 @@ def rich_header_bytes_from_parts(key: int, entries: Iterable[tuple[int, int]]) -
     as a little-endian uint32.  The 12 padding bytes are canonical zeros;
     the on-disk form stores them XORed with the key and they carry no data.
     """
-    body = bytearray(b"DanS")
-    body += b"\x00" * _RICH_PADDING
-    for comp_id, count in entries:
-        body += struct.pack("<II", comp_id ^ key, count ^ key)
-    body += b"Rich"
-    body += struct.pack("<I", key)
-    return bytes(body)
+    chunks: list[bytes] = [b"DanS", b"\x00" * _RICH_PADDING]
+    chunks.extend(struct.pack("<II", comp_id ^ key, count ^ key) for comp_id, count in entries)
+    chunks.append(b"Rich")
+    chunks.append(struct.pack("<I", key))
+    return b"".join(chunks)
 
 
 def rich_header_hash_from_parts(key: int, entries: Iterable[tuple[int, int]]) -> str:
@@ -311,20 +312,85 @@ def rich_header_hash(path: str | Path) -> str | None:
     return rich_header_hash_from_parts(key, entries)
 
 
+def _entropy_from_counts(counts: Iterable[int], total: int) -> float:
+    """Entropy from byte counts via one canonical reduction for every lane.
+
+    At most 256 counts reach here, so this reduction is never the hot part;
+    the lanes differ only in how they count. Summing here with ``math.fsum``
+    (the exact, correctly rounded sum of the term floats) keeps the
+    bincount lanes bit-identical to the scalar/Counter lane: a NumPy
+    reduction reassociates pairwise and drifted ~1 ulp from the sequential
+    scalar sum, which could flip the floored 4-decimal reading at a
+    boundary. Term values themselves are plain Python floats on both sides.
+    """
+    if total <= 0:
+        return 0.0
+    # Materialise the in-domain counts first: a negative count, or one
+    # past float range, is not a probability and log2 of it is undefined.
+    # The denominator is the summed counts, not the caller's *total*:
+    # every production lane passes total == sum(counts), so the reduction
+    # stays bit-identical there, while a mismatched total (each count
+    # individually within it, the sum past it) cannot silently read as
+    # constant data. Dividing a huge int past float range raises
+    # OverflowError; such a count is skipped, not crashed on.
+    valid: list[int] = []
+    for count in counts:
+        try:
+            n = int(count)
+        except OverflowError, TypeError, ValueError:
+            continue
+        if n > 0:
+            valid.append(n)
+    counted = sum(valid)
+    if counted <= 0:
+        return 0.0
+    terms: list[float] = []
+    for n in valid:
+        try:
+            p = n / counted
+        except OverflowError:
+            continue
+        if not math.isfinite(p) or p <= 0.0:
+            continue
+        terms.append(p * math.log2(p))
+    entropy = -math.fsum(terms)
+    # Constant data sums to -0.0 (``-1.0 * log2(1.0)`` negated); normalise
+    # so JSON/text output reads 0.0, and clamp float dust past the [0, 8]
+    # domain (uniform data can sum to 8.000000000001).
+    return min(8.0, max(0.0, entropy)) + 0.0 if entropy else 0.0
+
+
 def _shannon_entropy(data: bytes) -> float:
     """Shannon entropy of *data* in bits per byte (0.0 for empty input)."""
-    if not data:
-        return 0.0
-    counts = [0] * 256
-    for byte in data:
-        counts[byte] += 1
     total = len(data)
-    entropy = 0.0
-    for count in counts:
-        if count:
-            p = count / total
-            entropy -= p * math.log2(p)
-    return entropy
+    if not total:
+        return 0.0
+    if total < 512:
+        lane_counts: list[int] = [0] * 256
+        for byte in data:
+            lane_counts[byte] += 1
+    else:
+        np = numpy_module()
+        if np is not None:
+            if total <= _CHUNK_SIZE:
+                lane_counts = np.bincount(
+                    np.frombuffer(data, dtype=np.uint8), minlength=256
+                ).tolist()
+            else:
+                # Chunk to 1 MiB: np.bincount casts uint8 -> intp (8x size),
+                # so chunking stays in L2 cache and keeps temp RAM O(1).
+                chunked = np.zeros(256, dtype=np.int64)
+                for off in range(0, total, _CHUNK_SIZE):
+                    n = min(_CHUNK_SIZE, total - off)
+                    chunked += np.bincount(
+                        np.frombuffer(data, dtype=np.uint8, count=n, offset=off), minlength=256
+                    )
+                lane_counts = chunked.tolist()
+        else:
+            # No numpy: one ``Counter`` pass (C-accelerated counting) instead of
+            # rescanning the section 256 times, once per byte value.
+            lane_counts = list(Counter(data).values())
+    return _entropy_from_counts(lane_counts, total)
 
 
 def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
@@ -334,8 +400,19 @@ def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
     image_base = int(pe.optional_header.imagebase)
     out: list[dict[str, object]] = []
     for sec in pe.sections:
-        raw_entropy = float(sec.entropy)
-        entropy = round(raw_entropy, 4) if math.isfinite(raw_entropy) else 0.0
+        try:
+            raw_entropy = float(sec.entropy)
+        except OverflowError:
+            # A huge int past float range is not a bits-per-byte reading.
+            raw_entropy = float("nan")
+        # Shannon entropy over bytes lies in [0, 8]; outside that, or
+        # non-finite, the section's entropy is unmeasured, not 0.0 (a
+        # constant section's true entropy). Floor to 4dp so a just-over-8
+        # float excursion cannot round-trip to a plausible 8.0.
+        if math.isfinite(raw_entropy) and 0.0 <= raw_entropy <= 8.0:
+            entropy = floor_places(raw_entropy, 4)
+        else:
+            entropy = None
         out.append(
             {
                 "name": decode_binary_name(sec.name).rstrip("\x00"),
@@ -379,13 +456,16 @@ def section_entropies(path: str | Path) -> list[dict[str, object]]:
         start = section.file_offset
         end = min(start + section.raw_size, len(raw))
         chunk = raw[start:end] if 0 <= start < end else b""
+        # Floor, not round: round(7.99997, 4) reports a perfect 8.0 for a
+        # section one ulp short of uniform, like every gated percent.
+        raw_entropy = _shannon_entropy(chunk)
         out.append(
             {
                 "name": name,
                 "va": section.va,
                 "vsize": section.size,
                 "raw_size": section.raw_size,
-                "entropy": round(_shannon_entropy(chunk), 4),
+                "entropy": floor_places(raw_entropy, 4),
             }
         )
     return out
@@ -457,15 +537,23 @@ def fingerprint_bundle(path: str | Path) -> dict[str, object]:
     if not p.exists():
         raise FileNotFoundError(f"Binary not found: {p}")
 
-    from rebrew.formats.binary_loader import detect_format_and_arch
-
-    try:
-        fmt, arch = detect_format_and_arch(p)
-    except OSError, ValueError:
-        fmt, arch = None, None
-
-    # Parse the PE once for imphash + export_hash + rich_header + section_entropies.
+    # Parse the PE once for format/arch + imphash + export_hash + rich_header
+    # + section_entropies. A separate detect_format_and_arch call re-parsed
+    # the same file with LIEF only to recover ("pe", arch) from the header
+    # this parse already holds; detect stays for the non-PE formats.
     pe = _parse_pe_or_raise(p)
+    if pe is not None:
+        from rebrew.formats.binary_loader import pe_arch_name
+
+        fmt, arch = "pe", pe_arch_name(pe.header.machine)
+    else:
+        from rebrew.formats.binary_loader import detect_format_and_arch
+
+        try:
+            fmt, arch = detect_format_and_arch(p)
+        except OSError, ValueError:
+            fmt, arch = None, None
+
     rich_hash: str | None
     if pe is not None:
         rh = getattr(pe, "rich_header", None)
@@ -560,12 +648,15 @@ def main(
         for section in sections:
             va = section["va"]
             va_text = f"0x{va:08x}" if isinstance(va, int) else str(va)
+            entropy_value = section["entropy"]
             section_table.add_row(
                 untrusted_ident(section["name"]),
                 va_text,
                 str(section["vsize"]),
                 str(section["raw_size"]),
-                f"{float(cast('float', section['entropy'])):.4f}",
+                f"{float(cast('float', entropy_value)):.4f}"
+                if isinstance(entropy_value, (int, float)) and not isinstance(entropy_value, bool)
+                else "-",
             )
         console.print(section_table)
 

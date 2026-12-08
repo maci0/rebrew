@@ -28,13 +28,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
-from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-import atheris  # type: ignore[import-untyped]
+from fuzz_harness import run_main
 
 from rebrew.coverage.input_contract import (
     CoverageInputError,
@@ -63,7 +59,7 @@ def _assert_records_roundtrip(value: Any) -> None:
     )
 
 
-def TestOneInput(data: bytes) -> None:
+def run_one_input(data: bytes) -> None:
     """Only failure mode is ``CoverageInputError``; accepted values round-trip.
 
     Pair assertions across the persistence boundary: canonical bytes
@@ -96,6 +92,10 @@ def TestOneInput(data: bytes) -> None:
         _assert_records_roundtrip(json.loads(body))
 
 
+def TestOneInput(data: bytes) -> None:
+    """Atheris entry point; delegates to ``run_one_input``."""
+    run_one_input(data)
+
+
 if __name__ == "__main__":
-    atheris.Setup(sys.argv, TestOneInput)
-    atheris.Fuzz()
+    run_main(TestOneInput)

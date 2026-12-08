@@ -81,6 +81,23 @@ def _patch_load_data(
     monkeypatch.setattr("rebrew.naming.load_data", _fake_load_data)
 
 
+class TestFunctionListStats:
+    def test_corrupt_float_size_reads_zero_not_truncated(self, monkeypatch) -> None:
+        """12.9 must not count as 12 bytes; inf must not raise OverflowError."""
+        from rebrew.binary.analyze import _function_list_stats
+
+        monkeypatch.setattr(
+            "rebrew.catalog.cached_function_list",
+            lambda _cfg: [
+                {"va": 1, "size": 12.9},
+                {"va": 2, "size": float("inf")},
+                {"va": 3, "size": True},
+                {"va": 4, "size": 32},
+            ],
+        )
+        assert _function_list_stats(object()) == (4, 32)
+
+
 class TestCollectFunctions:
     def test_ghidra_functions_preferred(self, tmp_path: Path, monkeypatch) -> None:
         """A Ghidra export takes precedence for functions.total."""

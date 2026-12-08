@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 lazy import io
+lazy from typing import Any
 
 lazy import lief
 
-lazy from rebrew.formats.binary_loader import extract_bytes_at_va
-lazy from rebrew.formats.binary_model import BinaryInfo
+lazy from rebrew.formats.binary_model import BinaryInfo, section_at_va
 
 _MAX_SPANS = 1_000_000
 
@@ -24,11 +24,66 @@ def relocation_spans(info: BinaryInfo) -> list[tuple[int, int]]:
     spans = _pe_spans(info) if info.format == "pe" else _elf_spans(info)
     if len(spans) > _MAX_SPANS:
         raise ValueError("relocation span limit exceeded")
+    data_len = len(info.data)
+    cached_sec: Any = None
+    cached_va = 0
+    cached_end = 0
     for address, width in spans:
-        raw = extract_bytes_at_va(info, address, width, trim_padding=False)
-        if raw is None or len(raw) != width:
+        if width <= 0:
+            raise ValueError("relocation extends outside file-backed image bytes")
+        if cached_sec is not None and cached_va <= address < cached_end:
+            section = cached_sec
+        else:
+            found = section_at_va(info, address)
+            if found is None:
+                raise ValueError("relocation extends outside file-backed image bytes")
+            cached_sec = section = found
+            cached_va = found.va
+            cached_end = found.va + (found.size or found.raw_size)
+        offset = address - cached_va
+        if offset + width > section.raw_size:
+            raise ValueError("relocation extends outside file-backed image bytes")
+        file_pos = section.file_offset + offset
+        if file_pos < 0 or file_pos + width > data_len:
             raise ValueError("relocation extends outside file-backed image bytes")
     return sorted(set(spans))
+
+
+def spans_in_range(
+    spans: list[tuple[int, int]], starts: list[int], va: int, size: int
+) -> list[int]:
+    """Offsets in ``[va, va+size)`` covered by sorted *spans*, via *starts*.
+
+    *spans* must be :func:`relocation_spans` output (sorted, deduped);
+    *starts* is ``[address for address, _width in spans]``. Bisection finds
+    the first span ending after *va*; spans are visited only while their
+    start lies inside the range, so cost is O(log n + overlapping spans)
+    instead of O(number of spans) per query.
+    """
+    import bisect
+
+    # A span starting before va can still reach into the range; step back
+    # over every predecessor that reaches va. Real relocation widths are
+    # small pointer sizes, so this is normally 0-1 steps, but the walk is
+    # exact for any widths.
+    index = max(0, bisect.bisect_right(starts, va) - 1)
+    while index > 0 and spans[index - 1][0] + spans[index - 1][1] > va:
+        index -= 1
+    end = va + size
+    offsets: list[int] = []
+    while index < len(spans) and spans[index][0] < end:
+        address, width = spans[index]
+        lo = max(va, address)
+        hi = min(end, address + width)
+        if lo < hi:
+            offsets.extend(range(lo - va, hi - va))
+        index += 1
+    # Sorted starts keep intersections ascending unless spans overlap, in
+    # which case bytes repeat; only then pay for the dedup+sort the old
+    # set comprehension always did.
+    if len(offsets) > 1 and len(set(offsets)) != len(offsets):
+        offsets = sorted(set(offsets))
+    return offsets
 
 
 #: Bytes a PE base relocation patches, by type name; the other types patch a

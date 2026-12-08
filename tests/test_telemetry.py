@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from typing import Any, override
+from typing import Any, Self, override
 lazy from collections.abc import Generator, Iterator
 lazy from pathlib import Path
 
@@ -46,7 +46,7 @@ class _Collector:
                 self.end_headers()
 
             @override
-            def log_message(self, fmt: str, *args: Any) -> None:
+            def log_message(self, *_args: Any, **_kwargs: Any) -> None:
                 return
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -61,7 +61,7 @@ class _Collector:
             for found in self.spans:
                 if found["name"] == name:
                     return found
-            time.sleep(0.05)
+            time.sleep(0.005)
         raise AssertionError(f"no span {name!r}; saw {[s['name'] for s in self.spans]}")
 
 
@@ -155,7 +155,8 @@ def test_export_ignores_ambient_proxy_env(
     assert wire["name"] == "proxy-bypass" and wire.get("traceId") not in (None, "0" * 32)
 
 
-def test_configure_refuses_a_bad_endpoint() -> None:
+def test_configure_refuses_a_bad_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("REBREW_OTLP_ALLOW_HTTP", raising=False)
     for bad in (
         "file:///x",
         "collector:4318",
@@ -166,6 +167,23 @@ def test_configure_refuses_a_bad_endpoint() -> None:
     ):
         with pytest.raises(ValueError, match="REBREW_OTLP_ENDPOINT"):
             telemetry.configure(bad, "s", "v")
+
+
+def test_configure_takes_plain_http_to_a_remote_collector_on_opt_in(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An engine calling configure directly (recoverage) honours the same opt-in."""
+    monkeypatch.setenv("REBREW_OTLP_ALLOW_HTTP", "1")
+    with caplog.at_level("WARNING", logger="rebrew.telemetry"):
+        stop = telemetry.configure("http://otelcol.invalid:4318", "s", "v")
+    stop()
+    assert [r.getMessage() for r in caplog.records] == [
+        "OTLP endpoint http://otelcol.invalid:4318 is plain http: spans travel unencrypted "
+        "(allowed by REBREW_OTLP_ALLOW_HTTP)"
+    ]
+    monkeypatch.setenv("REBREW_OTLP_ALLOW_HTTP", "maybe")
+    with pytest.raises(ValueError, match="REBREW_OTLP_ALLOW_HTTP"):
+        telemetry.configure("http://otelcol.invalid:4318", "s", "v")
 
 
 def test_export_worker_survives_http_protocol_errors(
@@ -284,11 +302,11 @@ def test_compile_request_carries_a_child_traceparent(
     sent: list[dict[str, str]] = []
 
     class Client:
-        def __enter__(self) -> Client:
+        def __enter__(self) -> Self:
             return self
 
-        def __exit__(self, *exc: object) -> bool:
-            return False
+        def __exit__(self, *exc: object) -> None:
+            return None
 
         def post(self, url: str, json: Any = None, headers: Any = None, **_: Any) -> _Resp:
             sent.append(dict(headers or {}))
@@ -354,7 +372,7 @@ def _serving(tmp_path: Path, endpoint: str) -> Generator[int]:
                 http.client.HTTPConnection("127.0.0.1", port, timeout=1).connect()
                 break
             except OSError:
-                time.sleep(0.1)
+                time.sleep(0.005)
         yield port
     finally:
         process.terminate()
@@ -404,6 +422,67 @@ def test_serve_refuses_an_invalid_endpoint_at_start(tmp_path: Path) -> None:
     )
     assert done.returncode != 0
     assert "REBREW_OTLP_ENDPOINT must be an http(s) URL" in done.stdout + done.stderr
+
+
+class TestServePlainHttpCollector:
+    """An in-cluster collector on plain http (``http://otelcol:4318``) needs an explicit opt-in."""
+
+    ENDPOINT = "http://otelcol.invalid:4318"
+
+    def _serve(self, tmp_path: Path, extra: dict[str, str]) -> tuple[subprocess.Popen[str], int]:
+        filestore, workspace = _worker_dirs(tmp_path)
+        port = _free_port()
+        process = subprocess.Popen(
+            _rebrew(
+                "ops",
+                "serve",
+                "--port",
+                str(port),
+                "--filestore",
+                str(filestore),
+                "--workspace",
+                str(workspace),
+            ),
+            env={
+                **os.environ,
+                "REBREW_OPS_TOKEN": TOKEN,
+                "REBREW_OTLP_ENDPOINT": self.ENDPOINT,
+                **extra,
+            },
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        return process, port
+
+    def test_refused_without_the_opt_in(self, tmp_path: Path) -> None:
+        process, _ = self._serve(tmp_path, {})
+        _, stderr = process.communicate(timeout=WAIT_SECONDS)
+        assert process.returncode == 2
+        assert "plain http is refused" in stderr
+        assert "REBREW_OTLP_ALLOW_HTTP=1" in stderr
+
+    def test_served_with_the_opt_in_and_one_warning(self, tmp_path: Path) -> None:
+        process, port = self._serve(tmp_path, {"REBREW_OTLP_ALLOW_HTTP": "1"})
+        try:
+            deadline = time.monotonic() + WAIT_SECONDS
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            while True:
+                assert process.poll() is None, "rebrew ops serve exited"
+                assert time.monotonic() < deadline, "rebrew ops serve did not start"
+                try:
+                    connection.connect()
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            connection.request("GET", "/health", headers={"Authorization": f"Bearer {TOKEN}"})
+            assert connection.getresponse().status == 200
+            connection.close()
+        finally:
+            process.terminate()
+            _, stderr = process.communicate(timeout=WAIT_SECONDS)
+        assert stderr.count(self.ENDPOINT) == 1, stderr
+        assert "unencrypted" in stderr
 
 
 def _command(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -482,7 +561,8 @@ def _child_run(config: Any, request: Any) -> dict[str, Any]:
 
 
 def _child_answer(config: Any, name: str, run: Any, request: Any) -> dict[str, Any]:
-    return run(config, request)
+    result: dict[str, Any] = run(config, request)
+    return result
 
 
 def test_supervised_child_exports_its_span_under_the_calls_trace(
@@ -517,7 +597,9 @@ def test_supervised_child_exports_its_span_under_the_calls_trace(
         "POST /rebrew.rename_identifier", kind=telemetry.KIND_SERVER, traceparent=INBOUND
     ):
         handed = telemetry.child_environment()
-        server_span_id = telemetry.current().span_id  # type: ignore[union-attr]
+        server_span = telemetry.current()
+        assert server_span is not None
+        server_span_id = server_span.span_id
     stop()
 
     context = multiprocessing.get_context("spawn")
@@ -550,7 +632,8 @@ def test_supervised_child_exports_its_span_under_the_calls_trace(
         process.join(WAIT_SECONDS)
         if process.exitcode is None:
             process.kill()
-            process.join()
+            process.join(WAIT_SECONDS)
+        assert process.exitcode is not None, "child process still running after kill"
     assert process.exitcode == 0
     assert message[0] == "reply"
     child = collector.named("rebrew.rename_identifier")
@@ -597,6 +680,20 @@ def test_non_post_request_is_a_server_span(tmp_path: Path, collector: _Collector
     assert attrs["http.route"] == "/health"
 
 
+def test_non_finite_float_attribute_reads_as_zero() -> None:
+    """JSON cannot represent NaN/Infinity, so OTLP doubleValue sanitizes them.
+
+    A span attribute set to ``float("nan")`` used to reach ``doubleValue``
+    verbatim; the exporter POST then failed JSON encoding for the whole
+    batch, losing every span in it.
+    """
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        assert telemetry._value(bad) == {"doubleValue": 0.0}
+    assert telemetry._value(1.5) == {"doubleValue": 1.5}
+    dumped = json.dumps(telemetry._value(float("nan")), allow_nan=False)
+    assert json.loads(dumped) == {"doubleValue": 0.0}
+
+
 def test_child_environment_is_empty_outside_a_span() -> None:
     assert telemetry.child_environment() == {}
     with telemetry.span("x", traceparent=INBOUND) as opened:
@@ -632,11 +729,11 @@ def test_compile_reads_export_client_spans_under_the_caller(
             return
 
     class Client:
-        def __enter__(self) -> Client:
+        def __enter__(self) -> Self:
             return self
 
-        def __exit__(self, *exc: object) -> bool:
-            return False
+        def __exit__(self, *exc: object) -> None:
+            return None
 
         def post(self, url: str, json: Any = None, headers: Any = None, **_: Any) -> _Resp:
             return _Resp({"status": "ok", "artifact_url": "/api/v1/artifacts/x.obj"})

@@ -1,7 +1,7 @@
 # Decompilation Workflow Guide
 
-Use this guide after [setting up your first project](GETTING_STARTED.md).
-For MSVC 6 instruction patterns and SEH helpers, see
+Use after [setting up your first project](GETTING_STARTED.md). For MSVC 6
+instruction patterns and SEH helpers, see
 [MSVC 6 matching patterns](CODEGEN_PATTERNS.md).
 
 ## Iteration Loop
@@ -31,15 +31,15 @@ rebrew todo --category start-function    # uncovered functions, ranked by affect
 rebrew todo --stats              # coverage summary
 ```
 
-`rebrew todo` ranks work for the selected target, starting with setup. Within
-each tier, it orders items by affected bytes and score. Each item includes a
-`command`. See [queue ordering](CLI.md#rebrew-todo).
+`rebrew todo` ranks work for the selected target, setup first; within a tier,
+by affected bytes, then score. Each item includes a `command`. See
+[queue ordering](CLI.md#rebrew-todo).
 
 ### 2. Open the source or generate a skeleton
 
 Review [library attribution](GETTING_STARTED.md#5-check-library-attribution)
-before editing a library candidate. Open the source listed by `todo`. If absent, generate a skeleton by VA, such as
-`0x00401000`.
+before editing a library candidate. Open the source listed by `todo`; if
+absent, generate a skeleton by VA (e.g. `0x00401000`).
 
 ```bash
 rebrew skeleton 0x00401000
@@ -52,13 +52,11 @@ Rebrew records the binding and prints the source path and test command. See
 
 ### 3. Get the decompilation
 
-With Ghidra + ReVa MCP:
-
-```text
-get-decompilation programPath="/target.dll" functionNameOrAddress="0x00401000"
-```
-
-Without Ghidra, use the built-in disassembler.
+With Ghidra + ReVa MCP, rebrew calls the `get-decompilation` tool with
+`programPath` set to the target's `ghidra_program_path` (or
+`/<binary name>` when unset) and `functionNameOrAddress="0x00401000"` (the
+same fetch as `rebrew skeleton --decomp --decompiler ghidra`). Without
+Ghidra, use the built-in disassembler.
 
 ```bash
 rebrew binary asm show 0x00401000
@@ -242,18 +240,12 @@ rebrew binary asm show 0x10003da0 --size 160 --json | jq '.instructions[] | .mne
 
 ## Working with Multiple Binaries
 
-When a game ships multiple executables or DLLs that share code, rebrew handles them
-as **separate targets** inside one project.
-
-Define each binary as its own `[targets.<name>]` section in `rebrew-project.toml`.
-Each target gets its own binary path, source directory, function list, and optional
-compiler overrides. Global `[compiler]` settings are inherited unless overridden.
-
-See [CONFIG.md](CONFIG.md) for the full `rebrew-project.toml` key reference and
-architecture presets.
-
-Set `[project] default_target` for commands run without `--target`. Use
-`--target` to select another target.
+Multiple executables/DLLs sharing code are **separate targets** in one project:
+each `[targets.<name>]` in `rebrew-project.toml` has its own binary path, source
+directory, function list, and optional compiler overrides; global `[compiler]`
+settings inherit unless overridden. See [CONFIG.md](CONFIG.md) for all keys and
+architecture presets. Set `[project] default_target` for commands run without
+`--target`; otherwise pass `--target`.
 
 ```bash
 rebrew test --target game_alt src/game_alt/my_func.c

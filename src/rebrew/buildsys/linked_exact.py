@@ -185,8 +185,8 @@ def promote_linked_exact(
     the same candidates without publishing promotions.
     """
     from rebrew.compiler.compile import clears_blocker
-    from rebrew.compiler.overrides import resolve_compile_overrides_cached
-    from rebrew.formats.binary_loader import extract_raw_bytes
+    from rebrew.compiler.overrides import batch_override_scope, resolve_compile_overrides_cached
+    from rebrew.formats.binary_loader import extract_bytes_at_va, extract_raw_bytes, load_binary
     from rebrew.metadata.functions import is_status_parked, update_statuses_batch
     from rebrew.source.discovery import contained_path, source_roots
     from rebrew.verify.hash import comparison_inputs
@@ -195,6 +195,10 @@ def promote_linked_exact(
     image_hash = image_sha256(built)
     image_ref = _image_ref(cfg, built)
     built_mtime = built.stat().st_mtime_ns
+    use_fast_extract = extract_raw_bytes.__module__ == "rebrew.formats.binary_loader"
+    ref_info: Any = None
+    built_info: Any = None
+    infos_loaded = False
     report: dict[str, Any] = {
         "image": image_ref or built.resolve().as_posix(),
         "image_hash": image_hash,
@@ -211,73 +215,90 @@ def promote_linked_exact(
             {"va": row["va"], "name": row.get("name", ""), "reason": reason, **extra}
         )
 
-    for row in results:
-        if row.get("status") != "RELOC":
-            continue
-        report["candidates"] += 1
-        va = int(str(row["va"]), 16)
-        entry = by_va.get(va)
-        if entry is None or is_status_parked(getattr(entry, "status", "") or ""):
-            _keep(row, "parked" if entry is not None else "no annotation")
-            continue
-        if va not in placed_vas:
-            _keep(row, "not placed at its reference VA")
-            continue
-        source = contained_path(source_roots(cfg), getattr(entry, "filepath", ""))
-        if source is None or not source.is_file():
-            _keep(row, "source not found")
-            continue
-        if last_change_ns(source.stat()) > built_mtime:
-            _keep(row, "source newer than the built image")
-            continue
-        size = int(getattr(entry, "size", 0) or 0)
-        reference = extract_raw_bytes(cfg.target_binary, va, size) if size > 0 else b""
-        linked = extract_raw_bytes(built, va, size) if size > 0 else b""
-        if not reference or len(reference) != size:
-            _keep(row, "reference bytes unreadable")
-            continue
-        if linked != reference:
-            _keep(row, "linked bytes differ", first_diff=_first_diff(linked, reference))
-            continue
-        report["identical"] += 1
-        if image_ref is None:  # the evidence travels with the project's metadata
-            _keep(row, "built image outside the project")
-            continue
-        toolchain, cflags = resolve_compile_overrides_cached(
-            cfg,
-            source.parent,
-            getattr(entry, "toolchain", ""),
-            getattr(entry, "cflags", ""),
-            getattr(entry, "module", ""),
-        )
-        inputs = comparison_inputs(
-            cfg,
-            source,
-            reference,
-            toolchain=toolchain,
-            cflags=cflags,
-            module=entry.module,
-            va=va,
-            context_hash=context_hash,
-        )
-        if inputs is None:
-            _keep(row, "comparison inputs unreadable")
-            continue
-        updates.append(
-            {
-                "module": entry.module,
-                "va": va,
-                "new_status": "EXACT",
-                "clear_blockers": clears_blocker("EXACT", source),
-                "updated_by": "verify",
-                "verification": {
-                    **linked_evidence(inputs, image_ref, image_hash),
-                    "status": "EXACT",
-                    "writer": "verify",
-                },
-            }
-        )
-        promoted_rows.append(row)
+    with batch_override_scope():
+        for row in results:
+            if row.get("status") != "RELOC":
+                continue
+            report["candidates"] += 1
+            va = int(str(row["va"]), 16)
+            entry = by_va.get(va)
+            if entry is None or is_status_parked(getattr(entry, "status", "") or ""):
+                _keep(row, "parked" if entry is not None else "no annotation")
+                continue
+            if va not in placed_vas:
+                _keep(row, "not placed at its reference VA")
+                continue
+            source = contained_path(source_roots(cfg), getattr(entry, "filepath", ""))
+            if source is None or not source.is_file():
+                _keep(row, "source not found")
+                continue
+            if last_change_ns(source.stat()) > built_mtime:
+                _keep(row, "source newer than the built image")
+                continue
+            size = int(getattr(entry, "size", 0) or 0)
+            if size > 0:
+                if use_fast_extract and not infos_loaded:
+                    infos_loaded = True
+                    try:
+                        ref_info = load_binary(cfg.target_binary)
+                        built_info = load_binary(built)
+                    except OSError, ValueError:
+                        ref_info = None
+                        built_info = None
+                if ref_info is not None and built_info is not None:
+                    reference = extract_bytes_at_va(ref_info, va, size, trim_padding=False) or b""
+                    linked = extract_bytes_at_va(built_info, va, size, trim_padding=False) or b""
+                else:
+                    reference = extract_raw_bytes(cfg.target_binary, va, size)
+                    linked = extract_raw_bytes(built, va, size)
+            else:
+                reference = b""
+                linked = b""
+            if not reference or len(reference) != size:
+                _keep(row, "reference bytes unreadable")
+                continue
+            if linked != reference:
+                _keep(row, "linked bytes differ", first_diff=_first_diff(linked, reference))
+                continue
+            report["identical"] += 1
+            if image_ref is None:  # the evidence travels with the project's metadata
+                _keep(row, "built image outside the project")
+                continue
+            toolchain, cflags = resolve_compile_overrides_cached(
+                cfg,
+                source.parent,
+                getattr(entry, "toolchain", ""),
+                getattr(entry, "cflags", ""),
+                getattr(entry, "module", ""),
+            )
+            inputs = comparison_inputs(
+                cfg,
+                source,
+                reference,
+                toolchain=toolchain,
+                cflags=cflags,
+                module=entry.module,
+                va=va,
+                context_hash=context_hash,
+            )
+            if inputs is None:
+                _keep(row, "comparison inputs unreadable")
+                continue
+            updates.append(
+                {
+                    "module": entry.module,
+                    "va": va,
+                    "new_status": "EXACT",
+                    "clear_blockers": clears_blocker("EXACT", source),
+                    "updated_by": "verify",
+                    "verification": {
+                        **linked_evidence(inputs, image_ref, image_hash),
+                        "status": "EXACT",
+                        "writer": "verify",
+                    },
+                }
+            )
+            promoted_rows.append(row)
 
     report["promoted_vas"] = []
     if write and updates:

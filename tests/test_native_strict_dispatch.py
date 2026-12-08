@@ -3,6 +3,7 @@
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -33,7 +34,7 @@ def test_empty_scan_and_failures_are_distinct(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(data_scan, "find_dispatch_tables", lambda *a, **kw: [])
     assert _collect_dispatch(info, cfg, strict=True) == []
 
-    def fail(*args, **kwargs):
+    def fail(*args: Any, **kwargs: Any) -> Any:
         raise ValueError("unavailable")
 
     monkeypatch.setattr(data_scan, "find_dispatch_tables", fail)
@@ -61,7 +62,7 @@ def test_pe64_uses_input_pointer_width(tmp_path: Path, monkeypatch: pytest.Monke
     scan = data_scan.find_dispatch_tables
     seen = []
 
-    def wrapped(*args, **kwargs):
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
         seen.append((kwargs["ptr_size"], kwargs["info"].pointer_size))
         return scan(*args, **kwargs)
 

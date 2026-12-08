@@ -166,13 +166,13 @@ class TestScoring:
         assert tiny > small > medium > large > huge
 
     def test_stubborn_diff_penalty(self) -> None:
-        # At 99% with no measured delta, the stubborn-diff adjustment is -15.
-        score = calculate_roi(200, 99.0, None)
-        assert score < 80.0
-
-        # A measured 10-byte delta earns +15 and avoids the stubborn-diff adjustment.
-        score2 = calculate_roi(200, 96.0, 10)
-        assert score2 < 80.0
+        # 99% no delta: base 65-39.6=25.4, size<300 +5, stubborn -15 -> 15.4.
+        # Exact: a bare <80 bound passes even with penalty/boost deleted.
+        assert calculate_roi(200, 99.0, None) == pytest.approx(15.4)
+        # Measured 10b delta at 96%: base 26.6, +15 delta, +5 size -> 46.6.
+        assert calculate_roi(200, 96.0, 10) == pytest.approx(46.6)
+        # Pair pin: same 96% unmeasured drops by exactly the 15+15 swing.
+        assert calculate_roi(200, 96.0, None) == pytest.approx(16.6)
 
     def test_missing_match_defaults_to_zero(self) -> None:
         # size 150, match None -> base 65.0. Size < 300 (+5). Total 70.0
@@ -1522,8 +1522,13 @@ class TestCollectAllIntegration:
         items = collect_all(cfg, ghidra_funcs, {}, {})
         setup_items = [i for i in items if i.category == CAT_SETUP]
         start_items = [i for i in items if i.category == CAT_START_FUNCTION]
-        assert len(setup_items) >= 1
+        assert [(i.command, i.description) for i in setup_items] == [
+            ("rebrew todo --json", "Run todo to survey 1 functions"),
+            ("rebrew skeleton --batch 5", "Generate first skeleton files to start reversing"),
+        ]
         assert len(start_items) == 1
+        assert start_items[0].name == "game_init"
+        assert start_items[0].va == 0x1000
         assert items[0].category == CAT_SETUP
 
 
@@ -1693,6 +1698,53 @@ class TestCalculateRoiEdges:
         assert calculate_roi(1100, 0.0, None) < calculate_roi(600, 0.0, None)
 
 
+class TestNumericEdges:
+    """Numeric-edge guards: huge-int / NaN scores must not crash or misrank."""
+
+    def test_huge_int_roi_serializes_and_ranks(self) -> None:
+        from rebrew.todo import TodoItem, rank_by_impact
+
+        huge = TodoItem(
+            category="improve-match",
+            roi_score=10**400,  # type: ignore[arg-type]
+            va=0x1000,
+            name="f",
+            size=10,
+            filename="f.c",
+            description="d",
+            command="c",
+        )
+        assert huge.to_dict()["roi_score"] == 0.0
+        nan_item = TodoItem(
+            category="improve-match",
+            roi_score=float("nan"),
+            va=0x2000,
+            name="g",
+            size=10,
+            filename="g.c",
+            description="d",
+            command="c",
+        )
+        good = TodoItem(
+            category="improve-match",
+            roi_score=50.0,
+            va=0x3000,
+            name="h",
+            size=10,
+            filename="h.c",
+            description="d",
+            command="c",
+        )
+        ranked = rank_by_impact([nan_item, good])
+        assert ranked[0] is good
+
+    def test_caller_boost_huge_count_saturates(self) -> None:
+        from rebrew.todo.models import caller_boost
+
+        assert caller_boost("x", {"x": 10**400}) == 15.0
+        assert caller_boost("x", {"x": 1}) == 5.0
+
+
 class TestSetupStepsExtended:
     def test_ghidra_json_without_funcs_returns_empty(self, tmp_path: Path) -> None:
         from rebrew.config import FUNCTION_STRUCTURE_JSON
@@ -1791,6 +1843,44 @@ class TestProverCandidatesWithAngr:
         assert items[0].match_percent == 97.0
         assert items[0].byte_delta == 8
 
+    def test_prover_gate_exact_at_diff_cap_with_counts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # 2/3*100 as a float estimates 8.000000000000002 diff bytes on a
+        # 24B function, skipping it at exactly the 8-byte cap; the cached
+        # counts gate in integers instead.
+        import sys
+        from types import SimpleNamespace as SN
+
+        monkeypatch.setitem(sys.modules, "angr", SN())
+        existing = {0x1000: {"status": "NEAR_MATCHING", "symbol": "a", "size": "24"}}
+        verify_entries = {
+            "0x00001000": SN(
+                status="NEAR_MATCHING", match_percent=2 / 3 * 100, delta=1, match_count=2, total=3
+            )
+        }
+        items = _collect_prover_candidates(existing, {0x1000: 24}, verify_entries)
+        assert len(items) == 1
+        assert items[0].va == 0x1000
+
+    def test_prover_gate_exact_at_diff_cap_without_counts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Percent-only legacy row: the stored float percent estimates
+        # 8.000000000000002 diff bytes on a 24B function, which skipped it
+        # at exactly the 8-byte cap even though the share is at-cap.
+        import sys
+        from types import SimpleNamespace as SN
+
+        monkeypatch.setitem(sys.modules, "angr", SN())
+        existing = {0x1000: {"status": "NEAR_MATCHING", "symbol": "a", "size": "24"}}
+        verify_entries = {
+            "0x00001000": SN(status="NEAR_MATCHING", match_percent=2 / 3 * 100, delta=1)
+        }
+        items = _collect_prover_candidates(existing, {0x1000: 24}, verify_entries)
+        assert len(items) == 1
+        assert items[0].va == 0x1000
+
     def test_prover_candidates_empty_or_invalid_size(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import sys
         from types import SimpleNamespace as SN
@@ -1880,7 +1970,9 @@ class TestCollectNewFunctionsExtended:
         )
         ghidra_funcs = [FunctionEntry(va=0x1000, size=50, name="func_small")]
         items = _collect_new_functions(ghidra_funcs, {}, {}, cfg)
-        assert len(items) == 1
+        # The item for this VA/name/size, not any single item: a collector
+        # that invented a row for a different function would pass len==1.
+        assert [(i.va, i.name, i.size) for i in items] == [(0x1000, "func_small", 50)]
 
     def test_unmatchable_reason_skipped(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1918,13 +2010,17 @@ class TestCollectNewFunctionsExtended:
         assert "--append" in items[0].command
 
     def test_fifty_item_cap(self, tmp_path: Path) -> None:
-
         cfg = self._cfg_with_binary(tmp_path)
         ghidra_funcs = [
             FunctionEntry(va=0x1000 + i * 0x20, size=50, name=f"f{i}") for i in range(60)
         ]
         items = _collect_new_functions(ghidra_funcs, {}, {}, cfg)
-        assert len(items) <= 50
+        # Exact cap, not just an upper bound: a collector returning 0..49
+        # items (or dropping the cap) must fail here.
+        assert len(items) == 50
+        # All sizes tie, so the tie-break is address order: the first 50
+        # candidates by VA survive, the last 10 are cut.
+        assert {item.va for item in items} == {0x1000 + i * 0x20 for i in range(50)}
 
     def test_library_existing_skipped(self, tmp_path: Path) -> None:
 
@@ -2621,7 +2717,7 @@ class TestProverCandidateFiltering:
         # No verify cache → match_pct unknown → still eligible.
         existing = self._existing("50")
         items = _collect_prover_candidates(existing, {0x1000: 50}, {})
-        assert len(items) == 1
+        assert [(i.va, i.name, i.size) for i in items] == [(0x1000, "a", 50)]
 
     def test_bonus_uses_exact_counts_below_threshold(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Float percent rounds a just-below-3/5 ratio up to 60.0; the prover

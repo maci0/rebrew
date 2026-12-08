@@ -14,7 +14,7 @@ from pathlib import Path
 
 import lief
 
-from rebrew.compare.coff_reloc import smart_reloc_compare
+from rebrew.compare.coff_reloc import CoffRelocRecord, smart_reloc_compare
 from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 from rebrew.library.gen_flirt_pat import (
     _MAX_RELOC_SPAN,
@@ -24,7 +24,6 @@ from rebrew.library.gen_flirt_pat import (
     parse_coff_obj,
 )
 from rebrew.matcher.parsers import (
-    CoffRelocRecord,
     list_obj_symbols,
     parse_obj_relocs_full,
     parse_obj_symbol_and_relocs,
@@ -212,9 +211,9 @@ class TestFlirtPipeline:
         import flirt  # python-flirt package (module name is flirt)
 
         line = bytes_to_pat_line("_func1", FUNC1, {5, 6, 7, 8})
-        sigs = flirt.parse_pat(line + "\n---\n")  # .pat files end with a --- terminator
+        sigs = flirt.__dict__["parse_pat"](line + "\n---\n")  # .pat files end with a --- terminator
         assert sigs, "python-flirt must accept the generated .pat line"
-        matcher = flirt.compile(sigs)
+        matcher = flirt.__dict__["compile"](sigs)
 
         info = load_binary(FIXTURES / "mini_pe.exe")
         text = info.sections[".text"]

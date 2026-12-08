@@ -96,6 +96,18 @@ class TestReporter:
         with pytest.raises(ConfigError, match=PROGRESS_FD_ENV):
             ProgressReporter.from_environment()
 
+    def test_lax_int_spellings_do_not_name_a_descriptor(
+        self, pipe: ProgressPipe, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Bare int() reads "1_0" as 10 and non-ASCII digits as their
+        # value, spellings the cfg-effective validator refuses; the
+        # consumer must refuse them too even when that fd is open.
+        arabic_indic = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+        for spelling in (str(pipe.write_fd).translate(arabic_indic), f"{pipe.write_fd}_0"):
+            monkeypatch.setenv(PROGRESS_FD_ENV, spelling)
+            with pytest.raises(ConfigError, match=PROGRESS_FD_ENV):
+                ProgressReporter.from_environment()
+
 
 class TestPipe:
     def test_malformed_and_impossible_lines_are_skipped(self, pipe: ProgressPipe) -> None:

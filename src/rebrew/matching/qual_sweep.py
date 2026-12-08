@@ -11,7 +11,7 @@ This runs that idea over every declaration in a function, one at a time,
 keeping only moves that improve the score.  It complements the GA's random
 ``mut_toggle_volatile`` (``rebrew match run``): this is the exhaustive,
 deterministic, one-variable-at-a-time sweep for when the GA stalls on an
-allocator wall. The candidate set is :data:`QUALIFIERS` (currently only
+allocator wall. The candidate set is :data:`QUALIFIERS` (only
 ``volatile``); declarations already qualified are skipped.
 
 Generalized from guild-rebrew's ``scripts/qualsweep.py`` (MSVC6/x86-32
@@ -101,10 +101,16 @@ def _strip_literals(text: str) -> str:
         stack.extend(node.children)
     if not spans:
         return text
-    out = bytearray(data)
-    for s, e, repl in sorted(spans, reverse=True):
-        out[s:e] = repl
-    return bytes(out).decode("utf-8", errors="surrogateescape")
+    parts: list[bytes] = []
+    pos = 0
+    for s, e, repl in sorted(spans):
+        if s < pos:
+            continue
+        parts.append(data[pos:s])
+        parts.append(repl)
+        pos = e
+    parts.append(data[pos:])
+    return b"".join(parts).decode("utf-8", errors="surrogateescape")
 
 
 def variants(decl: str) -> list[tuple[str, str]]:
@@ -121,8 +127,7 @@ def variants(decl: str) -> list[tuple[str, str]]:
 def function_span(lines: list[str], symbol: str) -> tuple[int, int]:
     """Half-open line range of *symbol*'s definition, closing brace included.
 
-    Raises:
-        ValueError: when no definition or no matching closing brace is found.
+    No definition or no matching closing brace propagates as an error.
     """
     lo, last = climb_function_span(lines, symbol)
     return lo, last + 1

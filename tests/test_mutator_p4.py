@@ -36,7 +36,7 @@ class TestRegisterParam:
     def test_no_double_register(self) -> None:
         src = "void f(register int a) {\n    a = 1;\n}"
         res = mut_register_param(src, _rng())
-        # Should return None since the only param already has register
+        # Only param already has register.
         assert res is None
 
     def test_skip_variadic(self) -> None:
@@ -107,16 +107,13 @@ class TestAddLoopBreak:
 
 
 class TestIfElseCallToTernaryArg:
-    def test_basic(self) -> None:
+    def test_collapses_to_single_call_with_ternary_arg(self) -> None:
         src = "if (flag) {\n    SetText(hwnd, strA);\n} else {\n    SetText(hwnd, strB);\n}"
         res = mut_if_else_call_to_ternary_arg(src, _rng())
-        assert res is not None
-        assert "SetText(" in res
-        assert "?" in res
-        assert "strA" in res
-        assert "strB" in res
-        # Should be a single call now
-        assert res.count("SetText(") == 1
+        # Exact output: substring/count checks alone pass with the arms
+        # swapped (strB in the true arm), the condition dropped, or the
+        # ternary rebuilt as ``flag ? strB : strA``.
+        assert res == "SetText(hwnd, (flag) ? strA : strB);"
 
     def test_different_functions_no_match(self) -> None:
         src = "if (flag) {\n    FuncA(x);\n} else {\n    FuncB(x);\n}"
@@ -126,7 +123,6 @@ class TestIfElseCallToTernaryArg:
     def test_multiple_args_differ_no_match(self) -> None:
         src = "if (flag) {\n    Fn(a, b);\n} else {\n    Fn(c, d);\n}"
         res = mut_if_else_call_to_ternary_arg(src, _rng())
-        # Two args differ — should not match
         assert res is None
 
     def test_no_match_without_else(self) -> None:
@@ -136,7 +132,7 @@ class TestIfElseCallToTernaryArg:
 
 
 class TestTernaryArgToIfElseCall:
-    def test_basic(self) -> None:
+    def test_expands_ternary_arg_to_if_else_calls(self) -> None:
         src = "SetText(hwnd, flag ? strA : strB);"
         res = mut_ternary_arg_to_if_else_call(src, _rng())
         assert res == (
@@ -156,7 +152,7 @@ class TestTernaryArgToIfElseCall:
 
 
 class TestHoistCommonTail:
-    def test_basic(self) -> None:
+    def test_hoists_common_tail_call(self) -> None:
         src = "if (x) {\n    a = 1;\n    Cleanup();\n} else {\n    b = 2;\n    Cleanup();\n}"
         res = mut_hoist_common_tail(src, _rng())
         # Exact output: count==1 alone passes even if Cleanup() stays merged inside a branch.
@@ -174,7 +170,7 @@ class TestHoistCommonTail:
 
 
 class TestSinkCommonTail:
-    def test_basic(self) -> None:
+    def test_sinks_following_call_into_branches(self) -> None:
         src = "void f() {\n    if (x) {\n        a = 1;\n    } else {\n        b = 2;\n    }\n    Cleanup();\n}"
         res = mut_sink_common_tail(src, _rng())
         # Exact output: count==2 alone passes if both copies land outside the branches.

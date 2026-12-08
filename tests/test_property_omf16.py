@@ -100,12 +100,18 @@ def _parse_or_none(data: bytes) -> Omf16Module | None:
 
 class TestParseOmf16Robust:
     @given(st.binary(max_size=256))
-    def test_raw_bytes_decode_or_raise_omf16error(self, data: bytes) -> None:
+    def test_raw_bytes_decode_or_raise_omf16error(self, data: bytes) -> None:  # type: ignore[misc]
+        # is_omf16 must agree with parse_omf16 in both directions, spelled
+        # out: a bare ``(mod is not None) == is_omf16(data)`` also passes
+        # when both are False for a truncated-but-valid stream, hiding a
+        # parser that rejects every record stream.
         mod = _parse_or_none(data)
-        assert (mod is not None) == is_omf16(data)
+        assert is_omf16(data) == (mod is not None), (data, mod)
+        if mod is not None:
+            assert isinstance(mod, Omf16Module)
 
     @given(_omf_stream())
-    def test_record_stream_decode_or_raise_omf16error(self, data: bytes) -> None:
+    def test_record_stream_decode_or_raise_omf16error(self, data: bytes) -> None:  # type: ignore[misc]
         mod = _parse_or_none(data)
         assert (mod is not None) == is_omf16(data)
         if mod is None:
@@ -120,7 +126,7 @@ class TestParseOmf16Robust:
     # deadline on a loaded host while bounded by the 16-bit segment size.
     @settings(deadline=None)
     @given(_omf_stream(), _ascii_name)
-    def test_symbol_lookup_never_crashes(self, data: bytes, symbol: bytes) -> None:
+    def test_symbol_lookup_never_crashes(self, data: bytes, symbol: bytes) -> None:  # type: ignore[misc]
         mod = _parse_or_none(data)
         if mod is None:
             return
@@ -139,7 +145,7 @@ class TestParseOmf16Decode:
         ),
         st.booleans(),
     )
-    def test_optimized_dialect_maps_names_to_code_records(
+    def test_optimized_dialect_maps_names_to_code_records(  # type: ignore[misc]
         self, funcs: list[tuple[bytes, bytes]], far: bool
     ) -> None:
         header_len = 7 if far else _NEAR_C2_HEADER
@@ -154,7 +160,7 @@ class TestParseOmf16Decode:
 
     @settings(deadline=None)
     @given(_omf_stream(), _ascii_name)
-    def test_parse_obj_omf16_never_crashes(self, data: bytes, symbol: bytes) -> None:
+    def test_parse_obj_omf16_never_crashes(self, data: bytes, symbol: bytes) -> None:  # type: ignore[misc]
         """The file-path entry point (with data=) must surface only
         Omf16Error, and a hit's reloc offsets lie inside the returned
         code — the same code _match_symbol would report."""
@@ -175,7 +181,7 @@ class TestParseOmf16Decode:
         assert again == code and again_relocs == relocs
 
     @given(st.binary(min_size=1, max_size=32), st.integers(0, 0x100), st.booleans())
-    def test_unoptimized_dialect_places_code_at_offset(
+    def test_unoptimized_dialect_places_code_at_offset(  # type: ignore[misc]
         self, code: bytes, off: int, checksummed: bool
     ) -> None:
         body = bytes([1]) + struct.pack("<H", off) + code

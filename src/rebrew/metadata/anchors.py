@@ -9,12 +9,14 @@ from collections import Counter, OrderedDict
 from dataclasses import dataclass
 lazy import unicodedata
 lazy from string import Template
+lazy from typing import Any
 
 lazy from rebrew.c_syntax.parser import (
     comment_nodes,
     find_c_function_definitions,
     find_extern_variables,
     function_signatures,
+    mask_msvc_syntax,
     parse_c_source,
     recall_source_value,
     store_source_value,
@@ -123,8 +125,8 @@ def address_comment(module: str, va: int, *, syntax: AddressCommentFormat | None
     )
 
 
-def _declarations(source: str) -> dict[int, list[tuple[str, str, str]]]:
-    """Index existing AST declaration inventories by their first source line."""
+def _function_declarations(source: str) -> dict[int, list[tuple[str, str, str]]]:
+    """Index C function definitions by their first source line."""
     declarations: dict[int, list[tuple[str, str, str]]] = {}
     prototypes = function_signatures(source)
     functions = find_c_function_definitions(source)
@@ -134,9 +136,50 @@ def _declarations(source: str) -> dict[int, list[tuple[str, str, str]]]:
             function_signatures(source, line=line) if counts.get(name, 0) > 1 else prototypes
         )
         declarations.setdefault(line, []).append((name, "FUNCTION", signatures.get(name, "")))
+    return declarations
+
+
+def _add_variable_declarations(
+    source: str, declarations: dict[int, list[tuple[str, str, str]]]
+) -> None:
+    """Merge file-scope variable declarations/definitions into *declarations*."""
     for var in find_extern_variables(source, include_definitions=True):
         declarations.setdefault(var.line, []).append((var.name, "DATA", ""))
+
+
+def _declarations(source: str) -> dict[int, list[tuple[str, str, str]]]:
+    """Index existing AST declaration inventories by their first source line."""
+    declarations = _function_declarations(source)
+    _add_variable_declarations(source, declarations)
     return declarations
+
+
+_TOP_COMMENT_CONTAINERS: frozenset[str] = frozenset(
+    {
+        "translation_unit",
+        "preproc_if",
+        "preproc_ifdef",
+        "preproc_elif",
+        "preproc_else",
+        "linkage_specification",
+        "declaration_list",
+        "ERROR",
+    }
+)
+
+
+def _top_level_comments(tree: Any) -> list[tuple[int, int]]:
+    """Return top-level comment byte spans in source order without entering function bodies."""
+    spans: list[tuple[int, int]] = []
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        kind = node.type
+        if kind == "comment":
+            spans.append((node.start_byte, node.end_byte))
+        elif kind in _TOP_COMMENT_CONTAINERS:
+            stack.extend(reversed(node.named_children))
+    return spans
 
 
 # Reused by function/data scans and related targets; retain values, never ASTs.
@@ -197,37 +240,23 @@ def parse_address_anchors(
     return list(result)
 
 
-def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[AddressAnchor]:
-    """Bind full-line ADDRESS comments to exactly the next C declaration.
-
-    Stacked addresses can identify one declaration in several targets. Comments
-    and blank lines are skipped; intervening code, directives, ambiguous multiple
-    declarators and dangling anchors are errors. Text inside strings is not an
-    anchor. Extern declarations are views and do not establish storage ownership.
-    """
-    if syntax.style == "delphi":
-        src = source.encode("utf-8", errors="surrogateescape")
-        masked, comments, declarations = pascal_syntax(src)
-    else:
-        tree, src = parse_c_source(source)
-        comments = [(node.start_byte, node.end_byte) for node in comment_nodes(tree)]
-        masked = bytearray(src)
-        declarations = None
-    pattern = _anchor_pattern(syntax.regex)
-    pending: list[tuple[str, int, int]] = []
+def _scan_anchor_comments(
+    src: bytes,
+    comments: list[tuple[int, int]],
+    pattern: Any,
+) -> list[tuple[str, int, int, int, int]]:
+    pending: list[tuple[str, int, int, int, int]] = []
     # Comment spans come back in source order (sorted query, or the Delphi
     # scan). Advance the line on every span, skipped ones included, so a later
     # address is not counted from a cursor past its start.
     line_cursor = 0
     line_number = 1
-    for start_byte, end_byte in comments:
+    for comment_idx, (start_byte, end_byte) in enumerate(comments):
         line_number += src.count(b"\n", line_cursor, start_byte)
         line_cursor = start_byte
         comment = src[start_byte:end_byte].decode("utf-8", errors="surrogateescape")
         if comment.startswith("//"):
             comment = comment.removesuffix("\r")
-        if syntax.style != "delphi":
-            masked[start_byte:end_byte] = src[start_byte:end_byte].translate(_COMMENT_MASK)
         body = comment_body(comment)
         match = pattern.fullmatch(body) if len(body) <= ADDRESS_COMMENT_BODY_MAX_CHARS else None
         if match is None and not body.startswith("ADDRESS:"):
@@ -252,26 +281,122 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
             or _VA_RE.fullmatch(address) is None
         ):
             raise ValueError(f"line {line}: expected module and hexadecimal va captures")
-        pending.append((unicodedata.normalize("NFC", module), int(address, 16), line))
+        pending.append(
+            (unicodedata.normalize("NFC", module), int(address, 16), line, end_byte, comment_idx)
+        )
+    return pending
+
+
+def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[AddressAnchor]:
+    """Bind full-line ADDRESS comments to exactly the next C declaration.
+
+    Stacked addresses can identify one declaration in several targets. Comments
+    and blank lines are skipped; intervening code, directives, ambiguous multiple
+    declarators and dangling anchors are errors. Text inside strings is not an
+    anchor. Extern declarations are views and do not establish storage ownership.
+    """
+    pattern = _anchor_pattern(syntax.regex)
+    if syntax.style == "delphi":
+        src = source.encode("utf-8", errors="surrogateescape")
+        masked, comments, declarations = pascal_syntax(src)
+        pending = _scan_anchor_comments(src, comments, pattern)
+    else:
+        tree, _ = parse_c_source(mask_msvc_syntax(source))
+        src = source.encode("utf-8", errors="surrogateescape")
+        masked = None
+        declarations = None
+        if syntax.regex == DEFAULT_ADDRESS_COMMENT_REGEX:
+            comments = _top_level_comments(tree)
+            pending = _scan_anchor_comments(src, comments, pattern)
+            if src.count(b"ADDRESS:") > len(pending):
+                # Fall back to every AST comment (including inside function bodies)
+                # so malformed in-body ADDRESS: comments still raise identically.
+                comments = [(node.start_byte, node.end_byte) for node in comment_nodes(tree)]
+                pending = _scan_anchor_comments(src, comments, pattern)
+        else:
+            comments = [(node.start_byte, node.end_byte) for node in comment_nodes(tree)]
+            pending = _scan_anchor_comments(src, comments, pattern)
     if not pending:
         return []
-    if declarations is None:
-        declarations = _declarations(source)
-    # masked is UTF-8 bytes with comments masked to spaces (newlines kept);
-    # decode with surrogateescape to preserve byte positions, then split on
-    # \n only: splitlines() would also break on U+2028/U+2029 inside a C
-    # string literal, shifting every later line number.
-    lines = split_source_lines(bytes(masked).decode("utf-8", errors="surrogateescape"))
     result: list[AddressAnchor] = []
-    for module, va, line in pending:
-        following = line
-        while following < len(lines) and not lines[following].strip():
-            following += 1
-        choices = declarations.get(following + 1, [])
+    if masked is not None:
+        # Delphi path: masked and declarations are already built by pascal_syntax.
+        assert declarations is not None
+        lines = split_source_lines(bytes(masked).decode("utf-8", errors="surrogateescape"))
+        for module, va, line, _end_byte, _cidx in pending:
+            following = line
+            while following < len(lines) and not lines[following].strip():
+                following += 1
+            choices = declarations.get(following + 1, [])
+            if len(choices) != 1:
+                raise ValueError(f"line {line}: address must precede exactly one declaration")
+            name, kind, prototype = choices[0]
+            result.append(AddressAnchor(module, va, line, following + 1, name, kind, prototype))
+        return result
+
+    # C path: scan forward in src from each anchor's end_byte, skipping
+    # subsequent comment spans without copying or splitting the entire file.
+    src_len = len(src)
+    num_comments = len(comments)
+    resolved: list[tuple[str, int, int, int, int]] = []
+    for module, va, line, end_byte, comment_idx in pending:
+        # Advance past the anchor's own line.
+        nl = src.find(b"\n", end_byte)
+        if nl < 0:
+            raise ValueError(f"line {line}: address must precede exactly one declaration")
+        pos = nl + 1
+        target_line = line + 1
+        cidx = comment_idx + 1
+        found_line: int | None = None
+        while pos < src_len:
+            while cidx < num_comments and comments[cidx][1] <= pos:
+                cidx += 1
+            if cidx < num_comments and comments[cidx][0] <= pos:
+                c_end = comments[cidx][1]
+                target_line += src.count(b"\n", pos, c_end)
+                pos = c_end
+                cidx += 1
+                continue
+            b = src[pos]
+            if b == 10:  # '\n'
+                target_line += 1
+                pos += 1
+            elif b in (32, 9, 13, 11, 12):  # ASCII whitespace
+                pos += 1
+            else:
+                found_line = target_line
+                break
+        if found_line is None:
+            raise ValueError(f"line {line}: address must precede exactly one declaration")
+        resolved.append((module, va, line, found_line, pos))
+
+    # Most anchored C files contain only function definitions; avoid the extra
+    # variable-tree parse/walk unless an anchored line is not a function or has
+    # a semicolon before any '{' (e.g. `int x; int f() {}` on one line).
+    declarations = _function_declarations(source)
+    need_vars = False
+    for _module, _va, _line, found_line, pos in resolved:
+        if found_line not in declarations:
+            need_vars = True
+            break
+        line_end = src.find(b"\n", pos)
+        if line_end < 0:
+            line_end = src_len
+        semi = src.find(b";", pos, line_end)
+        if semi >= 0:
+            brace = src.find(b"{", pos, line_end)
+            if brace < 0 or semi < brace:
+                need_vars = True
+                break
+    if need_vars:
+        _add_variable_declarations(source, declarations)
+
+    for module, va, line, found_line, _pos in resolved:
+        choices = declarations.get(found_line, [])
         if len(choices) != 1:
             raise ValueError(f"line {line}: address must precede exactly one declaration")
         name, kind, prototype = choices[0]
-        result.append(AddressAnchor(module, va, line, following + 1, name, kind, prototype))
+        result.append(AddressAnchor(module, va, line, found_line, name, kind, prototype))
     return result
 
 

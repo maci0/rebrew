@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from fuzz_harness import mutated_strategy
 from hypothesis import event, given, settings
 from hypothesis import strategies as st
 
@@ -25,24 +26,9 @@ _PE_SEED = (_FIXTURES / "mini_pe.exe").read_bytes()
 _NE_SEED = (_FIXTURES / "mini_ne.exe").read_bytes()
 
 
-@st.composite
-def _mutated_image(draw: st.DrawFn, seed: bytes) -> bytes:
-    """A committed fixture image with drawn byte patches and a truncation."""
-    data = bytearray(seed)
-    span = min(0x600, len(data))
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
-            ),
-            max_size=10,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return bytes(data)
+def _mutated_image(seed: bytes) -> st.SearchStrategy[bytes]:
+    result: st.SearchStrategy[bytes] = mutated_strategy([seed], 0x600)()
+    return result
 
 
 def _assert_import_shape(records: list[dict[str, object]]) -> None:
@@ -65,7 +51,7 @@ def _assert_import_shape(records: list[dict[str, object]]) -> None:
 @pytest.mark.parametrize("seed", [_PE_SEED, _NE_SEED])
 @settings(max_examples=100, deadline=None)
 @given(st.data())
-def test_mutated_image_imports_are_shaped_and_consistent(seed: bytes, data: st.DataObject) -> None:
+def test_mutated_image_imports_are_shaped_and_consistent(seed: bytes, data: st.DataObject) -> None:  # type: ignore[misc]
     blob = data.draw(_mutated_image(seed))
     import tempfile
 
@@ -86,7 +72,7 @@ def test_mutated_image_imports_are_shaped_and_consistent(seed: bytes, data: st.D
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(max_size=1024))
-def test_random_bytes_yield_empty_or_shaped_imports(blob: bytes) -> None:
+def test_random_bytes_yield_empty_or_shaped_imports(blob: bytes) -> None:  # type: ignore[misc]
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:

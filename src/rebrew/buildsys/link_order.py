@@ -23,7 +23,11 @@ import typer
 
 from rebrew.cli import EXIT_MISMATCH, TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.config import target_module
-lazy from rebrew.metadata.bindings import FUNCTION_KINDS, read_source_bindings
+lazy from rebrew.metadata.bindings import (
+    FUNCTION_KINDS,
+    iter_source_bindings,
+    read_source_bindings,
+)
 lazy from rebrew.source.discovery import iter_sources, source_exts
 lazy from rebrew.utils import atomic_write_text, preset_module_key, read_source_text
 
@@ -138,7 +142,11 @@ def order_sources(
     for key, value in (first_va or {}).items():
         normalized = unicodedata.normalize("NFC", key.replace("\\", "/"))
         if "/" in normalized:
-            first_by_suffix[normalized.lstrip("./")] = value
+            # Drop leading "", "." and ".." segments, not characters: ".cfg/a.c" keeps its dot.
+            parts = normalized.split("/")
+            while parts and parts[0] in ("", ".", ".."):
+                parts.pop(0)
+            first_by_suffix["/".join(parts)] = value
     exclude_bases = {_base_key(e) for e in (exclude or set())}
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     if metadata_dir is not None:
@@ -148,6 +156,7 @@ def order_sources(
     known: list[tuple[int, Path]] = []
     unknown: list[Path] = []
     excluded: list[str] = []
+    need_va: list[Path] = []
     for f in files:
         base = _base_key(f.name)
         if base in exclude_bases:
@@ -158,20 +167,37 @@ def order_sources(
         # key matching this file's path suffix beats the basename table.
         path_key = _first_va_path_match(f, first_by_suffix)
         if path_key is not None:
-            va: int | None = first_by_suffix[path_key]
+            known.append((first_by_suffix[path_key], f))
         elif base in first_by_base:
-            va = first_by_base[base]
+            known.append((first_by_base[base], f))
+        elif f.is_file():
+            need_va.append(f)
         else:
-            va = file_va(
-                f,
-                target_module_name,
+            unknown.append(f)
+    if need_va:
+        target_key = (
+            preset_module_key(target_module_name) if target_module_name is not None else None
+        )
+        # Only files with at least one binding are yielded; the rest stay unknown.
+        bindings = dict(
+            iter_source_bindings(
+                need_va,
                 metadata_dir=metadata_dir,
+                inventory_only=True,
                 function_entries=function_entries,
             )
-        if va is None:
-            unknown.append(f)
-        else:
-            known.append((va, f))
+        )
+        for f in need_va:
+            vas = [
+                ann.va
+                for ann in bindings.get(f, ())
+                if ann.kind in FUNCTION_KINDS
+                and (target_key is None or preset_module_key(ann.module) == target_key)
+            ]
+            if vas:
+                known.append((min(vas), f))
+            else:
+                unknown.append(f)
     known.sort(key=lambda t: t[0])
     unknown.sort(key=str)
     return [f for _, f in known] + unknown, excluded
@@ -259,8 +285,10 @@ def _token_spans(text: str, start: int, end: int) -> list[tuple[int, int, str]]:
 def _line_indent(text: str, pos: int) -> str:
     """Leading whitespace of the line containing *pos*."""
     line_start = text.rfind("\n", 0, pos) + 1
-    m = re.match(r"[ \t]*", text[line_start:])
-    return m.group(0) if m else ""
+    end = line_start
+    while end < len(text) and text[end] in " \t":
+        end += 1
+    return text[line_start:end]
 
 
 def _parse_block(
@@ -393,9 +421,7 @@ def render_block(text: str, block: _Block, ordered: list[str]) -> str:
             len(_quote(spans[i][2], ordered[i])) - (spans[i][1] - spans[i][0])
             for i in range(len(spans))
         )
-        extras = []
-        for k in range(len(spans), len(ordered)):
-            extras.append(_quote(spans[-1][2], ordered[k]))
+        extras = [_quote(spans[-1][2], ordered[k]) for k in range(len(spans), len(ordered))]
         out = out[:anchor] + sep.join(["", *extras]) + out[anchor:]
     return out
 
@@ -494,11 +520,12 @@ def main(
     current = normalize_listed(cfg.root, block.managed, by_key)
     # A listed source outside the scanned trees (a vendored library the build
     # compiles) is kept, after the ordered sources, in its listed order.
-    computed += [
-        tok
-        for tok in block.managed
-        if not any(Path(_abs_key(cfg.root, tok)).resolve().is_relative_to(t) for t in trees)
-    ]
+    # Resolve each listed token once: the former per-tree resolve() inside
+    # ``any(...)`` re-walked the path for every tree.
+    for tok in block.managed:
+        resolved = Path(_abs_key(cfg.root, tok)).resolve()
+        if not any(resolved.is_relative_to(t) for t in trees):
+            computed.append(tok)
     in_sync = current == computed
     dropped = [
         tok for tok, norm in zip(block.managed, current, strict=True) if norm not in computed

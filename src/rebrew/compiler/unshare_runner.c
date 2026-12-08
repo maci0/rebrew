@@ -31,11 +31,15 @@
 static pid_t child_pid = -1;
 static volatile sig_atomic_t interrupted;
 static void fail(const char *s) {
-  fprintf(stderr, "rebrew-unshare: %s: %s\n", s, strerror(errno));
+  if (fprintf(stderr, "rebrew-unshare: %s: %s\n", s, strerror(errno)) < 0) {
+    _exit(125);
+  }
   exit(125);
 }
 static void reject(const char *s) {
-  fprintf(stderr, "rebrew-unshare: unsupported/invalid %s\n", s);
+  if (fprintf(stderr, "rebrew-unshare: unsupported/invalid %s\n", s) < 0) {
+    _exit(125);
+  }
   exit(125);
 }
 static json_object *field(json_object *o, const char *k) {
@@ -112,7 +116,7 @@ static void write_all(int fd, const void *v, size_t n) {
       fail("write");
     }
     p += k;
-    n -= k;
+    n -= (size_t)k;
   }
 }
 static void write_file(const char *path, const char *s) {
@@ -253,7 +257,7 @@ static json_object *load(const char *path) {
       reject("id mapping");
     }
   }
-  int flags = 0;
+  unsigned flags = 0u;
   json_object *ns = field(linux_cfg, "namespaces");
   if (!json_object_is_type(ns, json_type_array)) {
     reject("namespaces");
@@ -261,14 +265,15 @@ static json_object *load(const char *path) {
   for (size_t i = 0; i < json_object_array_length(ns); i++) {
     json_object *n = json_object_array_get_idx(ns, i);
     keys(n, "|type|");
-    int f = namespace_flag(strfield(n, "type"));
-    if (flags & f) {
+    unsigned f = (unsigned)namespace_flag(strfield(n, "type"));
+    if ((flags & f) != 0u) {
       reject("duplicate namespace");
     }
     flags |= f;
   }
-  if (flags != (CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS |
-                CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWCGROUP)) {
+  if (flags !=
+      (unsigned)(CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS |
+                 CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWCGROUP)) {
     reject("required namespaces");
   }
   const char *path_keys[] = {"maskedPaths", "readonlyPaths"};
@@ -307,10 +312,10 @@ static json_object *load(const char *path) {
       continue;
     }
     size_t n = strlen(destinations[j]), d = strlen(work_destination);
-    bool beneath = !strncmp(work_destination, destinations[j], n) &&
-                   work_destination[n] == '/';
-    bool above = !strncmp(destinations[j], work_destination, d) &&
-                 (destinations[j][d] == '/' || !destinations[j][d]);
+    bool beneath = (bool)(!strncmp(work_destination, destinations[j], n) &&
+                          work_destination[n] == '/');
+    bool above = (bool)(!strncmp(destinations[j], work_destination, d) &&
+                        (destinations[j][d] == '/' || !destinations[j][d]));
     if (above || (beneath && j != 5)) {
       reject("project mount overlaps runtime mount");
     }
@@ -354,10 +359,10 @@ static json_object *load(const char *path) {
         reject("writable external include mount");
       }
     } else {
-      if ((seen & (1u << index)) || strcmp(type, types[index])) {
+      if ((seen & (1u << (unsigned)index)) || strcmp(type, types[index])) {
         reject("runtime mount destination/type");
       }
-      seen |= 1u << index;
+      seen |= 1u << (unsigned)index;
     }
     if ((index == 2 || index == 3) && !(seen & 2u)) {
       reject("/dev mount must precede its children");
@@ -373,15 +378,17 @@ static json_object *load(const char *path) {
     if (json_object_object_get_ex(m, "options", &opts)) {
       char **s = strings(opts);
       for (size_t j = 0; s[j]; j++) {
-        bool flag = !strcmp(s[j], "ro") || !strcmp(s[j], "rw") ||
-                    !strcmp(s[j], "nosuid") || !strcmp(s[j], "nodev") ||
-                    !strcmp(s[j], "noexec") || !strcmp(s[j], "strictatime");
-        bool bind = !strcmp(type, "bind");
+        bool flag =
+            (bool)(!strcmp(s[j], "ro") || !strcmp(s[j], "rw") ||
+                   !strcmp(s[j], "nosuid") || !strcmp(s[j], "nodev") ||
+                   !strcmp(s[j], "noexec") || !strcmp(s[j], "strictatime"));
+        bool bind = (bool)!strcmp(type, "bind");
         bool specific =
-            bind ? (!strcmp(s[j], "bind") || !strcmp(s[j], "rbind"))
-                 : (!strncmp(s[j], "mode=", 5) || !strncmp(s[j], "size=", 5) ||
-                    !strncmp(s[j], "ptmxmode=", 9) ||
-                    !strcmp(s[j], "newinstance"));
+            (bool)(bind ? (!strcmp(s[j], "bind") || !strcmp(s[j], "rbind"))
+                        : (!strncmp(s[j], "mode=", 5) ||
+                           !strncmp(s[j], "size=", 5) ||
+                           !strncmp(s[j], "ptmxmode=", 9) ||
+                           !strcmp(s[j], "newinstance")));
         if (!flag && !specific) {
           reject("mount option");
         }
@@ -398,7 +405,7 @@ static const char *runtime_root;
 static int target_fd(int rootfd, const char *path) {
   struct open_how how = {.flags = O_PATH | O_CLOEXEC,
                          .resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS};
-  return syscall(SYS_openat2, rootfd, path, &how, sizeof(how));
+  return (int)syscall(SYS_openat2, rootfd, path, &how, sizeof(how));
 }
 static void fd_path(char *out, size_t n, int fd) {
   if (snprintf(out, n, "/proc/self/fd/%d", fd) >= (int)n) {
@@ -417,7 +424,10 @@ static void do_mount(json_object *m, int rootfd) {
     for (char *part = strtok_r(copy, "/", &save); part;
          part = strtok_r(NULL, "/", &save)) {
       char parent[PATH_MAX];
-      snprintf(parent, sizeof(parent), "%s", partial[0] ? partial : "/");
+      if (snprintf(parent, sizeof(parent), "%s", partial[0] ? partial : "/") >=
+          (int)sizeof(parent)) {
+        reject("mount target path");
+      }
       if (strlen(partial) + strlen(part) + 2 >= sizeof(partial)) {
         reject("mount target size");
       }
@@ -458,7 +468,7 @@ static void do_mount(json_object *m, int rootfd) {
       if (!strcmp(o, "ro")) {
         flags |= MS_RDONLY;
       } else if (!strcmp(o, "rw")) {
-        flags &= ~MS_RDONLY;
+        flags &= ~(unsigned long)MS_RDONLY;
       } else if (!strcmp(o, "nosuid")) {
         flags |= MS_NOSUID;
       } else if (!strcmp(o, "nodev")) {
@@ -529,8 +539,11 @@ static void default_devices(int rootfd) {
     }
     close(out);
     char src[64], dst[96];
-    snprintf(src, sizeof(src), "/dev/%s", names[i]);
-    snprintf(dst, sizeof(dst), "/proc/self/fd/%d/%s", fd, names[i]);
+    if (snprintf(src, sizeof(src), "/dev/%s", names[i]) >= (int)sizeof(src) ||
+        snprintf(dst, sizeof(dst), "/proc/self/fd/%d/%s", fd, names[i]) >=
+            (int)sizeof(dst)) {
+      fail("device path");
+    }
     if (mount(src, dst, NULL, MS_BIND, NULL)) {
       fail("device bind");
     }
@@ -649,7 +662,7 @@ static pid_t start(char **argv, char **env, const char *cwd, int out, int err) {
   if (pid) {
     return pid;
   }
-  int in = open("/dev/null", O_RDONLY);
+  int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
   if (in < 0 || dup2(in, 0) < 0 || dup2(out, 1) < 0 || dup2(err, 2) < 0) {
     _exit(125);
   }
@@ -688,8 +701,10 @@ static void serve(json_object *cfg, int channel) {
   char **env = strings(field(p, "env")), **session = strings(field(p, "args"));
   int status = finish(start(session, env, strfield(p, "cwd"), 1, 2));
   if (status) {
-    fprintf(stderr, "rebrew-unshare: session start exited with status %d\n",
-            status);
+    if (fprintf(stderr, "rebrew-unshare: session start exited with status %d\n",
+                status) < 0) {
+      _exit(125);
+    }
     exit(125);
   }
   free(session);
@@ -715,8 +730,8 @@ static void serve(json_object *cfg, int channel) {
       exit(0);
     }
     struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
-    if ((msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) || !c ||
-        c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS ||
+    if (((unsigned)msg.msg_flags & (unsigned)(MSG_TRUNC | MSG_CTRUNC)) != 0u ||
+        !c || c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS ||
         c->cmsg_len != CMSG_LEN(2 * sizeof(int))) {
       reject("session request");
     }
@@ -829,7 +844,7 @@ static int init_child(void *opaque) {
 /* Kill namespace init on peer closure. A parent death signal can fire
  * when the calling thread exits mid-session. */
 static int wait_serving(pid_t pid, int channel) {
-  int pidfd = syscall(SYS_pidfd_open, pid, 0);
+  int pidfd = (int)syscall(SYS_pidfd_open, pid, 0);
   if (pidfd < 0) {
     fail("pidfd_open");
   }
@@ -845,7 +860,7 @@ static int wait_serving(pid_t pid, int channel) {
     if (fds[0].revents) {
       break;
     }
-    if (fds[1].revents & (POLLHUP | POLLERR)) {
+    if (((unsigned)fds[1].revents & (unsigned)(POLLHUP | POLLERR)) != 0u) {
       kill(pid, SIGKILL);
       break;
     }
@@ -863,7 +878,10 @@ static int run(json_object *cfg, const char *config_path, int channel) {
   *slash = 0;
   const char *root = strfield(field(cfg, "root"), "path");
   if (root[0] == '/') {
-    snprintf(candidate, sizeof(candidate), "%s", root);
+    if (snprintf(candidate, sizeof(candidate), "%s", root) >=
+        (int)sizeof(candidate)) {
+      reject("root path size");
+    }
   } else if (snprintf(candidate, sizeof(candidate), "%s/%s", cfg_real, root) >=
              (int)sizeof(candidate)) {
     reject("root path size");
@@ -892,7 +910,7 @@ static int run(json_object *cfg, const char *config_path, int channel) {
   if (pipe2(go, O_CLOEXEC) || pipe2(ready, O_CLOEXEC)) {
     fail("pipe2");
   }
-  int parentfd = syscall(SYS_pidfd_open, getpid(), 0);
+  int parentfd = (int)syscall(SYS_pidfd_open, getpid(), 0);
   if (parentfd < 0) {
     fail("pidfd_open");
   }
@@ -912,16 +930,25 @@ static int run(json_object *cfg, const char *config_path, int channel) {
   close(go[0]);
   close(ready[1]);
   close(parentfd);
-  signal(SIGTERM, stop_child);
-  signal(SIGINT, stop_child);
-  signal(SIGPIPE, SIG_IGN);
+  if (signal(SIGTERM, stop_child) == SIG_ERR ||
+      signal(SIGINT, stop_child) == SIG_ERR ||
+      signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+    fail("signal handler");
+  }
   const char *maps[] = {"uid_map", "gid_map"};
   char path[128], value[128];
-  snprintf(path, sizeof(path), "/proc/%d/setgroups", child_pid);
+  if (snprintf(path, sizeof(path), "/proc/%d/setgroups", child_pid) >=
+      (int)sizeof(path)) {
+    fail("setgroups path");
+  }
   write_file(path, "deny");
   for (int i = 0; i < 2; i++) {
-    snprintf(path, sizeof(path), "/proc/%d/%s", child_pid, maps[i]);
-    snprintf(value, sizeof(value), "1000 %u 1\n", i ? getgid() : getuid());
+    if (snprintf(path, sizeof(path), "/proc/%d/%s", child_pid, maps[i]) >=
+            (int)sizeof(path) ||
+        snprintf(value, sizeof(value), "1000 %u 1\n",
+                 i ? getgid() : getuid()) >= (int)sizeof(value)) {
+      fail("id map path");
+    }
     write_file(path, value);
   }
   write_all(go[1], "G", 1);
@@ -949,7 +976,9 @@ int main(int argc, char **argv) {
     }
     channel = (int)fd;
   } else if (argc != 2) {
-    fprintf(stderr, "usage: rebrew-unshare [--serve FD] CONFIG\n");
+    if (fprintf(stderr, "usage: rebrew-unshare [--serve FD] CONFIG\n") < 0) {
+      _exit(125);
+    }
     return 125;
   }
   if (channel < 0) {

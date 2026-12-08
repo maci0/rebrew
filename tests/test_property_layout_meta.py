@@ -130,7 +130,7 @@ def _surviving_images(draw: st.DrawFn) -> tuple[bytes, LayoutMetadata]:
 
 @settings(max_examples=200, deadline=None)
 @given(_images())
-def test_extract_layout_fails_only_with_valueerror(data: bytes) -> None:
+def test_extract_layout_fails_only_with_valueerror(data: bytes) -> None:  # type: ignore[misc]
     """A forged image is rejected, never crashed on.
 
     ``rebrew build layout`` catches ``ValueError`` and turns it into ``error_exit``;
@@ -147,7 +147,7 @@ def test_extract_layout_fails_only_with_valueerror(data: bytes) -> None:
 
 @settings(max_examples=100, deadline=None)
 @given(_surviving_images())
-def test_extracted_layout_is_self_consistent(extracted: tuple[bytes, LayoutMetadata]) -> None:
+def test_extracted_layout_is_self_consistent(extracted: tuple[bytes, LayoutMetadata]) -> None:  # type: ignore[misc]
     """What the extractor reports agrees with the bytes it was handed."""
     data, meta = extracted
 
@@ -166,7 +166,7 @@ def test_extracted_layout_is_self_consistent(extracted: tuple[bytes, LayoutMetad
 
 @settings(max_examples=50, deadline=None)
 @given(_surviving_images())
-def test_layout_package_round_trips(pkg_dir: Path, extracted: tuple[bytes, LayoutMetadata]) -> None:
+def test_layout_package_round_trips(pkg_dir: Path, extracted: tuple[bytes, LayoutMetadata]) -> None:  # type: ignore[misc]
     """The text package is a faithful persistence of the extracted layout."""
     _data, meta = extracted
     write_package(meta, pkg_dir, fmt_toml=lambda m: fmt_layout_toml(m, [], []))
@@ -189,7 +189,7 @@ def test_layout_package_round_trips(pkg_dir: Path, extracted: tuple[bytes, Layou
 
 @settings(max_examples=100, deadline=None)
 @given(_images())
-def test_parse_pe_geometry_matches_extract(data: bytes) -> None:
+def test_parse_pe_geometry_matches_extract(data: bytes) -> None:  # type: ignore[misc]
     """``pe_header`` is the gate ``extract_layout`` reads its geometry from."""
     try:
         extract_layout(data, "fuzz.dll")

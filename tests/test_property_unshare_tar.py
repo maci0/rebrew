@@ -29,6 +29,7 @@ import tarfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fuzz_seeds import run_seed_corpus
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -86,7 +87,7 @@ _LINK_TARGETS = st.sampled_from(["/bin/tool", "/etc", "../outside", "tool", "", 
 def _rootfs_bytes(draw: st.DrawFn) -> bytes:
     """A rootfs-shaped tar with a forged link-first prefix, truncation, or flips."""
     buf = io.BytesIO()
-    members: list[tuple[str, int, str, bytes]] = []
+    members: list[tuple[str, bytes, str, bytes]] = []
     if draw(st.booleans()):
         members.append(("link", tarfile.SYMTYPE, draw(_LINK_TARGETS), b""))
     for _ in range(draw(st.integers(0, 4))):
@@ -125,22 +126,18 @@ def _rootfs_bytes(draw: st.DrawFn) -> bytes:
 
 @settings(max_examples=60, deadline=None)
 @given(_rootfs_bytes())
-def test_unshare_rootfs_forged(data: bytes) -> None:
+def test_unshare_rootfs_forged(data: bytes) -> None:  # type: ignore[misc]
     """Forged rootfs tars: UnshareError/TarError or bytes only inside the root."""
     _drive(data)
 
 
 @settings(max_examples=30, deadline=None)
 @given(st.binary(max_size=512))
-def test_unshare_rootfs_raw_bytes(data: bytes) -> None:
+def test_unshare_rootfs_raw_bytes(data: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes: refused cleanly (UnshareError/TarError), never a hang."""
     _drive(data)
 
 
 def test_seed_corpus_archive_passes() -> None:
     """The committed seed unpacks through the harness."""
-    corpus = Path(__file__).parent / "fixtures" / "unshare_tar"
-    seeds = sorted(corpus.glob("*.tar"))
-    assert seeds, "unshare_tar seed corpus must not be empty"
-    for seed in seeds:
-        _drive(seed.read_bytes())
+    run_seed_corpus("unshare_tar", _drive, glob="*.tar")

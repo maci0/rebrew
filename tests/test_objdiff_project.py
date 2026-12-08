@@ -98,6 +98,23 @@ class TestWriteCoffObject:
             objdiff_project.write_coff_object(path, [("caf\ud800", 0, b"\xc3")])
         assert not path.exists()
 
+    @pytest.mark.parametrize(
+        "offset,match",
+        [
+            (-1, "negative placement offset"),
+            (True, "must be an int, got bool"),
+            (1.5, "must be an int, got float"),
+            (0x1_0000_0000, "section limit"),
+        ],
+    )
+    def test_unplaceable_offsets_raise(self, tmp_path: Path, offset: object, match: str) -> None:
+        """A bool/float offset must not silently place, and an offset past
+        the u32 COFF section size must refuse before allocating its pad."""
+        path = tmp_path / "bad.o"
+        with pytest.raises(ValueError, match=match):
+            objdiff_project.write_coff_object(path, [("_f", offset, b"\x90")])  # type: ignore[arg-type]
+        assert not path.exists()
+
     def test_overlapping_placements_raise(self, tmp_path: Path) -> None:
         """Overlapping placements must fail loud, never emit a corrupt
         object (the old code skipped `symbols.append`, desyncing the symbol

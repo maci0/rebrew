@@ -3,10 +3,11 @@
 import json
 import re
 import sys
-from types import SimpleNamespace
-from typing import Any
+from types import SimpleNamespace, TracebackType
+from typing import Any, Self, cast
 
 from rebrew.ghidra.commands import pull_data
+lazy from rebrew.config import ProjectConfig
 
 
 class _FakeClient:
@@ -14,10 +15,15 @@ class _FakeClient:
         self.timeout = timeout
         self.trust_env = trust_env
 
-    def __enter__(self) -> _FakeClient:
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         return None
 
     def post(self, *args: Any, **kwargs: Any) -> Any:
@@ -97,10 +103,13 @@ def _runpull_data(
             SimpleNamespace(load_binary=_fake_load_binary),
         )
 
-    cfg = SimpleNamespace(
-        reversed_dir=tmp_path,
-        target_binary=tmp_path / "target.exe",
-        format="pe",
+    cfg = cast(
+        "ProjectConfig",
+        SimpleNamespace(
+            reversed_dir=tmp_path,
+            target_binary=tmp_path / "target.exe",
+            format="pe",
+        ),
     )
     pull_data(
         cfg, "http://localhost:8080/mcp/message", "/target.exe", dry_run, json_output=json_output
@@ -149,7 +158,10 @@ class TestPullDataJson:
             raise RuntimeError("offline")
 
         monkeypatch.setattr("rebrew.ghidra.commands.init_mcp_session", fail)
-        cfg = SimpleNamespace(reversed_dir=tmp_path, target_binary=tmp_path / "missing.exe")
+        cfg = cast(
+            "ProjectConfig",
+            SimpleNamespace(reversed_dir=tmp_path, target_binary=tmp_path / "missing.exe"),
+        )
         pull_data(cfg, "http://localhost:8080/mcp/message", "/target.exe", False, json_output=True)
         payload = json.loads(capsys.readouterr().out)
         assert payload["written"] is False
@@ -379,10 +391,13 @@ class TestPullDataGlobalsHeader:
         _mock_httpx(monkeypatch)
         monkeypatch.setattr("rebrew.ghidra.commands.init_mcp_session", _fake_init)
         monkeypatch.setattr("rebrew.ghidra.commands.fetch_mcp_tool_raw", _fake_fetch_raw)
-        cfg = SimpleNamespace(
-            reversed_dir=tmp_path,
-            target_binary=tmp_path / "target.exe",
-            format="pe",
+        cfg = cast(
+            "ProjectConfig",
+            SimpleNamespace(
+                reversed_dir=tmp_path,
+                target_binary=tmp_path / "target.exe",
+                format="pe",
+            ),
         )
 
         pull_data(cfg, "http://localhost:8080/mcp/message", "/target.exe", False)

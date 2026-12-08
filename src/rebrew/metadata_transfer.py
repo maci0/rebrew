@@ -35,6 +35,7 @@ lazy from rebrew.metadata.storage import (
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
+    file_bytes_equal,
     load_toml_for_write_strict,
     sha256_file,
 )
@@ -273,14 +274,22 @@ def _snapshot_destination(
         # so no per-store copy follows.
         import sqlite3
 
-        def _rows(db: Path) -> list[tuple[str, str]] | None:
+        def _rows(db: Path) -> str | None:
+            # Streamed rolling digest: fetchall() held both databases' full
+            # document texts in memory only to compare them (parity with
+            # sqlite.py _snapshot). O(1) memory; equality is the digest.
+            digest = hashlib.sha256()
             try:
                 with contextlib.closing(
                     sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=30)
                 ) as conn:
-                    return conn.execute(
+                    for path, content in conn.execute(
                         "SELECT path, content FROM metadata_documents ORDER BY path"
-                    ).fetchall()
+                    ):
+                        digest.update(str(path).encode())
+                        digest.update(b"\0")
+                        digest.update(str(content).encode())
+                        digest.update(b"\0")
             except sqlite3.Error as exc:
                 # A present-but-unreadable snapshot must not read as "no
                 # snapshot" silently: the caller rotates/installs over it
@@ -288,6 +297,7 @@ def _snapshot_destination(
                 # (safe) reinstall path.
                 logger.warning("cannot read destination snapshot rows from %s: %s", db, exc)
                 return None
+            return digest.hexdigest()
 
         sqlite_snapshot.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
@@ -305,7 +315,7 @@ def _snapshot_destination(
             if sqlite_snapshot.is_file():
                 _rotate_snapshot(sqlite_snapshot, sqlite_snapshot.read_bytes())
             atomic_write_bytes(sqlite_snapshot, payload, mode=0o444)
-            if sqlite_snapshot.read_bytes() != payload:
+            if not file_bytes_equal(sqlite_snapshot, payload):
                 raise ValueError(
                     f"metadata destination snapshot verification failed for {sqlite_snapshot}"
                 )
@@ -326,16 +336,20 @@ def _snapshot_destination(
         # sidecar is the only copy of what a transfer replaced, and
         # overwriting it discards that copy (see restore_ga_runs).
         held: bytes | None = None
-        if target.is_file():
+        try:
             held = target.read_bytes()
+        except FileNotFoundError:
+            held = None
+        if held is not None:
             if held == data:
                 continue
-        if held is not None:
             _rotate_snapshot(target, held)
         elif target.exists():
+            # Exists but read as missing (raced away between stat and read,
+            # or unreadable as a file): keep the rotate-aside contract.
             _rotate_snapshot(target, target.read_bytes())
         atomic_write_bytes(target, data, mode=0o444)
-        if target.read_bytes() != data:
+        if not file_bytes_equal(target, data):
             raise ValueError(f"metadata destination snapshot verification failed for {target}")
 
 

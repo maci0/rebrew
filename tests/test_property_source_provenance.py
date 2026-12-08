@@ -111,7 +111,7 @@ _purposes = st.one_of(
 
 
 @st.composite
-def _document(draw: st.DrawFn) -> dict[str, Any]:
+def _document(draw: st.DrawFn) -> dict[str, Any]:  # type: ignore[misc]
     """A ``[source]`` section in the shape the writers emit, fields fuzzed."""
     definitions: dict[str, Any] = {}
     for _ in range(draw(st.integers(0, 3))):
@@ -136,7 +136,7 @@ def _document(draw: st.DrawFn) -> dict[str, Any]:
 
 @settings(max_examples=120, deadline=None)
 @given(_document())
-def test_document_validation_is_pair_consistent(document: dict[str, Any]) -> None:
+def test_document_validation_is_pair_consistent(document: dict[str, Any]) -> None:  # type: ignore[misc]
     """Accepted documents keep the lint's invariants; refusal is ValueError only."""
     try:
         records, files = validate_source_document(document)
@@ -158,15 +158,14 @@ def test_document_validation_is_pair_consistent(document: dict[str, Any]) -> Non
 
 @settings(max_examples=120, deadline=None)
 @given(st.binary(max_size=512))
-def test_arbitrary_store_bytes_drive_shared_harness(data: bytes) -> None:
+def test_arbitrary_store_bytes_drive_shared_harness(data: bytes) -> None:  # type: ignore[misc]
     """Raw/mutated store bytes through the shared Atheris body."""
     _drive(data)
     # Mutated seed text (structure-aware): keep the seed shape, flip bytes.
-    if _SEED:
-        mutated = bytearray(_SEED)
-        for index, value in enumerate(data[:8]):
-            mutated[(value * 7 + index) % len(mutated)] = value
-        _drive(bytes(mutated))
+    mutated = bytearray(_SEED)
+    for index, value in enumerate(data[:8]):
+        mutated[(value * 7 + index) % len(mutated)] = value
+    _drive(bytes(mutated))
 
 
 def test_store_file_round_trip_or_refusal(tmp_path: Path) -> None:
@@ -174,7 +173,7 @@ def test_store_file_round_trip_or_refusal(tmp_path: Path) -> None:
 
     @given(_document())
     @settings(max_examples=60, deadline=None)
-    def check(document: dict[str, Any]) -> None:
+    def check(document: dict[str, Any]) -> None:  # type: ignore[misc]
         try:
             records, files = validate_source_document(document)
         except ValueError:

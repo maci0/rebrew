@@ -15,7 +15,7 @@ x86 only, as the op answers), ``asm`` and ``hex``.  Writes one JSON document to 
 discovered) has its ``refused`` detail and no functions.  SCRATCH_DIR must lie
 outside any rebrew project, whose configuration the analysis would find.
 
-Usage: uv run python tools/listing_corpus.py SCRATCH_DIR OUTPUT BINARY...
+Usage: uv run --frozen --managed-python --python 3.15.2 python tools/listing_corpus.py SCRATCH_DIR OUTPUT BINARY...
 """
 
 from __future__ import annotations
@@ -88,7 +88,11 @@ def main(argv: list[str]) -> None:
     scratch, output = Path(argv[0]), Path(argv[1])
     binaries = [render(scratch, Path(name)) for name in argv[2:]]
     doc = {"renderer": listing_renderer(), "binaries": binaries}
-    output.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    output.write_text(
+        json.dumps(doc, indent=1, sort_keys=True, ensure_ascii=True) + "\n",
+        encoding="utf-8",
+        newline="",
+    )
     for b in binaries:
         print(f"{b['path']}: {b.get('arch', b.get('refused'))}, {len(b['functions'])} functions")
 

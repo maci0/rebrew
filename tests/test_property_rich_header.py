@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import struct
 
+from fuzz_harness import on_disk_rich, rich_stub_strategy
 from hypothesis import assume, event, given, settings
 from hypothesis import strategies as st
 
@@ -25,7 +26,6 @@ from rebrew.binary.fingerprints import (
 )
 
 _MARKER = b"Rich"
-_DANS = b"DanS"
 _UINT32 = (1 << 32) - 1
 #: A dword-aligned block the decoder must skip to reach the entry pairs.
 _PADDING_BYTES = 12
@@ -35,38 +35,17 @@ _entry = st.tuples(st.integers(min_value=0, max_value=_UINT32), st.integers(0, _
 _entries = st.lists(_entry, max_size=6)
 
 
-def _on_disk_rich(key: int, entries: list[tuple[int, int]]) -> bytes:
-    """A Rich header as the linker writes it: ``DanS`` and the padding XORed
-    with *key* as well (the canonical encoder leaves them as zero bytes)."""
-    canonical = rich_header_bytes_from_parts(key, entries)
-    head = b"".join(
-        (int.from_bytes(canonical[i : i + 4], "little") ^ key).to_bytes(4, "little")
-        for i in range(0, 4 + _PADDING_BYTES, 4)
-    )
-    return head + canonical[4 + _PADDING_BYTES :]
-
-
-@st.composite
-def _stub(draw: st.DrawFn) -> bytes:
-    """A DOS stub: arbitrary bytes, or one carrying a plausible Rich header
-    behind a prefix of arbitrary bytes and a forged ``Rich`` somewhere."""
-    prefix = draw(st.binary(max_size=64))
-    choice = draw(st.integers(min_value=0, max_value=2))
-    if choice == 0:
-        return prefix + draw(st.binary(max_size=128))
-    if choice == 1:
-        return prefix + _DANS + draw(st.binary(max_size=64))
-    return prefix + _on_disk_rich(draw(_key), draw(_entries))
+_stub = rich_stub_strategy()
 
 
 @settings(max_examples=200, deadline=None)
 @given(_key, _entries)
-def test_encoded_header_decodes_back_to_its_parts(key: int, entries: list[tuple[int, int]]) -> None:
+def test_encoded_header_decodes_back_to_its_parts(key: int, entries: list[tuple[int, int]]) -> None:  # type: ignore[misc]
     # A header with no pairs has an empty entry block, which the decoder
     # declines: it only reports a Rich header that carries at least one
     # comp_id/count pair.
     assume(entries)
-    blob = _on_disk_rich(key, entries)
+    blob = on_disk_rich(key, entries, padding_bytes=_PADDING_BYTES)
     # A pair whose XORed bytes spell the marker makes the decoder's forward
     # search land inside the entry list, which is a decoder limitation, not
     # the round trip under test.  The entry list ends 8 bytes before the end
@@ -80,7 +59,7 @@ def test_encoded_header_decodes_back_to_its_parts(key: int, entries: list[tuple[
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=256), _stub())
-def test_decoder_declines_or_returns_re_encodable_parts(noise: bytes, stub: bytes) -> None:
+def test_decoder_declines_or_returns_re_encodable_parts(noise: bytes, stub: bytes) -> None:  # type: ignore[misc]
     for blob in (noise, stub):
         parts = _rich_header_parts_from_dos_stub(blob)
         event("decoded" if parts is not None else "declined")
@@ -94,7 +73,7 @@ def test_decoder_declines_or_returns_re_encodable_parts(noise: bytes, stub: byte
         assert len(entries) <= len(blob) // 8
         # Re-encoding the decoded parts and decoding again is a fixed point:
         # a second pass cannot disagree with the first about what it read.
-        rebuilt = _on_disk_rich(key, entries)
+        rebuilt = on_disk_rich(key, entries, padding_bytes=_PADDING_BYTES)
         again = _rich_header_parts_from_dos_stub(rebuilt)
         if _MARKER not in rebuilt[4 + _PADDING_BYTES : -8]:
             assert again == (key, entries)
@@ -105,7 +84,7 @@ def test_decoder_declines_or_returns_re_encodable_parts(noise: bytes, stub: byte
 
 @settings(max_examples=200, deadline=None)
 @given(_key, _entries)
-def test_encoded_header_layout_is_canonical(key: int, entries: list[tuple[int, int]]) -> None:
+def test_encoded_header_layout_is_canonical(key: int, entries: list[tuple[int, int]]) -> None:  # type: ignore[misc]
     blob = rich_header_bytes_from_parts(key, entries)
     assert blob.startswith(b"DanS")
     assert blob[-8:-4] == _MARKER

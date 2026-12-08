@@ -15,6 +15,7 @@ source selection only walks existing files, so the entry would stay unseen.
 ``rebrew orphans drop`` removes one VA's block on demand.
 """
 
+lazy import unicodedata
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 lazy from typing import Any
@@ -67,11 +68,9 @@ def snapshot_prune_targets(cfg: Any, store_names: Sequence[str]) -> list[Path]:
     from rebrew.metadata.sqlite import (
         DATABASE_FILENAME,
         preserve_prune_snapshot,
-        rotate_preserved_copy,
-        snapshot_metadata_database,
+        preserve_sqlite_before_prune,
     )
     from rebrew.metadata.storage import metadata_store
-    from rebrew.utils import atomic_write_bytes
 
     metadata_dir = Path(cfg.metadata_dir)
     root = Path(cfg.root)
@@ -84,19 +83,63 @@ def snapshot_prune_targets(cfg: Any, store_names: Sequence[str]) -> list[Path]:
             if not location.is_file() or location in seen_db:
                 continue
             seen_db.add(location)
-            dest = location.with_name(location.name + ".before-prune")
-            previous = dest.read_bytes() if dest.is_file() else None
-            fresh_bytes = snapshot_metadata_database(location.parent, dest).read_bytes()
-            if previous is not None and previous != fresh_bytes:
-                rotate_preserved_copy(dest, previous)
-                atomic_write_bytes(dest, fresh_bytes, mode=0o444)
-            taken.append(dest)
+            taken.append(preserve_sqlite_before_prune(location))
             continue
         data = store.snapshot()
         if data is None:
             continue
         taken.append(preserve_prune_snapshot(root, metadata_dir / name, data))
     return taken
+
+
+def _snapshot_documents(cfg: Any, store_name: str) -> list[dict[str, Any]]:
+    """Parse every pre-delete snapshot :func:`snapshot_prune_targets` kept of *store_name*."""
+    from rebrew.metadata import rendered_toml
+    from rebrew.metadata.sqlite import (
+        SqliteStore,
+        preserved_copies,
+        prune_snapshot_path,
+        read_metadata_database_documents,
+    )
+    from rebrew.metadata.storage import metadata_store
+
+    root = Path(cfg.root)
+    logical = Path(cfg.metadata_dir) / store_name
+    store = metadata_store(logical, root=root)
+    if isinstance(store, SqliteStore):
+        db = store.location
+        snapshots = preserved_copies(db.with_name(db.name + ".before-prune"))
+        docs = (read_metadata_database_documents(s).get(store.key) for s in snapshots)
+        return [doc for doc in docs if doc is not None]
+    return [
+        rendered_toml.loads(s.read_text(encoding="utf-8"))
+        for s in preserved_copies(prune_snapshot_path(root, logical))
+    ]
+
+
+def _block_was_stored(cfg: Any, module: str, va: int) -> bool:
+    """True when a drop or prune snapshot holds *module*'s block at *va*."""
+    from rebrew.metadata.document import parse_metadata_key
+
+    wanted = (unicodedata.normalize("NFC", module), va)
+    return any(
+        parse_metadata_key(str(key)) == wanted
+        for name in ("rebrew-functions.toml", "rebrew-data.toml")
+        for doc in _snapshot_documents(cfg, name)
+        for key in doc
+    )
+
+
+def _support_was_stored(cfg: Any, stored: str, module: str) -> bool:
+    """True when a drop or prune snapshot holds *module*'s purpose of *stored*."""
+    from rebrew.metadata.functions import stored_file_matches
+
+    return any(
+        stored_file_matches(file, stored)
+        and any(preset_module_key(m) == preset_module_key(module) for m in modules)
+        for doc in _snapshot_documents(cfg, "rebrew-functions.toml")
+        for file, modules in doc.get("source", {}).get("files", {}).items()
+    )
 
 
 def find_orphans(
@@ -130,7 +173,9 @@ def find_orphans(
     from rebrew.metadata.functions import load_metadata
 
     live: set[tuple[str, int]] = set()
-    for entry in scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=scanned):
+    for entry in scan_reversed_dir(
+        cfg.reversed_dir, cfg=cfg, inventory_only=True, scanned=scanned, similarity=False
+    ):
         module = getattr(entry, "module", "") or ""
         va = getattr(entry, "va", None)
         if module and va is not None:
@@ -159,7 +204,7 @@ def find_orphans(
     target_module_name = target_module(cfg)
     fn_orphans = [
         (module, va, "rebrew-functions.toml")
-        for (module, va) in sorted(load_metadata(cfg.metadata_dir, deepcopy=False))
+        for (module, va) in sorted(load_metadata(cfg.metadata_dir, deepcopy=False, slim=True))
         if (
             not target_module_name
             or preset_module_key(module) == preset_module_key(target_module_name)
@@ -433,7 +478,8 @@ def prune(
         "  rebrew orphans drop src/shim.c --support --dry-run\n\n"
         "Explicitly selects one row for deletion, even if bound, or with --support the target "
         "module's support-file purpose of FILE, whether or not FILE exists. Remove --dry-run to "
-        "delete it."
+        "delete it. A retry succeeds with dropped: 0 only when a pre-delete snapshot holds the "
+        "row; a row never stored exits 2."
     ),
 )
 def drop(
@@ -465,9 +511,13 @@ def drop(
     fn_hit = bool(get_entry(cfg.metadata_dir, va_int, module))
     data_hit = bool(get_data_entry(cfg.metadata_dir, va_int, module))
     if not fn_hit and not data_hit:
-        # Deleting by id is naturally idempotent: a retry (rerun, replayed
-        # script) finds the block already gone and succeeds with
-        # ``dropped: 0`` instead of failing the retry as an error.
+        # A retry succeeds with ``dropped: 0`` only when a snapshot proves the
+        # block was stored; a mistyped VA must not report success.
+        if not _block_was_stored(cfg, module, va_int):
+            error_exit(
+                f"No metadata block for {module} 0x{va_int:x} — nothing to drop",
+                json_mode=json_output,
+            )
         if json_output:
             json_print({"module": module, "va": f"0x{va_int:x}", "stores": "", "dropped": 0})
         else:
@@ -524,7 +574,12 @@ def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> N
         None,
     )
     if record is None:
-        # Same retry contract as the VA drop above: already gone is success.
+        # Same retry contract as the VA drop above.
+        if not _support_was_stored(cfg, stored, module):
+            error_exit(
+                f"No support-file purpose for {stored} in {module} — nothing to drop",
+                json_mode=json_output,
+            )
         if json_output:
             json_print(
                 {"file": stored, "module": module, "purpose": "", "dropped": 0, "dry_run": dry_run}

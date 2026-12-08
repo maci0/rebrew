@@ -22,18 +22,24 @@ class TestCompleteFunctionValidation:
     @pytest.mark.parametrize(
         ("prefix", "suffix", "name", "reason"),
         [
-            ('#include "untrusted.h"\n', "", "f", "preprocessor"),
-            ("", "\nint other(void) { return 1; }", "f", "exactly one"),
-            ("", "", "different", "expected function"),
-            ("int extra;\n", "", "f", "top-level"),
-            ("", "\nnot C {{{", "f", "syntax"),
+            ('#include "untrusted.h"\n', "", "f", "preprocessor directives are not allowed"),
+            (
+                "",
+                "\nint other(void) { return 1; }",
+                "f",
+                "expected exactly one function definition",
+            ),
+            ("", "", "different", "expected function 'different', got 'f'"),
+            ("int extra;\n", "", "f", "unexpected top-level code beside the function"),
+            ("", "\nnot C {{{", "f", "C syntax contains parser errors"),
         ],
     )
     def test_large_body_retains_structural_and_identity_checks(
         self, prefix: str, suffix: str, name: str, reason: str
     ) -> None:
-        error = function_source_error(prefix + _large_body() + suffix, expect_name=name)
-        assert error is not None and reason in error
+        # Exact equality, not substring: a wrong-branch error that merely
+        # mentions the reason word would pass a membership check.
+        assert function_source_error(prefix + _large_body() + suffix, expect_name=name) == reason
 
     def test_oversized_seed_is_rejected_before_the_parser(
         self, monkeypatch: pytest.MonkeyPatch
@@ -74,7 +80,9 @@ class TestCompleteFunctionValidation:
         "declaration", ["int shadow;", "int shadow=7;", "extern int shadow=7;"]
     )
     def test_extra_storage_requires_ownership_review(self, declaration: str) -> None:
-        error = function_source_error(
-            declaration + "int f(void) { return 0; }", allow_declarations=True
+        assert (
+            function_source_error(
+                declaration + "int f(void) { return 0; }", allow_declarations=True
+            )
+            == "additional storage definitions are not allowed; use extern declarations"
         )
-        assert error is not None and "storage definitions" in error

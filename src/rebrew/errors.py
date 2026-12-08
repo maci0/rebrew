@@ -38,6 +38,7 @@ the defaults do not add empty keys to a serialized error.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, override
@@ -57,10 +58,8 @@ if TYPE_CHECKING:
     from rebrew.compiler.compile import CompareResultError as CompareResultError
     from rebrew.compiler.delphi16 import Delphi16Error as Delphi16Error
     from rebrew.compiler.dosbox import DosboxError as DosboxError
-    from rebrew.compiler.msvc16 import Msvc16Error as Msvc16Error
     from rebrew.compiler.recompile_client import RecompileError as RecompileError
     from rebrew.compiler.recompile_client import RecompileErrorKind as RecompileErrorKind
-    from rebrew.compiler.tc16 import Tc16Error as Tc16Error
     from rebrew.compiler.toolchain import CompilerNotOffered as CompilerNotOffered
     from rebrew.compiler.toolchain import ToolchainError as ToolchainError
     from rebrew.compiler.toolchain import ToolchainErrorKind as ToolchainErrorKind
@@ -128,6 +127,10 @@ def _blank_error(target: type[RebrewError], message: str) -> RebrewError:
     return exc
 
 
+#: Exceptions a parse never turns into a domain refusal: the process is ending.
+EXITS = (KeyboardInterrupt, SystemExit, GeneratorExit)
+
+
 def _json_safe(value: Any, _seen: frozenset[int] = frozenset()) -> Any:
     """Convert paths, mapping keys, and nested containers to JSON-friendly values.
 
@@ -138,6 +141,11 @@ def _json_safe(value: Any, _seen: frozenset[int] = frozenset()) -> Any:
     fields are caller-constructed, so a self-referential one must still
     serialize.
     """
+    # JSON cannot represent inf/nan, and every dumps here forbids them
+    # (allow_nan=False): a non-finite field reads as absent (None), like
+    # the unmeasured values the rest of the codebase maps to None/0.0.
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     if isinstance(value, PurePath):
         return str(value)
     if isinstance(value, Mapping):
@@ -314,7 +322,6 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "MetadataSetError": ("rebrew.metadata_sets", "MetadataSetError"),
     "MetadataStorageError": ("rebrew.metadata.sqlite", "MetadataStorageError"),
     "MetadataUnavailableError": ("rebrew.metadata.sqlite", "MetadataUnavailableError"),
-    "Msvc16Error": ("rebrew.compiler.msvc16", "Msvc16Error"),
     "NeParseError": ("rebrew.formats.ne_loader", "NeParseError"),
     "NoDecompilationError": ("rebrew.c_syntax.struct_recover", "NoDecompilationError"),
     "NotLzexeError": ("rebrew.formats.lzexe", "NotLzexeError"),
@@ -331,7 +338,6 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "SignatureFileError": ("rebrew.library.flirt", "SignatureFileError"),
     "SignatureIndexKeyError": ("rebrew.library.flirt", "SignatureIndexKeyError"),
     "SimilarityUnavailable": ("rebrew.matcher.scoring", "SimilarityUnavailable"),
-    "Tc16Error": ("rebrew.compiler.tc16", "Tc16Error"),
     "ToolchainError": ("rebrew.compiler.toolchain", "ToolchainError"),
     "UnshareError": ("rebrew.compiler.unshare", "UnshareError"),
     "UnsupportedBinaryFormat": ("rebrew.formats.binary_loader", "UnsupportedBinaryFormat"),
@@ -389,9 +395,7 @@ def __getattr__(name: str) -> object:
 
 
 def __dir__() -> list[str]:
-    return sorted(
-        list(globals().keys()) + list(_LAZY_ERRORS.keys()) + list(_LAZY_ERROR_KINDS.keys())
-    )
+    return sorted(globals().keys() | _LAZY_ERRORS.keys() | _LAZY_ERROR_KINDS.keys())
 
 
 __all__ = [
@@ -428,7 +432,6 @@ __all__ = [
     "MetadataSetError",
     "MetadataStorageError",
     "MetadataUnavailableError",
-    "Msvc16Error",
     "NeParseError",
     "NoDecompilationError",
     "NotLzexeError",
@@ -450,7 +453,6 @@ __all__ = [
     "SignatureIndexKeyError",
     "SimilarityUnavailable",
     "SourceRefusal",
-    "Tc16Error",
     "ToolchainError",
     "ToolchainErrorKind",
     "UnboundVaError",

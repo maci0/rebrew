@@ -159,19 +159,26 @@ class TestPragmaMutations:
         assert quick_validate(out)
 
     def test_add_optimize_letters_and_modes(self) -> None:
-        """'' / 'y' / 'g' turn OFF; 's' / 't' / 'a' turn ON."""
+        """'' / 'y' / 'g' turn OFF; 's' / 't' / 'a' turn ON.
+
+        Collect across seeds: a per-seed or-chain passes if the mutator
+        always emits one alternative (e.g. always ``"", off``), leaving
+        the other letters/modes unproven. Pin the reachable set exactly.
+        """
+        allowed = {
+            '#pragma optimize("", off)',
+            '#pragma optimize("y", off)',
+            '#pragma optimize("g", off)',
+            '#pragma optimize("s", on)',
+            '#pragma optimize("t", on)',
+            '#pragma optimize("a", on)',
+        }
+        seen: set[str] = set()
         for seed in range(50):
             out = mut_add_optimize_pragma(self.SRC, random.Random(seed))
             assert out is not None
-            opening = out.splitlines()[0]
-            assert (
-                '"", off' in opening
-                or '"y", off' in opening
-                or '"g", off' in opening
-                or '"s", on' in opening
-                or '"t", on' in opening
-                or '"a", on' in opening
-            ), opening
+            seen.add(out.splitlines()[0])
+        assert seen == allowed, f"missing={allowed - seen} extra={seen - allowed}"
 
     def test_add_optimize_reaches_the_aliasing_letter(self) -> None:
         """``"a"`` (assume no aliasing) is the only lever for a transposed
@@ -596,12 +603,23 @@ class TestMaterializeConstant:
         assert quick_validate(out)
 
     def test_width_follows_the_literal(self) -> None:
+        # Anchored declaration line, not a type substring: "int _mk_" also
+        # matches the tail of "unsigned int _mk_", so a width regression
+        # passed the old checks.  The _mk_ suffix is rng-drawn; pin the
+        # type, the literal, and the use together.
+        import re
+
         small = mut_materialize_constant("int f(int x) {\n    return x & 0xff;\n}\n", _rng())
-        assert small is not None and "unsigned char _mk_" in small
+        assert small is not None
+        assert re.search(r"(?m)^    unsigned char _mk_\d+ = 0xff;\n    return x & _mk_\d+;$", small)
         mid = mut_materialize_constant("int f(int x) {\n    return x & 0xffff;\n}\n", _rng())
-        assert mid is not None and "unsigned short _mk_" in mid
+        assert mid is not None
+        assert re.search(
+            r"(?m)^    unsigned short _mk_\d+ = 0xffff;\n    return x & _mk_\d+;$", mid
+        )
         wide = mut_materialize_constant("int f(int x) {\n    return x & 0x10000;\n}\n", _rng())
-        assert wide is not None and "int _mk_" in wide
+        assert wide is not None
+        assert re.search(r"(?m)^    int _mk_\d+ = 0x10000;\n    return x & _mk_\d+;$", wide)
 
     def test_skips_case_labels(self) -> None:
         src = "int f(int x) {\n    switch (x) { case 0x10: return 2; }\n    return 0;\n}\n"
@@ -737,13 +755,18 @@ class TestPopulationDiversity:
 
 
 class TestCrossover:
-    def test_basic(self) -> None:
-        p1 = "int f(int a) {\n  a = 1;\n  return a;\n}"
-        p2 = "int f(int a) {\n  a = 2;\n  return a;\n}"
-        child = crossover(p1, p2, _rng())
-        assert "int" in child
-        assert "return" in child
-        assert "f(" in child
+    def test_hybrid_from_shared_lines(self) -> None:
+        # Shared middle lines give an interior cut: a hybrid takes the head
+        # from p1 and the tail from p2. Substring checks (`"int" in child`)
+        # hold for either parent unchanged; membership in {p1, p2, hybrid}
+        # plus the hybrid actually occurring over fixed seeds does not.
+        p1 = "int f(int a) {\n  a = 1;\n  c1();\n  c2();\n  t = 1;\n  return a;\n}"
+        p2 = "int f(int a) {\n  a = 2;\n  c1();\n  c2();\n  t = 2;\n  return a;\n}"
+        hybrid = "int f(int a) {\n  a = 1;\n  c1();\n  c2();\n  t = 2;\n  return a;\n}"
+        children = {crossover(p1, p2, random.Random(seed)) for seed in range(20)}
+        assert children <= {p1, p2, hybrid}, children
+        assert hybrid in children, children
+        assert all(quick_validate(child) for child in children)
 
     def test_empty_parent(self) -> None:
         result = crossover("", "int f() { return 1; }", _rng())
@@ -820,29 +843,31 @@ class TestBoolToggle:
 
 
 class TestSwapOperands:
-    def test_swap_eq(self) -> None:
-        result = mut_swap_eq_operands("if (a == b)", _rng())
-        assert result == "if (b == a)"
-
-    def test_swap_ne(self) -> None:
-        result = mut_swap_ne_operands("if (a != b)", _rng())
-        assert result == "if (b != a)"
+    @pytest.mark.parametrize(
+        ("mutate", "src", "expected"),
+        [
+            (mut_swap_eq_operands, "if (a == b)", "if (b == a)"),
+            (mut_swap_ne_operands, "if (a != b)", "if (b != a)"),
+        ],
+    )
+    def test_swap(self, mutate, src: str, expected: str) -> None:
+        assert mutate(src, _rng()) == expected
 
 
 class TestSwapLogical:
-    def test_swap_or(self) -> None:
-        result = mut_swap_or_operands("x = a || b;", _rng())
-        assert result == "x = b || a;"
+    @pytest.mark.parametrize(
+        ("mutate", "src", "expected"),
+        [
+            (mut_swap_or_operands, "x = a || b;", "x = b || a;"),
+            (mut_swap_and_operands, "x = a && b;", "x = b && a;"),
+        ],
+    )
+    def test_swap(self, mutate, src: str, expected: str) -> None:
+        assert mutate(src, _rng()) == expected
 
-    def test_swap_and(self) -> None:
-        result = mut_swap_and_operands("x = a && b;", _rng())
-        assert result == "x = b && a;"
-
-    def test_no_or(self) -> None:
-        assert mut_swap_or_operands("no logical ops", _rng()) is None
-
-    def test_no_and(self) -> None:
-        assert mut_swap_and_operands("no logical ops", _rng()) is None
+    @pytest.mark.parametrize("mutate", [mut_swap_or_operands, mut_swap_and_operands])
+    def test_no_match(self, mutate) -> None:
+        assert mutate("no logical ops", _rng()) is None
 
 
 class TestReturnGoto:
@@ -903,7 +928,7 @@ class TestReorderDeclarations:
 
 
 class TestSwapIfElse:
-    def test_basic(self) -> None:
+    def test_swaps_branches_and_negates_condition(self) -> None:
         src = "if (x > 0) {\n  a = 1;\n} else {\n  a = 2;\n}"
         result = mut_swap_if_else(src, _rng())
         assert result == "if (!(x > 0)) {\n  a = 2;\n} else {\n  a = 1;\n}"
@@ -1172,7 +1197,7 @@ class TestComparisonBoundary:
 
 
 class TestFlattenNestedIf:
-    def test_basic(self) -> None:
+    def test_merges_nested_ifs_with_and(self) -> None:
         src = "if (a) {\n    if (b) {\n        x = 1;\n    }\n}"
         result = mut_merge_nested_ifs(src, _rng())
         assert result is not None
@@ -1189,21 +1214,23 @@ class TestFlattenNestedIf:
 
 
 class TestExtractElseBody:
-    def test_basic(self) -> None:
-        src = "if (cond) {\n    a = 1;\n} else {\n    b = 2;\n}"
+    # The if is the function's last statement: the added return only replaces
+    # falling off the end (see test_code_after_the_if_still_runs_after_the_else_body).
+    def test_extracts_else_body_when_condition_false(self) -> None:
+        src = "int f(int cond) {\nif (cond) {\n    a = 1;\n} else {\n    b = 2;\n}\n}"
         result = mut_extract_else_body(src, _rng())
         assert result is not None
         assert "if (!(cond))" in result, result
         assert "return 0;" in result
 
     def test_negated_cond_simplifies(self) -> None:
-        src = "if (!flag) {\n    a = 1;\n} else {\n    b = 2;\n}"
+        src = "int f(int flag) {\nif (!flag) {\n    a = 1;\n} else {\n    b = 2;\n}\n}"
         result = mut_extract_else_body(src, _rng())
         assert result is not None
         # Negation cancels: !(!flag) -> flag. Require the cancelled form,
         # not a bare identifier that also occurs in (unmutated) src.
         assert "if (flag)" in result, result
-        assert "!flag" not in result.split("\n")[0], result
+        assert "!flag" not in result.split("\n")[1], result
 
     def test_no_else(self) -> None:
         # No else clause — should return None
@@ -1214,6 +1241,25 @@ class TestExtractElseBody:
         # else-if should not be extracted
         src = "if (a) { x = 1; } else if (b) { x = 2; }"
         assert mut_extract_else_body(src, _rng()) is None
+
+    def test_code_after_the_if_still_runs_after_the_else_body(self) -> None:
+        """An early return after B would skip ``a += 3``: refuse."""
+        src = (
+            "int f(int c) {\n    if (c) {\n        a = 1;\n    } else {\n        b = 2;\n"
+            "    }\n    a += 3;\n    return a;\n}"
+        )
+        assert mut_extract_else_body(src, _rng()) is None
+
+    def test_returning_else_body_needs_no_added_return(self) -> None:
+        src = (
+            "int f(int c) {\n    if (c) {\n        a = 1;\n    } else {\n        return b;\n"
+            "    }\n    a += 3;\n    return a;\n}"
+        )
+        result = mut_extract_else_body(src, _rng())
+        assert result == (
+            "int f(int c) {\n    if (!(c)) {\n        return b;\n    \n    }\n        a = 1;\n"
+            "    \n    a += 3;\n    return a;\n}"
+        ), result
 
     def test_void_function_uses_bare_return(self) -> None:
         """A void function cannot compile `return 0;` — the early exit must
@@ -1226,7 +1272,7 @@ class TestExtractElseBody:
         assert quick_validate(result)
 
     def test_pointer_function_returns_null(self) -> None:
-        src = "int * f(int c) { if (c) { a = 1; } else { b = 2; } return p; }"
+        src = "int * f(int c) { if (c) { a = 1; } else { b = 2; } }"
         result = mut_extract_else_body(src, _rng())
         assert result is not None
         assert "return NULL;" in result
@@ -1254,7 +1300,7 @@ class TestExtractElseBody:
 
 
 class TestForToWhile:
-    def test_basic(self) -> None:
+    def test_for_becomes_while(self) -> None:
         src = "for (i = 0; i < n; i++) {\n    x = x + 1;\n}"
         result = mut_for_to_while(src, _rng())
         assert result is not None
@@ -1274,12 +1320,13 @@ class TestForToWhile:
 
 
 class TestWhileToFor:
-    def test_basic(self) -> None:
+    def test_while_becomes_for(self) -> None:
         src = "while (i < n) {\n    x = x + 1;\n}"
         result = mut_while_to_for(src, _rng())
-        assert result is not None
-        assert "for" in result
-        assert "i < n" in result
+        # Exact: `"for" in result` passed on the unchanged input's sibling
+        # text and `"i < n" in result` on the input itself — a mutant that
+        # returned src unchanged would pass both.
+        assert result == "for (; i < n; ) {\n    x = x + 1;\n}"
 
     def test_no_match(self) -> None:
         assert mut_while_to_for("x = 1;", _rng()) is None
@@ -1292,13 +1339,12 @@ class TestWhileToFor:
 
 
 class TestIfToTernary:
-    def test_basic(self) -> None:
+    def test_if_else_becomes_ternary(self) -> None:
         src = "if (flag)\n    x = 1;\nelse\n    x = 0;"
         result = mut_if_to_ternary(src, _rng())
-        assert result is not None
-        assert "?" in result
-        assert ":" in result
-        assert "x =" in result
+        # Exact: `":" in result` / `"x =" in result` hold on the input
+        # itself; only the ternary shape proves the conversion ran.
+        assert result == "x = (flag) ? 1 : 0;"
 
     def test_no_match(self) -> None:
         # Different variables on each side — shouldn't match
@@ -1306,21 +1352,19 @@ class TestIfToTernary:
 
 
 class TestTernaryToIf:
-    def test_basic(self) -> None:
+    def test_ternary_becomes_if_else(self) -> None:
         src = "x = (flag) ? 1 : 0;"
         result = mut_ternary_to_if(src, _rng())
-        assert result is not None
-        assert "if" in result
-        assert "else" in result
-        assert "x = 1;" in result
-        assert "x = 0;" in result
+        # Exact: `x = 1;`/`x = 0;` substrings alone would pass for a mutant
+        # emitting `if (flag) x = 1; else x = 1;` (wrong false branch).
+        assert result == "if ((flag))\n        x = 1;\n    else\n        x = 0;"
 
     def test_no_match(self) -> None:
         assert mut_ternary_to_if("x = 42;", _rng()) is None
 
 
 class TestHoistReturn:
-    def test_basic(self) -> None:
+    def test_hoists_final_return(self) -> None:
         # Only the function's FINAL statement is hoisted (goto end must not
         # skip any code), and the temp is declared (it used to emit an
         # undeclared retval that never compiled).
@@ -1356,7 +1400,7 @@ class TestHoistReturn:
 
 
 class TestSinkReturn:
-    def test_basic(self) -> None:
+    def test_sinks_return_into_branches(self) -> None:
         src = "int f() {\n    ret = 0;\n    goto end;\n    ret = 1;\nend:\n    return ret;\n}"
         result = mut_sink_return(src, _rng())
         assert result is not None
@@ -1379,7 +1423,7 @@ class TestSinkReturn:
 
 
 class TestSwapAdjacentStmts:
-    def test_basic(self) -> None:
+    def test_swaps_adjacent_statements(self) -> None:
         src = "void f() {\n    a = 1;\n    b = 2;\n}"
         result = mut_swap_adjacent_stmts(src, _rng())
         assert result is not None
@@ -1403,22 +1447,22 @@ class TestSwapAdjacentStmts:
 
 
 class TestGuardClause:
-    def test_basic(self) -> None:
+    def test_hoists_early_return_as_guard(self) -> None:
         src = "int f() {\n    if (x) {\n        y = 1;\n        return 1;\n    }\n    return 0;\n}"
         result = mut_guard_clause(src, _rng())
-        assert result is not None
-        # Seeded form is if (!(x)); `!x` alone would also match a mutant
-        # that negates without parenthesizing a compound condition.
-        assert "if (!(x))" in result, result
-        assert "return 0;" in result
-        assert "return 1;" in result
+        # Exact: `return 0;`/`return 1;` in result holds on the input too;
+        # a mutant negating the condition without hoisting the early return
+        # (inverted semantics) would pass the substring checks.
+        assert result == ("int f() {\n    if (!(x)) return 0;\n    y = 1;\n    return 1;\n}"), (
+            result
+        )
 
     def test_no_match(self) -> None:
         assert mut_guard_clause("x = 1;", _rng()) is None
 
 
 class TestInvertLoopDirection:
-    def test_basic(self) -> None:
+    def test_inverts_up_loop_to_down(self) -> None:
         src = "void f() { for (i = 0; i < n; i++) { body; } }"
         result = mut_invert_loop_direction(src, _rng())
         assert result is not None
@@ -1443,9 +1487,9 @@ class TestCompoundAssignToggle:
     def test_no_match(self) -> None:
         assert mut_compound_assign_toggle("x = 5;", _rng()) is None
 
-    def test_subtraction_multiterm_rejected(self) -> None:
-        """x -= y - z != x = x - y - z — non-commutative operator with multi-term RHS."""
-        assert mut_compound_assign_toggle("x -= y - z;", _rng()) is None
+    def test_subtraction_multiterm_grouped(self) -> None:
+        """x -= y - z is x = x - (y - z); x = x - y - z is (x - y) - z, no compound form."""
+        assert mut_compound_assign_toggle("x -= y - z;", _rng()) == "x = x - (y - z);"
         assert mut_compound_assign_toggle("x = x - y - z;", _rng()) is None
 
     def test_simple_subtraction_allowed(self) -> None:
@@ -1533,9 +1577,9 @@ class TestNegateCondition:
     def test_remove_negation(self) -> None:
         src = "if (!(a > b)) {}"
         result = mut_negate_condition(src, _rng())
-        assert result is not None
-        assert "a > b" in result
-        assert "!(" not in result
+        # Exact: `"a > b" in result` also holds on the input; a mutant that
+        # returned src minus only the `!(` opener would pass both checks.
+        assert result == "if (a > b) {}"
 
     def test_no_match(self) -> None:
         assert mut_negate_condition("x = 1;", _rng()) is None
@@ -1564,7 +1608,7 @@ class TestNegateCondition:
 
 
 class TestWhileToGotoLoop:
-    def test_basic(self) -> None:
+    def test_while_becomes_goto_loop(self) -> None:
         src = "void f() { while (i < n) {\n    x = x + 1;\n} }"
         result = mut_while_to_goto_loop(src, _rng())
         assert result is not None
@@ -1579,13 +1623,20 @@ class TestWhileToGotoLoop:
     def test_preserves_body(self) -> None:
         src = "void f() { while (cond) {\n    foo();\n    bar();\n} }"
         result = mut_while_to_goto_loop(src, _rng())
+        # Exact: substring checks alone pass on the unchanged input, so a
+        # mutant returning src would keep the body asserts while never
+        # converting the loop to gotos (sibling test above pins the
+        # goto shape, but this case must not pass over identity output).
         assert result is not None
+        assert result != src, result
+        assert "while" not in result, result
         assert "foo()" in result
         assert "bar()" in result
+        assert result.index("foo()") < result.index("bar()"), result
 
 
 class TestInjectDummyVar:
-    def test_basic(self) -> None:
+    def test_injects_dummy_variable(self) -> None:
         src = "int f() {\n    return 0;\n}"
         result = mut_inject_dummy_var(src, _rng())
         assert result is not None
@@ -1597,7 +1648,7 @@ class TestInjectDummyVar:
 
 
 class TestInjectDummyArray:
-    def test_basic(self) -> None:
+    def test_injects_dummy_array(self) -> None:
         src = "int f() {\n    return 0;\n}"
         result = mut_inject_dummy_array(src, _rng())
         assert result is not None
@@ -1624,20 +1675,21 @@ class TestInjectDummyArray:
 
 
 class TestScopeVariable:
-    def test_basic(self) -> None:
+    def test_scopes_variable_in_block(self) -> None:
         src = "int f() {\n    int x;\n    x = 5;\n    return x;\n}"
         result = mut_scope_variable(src, _rng())
-        assert result is not None
-        assert "{" in result
-        assert "int x" in result
-        assert "x = 5" in result
+        # Exact: every substring below already occurs in src, so an
+        # identity mutant passed all three; pin the scoped block shape.
+        assert result == (
+            "int f() {\n    {\n        int x;\n        x = 5;\n    }\n    return x;\n}"
+        )
 
     def test_no_match(self) -> None:
         assert mut_scope_variable("// no function", _rng()) is None
 
 
 class TestArrayToPtrArith:
-    def test_basic(self) -> None:
+    def test_array_index_becomes_pointer_arith(self) -> None:
         src = "x = arr[i];"
         assert mut_array_to_ptr_arith(src, _rng()) == "x = *(arr + i);"
 
@@ -1654,7 +1706,7 @@ class TestArrayToPtrArith:
 
 
 class TestPtrArithToArray:
-    def test_basic(self) -> None:
+    def test_pointer_arith_becomes_array_index(self) -> None:
         src = "x = *(p + i);"
         assert mut_ptr_arith_to_array(src, _rng()) == "x = p[i];"
 
@@ -1668,7 +1720,7 @@ class TestPtrArithToArray:
 
 
 class TestDecoupleIndexMath:
-    def test_basic(self) -> None:
+    def test_decoupled_index_temp_declared(self) -> None:
         # Real GA input is a full function (mutate_code passes the body with
         # its function_definition); the temp declaration is hoisted to the top.
         src = "int f(int *arr, int i) {\n    x = arr[i * 4];\n    return x;\n}"
@@ -1689,7 +1741,7 @@ class TestDecoupleIndexMath:
 
 
 class TestPreinitByteLoad:
-    def test_basic(self) -> None:
+    def test_byte_load_splits_declaration(self) -> None:
         src = "char c = *ptr;"
         # Pre-init splits decl from load; exact form pins the widened decl
         # and the separate load assignment, not substrings of the input.
@@ -1710,7 +1762,7 @@ class TestCastToBitmask:
 
 
 class TestSwapRegisterKeywords:
-    def test_basic(self) -> None:
+    def test_register_moves_to_next_variable(self) -> None:
         src = "int f() {\n    register int a;\n    int b;\n    return a + b;\n}"
         # Exact: "register" in result passed on the unchanged input — the
         # swap must move register from a to b and nowhere else.
@@ -1728,7 +1780,7 @@ class TestSwapRegisterKeywords:
 
 
 class TestAddVolatileIntermediate:
-    def test_basic(self) -> None:
+    def test_adds_volatile_intermediate(self) -> None:
         src = "void f() {\n    x = a + b;\n}"
         assert mut_add_volatile_intermediate(src, _rng()) == (
             "void f() {\n    volatile int _t_3;\n    _t_3 = a + b;\n    x = _t_3;\n}"
@@ -1739,7 +1791,7 @@ class TestAddVolatileIntermediate:
 
 
 class TestReorderRegisterVars:
-    def test_basic(self) -> None:
+    def test_reorders_register_variables(self) -> None:
         src = "int f() {\n    register int a;\n    register int b;\n    return a + b;\n}"
         result = mut_reorder_register_vars(src, _rng())
         assert result is not None
@@ -1782,24 +1834,42 @@ void f(int uMsg) {
 
 
 class TestReorderSwitchCases:
-    def test_basic(self) -> None:
+    def test_reorders_switch_cases(self) -> None:
         result = mut_reorder_switch_cases(SWITCH_SOURCE, _rng())
+        # Order matters: presence + ``!=`` passed for a whitespace-only
+        # rewrite that never moved a case. _rng() is seeded, so the
+        # case-label order is pinned exactly (seen from the implementation).
         assert result is not None
         assert result != SWITCH_SOURCE
-        assert "WM_COMMAND" in result
-        assert "WM_INITDIALOG" in result
-        assert "WM_INITMENU" in result
+        labels = [
+            line.strip() for line in result.splitlines() if "case " in line or "default:" in line
+        ]
+        assert labels == [
+            "case WM_INITDIALOG:",
+            "case WM_COMMAND:",
+            "case WM_INITMENU:",
+            "default:",
+        ], result
 
     def test_no_match_single_case(self) -> None:
         src = "void f(int x) { switch(x) { case 1: break; } }"
         assert mut_reorder_switch_cases(src, _rng()) is None
+
+    def test_fallthrough_cases_stay_in_place(self) -> None:
+        """Case 1 falls into case 2: moving either changes what x == 1 runs."""
+        src = (
+            "void f(int x) { switch(x) { case 1: y += 1; case 2: y += 2; break; "
+            "case 3: y = 3; break; } }"
+        )
+        for seed in range(16):
+            assert mut_reorder_switch_cases(src, random.Random(seed)) is None
 
     def test_no_switch(self) -> None:
         assert mut_reorder_switch_cases("int f() { return 0; }", _rng()) is None
 
 
 class TestSwitchToIfChain:
-    def test_basic(self) -> None:
+    def test_switch_becomes_if_chain(self) -> None:
         result = mut_switch_to_if_chain(SWITCH_SOURCE, _rng())
         assert result is not None
         assert "switch" not in result
@@ -1818,12 +1888,17 @@ class TestSwitchToIfChain:
 
 
 class TestSplitSwitch:
-    def test_basic(self) -> None:
-        result = mut_split_switch(SWITCH_SOURCE, _rng())
+    def test_splits_switch_once(self) -> None:
+        source = SWITCH_SOURCE.replace("WM_COMMAND", "1").replace("WM_INITDIALOG", "2")
+        result = mut_split_switch(source.replace("WM_INITMENU", "3"), _rng())
         assert result is not None
         assert result.count("switch") == 2
         assert "if (" in result
         assert "else" in result
+
+    def test_named_case_values_refused(self) -> None:
+        """The ``<=`` pivot needs values it can order; names are not read."""
+        assert mut_split_switch(SWITCH_SOURCE, _rng()) is None
 
     def test_needs_three_cases(self) -> None:
         two_case = "void f(int x) { switch(x) { case 1: break; case 2: break; } }"
@@ -1834,11 +1909,22 @@ class TestSplitSwitch:
 
 
 class TestMoveSwitchDefault:
-    def test_basic(self) -> None:
+    def test_moves_switch_default(self) -> None:
         result = mut_move_switch_default(SWITCH_SOURCE, _rng())
+        # Position, not presence: "default" occurs in the input too, so
+        # a whitespace-only rewrite passed. Default must now lead.
         assert result is not None
-        assert "default" in result
         assert result != SWITCH_SOURCE
+        labels = [
+            line.strip() for line in result.splitlines() if "case " in line or "default:" in line
+        ]
+        assert labels[0] == "default:", result
+        assert set(labels) == {
+            "case WM_COMMAND:",
+            "case WM_INITDIALOG:",
+            "case WM_INITMENU:",
+            "default:",
+        }, result
 
     def test_no_default(self) -> None:
         no_default = "void f(int x) { switch(x) { case 1: break; case 2: break; } }"
@@ -1849,7 +1935,7 @@ class TestMoveSwitchDefault:
 
 
 class TestIfChainToSwitch:
-    def test_basic(self) -> None:
+    def test_if_chain_becomes_switch(self) -> None:
         if_chain = "void f(int x) { if (x == 1) { return 1; } else if (x == 2) { return 2; } else { return 3; } }"
         result = mut_if_chain_to_switch(if_chain, _rng())
         assert result is not None
@@ -1862,7 +1948,7 @@ class TestIfChainToSwitch:
 
 
 class TestSwitchAddExplicitDefault:
-    def test_basic(self) -> None:
+    def test_adds_explicit_default(self) -> None:
         no_default = "void f(int x) { switch(x) { case 1: break; case 2: break; } }"
         result = mut_switch_add_explicit_default(no_default, _rng())
         assert result is not None
@@ -1877,7 +1963,7 @@ class TestSwitchAddExplicitDefault:
 
 
 class TestWrapInElse:
-    def test_basic(self) -> None:
+    def test_wraps_fallthrough_return_in_else(self) -> None:
         ret_early = "void f(int x) { if (x) { return 1; } return 0; }"
         result = mut_wrap_in_else(ret_early, _rng())
         assert result is not None
@@ -1890,7 +1976,7 @@ class TestWrapInElse:
 
 
 class TestSwitchBreakToReturn:
-    def test_basic(self) -> None:
+    def test_switch_break_becomes_return(self) -> None:
         with_break = "int f(int x) { switch(x) { case 1: break; } return 0; }"
         result = mut_switch_break_to_return(with_break, _rng())
         assert result is not None
@@ -1903,7 +1989,7 @@ class TestSwitchBreakToReturn:
 
 
 class TestSplitAndCondition:
-    def test_basic(self) -> None:
+    def test_and_condition_splits_into_nested_ifs(self) -> None:
         src = "if (a && b) {\n    x = 1;\n}"
         res = mut_split_and_condition(src, _rng())
         assert res is not None
@@ -1915,7 +2001,7 @@ class TestSplitAndCondition:
 
 
 class TestSplitOrCondition:
-    def test_basic(self) -> None:
+    def test_or_condition_splits_into_else_if(self) -> None:
         src = "if (a || b) {\n    x = 1;\n}"
         res = mut_split_or_condition(src, _rng())
         assert res is not None
@@ -1927,7 +2013,7 @@ class TestSplitOrCondition:
 
 
 class TestMergeNestedIfs:
-    def test_basic(self) -> None:
+    def test_merges_nested_ifs(self) -> None:
         src = "void f() { if (a) {\n    if (b) {\n        x = 1;\n    }\n} }"
         res = mut_merge_nested_ifs(src, _rng())
         assert res is not None
@@ -1935,7 +2021,7 @@ class TestMergeNestedIfs:
 
 
 class TestExtractConditionToVar:
-    def test_basic(self) -> None:
+    def test_extracts_condition_to_temp(self) -> None:
         src = "int f(int a, int b) {\n    if (a == b) {\n        x = 1;\n    }\n}"
         res = mut_extract_condition_to_var(src, _rng())
         assert res is not None
@@ -1944,7 +2030,7 @@ class TestExtractConditionToVar:
 
 
 class TestLoopConditionExtraction:
-    def test_basic(self) -> None:
+    def test_loop_condition_becomes_break_guard(self) -> None:
         src = "while (a < b) {\n    x = 1;\n}"
         res = mut_loop_condition_extraction(src, _rng())
         assert res is not None
@@ -1953,7 +2039,7 @@ class TestLoopConditionExtraction:
 
 
 class TestExtractArgsToTemps:
-    def test_basic(self) -> None:
+    def test_extracts_complex_arg_to_temp(self) -> None:
         src = "void f() { foo(a + b + c); }"
         res = mut_extract_complex_args(src, _rng())
         assert res is not None
@@ -2101,7 +2187,7 @@ class TestReorderElseIf:
         result = mut_reorder_elseif(src, _rng())
         assert result is not None
         # The swapped second branch is guarded: when both hold, A still wins.
-        assert "if (b && !(a)) { return 2; }" in result
+        assert "if ((b) && !(a)) { return 2; }" in result
         assert "else if (a) { return 1; }" in result
         assert "else { return 3; }" in result
         assert quick_validate(result)
@@ -2112,7 +2198,7 @@ class TestReorderElseIf:
         src = "int f(int a, int b) {\n    if (a) { return 1; } else if (b) { return 2; }\n}"
         result = mut_reorder_elseif(src, _rng())
         assert result is not None
-        assert "if (b && !(a)) { return 2; }" in result
+        assert "if ((b) && !(a)) { return 2; }" in result
         assert "else if (a) { return 1; }" in result
         assert quick_validate(result)
 

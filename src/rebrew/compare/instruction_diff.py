@@ -12,6 +12,7 @@ holding relocation fields names their symbols.
 
 from __future__ import annotations
 
+import bisect
 import functools
 import re
 from typing import Any
@@ -81,14 +82,28 @@ def _tokens(insn: Insn, registers: frozenset[str]) -> list[tuple[int, int, str, 
         text = match.group()
         if text[0] in "-0123456789":
             out.append((match.start(), match.end(), "immediate", int(text, 0)))
-        elif text.lstrip("$%").lower() in registers:
-            out.append((match.start(), match.end(), "register", text.lstrip("$%").lower()))
+        else:
+            lowered = text.lstrip("$%").lower()
+            if lowered in registers:
+                out.append((match.start(), match.end(), "register", lowered))
     return out
 
 
 def _masked(raw: bytes, start: int, relocs: set[int]) -> bytes:
-    """*raw* (at offset *start* of the rebuilt code) with relocation bytes zeroed."""
-    return bytes(0 if start + i in relocs else b for i, b in enumerate(raw))
+    """*raw* (at offset *start* of the rebuilt code) with relocation bytes zeroed.
+
+    Zeroes only the relocation offsets that land in this span instead of
+    rebuilding byte by byte: *relocs* is one function's fields (a handful
+    of 4-byte spans), so the scan is O(relocs), not O(len(raw)).
+    """
+    if not relocs:
+        return raw
+    out = bytearray(raw)
+    end = start + len(raw)
+    for offset in relocs:
+        if start <= offset < end:
+            out[offset - start] = 0
+    return bytes(out)
 
 
 def instruction_diff(
@@ -230,11 +245,13 @@ def instruction_diff(
 
     rebuilt_listing = listing(right, right_spans)
     named = sorted((offset, name) for offset, name in (reloc_symbols or {}).items() if name)
+    named_offsets = [offset for offset, _name in named]
     for insn, entry in zip(right, rebuilt_listing, strict=True):
         start = insn.va - va
-        symbols = [name for offset, name in named if start <= offset < start + insn.size]
-        if symbols:
-            entry["symbols"] = symbols
+        lo = bisect.bisect_left(named_offsets, start)
+        hi = bisect.bisect_left(named_offsets, start + insn.size, lo=lo)
+        if lo < hi:
+            entry["symbols"] = [name for _offset, name in named[lo:hi]]
 
     return {
         "max_bytes": MAX_BYTES,

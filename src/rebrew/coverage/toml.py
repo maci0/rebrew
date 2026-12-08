@@ -11,6 +11,7 @@ headers so they belong to the document root.
 
 import contextlib
 import logging
+import re
 import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -47,11 +48,12 @@ lazy from rebrew.coverage.db import (
 lazy from rebrew.metadata.bindings import FUNCTION_KINDS, SYMBOL_KINDS
 lazy from rebrew.metadata.functions import canonical_status
 lazy from rebrew.utils import (
+    BARE_TOML_KEY_CHARS,
     atomic_write_text,
     clip_span,
     file_lock,
     floor_pct,
-    read_toml_text,
+    load_tomllib,
     toml_safe,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES
@@ -183,10 +185,8 @@ _VERIFY_RESULTS_COLUMNS: tuple[str, ...] = (
     "effective_match",
 )
 
-#: A bare TOML key is these characters only; anything else (``.text``, a
-#: section name with a dot or a space) has to be quoted or the document fails
-#: to parse.
-_BARE_KEY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+# Anything outside ``BARE_TOML_KEY_CHARS`` (``.text``, a section name with a
+# dot or a space) has to be quoted or the document fails to parse.
 # Column names repeat on every row; the bare-key scan was 600k ``all()`` calls
 # per 8000-row render.  ``lru_cache`` bounds it at 4096 keys and is thread-safe,
 # which matters because a dashboard can render two targets at once.
@@ -196,6 +196,9 @@ _BARE_KEY_CACHE_MAX = 4096
 # ---------------------------------------------------------------------------
 # TOML value emission
 # ---------------------------------------------------------------------------
+
+
+_ESCAPE_RE = re.compile(r'[\x00-\x1f\x7f-\uffff"\\]|[^\x00-\uffff]')
 
 
 def _string(value: str) -> str:
@@ -209,17 +212,15 @@ def _string(value: str) -> str:
     # Printable ASCII without quotes or backslashes needs no escaping.
     if not value:
         return '""'
-    for ch in value:
-        code = ord(ch)
-        if code < 0x20 or code >= 0x7F or ch in '"\\':
-            return json.dumps(toml_safe(value), ensure_ascii=False).replace("\x7f", "\\u007f")
-    return '"' + value + '"'
+    if _ESCAPE_RE.search(value) is None:
+        return '"' + value + '"'
+    return json.dumps(toml_safe(value), ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 @lru_cache(maxsize=_BARE_KEY_CACHE_MAX)
 def _key(name: str) -> str:
     """Render a TOML key, bare when it can be and quoted when it cannot."""
-    return name if name and all(ch in _BARE_KEY_CHARS for ch in name) else _string(name)
+    return name if name and all(ch in BARE_TOML_KEY_CHARS for ch in name) else _string(name)
 
 
 def _value(value: Any) -> str:
@@ -229,14 +230,19 @@ def _value(value: Any) -> str:
     list becomes a real array, and a dict becomes a real inline table — this
     writer never emits an array-of-tables for bulk rows.
     """
+    value_type = type(value)
+    if value_type is str:
+        return _string(value)
+    if value_type is int:
+        return str(value)
     if value is None:
         return '""'
-    if isinstance(value, bool):
+    if value_type is bool or isinstance(value, bool):
         # Before the int branch: bool is an int subclass.
         return "true" if value else "false"
     if isinstance(value, int):
         return str(value)
-    if isinstance(value, float):
+    if value_type is float or isinstance(value, float):
         # repr of a Python float is always a TOML float: it carries a '.' or an
         # exponent, or it is one of the three special values, all of which TOML
         # spells the same way Python does.
@@ -248,7 +254,7 @@ def _value(value: Any) -> str:
     if isinstance(value, dict):
         body = ", ".join(f"{_key(str(k))} = {_value(v)}" for k, v in value.items())
         return "{" + body + "}"
-    raise TypeError(f"coverage_toml: no TOML encoding for {type(value).__name__}")
+    raise TypeError(f"coverage_toml: no TOML encoding for {value_type.__name__}")
 
 
 def _kv(key: str, value: Any) -> str:
@@ -273,7 +279,7 @@ def _rows_from(columns: tuple[str, ...], row: tuple[Any, ...]) -> dict[str, Any]
     """
     out = dict(zip(columns, row[1:], strict=True))
     for name in _JSON_COLUMNS:
-        if name in out:
+        if name in out and isinstance(out[name], str):
             out[name] = msgspec.json.decode(out[name])
     return out
 
@@ -283,19 +289,17 @@ def _row_va(row: tuple[Any, ...]) -> Any:
     return row[1]
 
 
-def _json_cell(value: Any) -> str:
-    """JSON text for one row cell, safe for a TOML string on the next write.
-
-    ``msgspec`` refuses lone surrogates (carried by disk-derived names), and
-    the TOML writer would refuse them too; :func:`toml_safe` already maps
-    surrogates to U+FFFD for exactly this boundary.
-    """
-    return msgspec.json.encode(toml_safe(value)).decode("utf-8")
-
-
 # ---------------------------------------------------------------------------
 # Row builders
 # ---------------------------------------------------------------------------
+
+
+def _opt_nonneg_int(value: Any, *, absent: int | None) -> int | None:
+    # bool is an int subclass, so True would land as size=1; a non-int reads
+    # as *absent*, a negative clamps to 0.
+    if isinstance(value, bool) or not isinstance(value, int):
+        return absent
+    return max(0, value)
 
 
 def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]]:
@@ -319,29 +323,10 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
             continue
 
         va_start_text = str(fn.get("vaStart") or f"0x{va_int:08x}")
-        # bool is an int subclass, so True would land as size=1.
-        fn_size = fn.get("size")
-        if isinstance(fn_size, bool) or (fn_size is not None and not isinstance(fn_size, int)):
-            fn_size = None
-        elif isinstance(fn_size, int) and fn_size < 0:
-            fn_size = 0
-        file_off = fn.get("fileOffset")
-        if isinstance(file_off, bool) or (file_off is not None and not isinstance(file_off, int)):
-            file_off = None
-        elif isinstance(file_off, int) and file_off < 0:
-            file_off = 0
-        text_off = fn.get("textOffset")
-        if isinstance(text_off, bool) or (text_off is not None and not isinstance(text_off, int)):
-            text_off = None
-        elif isinstance(text_off, int) and text_off < 0:
-            text_off = 0
-        blocker_delta = fn.get("blockerDelta")
-        if isinstance(blocker_delta, bool) or (
-            blocker_delta is not None and not isinstance(blocker_delta, int)
-        ):
-            blocker_delta = None
-        elif isinstance(blocker_delta, int) and blocker_delta < 0:
-            blocker_delta = 0
+        fn_size = _opt_nonneg_int(fn.get("size"), absent=None)
+        file_off = _opt_nonneg_int(fn.get("fileOffset"), absent=None)
+        text_off = _opt_nonneg_int(fn.get("textOffset"), absent=None)
+        blocker_delta = _opt_nonneg_int(fn.get("blockerDelta"), absent=None)
         fn_marker = str(fn.get("markerType") or "FUNCTION")
         if fn_marker not in SYMBOL_KINDS:
             fn_marker = "FUNCTION"
@@ -366,9 +351,9 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
                 int(bool(fn.get("is_thunk", False))),
                 int(bool(fn.get("is_export", False))),
                 fn.get("sha256"),
-                _json_cell(fn.get("files", [])),
-                _json_cell(fn.get("detected_by", [])),
-                _json_cell(fn.get("size_by_tool", {})),
+                toml_safe(fn.get("files", [])),
+                toml_safe(fn.get("detected_by", [])),
+                toml_safe(fn.get("size_by_tool", {})),
                 text_off,
                 fn.get("blocker", ""),
                 blocker_delta,
@@ -404,11 +389,7 @@ def _global_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]
         if va_int < 0:
             bad_va += 1
             continue
-        g_size = g.get("size")
-        if isinstance(g_size, bool) or not isinstance(g_size, int):
-            g_size = _GLOBAL_DEFAULT_SIZE
-        elif g_size < 0:
-            g_size = 0
+        g_size = _opt_nonneg_int(g.get("size"), absent=_GLOBAL_DEFAULT_SIZE)
         g_status = str(g.get("status") or "").strip().upper()
         if g_status not in GLOBAL_DB_STATUSES:
             g_status = ""
@@ -418,13 +399,13 @@ def _global_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]
                 va_int,
                 str(g.get("name") or ""),
                 str(g.get("decl") or ""),
-                _json_cell(g.get("files", [])),
+                toml_safe(g.get("files", [])),
                 str(g.get("module") or g.get("origin") or ""),
                 g_size,
                 g_status,
-                _json_cell(g.get("owners", [])),
-                _json_cell(g.get("referenced_in", [])),
-                _json_cell(g.get("declared_in", g.get("files", []))),
+                toml_safe(g.get("owners", [])),
+                toml_safe(g.get("referenced_in", [])),
+                toml_safe(g.get("declared_in", g.get("files", []))),
                 str(g.get("storage_kind") or "object"),
                 str(g.get("backing") or ""),
             )
@@ -463,14 +444,13 @@ def _section_document(target_name: str, sec_name: str, sec: dict[str, Any]) -> d
 
 
 def _utc_now(now: datetime | None) -> datetime:
-    """*now* normalized to UTC, or the current instant under ``SOURCE_DATE_EPOCH``."""
+    """*now* normalized to UTC, else :func:`rebrew.utils.wall_clock` (never the build epoch)."""
     if now is not None:
         chosen = now
     else:
-        from rebrew.config import source_date_epoch
+        from rebrew.utils import wall_clock
 
-        epoch = source_date_epoch()
-        chosen = datetime.fromtimestamp(int(epoch), UTC) if epoch is not None else datetime.now(UTC)
+        chosen = wall_clock()
     return chosen.replace(tzinfo=UTC) if chosen.tzinfo is None else chosen.astimezone(UTC)
 
 
@@ -540,7 +520,26 @@ def _merge_history(
     carried_unique: dict[tuple[tuple[str, Any], ...], dict[str, Any]] = {}
     for history_row in carried:
         carried_unique.setdefault(tuple(sorted(history_row.items())), history_row)
-    carried_sorted = sorted(carried_unique.values(), key=_changed_at_instant)
+    # Parse each carried stamp once and reuse it for both the sort and the
+    # replay index below (previously parsed twice per row).
+    carried_indexed = [
+        (_changed_at_instant(history_row), history_row) for history_row in carried_unique.values()
+    ]
+    carried_indexed.sort(key=lambda item: item[0])
+    # Index carried rows by triple with their instants parsed once: the
+    # replay scan below was O(fresh x carried) datetime parses, re-parsing
+    # every carried stamp per fresh delta.
+    carried_by_triple: dict[tuple[Any, Any, Any, Any], list[Any]] = {}
+    for sort_key, history_row in carried_indexed:
+        if sort_key[0] == 1:
+            continue
+        key = (
+            history_row.get("va"),
+            history_row.get("old_status"),
+            history_row.get("new_status"),
+            history_row.get("updated_by"),
+        )
+        carried_by_triple.setdefault(key, []).append(sort_key[1])
     # Exact-row dedup misses a retry stamped at its own instant.  Drop only
     # a fresh delta that repeats a carried triple inside the replay window
     # before it (mirrors metadata status history); carried rows themselves
@@ -548,29 +547,18 @@ def _merge_history(
     # genuine return to an earlier status after the window is a new event.
     for delta in fresh:
         triple = (delta["va"], delta["old_status"], delta["new_status"], delta["updated_by"])
-        replay = False
-        for history_row in carried_sorted:
-            sort_key = _changed_at_instant(history_row)
-            if sort_key[0] == 1:
-                continue
-            if (
-                history_row.get("va"),
-                history_row.get("old_status"),
-                history_row.get("new_status"),
-                history_row.get("updated_by"),
-            ) == triple and 0 <= (
-                now_instant - sort_key[1]
-            ).total_seconds() <= HISTORY_REPLAY_WINDOW_SECONDS:
-                replay = True
-                break
+        replay = any(
+            0 <= (now_instant - instant).total_seconds() <= HISTORY_REPLAY_WINDOW_SECONDS
+            for instant in carried_by_triple.get(triple, [])
+        )
         if not replay:
             carried.append(delta)
     seen: set[tuple[tuple[str, Any], ...]] = set()
     unique: list[dict[str, Any]] = []
     for history_row in carried:
-        key = tuple(sorted(history_row.items()))
-        if key not in seen:
-            seen.add(key)
+        row_key = tuple(sorted(history_row.items()))
+        if row_key not in seen:
+            seen.add(row_key)
             unique.append(history_row)
     unique.sort(key=_changed_at_instant)
     return unique[-HISTORY_RETENTION:]
@@ -651,7 +639,7 @@ def _read_previous(path: Path) -> dict[str, Any]:
     the one that went through a file.
     """
     try:
-        return tomllib.loads(read_toml_text(path))
+        return load_tomllib(path)
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
@@ -1405,14 +1393,12 @@ def _read_document(path: Path, target: str) -> CoverageSnapshot:
     if path.is_symlink():
         raise CoverageTomlError(f"{path}: snapshot is a symlink")
     try:
-        text = read_toml_text(path)
-    except (OSError, UnicodeError) as exc:
-        raise CoverageTomlError(f"{path}: cannot read ({exc})") from exc
-    try:
-        doc = tomllib.loads(text)
+        doc = load_tomllib(path)
     except tomllib.TOMLDecodeError as exc:
         # A file torn by anything other than atomic_write_text lands here too.
         raise CoverageTomlError(f"{path}: malformed TOML ({exc})") from exc
+    except (OSError, UnicodeError) as exc:
+        raise CoverageTomlError(f"{path}: cannot read ({exc})") from exc
     return snapshot_from_document(path, doc, target)
 
 
@@ -1432,7 +1418,9 @@ _ALL_CACHE_LOCK = threading.Lock()
 #: Directories retained at once.  A dashboard process serves one project, and a
 #: batch that walks several still reuses each until the oldest falls out.
 _ALL_CACHE_MAX = 8
-_ALL_CACHE: LRUCache[_CoverageKey, dict[str, CoverageSnapshot]] = LRUCache(maxsize=_ALL_CACHE_MAX)
+_ALL_CACHE: LRUCache[_CoverageKey, Mapping[str, CoverageSnapshot]] = LRUCache(
+    maxsize=_ALL_CACHE_MAX
+)
 #: In-flight directory scans, keyed the same way as ``_ALL_CACHE``.  A miss
 #: parses outside the lock, so without this every request that misses together
 #: re-reads and re-parses the same documents; the dashboard is a
@@ -1523,12 +1511,15 @@ def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int, str], 
     raise CoverageTomlError(f"{db_directory}: coverage directory changed repeatedly during scan")
 
 
-def load_all_coverage_from(db_directory: Path) -> dict[str, CoverageSnapshot]:
+def load_all_coverage_from(db_directory: Path) -> Mapping[str, CoverageSnapshot]:
     """Read every valid portable snapshot from an explicit directory.
 
     Unreadable documents are logged and skipped. Unchanged directories reuse
     the same immutable snapshots. Live project readers use rebrew.coverage.project.
     Concurrent misses for one directory scan it once and share the result.
+    The shared mapping is a :class:`~types.MappingProxyType`: handing the
+    cached ``dict`` itself to concurrent dashboard threads would let one
+    caller's mutation corrupt every other caller's view.
     """
     db_directory = Path(db_directory)
     key = (db_directory, _stat_key(db_directory))
@@ -1565,12 +1556,13 @@ def load_all_coverage_from(db_directory: Path) -> dict[str, CoverageSnapshot]:
                 snapshots[target] = _read_document(path, target)
             except CoverageTomlError as exc:
                 log.warning("coverage_toml: skipping %s: %s", path, exc)
+        published: Mapping[str, CoverageSnapshot] = MappingProxyType(snapshots)
         with _ALL_CACHE_LOCK:
             cached = _ALL_CACHE.get(key)
             if cached is not None:
                 return cached
-            _ALL_CACHE[key] = snapshots
-        return snapshots
+            _ALL_CACHE[key] = published
+        return published
     finally:
         with _ALL_CACHE_LOCK:
             if _ALL_INFLIGHT.get(key) is event:

@@ -61,13 +61,13 @@ class TestModuleKeyRoundTrip:
         from rebrew.metadata.functions import update_field
 
         with pytest.raises(ValueError, match="non-empty module"):
-            update_field(tmp_path, 0x1000, "note", "x", module="")  # type: ignore[arg-type]
+            update_field(tmp_path, 0x1000, "note", "x", module="")
 
     def test_data_store_rejects_an_empty_module(self, tmp_path: object) -> None:
         from rebrew.metadata.data import set_data_field
 
         with pytest.raises(ValueError, match="non-empty module"):
-            set_data_field(tmp_path, 0x1000, "name", "g_x", module="")  # type: ignore[arg-type]
+            set_data_field(tmp_path, 0x1000, "name", "g_x", module="")
 
 
 class TestTunableDefaults:

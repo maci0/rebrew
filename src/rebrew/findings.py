@@ -37,6 +37,8 @@ def find_documented_addresses(
     Defaults to Markdown under the project's docs directory. Explicit paths
     resolve against the project root. Every mention in the inclusive span is
     returned; the selected target does not establish a document's ownership.
+    Raises :class:`ValueError` when *addresses* is empty or holds a negative
+    address, or when *window* or *context* is negative.
     """
     if not addresses or any(va < 0 for va in addresses):
         raise ValueError("give at least one non-negative address")

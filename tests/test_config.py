@@ -88,7 +88,7 @@ def _isolate_config_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # ---------------------------------------------------------------------------
-# resolve_path()
+# resolve_path helper
 # ---------------------------------------------------------------------------
 
 
@@ -144,7 +144,7 @@ class TestResolve:
 
 
 # ---------------------------------------------------------------------------
-# find_root()
+# find_root helper
 # ---------------------------------------------------------------------------
 
 
@@ -216,9 +216,13 @@ class TestArchByteOrder:
         and an arch the tool does not know is little-endian by default."""
         from rebrew.config import arch_is_big_endian
 
-        for arch in ("mips32", "mips64", "ppc32", "ppc64", "sh2"):
+        big_endian = ("mips32", "mips64", "ppc32", "ppc64", "sh2")
+        little_endian = ("x86_32", "x86_64", "arm32", "arm64", "z80", "unknown-arch")
+        assert big_endian and little_endian, "empty arch list would be vacuous"
+        assert not set(big_endian) & set(little_endian), "arch listed as both endians"
+        for arch in big_endian:
             assert arch_is_big_endian(arch) is True, arch
-        for arch in ("x86_32", "x86_64", "arm32", "arm64", "z80", "unknown-arch"):
+        for arch in little_endian:
             assert arch_is_big_endian(arch) is False, arch
 
 
@@ -637,6 +641,34 @@ ignored_symbols = "_bad"
         with pytest.raises(ConfigError, match=r"iat_thunks must be a list"):
             load_config(root)
 
+    @pytest.mark.parametrize(
+        ("key", "target_line", "cache_line"),
+        [
+            ("external_ranges", 'external_ranges = ["0x2000-0x1000"]', ""),
+            ("iat_thunks", 'iat_thunks = ["0xZZ"]', ""),
+            ("r2_bogus_vas", "r2_bogus_vas = [1.5]", ""),
+            ("dll_exports", '[targets.main.dll_exports]\n"nothex" = "f"', ""),
+            ("size_limit_mib", "", 'size_limit_mib = "big"'),
+        ],
+    )
+    def test_malformed_entry_fails_load_as_config_md_says(
+        self, tmp_path: Path, key: str, target_line: str, cache_line: str
+    ) -> None:
+        """Each refusal docs/CONFIG.md lists fails the load (6.116.0 warned and dropped)."""
+        toml = (
+            '[project]\ndefault_target = "main"\n\n'
+            + (f"[cache]\n{cache_line}\n\n" if cache_line else "")
+            + f'[targets.main]\nbinary = "test.exe"\n{target_line}\n'
+        )
+        root = _make_project(tmp_path, toml)
+        with pytest.raises(ConfigError, match=key):
+            load_config(root)
+        config_md = (Path(__file__).resolve().parents[1] / "docs" / "CONFIG.md").read_text(
+            encoding="utf-8"
+        )
+        refusals = config_md.split("A malformed entry fails the config load", 1)[1].split("\n\n")[0]
+        assert f"`{key}`" in refusals
+
     def test_wrong_mapping_type_raises(self, tmp_path: Path) -> None:
         toml = """\
 [project]
@@ -844,6 +876,40 @@ class TestProjectConfig:
         cfg.arch = "mips32"
         assert cfg.pointer_size == 4
         assert cfg.padding_bytes == [0x00]
+
+    @pytest.mark.parametrize(
+        ("machine", "pe32_plus"),
+        [
+            (0x14C, False),  # I386
+            (0x8664, True),  # AMD64
+            (0x1C0, False),  # ARM
+            (0xAA64, True),  # ARM64
+            (0x166, False),  # R4000
+            (0x1F0, False),  # POWERPC
+            (0x184, False),  # ALPHA: NT on Alpha AXP is PE32
+            (0x284, True),  # ALPHA64
+            (0x200, True),  # IA64
+        ],
+    )
+    def test_pe_preset_pointer_size_agrees_with_the_loader(
+        self, tmp_path: Path, machine: int, pe32_plus: bool
+    ) -> None:
+        """The configured pointer width of a detected PE arch equals the image's own."""
+        import struct
+
+        from bin_util import make_pe
+
+        from rebrew.formats.binary_loader import load_binary
+
+        image = bytearray(make_pe(b"\xc3", pe32_plus=pe32_plus))
+        (e_lfanew,) = struct.unpack_from("<I", image, 0x3C)
+        struct.pack_into("<H", image, e_lfanew + 4, machine)
+        path = tmp_path / "image.exe"
+        path.write_bytes(bytes(image))
+        info = load_binary(path)
+        assert info.arch in ARCH_PRESETS
+        cfg = ProjectConfig(root=tmp_path, arch=info.arch)
+        assert cfg.pointer_size == info.pointer_size == (8 if pe32_plus else 4)
 
     def test_unknown_arch_falls_back_to_the_default_profile(self) -> None:
         """An arch with no preset sizes like x86_32, but validate() still fails it."""
@@ -1362,11 +1428,43 @@ binary = "test.exe"
         root = _make_project(tmp_path, toml)
         with pytest.warns(UserWarning, match=r"Expected at most"):
             cfg = load_config(root)
-        assert cfg.default_jobs == MAX_PROJECT_JOBS
+        # The 1024 clamp holds at parse; the affinity clamp in load_config
+        # then bounds the loaded default to CPUs this process may run on.
+        from rebrew.utils import available_cpus
+
+        assert cfg.default_jobs == min(MAX_PROJECT_JOBS, available_cpus())
         assert cfg.compile_timeout == MAX_COMPILE_TIMEOUT
-        assert cfg.recompile_concurrency == MAX_RECOMPILE_CONCURRENCY
+        assert cfg.recompile_concurrency == min(MAX_RECOMPILE_CONCURRENCY, available_cpus())
         assert cfg.cache_size_limit_mib == MAX_CACHE_SIZE_LIMIT_MIB
         assert cfg.cache_size_limit <= 2**63 - 1
+
+    def test_load_config_caps_default_jobs_at_affinity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``load_config`` clamps default jobs/recompile to CPUs the process may run on.
+
+        A pinned process (``taskset``/cgroup cpuset) must not spawn more
+        pool bands than its cores from the configured default: with
+        affinity reporting 2, a ``jobs = 8`` project loads at 2, while
+        the explicit ``--jobs`` path still wins at its call site.
+        """
+        from rebrew.config import project as project_mod
+
+        monkeypatch.setattr(project_mod, "_available_cpus", lambda: 2)
+        toml = """\
+[project]
+default_target = "main"
+jobs = 8
+
+[compiler]
+recompile_concurrency = 8
+
+[targets.main]
+binary = "test.exe"
+"""
+        cfg = load_config(_make_project(tmp_path, toml))
+        assert cfg.default_jobs == 2
+        assert cfg.recompile_concurrency == 2
 
     def test_handbuilt_oversized_limits_rejected(self, tmp_path: Path) -> None:
         """``ProjectConfig.validate`` rejects oversized values built in code."""
@@ -1793,6 +1891,36 @@ timeout = {value}
         assert any("Expected integer for project.jobs" in message for message in messages)
         assert any("Expected integer for compiler.timeout" in message for message in messages)
 
+    def test_jobs_clamped_to_affinity_cpus(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """A pinned process loads at most as many default bands as CPUs it may run on."""
+        import os as _os
+
+        import rebrew.utils as utils_mod
+
+        monkeypatch.setattr(_os, "process_cpu_count", lambda: 2)
+        toml = """\
+[project]
+default_target = "main"
+jobs = 8
+
+[targets.main]
+binary = "test.exe"
+
+[compiler]
+recompile_concurrency = 8
+"""
+        root = _make_project(tmp_path, toml)
+        with pytest.warns(UserWarning):
+            cfg = load_config(root)
+        assert utils_mod.available_cpus() == 2
+        assert cfg.default_jobs == 2
+        assert cfg.recompile_concurrency == 2
+        monkeypatch.setattr(_os, "process_cpu_count", lambda: 16)
+        with pytest.warns(UserWarning):
+            cfg = load_config(root)
+        assert cfg.default_jobs == 8
+        assert cfg.recompile_concurrency == 8
+
     def test_valid_config_no_warnings(self, tmp_path: Path) -> None:
         toml = """\
 [project]
@@ -1962,23 +2090,19 @@ class TestParseVaRanges:
             (1000, 2000),
         ]
 
-    def test_missing_dash_raises(self) -> None:
+    @pytest.mark.parametrize(
+        ("values", "match"),
+        [
+            (["0x5e0000"], "expected '0xLO-0xHI'"),
+            (["nope-0x20"], "invalid range"),
+            (["0x200-0x100"], "end before start"),
+        ],
+    )
+    def test_malformed_range_raises(self, values: list[str], match: str) -> None:
         from rebrew.config import parse_va_ranges
 
-        with pytest.raises(ConfigError, match="expected '0xLO-0xHI'"):
-            parse_va_ranges(["0x5e0000"], "targets.g.external_ranges")
-
-    def test_non_numeric_raises(self) -> None:
-        from rebrew.config import parse_va_ranges
-
-        with pytest.raises(ConfigError, match="invalid range"):
-            parse_va_ranges(["nope-0x20"], "targets.g.external_ranges")
-
-    def test_end_before_start_raises(self) -> None:
-        from rebrew.config import parse_va_ranges
-
-        with pytest.raises(ConfigError, match="end before start"):
-            parse_va_ranges(["0x200-0x100"], "targets.g.external_ranges")
+        with pytest.raises(ConfigError, match=match):
+            parse_va_ranges(values, "targets.g.external_ranges")
 
     def test_non_list_raises(self) -> None:
         from rebrew.config import parse_va_ranges
@@ -2151,18 +2275,22 @@ class TestPosixStyleProfiles:
     watcom (wcc386, -I/-fo=/-zq) must be POSIX-style, not MSVC."""
 
     def test_posix_profiles(self) -> None:
-        for prof in (
+        posix = (
             "gcc-14.2.0",
             "mingw-16.2.0",
             "clang-18.1.8",
             "watcom-2.0-win32",
             "watcom-2.0-win16",
-        ):
+        )
+        assert posix, "empty posix list would be vacuous"
+        for prof in posix:
             cfg = ProjectConfig(root=Path("."), compiler_profile=prof)
             assert cfg.posix_style is True, prof
 
     def test_msvc_profiles_not_posix(self) -> None:
-        for prof in ("msvc-6.0", "msvc-1.52", "msvc-7.0"):
+        msvc = ("msvc-6.0", "msvc-1.52", "msvc-7.0")
+        assert msvc, "empty msvc list would be vacuous"
+        for prof in msvc:
             cfg = ProjectConfig(root=Path("."), compiler_profile=prof)
             assert cfg.posix_style is False, prof
 
@@ -2290,8 +2418,12 @@ class TestConfigPublicExports:
 
         required = {"ProjectConfig", "find_root", "load_config", "validate_http_url"}
         assert required <= set(config.__all__)
+        # `getattr(...) is not None` alone also passes for a name only a
+        # lazy module __getattr__ fabricates; requiring the name in the
+        # module dict pins a real attribute.
         for name in config.__all__:
             assert getattr(config, name, None) is not None, name
+            assert name in vars(config), f"{name} in __all__ but not a module attribute"
 
     def test_star_import_excludes_stdlib(self) -> None:
         ns: dict[str, object] = {}
@@ -2682,7 +2814,9 @@ class TestTargetNameValidation:
     """Target names appear in source paths and portable coverage filenames."""
 
     def test_plain_names_accepted(self) -> None:
-        for name in ("main", "SERVER.DLL", "client_exe", "game-1"):
+        names = ("main", "SERVER.DLL", "client_exe", "game-1")
+        assert names, "empty name list would be vacuous"
+        for name in names:
             assert validate_target_name(name) == name
 
     def test_decomposed_name_is_returned_composed(self) -> None:
@@ -3159,41 +3293,32 @@ class TestEnvKnobValidators:
 
         assert MAX_OPS_CONCURRENCY == MAX_CONCURRENCY
         assert MAX_OPS_DOWNLOAD_BYTES == MAX_DOWNLOAD_BYTES
-        for kwargs in (
-            {"max_jobs": MAX_CONCURRENCY + 1},
-            {"max_download_bytes": MAX_DOWNLOAD_BYTES + 1},
-            {"max_jobs": 0},
+        # Each refusal names the knob it rejected: matching on the
+        # message keeps a wrong-knob ConfigError (or a ceiling that
+        # silently moved) from passing as the right refusal.
+        for kwargs, needle in (
+            ({"max_jobs": MAX_CONCURRENCY + 1}, "max_jobs"),
+            ({"max_download_bytes": MAX_DOWNLOAD_BYTES + 1}, "max_download_bytes"),
+            ({"max_jobs": 0}, "max_jobs"),
         ):
             try:
                 WorkerConfig(**kwargs)
-            except OpsError:
-                pass
+            except OpsError as exc:
+                assert needle in str(exc), (kwargs, exc)
             else:
                 raise AssertionError(f"WorkerConfig accepted {kwargs}")
         monkeypatch.setenv("REBREW_WORKER_MAX_JOBS", str(MAX_CONCURRENCY + 1))
-        try:
+        with pytest.raises(ConfigError, match="REBREW_WORKER_MAX_JOBS"):
             worker_jobs_limit()
-        except ConfigError:
-            pass
-        else:
-            raise AssertionError("worker_jobs_limit accepted over-ceiling value")
         from rebrew.compiler.compile import call_deadline
 
         monkeypatch.setenv("REBREW_CALL_REMAINING", "99999999999999999999")
-        try:
+        with pytest.raises(ConfigError, match="REBREW_CALL_REMAINING"):
             call_deadline()
-        except ConfigError:
-            pass
-        else:
-            raise AssertionError("call_deadline accepted over-ceiling remaining")
         monkeypatch.delenv("REBREW_CALL_REMAINING", raising=False)
         monkeypatch.setenv("REBREW_CALL_DEADLINE", str(int(time.time()) + 10**20))
-        try:
+        with pytest.raises(ConfigError, match="REBREW_CALL_DEADLINE"):
             call_deadline()
-        except ConfigError:
-            pass
-        else:
-            raise AssertionError("call_deadline accepted far-future deadline")
 
     def test_remote_compile_internal_knobs_are_reported(self) -> None:
         """Ledger path and attribution JSON are checked before the compile.
@@ -3238,7 +3363,16 @@ class TestEnvKnobValidators:
         assert not env_knob_errors({"REBREW_RECOMPILE_ATTRIBUTION": good})
         monkeypatch.setenv("REBREW_REMOTE_COMPILES", "/tmp/ledger")
         monkeypatch.setenv("REBREW_RECOMPILE_ATTRIBUTION", good)
-        assert current_remote_compiles() is not None
+        compiles = current_remote_compiles()
+        assert compiles is not None
+        assert str(compiles.ledger) == "/tmp/ledger"
+        assert compiles.attribution is not None
+        assert (
+            compiles.attribution.org,
+            compiles.attribution.project,
+            compiles.attribution.user,
+            compiles.attribution.job,
+        ) == ("o", "p", "u", "j")
         monkeypatch.setenv("REBREW_RECOMPILE_ATTRIBUTION", '{"org": "o"}')
         with pytest.raises(ConfigError, match="REBREW_RECOMPILE_ATTRIBUTION"):
             current_remote_compiles()
@@ -3449,14 +3583,20 @@ class TestSourceDateEpoch:
             monkeypatch.setenv("SOURCE_DATE_EPOCH", value)
             assert source_date_epoch() == value
 
-    def test_leading_zero_padding_is_the_same_epoch(self) -> None:
+    def test_leading_zero_padding_is_the_same_epoch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """``printf %013d``-style padding names the same instant, not an error."""
-        from rebrew.config import ConfigError, check_env_source_date_epoch
+        from rebrew.config import ConfigError, check_env_source_date_epoch, source_date_epoch
 
         for value in ("0000000000001", "0" * 100, "000253402300799"):
             check_env_source_date_epoch(value)  # must not raise
         with pytest.raises(ConfigError, match="SOURCE_DATE_EPOCH"):
             check_env_source_date_epoch("000253402300800")
+        # Padding past ``sys.get_int_max_str_digits()`` stays readable: the
+        # canonical spelling is what ``int()`` consumers receive.
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0" * 5000 + "1700000000")
+        assert source_date_epoch() == "1700000000"
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0" * 5000)
+        assert source_date_epoch() == "0"
 
     @pytest.mark.parametrize(
         "value",

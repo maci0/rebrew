@@ -33,7 +33,6 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-lazy import copy
 lazy import hashlib
 lazy import json
 lazy from collections.abc import Generator, Sequence
@@ -75,6 +74,7 @@ lazy from rebrew.utils import (
     is_safe_c_ident,
     read_source_text,
     resolved_path,
+    sha256_file,
 )
 
 logger = logging.getLogger(__name__)
@@ -394,7 +394,7 @@ class _Project:
                             metadata_dir=metadata_dir,
                         )
                         bound[identity] = (
-                            (Path(cfg.reversed_dir) / entry.filepath).resolve()
+                            resolved_path(Path(cfg.reversed_dir) / entry.filepath)
                             if entry.filepath
                             else None
                         )
@@ -413,14 +413,25 @@ class _Project:
                 seen.add(path)
                 self.paths.append(path)
         self.texts: dict[Path, tuple[str, str, bytes]] = {}
+        missing: list[Path] = []
         unreadable: list[Path] = []
         for path in self.paths:
             try:
                 text, encoding = read_source_text(path)
+            except FileNotFoundError:
+                missing.append(path)
+                continue
             except OSError, UnicodeDecodeError:
                 unreadable.append(path)
                 continue
             self.texts[path] = (text, encoding, text.encode("utf-8", errors="surrogateescape"))
+        if missing:
+            listed = ", ".join(str(p) for p in missing)
+            raise RenameError(
+                f"cannot plan the rename: these sources do not exist: {listed}. Restore them, "
+                "or bind the row to the file that now holds the definition, and re-run.",
+                files=missing,
+            )
         if unreadable:
             listed = ", ".join(str(p) for p in unreadable)
             raise RenameError(
@@ -433,6 +444,7 @@ class _Project:
         self._annotations: dict[Path, list[SourceBinding]] = {}
         self._data_rows: dict[tuple[str, int], dict[str, Any]] | None = None
         self._paths_by_stored: dict[str, Path] | None = None
+        self._function_rows: dict[tuple[str, int], dict[str, Any]] | None = None
 
     @property
     def metadata_dir(self) -> Path:
@@ -458,6 +470,14 @@ class _Project:
 
             self._data_rows = load_data_metadata(self.metadata_dir, deepcopy=False)
         return self._data_rows
+
+    def function_rows(self) -> dict[tuple[str, int], dict[str, Any]]:
+        """Function rows loaded once per project (planned reads never mutate)."""
+        if self._function_rows is None:
+            from rebrew.metadata.functions import load_metadata
+
+            self._function_rows = load_metadata(self.metadata_dir, deepcopy=False)
+        return self._function_rows
 
     def stored_file(self, path: Path) -> str:
         from rebrew.metadata.functions import identity_file
@@ -575,7 +595,6 @@ def _row_name_collisions(
     Rows in the current plan are the same identities, even when their names
     already agree with the destination and their restored C source does not.
     """
-    from rebrew.metadata.functions import load_metadata
 
     renamed = renamed or set()
 
@@ -584,7 +603,7 @@ def _row_name_collisions(
 
     taken = [
         f"{module}.0x{va:08x}"
-        for (module, va), row in load_metadata(project.metadata_dir, deepcopy=False).items()
+        for (module, va), row in project.function_rows().items()
         if counted(module)
         and (KIND_FUNCTION, module, va) not in renamed
         and (
@@ -725,7 +744,7 @@ def plan_function_reference_binding(
     """
     from rebrew.metadata.binding_history import historical_source_files
     from rebrew.metadata.bindings import library_bindings_for_file
-    from rebrew.metadata.functions import get_entry, load_metadata
+    from rebrew.metadata.functions import get_entry
     from rebrew.metadata.source_provenance import load_source_files
 
     if selected.store != KIND_FUNCTION or not is_valid_new_name(old_name):
@@ -736,7 +755,7 @@ def plan_function_reference_binding(
     retired = set().union(
         *(
             historical_source_files(entry, project.metadata_dir, root)
-            for entry in load_metadata(project.metadata_dir, deepcopy=False).values()
+            for entry in project.function_rows().values()
         )
     )
     retained = {str(e.get("file") or "") for e in project.data_rows().values()}
@@ -745,7 +764,7 @@ def plan_function_reference_binding(
         path
         for path in project.paths
         if path.suffix.lower() != _HEADER_SUFFIX
-        and path.resolve() in retired
+        and resolved_path(path) in retired
         and not project.annotations(path)
         and project.stored_file(path) not in retained
     }
@@ -836,7 +855,7 @@ def plan_rebound_references(
     cfg: ProjectConfig, selected: Selection, replacement: dict[str, str]
 ) -> RenamePlan:
     """Plan target-owned references while the selected old definition still exists."""
-    from rebrew.metadata.functions import get_entry, load_metadata
+    from rebrew.metadata.functions import get_entry
     from rebrew.utils import preset_module_key
 
     project = _Project(cfg)
@@ -874,7 +893,7 @@ def plan_rebound_references(
         chosen_modules=frozenset({module}),
         other_modules=frozenset(
             preset_module_key(mod)
-            for (mod, address), entry in load_metadata(project.metadata_dir, deepcopy=False).items()
+            for (mod, address), entry in project.function_rows().items()
             if (mod, address) != (selected.module, selected.va)
             and entry.get("file")
             and entry.get("name") == old_name
@@ -1026,9 +1045,9 @@ def plan_symbol_rename(
         # resolved-owner scan were redone for every reference.
         hit_set = set(hits)
         definition_files = external | statics
-        preserved_owner_refs = {p.resolve() for p in reference_owners or {}}
+        preserved_owner_refs = {resolved_path(p) for p in reference_owners or {}}
         for reference in preserved_references or set():
-            reference = reference.resolve()
+            reference = resolved_path(reference)
             if reference not in hit_set or reference in definition_files:
                 raise RenameError(
                     "preserved reference must select a reference file, not a definition",
@@ -1042,7 +1061,7 @@ def plan_symbol_rename(
         for reference, owner in (reference_owners or {}).items():
             from rebrew.metadata.functions import get_entry
 
-            reference = reference.resolve()
+            reference = resolved_path(reference)
             if reference in plan.reference_owners:
                 raise ValueError(f"duplicate reference-owner selection: {reference}")
             if reference not in hit_set or reference in definition_files:
@@ -1067,7 +1086,7 @@ def plan_symbol_rename(
             owner_files[reference] = owner_file
             plan.reference_owners[reference] = owner
         for reference, pending in (pending_owners or {}).items():
-            reference = reference.resolve()
+            reference = resolved_path(reference)
             if reference not in owner_files or owner_files[reference] not in chosen:
                 raise RenameError(
                     "pending owner requires a selected reference owner", files=[reference]
@@ -1154,11 +1173,13 @@ def plan_symbol_rename(
     collisions = _ordinary_collisions(project, new_name, collision_modules)
     if collisions and not plan.files and store == KIND_FUNCTION:
         # A retry of a landed rename: the new name already sits at the
-        # definition, and no old token remains anywhere in the set.
+        # definition file of the identity the caller selected, and no old
+        # token remains.  Without that identity nothing ties an existing
+        # ``new_name`` to ``old_name`` (a typo looks the same), so refuse.
         new_defs = {
             p for p in project.containing(new_name) if definitions(project.parsed(p), new_name)
         }
-        if new_defs and (definition_file is None or definition_file in new_defs):
+        if definition_file is not None and definition_file in new_defs:
             if old_name == new_name:
                 return plan
             landed = RenamePlan(kind=kind, old_name=old_name, new_name=new_name)
@@ -1227,14 +1248,14 @@ def plan_symbol_rename(
         if store != KIND_DATA or not guarded:
             raise ValueError("scaffold selection requires a guarded data rename")
         root = _root(cfg)
-        paths = [p.resolve() for p in scaffold_paths]
+        paths = [resolved_path(p) for p in scaffold_paths]
         if (
             root is None
             or len(paths) != len(set(paths))
-            or any(not p.is_relative_to(root.resolve()) or not p.is_file() for p in paths)
+            or any(not p.is_relative_to(resolved_path(root)) or not p.is_file() for p in paths)
         ):
             raise ValueError("scaffolds must be distinct files inside the project")
-        project_paths = {q.resolve() for q in project.paths}
+        project_paths = {resolved_path(q) for q in project.paths}
         if any(p in project_paths for p in paths):
             raise ValueError("scaffold is already in the ordinary source scan")
         scaffolds = _Project(cfg, paths)
@@ -1453,17 +1474,17 @@ def _rename_context_inputs(
             paths.add(Path(binary))
         if include_inventories:
             paths.add(inventory_path_for(target.reversed_dir, target))
-    return {str(p.resolve()): input_digest(p) for p in sorted(paths)}
+    return {str(resolved_path(p)): input_digest(p) for p in sorted(paths)}
 
 
 def _rename_source_inputs(project: _Project, plan: RenamePlan) -> dict[str, str]:
     inputs = {
-        str(p.resolve()): hashlib.sha256(text.encode(encoding)).hexdigest()
+        str(resolved_path(p)): hashlib.sha256(text.encode(encoding)).hexdigest()
         for p, (text, encoding, _raw) in project.texts.items()
     }
     inputs.update(
         {
-            str(c.path.resolve()): hashlib.sha256(c.old_text.encode(c.encoding)).hexdigest()
+            str(resolved_path(c.path)): hashlib.sha256(c.old_text.encode(c.encoding)).hexdigest()
             for c in plan.files
         }
     )
@@ -1478,12 +1499,7 @@ def check_rename_inputs(cfg: ProjectConfig, plan: RenamePlan) -> None:
             cfg, include_inventories=bool(plan.pending_owners)
         )
         # FileChange.old_text belongs to the old plan; compare those paths to disk too.
-        current.update(
-            {
-                str(c.path.resolve()): hashlib.sha256(c.path.read_bytes()).hexdigest()
-                for c in plan.files
-            }
-        )
+        current.update({str(resolved_path(c.path)): sha256_file(c.path) for c in plan.files})
     except (OSError, ValueError, RenameError) as exc:
         raise RenameError(f"rename inputs changed; review a new preview ({exc})", files=[]) from exc
     if current != plan.input_hashes:
@@ -1499,10 +1515,9 @@ def _plan_symbol_rows(
     store: str,
 ) -> None:
     """Function and data rows bound to the renamed symbol, plus left-alone notes."""
-    from rebrew.metadata.functions import load_metadata
 
     old, new = plan.old_name, plan.new_name
-    function_rows = load_metadata(project.metadata_dir, deepcopy=False)
+    function_rows = project.function_rows()
     bound: set[tuple[str, int]] = set()
     for path in sorted(chosen, key=str):
         for entry in project.annotations(path):
@@ -1658,7 +1673,7 @@ def _plan_file_move(
 ) -> None:
     """Rename the definition's file when its stem is the old name (or on request)."""
     from rebrew.metadata.bindings import function_rows_for_file
-    from rebrew.metadata.functions import identity_file, load_metadata, stored_file_matches
+    from rebrew.metadata.functions import identity_file, stored_file_matches
 
     cfg = project.cfg
     metadata_dir = project.metadata_dir
@@ -1672,9 +1687,9 @@ def _plan_file_move(
         if fold_ident(Path(new_filename).suffix) != fold_ident(filepath.suffix):
             new_filename += filepath.suffix
         if "/" in new_filename or "\\" in new_filename:
-            candidate = (Path(cfg.reversed_dir) / new_filename).resolve()
+            candidate = resolved_path(Path(cfg.reversed_dir) / new_filename)
             try:
-                candidate.relative_to(Path(cfg.reversed_dir).resolve())
+                candidate.relative_to(resolved_path(Path(cfg.reversed_dir)))
             except ValueError as exc:
                 raise ValueError(f"new filename escapes reversed_dir: {new_filename!r}") from exc
             target = candidate
@@ -1695,7 +1710,7 @@ def _plan_file_move(
     project_root = getattr(cfg, "root", None) or metadata_dir
     new_file = identity_file(target, metadata_dir)
 
-    function_rows = load_metadata(metadata_dir, deepcopy=False)
+    function_rows = project.function_rows()
     by_key = {(r.store, r.module, r.va): r for r in plan.rows}
     for module, va, stored in function_rows_for_file(
         filepath, metadata_dir, function_rows, project_root=project_root
@@ -1809,11 +1824,10 @@ def plan_type_rename(
         if change is not None:
             plan.files.append(change)
 
-    from rebrew.metadata.functions import load_metadata
-
+    word_re = name_regex(old_name)
     for (module, va), row in sorted(project.data_rows().items()):
         type_text = str(row.get("type") or "")
-        if type_text and name_regex(old_name).search(type_text.encode("utf-8")):
+        if type_text and old_name in type_text and word_re.search(type_text.encode("utf-8")):
             plan.rows.append(
                 RowChange(
                     "data",
@@ -1823,11 +1837,16 @@ def plan_type_rename(
                     {"type": _replace_word(type_text, old_name, new_name)},
                 )
             )
-    for (module, va), row in sorted(load_metadata(project.metadata_dir, deepcopy=False).items()):
+    for (module, va), row in sorted(project.function_rows().items()):
         local_vars = row.get("locals")
-        if not isinstance(local_vars, dict):
+        if not isinstance(local_vars, dict) or not any(
+            isinstance(v, dict) and isinstance(v.get("type"), str) and old_name in v["type"]
+            for v in local_vars.values()
+        ):
             continue
-        updated = copy.deepcopy(dict(local_vars))
+        from rebrew.utils import clone_plain
+
+        updated = clone_plain(local_vars)
         changed = False
         for value in updated.values():
             if isinstance(value, dict) and isinstance(value.get("type"), str):
@@ -1982,7 +2001,7 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
         and Path(name).name not in managed_metadata_filenames()
     )
     discovered = (
-        {p.resolve() for p in iter_sources_and_headers(cfg.reversed_dir, cfg)}
+        {resolved_path(p) for p in iter_sources_and_headers(cfg.reversed_dir, cfg)}
         if plan.input_hashes
         else set()
     )
@@ -1993,7 +2012,7 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
     # re-walk when the snapshot would be stale — the snapshot itself is one
     # rglob, not three.
     response_files = (
-        {p.resolve() for p in (root / "layout").rglob("*.rsp", case_sensitive=False)}
+        {resolved_path(p) for p in (root / "layout").rglob("*.rsp", case_sensitive=False)}
         if plan.input_hashes and root is not None
         else set()
     )
@@ -2002,7 +2021,7 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
         metadata_store(metadata_dir / "rebrew-functions.toml").root / "rebrew-project.toml"
     )
     if any(
-        expected.get(str(path.resolve())) != hashlib.sha256(raw).hexdigest()
+        expected.get(str(resolved_path(path))) != hashlib.sha256(raw).hexdigest()
         for path, raw in originals.items()
     ):
         raise RenameError("rename input changed; review a new preview", files=[])
@@ -2035,19 +2054,21 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
             raise ValueError("type-bound source move requires reviewed type rehoming")
         if plan.input_hashes:
             check_rename_inputs(cfg, plan)
-            if {p.resolve() for p in iter_sources_and_headers(cfg.reversed_dir, cfg)} != discovered:
+            if {
+                resolved_path(p) for p in iter_sources_and_headers(cfg.reversed_dir, cfg)
+            } != discovered:
                 raise ValueError("rename source discovery changed; review a new preview")
             if (
                 root is not None
-                and {p.resolve() for p in (root / "layout").rglob("*.rsp", case_sensitive=False)}
+                and {
+                    resolved_path(p) for p in (root / "layout").rglob("*.rsp", case_sensitive=False)
+                }
                 != response_files
             ):
                 raise ValueError("rename linker response discovery changed; review a new preview")
 
     def validate_after() -> None:
-        config_digest = (
-            hashlib.sha256(config_path.read_bytes()).hexdigest() if config_path.is_file() else None
-        )
+        config_digest = sha256_file(config_path) if config_path.is_file() else None
         if config_digest != expected.get(str(config_path)) or path_identity_digest(
             config_path
         ) != expected.get("path-identity:" + str(config_path.absolute())):
@@ -2059,14 +2080,16 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
                 raise ValueError(f"rename input changed during publication: {path}")
         if plan.input_hashes:
             after = set(discovered)
-            if move and move[0].resolve() in after:
-                after.remove(move[0].resolve())
-                after.add(move[1].resolve())
-            if {p.resolve() for p in iter_sources_and_headers(cfg.reversed_dir, cfg)} != after:
+            if move and resolved_path(move[0]) in after:
+                after.remove(resolved_path(move[0]))
+                after.add(resolved_path(move[1]))
+            if {resolved_path(p) for p in iter_sources_and_headers(cfg.reversed_dir, cfg)} != after:
                 raise ValueError("rename source discovery changed during publication")
             if (
                 root is not None
-                and {p.resolve() for p in (root / "layout").rglob("*.rsp", case_sensitive=False)}
+                and {
+                    resolved_path(p) for p in (root / "layout").rglob("*.rsp", case_sensitive=False)
+                }
                 != response_files
             ):
                 raise ValueError("rename linker response discovery changed during publication")

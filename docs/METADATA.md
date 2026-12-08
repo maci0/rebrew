@@ -181,7 +181,12 @@ password file keep credentials outside the committed project configuration.
 `project` is a required stable namespace: checkouts with the same database and
 project key share documents; different keys remain separate. The database must
 already exist. The database role needs access to `public.rebrew_metadata_documents`
-and permission to create it on the first write. Reads and previews create nothing.
+and permission to create it on the first write. Reads and previews persist nothing.
+The schema check also needs the database's `TEMPORARY` privilege (granted to
+`PUBLIC` by default) and a writable session: once per process it builds the table
+and its indexes in `pg_temp` from the same DDL, reads their catalog entries as the
+expected shape, and drops them in the same transaction. A read-only standby cannot
+run that check.
 
 For existing TOML or SQLite metadata, add `[metadata.pgsql]` while retaining the
 current `backend`, then run `rebrew metadata migrate pgsql --dry-run --json` and
@@ -331,8 +336,9 @@ save managed state and `rebrew-project.toml` in a verified bundle. Preserve:
 - GA resume state under `<output_dir>/ga_runs/` (default `output/`):
   per-symbol `checkpoints/*.json` and champion sources (`best.c`,
   `<symbol>.best.c`). Losing them restarts a hours-long search from
-  scratch; an absolute or parent-relative `output_dir` is not carried
-  and `rebrew doctor` names it — copy it separately.
+  scratch; an absolute or parent-relative `output_dir` (relative to the
+  project root, from any working directory) is not carried and
+  `rebrew doctor` names it — copy it separately.
 
 The bundle also includes regenerable caches such as `verify_cache.toml`,
 the root and per-target `verify_cache.json` sidecars, name maps, scan roles, extern names,
@@ -464,7 +470,10 @@ backup never restored is a hypothesis, not a backup: run
 `rebrew metadata verify-backup --file <backup>` on a schedule against
 the newest bundle (manifest + every pre-write restore check, installs
 nothing and leaves no backup receipt; nonzero exit / JSON error is
-the alertable signal). The drill
+the alertable signal). A SQLite bundle an earlier release wrote
+(schema 1 to 7) verifies and restores: the checks run on an in-memory
+copy upgraded to the current schema, and restore installs the database
+at schema 8, which 6.118.0 and earlier refuse. The drill
 needs only the bundle path — run it from any directory, including a
 fresh host with no project config (a bundle whose config selects
 PostgreSQL is refused, never verified: it never held the documents) —
@@ -602,7 +611,7 @@ for consistent database copies and recovery sidecars.
 |---|---|---|
 | **Canonical (durable)** | pure C sources, `rebrew-functions.toml`, `rebrew-data.toml`, `rebrew-types.toml`, `rebrew-libraries.toml`, `rebrew-project.toml` | Source/config are editable; identity and other non-derivable evidence are CLI/API-managed. Optional ADDRESS anchors bind declarations; old inline blocks and earlier schemas are rejected. Derived views are rebuilt from these plus the binary; recorded history is identified separately below. |
 | **Derived, VCS-intended** | `src/<target>/function_structure.json` (discovery inventory), `<target>.def`, `crt_region/*.c`, `src/link_stubs.c`, `src/<target>/bss_padding.c`, `src/<target>/rebrew_globals.h`, `layout/<target>/`, `flirt_sigs/*.pat`, `cmake/toolchain-*.cmake` | Build scaffolding generated from the binary / binary-derived facts (`rebrew build layout`, `rebrew binary functions`, `rebrew coverage catalog`, `rebrew build link-stubs`, `rebrew data fix-bss`, `rebrew data header`, signature tools).  Keep generated inputs required by the build in version control. Regenerate them with their owning commands. |
-| **Derived, gitignored (build output)** | `snapshots/coverage-<target>.toml`, `bin/<target>/*.bin`, `output/report/` | Rebuildable via `rebrew coverage export --output snapshots/` / `rebrew verify` / `rebrew binary extract` / `rebrew coverage report`.  Treat as build output.  `rebrew verify` writes a report file only with an explicit `--output` path; the `--compare` baseline lives beside the selected verify cache (see [`rebrew verify`](CLI.md#rebrew-verify)). The `--compare` baseline is loaded via `rebrew.verify.cache.load_baseline`. A scoped run or a failed comparison gate leaves it unchanged. |
+| **Derived, gitignored (build output)** | `snapshots/coverage-<target>.toml`, `bin/<target>/*.bin`, `output/report/` | Rebuildable via `rebrew coverage export --output snapshots/` / `rebrew verify` / `rebrew binary extract show` / `rebrew binary extract batch` / `rebrew coverage report`.  Treat as build output.  `rebrew verify` writes a report file only with an explicit `--output` path; the `--compare` baseline lives beside the selected verify cache (see [`rebrew verify`](CLI.md#rebrew-verify)). The `--compare` baseline is loaded via `rebrew.verify.cache.load_baseline`. A scoped run or a failed comparison gate leaves it unchanged. |
 | **Cache** | `.rebrew/compile_cache/`, `.rebrew/verify_cache.toml` and its legacy JSON sidecar, `.rebrew/include-closures.json`, in-memory file caches | Rebrew can recompile or reverify after eviction. Per-target verify caches live under `.rebrew/targets/<sha256-of-exact-target-name>/`. GA search caches candidate results in memory. Its native compiler path can also reuse candidate objects across runs. Backup bundles also carry these caches when present, so a restore does not pay a full recompile/rescan; a missing or incompatible sidecar costs a rescan. |
 
 Keep the following when cleaning build output:

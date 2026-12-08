@@ -4,15 +4,284 @@
 # ruff: noqa: S314, S405
 
 import io
+import itertools
 import json
+import shutil
 import sys
+from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import pytest
+from source_util import write_source
+from typer.testing import CliRunner
 
+from rebrew.app.main import app
 from rebrew.coverage.progress_svg import MAP_COLORS, main, render, render_map
 from rebrew.status_style import STATUS_HEX
 from rebrew.theme import LIGHT, TOKENS
+
+_SVG = "{http://www.w3.org/2000/svg}"
+
+#: Widest glyph advance of the faces the figures name, in em: DejaVu Sans
+#: Mono is 1233/2048; Liberation Mono and Noto Sans Mono measure 0.600.
+_MONO_ADVANCE = 1233 / 2048
+
+#: The figure margins the header date and the panels align to.
+_LEFT, _RIGHT = 24, 691
+
+_PROJECT_TOML = """\
+[project]
+name = "svgprobe"
+default_target = "GAME"
+jobs = 1
+
+[targets."GAME"]
+binary = "original/mini_pe.exe"
+format = "pe"
+arch = "x86_32"
+reversed_dir = "src/GAME"
+bin_dir = "bin/GAME"
+source_ext = ".c"
+module = "GAME"
+
+[compiler]
+profile = "mingw-16.2.0"
+runner = ""
+command = "i686-w64-mingw32-gcc"
+includes = ""
+libs = ""
+cflags = "-O2"
+base_cflags = ""
+timeout = 60
+"""
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A target with one function per map category the fixture binary can hold.
+
+    EXACT, RELOC, SIZE_MISMATCH and COMPILE_ERROR sources, and one function
+    with no source (pending).
+    """
+    root = tmp_path / "project"
+    (root / "original").mkdir(parents=True)
+    (root / "src" / "GAME").mkdir(parents=True)
+    (root / "bin" / "GAME").mkdir(parents=True)
+    shutil.copy(Path(__file__).parent / "fixtures" / "mini_pe.exe", root / "original")
+    write_source(root / "rebrew-project.toml", _PROJECT_TOML, encoding="utf-8")
+    (root / "src" / "GAME" / "function_structure.json").write_text(
+        json.dumps(
+            [
+                {"va": 0x00401000, "size": 11, "name": "_func1"},
+                {"va": 0x00401010, "size": 10, "name": "_func2"},
+                {"va": 0x00401020, "size": 8, "name": "_func3"},
+                {"va": 0x00401030, "size": 4, "name": "_func4"},
+                {"va": 0x00401040, "size": 4, "name": "_func5"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    for va, name, status in (
+        (0x00401000, "func1", "SIZE_MISMATCH"),
+        (0x00401010, "func2", "COMPILE_ERROR"),
+        (0x00401030, "func4", "EXACT"),
+        (0x00401040, "func5", "RELOC"),
+    ):
+        write_source(
+            root / "src" / "GAME" / f"{name}.c",
+            f"/* ADDRESS: GAME 0x{va:08X} */\nint __cdecl _{name}(void) {{ return 0; }}\n",
+            encoding="utf-8",
+            metadata_fields={f"GAME.0x{va:08X}": {"kind": "FUNCTION", "status": status}},
+        )
+    monkeypatch.chdir(root)
+    status = CliRunner().invoke(app, ["status", "--json"])
+    assert status.exit_code == 0, status.output
+    (root / "status.json").write_text(status.stdout, encoding="utf-8")
+    return root
+
+
+def _legend(root: ET.Element) -> dict[str, ET.Element]:
+    """Legend label -> its swatch path, from the map's ``legend`` group."""
+    group = root.find(f".//{_SVG}g[@id='legend']")
+    assert group is not None
+    return {
+        "".join(label.itertext()): swatch
+        for swatch, label in itertools.pairwise(group)
+        if swatch.tag == f"{_SVG}path"
+    }
+
+
+def _cells(root: ET.Element) -> list[ET.Element]:
+    """The map's block paths: every path outside the legend."""
+    legend = set(_legend(root).values())
+    return [path for path in root.iter(f"{_SVG}path") if path not in legend]
+
+
+def _assert_text_fits(root: ET.Element) -> list[str]:
+    """Every text line inside the margins and the canvas, none overlapping another on its baseline.
+
+    Widths use the widest advance of the named mono faces. Returns the lines.
+    """
+    assert root.attrib["width"] == "715"
+    height = float(root.attrib["height"])
+    placed: list[tuple[float, float, float, str]] = []
+    for text in root.iter(f"{_SVG}text"):
+        line = "".join(text.itertext())
+        width = len(line) * int(text.attrib["font-size"]) * _MONO_ADVANCE
+        x, y = float(text.attrib["x"]), float(text.attrib["y"])
+        anchor = text.attrib.get("text-anchor", "start")
+        left = x - width if anchor == "end" else x - width / 2 if anchor == "middle" else x
+        assert left >= _LEFT and left + width <= _RIGHT, (line, left, left + width)
+        assert y < height, (line, y, height)
+        for other_y, other_left, other_right, other in placed:
+            if other_y == y:
+                assert left >= other_right or left + width <= other_left, (line, other)
+        placed.append((y, left, left + width, line))
+    return [line for *_, line in placed]
+
+
+def _figure(mode: str) -> ET.Element:
+    """Render *mode* through ``rebrew coverage progress-svg`` and parse the file it writes."""
+    result = CliRunner().invoke(
+        app,
+        [
+            "coverage",
+            "progress-svg",
+            "status.json",
+            "--mode",
+            mode,
+            "--date",
+            "2026-12-08 00:00:00 UTC",
+            "-o",
+            f"{mode}.svg",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    return ET.parse(f"{mode}.svg").getroot()
+
+
+class TestCliFigures:
+    def test_map_legend_gives_every_category_its_own_swatch(self, project: Path) -> None:
+        """Two legend entries on one swatch make the map unreadable for both."""
+        root = _figure("map")
+        legend = {label: swatch.attrib["fill"] for label, swatch in _legend(root).items()}
+        assert set(legend) == {label for _color, label in MAP_COLORS.values()}
+        assert len(set(legend.values())) == len(legend), legend
+        cells = {path.attrib["fill"] for path in _cells(root)}
+        assert {legend["Size differs"], legend["Compile error"]} <= cells
+
+    def test_reloc_blocks_are_hollow_so_they_read_apart_from_exact(self, project: Path) -> None:
+        """EXACT and RELOC differ mostly on the blue-yellow axis, which a 4px block loses.
+
+        A RELOC block is a 4px square with a 2px hole, and its legend swatch has
+        the same hole, so the two read apart without hue.
+        """
+        root = _figure("map")
+        swatches = _legend(root)
+        cells = {path.attrib["fill"]: path.attrib["d"] for path in _cells(root)}
+        exact, reloc = (
+            cells[swatches["Exact C"].attrib["fill"]],
+            cells[swatches["Reloc C"].attrib["fill"]],
+        )
+        # One outer square per block; a hollow block adds one inner subpath.
+        assert (exact.count("M"), exact.count("m")) == (1, 0), exact
+        assert (reloc.count("M"), reloc.count("m")) == (1, 1), reloc
+        assert "m" not in swatches["Exact C"].attrib["d"]
+        assert "m" in swatches["Reloc C"].attrib["d"]
+        desc = root.find(f"{_SVG}desc")
+        assert desc is not None and "Reloc C blocks are hollow" in "".join(desc.itertext())
+
+    @pytest.mark.parametrize(
+        ("mode", "note"),
+        [
+            (
+                "map",
+                "Library and PROVEN blocks do not count as C byte matches. "
+                "Blocks do not measure code size.",
+            ),
+            (
+                "summary",
+                "Code accounting includes libraries and padding. "
+                "C counts exclude whole-function assembly.",
+            ),
+            (
+                "data",
+                "Stored verdicts; records include BSS/views. "
+                "Content checks do not establish storage ownership.",
+            ),
+        ],
+    )
+    def test_every_text_line_fits_inside_the_figure(
+        self, project: Path, mode: str, note: str
+    ) -> None:
+        """Measured with the widest advance of the named mono faces, not by eye.
+
+        Each *note* ran past the 715px canvas on one line; it now spans
+        lines that fit and still reads in full.
+        """
+        lines = _assert_text_fits(_figure(mode))
+        assert note in " ".join(lines)
+
+    def test_long_target_names_keep_clear_of_the_block_count(self, project: Path) -> None:
+        """A target name ran under the map's right-aligned block count."""
+        name = "GAME_" + "DEDICATED_SERVER_" * 4
+        config = project / "rebrew-project.toml"
+        config.write_text(
+            config.read_text(encoding="utf-8").replace('"GAME"', f'"{name}"'), encoding="utf-8"
+        )
+        status = CliRunner().invoke(app, ["status", "--json"])
+        assert status.exit_code == 0, status.output
+        (project / "status.json").write_text(status.stdout, encoding="utf-8")
+        root = _figure("map")
+        lines = _assert_text_fits(root)
+        assert name in "".join(lines), lines
+        assert "5 blocks, including libraries" in lines
+        names = [t for t in root.iter(f"{_SVG}text") if t.attrib["font-size"] == "15"]
+        first_block = min(
+            float(path.attrib["d"][1:].split()[1].split("h")[0]) for path in _cells(root)
+        )
+        assert max(float(t.attrib["y"]) for t in names) < first_block
+
+    @pytest.mark.parametrize("mode", ["summary", "data"])
+    def test_big_counts_keep_bar_labels_clear_of_the_percentages(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+    ) -> None:
+        """A twelve-digit count ran a bar label under its right-aligned percentage."""
+        big = 123_456_789_012
+        data = {
+            "total": big,
+            "verified": big,
+            "exact": big,
+            "drift": 0,
+            "displaced": 0,
+            "unchecked": 0,
+            "total_bytes": big,
+            "verified_bytes": big,
+            "bytes": {"verified": big, "drift": 0, "unchecked": 0, "untracked": 0},
+        }
+        target = {
+            "functions": {"total": big},
+            "status": {"EXACT": big},
+            "naked_matched": 0,
+            "accounted_text_bytes": big,
+            "total_text_bytes": big,
+            "file": {"built": "game.exe", "total_bytes": big, "matched_bytes": big},
+            "data": data,
+        }
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "status.json").write_text(
+            json.dumps({"targets": {"GAME": target, "TOOL": target}}), encoding="utf-8"
+        )
+        lines = " ".join(_assert_text_fits(_figure(mode)))
+        digits = f"{big:,} / {big:,}"
+        labels = (
+            ["Initialized data bytes verified", "Verified records (incl. BSS/views)"]
+            if mode == "data"
+            else ["Code accounting", "C function matches", "Raw file, original offsets"]
+        )
+        for label in labels:
+            assert label in lines
+        assert lines.count(digits) == 2 * 3, lines
 
 
 def test_progress_svg_stdin_is_utf8_not_locale_encoding(
@@ -104,7 +373,10 @@ def test_progress_retains_a_target_without_reference_text() -> None:
     assert "C function matches · 0 / 1 functions" in svg
 
 
-@pytest.mark.parametrize("count,total", [(101, 100), (-1, 100), (0, -1)])
+@pytest.mark.parametrize(
+    "count,total",
+    [(101, 100), (-1, 100), (0, -1), (float("inf"), float("inf")), (True, 100), (1.5, 3.0)],
+)
 def test_progress_rejects_invalid_byte_accounting(count: int, total: int) -> None:
     target = {
         "functions": {"total": 1},
@@ -132,7 +404,7 @@ def test_function_map_uses_address_order_and_distinct_verdicts() -> None:
             "2026-10-18",
         )
     )
-    paths = root.findall(".//{http://www.w3.org/2000/svg}path")
+    paths = _cells(root)
     assert sum(p.attrib["d"].count("M") for p in paths) == 5
     assert len({p.attrib["fill"] for p in paths}) == 5
     assert paths[0].attrib["d"].startswith("M24 ")
@@ -187,6 +459,23 @@ def test_data_chart_separates_bytes_symbols_and_exact_placement() -> None:
     chart = render({"targets": {"game": {"data": data}}}, "today", data=True)
     assert "Initialized data bytes verified · 0 / 100 bytes" in chart
     assert "Verified records (incl. BSS/views) · 4 / 10 records" in chart
+
+
+def test_progress_bar_width_floors_instead_of_rounding_to_full_track() -> None:
+    chart = render(
+        {
+            "targets": {
+                "game": {
+                    "functions": {"total": 1000000},
+                    "status": {"EXACT": 999999, "STUB": 1},
+                    "naked_matched": 0,
+                }
+            }
+        },
+        "today",
+    )
+    assert 'width="634.99"' in chart
+    assert 'width="635.00"' not in chart
 
 
 def test_data_chart_without_data_reports_unavailable_percentages() -> None:

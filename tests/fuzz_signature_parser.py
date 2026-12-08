@@ -18,13 +18,10 @@ shape, never production traffic) plus one truncated / hostile variant.
 from __future__ import annotations
 
 import re
-import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-import atheris  # type: ignore[import-untyped]
+from fuzz_harness import balanced_parens, run_main
 
 from rebrew.c_syntax.parser import get_ts_parser
 from rebrew.c_syntax.signature_parser import (
@@ -53,18 +50,6 @@ _MINIMAL = (
 )
 
 
-def _balanced_parens(text: str) -> bool:
-    depth = 0
-    for ch in text:
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth < 0:
-                return False
-    return depth == 0
-
-
 def _assert_signature_invariants(name: str, sig: str) -> None:
     """The Ghidra-safety postcondition ``_normalize_signature`` promises.
 
@@ -88,7 +73,7 @@ def _assert_signature_invariants(name: str, sig: str) -> None:
 def _assert_definition_invariants(text: str) -> None:
     """A span handed to Ghidra's ``parse-c-structure`` is balanced and NUL-free."""
     assert "{" in text and "}" in text, text
-    assert _balanced_parens(text), text
+    assert balanced_parens(text), text
     assert text.count("{") == text.count("}"), text
     assert "\x00" not in text, text
 
@@ -151,5 +136,4 @@ def TestOneInput(data: bytes) -> None:
 
 
 if __name__ == "__main__":
-    atheris.Setup(sys.argv, TestOneInput)
-    atheris.Fuzz()
+    run_main(TestOneInput)

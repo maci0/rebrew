@@ -14,13 +14,9 @@ Seed corpus: tests/fixtures/{mini.obj,mini.lib,thumb_arm.o,tg_watcom.o}
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-import atheris  # type: ignore[import-untyped]
+from fuzz_harness import run_main
 
 from rebrew.formats.archives import parse_archive
 from rebrew.formats.coff import _coff_symbol_names, load_coff
@@ -59,8 +55,13 @@ def _assert_obj_results(data: bytes, results: list[ObjectFunction]) -> None:
         assert all(0 < at < len(code) and isinstance(n, str) for at, n in labels.items())
         line = bytes_to_pat_line(name, code, relocs, labels=labels)
         parts = line.split()
-        assert parts[5:7] == [":0000", name]
-        assert parts[7:] == [t for at in sorted(labels) for t in (f":{at:04X}@", labels[at])]
+        # ``:0000 <name>`` follows the size field; internal labels trail
+        # it as ``:OFFSET@ <label>`` pairs. ``code`` here is >= 4 bytes
+        # (asserted above), so the lead token never vanishes on split.
+        assert parts[-2 - 2 * len(labels)] == ":0000"
+        assert parts[-1 - 2 * len(labels)] == name
+        expect_labels = [t for at in sorted(labels) for t in (f":{at:04X}@", labels[at])]
+        assert parts[len(parts) - len(expect_labels) :] == expect_labels
         lead = parts[0]
         lead_len = min(len(code), 32)
         assert len(lead) == 2 * lead_len
@@ -129,5 +130,4 @@ def TestOneInput(data: bytes) -> None:
 
 
 if __name__ == "__main__":
-    atheris.Setup(sys.argv, TestOneInput)
-    atheris.Fuzz()
+    run_main(TestOneInput)

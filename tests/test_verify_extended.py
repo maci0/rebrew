@@ -544,6 +544,13 @@ class TestDiffReports:
             {"results": [{"va": "0x1000", "name": "a", "status": "SKIP"}]},
         )
         assert len(d["regressions"]) == 1
+        reg = d["regressions"][0]
+        assert (reg["va"], reg["name"], reg["previous_status"], reg["current_status"]) == (
+            "0x00001000",
+            "a",
+            "EXACT",
+            "SKIP",
+        )
 
     def test_unknown_status_ranks_as_fail(self) -> None:
         from rebrew.verify.cli import diff_reports
@@ -553,6 +560,14 @@ class TestDiffReports:
         d = diff_reports(previous, current)
         # WEIRD ranks as FAIL (5) → EXACT (0) is an improvement.
         assert len(d["improvements"]) == 1
+        imp = d["improvements"][0]
+        assert (imp["va"], imp["name"], imp["previous_status"], imp["current_status"]) == (
+            "0x00001000",
+            "a",
+            "WEIRD",
+            "EXACT",
+        )
+        assert d["regressions"] == []
 
 
 class TestVerifyCli:
@@ -1816,6 +1831,40 @@ class TestLoadBaseline:
         assert prev is not None and prev["summary"] == {"total": 5}
         assert warning is None
 
+    def test_baseline_saved_against_a_fresh_reference_still_loads_once_it_ages(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The reference's bytes did not change, so the gate must still compare:
+        ageing past the racy-stat window is not a different binary."""
+        import rebrew.verify.cache as verify_cache
+
+        cfg = _cfg(tmp_path)
+        cfg.target_binary.write_bytes(b"MZ" + bytes(62))
+        monkeypatch.setattr(verify_cache, "is_racy_stat", lambda mtime_ns: True)
+        verify_cache.save_baseline(cfg, {"target": "SERVER", "summary": {}, "results": []})
+        monkeypatch.setattr(verify_cache, "is_racy_stat", lambda mtime_ns: False)
+        prev, warning = verify_cache.load_baseline(cfg)
+        assert warning is None
+        assert prev is not None
+
+    def test_a_same_stat_rewrite_is_a_different_binary(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import os
+
+        import rebrew.verify.cache as verify_cache
+
+        cfg = _cfg(tmp_path)
+        cfg.target_binary.write_bytes(b"MZ" + bytes(62))
+        stat = cfg.target_binary.stat()
+        monkeypatch.setattr(verify_cache, "is_racy_stat", lambda mtime_ns: True)
+        verify_cache.save_baseline(cfg, {"target": "SERVER", "summary": {}, "results": []})
+        with cfg.target_binary.open("r+b") as handle:
+            handle.write(b"ZM")
+        os.utime(cfg.target_binary, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        _, warning = verify_cache.load_baseline(cfg)
+        assert "different binary" in (warning or "")
+
     def test_wrong_target_rejected(self, tmp_path: Path) -> None:
         from rebrew.verify.cache import baseline_path, load_baseline, toml_document
 
@@ -2606,10 +2655,20 @@ class TestRunVerification:
         assert fail_details[0][1] == "INTERNAL_ERROR: crash"
         assert deferred == []
 
-    def test_stub_not_promoted_to_size_mismatch(self, tmp_path: Path) -> None:
-        """A STUB's placeholder always size-mismatches; the user's STUB
-        classification must survive a verify run (SIZE_MISMATCH would orphan
-        its blocker and empty the stub work queue)."""
+    @pytest.mark.parametrize(
+        ("kind", "status", "expected"),
+        [
+            # A STUB's placeholder always size-mismatches; the user's STUB
+            # classification must survive (SIZE_MISMATCH would orphan its
+            # blocker and empty the stub work queue).
+            ("STUB", "STUB", "STUB"),
+            # EXACT regressing to SIZE_MISMATCH is real signal.
+            ("FUNCTION", "EXACT", "SIZE_MISMATCH"),
+        ],
+    )
+    def test_size_mismatch_promotion(
+        self, tmp_path: Path, kind: str, status: str, expected: str
+    ) -> None:
         from rebrew.metadata.functions import get_entry, update_source_status
         from rebrew.verify.cli import apply_status_updates
 
@@ -2618,29 +2677,12 @@ class TestRunVerification:
             cfg.reversed_dir / "f.c",
             "/* ADDRESS: SERVER 0x1000 */\nint my_func(void) { return 0; }\n",
             encoding="utf-8",
-            metadata_fields={"SERVER.0x1000": {"kind": "STUB"}},
+            metadata_fields={"SERVER.0x1000": {"kind": kind}},
         )
-        update_source_status(cfg.metadata_dir, "STUB", "SERVER", 0x1000)
-        entry = _ann(0x1000, status="STUB")
+        update_source_status(cfg.metadata_dir, status, "SERVER", 0x1000)
+        entry = _ann(0x1000, status=status)
         apply_status_updates([(entry, "SIZE_MISMATCH", 0)], cfg)
-        assert get_entry(cfg.metadata_dir, 0x1000, "SERVER").get("status") == "STUB"
-
-    def test_non_stub_promoted_to_size_mismatch(self, tmp_path: Path) -> None:
-        """EXACT/NEAR_MATCHING regressing to SIZE_MISMATCH is real signal."""
-        from rebrew.metadata.functions import get_entry, update_source_status
-        from rebrew.verify.cli import apply_status_updates
-
-        cfg = _cfg(tmp_path)
-        write_source(
-            cfg.reversed_dir / "f.c",
-            "/* ADDRESS: SERVER 0x1000 */\nint my_func(void) { return 0; }\n",
-            encoding="utf-8",
-            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}},
-        )
-        update_source_status(cfg.metadata_dir, "EXACT", "SERVER", 0x1000)
-        entry = _ann(0x1000, status="EXACT")
-        apply_status_updates([(entry, "SIZE_MISMATCH", 0)], cfg)
-        assert get_entry(cfg.metadata_dir, 0x1000, "SERVER").get("status") == "SIZE_MISMATCH"
+        assert get_entry(cfg.metadata_dir, 0x1000, "SERVER").get("status") == expected
 
 
 class TestDiffReportsVaNormalization:

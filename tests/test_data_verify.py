@@ -77,6 +77,27 @@ class TestCoverageReporting:
         assert res["matched"] == 1
         assert (res["compared"], res["total"], res["not_comparable"]) == (1, 2, 1)
 
+    def test_coverage_floors_instead_of_rounding_to_full(self, tmp_path: Path) -> None:
+        """2 of 3 compared reads 0.666666, never a float-rounded 0.666667."""
+        from rebrew.data.verify import verify_data_bytes
+
+        meta = tmp_path / "rebrew-data.toml"
+        _write(
+            meta,
+            "format = 2\n"
+            '["SERVER.0x1000"]\nname = "g_a"\nsize = 4\nsection = ".data"\n'
+            '["SERVER.0x2000"]\nname = "g_b"\nsize = 4\nsection = ".data"\n'
+            '["SERVER.0x3000"]\nname = "g_c"\nsize = 4\nsection = ".data"\n',
+        )
+        res = verify_data_bytes(
+            metadata_path=meta,
+            expected={0x1000: b"\x01\x02\x03\x04", 0x2000: b"\x05\x06\x07\x08"},
+            actual={0x1000: b"\x01\x02\x03\x04", 0x2000: b"\x05\x06\x07\x08"},
+            sizes={0x1000: 4, 0x2000: 4},
+        )
+        assert (res["compared"], res["total"]) == (2, 3)
+        assert res["coverage"] == 0.666666
+
     def test_empty_metadata_does_not_divide_by_zero(self, tmp_path: Path) -> None:
         from rebrew.data.verify import verify_data_bytes
 

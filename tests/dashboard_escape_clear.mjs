@@ -52,5 +52,3 @@ assert.equal(
 	"1 function shown",
 	"the live region carries the reloaded count, never an interim zero",
 );
-
-console.log("dashboard escape clear: ok");

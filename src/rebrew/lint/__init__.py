@@ -11,6 +11,7 @@ from pathlib import Path
 lazy import bisect
 lazy import contextlib
 lazy import logging
+lazy import threading
 lazy import unicodedata
 lazy from typing import Any
 
@@ -113,8 +114,10 @@ def lint_file(
     seen_globals: dict[str, tuple[str, int, bool]] | None = None,
     preloaded_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
+    preloaded_data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
     preloaded_historical_sources: set[Path] | None = None,
     preloaded_source_files: frozenset[str] | None = None,
+    preloaded_provenance: dict[str, list[Any]] | None = None,
     metadata_directory: Path | None = None,
     function_index: tuple[set[int], list[tuple[int, int, str]]] | None = None,
     pedantic: bool = False,
@@ -130,8 +133,10 @@ def lint_file(
         seen_globals=seen_globals,
         preloaded_metadata=preloaded_metadata,
         preloaded_data_metadata=preloaded_data_metadata,
+        preloaded_data_index=preloaded_data_index,
         preloaded_historical_sources=preloaded_historical_sources,
         preloaded_source_files=preloaded_source_files,
+        preloaded_provenance=preloaded_provenance,
         metadata_directory=metadata_directory,
         function_index=function_index,
         pedantic=pedantic,
@@ -308,21 +313,31 @@ def main(
         _preloaded_data_metadata = load_data_metadata(metadata_directory, deepcopy=False)
     historical_sources: set[Path] | None = None
     source_files: frozenset[str] | None = None
+    provenance_by_file: dict[str, list[Any]] | None = None
+    data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None
     if cfg is not None:
-        from rebrew.metadata.binding_history import historical_source_files
-        from rebrew.metadata.source_provenance import load_source_files
+        from rebrew.metadata.binding_history import historical_source_paths
+        from rebrew.metadata.data import data_file_index
+        from rebrew.metadata.source_provenance import load_source_files, load_source_provenance
 
         assert metadata_directory is not None
-        historical_sources = {
-            path
-            for row in (_preloaded_metadata or {}).values()
-            if row.get("binding_history", []) != []
-            for path in historical_source_files(row, metadata_directory, cfg.root)
-        }
+        if _preloaded_data_metadata is not None:
+            data_index = data_file_index(
+                metadata_directory, copy=False, data_entries=_preloaded_data_metadata
+            )
+        historical_sources = historical_source_paths(
+            _preloaded_metadata or {}, metadata_directory, cfg.root
+        )
         # One store read for the batch. Loading it per file made lint stat and
         # glob the whole metadata collection once per source (`--fix` and the
         # plain check share this path).
         source_files = frozenset(record.file for record in load_source_files(metadata_directory))
+        provenance_by_file = {}
+        try:
+            for prov in load_source_provenance(metadata_directory):
+                provenance_by_file.setdefault(prov.file, []).append(prov)
+        except OSError, ValueError:
+            provenance_by_file = {}
     # Pre-load the function list once for the whole batch (W028).
     function_index = build_function_index(cfg) if cfg else None
     # Section resolver for W016 autofix (DATA/GLOBAL bindings missing SECTION):
@@ -333,23 +348,24 @@ def main(
     section_for_va: Any = None
     if cfg is not None and getattr(cfg, "target_binary", None):
         _bin_path = cfg.target_binary
-        _loaded = False
-        _ranges: list[tuple[int, int, str]] = []
-        _starts: list[int] = []
+        # One locked lazy load: concurrent callers must not see _loaded set
+        # while _ranges/_starts are still empty (or torn between the pair).
+        _section_lock = threading.Lock()
+        _section_state: list[tuple[list[tuple[int, int, str]], list[int]] | None] = [None]
 
-        def section_for_va(va: int) -> str:
-            nonlocal _loaded, _ranges, _starts
-            if not _loaded:
-                _loaded = True  # an unusable binary must not retry per VA
+        def _load_sections() -> tuple[list[tuple[int, int, str]], list[int]]:
+            with _section_lock:
+                state = _section_state[0]
+                if state is not None:
+                    return state
                 try:
                     from rebrew.formats.binary_loader import load_binary
 
                     _info = load_binary(_bin_path)
-                    _ranges = sorted(
+                    ranges = sorted(
                         ((s.va, s.va + s.size, s.name) for s in _info.sections.values()),
                         key=lambda t: t[0],
                     )
-                    _starts = [r[0] for r in _ranges]
                 except Exception as exc:
                     # W016 stays warn-only; record why every VA resolves to no section.
                     # WARNING, not DEBUG: this fires once per batch on the first
@@ -359,8 +375,13 @@ def main(
                     log.warning(
                         "W016 section lookup disabled: %s cannot be read: %s", _bin_path, exc
                     )
-                    _ranges = []
-                    _starts = []
+                    ranges = []
+                state = (ranges, [r[0] for r in ranges])
+                _section_state[0] = state
+                return state
+
+        def section_for_va(va: int) -> str:
+            _ranges, _starts = _load_sections()
             idx = bisect.bisect_right(_starts, va) - 1
             # A shorter section nested in a longer one must not hide the outer tail.
             while idx >= 0:
@@ -378,6 +399,8 @@ def main(
     warning_count = 0
     all_results: list[LintResult] = []
 
+    from rebrew.c_syntax.parser import clear_parse_caches
+
     display_buf: list[str] = []
     for cfile in c_files:
         total += 1
@@ -389,14 +412,22 @@ def main(
             seen_globals=seen_globals,
             preloaded_metadata=_preloaded_metadata,
             preloaded_data_metadata=_preloaded_data_metadata,
+            preloaded_data_index=data_index,
             preloaded_historical_sources=historical_sources,
             preloaded_source_files=source_files,
+            preloaded_provenance=provenance_by_file,
             metadata_directory=metadata_directory,
             function_index=function_index,
             pedantic=pedantic,
             section_for_va=section_for_va,
             section_hits=section_hits,
         )
+        if result.headers is not None:
+            result.lines = []
+        if total & 255 == 0:
+            # Each file is linted once; clearing per-thread tree-sitter memos
+            # every 256 files keeps every intra-file hit while capping C-heap RSS.
+            clear_parse_caches()
         all_results.append(result)
         if result.passed:
             passed += 1
@@ -482,14 +513,15 @@ def main(
     # metadata store or the scaffold, so each finding lands on the artifact it
     # describes and the per-file loop stays untouched.
     if cfg is not None:
+        raw_docs: dict[Path, tuple[Any, Exception | None]] = {}
         for artifact_result in (
-            *_check_W031_metadata_store(cfg),
+            *_check_W031_metadata_store(cfg, raw_docs=raw_docs),
             *_check_W031_source_provenance(cfg),
             *_check_W031_type_metadata(cfg),
             *_check_W036_stray_metadata_store(cfg),
-            *_check_W034_identity_paths(cfg),
-            *_check_W035_unknown_modules(cfg),
-            *_check_W038_data_row_overlap(cfg),
+            *_check_W034_identity_paths(cfg, raw_docs=raw_docs),
+            *_check_W035_unknown_modules(cfg, preloaded_metadata=_preloaded_metadata),
+            *_check_W038_data_row_overlap(cfg, preloaded_data_metadata=_preloaded_data_metadata),
             *_check_W033_agent_scaffold(cfg),
         ):
             all_results.append(artifact_result)

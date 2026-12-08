@@ -1,7 +1,9 @@
 """Unit tests for the shared parsed type model."""
 
 lazy from pathlib import Path
+lazy from types import SimpleNamespace
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -255,14 +257,14 @@ def _assert_struct_map_shape(structs: dict[str, StructDef]) -> None:
 
 @settings(max_examples=150, deadline=None)
 @given(st.text(max_size=400))
-def test_parse_structs_random_text_no_crash(text: str) -> None:
+def test_parse_structs_random_text_no_crash(text: str) -> None:  # type: ignore[misc]
     """Arbitrary text: parse_structs returns a shaped map — never raises."""
     _assert_struct_map_shape(parse_structs(text))
 
 
 @settings(max_examples=150, deadline=None)
 @given(_struct_source())
-def test_parse_structs_structured_source_invariants(src: str) -> None:
+def test_parse_structs_structured_source_invariants(src: str) -> None:  # type: ignore[misc]
     """Structure-aware C fragments exercise typedef/tag/array/pointer layout
     without crashing; successful defs keep monotonic non-overlapping offsets."""
     _assert_struct_map_shape(parse_structs(src))
@@ -301,6 +303,20 @@ class TestStructSizes:
 
         assert type_size("void") is None
         assert type_size("void *") == 4  # pointers still size
+
+    def test_nonpositive_pointer_width_is_unknown(self) -> None:
+        # A loader that never filled in its pointer size reports 0
+        # (BinaryInfo.pointer_size); sizing pointers at 0 bytes overlapped
+        # the next field at offset 0 in a layout marked complete.
+        from rebrew.c_syntax.types import type_size
+
+        assert type_size("int *", pointer_width=0) is None
+        assert type_size("int *", pointer_width=-4) is None
+        assert type_size("int[3]", pointer_width=0) is None
+        assert type_size("int *", pointer_width=8) == 8
+        s = parse_structs("typedef struct { int *p; int x; } S;", pointer_width=0)["S"]
+        assert s.complete is False
+        assert s.fields == []
 
     def test_negative_array_does_not_overlap_next_field(self) -> None:
         structs = parse_structs("typedef struct { char pad[-2]; int x; } Bad;")
@@ -370,10 +386,35 @@ class TestStructSizes:
         assert type_size("char[1 << 4]") == 16
         assert type_size("char[8 >> 1]") == 4
         assert type_size("char[1 << 31]") is None
+        # Each bound folds within signed-int range, but the byte product
+        # past the 32-bit address space is no object: unknown, not 2**32.
+        assert type_size("int[1073741824]") is None
+        assert type_size("double[536870912]") is None
+        assert type_size("int *[1073741824]") is None
+        assert type_size("int[1073741823]") == 4294967292
+        assert not parse_structs("struct S { int x[1073741824]; };")["S"].complete
         s = parse_structs("typedef struct { char expr[8 / 2]; int tail; } S;")["S"]
         assert s.complete
         assert [(name, off) for name, _spelling, off in s.fields] == [("expr", 0), ("tail", 4)]
         assert s.size == 8
+
+    def test_bitwise_not_folds_only_known_signed_nonnegative(self) -> None:
+        """``~`` folds as ``-x - 1`` only on a signed, nonnegative operand.
+
+        ``~0u`` is ``UINT_MAX``, not -1, and the fold carries no type, so an
+        operand with a ``u`` suffix, a ``sizeof`` or a cast stays unknown.
+        ``~(-5)`` is bitwise on a negative, which also stays unknown.
+        """
+        from rebrew.c_syntax.types import type_size
+
+        assert type_size("char[~0u / 0x10000000]") is None
+        assert type_size("char[1 + (~0u > 0)]") is None
+        assert type_size("char[~0u % 7]") is None
+        assert type_size("char[10 + ~sizeof(int)]") is None
+        assert type_size("char[10 + ~(unsigned)2]") is None
+        assert type_size("char[10 + ~(-5)]") is None
+        assert type_size("char[10 + ~2]") == 7
+        assert type_size("char[-~3]") == 4
 
     def test_signed_intermediate_array_bounds(self) -> None:
         """A negative constant may appear inside a nonnegative bound.
@@ -693,6 +734,22 @@ class TestStructSizes:
         assert s.fields == [("gap", "char[sizeof(char *[2])]", 0), ("tail", "int", 8)]
         assert s.size == 12
 
+    def test_sizeof_product_past_address_space_is_unknown(self) -> None:
+        """Each bound fits signed int, but the byte product exceeds 32 bits.
+
+        ``sizeof(int[2147483647][2])`` folded to 17179869176, past every
+        object in the 32-bit model, while ``type_size`` on the same array
+        spelling rejected it. The ``sizeof`` legs now cap the product the
+        same way; a product within the address space still folds.
+        """
+        from rebrew.c_syntax.types import type_size
+
+        assert type_size("char[sizeof(int[2147483647][2])]") is None
+        assert type_size("char[sizeof(char *[2147483647])]") is None
+        assert type_size("char[sizeof(int (*[2147483647]))]") is None
+        assert type_size("char[sizeof(wchar_t[2147483647][2])]") is None
+        assert type_size("char[sizeof(char[2147483647])]") == 2147483647
+
     def test_array_of_int_still_aligns_to_four(self) -> None:
         s = parse_structs("typedef struct { char c; int arr[2]; } S;")["S"]
         assert [f[2] for f in s.fields] == [0, 4]
@@ -798,7 +855,7 @@ class TestRewriteParamType:
 
 
 class TestApplyTypeCli:
-    def _cfg(self, tmp_path: Path):
+    def _cfg(self, tmp_path: Path) -> SimpleNamespace:
         from types import SimpleNamespace
 
         return SimpleNamespace(
@@ -809,7 +866,7 @@ class TestApplyTypeCli:
             module="SERVER",
         )
 
-    def test_apply_rewrites_param(self, tmp_path: Path, monkeypatch) -> None:
+    def test_apply_rewrites_param(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from typer.testing import CliRunner
 
         from rebrew.c_syntax.types_cli import app
@@ -825,7 +882,9 @@ class TestApplyTypeCli:
         assert res.exit_code == 0, res.output
         assert "Player *p" in f.read_text(encoding="utf-8")
 
-    def test_apply_dry_run_writes_nothing(self, tmp_path: Path, monkeypatch) -> None:
+    def test_apply_dry_run_writes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from typer.testing import CliRunner
 
         from rebrew.c_syntax.types_cli import app

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from source_util import write_source
@@ -23,6 +23,7 @@ from rebrew.compiler.compile import (
 )
 from rebrew.compiler.context import CompileContext, context_sha256, load_compile_context
 from rebrew.compiler.toolchain_spec import ToolchainSpec
+lazy from rebrew.config import ProjectConfig
 
 SOURCE = "int f(int a) { return a + 1; }\n"
 
@@ -140,7 +141,12 @@ class TestContextPinnedCompileCache:
         )
         monkeypatch.setattr("rebrew.compiler.compile.run_toolchain", compile_unit)
         obj, error = compile_to_obj(
-            _cfg(tmp_path), source, [], tmp_path, context=context, use_cache=False
+            cast("ProjectConfig", _cfg(tmp_path)),
+            source,
+            [],
+            tmp_path,
+            context=context,
+            use_cache=False,
         )
         assert source.read_text(encoding="utf-8") == SOURCE
         assert list(tmp_path.glob(".rebrew-context-*")) == []
@@ -180,7 +186,15 @@ class TestContextPinnedCompileCache:
         def _compile(ctx: CompileContext | None, workdir_name: str) -> tuple[str | None, str]:
             workdir = tmp_path / workdir_name
             workdir.mkdir()
-            return compile_to_obj(cfg, src, [], workdir, cache=cache, obj_name="f.obj", context=ctx)
+            return compile_to_obj(
+                cast("ProjectConfig", cfg),
+                src,
+                [],
+                workdir,
+                cache=cache,
+                obj_name="f.obj",
+                context=ctx,
+            )
 
         obj_a, err = _compile(ctx_a, "w1")
         assert err == "" and obj_a is not None
@@ -236,12 +250,12 @@ class TestContextNeverTouchesTheResultCache:
 
     def _run(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str]
-    ) -> tuple[Any, list]:
+    ) -> tuple[Any, list[Any]]:
         from typer.testing import CliRunner
 
         from rebrew.app.main import app as umbrella
 
-        seen: list = []
+        seen: list[Any] = []
 
         def _fake_compile(*a: Any, **k: Any) -> CompareResult:
             seen.append(k.get("context"))

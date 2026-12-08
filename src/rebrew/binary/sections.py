@@ -76,16 +76,17 @@ def has_back_jumps(
     """
     if not _RELATIVE_JUMP_OPCODE.search(data):
         return False
-    from capstone.x86 import X86_OP_IMM
-
     from rebrew.binary.analysis import capstone_for
 
-    for insn in capstone_for().disasm(data, base_offset):
-        mnemonic = insn.mnemonic
+    for _addr, _size, mnemonic, op_str in capstone_for(detail=False).disasm_lite(data, base_offset):
         if not mnemonic.startswith("j") or mnemonic in _NOT_A_BACK_JUMP:
             continue
-        for op in insn.operands:
-            if op.type == X86_OP_IMM and func_start_off <= op.imm < func_end_off:
+        if op_str.startswith("0x"):
+            try:
+                imm = int(op_str, 16)
+            except ValueError:
+                continue
+            if func_start_off <= imm < func_end_off:
                 return True
     return False
 

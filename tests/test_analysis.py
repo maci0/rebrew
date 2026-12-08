@@ -81,15 +81,16 @@ class TestCapstoneThreadCaches:
         import capstone
 
         import rebrew.binary.analysis as analysis
+        import rebrew.formats.binary_loader as loader
 
-        monkeypatch.setattr(analysis, "_CAPSTONE_TLS_MAX", 4)
+        monkeypatch.setattr(loader, "_CAPSTONE_HANDLE_MAX", 4)
         x86 = capstone.CS_ARCH_X86
         modes = [capstone.CS_MODE_32, capstone.CS_MODE_64]
         combos = [(detail, skipdata) for detail in (False, True) for skipdata in (False, True)]
         for detail, skipdata in combos:
             for mode in modes:
                 analysis.capstone_handle(x86, mode, detail=detail, skipdata=skipdata)
-        cache = analysis._cs_handle_tls.cache
+        cache = loader._extent_disassemblers.cache
         assert len(cache) <= 4
         # The newest request survives and is still returned by identity.
         newest = analysis.capstone_handle(x86, capstone.CS_MODE_64, detail=True, skipdata=True)
@@ -182,7 +183,7 @@ class TestScanReferences:
         assert by_from[0x00005].kind == "call"
         assert by_from[0x00005].to_va == 0x00008
         # les di, [0x1234] at 0x00008 → autodata segment 2, whose zero-based
-        # base is (2 - 1) << 16
+        # base is segment-1 shifted left 16
         assert by_from[0x00008].kind == "les_mem"
         assert by_from[0x00008].to_va == info.ne_segments[1].base_va | 0x1234
 
@@ -199,6 +200,9 @@ class TestScanReferences:
         info = load_binary(path)
         refs = scan_references(info)
         froms = [r.from_va for r in refs]
+        # Pin cardinality first: ``[] == sorted([])`` passes vacuously if
+        # the scan regresses to finding nothing.
+        assert len(refs) == 7
         assert froms == sorted(froms)
 
     def test_register_relative_mem_not_absolute(self, tmp_path: Path) -> None:

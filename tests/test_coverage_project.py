@@ -152,10 +152,19 @@ class TestLiveProjectCoverage:
             == 0
         )
         adjacency = site / "adjacency.txt"
-        if adjacency.exists():
-            assert "[EXACT]" not in adjacency.read_text()
-            assert "forged" not in adjacency.read_text()
+        # The bound node survives with UNKNOWN (no verdict); the forged
+        # node is filtered out. Pinning existence + content keeps this
+        # from passing vacuously if the file stops being written.
+        assert adjacency.exists()
+        empty_text = adjacency.read_text()
+        assert "foo [UNKNOWN] 0x00401000" in empty_text
+        assert "[EXACT]" not in empty_text
+        assert "forged" not in empty_text
         assert generate_report(cfg, site, trusted=verdict)["summary"]["status_counts"]["EXACT"] == 1
+        adjacency_text = adjacency.read_text()
+        assert "foo [EXACT] 0x00401000" in adjacency_text
+        assert "forged" not in adjacency_text
+        assert "forged" not in (site / "graph.html").read_text()
         mismatch = TrustedCoverage(
             (TrustedVerification("src/function.c", 0x401000, 1, "SIZE_MISMATCH"),)
         )
@@ -332,7 +341,16 @@ class TestLiveProjectCoverage:
             patch.setattr(coverage_project, "_inputs", change_config)
             with pytest.raises(ProjectCoverageError, match="configuration changed"):
                 load_project_coverage(tmp_path, refresh=True)
-        assert load_project_coverage(tmp_path) is not first
+        # The failed refresh must not leave the stale poll cache serving
+        # ``first``: a fresh object with the same snapshot/failures but
+        # versions reflecting the appended newline (one byte larger).
+        rebuilt = load_project_coverage(tmp_path)
+        assert rebuilt is not first
+        assert rebuilt.snapshots == first.snapshots
+        assert rebuilt.failures == first.failures
+        assert set(rebuilt.snapshots) == {"good"}
+        assert not rebuilt.failures
+        assert rebuilt.versions[0][2] == first.versions[0][2] + 1
 
     def test_failed_refresh_does_not_serve_stale_view(self, tmp_path: Path) -> None:
         _project(tmp_path)

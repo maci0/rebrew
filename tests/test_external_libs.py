@@ -113,7 +113,11 @@ class TestLibMatchDefaults:
         root = _project(tmp_path)
         cfg = load_config(root=root)
         libs, stock = external_archive_args(cfg)
-        assert all("MSVCRT" not in s for s in stock)
+        # Exact: a bare ``all(... not in s)`` also passes when every spec
+        # is dropped, so the identified-only MSVCRT="" exclusion is pinned
+        # against the two specs that must survive.
+        assert stock == ["KERNEL32.lib"]
+        assert libs == [root / "references" / "libs" / "d3dx8.lib"]
 
 
 class TestDoctor:

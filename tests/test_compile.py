@@ -230,6 +230,42 @@ class TestCompileToObj:
         assert obj_path is not None
         assert any("/FImy forced.h" in a for a in captured["args"])
 
+    @pytest.mark.parametrize(
+        ("spelled", "expected"),
+        [
+            (r"/DSTR=\"hello\"", '/DSTR="hello"'),
+            (r'"/DMSG=\"hi there\""', '/DMSG="hi there"'),
+            (r'/DP=\\"x y"', r"/DP=\x y"),
+            (r"/DQ=a\\\"b", r"/DQ=a\"b"),
+        ],
+    )
+    def test_msvc_base_cflags_unescape_quotes_like_cl(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spelled: str, expected: str
+    ) -> None:
+        """cl.exe parses argv by the MS C runtime rules: 2n backslashes before ``"`` give n
+        and the quote delimits; 2n+1 give n and a literal ``"``."""
+        captured: dict[str, list[str]] = {}
+
+        def _fake_run(spec, args, *, workdir, timeout, mounts=None, image_id=None):
+            captured["args"] = args
+            (workdir / "f.obj").write_bytes(b"\x00")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr("rebrew.compiler.compile.run_toolchain", _fake_run)
+        monkeypatch.setattr("rebrew.compiler.compile.get_project_cache", lambda *a, **k: None)
+        # The ..\ include selects the MSVC (Windows path) split.
+        cfg = _compile_cfg(tmp_path, base_cflags=rf"/nologo /I..\inc {spelled}")
+        src_dir = tmp_path / "src"
+        src_dir.mkdir()
+        source = src_dir / "f.c"
+        source.write_text("int f(void){return 1;}\n", encoding="utf-8")
+        workdir = tmp_path / "work"
+        workdir.mkdir()
+
+        obj_path, err = compile_to_obj(cast("ProjectConfig", cfg), source, ["/O2"], workdir)
+        assert err == ""
+        assert expected in captured["args"]
+
     def test_cache_key_includes_extra_include_dirs(self, tmp_path: Path, monkeypatch) -> None:
         """extra_include_dirs are compile inputs (they add /I flags and bind
         mounts); two compiles differing only in them must not share a cache
@@ -712,9 +748,6 @@ class TestCompileErrorExcerpt:
         )
         assert result.status == "COMPILE_ERROR"
         body = result.message.split("COMPILE_ERROR: ", 1)[-1]
-        assert "error: /nologo: linker input file not found" in body or (
-            "error: /MT: linker input file not found" in body
-        )
         assert "error: /MT: linker input file not found" in body
         assert not body.startswith("file or directory")
         assert "has been updated" not in result.message
@@ -1558,6 +1591,10 @@ class TestLinkedShell:
         # Window beyond the DLL end → truncated slice (SIZE_MISMATCH path).
         assert extract_linked_slice(dll, 0x1000, 0, 99) == b"ABCDEF"
         assert extract_linked_slice(dll, 0x1000, 99, 3) == b""
+        # Negative pad (function precedes section) must not wrap to earlier
+        # bytes via Python negative indexing.
+        assert extract_linked_slice(dll, 0x1000, -1, 3) == b""
+        assert extract_linked_slice(dll, 0, -1, 3) == b""
 
     def test_section_for_va(self) -> None:
         from rebrew.compiler.compile import _section_for_va
@@ -2390,13 +2427,95 @@ class TestPinnedImageExecution:
         assert stored
         assert all(value == b"batch" for value in stored.values())
 
+    def test_threaded_groups_each_run_exactly_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every flag group runs once with default_jobs=2; odd group counts too.
+
+        ``precompile_batch`` fans groups out over ``interruptible_pool`` and
+        merges ``as_completed`` results by ``id(entry)``; a group dropped,
+        duplicated, or published under a sibling group's id would silently
+        lose or misattribute objects.  Five groups on two workers (more
+        groups than workers) plus a repeat pass prove the threaded path ran
+        and no id leaked between passes.
+        """
+        import threading
+
+        from rebrew.compiler.compile import precompile_batch
+
+        rev = tmp_path / "reversed"
+        rev.mkdir()
+        # Five flag groups of two distinct files each (a group batches only
+        # with at least two staged sources).
+        names = [f"g{i}.c" for i in range(10)]
+        for name in names:
+            (rev / name).write_text(f"int {name[0]}(void){{return 1;}}\n", encoding="utf-8")
+        ran: list[tuple[str, ...]] = []
+        ran_lock = threading.Lock()
+        worker_threads: set[int] = set()
+
+        def _batch(spec, src_names, flags, workdir, mounts, timeout, image_id=None):
+            del spec, flags, mounts, timeout, image_id
+            with ran_lock:
+                ran.append(tuple(src_names))
+                worker_threads.add(threading.get_ident())
+            out = {}
+            for src in src_names:
+                obj = workdir / (Path(src).stem + ".o")
+                obj.write_bytes(b"batch-" + Path(src).stem.encode())
+                out[src] = str(obj)
+            return out, ""
+
+        monkeypatch.setattr("rebrew.compiler.compile.cached_image_digest", lambda *_a, **_k: _ID_A)
+        monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _batch)
+        monkeypatch.setattr("rebrew.compiler.compile.recompile_url", lambda cfg: None)
+        monkeypatch.setattr(
+            "rebrew.compiler.compile.toolchain_registry",
+            SimpleNamespace(
+                TOOLCHAINS={
+                    "mingw-16.2.0": SimpleNamespace(
+                        name="mingw-16.2.0",
+                        image="rebrew/mingw:16.2.0-win32",
+                        effective_arg_style="posix",
+                        flags_style="posix",
+                    )
+                }
+            ),
+        )
+        monkeypatch.setattr(
+            "rebrew.compiler.overrides.resolve_compile_overrides",
+            lambda cfg, parent, tc, cflags, module: ("mingw-16.2.0", cflags),
+        )
+        for _pass in range(2):
+            ran.clear()
+            worker_threads.clear()
+            entries = [
+                SimpleNamespace(filepath=name, toolchain="", cflags=f"/DGRP{i // 2}", module="")
+                for i, name in enumerate(names)
+            ]
+            cfg = SimpleNamespace(
+                reversed_dir=rev,
+                root=tmp_path,
+                compiler_profile="mingw-16.2.0",
+                compiler_includes="",
+                base_cflags="",
+                compile_timeout=60,
+                default_jobs=2,
+            )
+            out = precompile_batch(cfg, entries, cache=None)
+            assert len(out) == len(entries), out
+            assert sorted(ran) == sorted((names[2 * i], names[2 * i + 1]) for i in range(5))
+            assert len(worker_threads) >= 2, worker_threads
+            for entry in entries:
+                assert Path(out[id(entry)]).is_file()
+
     def test_batch_discards_tree_changed_during_staging(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from rebrew.compiler.compile import precompile_batch
 
         def edit(header: Path) -> None:
-            header.write_text("new header\n")
+            header.write_text("new header\n", encoding="utf-8")
 
         header, cfg, entries = self._batch_staging_case(tmp_path, monkeypatch, edit)
         assert precompile_batch(cfg, entries, cache=_RejectingCache()) == {}
@@ -2412,7 +2531,7 @@ class TestPinnedImageExecution:
 
         def edit(header: Path) -> None:
             before = header.stat()
-            header.write_text("new\n")
+            header.write_text("new\n", encoding="utf-8")
             os.utime(header, ns=(before.st_atime_ns, before.st_mtime_ns))
             after = header.stat()
             assert (after.st_mtime_ns, after.st_size, after.st_ino) == (
@@ -2548,6 +2667,135 @@ class TestBatchGroupKey:
         assert _batch_group_key("", "/O2 /I ../Units") != _batch_group_key("", "/O2 /I ../Other")
         assert _batch_group_key("", "/O2 /I ../Units") == _batch_group_key("", "/O2 /I../Units")
         assert _batch_group_key("", "/O2 /I ../Units") != _batch_group_key("", "/O2 /O1")
+
+
+class TestPrecompileBatchParallel:
+    def test_banded_groups_match_serial_and_run_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Banded batch groups must equal the serial run, group for group.
+
+        ``precompile_batch`` fans flag groups over ``interruptible_pool``
+        and merges in completion order; a group dropped, run twice, or
+        merged under a sibling's flags would hand verify the wrong
+        object (or none) for its entries.  The banded run must really
+        use worker threads (else it compares the serial path with
+        itself), every entry of every batchable group must come back
+        exactly once with its own group's bytes, and the result keys
+        must match the ``default_jobs=1`` run.
+        """
+        import threading
+
+        from rebrew.compiler.compile import cleanup_batch_obj_dirs, precompile_batch
+
+        rev = tmp_path / "src"
+        rev.mkdir()
+        names = ["a1.c", "a2.c", "b1.c", "b2.c", "solo.c"]
+        for name in names:
+            (rev / name).write_text(f"int {Path(name).stem}(void){{return 1;}}\n", encoding="utf-8")
+
+        def _fake_batch(spec, src_names, flags, workdir, mounts, timeout, image_id=None):
+            out = {}
+            for src in src_names:
+                obj = workdir / (Path(src).stem + ".o")
+                # Bytes carry the flags this group was compiled with, so a
+                # sibling's flags on this group's object fail below.
+                obj.write_bytes(b" ".join(f.encode() for f in flags) or b"noflags")
+                out[src] = str(obj)
+            return out, ""
+
+        monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _fake_batch)
+        monkeypatch.setattr(
+            "rebrew.compiler.compile.toolchain_registry",
+            SimpleNamespace(
+                TOOLCHAINS={
+                    "mingw-16.2.0": SimpleNamespace(
+                        name="mingw-16.2.0",
+                        image="rebrew/mingw:16.2.0-win32",
+                        effective_arg_style="posix",
+                        flags_style="posix",
+                    )
+                }
+            ),
+        )
+        monkeypatch.setattr("rebrew.compiler.compile.recompile_url", lambda cfg: None)
+        monkeypatch.setattr(
+            "rebrew.compiler.overrides.resolve_compile_overrides",
+            lambda _cfg, _dir, _tc, cflags, _mod: ("mingw-16.2.0", cflags),
+        )
+
+        def _entry(name: str, cflags: str):
+            return SimpleNamespace(filepath=name, toolchain="", cflags=cflags, module="")
+
+        entries = [
+            _entry("a1.c", "-O1"),
+            _entry("a2.c", "-O1"),
+            _entry("b1.c", "-O2"),
+            _entry("b2.c", "-O2"),
+            _entry("solo.c", "-Os"),
+        ]
+        main_thread = threading.get_ident()
+        serial_keys: set[int] | None = None
+        for jobs in (2, 1):
+            worker_threads: set[int] = set()
+            seen_groups: list[tuple[str, ...]] = []
+            lock = threading.Lock()
+            real_batch = _fake_batch
+
+            def _spy(
+                spec,
+                src_names,
+                flags,
+                workdir,
+                mounts,
+                timeout,
+                image_id=None,
+                *,
+                _threads=worker_threads,
+                _seen=seen_groups,
+                _lock=lock,
+                _real=real_batch,
+            ):
+                with _lock:
+                    _threads.add(threading.get_ident())
+                    _seen.append(tuple(src_names))
+                return _real(spec, src_names, flags, workdir, mounts, timeout, image_id)
+
+            monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _spy)
+            cfg = SimpleNamespace(
+                reversed_dir=rev,
+                root=tmp_path,
+                compiler_profile="mingw-16.2.0",
+                compiler_includes="",
+                base_cflags="",
+                compile_timeout=60,
+                default_jobs=jobs,
+            )
+            reported: list[Path] = []
+            out = precompile_batch(cfg, entries, lasting=reported)
+            try:
+                assert sorted(seen_groups) == [("a1.c", "a2.c"), ("b1.c", "b2.c")]
+                if jobs > 1:
+                    assert worker_threads - {main_thread}, "banded run used no worker threads"
+                assert set(out) == {
+                    id(entries[0]),
+                    id(entries[1]),
+                    id(entries[2]),
+                    id(entries[3]),
+                }
+                for e in entries[:2]:
+                    assert b"O1" in Path(out[id(e)]).read_bytes()
+                    assert b"O2" not in Path(out[id(e)]).read_bytes()
+                for e in entries[2:4]:
+                    assert b"O2" in Path(out[id(e)]).read_bytes()
+                    assert b"O1" not in Path(out[id(e)]).read_bytes()
+                if jobs > 1:
+                    serial_keys = set(out)
+                else:
+                    assert set(out) == serial_keys
+            finally:
+                cleanup_batch_obj_dirs(only=reported)
+        assert serial_keys is not None
 
 
 class TestPrecompileBatchCleanup:
@@ -2885,6 +3133,66 @@ class TestPrecompileBatchCleanup:
         compile_mod.cleanup_batch_obj_dirs(only=[lasting])
         assert not lasting.exists()
         assert compile_mod._BATCH_LASTING_DIRS == []
+
+    def test_failed_remove_not_reappended_after_peer_deleted_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A sweep whose remove fails busy must not resurrect the dir when a
+        peer sweep deleted it meanwhile.
+
+        The first sweep stalls inside its remove; a concurrent sweep claims
+        the re-tracked entry and deletes it; the first sweep then reports
+        busy and re-appends its remaining dirs.  Without the existence
+        check the deleted dir re-enters the retry queue (and burns a
+        ``_BATCH_OBJ_DIRS_MAX`` slot) until a later pass drops it.
+        """
+        import threading
+
+        import rebrew.compiler.compile as compile_mod
+        import rebrew.compiler.temp_dirs as temp_dirs
+
+        busy = tmp_path / "busy_objs"
+        busy.mkdir()
+        monkeypatch.setattr(compile_mod, "_BATCH_OBJ_DIRS", [busy])
+        monkeypatch.setattr(compile_mod, "_BATCH_LASTING_DIRS", [])
+
+        entered = threading.Event()
+        release = threading.Event()
+        real_remove = temp_dirs.remove_temp_dir
+        stalled = False
+
+        def _stalled_remove(path: Path) -> None:
+            nonlocal stalled
+            if path == busy and not stalled:
+                stalled = True
+                entered.set()
+                assert release.wait(10)
+                real_remove(path)
+                raise OSError("busy")
+            real_remove(path)
+
+        monkeypatch.setattr(temp_dirs, "remove_temp_dir", _stalled_remove)
+        errors: list[BaseException] = []
+
+        def _sweep() -> None:
+            try:
+                compile_mod.cleanup_batch_obj_dirs()
+            except BaseException as exc:
+                errors.append(exc)
+
+        first = threading.Thread(target=_sweep)
+        first.start()
+        assert entered.wait(10)
+        # Peer sweep: the stalled sweep cleared the queue, so re-track the
+        # dir as a busy retry would, then sweep it to completion.
+        compile_mod._BATCH_OBJ_DIRS.append(busy)
+        compile_mod.cleanup_batch_obj_dirs()
+        assert not busy.exists()
+        release.set()
+        first.join(10)
+        assert not first.is_alive()
+        assert errors == []
+        assert busy not in compile_mod._BATCH_OBJ_DIRS
 
     def test_lasting_dirs_bounded_at_cap(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

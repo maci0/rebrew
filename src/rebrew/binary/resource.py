@@ -1,4 +1,4 @@
-"""``rebrew binary resource`` — PE resource (``.rsrc``) comparison for byte-identical work.
+"""``rebrew binary resource compare`` / ``extract`` — PE resource (``.rsrc``) work for byte-identical builds.
 
 Compare or extract the raw ``.rsrc`` section when investigating resource
 differences. Use ``rebrew verify --whole-binary`` for the full image check.

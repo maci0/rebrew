@@ -22,15 +22,24 @@ def _coff_symbol_names(data: bytes) -> list[str]:
         return []
     length = struct.unpack_from("<I", data, end)[0]
     strings = data[end : end + length]
+    strings_len = len(strings)
     names = []
     index = 0
     while index < count:
         entry = offset + index * 18
-        raw = data[entry : entry + 8]
-        if raw[:4] == b"\0" * 4:
-            start = struct.unpack_from("<I", raw, 4)[0]
-            raw = strings[start:] if 4 <= start < len(strings) else b""
-        names.append(decode_binary_name(raw.split(b"\0", 1)[0]))
+        if data[entry : entry + 4] == b"\0\0\0\0":
+            start = struct.unpack_from("<I", data, entry + 4)[0]
+            if 4 <= start < strings_len:
+                nul = strings.find(b"\0", start)
+                raw = strings[start:nul] if nul != -1 else strings[start:]
+            else:
+                raw = b""
+        else:
+            raw = data[entry : entry + 8]
+            nul = raw.find(b"\0")
+            if nul != -1:
+                raw = raw[:nul]
+        names.append(decode_binary_name(raw))
         index += 1 + data[entry + 17]
     return names
 

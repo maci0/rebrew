@@ -51,7 +51,9 @@ def _source(root: Path, subdir: str, include: str) -> Path:
 
 
 @pytest.mark.parametrize(("subdir", "include"), [("src/server_c", "../.."), ("a/b/c", "../../..")])
-def test_relative_include_resolves_through_image(cfg: Any, subdir: str, include: str) -> None:
+def test_relative_include_resolves_through_image(  # type: ignore[misc]
+    cfg: Any, subdir: str, include: str
+) -> None:
     src = _source(cfg.root, subdir, include)
     work = cfg.root / "work"
     work.mkdir()

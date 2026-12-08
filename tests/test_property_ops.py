@@ -236,7 +236,30 @@ class TestDisassembleBytesExecution:
         assert isinstance(text, str)
         assert f"org 0x{va:08x}" in text.lower()
         if code:
-            assert code.hex() in text.lower() or code[:1].hex() in text.lower()
+            # Instructions are annotated with their bytes (`; VA  hex`) and a
+            # trailing undecodable tail becomes ``db 0x.., ..`` lines, so every
+            # input byte appears in the listing in order.  Rebuild it and
+            # require equality: a listing truncated after byte 0 passes a
+            # first-byte substring check but fails here.
+            listed: list[int] = []
+            for line in text.lower().splitlines():
+                body = line.split(";", 1)[0].strip()
+                if body.startswith("db "):
+                    listed.extend(
+                        int(tok.removeprefix("0x"), 16)
+                        for tok in body[3:].replace(",", " ").split()
+                    )
+                    continue
+                comment = line.rpartition(";")[2].strip()
+                parts = comment.split()
+                if (
+                    len(parts) == 2
+                    and all(ch in "0123456789abcdef" for ch in parts[0])
+                    and len(parts[1]) % 2 == 0
+                    and all(ch in "0123456789abcdef" for ch in parts[1])
+                ):
+                    listed.extend(bytes.fromhex(parts[1]))
+            assert bytes(listed) == code, text
 
     @given(st.binary(max_size=128), st.integers(min_value=0, max_value=0xFFFFFFFF))
     @settings(max_examples=100, deadline=None)
@@ -255,6 +278,28 @@ class TestDisassembleBytesExecution:
                 assert insn.raw == code[cursor - va : cursor - va + insn.size]
                 assert isinstance(insn.mnemonic, str) and insn.mnemonic
                 cursor += insn.size
+
+    def test_capstone_listing_decodes_known_bytes_per_arch(self) -> None:
+        """Anchor: a decoder returning ``[]`` for every input passes the
+        property above vacuously (its asserts live inside the loop), so
+        pin one known-valid instruction per arch to its exact decode."""
+        from rebrew.binary.analysis import disasm_insns
+        from rebrew.ops import capstone_for
+
+        known = {
+            "arm32": (bytes.fromhex("0000a0e3"), "mov"),
+            "arm64": (bytes.fromhex("000080d2"), "mov"),
+            "mips32": (bytes.fromhex("00000000"), "nop"),
+            "ppc32": (bytes.fromhex("60000000"), "nop"),
+            "x86_64": (b"\x55", "push"),
+        }
+        for arch, (code, mnemonic) in known.items():
+            cs_arch, cs_mode = capstone_for(arch)
+            insns = disasm_insns(code, 0x1000, cs_arch, cs_mode)
+            assert len(insns) == 1, (arch, insns)
+            assert insns[0].va == 0x1000
+            assert insns[0].raw == code
+            assert insns[0].mnemonic == mnemonic
 
 
 class TestNestedRequest:
@@ -312,11 +357,25 @@ class TestAllRequestClasses:
     @given(st.sampled_from(_ALL_REQUESTS))
     @settings(max_examples=_MAX_EXAMPLES)
     def test_empty_object_never_crashes(self, cls: type[Any]) -> None:
+        # `{}` is missing every required field, so the only classes that
+        # may decode are all-default ones (ReleaseRequest,
+        # VocabularyRequest today). A class with a required field that
+        # silently accepted `{}` (defaulting it) would pass the bare
+        # isinstance check; pin the refusal to name a missing field.
         try:
             value = parse_request(cls, {})
-        except OpsError:
+        except OpsError as exc:
+            assert "missing" in str(exc), (cls.__name__, exc)
             return
         assert isinstance(value, cls)
+        # All-default classes: every field has a default, so `{}` is a
+        # complete request. Any required-field class reaching here is a bug.
+        import dataclasses
+
+        assert all(
+            f.default is not dataclasses.MISSING or f.default_factory is not dataclasses.MISSING
+            for f in fields(cls)
+        ), cls.__name__
 
 
 @settings(max_examples=500, deadline=None)

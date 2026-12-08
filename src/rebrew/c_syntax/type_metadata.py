@@ -25,6 +25,8 @@ lazy from rebrew.verify.hash import entry_headers_fp
 
 TYPE_METADATA_FILENAME = "rebrew-types.toml"
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*\Z")
+_TYPE_IDENTITY_RE = re.compile(r"[A-Za-z_][A-Za-z_0-9.-]*")
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 
 
 _FIELDS = frozenset(
@@ -95,7 +97,7 @@ def validate_type_document(doc: Any) -> list[dict[str, Any]]:
     for identity, modules in doc["types"].items():
         if (
             not isinstance(identity, str)
-            or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9.-]*", identity)
+            or not _TYPE_IDENTITY_RE.fullmatch(identity)
             or not isinstance(modules, dict)
             or not modules
         ):
@@ -154,9 +156,7 @@ def validate_type_document(doc: Any) -> list[dict[str, Any]]:
             ):
                 raise ValueError("type offsets require member identifiers within the C view")
             for field in _HASH_FIELDS:
-                if not isinstance(entry[field], str) or not re.fullmatch(
-                    r"[0-9a-f]{64}", entry[field]
-                ):
+                if not isinstance(entry[field], str) or not _SHA256_HEX_RE.fullmatch(entry[field]):
                     raise ValueError(f"invalid type {field}")
             if (
                 "path_revalidation_required" in entry
@@ -450,12 +450,16 @@ def migrate_context_hashes(cfg: ProjectConfig, *, dry_run: bool = False) -> list
         doc = store.read("type metadata", validate=validate_type_document, roundtrip=True)
         migrated: list[str] = []
         resolved_directory = directory.resolve()
+        # Every row measures the same target binary; hash once, as in check_types.
+        binary_hash: str | None = None
         for record in validate_type_document(doc):
             if record["module"] != module or record.get("path_revalidation_required"):
                 continue
             file = (directory / record["file"]).resolve()
             file.relative_to(resolved_directory)
-            inputs = _inputs(cfg, file, record["symbol"], record["cflags"])
+            if binary_hash is None:
+                binary_hash = sha256_file(cfg.target_binary)
+            inputs = _inputs(cfg, file, record["symbol"], record["cflags"], binary_hash=binary_hash)
             legacy = _context_digest(cfg, record["cflags"], portable=False)
             if record["context_hash"] == legacy != inputs["context_hash"] and all(
                 record[key] == inputs[key] for key in _HASH_FIELDS if key != "context_hash"

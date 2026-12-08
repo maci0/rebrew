@@ -147,6 +147,8 @@ class TestCheckTargetBinary:
         cfg = _make_cfg(tmp_path)
         result = check_target_binary(cfg)
         assert result.status == FAIL
+        assert result.message.startswith("Failed to load: ")
+        assert result.fix is not None and "format" in result.fix
 
 
 class TestCheckArchFormat:
@@ -446,9 +448,28 @@ class TestRunDoctor:
         report = run_doctor()
         assert report.target == "main"
         assert len(report.checks) >= 5
+        names = [c.name for c in report.checks]
+        # A missing binary must not drop the core rows run_doctor wires up;
+        # >=5 alone passes even if e.g. the toolchain row regresses out.
+        for required in ("rebrew-project.toml", "Target binary", "Toolchain", "Compiler"):
+            assert required in names, names
         d = report.to_dict()
-        assert "checks" in d
-        assert "summary" in d
+        assert d["target"] == "main"
+        assert d["checks"] == [
+            {
+                "name": c.name,
+                "status": c.status,
+                "message": c.message,
+                **({"fix": c.fix} if c.fix else {}),
+            }
+            for c in report.checks
+        ]
+        summary = d["summary"]
+        assert summary["pass"] + summary["fail"] + summary["warn"] + summary["skip"] == len(
+            report.checks
+        )
+        assert summary["fail"] == report.fail_count
+        assert summary["pass"] == report.pass_count
 
     def test_no_delphi_row_for_x86_32(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1091,6 +1112,31 @@ class TestBackupReadiness:
         assert "GA output dir" in result.message, result.message
         assert "not carried by the backup bundle" in result.message
 
+    def test_parent_relative_ga_output_dir_resolves_against_the_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # GA writes under root / output_dir, so the check must look there
+        # whatever directory doctor runs from.
+        root = tmp_path / "proj"
+        root.mkdir()
+        (root / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "game"\nshared_dir = ""\noutput_dir = "../out"\n'
+            '[targets.game]\nbinary = "game.exe"\nreversed_dir = "src"\nmodule = "GAME"\n'
+            '[metadata]\nbackend = "toml"\n'
+        )
+        ga_runs = tmp_path / "out" / "ga_runs" / "SYM"
+        ga_runs.mkdir(parents=True)
+        (ga_runs / "best.c").write_text("int x;\n", encoding="utf-8")
+        (root / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        elsewhere = root / "src"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        from rebrew.config import load_config
+
+        result = check_backup_readiness(load_config(root))
+        assert "GA output dir" in result.message, result.message
+        assert "not carried by the backup bundle" in result.message
+
     def test_toml_stores_present_is_ready(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         result = check_backup_readiness(self._cfg(tmp_path))
@@ -1222,6 +1268,21 @@ class TestBackupReadiness:
         )
         assert backup_receipt_age(tmp_path) is None
 
+    def test_huge_receipt_stamp_is_no_receipt(self, tmp_path: Path) -> None:
+        # A JSON int past float range passes the int type check but the
+        # ns-to-seconds division raises OverflowError; it reads as absent.
+        import json
+
+        from rebrew.metadata.sqlite import backup_receipt_age
+
+        receipt = tmp_path / ".rebrew" / "backup-receipt.json"
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text(
+            json.dumps({"backend": "toml", "files": 2, "recorded_at_ns": 10**400}),
+            encoding="utf-8",
+        )
+        assert backup_receipt_age(tmp_path) is None
+
     def test_stale_receipt_warns(self, tmp_path: Path) -> None:
         import json
         import time
@@ -1272,13 +1333,7 @@ class TestCheckBinsyncState:
         # state-dir behaviour tests below only pin their expected WARN/OK
         # when declib is actually installed.
         pytest.importorskip("declib")
-        # These tests commit at the wall clock, so judge staleness from it,
-        # not from the SOURCE_DATE_EPOCH the test plugin pins to 1980.
-        import datetime as dt
-
-        return check_binsync_state(
-            _make_cfg(tmp_path, **cfg_overrides), now=dt.datetime.now(dt.UTC)
-        )
+        return check_binsync_state(_make_cfg(tmp_path, **cfg_overrides))
 
     def test_no_config_warns(self, tmp_path: Path) -> None:
         r = self._check(tmp_path)
@@ -1387,6 +1442,7 @@ class TestCheckBinsyncState:
             ("253402300800", WARN, "unchecked"),
             ("999999999999999999999999", WARN, "unchecked"),
             ("invalid", WARN, "unchecked"),
+            ("1_767_225_600", WARN, "unchecked"),
             ("", WARN, "unchecked"),
             ("0", WARN, "not been committed"),
             ("946684800", WARN, "not been committed"),
@@ -1425,8 +1481,8 @@ class TestCheckBinsyncState:
         """The staleness verdict is a function of its *now*, not the wall clock.
 
         The same last commit is fresh one day on and stale thirty days on;
-        an explicit *now* (and, by default, ``SOURCE_DATE_EPOCH``) must
-        decide that, so a replayed run judges the commit as the first run did.
+        an explicit *now* must decide that, so a replayed run judges the
+        commit as the first run did.
         """
         import datetime as dt
         import subprocess
@@ -1475,13 +1531,12 @@ class TestCheckBinsyncState:
         assert fresh.status == OK
         assert stale.status == WARN
         assert "not been committed" in stale.message
-        assert "30 days" in stale.message
+        assert "30.0 days" in stale.message
         nearly = check_binsync_state(cfg, now=last + dt.timedelta(days=30, hours=23))
-        assert "30 days" in nearly.message
-        # The epoch pins the default the same way the other stamp writers do.
+        assert "31.0 days" in nearly.message
+        # The build epoch never pins the default: the age is from the wall clock.
         monkeypatch.setenv("SOURCE_DATE_EPOCH", str(int(last.timestamp())))
-        pinned = check_binsync_state(cfg)
-        assert pinned.status == OK
+        assert check_binsync_state(cfg).status == WARN
 
     def test_git_no_commits_warns_never_pass(self, tmp_path: Path) -> None:
         """A git state dir with no commits has an unchecked relay state —

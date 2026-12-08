@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from cli_json import cli_payload
 from typer.testing import CliRunner
 
 from rebrew.app.main import app
+lazy from rebrew.config import ProjectConfig
 
 WITHDRAWN = "msvc-9.0-sp1"
 
@@ -21,6 +22,52 @@ def test_the_registry_withdraws_the_itanium_compiler() -> None:
 
     assert "Itanium" in TOOLCHAINS[WITHDRAWN].withdrawn
     assert not TOOLCHAINS["msvc-9.0"].withdrawn
+
+
+def test_withdrawn_helpers_agree_with_the_registry() -> None:
+    """``withdrawn_profiles``/``withdrawn_profile_reason`` read the same registry.
+
+    No test named them: a helper returning ``frozenset()``/``None`` always
+    would still pass every indirect check (suggest/init/doctor read the
+    registry directly), while ``init``/``cfg`` paths using the helper
+    silently offered the withdrawn compiler.
+    """
+    from rebrew.compiler.toolchain import TOOLCHAINS
+    from rebrew.init_profiles import withdrawn_profile_reason
+    from rebrew.toolchain_detect.tables import withdrawn_profiles
+
+    expected = {name for name, spec in TOOLCHAINS.items() if spec.withdrawn}
+    assert WITHDRAWN in expected
+    assert withdrawn_profiles() == expected
+    assert all(withdrawn_profile_reason(name) == TOOLCHAINS[name].withdrawn for name in expected)
+    assert withdrawn_profile_reason(WITHDRAWN) == TOOLCHAINS[WITHDRAWN].withdrawn
+    assert withdrawn_profile_reason("msvc-9.0") is None
+    assert withdrawn_profile_reason("no-such-profile") is None
+
+
+def test_resolve_pkg_hook_prefers_a_pkg_override() -> None:
+    """A monkeypatched package attribute wins; otherwise the current value stands."""
+    import sys
+    import types
+
+    from rebrew.toolchain_detect.tables import resolve_pkg_hook
+
+    original = object()
+    current = object()
+    pkg = types.SimpleNamespace(_hook_override=original)
+    saved = sys.modules.get("rebrew.toolchain_detect")
+    sys.modules["rebrew.toolchain_detect"] = pkg  # ty: ignore[invalid-assignment]
+    try:
+        assert resolve_pkg_hook(current, original, "_hook_override") is current
+        override = object()
+        pkg._hook_override = override
+        assert resolve_pkg_hook(current, original, "_hook_override") is override
+        assert resolve_pkg_hook(current, original, "_absent_attr_xyz") is current
+    finally:
+        if saved is None:
+            del sys.modules["rebrew.toolchain_detect"]
+        else:
+            sys.modules["rebrew.toolchain_detect"] = saved
 
 
 def test_toolchain_list_shows_the_reason(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -62,7 +109,9 @@ def test_doctor_names_the_reason_not_a_build() -> None:
     from rebrew.doctor import check_toolchain_backed
     from rebrew.doctor.checks import FAIL
 
-    result = check_toolchain_backed(SimpleNamespace(compiler_profile=WITHDRAWN, root=Path(".")))
+    result = check_toolchain_backed(
+        cast("ProjectConfig", SimpleNamespace(compiler_profile=WITHDRAWN, root=Path(".")))
+    )
     assert result.status == FAIL
     assert "Itanium" in result.message
     assert "build" not in result.fix and "vendor" not in result.fix

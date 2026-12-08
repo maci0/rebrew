@@ -32,6 +32,7 @@ lazy import contextlib
 lazy import os
 lazy import signal
 lazy import tempfile
+lazy import threading
 lazy from pathlib import Path
 
 import typer
@@ -151,8 +152,7 @@ def _span_of(code: list[str], symbol: str) -> tuple[int, int]:
 def function_span(lines: list[str], symbol: str) -> tuple[int, int]:
     """Return the line indices of the definition of *symbol* and its closing brace.
 
-    Raises:
-        ValueError: when no definition or no matching closing brace is found.
+    No definition or no matching closing brace propagates as an error.
     """
     return _span_of(_code_lines(lines), symbol)
 
@@ -181,7 +181,7 @@ def _statements(
     while i < hi:
         stripped = code[i]
         if first is None:
-            if stripped.strip() == "":
+            if not stripped.strip():
                 i += 1
                 continue
             first = i
@@ -189,7 +189,7 @@ def _statements(
         if depth == 1 and (stripped.rstrip().endswith(";") or stripped.rstrip().endswith("}")):
             last = i
             j = i + 1
-            while j < hi and lines[j].strip() == "":
+            while j < hi and not lines[j].strip():
                 last = j
                 j += 1
             out.append((first, last))
@@ -393,6 +393,13 @@ def _install_restore_handler(path: Path, original: str, encoding: str) -> dict[i
     whatever ``signal.signal`` handed back, which has no useful common name.
     """
     previous: dict[int, Any] = {}
+    # ``signal.signal`` only works on the main thread. An embedding that
+    # runs the climb on a worker (the ops server's threads, a host
+    # application's pool) would otherwise die before scoring starts. The
+    # pre-run ``source_backup`` copy in the caller still covers SIGKILL;
+    # only the SIGTERM/SIGINT restore is lost.
+    if threading.current_thread() is not threading.main_thread():
+        return previous
 
     def handler(signum: int, _frame: object) -> None:
         try:
@@ -415,6 +422,11 @@ def _install_restore_handler(path: Path, original: str, encoding: str) -> dict[i
 
 
 def _remove_restore_handler(previous: dict[int, Any] | None) -> None:
+    # ``signal.signal`` raises off the main thread. The climb runs
+    # sequentially, so a non-main-thread caller has no signal to restore
+    # and the install already degraded to a no-op in that case.
+    if threading.current_thread() is not threading.main_thread():
+        return
     for number, handler in (previous or {}).items():
         signal.signal(number, handler)
 

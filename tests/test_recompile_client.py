@@ -6,7 +6,7 @@ import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Self
 
 import httpx
 import pytest
@@ -108,12 +108,24 @@ class TestHttpProtocols:
     def test_httpx_response_satisfies_http_response(self) -> None:
         from rebrew.compiler.recompile_client import HttpResponse
 
-        assert isinstance(httpx.Response(200, content=b"\x90"), HttpResponse)
+        reply = httpx.Response(200, content=b"\x90", headers={"Content-Length": "1"})
+        assert isinstance(reply, HttpResponse)
+        assert reply.status_code == 200
+        assert reply.content == b"\x90"
+        assert reply.headers["content-length"] == "1"
+        assert isinstance(reply.text, str)
+        assert callable(reply.json)
 
     def test_existing_stand_in_satisfies_http_response(self) -> None:
         from rebrew.compiler.recompile_client import HttpResponse
 
-        assert isinstance(_Resp(200, json_body={"status": "ok"}), HttpResponse)
+        reply = _Resp(200, json_body={"status": "ok"}, content=b"OBJ", headers={"X-Test": "1"})
+        assert isinstance(reply, HttpResponse)
+        assert reply.status_code == 200
+        assert reply.content == b"OBJ"
+        assert reply.text == ""
+        assert reply.headers == {"X-Test": "1"}
+        assert reply.json() == {"status": "ok"}
 
     def test_reply_without_content_is_rejected(self) -> None:
         """``obj_bytes`` comes off ``.content``; a stand-in without it is a bug.
@@ -136,7 +148,10 @@ class TestHttpProtocols:
     def test_httpx_client_satisfies_http_client(self) -> None:
         from rebrew.compiler.recompile_client import HttpClient
 
-        assert isinstance(httpx.Client(), HttpClient)
+        client = httpx.Client()
+        assert isinstance(client, HttpClient)
+        assert callable(client.post)
+        assert callable(client.get)
 
 
 def _no_listing(url: str) -> _Resp | None:
@@ -157,7 +172,7 @@ class _FakeClient:
         self._get = get
         self.calls: list[tuple[str, str]] = []
 
-    def __enter__(self) -> _FakeClient:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc: object) -> bool:
@@ -275,7 +290,15 @@ class TestCompileSource:
         body = {"status": "error", "error_code": "toolchain_failure", "log": "syntax error"}
         _patch(monkeypatch, _Resp(200, json_body=body))
         res = compile_source("http://svc", "msvc-6.0", "bad", [])
-        assert not res.ok and "syntax error" in res.log
+        assert res.ok is False
+        assert res.log == "syntax error"
+        assert res.obj_bytes is None
+        assert res.execution is None
+        assert res.to_dict() == {
+            "ok": False,
+            "log": "syntax error",
+            "compiler_version": None,
+        }
 
     @pytest.mark.parametrize(
         "code",
@@ -1241,8 +1264,11 @@ class TestCompileViaRecompile:
         assert sorted(closed) == [10.0, 20.0]
 
     def test_retired_clients_are_capped(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Evicted-but-held clients close past the cap instead of retaining
-        a pooled connection (and its holders) for the process lifetime."""
+        """A held client is never closed under its holder past the cap.
+
+        The cap is soft while holders are in flight (like the service
+        gates): each release closes its own client, so retention stays
+        bounded by concurrent compiles instead of process lifetime."""
         closed: list[float] = []
 
         class _Closable:
@@ -1259,11 +1285,14 @@ class TestCompileViaRecompile:
         monkeypatch.setattr(compile_mod, "_recompile_inflight", {})
         monkeypatch.setattr(httpx, "Client", lambda timeout, trust_env=True: _Closable(timeout))
         held = [compile_mod._shared_recompile_client(float(step)) for step in range(6)]
-        assert len(compile_mod._recompile_retired) <= 2
-        assert closed == [0.0, 1.0, 2.0]
-        compile_mod._recompile_release(held[0])
-        assert closed == [0.0, 1.0, 2.0]
+        # All five evicted clients are still held: none closes under its
+        # holder, so the retired list exceeds the soft cap until releases.
+        assert closed == []
+        for client in held[:-1]:
+            compile_mod._recompile_release(client)
+        assert sorted(closed) == [0.0, 1.0, 2.0, 3.0, 4.0]
         compile_mod._close_recompile_client()
+        assert sorted(closed) == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
 
     def test_acquisition_retains_so_no_interleaving_can_close_a_handed_out_client(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1312,7 +1341,9 @@ class TestCompileViaRecompile:
         out, err = _compile_via_recompile(
             self._cfg(), src, [], tmp_path, "f.obj", "msvc-6.0", False
         )
-        assert out is None and "C2065" in err
+        assert out is None
+        assert err == "error C2065"
+        assert not (tmp_path / "f.obj").exists()
 
     @pytest.mark.parametrize(
         ("response", "message"),
@@ -1521,7 +1552,9 @@ class TestCompileViaRecompile:
 
 
 class TestCallDeadline:
-    def test_remaining_companion_anchors_to_the_monotonic_clock(self) -> None:
+    def test_remaining_companion_anchors_to_the_monotonic_clock(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Seconds-remaining wins over the Unix spelling: a wall step between
         the parent's compute and this read cannot shift the budget."""
         import os
@@ -1539,9 +1572,14 @@ class TestCallDeadline:
             # Unix spelling an hour in the past (a +1h step after the parent
             # computed it); the companion still grants the intended budget.
             os.environ[CALL_DEADLINE_ENV] = repr(time.time() - 3600)
+            # Freeze monotonic: exact budget, no >1s-scheduling flake.
+            frozen = 1_000_000.0
+            import time as _time_mod
+
+            monkeypatch.setattr(_time_mod, "monotonic", lambda: frozen)
             os.environ[CALL_REMAINING_ENV] = "270"
             deadline = call_deadline()
-            assert deadline is not None and 269.0 < deadline - time.monotonic() <= 270.0
+            assert deadline == frozen + 270.0
             os.environ[CALL_REMAINING_ENV] = "inf"
             with pytest.raises(ConfigError, match="REBREW_CALL_REMAINING"):
                 call_deadline()
@@ -1633,16 +1671,46 @@ class TestServicePacing:
         assert caught.value.retry_after is None
         assert caught.value.cost == "unknown"
 
-    def test_retry_after_http_date_unknown_zone_reads_as_gmt(self) -> None:
-        """``-0000`` parses naive; an HTTP-date is GMT, so the wait stands."""
-        from datetime import UTC, datetime, timedelta
+    def test_retry_after_constructor_caps_and_drops_nonfinite(self) -> None:
+        """Direct construction (from_dict replay) cannot park the gate.
 
+        1e308 caps at MAX_RETRY_AFTER_SECONDS; inf/nan/negative drop to
+        None so allow_nan=False JSON stays valid and the gate never sleeps
+        on a NaN comparison that is always False.
+        """
+        import json
+
+        from rebrew.compiler.recompile_client import MAX_RETRY_AFTER_SECONDS, RecompileError
+
+        cap = float(MAX_RETRY_AFTER_SECONDS)
+        assert RecompileError("x", retry_after=1e308).retry_after == cap
+        assert RecompileError("x", retry_after=10**400).retry_after == cap
+        for bad in (float("inf"), float("nan"), -5.0, True):
+            err = RecompileError("x", retry_after=bad)  # type: ignore[arg-type]
+            assert err.retry_after is None
+            assert json.dumps(err.to_dict(), allow_nan=False)
+        assert RecompileError("x", retry_after=30.0).retry_after == 30.0
+
+    def test_retry_after_http_date_unknown_zone_reads_as_gmt(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``-0000`` parses naive; an HTTP-date is GMT, so the wait stands."""
+        from datetime import UTC, datetime
+
+        # Freeze time.time() in the client module: the date is 120s ahead
+        # of frozen now, so the wait is exactly 120.0 for every zone
+        # spelling. A real-clock bound admits any wait in (100, 120]
+        # and cannot tell a GMT-reading bug (off by the local offset)
+        # from scheduling delay.
+        import rebrew.compiler.recompile_client as rc
         from rebrew.compiler.recompile_client import _retry_after
 
-        when = (datetime.now(UTC) + timedelta(seconds=120)).strftime("%a, %d %b %Y %H:%M:%S")
+        fixed_now = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC).timestamp()
+        monkeypatch.setattr(rc.time, "time", lambda: fixed_now)
+        when = (datetime.fromtimestamp(fixed_now + 120, UTC)).strftime("%a, %d %b %Y %H:%M:%S")
         for zone in ("-0000", "GMT", "+0000"):
             wait = _retry_after(f"{when} {zone}")
-            assert wait is not None and 100.0 < wait <= 120.0
+            assert wait == 120.0, zone
 
     def test_holdoff_applies_to_an_attempt_already_queued(
         self, monkeypatch: pytest.MonkeyPatch
@@ -2367,6 +2435,55 @@ class TestCountedOnlyWhenStored:
             _compile_via_recompile(cfg, src, ["/c"], tmp_path, "f.obj", "msvc-6.0", False)
         assert len(released) == 1
 
+    def test_close_waits_for_an_inflight_record(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Close must not rename the ledger under a record mid-check.
+
+        ``record`` holds the append locks across its already-ended check
+        and append; ``close`` taking the same locks means the rename waits
+        until that line has landed, so the billed call is in the totals
+        instead of being written into the renamed inode after they were
+        read (or lost when the path vanished).
+        """
+        import threading
+
+        from rebrew.compiler.compile import RemoteCompiles
+
+        ledger = tmp_path / "ledger"
+        ledger.touch()
+        remote = RemoteCompiles(ledger)
+        call = remote.begin()
+
+        paused = threading.Event()
+        release = threading.Event()
+        real_has_end = compile_mod._ledger_has_end
+
+        def slow_has_end(path: Path, call_id: str) -> bool:
+            paused.set()
+            assert release.wait(5)
+            return real_has_end(path, call_id)
+
+        monkeypatch.setattr(compile_mod, "_ledger_has_end", slow_has_end)
+        recorder = threading.Thread(
+            target=lambda: remote.record(call, outcome="verdict", wait_ms=7)
+        )
+        recorder.start()
+        assert paused.wait(5)
+
+        closed: list[dict[str, int]] = []
+        closer = threading.Thread(target=lambda: closed.append(remote.close()))
+        closer.start()
+        closer.join(0.5)
+        assert closer.is_alive()  # blocked on the recorder's append lock
+        assert closed == []
+
+        release.set()
+        recorder.join(5)
+        closer.join(5)
+        assert not recorder.is_alive() and not closer.is_alive()
+        assert closed == [{"count": 1, "billed_undelivered": 0, "unsettled": 0, "wait_ms": 7}]
+
     def test_close_replay_returns_same_totals(self, tmp_path: Path) -> None:
         from rebrew.compiler.compile import RemoteCompiles
 
@@ -2916,7 +3033,7 @@ class TestBadJobCompileSocket:
 
 class TestClientRulesTable:
     """One table reads every answer of recompile's compile and artifact routes
-    (recompile ``docs/API.md``, "Client rules"); the client follows each row."""
+    (recompile API doc in the sibling checkout, "Client rules"); the client follows each row."""
 
     #: Rule 4's costs as recompile 14.0.1 publishes them, where every release from
     #: 12.0.0 on agrees.

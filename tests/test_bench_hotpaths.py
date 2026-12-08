@@ -25,13 +25,346 @@ class TestMeasurement:
         assert result["cpu_seconds"] == 20 / 1e9
         assert result["wall_seconds"] == 2000 / 1e9
 
+    def test_measure_counts_reaped_child_cpu(self) -> None:
+        # Work handed to a child process is invisible to
+        # process_time_ns alone: the child burned ~150ms CPU while
+        # the parent read ~0 (reproduced). Reaped-child CPU must be
+        # counted and reported beside self CPU — never summed into
+        # the deciding figure: ``RUSAGE_CHILDREN`` is cumulative, so
+        # a summed delta attributes by reap time (a child spawned in
+        # one sample and waited for in the next moved its whole
+        # ~150ms onto the wrong sample, reproduced). Summing read
+        # off-process work as a speedup only when the wait landed
+        # outside the window; splitting makes that move visible.
+        import subprocess
+        import sys
+
+        child = "import time; t=time.process_time()\nwhile time.process_time()-t<0.15: pass"
+        result = bench.measure(
+            lambda: subprocess.run([sys.executable, "-c", child], check=True, capture_output=True),
+            repeat=3,
+        )
+        assert result["child_cpu_seconds"] > 0.1
+        assert result["child_cpu_seconds"] <= result["wall_seconds"] * 1.01 + 0.001
+        assert all(s >= 0 for s in result["child_cpu_samples"])
+        # Self CPU stays the deciding figure and excludes the child.
+        assert result["cpu_seconds"] < 0.1
+        assert len(result["child_cpu_samples"]) == len(result["cpu_samples"])
+
+    def test_missing_child_counter_warns_once_and_labels(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Without ``resource`` the self count alone stands in: silently
+        # dropping child CPU beside reports claiming the same clock
+        # reads off-process work as a speedup. The fallback must warn
+        # (stderr, stdout JSON stays clean) and label itself False.
+        import builtins
+
+        original = builtins.__import__
+
+        def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
+            if name == "resource":
+                raise ImportError("No module named resource")
+            return original(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fake_import)
+        monkeypatch.setattr(bench, "_child_cpu_counted_cache", None)
+        assert bench._child_cpu_counted() is False
+        assert bench._child_cpu_counted() is False
+        err = capsys.readouterr().err
+        assert err.count("child CPU not counted") == 1
+
+    def test_compare_refuses_mismatched_child_accounting(self) -> None:
+        # A counted baseline vs an uncounted current run (or a report
+        # predating the label) compares two clocks: child work vanishes
+        # from one side only and reads as a speedup. Refuse whole.
+        import platform as _platform
+
+        with pytest.raises(ValueError, match="child-CPU accounting"):
+            bench.validate_compare_baseline(
+                {
+                    "benchmark_sha256": "fp",
+                    "build_mode": bench.BUILD_MODE,
+                    "clock": bench.CLOCK,
+                    "child_cpu_counted": not bench._child_cpu_counted(),
+                    "native_threads": 1,
+                    "hash_randomization": bench.HASH_RANDOMIZATION,
+                    "hash_seed": bench.HASH_SEED,
+                    "platform": _platform.platform(),
+                    "python": sys.version,
+                    "workloads": {"unit": {}},
+                },
+                fingerprint="fp",
+                workload_names=("unit",),
+                rows={"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])},
+            )
+
+    def test_wall_below_cpu_pair_is_refused(self) -> None:
+        # wall < cpu (outside read-order jitter) describes no physical
+        # run on a single-thread budget: a speedup over such pairs
+        # must fail closed, and validators must refuse the baseline.
+        import platform as _platform
+
+        tight_old = [0.99, 1.0, 1.01]
+        tight_new = [0.495, 0.5, 0.505]
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight_old,
+                0.5,
+                tight_new,
+                old_wall_median=0.5,
+                old_wall_samples=[0.49, 0.5, 0.51],
+                new_wall_median=0.6,
+                new_wall_samples=[0.59, 0.6, 0.61],
+            )
+            == "inconclusive"
+        )
+        assert bench._cpu_wall_paired([1.0, 1.0, 1.0], [1.0, 1.0, 1.0])
+        assert not bench._cpu_wall_paired([2.0, 2.0, 2.0], [1.0, 1.0, 1.0])
+        # One misassigned pair among otherwise physical pairs (an
+        # outlier on either clock) does not fail the side closed:
+        # the verdict still reaches the wall veto instead of reading
+        # inconclusive (exit 0) over a doubled wall time. A majority
+        # of unphysical pairs still refuses.
+        cpu5 = [1.0, 1.0, 1.0, 1.0, 1.0]
+        wall5 = [1.0, 1.0, 1.0, 1.0, 0.1]
+        assert (
+            bench.compare_verdict(
+                1.0,
+                cpu5,
+                0.5,
+                [0.5] * 5,
+                old_wall_median=1.0,
+                old_wall_samples=wall5,
+                new_wall_median=2.0,
+                new_wall_samples=[2.0] * 5,
+            )
+            == "regression"
+        )
+        assert (
+            bench.compare_verdict(
+                1.0,
+                cpu5,
+                0.5,
+                [0.5] * 5,
+                old_wall_median=1.0,
+                old_wall_samples=[0.1, 0.1, 0.1, 1.0, 1.0],
+                new_wall_median=2.0,
+                new_wall_samples=[2.0] * 5,
+            )
+            == "inconclusive"
+        )
+        with pytest.raises(ValueError, match="wall < cpu"):
+            bench.validate_compare_baseline(
+                {
+                    "benchmark_sha256": "fp",
+                    "build_mode": bench.BUILD_MODE,
+                    "clock": bench.CLOCK,
+                    "native_threads": 1,
+                    "hash_randomization": bench.HASH_RANDOMIZATION,
+                    "hash_seed": bench.HASH_SEED,
+                    "child_cpu_counted": bench._child_cpu_counted(),
+                    "platform": _platform.platform(),
+                    "python": sys.version,
+                    "workloads": {"unit": {"child_cpu_samples": [0.0, 0.0, 0.0]}},
+                },
+                fingerprint="fp",
+                workload_names=("unit",),
+                rows={"unit": (2.0, [1.9, 2.0, 2.1], 1.0, [0.9, 1.0, 1.1])},
+            )
+
+    def test_clock_labels_child_charging_and_refuses_mismatched_baseline(self) -> None:
+        # Silent self-only fallback: without ``resource`` a 150ms child
+        # measured ~0ms CPU (reproduced) while the report claimed the
+        # primary clock. The label must name what was counted, and a
+        # baseline on a different clock must not verdict against it.
+        import platform as _platform
+
+        assert "never summed" in bench.CLOCK or "NOT counted" in bench.CLOCK
+        self_row = {
+            "cpu_seconds_median": 2.0,
+            "cpu_samples": [1.9, 2.0, 2.1],
+            "wall_seconds_median": 4.0,
+            "wall_samples": [3.9, 4.0, 4.1],
+            "child_cpu_samples": [0.0, 0.0, 0.0],
+        }
+        rows = {"unit": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
+        for bad_clock in (
+            "process_time_ns",
+            "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)",
+            None,
+        ):
+            before = {
+                "benchmark_sha256": "fp",
+                "build_mode": bench.BUILD_MODE,
+                "clock": bad_clock,
+                "native_threads": 1,
+                "hash_randomization": bench.HASH_RANDOMIZATION,
+                "hash_seed": bench.HASH_SEED,
+                "platform": _platform.platform(),
+                "python": sys.version,
+                "workloads": {"unit": dict(self_row)},
+            }
+            with pytest.raises(ValueError, match="same primary clock"):
+                bench.validate_compare_baseline(
+                    before, fingerprint="fp", workload_names=("unit",), rows=rows
+                )
+
+    def test_compare_refuses_mismatched_hash_randomization(self) -> None:
+        # Iteration order is part of the timed work: a baseline timed
+        # under randomization (or predating the label) against this
+        # run compares two workloads under one runner hash.
+        import platform as _platform
+
+        rows = {"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])}
+        for bad in (not bench.HASH_RANDOMIZATION, None):
+            before = {
+                "benchmark_sha256": "fp",
+                "build_mode": bench.BUILD_MODE,
+                "clock": bench.CLOCK,
+                "native_threads": 1,
+                "hash_randomization": bad,
+                "child_cpu_counted": bench._child_cpu_counted(),
+                "platform": _platform.platform(),
+                "python": sys.version,
+                "workloads": {"unit": {}},
+            }
+            with pytest.raises(ValueError, match="hash randomization"):
+                bench.validate_compare_baseline(
+                    before, fingerprint="fp", workload_names=("unit",), rows=rows
+                )
+
+    def test_compare_refuses_mismatched_hash_seed(self) -> None:
+        # The randomization bool conflates seeds: 42 and 43 both read 1
+        # while iterating differently (reproduced). Same bool, wrong
+        # seed must refuse whole, as must a seedless old report.
+        import platform as _platform
+
+        rows = {"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])}
+        for bad_seed in ("999999", None):
+            before = {
+                "benchmark_sha256": "fp",
+                "build_mode": bench.BUILD_MODE,
+                "clock": bench.CLOCK,
+                "native_threads": 1,
+                "hash_randomization": bench.HASH_RANDOMIZATION,
+                "hash_seed": bad_seed,
+                "child_cpu_counted": bench._child_cpu_counted(),
+                "platform": _platform.platform(),
+                "python": sys.version,
+                "workloads": {"unit": {}},
+            }
+            with pytest.raises(ValueError, match="hash_seed"):
+                bench.validate_compare_baseline(
+                    before, fingerprint="fp", workload_names=("unit",), rows=rows
+                )
+
+    def test_compare_refuses_random_hash_seed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Random labels a per-process draw: two randomized runs iterate
+        # in different orders, so the label matching itself proved
+        # nothing about equal workloads.
+        import platform as _platform
+
+        monkeypatch.setattr(bench, "HASH_SEED", "random")
+        rows = {"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])}
+        before = {
+            "benchmark_sha256": "fp",
+            "build_mode": bench.BUILD_MODE,
+            "clock": bench.CLOCK,
+            "native_threads": 1,
+            "hash_randomization": bench.HASH_RANDOMIZATION,
+            "hash_seed": "random",
+            "child_cpu_counted": bench._child_cpu_counted(),
+            "platform": _platform.platform(),
+            "python": sys.version,
+            "workloads": {"unit": {}},
+        }
+        with pytest.raises(ValueError, match="hash_seed"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit",), rows=rows
+            )
+
+    def test_compare_refuses_when_child_cpu_uncounted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Two self-only reports used to compare exactly while neither
+        # counted child work, so moving work to a subprocess read as a
+        # speedup on both sides. A compare verdict claims total work;
+        # refuse it where the counter cannot see off-process work.
+        import platform as _platform
+
+        monkeypatch.setattr(bench, "_child_cpu_counted_cache", False)
+        rows = {"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])}
+        before = {
+            "benchmark_sha256": "fp",
+            "build_mode": bench.BUILD_MODE,
+            "clock": bench.CLOCK,
+            "native_threads": 1,
+            "hash_randomization": bench.HASH_RANDOMIZATION,
+            "hash_seed": bench.HASH_SEED,
+            "child_cpu_counted": False,
+            "platform": _platform.platform(),
+            "python": sys.version,
+            "workloads": {"unit": {}},
+        }
+        with pytest.raises(ValueError, match="child CPU is not counted"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit",), rows=rows
+            )
+
+    def test_measure_freezes_gc_and_restores_it(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A collection inside one sample charges harness garbage to
+        # that sample, moving a median on collector luck. The freeze
+        # must hold across warm-up and timed runs and restore after,
+        # including on error.
+        import gc
+
+        seen: list[bool] = []
+        bench.measure(lambda: seen.append(gc.isenabled()), repeat=3)
+        assert seen == [False, False, False, False]  # warm-up + 3 timed
+        assert gc.isenabled()
+        gc.disable()
+        try:
+            seen.clear()
+            bench.measure(lambda: seen.append(gc.isenabled()), repeat=3)
+            assert seen == [False, False, False, False]
+            assert not gc.isenabled()
+        finally:
+            gc.enable()
+
+        def boom() -> None:
+            raise RuntimeError("boom")
+
+        with pytest.raises(RuntimeError, match="boom"):
+            bench.measure(boom, repeat=3)
+        assert gc.isenabled()
+
+    def test_measure_refuses_too_few_samples(self) -> None:
+        # A sub-floor repeat timed runs no verdict can read: it read
+        # inconclusive (exit 0) over a doubled median. Refuse before timing.
+        with pytest.raises(RuntimeError, match="too few timed samples"):
+            bench.measure(lambda: None, repeat=2)
+
+    def test_native_thread_env_pinned_at_import(self) -> None:
+        # Reports claim ``native_threads: 1``; the env vars must hold that
+        # value from import, before any workload imports numpy. Set only in
+        # ``main()``, a pool spawned earlier summed threaded CPU into the
+        # verdict and failed an unchanged build (A/A regression).
+        import os
+
+        for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+            assert os.environ.get(variable) == "1", variable
+
     def test_measure_refuses_negative_median(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        cpu = iter([100, 0])
-        wall = iter([0, 10])
+        cpu = iter([100, 0, 0, 0, 0, 0])
+        wall = iter([0, 10, 10, 10, 10, 10])
         monkeypatch.setattr("tools.bench_hotpaths.time.process_time_ns", lambda: next(cpu))
         monkeypatch.setattr("tools.bench_hotpaths.time.perf_counter_ns", lambda: next(wall))
         with pytest.raises(RuntimeError, match="refusing to report a rate"):
-            bench.measure(lambda: None, repeat=1)
+            bench.measure(lambda: None, repeat=3)
 
     def test_json_is_a_complete_report_and_can_be_compared(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -39,10 +372,12 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -51,11 +386,14 @@ class TestMeasurement:
         assert bench.main() == 0
         first = json.loads(capsys.readouterr().out)
         assert first == json.loads(report.read_text())
-        assert first["clock"] == "process_time_ns"
+        assert first["clock"] == bench.CLOCK
         assert first["benchmarks"]["unit"]["ops_per_cpu_second"] == 5
         monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
         assert bench.main() == 0
-        assert json.loads(capsys.readouterr().out)["benchmarks"]["unit"]["speedup"] == 1
+        compared = json.loads(capsys.readouterr().out)["benchmarks"]["unit"]
+        # Identical medians verdict nothing: no speedup is credited.
+        assert compared["verdict"] == "inconclusive"
+        assert "speedup" not in compared
 
     def test_compare_rejects_baseline_without_build_mode(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -67,10 +405,12 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -88,6 +428,87 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "same build mode" in capsys.readouterr().err
 
+    def test_compare_rejects_baseline_with_different_output(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A baseline whose timed output differs did different work: its
+        # timing must not verdict this run as a speedup, however tight
+        # its samples. Refuse whole, before any verdict prints.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "output_sha256": "unit-output",
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        tampered = json.loads(report.read_text())
+        tampered["benchmarks"]["unit"]["output_sha256"] = "other-output"
+        report.write_text(json.dumps(tampered))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "output_sha256 differs" in capsys.readouterr().err
+
+    def test_compare_rejects_baseline_without_output_proof(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A pre-proof report carries no output_sha256: accepting it compared
+        # timings whose outputs were never shown equal.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "output_sha256": "unit-output",
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        tampered = json.loads(report.read_text())
+        del tampered["benchmarks"]["unit"]["output_sha256"]
+        report.write_text(json.dumps(tampered))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "output_sha256 differs" in capsys.readouterr().err
+
+    def test_refuses_current_row_without_output_proof(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A workload with no pinned-output hash must not print a rate that
+        # a later --compare would trust as proof of equal work.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "carries no output_sha256" in capsys.readouterr().err
+
     def test_compare_rejects_zero_cpu_baseline(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -95,10 +516,12 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -122,10 +545,12 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -150,10 +575,12 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -178,10 +605,12 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -206,10 +635,12 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0, 3.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [2.0, 3.0, 4.0],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -227,10 +658,12 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -246,19 +679,56 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "baseline platform differs" in capsys.readouterr().err
 
-    def test_refuses_optimized_mode(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    def test_compare_refuses_unreadable_or_non_object_baseline(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        # ``-O`` strips asserts repo-wide, so a timed run there measures a
-        # different program than the shipped (standard) build. Labelling the
-        # report (or comparing equal labels) still let ``python -O`` emit
-        # figures a gate could take as shipped-mode speed; refuse instead.
-        monkeypatch.setattr(bench, "BUILD_MODE", "optimized")
-        monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+        # A missing/malformed baseline tracebacked (exit 1) and a top-level
+        # JSON list crashed on ``.get``; every runner must refuse with the
+        # usage error (exit 2) its other baseline refusals use.
+        for text in ("{not json", "[1, 2]"):
+            baseline = tmp_path / "baseline.json"
+            baseline.write_text(text, encoding="utf-8")
+            monkeypatch.setattr(sys, "argv", ["bench", "--compare", str(baseline)])
+            with pytest.raises(SystemExit) as exc:
+                bench.main()
+            assert exc.value.code == 2
+            err = capsys.readouterr().err
+            assert "comparison" in err
+            assert "Traceback" not in err
+        monkeypatch.setattr(sys, "argv", ["bench", "--compare", str(tmp_path / "missing.json")])
         with pytest.raises(SystemExit) as exc:
             bench.main()
         assert exc.value.code == 2
-        assert "refusing to benchmark under -O" in capsys.readouterr().err
+        assert "cannot read comparison baseline" in capsys.readouterr().err
+
+    def test_compare_refuses_bench_subset(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # ``--bench NAME --compare`` verdicts only the named workloads and
+        # exited 0 over regressions in every unselected one (reproduced:
+        # selected case sped up, others doubled, exit 0), so a gate
+        # reading ``$?`` passed a regressed tree. Refuse the subset
+        # compare whole, like the emptied workload table.
+        baseline = tmp_path / "baseline.json"
+        baseline.write_text("{}", encoding="utf-8")
+        first = next(iter(bench._BENCHES))
+        monkeypatch.setattr(sys, "argv", ["bench", "--compare", str(baseline), "--bench", first])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "--compare cannot be combined with --bench" in capsys.readouterr().err
+
+    def test_duplicate_bench_selection_refused(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A repeated --bench collapses in the results dict: the report
+        # carried fewer results than cases requested and exited 0.
+        first = next(iter(bench._BENCHES))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--bench", first, "--bench", first])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "duplicate --bench" in capsys.readouterr().err
 
     def test_ga_scoring_rejects_constant_score_shortcut(
         self, monkeypatch: pytest.MonkeyPatch
@@ -291,6 +761,33 @@ class TestMeasurement:
 
         monkeypatch.setattr(similarity, "score_matrix", lambda a, b: np.zeros((600, 600)))
         with pytest.raises(AssertionError, match="no scores"):
+            bench.bench_binary_similarity()
+
+    def test_binary_similarity_rejects_drifted_timed_repeats(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A shortcut serving the real matrix on the warm-up then a canned
+        # matrix on timed repeats pinned cells per run (above) but hashed
+        # only ``sink[0]``: the stored proof passed while every timed run
+        # scored nothing. Every repeat must now hash to the first run's cells.
+        import numpy as np
+
+        import rebrew.binary.similarity as similarity
+
+        original = similarity.score_matrix
+        calls = {"n": 0}
+
+        def drifting(a: Any, b: Any) -> Any:
+            calls["n"] += 1
+            real = original(a, b)
+            if calls["n"] == 1:
+                return real
+            drifted = np.array(real, copy=True)
+            drifted[0, 0] += 0.000005
+            return drifted
+
+        monkeypatch.setattr(similarity, "score_matrix", drifting)
+        with pytest.raises(AssertionError, match="different cells"):
             bench.bench_binary_similarity()
 
     def test_signature_search_rejects_truncated_ranking(
@@ -336,8 +833,72 @@ class TestMeasurement:
             )
 
         monkeypatch.setattr(typer.testing.CliRunner, "invoke", fake)
-        with pytest.raises(AssertionError, match="did no fixture work"):
+        with pytest.raises(AssertionError, match="did no fixture work|different catalog"):
             bench.bench_catalog_grid()
+
+    def test_catalog_grid_rejects_changed_payload_on_timed_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Plausible registry/text_size passed the field checks while
+        # skipping grid work; timed payloads must match the warm-up.
+        import typer.testing
+
+        orig_invoke = typer.testing.CliRunner.invoke
+        calls = {"n": 0}
+
+        def fake(self: Any, *args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig_invoke(self, *args, **kwargs)
+            if calls["n"] <= 1:
+                return result
+            changed = result.stdout.replace('"registry": 2', '"registry":  2')
+            if changed == result.stdout:
+                changed = result.stdout + " "
+            encoded = changed.encode()
+            return type(result)(
+                self, encoded, b"", encoded, None, result.exit_code, result.exception
+            )
+
+        monkeypatch.setattr(typer.testing.CliRunner, "invoke", fake)
+        with pytest.raises(AssertionError, match="different catalog"):
+            bench.bench_catalog_grid()
+
+    def test_catalog_grid_rejects_canned_payload_on_every_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A canned payload on every run (warm-up included) matched itself
+        # byte-identically and passed registry/text_size shape checks
+        # (text_size 1 > 0) while timing no catalog build. Pinning only
+        # to the first timed run left that open; the exact fixture
+        # payload is pinned on every run.
+        import typer.testing
+
+        orig_invoke = typer.testing.CliRunner.invoke
+
+        def fake(self: Any, *args: Any, **kwargs: Any) -> Any:
+            result = orig_invoke(self, *args, **kwargs)
+            canned = (
+                '{"target":"SERVER","annotations":0,"unique_vas":0,'
+                '"registry":2,"identified_bytes":0,"text_size":1,"identified_pct":0.0}\n'
+            )
+            encoded = canned.encode()
+            return type(result)(
+                self, encoded, b"", encoded, None, result.exit_code, result.exception
+            )
+
+        monkeypatch.setattr(typer.testing.CliRunner, "invoke", fake)
+        with pytest.raises(AssertionError, match="fixture decides"):
+            bench.bench_catalog_grid()
+
+    def test_runner_fingerprint_binds_fixture_bytes(self) -> None:
+        # Same runner hash over a changed fixture binary compared
+        # different work as a speedup; fixture bytes decide the workload.
+        import hashlib
+
+        expected = hashlib.sha256(Path(bench.__file__).read_bytes())
+        for fixture in (bench._FIXTURE, bench._FIXTURE_COVERAGE):
+            expected.update(fixture.read_bytes())
+        assert bench._runner_fingerprint() == expected.hexdigest()
 
     def test_metadata_load_rejects_wrong_rows_on_timed_runs(
         self, monkeypatch: pytest.MonkeyPatch
@@ -409,6 +970,34 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="wrong content"):
             bench.bench_status_aggregation()
 
+    def test_status_aggregation_rejects_wrong_byte_fields_on_timed_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A report keeping every pinned count but zeroing the byte/module
+        # aggregation passes a totals-only pin while timing no
+        # aggregation of the byte accounting this bench prices.
+        import copy
+
+        import rebrew.status as status_mod
+
+        orig = status_mod.collect_status
+        calls = {"n": 0}
+
+        def fake(cfg: Any, *args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(cfg, *args, **kwargs)
+            if calls["n"] <= 1:  # warm-up run: real work
+                return result
+            forged = copy.copy(result)
+            forged.module_status = {}
+            forged.status_bytes = {"STUB": 0}
+            forged.unmatched_bytes = 0
+            return forged
+
+        monkeypatch.setattr(status_mod, "collect_status", fake)
+        with pytest.raises(AssertionError, match="wrong content"):
+            bench.bench_status_aggregation()
+
     def test_registry_build_rejects_wrong_entries_on_timed_runs(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -441,10 +1030,12 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -461,6 +1052,44 @@ class TestMeasurement:
         with pytest.raises(SystemExit) as exc:
             bench.main()
         assert exc.value.code == 2
+
+    def test_compare_refuses_baseline_with_child_work_or_predating_split(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A baseline predating the split clock summed reaped-child CPU
+        # into its CPU samples by reap time; one carrying nonzero
+        # child samples did off-process work the self figure cannot
+        # verdict. Both must refuse before any speedup prints.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "output_sha256": "unit-output",
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        capsys.readouterr()
+        labelled = json.loads(report.read_text())
+        del labelled["benchmarks"]["unit"]["child_cpu_samples"]
+        report.write_text(json.dumps(labelled))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "predating the split clock" in capsys.readouterr().err
+        labelled["benchmarks"]["unit"]["child_cpu_samples"] = [0.0, 0.5, 0.0]
+        report.write_text(json.dumps(labelled))
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "carry reaped-child CPU" in capsys.readouterr().err
 
     def test_rejects_unrelated_wall_time_baselines(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -479,19 +1108,24 @@ class TestSharedCompareValidator:
 
         row = {
             "cpu_seconds_median": 2.0,
-            "cpu_samples": [2.0],
+            "cpu_samples": [1.9, 2.0, 2.1],
             "wall_seconds_median": 4.0,
-            "wall_samples": [4.0],
+            "wall_samples": [3.9, 4.0, 4.1],
+            "child_cpu_samples": [0.0, 0.0, 0.0],
         }
         before = {
             "benchmark_sha256": "fp",
             "build_mode": bench.BUILD_MODE,
+            "clock": bench.CLOCK,
             "native_threads": 1,
+            "hash_randomization": bench.HASH_RANDOMIZATION,
+            "hash_seed": bench.HASH_SEED,
+            "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,
             "workloads": {"unit": row},
         }
-        rows: dict[str, tuple[Any, ...]] = {"unit": (2.0, [2.0], 4.0, [4.0])}
+        rows: dict[str, tuple[Any, ...]] = {"unit": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
         return before, rows
 
     def test_accepts_matching_baseline(self) -> None:
@@ -507,6 +1141,25 @@ class TestSharedCompareValidator:
             bench.validate_compare_baseline(
                 before, fingerprint="other", workload_names=("unit",), rows=rows
             )
+
+    def test_refuses_unstated_workload_labels(self) -> None:
+        # A baseline whose cache claim was edited, emptied, or retyped
+        # (or whose dimensions were gutted) still verdicted against the
+        # current run's claim: different timed work, same workload name.
+        before, rows = self._baseline()
+        for label, value in (
+            ("cache_state", "unit"),
+            ("cache_state", ""),
+            ("cache_state", 123),
+            ("dimensions", {}),
+            ("inputs", {}),
+        ):
+            before["workloads"]["unit"][label] = value
+            with pytest.raises(ValueError, match="refusing"):
+                bench.validate_compare_baseline(
+                    before, fingerprint="fp", workload_names=("unit",), rows=rows
+                )
+            del before["workloads"]["unit"][label]
 
     def test_refuses_missing_workload(self) -> None:
         before, rows = self._baseline()
@@ -532,10 +1185,655 @@ class TestSharedCompareValidator:
                 before, fingerprint="fp", workload_names=("unit",), rows=rows
             )
 
+    def test_refuses_baseline_with_different_output(self) -> None:
+        before, rows = self._baseline()
+        before["workloads"]["unit"]["output_sha256"] = "other"
+        with pytest.raises(ValueError, match="output_sha256 differs"):
+            bench.validate_compare_baseline(
+                before,
+                fingerprint="fp",
+                workload_names=("unit",),
+                rows=rows,
+                outputs={"unit": "unit-output"},
+            )
+
+    def test_refuses_baseline_without_output_when_expected(self) -> None:
+        before, rows = self._baseline()
+        with pytest.raises(ValueError, match="output_sha256 differs"):
+            bench.validate_compare_baseline(
+                before,
+                fingerprint="fp",
+                workload_names=("unit",),
+                rows=rows,
+                outputs={"unit": "unit-output"},
+            )
+
+    def test_refuses_output_proof_missing_for_a_workload(self) -> None:
+        # A caller declaring ``outputs`` but omitting (or None-ing) a
+        # workload silently skipped the output-equality check and
+        # compared timings of different work. ``outputs=None`` stays
+        # the no-proof path (runners checking after timing).
+        before, rows = self._baseline()
+        before["workloads"]["unit"]["output_sha256"] = "other"
+        for outputs in ({}, {"other": "x"}, {"unit": None}):
+            with pytest.raises(ValueError, match="no baseline output_sha256 proof"):
+                bench.validate_compare_baseline(
+                    before,
+                    fingerprint="fp",
+                    workload_names=("unit",),
+                    rows=rows,
+                    outputs=outputs,
+                )
+
+    def test_binding_tree_rejects_wrong_data_name_on_timed_repeats(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The stored output hash covers only the warm-up sink; a timed
+        # repeat returning DATA bindings with wrong names (right kind)
+        # passed while timing work whose output was never verified.
+        import types
+
+        import rebrew.metadata.bindings as bindings_mod
+
+        real = bindings_mod.read_source_bindings
+        calls = {"n": 0}
+
+        def fake(path: Any, metadata_dir: Any = None) -> Any:
+            out = real(path, metadata_dir=metadata_dir)
+            calls["n"] += 1
+            if calls["n"] > 100:  # Past the warm-up pass: timed repeats.
+                return [
+                    types.SimpleNamespace(
+                        name="WRONG" if b.kind == "DATA" else b.name, kind=b.kind, va=b.va
+                    )
+                    for b in out
+                ]
+            return out
+
+        monkeypatch.setattr(bindings_mod, "read_source_bindings", fake)
+        with pytest.raises(AssertionError):
+            bench.bench_bindings_small()
+
+    def test_binding_tree_rejects_wrong_va_on_timed_repeats(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The sink carried ``len([b])`` in place of the VA and the stored
+        # hash covered only that slot: a timed repeat binding the right
+        # names/kinds at wrong VAs passed, so the anchor/metadata lookup
+        # this workload prices was never proved to run on timed repeats.
+        import types
+
+        import rebrew.metadata.bindings as bindings_mod
+
+        real = bindings_mod.read_source_bindings
+        calls = {"n": 0}
+
+        def fake(path: Any, metadata_dir: Any = None) -> Any:
+            out = real(path, metadata_dir=metadata_dir)
+            calls["n"] += 1
+            if calls["n"] > 100:  # Past the warm-up pass: timed repeats.
+                return [
+                    types.SimpleNamespace(name=b.name, kind=b.kind, va=b.va + 0xDEAD) for b in out
+                ]
+            return out
+
+        monkeypatch.setattr(bindings_mod, "read_source_bindings", fake)
+        with pytest.raises(AssertionError):
+            bench.bench_bindings_small()
+
     def test_refuses_samples_not_recomputing_median(self) -> None:
         before, rows = self._baseline()
         rows["unit"] = (9.0, [2.0], 4.0, [4.0])
         with pytest.raises(ValueError, match="do not recompute"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit",), rows=rows
+            )
+
+
+class TestValidateCurrentRows:
+    def test_refuses_short_unpaired_and_mismatched_current_rows(self) -> None:
+        # Baseline-side refusals mirrored on the current side: a 1-sample
+        # median recomputes but carries no spread, so ``compare_verdict``
+        # read a doubled CPU as inconclusive (exit 0) instead of a
+        # regression, and the saved report poisoned every later baseline.
+        row = {"output_sha256": "x"}
+        with pytest.raises(ValueError, match="too few samples"):
+            bench.validate_current_rows({"w": row}, rows={"w": (2.0, [2.0], 4.0, [4.0])})
+        with pytest.raises(ValueError, match="present unpaired"):
+            bench.validate_current_rows({"w": row}, rows={"w": (2.0, [1.9, 2.0, 2.1], None, None)})
+        wall = [3.9, 4.0, 4.1, 4.2]
+        with pytest.raises(ValueError, match="sample counts differ"):
+            bench.validate_current_rows({"w": row}, rows={"w": (2.0, [1.9, 2.0, 2.1], 4.05, wall)})
+        # Clean paired rows pass; a timing-free row timed nothing and
+        # read as a pass through ``compare_exit_code([None])``. With
+        # ``require_timing`` it is named as carrying no timing samples.
+        bench.validate_current_rows(
+            {"w": {**row, "child_cpu_samples": [0.0, 0.0, 0.0]}},
+            rows={"w": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])},
+        )
+        with pytest.raises(ValueError, match="no timing figures"):
+            bench.validate_current_rows({"w": row}, rows={"w": (None, None, None, None)})
+        with pytest.raises(ValueError, match="carries no timing samples"):
+            bench.validate_current_rows(
+                {"w": row},
+                rows={"w": (None, None, None, None)},
+                require_timing=True,
+            )
+
+    def test_refuses_mismatched_and_malformed_current_rows(self) -> None:
+        # A measured workload missing from ``rows`` raised a bare KeyError
+        # (exit 1 traceback) instead of the validator's refusal; a malformed
+        # timing tuple likewise. Both must read as refusals, not crashes.
+        row = {"output_sha256": "x"}
+        with pytest.raises(ValueError, match="do not match"):
+            bench.validate_current_rows({"w": row}, rows={})
+        with pytest.raises(ValueError, match="do not match"):
+            bench.validate_current_rows(
+                {"w": row, "extra": {"output_sha256": "x"}},
+                rows={"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])},
+            )
+        with pytest.raises(ValueError, match="malformed"):
+            bench.validate_current_rows({"w": row}, rows={"w": (1.0,)})
+
+    def test_refuses_current_child_work(self) -> None:
+        # Candidate side was never refused for off-process work: a row
+        # handing work to a subprocess (child samples > 0, or no child
+        # samples at all) read as a speedup on the self figure while
+        # the baseline side alone refused the same shape.
+        rows = {"w": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
+        with pytest.raises(ValueError, match="carry reaped-child CPU"):
+            bench.validate_current_rows(
+                {"w": {"output_sha256": "x", "child_cpu_samples": [0.5, 0.0, 0.0]}}, rows=rows
+            )
+        with pytest.raises(ValueError, match="no usable child_cpu_samples"):
+            bench.validate_current_rows({"w": {"output_sha256": "x"}}, rows=rows)
+        with pytest.raises(ValueError, match="sample count differs"):
+            bench.validate_current_rows(
+                {"w": {"output_sha256": "x", "child_cpu_samples": [0.0, 0.0]}}, rows=rows
+            )
+        bench.validate_current_rows(
+            {"w": {"output_sha256": "x", "child_cpu_samples": [0.0, 0.0, 0.0]}}, rows=rows
+        )
+
+    def test_refuses_empty_and_proofless_current_rows(self) -> None:
+        # An emptied workload table measured nothing, yet exited 0
+        # through every runner; a row without output proof compared
+        # None-against-None as equal work on the formats/metadata
+        # runners (validated with ``outputs=None``).
+        with pytest.raises(ValueError, match="no workloads"):
+            bench.validate_current_rows({}, rows={})
+        for label, value in (("cache_state", "unit"), ("dimensions", {}), ("inputs", {})):
+            bad: dict[str, object] = {"output_sha256": "x", label: value}
+            with pytest.raises(ValueError, match="refusing"):
+                bench.validate_current_rows(
+                    {"w": bad}, rows={"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])}
+                )
+        with pytest.raises(ValueError, match="no output_sha256 proof"):
+            bench.validate_current_rows(
+                {"w": {}}, rows={"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])}
+            )
+
+    def test_refuses_current_row_with_child_work(self) -> None:
+        # Baseline side refused current-side-tolerated child work: a
+        # candidate handing work to children dropped self CPU and
+        # read as speedup while its child samples carried the moved
+        # work (reproduced: self/wall at 0.4 vs 1.0 with child 0.6).
+        for key in ("child_cpu_samples", "child_cpu_samples_seconds", "child_cpu_ns"):
+            child: object = (
+                [0.6, 0.6, 0.6] if key != "child_cpu_ns" else {"samples": [0.6, 0.6, 0.6]}
+            )
+            bad: dict[str, object] = {"output_sha256": "x", key: child}
+            with pytest.raises(ValueError, match="reaped-child"):
+                bench.validate_current_rows(
+                    {"w": bad}, rows={"w": (0.4, [0.4, 0.4, 0.4], 0.4, [0.4, 0.4, 0.4])}
+                )
+
+    def test_main_refuses_current_row_with_too_few_samples(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "output_sha256": "unit-output",
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [2.0],
+                "wall_samples": [4.0],
+                "child_cpu_samples": [0.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "too few samples" in capsys.readouterr().err
+
+
+class TestCompareVerdict:
+    def test_shift_inside_spread_is_inconclusive(self) -> None:
+        # A 1% median shift inside a 39x sample spread is noise, not a gain.
+        assert (
+            bench.compare_verdict(2.0, [0.1, 2.0, 3.9], 1.98, [0.1, 1.98, 3.86]) == "inconclusive"
+        )
+
+    def test_unsized_samples_are_inconclusive_not_crash(self) -> None:
+        # None / bare-number samples have no length: the verdict must
+        # fail closed to inconclusive, not raise TypeError.
+        assert bench.compare_verdict(1.0, None, 0.5, [0.4, 0.5, 0.6]) == "inconclusive"  # ty: ignore[invalid-argument-type]  # deliberately unsized
+        assert bench.compare_verdict(1.0, [0.9, 1.0, 1.1], 0.5, 0.5) == "inconclusive"  # ty: ignore[invalid-argument-type]  # deliberately unsized
+
+    def test_clear_shift_outside_spread_verdicts(self) -> None:
+        assert bench.compare_verdict(2.0, [1.9, 2.0, 2.1], 1.0, [0.9, 1.0, 1.1]) == "speedup"
+        assert bench.compare_verdict(1.0, [0.9, 1.0, 1.1], 2.0, [1.9, 2.0, 2.1]) == "regression"
+
+    def test_shift_at_spread_boundary_is_inconclusive(self) -> None:
+        # Shift exactly equals the old spread (0.20): medians sit on each
+        # other's extremes, so neither side clears its own span.
+        assert (
+            bench.compare_verdict(0.10, [0.09, 0.10, 0.11], 0.12, [0.117, 0.12, 0.123])
+            == "inconclusive"
+        )
+        # Wall shift exactly at both wall spreads (0.4) vetoes nothing,
+        # as the CPU boundary does; just above both spreads it vetoes.
+        # A wall *rise* at the spread boundary is not a wall-confirmed
+        # speedup either: unverified wall movement downgrades the
+        # would-be speedup to inconclusive, never a pass.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                [0.99, 1.0, 1.01],
+                0.5,
+                [0.495, 0.5, 0.505],
+                old_wall_median=1.25,
+                old_wall_samples=[1.0, 1.25, 1.5],
+                new_wall_median=1.75,
+                new_wall_samples=[1.4, 1.75, 2.1],
+            )
+            == "inconclusive"
+        )
+        assert (
+            bench.compare_verdict(
+                1.0,
+                [0.99, 1.0, 1.01],
+                0.5,
+                [0.495, 0.5, 0.505],
+                old_wall_median=1.25,
+                old_wall_samples=[1.0, 1.25, 1.5],
+                new_wall_median=1.76,
+                new_wall_samples=[1.408, 1.76, 2.112],
+            )
+            == "regression"
+        )
+
+    def test_equal_medians_are_inconclusive(self) -> None:
+        assert bench.compare_verdict(2.0, [1.9, 2.0, 2.1], 2.0, [1.9, 2.0, 2.1]) == "inconclusive"
+
+    def test_sub_floor_shift_on_zero_spread_is_inconclusive(self) -> None:
+        # Identical samples have zero spread, so a 0.1% wobble (clock
+        # quantization / rusage rounding) cleared the spread rule as a
+        # verdict: an unchanged build read speedup or regression below
+        # any measurable floor. The verdict floor refuses both.
+        assert bench.compare_verdict(1.0, [1.0] * 5, 0.999, [0.999] * 5) == "inconclusive"
+        assert bench.compare_verdict(1.0, [1.0] * 5, 1.001, [1.001] * 5) == "inconclusive"
+        # A shift clear of the floor on zero spread still verdicts.
+        assert bench.compare_verdict(1.0, [1.0] * 5, 0.9, [0.9] * 5) == "speedup"
+        assert bench.compare_verdict(1.0, [1.0] * 5, 1.1, [1.1] * 5) == "regression"
+
+    def test_single_outlier_does_not_swallow_clear_shift(self) -> None:
+        # One preempted/quantized sample inflated the full max-min
+        # spread until a 2x regression read inconclusive (exit 0).
+        # The trimmed span drops one extreme each side on sets of
+        # five or more; a genuinely wide set stays inconclusive.
+        assert bench.compare_verdict(1.0, [0.1, 1.0, 1.0, 1.0, 1.0], 2.0, [2.0] * 5) == "regression"
+        assert (
+            bench.compare_verdict(1.0, [1.0, 1.0, 1.0, 1.0, 10.0], 2.0, [2.0] * 5) == "regression"
+        )
+        assert bench.compare_verdict(1.0, [0.1, 1.0, 1.0, 1.0, 1.0], 0.5, [0.5] * 5) == "speedup"
+        assert (
+            bench.compare_verdict(2.0, [0.1, 2.0, 3.9], 1.98, [0.1, 1.98, 3.86]) == "inconclusive"
+        )
+        # Sets under five keep the full span: an outlier there still
+        # swamps a shift inside it, rather than inventing tightness.
+        assert bench.compare_verdict(1.0, [0.1, 1.0, 1.0, 1.0], 1.8, [1.8] * 4) == "inconclusive"
+
+    def test_short_samples_are_inconclusive(self) -> None:
+        assert bench.compare_verdict(2.0, [2.0], 1.0, [1.0]) == "inconclusive"
+
+    def test_unverifiable_figures_are_inconclusive_not_verdicts(self) -> None:
+        # Zero/negative/NaN/inf/bool medians or samples must never crash
+        # (division by a zero median) or read as speedup/regression:
+        # ``measure`` refuses them, but a hand-edited or truncated saved
+        # report reaching the verdict directly would otherwise do both.
+        tight = [0.9, 1.0, 1.1]
+        assert bench.compare_verdict(0.0, [0.0, 0.0, 0.0], 1.0, tight) == "inconclusive"
+        assert bench.compare_verdict(1.0, tight, 0.0, [0.0, 0.0, 0.0]) == "inconclusive"
+        assert bench.compare_verdict(-1.0, [-1.1, -1.0, -0.9], 1.0, tight) == "inconclusive"
+        assert bench.compare_verdict(float("nan"), [1.0, 2.0, 3.0], 1.0, tight) == "inconclusive"
+        assert bench.compare_verdict(float("inf"), [1.0, 2.0, 3.0], 1.0, tight) == "inconclusive"
+        assert bench.compare_verdict(1.0, tight, float("nan"), tight) == "inconclusive"
+        assert bench.compare_verdict(True, [True, True, True], 1.0, tight) == "inconclusive"
+        assert bench.compare_verdict(2.0, [0.0, 2.0, 2.1], 1.0, tight) == "inconclusive"
+        assert bench.compare_verdict(2.0, [float("nan"), 2.0, 2.1], 1.0, tight) == "inconclusive"
+        # Non-list samples with a matching median read as a clean speedup
+        # when no wall figures were present to pair-check them; stored
+        # reports carry lists, so the verdict itself refuses the shape.
+        assert bench.compare_verdict(2.0, [2.0, 2.0, 2.1], 1.0, (0.9, 1.0, 1.1)) == "inconclusive"  # ty: ignore[invalid-argument-type]  # deliberately a tuple
+        assert bench.compare_verdict(2.0, (1.9, 2.0, 2.1), 1.0, [0.9, 1.0, 1.1]) == "inconclusive"  # ty: ignore[invalid-argument-type]  # deliberately a tuple
+
+    def test_unverifiable_figures_are_inconclusive(self) -> None:
+        # NaN/inf shifts compare false against every spread and read as
+        # "regression"; a zero median divides by zero; bool passes as 1s;
+        # a median its samples do not recompute verdicts on nothing.
+        tight = [1.9, 2.0, 2.1]
+        for old_median, old_samples, new_median, new_samples in (
+            (2.0, tight, float("nan"), [float("nan")] * 3),
+            (2.0, tight, float("inf"), [float("inf")] * 3),
+            (float("nan"), [float("nan")] * 3, 1.0, [0.9, 1.0, 1.1]),
+            (2.0, tight, 0.0, [0.0, 0.0, 0.0]),
+            (2.0, tight, -1.0, [-1.1, -1.0, -0.9]),
+            (2.0, [True, True, True], 1.0, [0.9, 1.0, 1.1]),
+            (2.0, tight, 1.0, [999.0, 999.0, 999.0]),
+            (9.0, tight, 1.0, [0.9, 1.0, 1.1]),
+        ):
+            assert (
+                bench.compare_verdict(old_median, old_samples, new_median, new_samples)
+                == "inconclusive"
+            )
+
+    def test_wall_regression_vetoes_cpu_speedup(self) -> None:
+        # Planted sleep/lock shape: CPU tight at half, wall tight at
+        # double. CPU time excludes waits, so a CPU-only verdict exits
+        # 0 on a change users feel as twice as slow.
+        tight_old = [0.99, 1.0, 1.01]
+        tight_new = [0.495, 0.5, 0.505]
+        tight_wall = [1.99, 2.0, 2.01]
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight_old,
+                0.5,
+                tight_new,
+                old_wall_median=1.0,
+                old_wall_samples=tight_old,
+                new_wall_median=2.0,
+                new_wall_samples=tight_wall,
+            )
+            == "regression"
+        )
+        # CPU-flat/equal medians with doubled wall is a regression too,
+        # not the inconclusive an unchanged build gets.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight_old,
+                1.0,
+                tight_old,
+                old_wall_median=1.0,
+                old_wall_samples=tight_old,
+                new_wall_median=2.0,
+                new_wall_samples=tight_wall,
+            )
+            == "regression"
+        )
+
+    def test_wall_never_upgrades_cpu_verdict(self) -> None:
+        tight = [0.99, 1.0, 1.01]
+        # Wall halved tight cannot rescue a CPU regression or an
+        # inconclusive CPU shift: wall only ever vetoes.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight,
+                2.0,
+                [1.99, 2.0, 2.01],
+                old_wall_median=2.0,
+                old_wall_samples=[1.99, 2.0, 2.01],
+                new_wall_median=1.0,
+                new_wall_samples=tight,
+            )
+            == "regression"
+        )
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight,
+                1.0,
+                tight,
+                old_wall_median=2.0,
+                old_wall_samples=[1.99, 2.0, 2.01],
+                new_wall_median=1.0,
+                new_wall_samples=tight,
+            )
+            == "inconclusive"
+        )
+        # A wall shift inside either wall spread vetoes nothing in
+        # the regression direction, but a would-be speedup still
+        # needs wall time to clear its spreads downward.
+        # Wall samples must pair physically with the CPU samples
+        # (wall >= cpu per pair, within read-order jitter); the wide
+        # spreads below keep that pairing while shifting +20%.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight,
+                0.5,
+                [0.495, 0.5, 0.505],
+                old_wall_median=1.0,
+                old_wall_samples=[1.0, 1.0, 1.5],
+                new_wall_median=1.2,
+                new_wall_samples=[1.2, 1.2, 1.8],
+            )
+            == "inconclusive"
+        )
+
+    def test_flat_wall_credits_no_cpu_speedup(self) -> None:
+        # Planted sleep-for-work swap: CPU halved tight, wall flat
+        # tight (busy time replaced by waiting). Users feel no gain,
+        # so the verdict must not read speedup.
+        tight = [0.99, 1.0, 1.01]
+        fast = [0.495, 0.5, 0.505]
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight,
+                0.5,
+                fast,
+                old_wall_median=1.0,
+                old_wall_samples=tight,
+                new_wall_median=1.0,
+                new_wall_samples=tight,
+            )
+            == "inconclusive"
+        )
+        # Wall halved alongside CPU still credits the speedup.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight,
+                0.5,
+                fast,
+                old_wall_median=1.0,
+                old_wall_samples=tight,
+                new_wall_median=0.5,
+                new_wall_samples=fast,
+            )
+            == "speedup"
+        )
+
+    def test_unverifiable_wall_fails_closed_for_speedup(self) -> None:
+        tight = [0.99, 1.0, 1.01]
+        fast = [0.495, 0.5, 0.505]
+        nan3 = [float("nan")] * 3
+        # A would-be speedup with unverifiable wall sides is
+        # inconclusive, never a pass: NaN/short/bool/partial wall
+        # figures decide nothing.
+        unverifiable: list[dict[str, Any]] = [
+            {
+                "old_wall_median": 1.0,
+                "old_wall_samples": tight,
+                "new_wall_median": float("nan"),
+                "new_wall_samples": nan3,
+            },
+            {
+                "old_wall_median": 1.0,
+                "old_wall_samples": tight,
+                "new_wall_median": 1.0,
+                "new_wall_samples": [1.0],
+            },
+            {
+                "old_wall_median": True,
+                "old_wall_samples": [True] * 3,
+                "new_wall_median": 1.0,
+                "new_wall_samples": tight,
+            },
+            {"old_wall_median": 1.0},
+            {
+                "old_wall_median": 1.0,
+                "old_wall_samples": tight,
+                "new_wall_median": 9.0,
+                "new_wall_samples": tight,
+            },
+        ]
+        for kwargs in unverifiable:
+            assert bench.compare_verdict(1.0, tight, 0.5, fast, **kwargs) == "inconclusive"
+        # A CPU regression stays a regression even with bad wall sides:
+        # the veto never talks a failing verdict down.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight,
+                2.0,
+                [1.99, 2.0, 2.01],
+                old_wall_median=1.0,
+                old_wall_samples=tight,
+                new_wall_median=float("nan"),
+                new_wall_samples=nan3,
+            )
+            == "regression"
+        )
+        # No wall sides at all keeps the CPU-only verdict (old callers).
+        assert bench.compare_verdict(1.0, tight, 0.5, fast) == "speedup"
+
+    def test_wall_veto_exits_nonzero_through_main(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # End-to-end planted sleep: timed side CPU-tight flat at 1s,
+        # wall-tight doubled at 2s. ``--compare`` must exit 1; before
+        # the wall veto this read inconclusive and exited 0.
+        import platform as _platform
+        import statistics as _st
+
+        tight_old = [0.99, 1.0, 1.01]
+        tight_wall = [1.99, 2.0, 2.01]
+
+        def fake_measure(fn: Any, repeat: int = 7, **kwargs: Any) -> dict[str, Any]:
+            fn()
+            for _ in range(repeat):
+                reset = kwargs.get("reset")
+                if reset is not None:
+                    reset()
+                fn()
+            cpu_samples = [tight_old[i % 3] for i in range(repeat)]
+            wall_samples = [tight_wall[i % 3] for i in range(repeat)]
+            return {
+                "cpu_seconds": _st.median(cpu_samples),
+                "wall_seconds": _st.median(wall_samples),
+                "cpu_samples": cpu_samples,
+                "wall_samples": wall_samples,
+                "child_cpu_samples": [0.0] * len(cpu_samples),
+                "child_cpu_seconds": 0.0,
+            }
+
+        monkeypatch.setattr(bench, "measure", fake_measure)
+        workloads = {}
+        for name, fn in bench._BENCHES.items():
+            row = fn()
+            workloads[name] = {
+                "ops": row["ops"],
+                "output_sha256": row["output_sha256"],
+                "cpu_seconds": 1.0,
+                "wall_seconds": 1.0,
+                "cpu_samples": tight_old,
+                "wall_samples": tight_old,
+                "child_cpu_samples": [0.0] * len(tight_old),
+            }
+        before = {
+            "schema": 1,
+            "clock": bench.CLOCK,
+            "benchmark_sha256": bench._runner_fingerprint(),
+            "environment": {
+                "python": sys.version,
+                "build_mode": bench.BUILD_MODE,
+                "platform": _platform.platform(),
+                "revision": "test",
+                "diff_sha256": "0" * 64,
+                "native_threads": 1,
+                "hash_randomization": bench.HASH_RANDOMIZATION,
+                "hash_seed": bench.HASH_SEED,
+                "child_cpu_counted": bench._child_cpu_counted(),
+            },
+            "benchmarks": workloads,
+        }
+        baseline = tmp_path / "baseline.json"
+        baseline.write_text(json.dumps(before), encoding="utf-8")
+        monkeypatch.setattr("sys.argv", ["bench_hotpaths.py", "--compare", str(baseline)])
+        assert bench.main() == 1
+
+    def test_validator_refuses_short_baseline(self) -> None:
+        import platform as _platform
+
+        before = {
+            "benchmark_sha256": "fp",
+            "build_mode": bench.BUILD_MODE,
+            "clock": bench.CLOCK,
+            "native_threads": 1,
+            "hash_randomization": bench.HASH_RANDOMIZATION,
+            "hash_seed": bench.HASH_SEED,
+            "child_cpu_counted": bench._child_cpu_counted(),
+            "platform": _platform.platform(),
+            "python": sys.version,
+            "workloads": {
+                "unit": {
+                    "cpu_seconds_median": 2.0,
+                    "cpu_samples": [2.0],
+                    "wall_seconds_median": 4.0,
+                    "wall_samples": [4.0],
+                    "child_cpu_samples": [0.0],
+                }
+            },
+        }
+        rows = {"unit": (2.0, [2.0], 4.0, [4.0])}
+        with pytest.raises(ValueError, match="too few samples"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit",), rows=rows
+            )
+
+    def test_validator_refuses_mismatched_sample_counts(self) -> None:
+        import platform as _platform
+
+        before = {
+            "benchmark_sha256": "fp",
+            "build_mode": bench.BUILD_MODE,
+            "clock": bench.CLOCK,
+            "native_threads": 1,
+            "hash_randomization": bench.HASH_RANDOMIZATION,
+            "hash_seed": bench.HASH_SEED,
+            "child_cpu_counted": bench._child_cpu_counted(),
+            "platform": _platform.platform(),
+            "python": sys.version,
+            "workloads": {
+                "unit": {
+                    "cpu_seconds_median": 2.0,
+                    "cpu_samples": [1.9, 2.0, 2.1],
+                    "wall_seconds_median": 4.0,
+                    "wall_samples": [4.0],
+                    "child_cpu_samples": [0.0, 0.0, 0.0],
+                }
+            },
+        }
+        rows = {"unit": (2.0, [1.9, 2.0, 2.1], 4.0, [4.0])}
+        with pytest.raises(ValueError, match="sample counts differ"):
             bench.validate_compare_baseline(
                 before, fingerprint="fp", workload_names=("unit",), rows=rows
             )
@@ -560,3 +1858,499 @@ class TestSinkCountPins:
         monkeypatch.setattr(bindings_mod, "read_source_bindings", fake)
         with pytest.raises(AssertionError, match="returned wrong bindings"):
             bench.bench_annotation_parsing()
+
+    def test_signature_search_rejects_canned_ranking(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A canned 10-row ranking passed the row-count check while timing
+        # no search (~3µs vs ~4ms real); the exact ranking must be pinned.
+        import rebrew.compare.similar as similar_mod
+
+        monkeypatch.setattr(
+            similar_mod,
+            "find_similar",
+            lambda *args: [
+                {"va": "0x0", "size": 1, "name": f"x{i}", "score": 1.0} for i in range(10)
+            ],
+        )
+        with pytest.raises(AssertionError, match="wrong ranking"):
+            bench.bench_signature_search()
+
+    def test_verify_cached_rejects_canned_hashes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Distinct canned strings passed the distinctness check while
+        # timing no file reads; hashes must match the file bytes.
+        import rebrew.verify.hash as hash_mod
+
+        monkeypatch.setattr(hash_mod, "source_hash", lambda p: f"hash-{p.name}")
+        with pytest.raises(AssertionError, match="hashed wrong source bytes"):
+            bench.bench_verify_cached()
+
+    @pytest.mark.parametrize(
+        ("module_name", "reset_name", "bench_name"),
+        [
+            pytest.param(
+                "rebrew.compiler.cache",
+                "clear_include_closure_memo",
+                "bench_verify_cached",
+                id="verify_cached-include_closure",
+            ),
+            pytest.param(
+                "rebrew.catalog.loaders",
+                "clear_structure_json_cache",
+                "bench_catalog_grid",
+                id="catalog_grid-structure",
+            ),
+            pytest.param(
+                "rebrew.matcher.scoring",
+                "clear_register_mask_plans",
+                "bench_ga_scoring",
+                id="ga_scoring-register_mask",
+            ),
+            pytest.param(
+                "rebrew.matcher.ast_engine",
+                "clear_parse_tree_memo",
+                "bench_mutation_apply",
+                id="mutation_apply-parse",
+            ),
+        ],
+    )
+    def test_cold_workload_resets_memo_per_sample(
+        self, monkeypatch: pytest.MonkeyPatch, module_name: str, reset_name: str, bench_name: str
+    ) -> None:
+        # Without a per-sample reset the warm-up fills the memo and every
+        # timed sample hits it, timing no cold work (e.g. verify_cached
+        # decayed 0.47s/0.11s/0.066s as closure hits replaced scans).
+        import importlib
+
+        module = importlib.import_module(module_name)
+        calls = {"n": 0}
+        orig = getattr(module, reset_name)
+
+        def counting() -> None:
+            calls["n"] += 1
+            orig()
+
+        monkeypatch.setattr(module, reset_name, counting)
+        getattr(bench, bench_name)()
+        assert calls["n"] == 5
+
+    def test_verify_cached_rejects_canned_header_fingerprints(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The header half was checked only for truthiness/distinctness
+        # and never entered the stored hash: a constant fingerprint
+        # skipping the include walk timed as a speedup.
+        import rebrew.verify.hash as hash_mod
+
+        monkeypatch.setattr(hash_mod, "entry_headers_fp", lambda *a, **k: "x" * 64)
+        with pytest.raises(AssertionError, match="header fingerprints"):
+            bench.bench_verify_cached()
+
+    def test_diff_structural_rejects_canned_totals_on_timed_repeats(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # ``total > 0`` passed canned totals on every timed repeat: the
+        # stored hash covered only the first run, so nothing caught it.
+        import rebrew.matcher.scoring as scoring_mod
+
+        orig = scoring_mod.diff_functions
+        calls = {"n": 0}
+
+        def fake(*args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(*args, **kwargs)
+            if calls["n"] > 200:
+                result = dict(result or {})
+                result["summary"] = {**result["summary"], "total": 1}
+            return result
+
+        monkeypatch.setattr(scoring_mod, "diff_functions", fake)
+        with pytest.raises(AssertionError, match="returned wrong totals"):
+            bench.bench_diff_structural()
+
+    def test_near_diag_rejects_canned_verdict(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A verdict-only dict passed the verdict-set check while timing
+        # no classification; exact fields (va/bytes/categories) pin it.
+        import rebrew.compare.near_analysis as near_mod
+
+        monkeypatch.setattr(
+            near_mod,
+            "analyze",
+            lambda *a, **k: {"verdict": "EFFECTIVE (matches modulo register allocation)"},
+        )
+        with pytest.raises(AssertionError, match="wrong classification"):
+            bench.bench_near_diag()
+
+    def test_diff_structural_rejects_canned_totals_on_every_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Canned on every run, warm-up included: comparing repeats to the
+        # first run's own output made the canned shape the reference, so
+        # every run matched and the shortcut read as a speedup. Pinning
+        # to the absolute digest refuses it from run 0.
+        import rebrew.matcher.scoring as scoring_mod
+
+        orig = scoring_mod.diff_functions
+
+        def fake(*args: Any, **kwargs: Any) -> Any:
+            result = orig(*args, **kwargs)
+            result = dict(result or {})
+            result["summary"] = {**result["summary"], "total": 1}
+            return result
+
+        monkeypatch.setattr(scoring_mod, "diff_functions", fake)
+        with pytest.raises(AssertionError, match="returned wrong totals"):
+            bench.bench_diff_structural()
+
+    def test_near_diag_output_hash_covers_cfg_frame_and_mutations(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The pinned counts/verdict stay correct, but cfg similarity,
+        # frame matching and mutation suggestions are forged: the stored
+        # output proof must cover them or a shortcut skipping that work
+        # compares equal to the baseline.
+        import copy
+
+        import rebrew.compare.near_analysis as near_mod
+
+        orig = near_mod.analyze
+        calls = {"n": 0}
+
+        def fake(*a: Any, **k: Any) -> Any:
+            calls["n"] += 1
+            result = copy.deepcopy(orig(*a, **k))
+            if calls["n"] <= 200:  # warm-up pass: real work
+                return result
+            result["cfg"] = dict.fromkeys(result["cfg"], 0)
+            result["frame"]["frame_match"] = False
+            result["mutations"] = []
+            return result
+
+        monkeypatch.setattr(near_mod, "analyze", fake)
+        with pytest.raises(AssertionError, match="wrong classification"):
+            bench.bench_near_diag()
+
+    def test_cfg_blocks_rejects_canned_scores(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # ``matched_blocks=999`` passed the >=500 count check while
+        # timing no comparison; exact scores pin it.
+        import rebrew.binary.cfg_ged as cfg_mod
+
+        monkeypatch.setattr(
+            cfg_mod,
+            "cfg_similarity",
+            lambda *a, **k: {
+                "node_sim": 99.0,
+                "edge_sim": 99.0,
+                "overall": 99.0,
+                "target_blocks": 512,
+                "candidate_blocks": 512,
+                "matched_blocks": 512,
+            },
+        )
+        with pytest.raises(AssertionError, match="wrong scores"):
+            bench.bench_cfg_blocks()
+
+    def test_mutation_apply_clears_parse_memo_before_timed_samples(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The seeded run repeats identical texts, so without a reset the
+        # warm-up fills the parse-tree memo and every timed sample parses
+        # nothing — a parse-cost regression reads flat. The workload must
+        # clear the memo once before each timed sample (5 samples).
+        import rebrew.matcher.ast_engine as ast_mod
+        import rebrew.matcher.mutator as mut_mod
+
+        clears: list[int] = []
+        real_clear = ast_mod.clear_parse_tree_memo
+        real_mutate = mut_mod.mutate_code
+        mutations: list[int] = [0]
+
+        def counting_clear() -> None:
+            clears.append(mutations[0])
+            real_clear()
+
+        def counting_mutate(*args: Any, **kwargs: Any) -> Any:
+            mutations[0] += 1
+            return real_mutate(*args, **kwargs)
+
+        monkeypatch.setattr(ast_mod, "clear_parse_tree_memo", counting_clear)
+        monkeypatch.setattr(mut_mod, "mutate_code", counting_mutate)
+        bench.bench_mutation_apply()
+        # One clear per timed sample, each after the previous run's 200
+        # mutations: warm-up (200) precedes the first clear.
+        assert clears == [200, 400, 600, 800, 1000]
+
+    def test_mutation_apply_rejects_canned_outputs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Distinct canned strings passed count/distinct checks while
+        # timing no mutation; exact seeded outputs pin it.
+        import itertools
+
+        import rebrew.matcher.mutator as mut_mod
+
+        counter = itertools.count()
+        monkeypatch.setattr(
+            mut_mod, "mutate_code", lambda src, rng, *a, **k: f"mutated {next(counter)}\n"
+        )
+        with pytest.raises(AssertionError, match="wrong outputs"):
+            bench.bench_mutation_apply()
+
+
+class TestCompareExitCode:
+    def test_regression_fails_the_gate(self) -> None:
+        # Printing "[regression]" with exit 0 passed every script/CI
+        # gate reading ``$?``; a doubled median must exit 1.
+        assert bench.compare_exit_code(["regression"]) == 1
+        assert bench.compare_exit_code(["speedup", "regression", "inconclusive"]) == 1
+
+    def test_non_regression_passes(self) -> None:
+        # No verdicts at all decides nothing: an emptied workload table
+        # read as a pass through ``$?``. Refuse like unknown verdicts.
+        assert bench.compare_exit_code([]) == 1
+        assert bench.compare_exit_code(["speedup"]) == 0
+        assert bench.compare_exit_code(["inconclusive"]) == 0
+        assert bench.compare_exit_code([None]) == 0
+        # An unknown verdict (rename typo, hand-built row) decides
+        # nothing and must not read as a pass through ``$?``.
+        assert bench.compare_exit_code(["pass"]) == 1
+        assert bench.compare_exit_code(["Regression"]) == 1
+        assert bench.compare_exit_code(["speedup", "ran-next-week"]) == 1
+
+    def test_planted_slowdown_exits_nonzero_through_main(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # End-to-end planted slowdown: baseline samples tight at 1s,
+        # the timed side stubbed to 2s tight. ``--compare`` against a
+        # fabricated saved report must exit 1, not print-and-pass.
+        import platform as _platform
+
+        tight_old = [0.9, 1.0, 1.1]
+        tight_new = [1.9, 2.0, 2.1]
+
+        def fake_measure(fn: Any, repeat: int = 7, **kwargs: Any) -> dict[str, Any]:
+            fn()
+            for _ in range(repeat):
+                reset = kwargs.get("reset")
+                if reset is not None:
+                    reset()
+                fn()
+            n = repeat
+            cpu_samples = [tight_new[i % 3] for i in range(n)]
+            import statistics as _st
+
+            return {
+                "cpu_seconds": _st.median(cpu_samples),
+                "wall_seconds": _st.median(cpu_samples),
+                "cpu_samples": cpu_samples,
+                "wall_samples": cpu_samples,
+                "child_cpu_samples": [0.0] * len(cpu_samples),
+                "child_cpu_seconds": 0.0,
+            }
+
+        monkeypatch.setattr(bench, "measure", fake_measure)
+        # Every workload row must carry tight old-shaped samples so the
+        # validator accepts the baseline; ops read back from the row.
+        workloads = {}
+        for name, fn in bench._BENCHES.items():
+            # Run once through the fake measure to learn its ``ops``.
+            # Every workload must produce a row under the fake measure;
+            # a workload that cannot run here would leave the fabricated
+            # baseline short and the planted-slowdown check below would
+            # refuse the baseline instead of the regression.
+            row = fn()
+            workloads[name] = {
+                "ops": row["ops"],
+                "output_sha256": row["output_sha256"],
+                "cpu_seconds": 1.0,
+                "wall_seconds": 1.0,
+                "cpu_samples": tight_old,
+                "wall_samples": tight_old,
+                "child_cpu_samples": [0.0] * len(tight_old),
+            }
+        assert workloads, "no workload produced a row to fabricate a baseline from"
+        before = {
+            "schema": 1,
+            "clock": bench.CLOCK,
+            "benchmark_sha256": bench._runner_fingerprint(),
+            "environment": {
+                "python": sys.version,
+                "build_mode": bench.BUILD_MODE,
+                "platform": _platform.platform(),
+                "revision": "test",
+                "diff_sha256": "0" * 64,
+                "native_threads": 1,
+                "hash_randomization": bench.HASH_RANDOMIZATION,
+                "hash_seed": bench.HASH_SEED,
+                "child_cpu_counted": bench._child_cpu_counted(),
+            },
+            "benchmarks": workloads,
+        }
+        baseline = tmp_path / "baseline.json"
+        baseline.write_text(json.dumps(before), encoding="utf-8")
+        monkeypatch.setattr("sys.argv", ["bench_hotpaths.py", "--compare", str(baseline)])
+        # ``main`` returns the exit code (``__main__`` raises
+        # ``SystemExit(main())``); a regression verdict must make it 1.
+        assert bench.main() == 1
+
+
+class TestDelegatedRunnerFingerprints:
+    # perf10 runners delegate the timed region and verdict to
+    # bench_hotpaths (``measure``/``compare_verdict``/
+    # ``validate_compare_baseline``). Hashing only their own file let a
+    # baseline timed under a different verdict rule validate as the same
+    # workload; the fingerprint must cover both files, as
+    # bench_source_scans already does.
+    @staticmethod
+    def _expected(own: Path) -> str:
+        import hashlib
+
+        fp = hashlib.sha256()
+        fp.update(own.read_bytes())
+        fp.update(own.with_name("bench_hotpaths.py").read_bytes())
+        return fp.hexdigest()
+
+    def test_perf10_workload_tuple_runners_hash_both_files(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json as _json
+
+        from tools import bench_perf10_formats, bench_perf10_matcher, bench_perf10_metadata
+
+        # metadata: one minimal row (an empty table now refuses as a
+        # verdict-less run instead of emitting an empty report).
+        saved_benches = dict(bench_perf10_metadata._BENCHES)
+        bench_perf10_metadata._BENCHES.clear()
+        _meta_digest = bench_perf10_metadata.EXPECTED_DIGEST["metadata_cold_load_validate"]
+        bench_perf10_metadata._BENCHES["unit"] = lambda: {
+            "output_sha256": _meta_digest,
+            "cpu_seconds_median": 0.001,
+            "wall_seconds_median": 0.001,
+            "cpu_samples": [0.001, 0.001, 0.001],
+            "wall_samples": [0.001, 0.001, 0.001],
+            "child_cpu_samples": [0.0, 0.0, 0.0],
+        }
+        monkeypatch.setattr(bench_perf10_metadata, "EXPECTED_DIGEST", {"unit": _meta_digest})
+        try:
+            monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+            assert bench_perf10_metadata.main() == 0
+            doc = _json.loads(capsys.readouterr().out)
+            assert doc["benchmark_sha256"] == self._expected(
+                Path(bench_perf10_metadata.__file__ or "")
+            )
+        finally:
+            bench_perf10_metadata._BENCHES.clear()
+            bench_perf10_metadata._BENCHES.update(saved_benches)
+
+        # matcher: stub ``_measure`` to one minimal row (an empty tuple
+        # now refuses as a verdict-less run).
+        saved_workloads = bench_perf10_matcher.WORKLOADS
+        _digest = bench_perf10_matcher.EXPECTED_DIGEST["binary_similarity_aggregate"]
+        bench_perf10_matcher.WORKLOADS = (lambda: {"name": "binary_similarity_aggregate"},)
+        monkeypatch.setattr(
+            bench_perf10_matcher,
+            "_measure",
+            lambda wl: {
+                "dimensions": {"unit": 1},
+                "cache_state": "warm: unit",
+                "result_sha256": _digest,
+                "output_sha256": _digest,
+                "cpu_ns": {"median": 1000, "samples": [1000, 1000, 1000]},
+                "wall_ns": {"median": 1000, "samples": [1000, 1000, 1000]},
+                "child_cpu_ns": {"median": 0, "samples": [0, 0, 0]},
+            },
+        )
+        try:
+            monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+            assert bench_perf10_matcher.main(["--json"]) == 0
+            doc = _json.loads(capsys.readouterr().out)
+            assert doc["benchmark_sha256"] == self._expected(
+                Path(bench_perf10_matcher.__file__ or "")
+            )
+        finally:
+            bench_perf10_matcher.WORKLOADS = saved_workloads
+
+        # formats: stub both bench builders to one minimal row each.
+        _minimal = {
+            "output_sha256": bench_perf10_formats.EXPECTED_DIGEST["archive_members"],
+            "cpu_median_seconds": 0.001,
+            "wall_median_seconds": 0.001,
+            "cpu_samples_seconds": [0.001, 0.001, 0.001],
+            "wall_samples_seconds": [0.001, 0.001, 0.001],
+            "child_cpu_samples_seconds": [0.0, 0.0, 0.0],
+        }
+        monkeypatch.setattr(
+            bench_perf10_formats,
+            "_bench_archive",
+            lambda work: {"workload": "archive_members", **_minimal},
+        )
+        monkeypatch.setattr(
+            bench_perf10_formats,
+            "_bench_omf16",
+            lambda work: {
+                "workload": "omf16_relocs",
+                **_minimal,
+                "output_sha256": bench_perf10_formats.EXPECTED_DIGEST["omf16_relocs"],
+            },
+        )
+        monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+        assert bench_perf10_formats.main() == 0
+        doc = _json.loads(capsys.readouterr().out)
+        assert doc["benchmark_sha256"] == self._expected(Path(bench_perf10_formats.__file__ or ""))
+
+    def test_perf10_workloads_dict_runners_hash_both_files(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json as _json
+
+        from tools import bench_perf10_analysis, bench_perf10_workflow
+
+        for mod in (bench_perf10_analysis, bench_perf10_workflow):
+            saved = dict(mod.WORKLOADS)
+            mod.WORKLOADS.clear()
+            # One minimal row carrying its pinned output (an empty table
+            # now refuses as a verdict-less run).
+            _name = next(iter(mod.EXPECTED))
+            _digest = (
+                bench_perf10_analysis.EXPECTED_DIGEST[_name]
+                if mod is bench_perf10_analysis
+                else bench_perf10_workflow.EXPECTED[_name]["digest"]
+            )
+            mod.WORKLOADS[_name] = lambda _digest=_digest: {
+                "output_sha256": _digest,
+                "cpu_median_seconds": 0.001,
+                "wall_median_seconds": 0.001,
+                "cpu_samples": [0.001, 0.001, 0.001],
+                "wall_samples": [0.001, 0.001, 0.001],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
+                "dimensions": {"unit": 1},
+                "cache_state": "warm: unit",
+            }
+            try:
+                monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+                assert mod.main() == 0
+                doc = _json.loads(capsys.readouterr().out)
+                assert doc["benchmark_sha256"] == self._expected(Path(mod.__file__ or ""))
+                # Sibling reports stamp git provenance like bench_hotpaths
+                # (revision + diff hash): without it a saved baseline
+                # cannot be tied to the src/ it timed.
+                assert set(doc["revision"]) and len(doc["diff_sha256"]) == 64
+            finally:
+                mod.WORKLOADS.clear()
+                mod.WORKLOADS.update(saved)
+
+    def test_analysis_timed_runs_do_not_hash(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # bench_perf10_analysis sinked only digests: the timed ``run()``
+        # hashed sorted graph / synthesized parts inside every sample,
+        # charging harness sort+json+sha256 to the timed work, so a
+        # regression in build_graph/extractors sank under digest speed.
+        # Raw sink only; digest after timing (digest values unchanged).
+        from tools import bench_perf10_analysis
+        from tools.bench_hotpaths import git_provenance
+
+        prov = git_provenance()
+        assert set(prov["revision"]) and len(prov["diff_sha256"]) == 64
+        assert (
+            bench_perf10_analysis.bench_depgraph_build()["output_sha256"]
+            == (bench_perf10_analysis.EXPECTED_DIGEST["depgraph_build"])
+        )
+        assert (
+            bench_perf10_analysis.bench_struct_extract_recover()["output_sha256"]
+            == (bench_perf10_analysis.EXPECTED_DIGEST["struct_extract_recover"])
+        )

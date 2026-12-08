@@ -110,27 +110,51 @@ def test_mutated_fixture_never_crashes(seed_name: str, pos: int, xor: int) -> No
         os.unlink(name)
 
 
+#: Per-seed symbol that must resolve without any optional tool: ``mini.obj``
+#: (COFF) and ``thumb_arm.o`` (ELF/thumb).  ``tg_msvc16.obj`` resolves via the
+#: built-in OMF parser; ``tg_watcom.o`` needs the optional objconv, so it is
+#: the only seed allowed a ``(None, None)`` decline.
+_ROUNDTRIP = {
+    "mini.obj": "_func1",
+    "thumb_arm.o": "thumb_probe",
+    "tg_msvc16.obj": "_add",
+}
+
+
 @settings(max_examples=10, deadline=None)
 @given(st.sampled_from([s for s in _SEEDS if (FIXTURES / s).exists()]))
 def test_real_fixture_roundtrip(seed_name: str) -> None:
     """The unmutated seeds resolve to known code (anchors the harness: a
     dispatch that always returns (None, None) must fail here)."""
     path = str(FIXTURES / seed_name)
-    code, relocs = parse_obj_symbol_bytes(
-        path, _SYMBOL if seed_name == "mini.obj" else "thumb_probe"
-    )
+    if seed_name == "tg_watcom.o":
+        # Watcom OMF converts only via objconv (vendored, gitignored); with
+        # it the seed must resolve, without it a clean (None, None) decline.
+        code, relocs = parse_obj_symbol_bytes(path, "callg_")
+        if code is not None:
+            assert code[:2] == bytes.fromhex("68 04")  # push 4
+            assert code[-1] == 0xC3  # ret
+            assert relocs == {6: "__CHK", 11: "f_", 17: "_g"}
+        else:
+            assert relocs is None
+            assert list_obj_symbols(path) == []
+        return
+    code, relocs = parse_obj_symbol_bytes(path, _ROUNDTRIP[seed_name])
+    assert code is not None, seed_name
+    assert code in (FIXTURES / seed_name).read_bytes()
     if seed_name == "mini.obj":
-        assert code is not None
-        assert code in (FIXTURES / "mini.obj").read_bytes()
         assert relocs == {5: "_extern_var"}
         assert "_func1" in list_obj_symbols(path)
-    else:
-        # Remaining seeds may be unsupported by the dispatcher; the
-        # invariant is only that the call returns a well-formed pair.
-        assert code is None or isinstance(code, bytes)
-        assert relocs is None or isinstance(relocs, dict)
+    elif seed_name == "thumb_arm.o":
+        assert relocs == {}
+        assert "thumb_probe" in list_obj_symbols(path)
+    else:  # tg_msvc16.obj, built-in OMF parser
+        assert code[:2] == bytes.fromhex("55 8b")  # push bp; mov bp,sp
+        assert code[-1] == 0xC3  # ret
+        assert relocs == {7: "rel16", 18: "rel16"}
 
 
 def test_seed_corpus_present() -> None:
+    assert _SEEDS, "obj-symbol seed corpus must not be empty"
     for name in _SEEDS:
         assert (FIXTURES / name).is_file(), f"seed corpus missing tests/fixtures/{name}"

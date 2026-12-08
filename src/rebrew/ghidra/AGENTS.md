@@ -27,4 +27,4 @@ Externals (the only allowed imports from other Rebrew packages): `binsync.export
   Data-label pulls use ReVa MCP directly.
 - **`cli.py` is the only Typer surface here.** Library modules stay Typer-free so a host other than the CLI can drive the sync.
 - **`models.py` holds the wire types.** A response field is added there, never re-declared at the call site.
-- **`client=` is typed `McpHttpClient`,** a `runtime_checkable` Protocol (`post` / `delete`, replies carrying `status_code`, `headers`, `text`, `json()`, `raise_for_status()`). A new HTTP call in this package takes the protocol, not `httpx.Client`, so a consumer's stand-in stays type-checked and needs no live Ghidra.
+- **`client=` is typed `McpHttpClient`,** a `runtime_checkable` Protocol (`post` / `delete` / `stream`, replies carrying `status_code`, `headers`, `text`, `json()`, `raise_for_status()`, `iter_bytes()`; `tools/call` reads only through `stream`). A new HTTP call in this package takes the protocol, not `httpx.Client`, so a consumer's stand-in stays type-checked and needs no live Ghidra.

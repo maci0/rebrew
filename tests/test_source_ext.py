@@ -294,6 +294,20 @@ def test_detect_threshold_not_met() -> None:
     assert lang == "C"
 
 
+def test_detect_threshold_exactly_met() -> None:
+    """Exactly 3 mangled symbols meet the threshold → C++.
+
+    Paired with test_detect_threshold_not_met (2 symbols → C), this pins the
+    boundary: lowering the threshold to 2 or raising it to 4 flips one side.
+    """
+    mock = SimpleNamespace(
+        sections=[],
+        symbols=[SimpleNamespace(name=f"?func{i}@@YAXXZ") for i in range(3)],
+    )
+    lang, ext = _detect_with_mock(mock)
+    assert (lang, ext) == ("C++", ".cpp")
+
+
 # ---------------------------------------------------------------------------
 # source_glob() tests
 # ---------------------------------------------------------------------------
@@ -347,21 +361,23 @@ def test_config_source_ext_default() -> None:
 
 
 def test_make_filename_c() -> None:
-    """Default cfg → .c extension."""
+    """Default cfg → .c extension, base from the custom name."""
     from rebrew.naming import make_filename
 
     cfg = ProjectConfig(root=Path("/tmp"), source_ext=".c")
     result = make_filename("my_func", "GAME", cfg=cfg)
-    assert result.endswith(".c")
+    # Exact base, not just suffix: endswith(".c") also passes if the base
+    # silently becomes the ghidra name, "unnamed", or a mangled string.
+    assert result == "GAME.c"
 
 
 def test_make_filename_cpp() -> None:
-    """source_ext=.cpp → .cpp extension."""
+    """source_ext=.cpp → .cpp extension, base from the custom name."""
     from rebrew.naming import make_filename
 
     cfg = ProjectConfig(root=Path("/tmp"), source_ext=".cpp")
     result = make_filename("my_func", "GAME", cfg=cfg)
-    assert result.endswith(".cpp")
+    assert result == "GAME.cpp"
 
 
 def test_make_filename_no_cfg() -> None:
@@ -369,7 +385,31 @@ def test_make_filename_no_cfg() -> None:
     from rebrew.naming import make_filename
 
     result = make_filename("my_func", "GAME")
-    assert result.endswith(".c")
+    assert result == "GAME.c"
+
+
+def test_make_filename_derives_base_from_ghidra_name_without_custom() -> None:
+    """No custom name → base comes from sanitize_name(ghidra_name)."""
+    from rebrew.naming import make_filename
+
+    assert make_filename("FUN_00401000") == "func_00401000.c"
+    assert make_filename("my_func") == "my_func.c"
+
+
+def test_make_filename_sanitizes_custom_name() -> None:
+    """A custom name cannot carry path separators or dots into the file."""
+    from rebrew.naming import make_filename
+
+    assert make_filename("f", "../evil.name") == "evil_name.c"
+    assert make_filename("f", "///") == "unnamed.c"
+
+
+def test_make_filename_avoids_windows_reserved_base() -> None:
+    """Reserved device basenames get a trailing underscore (see make_filename)."""
+    from rebrew.naming import make_filename
+
+    assert make_filename("f", "aux") == "aux_.c"
+    assert make_filename("aux") == "aux_.c"
 
 
 # ---------------------------------------------------------------------------

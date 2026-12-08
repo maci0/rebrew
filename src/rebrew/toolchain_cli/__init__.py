@@ -13,6 +13,7 @@ from typing import Any
 lazy import logging
 lazy import shutil
 lazy import subprocess
+lazy import threading
 lazy import time as time
 lazy from pathlib import Path
 lazy from string import Template
@@ -27,9 +28,11 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    page_truncated,
     require_config,
     require_non_negative,
     select_output_fields,
+    truncated_notice,
 )
 lazy from rebrew.compiler.toolchain import (
     ToolchainError,
@@ -113,12 +116,17 @@ lazy from rebrew.toolchain_cli.vendor import (
 lazy from rebrew.utils import (
     TerminalTable,
     container_runtime,
+    file_lock,
     remove_tree,
     run_process_group,
     sha256_file,
     untrusted_ident,
     untrusted_text,
 )
+
+#: Serializes ``toolchain vendor`` installs in-process; paired with the
+#: per-host ``file_lock`` in :func:`vendor_cmd` for cross-process runs.
+_VENDOR_INSTALL_LOCK = threading.Lock()
 
 
 def _docker_build(tag: str, context: Path, *, stream: bool) -> tuple[int, str]:
@@ -203,7 +211,7 @@ def list_cmd(
         limit = require_non_negative(limit, "--limit", json_mode=json_output)
     rows = list_toolchains()
     page = rows[offset : offset + limit if limit is not None else None]
-    truncated = len(rows) - offset - len(page) > 0
+    truncated = page_truncated(len(rows), offset, len(page))
     if json_output:
         rendered = (
             page if selected is None else [{key: row[key] for key in selected} for row in page]
@@ -224,8 +232,9 @@ def list_cmd(
         return
     if truncated:
         console.print(
-            f"[dim]showing {len(page)} of {len(rows)} (offset {offset}, limit {limit}); "
-            "increase --limit or omit it for all[/dim]"
+            truncated_notice(
+                len(page), len(rows), offset, limit, hint="increase --limit or omit it for all"
+            )
         )
     rows = page
     table = TerminalTable(title="Toolchains", header_style="bold")
@@ -250,7 +259,9 @@ def list_cmd(
         row.append(r["withdrawn"] or "")
         table.add_row(*row)
     console.print(table)
-    console.print(f"[dim]docker: {'available' if docker_available() else 'NOT available'}[/dim]")
+    console.print(
+        f"[dim]container runtime: {'available' if docker_available() else 'NOT available'}[/dim]"
+    )
 
 
 @app.command(
@@ -530,8 +541,6 @@ def vendor_cmd(
 
     Downloads the pinned archive, checks its sha256 and extracts it into <family>/<version>-<arch>/source under the recompile-toolchains checkout.  The pin is the image's own, from the vendored recompile-toolchains release manifest, so host trees and containers are byte-identical.  A complete tree is an idempotent success (already_present), matching pull.  An incomplete source/ from a failed prior run is removed so retry converges; unexpected non-meta content still refuses to clobber.
     """
-    import tempfile
-
     from rebrew.compiler.toolchain import get_toolchain, require_toolchains_repo
     from rebrew.compiler.toolchain_data import pinned_sources
 
@@ -546,6 +555,21 @@ def vendor_cmd(
         error_exit(msg, json_mode=json_output)
 
     host = repo / src.host_dir
+    # Serialize the completeness check, wipe, extract, and probe as one
+    # unit: two concurrent vendor runs (threads or processes) otherwise
+    # delete each other's partial tree mid-extract and publish over the
+    # same host dir.  The lock sidecar sits beside the host dir, never in
+    # it, so the tree-completeness probe and clobber scan stay unaffected.
+    with _VENDOR_INSTALL_LOCK, file_lock(host.parent / f"{host.name}.vendor.lock"):
+        _vendor_install(name, json_output, host, src)
+
+
+def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
+    """Install one vendored tree under the vendor lock; see :func:`vendor_cmd`."""
+    import tempfile
+
+    from rebrew.compiler.toolchain import get_toolchain
+
     extract_dir = host / "source"
     # Canonical layout: every vendored tree nests the actual toolchain one
     # level under ``source/`` (<family>/<ver>-<arch>/source/...), so all
@@ -848,11 +872,16 @@ def build_cmd(
     name: str = typer.Argument(..., help="Toolchain name (e.g. watcom-2.0-win32, msvc-6.0)"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Build a toolchain's docker image from the recompile-toolchains checkout."""
+    """Build a toolchain's docker image from the recompile-toolchains checkout.
+
+    Local `rebrew/` bases build first, oldest first. A `rebrew/` base the
+    checkout has no Dockerfile for must be present locally; it is never pulled.
+    """
 
     from rebrew.compiler.toolchain import (
         ToolchainError,
         get_toolchain,
+        image_present,
         require_toolchains_repo,
         swap_toolchain_image,
     )
@@ -911,6 +940,13 @@ def build_cmd(
         seen.add(base_from)
         dependency = repo / base_name
         if not (dependency / "Dockerfile").exists():
+            # docker build would fetch a missing base from a registry under this tag.
+            if not image_present(base_from, use_cache=False):
+                msg = (
+                    f"local base image {base_from!r} is not present locally and "
+                    f"{dependency} has no Dockerfile to build it"
+                )
+                error_exit(msg, json_mode=json_output)
             break
         bases.append((base_from, dependency))
     for base_tag, base_dir in reversed(bases):
@@ -945,7 +981,11 @@ def build_cmd(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew toolchain check-updates --json\n\n"
-        "Reports upstream drift in pinned sources without changing pins or compiler trees."
+        "Reports upstream drift in pinned sources without changing pins or compiler trees.\n\n"
+        "[bold]Exit codes:[/bold] 0 when every pin is current or static-never "
+        "republished (no drift, no check failure, no unpinned source); 1 when "
+        "any pin drifted, failed its check, or is unpinned (same finding the "
+        "nightly toolchain-sync gate reads from the JSON)."
     ),
 )
 def check_updates_cmd(
@@ -953,54 +993,75 @@ def check_updates_cmd(
 ) -> None:
     """Detect upstream drift in pinned toolchain sources.
 
+    Every profile in the vendored manifest is checked, not only the
+    host-vendored ``pinned_sources()`` subset: the image profiles build from
+    the remaining pins, so a moving upstream there must drift-report too.
     GitHub-codeload sources (archaic-msvc, archaic-toolchains): compares the live head (the pinned branch's, or the default branch's for a pin that names a commit; GitHub API, no download) against the commit the pin was taken from.  A source whose URL names a ref upstream can republish in place (a moving release tag such as `Last-CI-build` or `latest`, a branch-named release, or a codeload `refs/tags/` ref) is re-downloaded and re-hashed.  Immutable release assets (decomp.me, archive.org) are reported as static.
+
+    Exits 1 (EXIT_MISMATCH, no JSON error envelope) when any row is drifted,
+    check-failed or unpinned, after printing the full report/exit summary: a
+    shell caller must not need to parse the report to learn the verdict. The
+    JSON payload is unchanged.
     """
     import tempfile
 
-    from rebrew.compiler.toolchain_data import pinned_sources
+    from rebrew.compiler.toolchain_data import manifest_sources
 
     rows: dict[str, str] = {}
     drifted: list[str] = []
-    for name, src in sorted(pinned_sources().items()):
+    # Several profiles share one pin (msvc-7.0/-rtm, the watcom pair): check
+    # each distinct (url, sha256, commit) once, then fan the verdict out.
+    verdicts: dict[tuple[str, str, str], str] = {}
+    for name, src in sorted(manifest_sources().items()):
         url = src.url or ""
-        m = _codeload_pattern().match(url)
-        if m:
-            owner, repo, branch = m.group(1), m.group(2), _codeload_ref(m)
-            try:
-                live = _live_commit_sha(owner, repo, branch)
-            except Exception as exc:
-                logging.getLogger(__name__).warning(
-                    "cannot check %s (%s/%s@%s): %s", name, owner, repo, branch, exc
-                )
-                rows[name] = f"check failed ({exc.__class__.__name__})"
-                continue
-            if not src.commit:
-                rows[name] = f"unpinned (live {live[:12]})"
-                continue
-            if live == src.commit:
-                rows[name] = STATUS_CURRENT
-            else:
-                rows[name] = f"DRIFTED {src.commit[:12]} -> {live[:12]}"
-                drifted.append(name)
-            continue
-        if _is_moving_release_url(url):
-            try:
-                with tempfile.TemporaryDirectory() as td:
-                    path = Path(td) / "src.bin"
-                    _download_pinned_url(url, path, timeout=60)
-                    actual = sha256_file(path)
-                if actual == src.sha256:
-                    rows[name] = STATUS_CURRENT
+        key = (url, src.sha256, src.commit)
+        status = verdicts.get(key)
+        if status is None:
+            m = _codeload_pattern().match(url)
+            if m:
+                owner, repo, branch = m.group(1), m.group(2), _codeload_ref(m)
+                try:
+                    live = _live_commit_sha(owner, repo, branch)
+                except Exception as exc:
+                    logging.getLogger(__name__).warning(
+                        "cannot check %s (%s/%s@%s): %s", name, owner, repo, branch, exc
+                    )
+                    status = f"check failed ({exc.__class__.__name__})"
                 else:
-                    rows[name] = f"DRIFTED sha256 {src.sha256[:12]} -> {actual[:12]}"
-                    drifted.append(name)
-            except Exception as exc:
-                logging.getLogger(__name__).warning("cannot check %s (%s): %s", name, url, exc)
-                rows[name] = f"check failed ({exc.__class__.__name__})"
-            continue
-        rows[name] = STATUS_STATIC_ASSET
+                    if not src.commit:
+                        status = f"unpinned (live {live[:12]})"
+                    elif live == src.commit:
+                        status = STATUS_CURRENT
+                    else:
+                        status = f"DRIFTED {src.commit[:12]} -> {live[:12]}"
+            elif _is_moving_release_url(url):
+                try:
+                    with tempfile.TemporaryDirectory() as td:
+                        path = Path(td) / "src.bin"
+                        _download_pinned_url(url, path, timeout=60)
+                        actual = sha256_file(path)
+                    status = (
+                        STATUS_CURRENT
+                        if actual == src.sha256
+                        else f"DRIFTED sha256 {src.sha256[:12]} -> {actual[:12]}"
+                    )
+                except Exception as exc:
+                    logging.getLogger(__name__).warning("cannot check %s (%s): %s", name, url, exc)
+                    status = f"check failed ({exc.__class__.__name__})"
+            else:
+                status = STATUS_STATIC_ASSET
+            verdicts[key] = status
+        rows[name] = status
+        if status.startswith("DRIFTED"):
+            drifted.append(name)
+    # Any non-current/non-static row (drift, check failure, unpinned) is an
+    # actionable finding for a shell caller: exit 1 after the report so
+    # `rebrew toolchain check-updates` alone gates, without parsing JSON.
+    ok = not any(status not in (STATUS_CURRENT, STATUS_STATIC_ASSET) for status in rows.values())
     if json_output:
         json_print({"toolchains": rows, "drifted": drifted})
+        if not ok:
+            raise typer.Exit(code=EXIT_MISMATCH)
         return
     for name, status in rows.items():
         color = (
@@ -1016,6 +1077,8 @@ def check_updates_cmd(
             + " — 'rebrew toolchain update <name>' prints the new pin for"
             " recompile-toolchains' sources.json[/red]"
         )
+    if not ok:
+        raise typer.Exit(code=EXIT_MISMATCH)
 
 
 @app.command(
@@ -1028,13 +1091,13 @@ def update_cmd(
 ) -> None:
     """Report the pin a toolchain source would take from its current upstream.
 
-    Downloads the current source and reports the old -> new pin (sha256 + commit).  The pins are recompile-toolchains': set the new one in its sources.json and regenerate there, then vendor the released toolchains.json into rebrew (the rebrew repo's docs/TOOLCHAIN.md); `rebrew toolchain vendor`, `build` and `smoke --print-goldens` then rebuild the tree, the image and the smoke golden.
+    Downloads the current source and reports the old -> new pin (sha256 + commit).  The pins are recompile-toolchains': set the new one in its sources.json and regenerate there, then vendor the released toolchains.json into rebrew (the rebrew repo's docs/TOOLCHAIN.md); `rebrew toolchain vendor`, `build` and `smoke --print-goldens` then rebuild the tree, the image and the smoke golden.  Any profile in the vendored manifest resolves, image-only ones included.
     """
     import tempfile
 
-    from rebrew.compiler.toolchain_data import pinned_sources
+    from rebrew.compiler.toolchain_data import manifest_sources
 
-    sources = pinned_sources()
+    sources = manifest_sources()
     src = sources.get(name)
     if src is None:
         msg = f"no pinned source for toolchain {name!r} (known: {sorted(sources)})"

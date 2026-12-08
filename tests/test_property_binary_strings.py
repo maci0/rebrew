@@ -65,7 +65,7 @@ def _check_entries(entries: list[StringEntry], raw: bytes, va: int) -> None:
 class TestScanHelpersFuzz:
     @_SETTINGS
     @given(st.binary(max_size=256), st.integers(min_value=1, max_value=8))
-    def test_scanners_never_raise_and_keep_shape(self, raw: bytes, min_len: int) -> None:
+    def test_scanners_never_raise_and_keep_shape(self, raw: bytes, min_len: int) -> None:  # type: ignore[misc]
         """The three run scanners surface any bytes cleanly, in VA order."""
         for scanner in (_scan_ascii, _scan_utf16, _scan_pascal):
             entries = scanner(raw, _SECTION_VA, ".rdata", min_len)
@@ -75,10 +75,12 @@ class TestScanHelpersFuzz:
 
     @_SETTINGS
     @given(st.binary(max_size=128), st.integers(min_value=1, max_value=8))
-    def test_ascii_utf16_roundtrip_at_reported_va(self, raw: bytes, min_len: int) -> None:
+    def test_ascii_utf16_roundtrip_at_reported_va(self, raw: bytes, min_len: int) -> None:  # type: ignore[misc]
         """An ascii/utf16 entry re-read at its VA reproduces its text (pair check)."""
         for scanner in (_scan_ascii, _scan_utf16):
-            for entry in scanner(raw, _SECTION_VA, ".rdata", min_len):
+            entries = scanner(raw, _SECTION_VA, ".rdata", min_len)
+            event("entries" if entries else "empty")
+            for entry in entries:
                 assert len(entry.text) >= min_len
                 chunk = raw[entry.va - _SECTION_VA : entry.va - _SECTION_VA + entry.size]
                 if entry.kind == "ascii":
@@ -88,7 +90,7 @@ class TestScanHelpersFuzz:
 
     @_SETTINGS
     @given(st.binary(max_size=128))
-    def test_truncation_yields_subset(self, raw: bytes) -> None:
+    def test_truncation_yields_subset(self, raw: bytes) -> None:  # type: ignore[misc]
         """Truncating a buffer can only drop or shorten entries, never move one.
 
         A truncated ascii run keeps its starts: the cut run's text is a
@@ -99,16 +101,35 @@ class TestScanHelpersFuzz:
             return
         cut = len(raw) // 2
         truncated = _scan_ascii(raw[:cut], _SECTION_VA, ".rdata", 4)
+        event("entries" if truncated else "empty")
         by_va = {entry.va: entry.text for entry in full}
         for entry in truncated:
             assert entry.va in by_va, f"invented entry at {entry.va:#x}: {entry}"
             assert by_va[entry.va].startswith(entry.text)
 
+    def test_truncation_of_known_string_keeps_its_start(self) -> None:
+        """Non-vacuous anchor: a run cut mid-text keeps its VA and a text prefix."""
+        raw = b"\x00\x00Hello World\x00ignored-tail-bytes"
+        full = _scan_ascii(raw, _SECTION_VA, ".rdata", 4)
+        assert full[0].va == _SECTION_VA + 2
+        assert full[0].text == "Hello World"
+        truncated = _scan_ascii(raw[:10], _SECTION_VA, ".rdata", 4)
+        assert [(e.va, e.text) for e in truncated] == [(_SECTION_VA + 2, "Hello Wo")]
+
+    def test_ascii_utf16_roundtrip_known_entries(self) -> None:
+        """Non-vacuous anchor: known ascii and utf16 runs round-trip at their VAs."""
+        ascii_raw = b"\x00\x00Hello World\x00\x00"
+        entries = _scan_ascii(ascii_raw, _SECTION_VA, ".rdata", 4)
+        assert [(e.va, e.text) for e in entries] == [(_SECTION_VA + 2, "Hello World")]
+        utf16_raw = b"\x00\x00" + "Hello".encode("utf-16le") + b"\x00\x00"
+        entries = _scan_utf16(utf16_raw, _SECTION_VA, ".rdata", 4)
+        assert [(e.va, e.text) for e in entries] == [(_SECTION_VA + 2, "Hello")]
+
 
 class TestIterStringsFuzz:
     @_SETTINGS
     @given(st.binary(max_size=512), st.integers(min_value=0, max_value=16))
-    def test_iter_strings_on_mutated_pe_never_raises(self, blob: bytes, min_len: int) -> None:
+    def test_iter_strings_on_mutated_pe_never_raises(self, blob: bytes, min_len: int) -> None:  # type: ignore[misc]
         """Fuzzed bytes in the code section yield well-formed, sorted strings
         (or a clean load refusal), never an unhandled exception."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -129,7 +150,7 @@ class TestIterStringsFuzz:
 
     @_SETTINGS
     @given(st.binary(max_size=256))
-    def test_string_refs_stay_inside_target_set(self, blob: bytes) -> None:
+    def test_string_refs_stay_inside_target_set(self, blob: bytes) -> None:  # type: ignore[misc]
         """``string_refs`` keys are exactly string VAs; its values are sorted."""
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "target.exe"

@@ -124,11 +124,17 @@ class BinaryInfo:
     _data: bytes | None = field(default=None, repr=False)
 
     # Sorted section index for binary-search lookups (``section_at_va``):
-    # ``(starts, ends, sections)`` built once per ``sections`` identity.
-    _section_index: tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]] | None = field(
-        default=None, repr=False
-    )
-    _section_index_key: tuple[int, int] | None = field(default=None, repr=False)
+    # ``((starts, ends, sections), key)`` built once per ``sections``
+    # identity.  Key and index publish as one tuple store: two fields would
+    # tear under concurrent workers sharing this cached instance (new key,
+    # stale index), answering from a replaced section map.
+    _section_index: (
+        tuple[
+            tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]],
+            tuple[int, int],
+        ]
+        | None
+    ) = field(default=None, repr=False)
 
     # Filled by ``load_binary`` for cache invalidation.  Inode is required:
     # a same-size rename-over (``atomic_write_bytes``, ``cp -p`` + ``mv``)
@@ -184,10 +190,13 @@ class BinaryInfo:
                         if bound and _stat_identity(opened) != expected:
                             raise ValueError(f"Binary changed after it was loaded: {self.path}")
                         if opened.st_size > MAX_BINARY_SIZE:
-                            raise ValueError(
-                                f"Binary file too large "
-                                f"({opened.st_size / BYTES_PER_MIB:.0f} MiB): {self.path}"
-                            )
+                            # Ceiling in integers, not ``:.0f`` on the float
+                            # quotient: round-half-even read a 512.5 MiB file
+                            # as "512 MiB" — under the 512 MiB cap it had just
+                            # exceeded — and a past-2**53-byte sparse file
+                            # lost whole MiB to float rounding.
+                            mib = -(-opened.st_size // BYTES_PER_MIB)
+                            raise ValueError(f"Binary file too large ({mib} MiB): {self.path}")
                         raw = stream.read(opened.st_size + 1)
                         if len(raw) > opened.st_size or (
                             bound and _stat_identity(os.fstat(stream.fileno())) != expected
@@ -214,18 +223,28 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
     # and length (``sections[".text"].size = 0``) changes extents in place,
     # so the walk below reads each candidate's current extent rather than a
     # snapshot, and a replaced object rebuilds the index (identity check).
+    # One tuple field holds key+index so a concurrent rebuild cannot tear
+    # the pair (new key over a stale index) on this shared instance.
     key = (id(sections), len(sections))
-    index = getattr(info, "_section_index", None)
-    if index is None or getattr(info, "_section_index_key", None) != key:
+    published = getattr(info, "_section_index", None)
+    if published is None or published[1] != key:
         ordered: tuple[SectionInfo, ...] = tuple(sorted(sections.values(), key=lambda s: s.va))
-        index = (
+        prefix_max: list[int] = []
+        running_max = -1
+        for s in ordered:
+            end = s.va + (s.size or s.raw_size)
+            running_max = max(running_max, end)
+            prefix_max.append(running_max)
+        built = (
             tuple(s.va for s in ordered),
-            tuple(s.va + (s.size or s.raw_size) for s in ordered),
+            tuple(prefix_max),
             ordered,
         )
-        info._section_index = index
-        info._section_index_key = key
-    starts, _ends, rows = index
+        info._section_index = (built, key)
+        index = built
+    else:
+        index = published[0]
+    starts, prefix_max_ends, rows = index
     # Overlapping sections (``.inner`` nested in ``.text``): the old linear
     # scan returned the first containing section in mapping order, so walk
     # back from the last start <= va while earlier sections still contain it.
@@ -234,6 +253,8 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
     # row must rebuild the index rather than answer from the old extent.
     at = bisect_right(starts, va) - 1
     while at >= 0:
+        if va >= prefix_max_ends[at]:
+            break
         section: SectionInfo | None = rows[at]
         # ``.get`` with the section's own key (falling back to a scan for
         # sections that carry no name): a same-length replacement swaps the
@@ -248,14 +269,20 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
             refreshed: tuple[SectionInfo, ...] = tuple(
                 sorted(sections.values(), key=lambda s: s.va)
             )
-            index = (
+            prefix_max = []
+            running_max = -1
+            for s in refreshed:
+                end = s.va + (s.size or s.raw_size)
+                running_max = max(running_max, end)
+                prefix_max.append(running_max)
+            built = (
                 tuple(s.va for s in refreshed),
-                tuple(s.va + (s.size or s.raw_size) for s in refreshed),
+                tuple(prefix_max),
                 refreshed,
             )
-            info._section_index = index
-            info._section_index_key = key
-            starts, _ends, rows = index
+            info._section_index = (built, key)
+            index = built
+            starts, prefix_max_ends, rows = index
             at = bisect_right(starts, va) - 1
             continue
         if va < section.va + (section.size or section.raw_size):

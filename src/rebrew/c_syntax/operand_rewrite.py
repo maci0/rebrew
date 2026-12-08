@@ -50,12 +50,12 @@ def rewrite_code_operands(
 ) -> tuple[str, list[dict[str, Any]]]:
     """Rewrite only eligible AST sites in uniquely identified function bodies."""
     tree, masked = parse_c_source(mask_msvc_syntax(text))
-    definitions = []
-    for node in iter_c_nodes(tree.root_node):
-        if node.type == "function_definition" and (
-            declarator := node.child_by_field_name("declarator")
-        ):
-            definitions.append((find_function_name_in_node(declarator, masked), node))
+    definitions = [
+        (find_function_name_in_node(declarator, masked), node)
+        for node in iter_c_nodes(tree.root_node)
+        if node.type == "function_definition"
+        and (declarator := node.child_by_field_name("declarator"))
+    ]
     counts = Counter(name for name, _ in definitions)
     edits: list[tuple[int, int, str]] = []
     report = []
@@ -106,10 +106,19 @@ def rewrite_code_operands(
 
 
 def _apply(text: str, edits: list[tuple[int, int, str]]) -> str:
+    if not edits:
+        return text
     raw = text.encode("utf-8", errors="surrogateescape")
-    for start, end, expression in sorted(edits, reverse=True):
-        raw = raw[:start] + expression.encode("ascii") + raw[end:]
-    return raw.decode("utf-8", errors="surrogateescape")
+    parts: list[bytes] = []
+    pos = 0
+    for start, end, expression in sorted(edits):
+        if start < pos:
+            continue
+        parts.append(raw[pos:start])
+        parts.append(expression.encode("ascii"))
+        pos = end
+    parts.append(raw[pos:])
+    return b"".join(parts).decode("utf-8", errors="surrogateescape")
 
 
 def raw_string_sites(text: str) -> list[tuple[int, int, int]]:

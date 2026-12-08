@@ -31,7 +31,7 @@ lazy from rebrew.metadata.storage import (
     project_metadata_stores,
     toml_fragment_paths,
 )
-lazy from rebrew.utils import atomic_write_bytes, atomic_write_text, read_toml_text
+lazy from rebrew.utils import atomic_write_bytes, atomic_write_text, read_toml_text, sha256_file
 lazy from rebrew.workspace import read_config
 
 #: The backends whose metadata is a closed set of files in the project tree.
@@ -178,7 +178,7 @@ def describe_metadata(
             (
                 {
                     "path": path.relative_to(root).as_posix(),
-                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                    "sha256": sha256_file(path),
                 }
                 for path in files
             ),

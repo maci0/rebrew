@@ -3,6 +3,8 @@
 import random
 import re
 
+import pytest
+
 from rebrew.matcher.mutator import (
     ALL_MUTATIONS,
     mut_commute_add_general,
@@ -30,20 +32,17 @@ def _rng() -> random.Random:
 
 
 class TestCommuteBitwiseOps:
-    def test_swap_or(self) -> None:
-        src = "void f() {\n    x = a | b;\n}"
-        res = mut_commute_bit_or(src, _rng())
-        assert res == "void f() {\n    x = b | a;\n}"
-
-    def test_swap_and(self) -> None:
-        src = "void f() {\n    x = a & b;\n}"
-        res = mut_commute_bit_and(src, _rng())
-        assert res == "void f() {\n    x = b & a;\n}"
-
-    def test_swap_xor(self) -> None:
-        src = "void f() {\n    x = a ^ b;\n}"
-        res = mut_commute_bit_xor(src, _rng())
-        assert res == "void f() {\n    x = b ^ a;\n}"
+    @pytest.mark.parametrize(
+        ("mutate", "op"),
+        [
+            (mut_commute_bit_or, "|"),
+            (mut_commute_bit_and, "&"),
+            (mut_commute_bit_xor, "^"),
+        ],
+    )
+    def test_swap(self, mutate, op: str) -> None:
+        src = f"void f() {{\n    x = a {op} b;\n}}"
+        assert mutate(src, _rng()) == f"void f() {{\n    x = b {op} a;\n}}"
 
     def test_each_operator_ignores_the_other_bitwise_ops(self) -> None:
         """``a | b`` in the xor result would let a wrong-operator swap pass."""
@@ -99,17 +98,20 @@ class TestInjectBlockRegister:
     def test_wrap_loop_body(self) -> None:
         src = "void f() {\n    while (x) {\n        a = 1;\n    }\n}"
         res = mut_inject_block_register(src, _rng())
-        assert res is not None
-        assert "register int _reg_" in res
-        assert "a = 1;" in res
+        # Exact output: `a = 1;` is in src too, so substring-only asserts
+        # would pass an identity (return-src) mutator.
+        assert res == (
+            "void f() {\n    while (x) {\n        register int _reg_81;\n"
+            "        a = 1;\n    \n    }\n}"
+        ), res
 
     def test_wrap_adjacent_stmts(self) -> None:
         src = "void f() {\n    a = 1;\n    b = 2;\n}"
         res = mut_inject_block_register(src, _rng())
-        assert res is not None
-        assert "register int _reg_" in res
-        assert "a = 1;" in res
-        assert "b = 2;" in res
+        assert res == (
+            "void f() {\n    {\n        register int _reg_81;\n"
+            "        a = 1;\n        b = 2;\n    }\n}"
+        ), res
 
     def test_no_duplicate_reg_name(self) -> None:
         # Force a specific RNG seed where _reg_N collides
@@ -129,23 +131,20 @@ class TestInjectBlockRegister:
 
 
 class TestRetypeLocalEquiv:
-    def test_int_to_dword(self) -> None:
-        src = "void f() {\n    int count;\n    count = 0;\n}"
+    @pytest.mark.parametrize(
+        ("decl", "expected"),
+        [
+            ("int count;", "DWORD count"),
+            ("DWORD count;", "long count"),
+            ("register int count;", "register DWORD count"),
+        ],
+    )
+    def test_retypes_local(self, decl: str, expected: str) -> None:
+        src = f"void f() {{\n    {decl}\n    count = 0;\n}}"
         res = mut_retype_local_equiv(src, _rng())
-        assert res is not None
-        assert "DWORD count" in res
-
-    def test_dword_to_long(self) -> None:
-        src = "void f() {\n    DWORD count;\n    count = 0;\n}"
-        res = mut_retype_local_equiv(src, _rng())
-        assert res is not None
-        assert "long count" in res
-
-    def test_preserves_register_qualifier(self) -> None:
-        src = "void f() {\n    register int count;\n    count = 0;\n}"
-        res = mut_retype_local_equiv(src, _rng())
-        assert res is not None
-        assert "register DWORD count" in res
+        # Exact output: `expected in res` alone also holds for an identity
+        # result on the register case partial retype; pin old type removal.
+        assert res == f"void f() {{\n    {expected};\n    count = 0;\n}}", res
 
     def test_unsupported_type_no_match(self) -> None:
         src = "void f() {\n    HANDLE h;\n    h = 0;\n}"
@@ -162,14 +161,13 @@ class TestZeroToBitand:
     def test_forward(self) -> None:
         src = "void f() {\n    x = 0;\n}"
         res = mut_zero_to_bitand(src, _rng())
-        assert res is not None
-        assert "x &= 0;" in res
+        # Exact output: "x = 0;" substring check on reverse would pass identity.
+        assert res == "void f() {\n    x &= 0;\n}", res
 
     def test_reverse(self) -> None:
         src = "void f() {\n    x &= 0;\n}"
         res = mut_zero_to_bitand(src, _rng())
-        assert res is not None
-        assert "x = 0;" in res
+        assert res == "void f() {\n    x = 0;\n}", res
 
     def test_skips_for_init(self) -> None:
         src = "void f() {\n    for (i = 0; i < 10; i++) {\n        a = 1;\n    }\n}"
@@ -209,9 +207,11 @@ class TestInjectDummyRegisters:
     def test_injects_register_int(self) -> None:
         src = "int foo(int a, int b) {\n    return a + b;\n}"
         res = mut_inject_dummy_registers(src, random.Random(42))
-        assert res is not None
-        assert "register int _dummy_reg_" in res
-        assert "= 0;" in res
+        # Exact output: substring asserts would pass a mutator that
+        # returned src unchanged (no dummy register injected).
+        assert res == (
+            "int foo(int a, int b) {\n    register int _dummy_reg_94 = 0;\n    return a + b;\n}"
+        ), res
 
     def test_injects_1_to_3_declarations(self) -> None:
         src = "int foo(int a) {\n    return a;\n}"
@@ -245,12 +245,17 @@ class TestInjectDummyRegisters:
 
     def test_skips_if_name_collision(self) -> None:
         src = "int foo() {\n    register int _dummy_reg_42 = 0;\n    return 0;\n}"
-        # Should still work — just picks different names
+        # Seed 42 draws _dummy_reg_94 (no collision with the existing
+        # _dummy_reg_42), so the mutation applies; a production change that
+        # returned None or re-emitted _dummy_reg_42 must fail here, not pass
+        # through the old either/or guard.
         res = mut_inject_dummy_registers(src, random.Random(42))
-        # Either None (all names collided) or valid with different names
-        if res is None:
-            return  # all names collided — acceptable
-        assert res.count("_dummy_reg_") >= 2  # at least original + 1 new
+        assert res == (
+            "int foo() {\n"
+            "    register int _dummy_reg_94 = 0;\n"
+            "    register int _dummy_reg_42 = 0;\n"
+            "    return 0;\n}"
+        )
 
     def test_no_function_returns_none(self) -> None:
         src = "int x = 5;"

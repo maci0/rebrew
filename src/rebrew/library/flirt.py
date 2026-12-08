@@ -31,7 +31,7 @@ from rebrew.cli import (
     require_config,
     untrusted_text,
 )
-from rebrew.errors import ConfigError, RebrewError  # base classes: definition-time use
+from rebrew.errors import EXITS, ConfigError, RebrewError  # base classes: definition-time use
 lazy from rebrew.config import REBREW_FLIRT_SIGS_DIR_ENV, env_dir_path
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.utils import (
@@ -581,10 +581,6 @@ class SignatureIndexKeyError(ConfigError):
     """
 
 
-#: Exceptions a parse never turns into :class:`SignatureFileError`: the process is ending.
-_EXITS = (KeyboardInterrupt, SystemExit, GeneratorExit)
-
-
 #: Most bytes a compressed ``.sig`` body may inflate to.  The largest of the
 #: 3,165 compressed files in the recondb corpus (2026-12-01),
 #: ``flare_msvc_atlmfc_32_64.sig``, inflates to 42,928,316 bytes.
@@ -647,7 +643,7 @@ def parse_signature_file(path: Path) -> list[Any]:
         if is_sig:
             return list(flirt.__dict__["parse_sig"](content))
         return list(flirt.__dict__["parse_pat"](content.decode("utf-8", errors="replace")))
-    except _EXITS:
+    except EXITS:
         raise
     except BaseException as exc:  # a python-flirt panic is a BaseException
         raise SignatureFileError(f"{path.name} is not a signature file python-flirt reads") from exc
@@ -994,39 +990,57 @@ def find_func_size(code_data: bytes, offset: int, arch: str = "x86_32", endian: 
         logging.getLogger(__name__).debug("capstone skipdata setup failed: %s", exc)
         md = None
     if md is not None:
-        for insn in md.disasm(code_data[offset:scan_end], offset):
-            mnemonic = str(insn.mnemonic)
-            operands = str(insn.op_str)
-            done = int(insn.address) - offset + int(insn.size)
-            if arch.startswith("mips"):
-                # Return jumps carry a delay slot belonging to the function.
-                if mnemonic == "jr" and "$ra" in operands:
-                    return min(done + 4, max_scan)
-                if mnemonic in ("j", "jr"):
-                    return min(done + 4, max_scan)
-            elif arch == "arm32":
-                if mnemonic == "pop" and "pc" in operands:
-                    return done
-                if mnemonic == "bx" and "lr" in operands:
-                    return done
-                if mnemonic == "b":
-                    return done
-            elif arch == "arm64":
-                if mnemonic == "ret":
-                    return done
-            elif arch.startswith("ppc"):
-                if mnemonic in ("blr", "bctr"):
-                    return done
-            elif arch == "sh2":
-                if mnemonic == "rts":
-                    return min(done + 2, max_scan)
-            else:  # x86
-                if mnemonic.startswith("ret"):
-                    return done
-                if mnemonic in ("int3", "hlt", "ud2"):
-                    return int(insn.address) - offset
-                if mnemonic == ".byte":
-                    return int(insn.address) - offset
+        mv = memoryview(code_data)
+        is_fixed_width = arch.startswith(("mips", "ppc")) or arch in ("arm32", "arm64", "sh2")
+        pos = offset
+        for chunk_limit in (128, 512, max_scan):
+            chunk_end = min(offset + chunk_limit, scan_end)
+            if pos >= chunk_end:
+                continue
+            is_final = chunk_end >= scan_end
+            next_pos = chunk_end
+            for insn_addr_raw, insn_size_raw, mnemonic, operands in md.disasm_lite(
+                mv[pos:chunk_end], pos
+            ):
+                insn_addr = int(insn_addr_raw)
+                insn_size = int(insn_size_raw)
+                if not is_final and not is_fixed_width and insn_addr + 15 > chunk_end:
+                    next_pos = insn_addr
+                    break
+                done = insn_addr - offset + insn_size
+                if arch.startswith("mips"):
+                    # Return jumps carry a delay slot belonging to the function.
+                    if mnemonic == "jr" and "$ra" in operands:
+                        return min(done + 4, max_scan)
+                    if mnemonic in ("j", "jr"):
+                        return min(done + 4, max_scan)
+                elif arch == "arm32":
+                    if mnemonic == "pop" and "pc" in operands:
+                        return done
+                    if mnemonic == "bx" and "lr" in operands:
+                        return done
+                    if mnemonic == "b":
+                        return done
+                elif arch == "arm64":
+                    if mnemonic == "ret":
+                        return done
+                elif arch.startswith("ppc"):
+                    if mnemonic in ("blr", "bctr"):
+                        return done
+                elif arch == "sh2":
+                    if mnemonic == "rts":
+                        return min(done + 2, max_scan)
+                else:  # x86
+                    if mnemonic.startswith("ret"):
+                        return done
+                    if mnemonic in ("int3", "hlt", "ud2"):
+                        return insn_addr - offset
+                    if mnemonic == ".byte":
+                        return insn_addr - offset
+                next_pos = insn_addr + insn_size
+            pos = next_pos
+            if is_final:
+                break
         return max_scan
     for i in range(offset, scan_end):
         b = code_data[i]
@@ -1365,7 +1379,7 @@ def main(
     max_ambiguous = _MAX_AMBIGUOUS
 
     # Guard: FLIRT signatures need at least _MIN_MATCH_WINDOW bytes to match.
-    # Note: this is a warning only — the shared JSON block below still emits
+    # Warning only — the shared JSON block below still emits
     # the full schema (and the --va single-function check still runs).
     if total_code < _MIN_MATCH_WINDOW:
         console.print(

@@ -229,6 +229,8 @@ class TestPreserveDisplacedConcurrency:
         # displaced bytes or crash on the sidecar one of them rotated away.
         import threading
 
+        from thread_util import join_all
+
         from rebrew.matcher.solutions import record_ga_run
         from rebrew.metadata.sqlite import preserve_displaced
 
@@ -246,8 +248,7 @@ class TestPreserveDisplacedConcurrency:
         threads = [threading.Thread(target=_preserve, args=(value,)) for value in values]
         for thread in threads:
             thread.start()
-        for thread in threads:
-            thread.join()
+        join_all(threads)
         assert errors == []
         kept = {path.read_bytes() for path in tmp_path.iterdir() if path.name != dest.name}
         assert all(value in kept for value in values)
@@ -275,8 +276,7 @@ class TestPreserveDisplacedConcurrency:
         for thread in threads:
             thread.start()
         restore_ga_runs(backup, tmp_path)
-        for thread in threads:
-            thread.join()
+        join_all(threads)
         assert errors == []
         # A win recorded before the restore was displaced into the sidecar;
         # one recorded after landed on the restored log.  Either way it
@@ -287,6 +287,81 @@ class TestPreserveDisplacedConcurrency:
         )
         for index in range(8):
             assert f"_race_{index}" in final or f"_race_{index}" in sidecar
+
+    def test_concurrent_before_prune_snapshots_do_not_collide(self, tmp_path: Path) -> None:
+        # Two prunes racing on one SQLite store snapshot onto the same
+        # 0444 ``.before-prune`` destination: without the sidecar
+        # transaction they fail with "attempt to write a readonly
+        # database" or rotate/write interleaved.
+        import threading
+
+        from thread_util import join_all
+
+        from rebrew.metadata.sqlite import preserve_sqlite_before_prune
+
+        _project(tmp_path, backend="sqlite")
+        metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path).write(
+            {"format": 3, "GAME.0x1000": {"size": 4}}, "test"
+        )
+        database = tmp_path / DATABASE_FILENAME
+        errors: list[BaseException] = []
+
+        def _snap() -> None:
+            try:
+                preserve_sqlite_before_prune(database)
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_snap) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        join_all(threads)
+        assert errors == []
+        dest = tmp_path / (DATABASE_FILENAME + ".before-prune")
+        assert dest.is_file()
+
+    def test_concurrent_ga_backups_to_one_dir_keep_generations(self, tmp_path: Path) -> None:
+        # Two projects backing up to one directory: the destination
+        # rotation/write/verify must be atomic, or one project's
+        # generation overwrites the other's or fails verification.
+        import threading
+
+        from thread_util import join_all
+
+        other = tmp_path.parent / f"{tmp_path.name}-other"
+        # Beside tmp_path (so pytest cannot collect it as part of this
+        # test's tree), but removed afterwards: an uncleaned sibling
+        # leaks into the shared parent and its bare ``mkdir`` fails a
+        # rerun that reuses the name.
+        handed_off = _off_tree(tmp_path, "shared-backup")
+        try:
+            other.mkdir()
+            _seed_log(tmp_path)
+            _seed_log(other)
+            (tmp_path / ".rebrew" / "ga_runs.jsonl").write_text(
+                '{"v":"a"}\n' * 100, encoding="utf-8"
+            )
+            (other / ".rebrew" / "ga_runs.jsonl").write_text('{"v":"b"}\n' * 100, encoding="utf-8")
+            errors: list[BaseException] = []
+
+            def _backup(root: Path) -> None:
+                try:
+                    for _ in range(5):
+                        backup_ga_runs(root, handed_off)
+                except BaseException as exc:
+                    errors.append(exc)
+
+            threads = [threading.Thread(target=_backup, args=(root,)) for root in (tmp_path, other)]
+            for thread in threads:
+                thread.start()
+            join_all(threads)
+            assert errors == []
+            kept = b"".join(path.read_bytes() for path in handed_off.iterdir() if path.is_file())
+            assert b'"a"' in kept
+            assert b'"b"' in kept
+        finally:
+            shutil.rmtree(other, ignore_errors=True)
+            shutil.rmtree(handed_off, ignore_errors=True)
 
 
 class TestSqliteBackup:
@@ -1182,6 +1257,62 @@ def test_backup_and_restore_accept_relative_paths(
     assert restored.exit_code == 0, restored.output
 
 
+def _downgrade_to_v7(database: Path) -> None:
+    """Rewrite *database* in the schema-v7 layout an earlier release's backup carries."""
+    from rebrew.metadata.sqlite import _INDEX_DDLS, _ROOT_INDEX_DDL, _V6_DDL
+
+    database.chmod(0o644)
+    with closing(sqlite3.connect(database, isolation_level=None)) as connection:
+        connection.execute("ALTER TABLE metadata_documents RENAME TO v8")
+        connection.execute(_V6_DDL)
+        connection.execute(
+            "INSERT INTO metadata_documents(id, path, revision, content) "
+            "SELECT id, path, revision, content FROM v8"
+        )
+        connection.execute("DROP TABLE v8")
+        for ddl in (*_INDEX_DDLS, _ROOT_INDEX_DDL):
+            connection.execute(ddl)
+        connection.execute("PRAGMA user_version = 7")
+    database.chmod(0o444)
+
+
+def test_schema_v7_backup_verifies_and_restores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    config = _project(project, "sqlite")
+    (project / "game.exe").write_bytes(b"MZ")
+    metadata_store(project / "rebrew-functions.toml", backend="sqlite", root=project).write(
+        {"format": 3, "GAME.0x1000": {"size": 4}}, "test"
+    )
+    monkeypatch.setattr("rebrew.metadata_cli.require_config", lambda **kwargs: config)
+    runner = CliRunner()
+    made = runner.invoke(app, ["metadata", "backup", "--dir", str(tmp_path / "bk"), "--json"])
+    assert made.exit_code == 0, made.output
+    backup = Path(json.loads(made.output)["file"])
+    _downgrade_to_v7(backup)
+    _reseal_manifest(backup.parent)
+
+    verified = runner.invoke(app, ["metadata", "verify-backup", "--file", str(backup), "--json"])
+    assert verified.exit_code == 0, verified.output
+    assert json.loads(verified.output)["documents"] == 1
+    documents = read_metadata_database_documents(backup)
+    assert documents["rebrew-functions.toml"]["GAME.0x1000"]["size"] == 4
+    with closing(sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+
+    restored = tmp_path / "restored"
+    config = SimpleNamespace(root=restored, metadata_backend="sqlite")
+    result = runner.invoke(app, ["metadata", "restore", "--file", str(backup), "--json"])
+    assert result.exit_code == 0, result.output
+    database = restored / DATABASE_FILENAME
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+    store = metadata_store(restored / "rebrew-functions.toml", backend="sqlite", root=restored)
+    assert store.read("test")["GAME.0x1000"]["size"] == 4
+
+
 def test_prune_backup_generations_keeps_newest_and_canonical(tmp_path: Path) -> None:
     # Changed backups accumulate generations beside the canonical bundle;
     # pruning keeps the canonical bundle and the newest generation.  The
@@ -1255,6 +1386,25 @@ def test_backup_keep_prunes_older_generations(
         app, ["metadata", "backup", "--dir", str(dest), "--keep", "0", "--json"]
     )
     assert refused.exit_code != 0
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "toml"])
+def test_backup_refuses_keep_zero_before_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    config = _project(project, backend)
+    store = metadata_store(project / "rebrew-functions.toml", backend=backend, root=project)
+    store.write({"format": 3, "GAME.0x1000": {"size": 1}}, "test")
+    monkeypatch.setattr("rebrew.metadata_cli.require_config", lambda **kwargs: config)
+    dest = _off_tree(tmp_path, "backups")
+    refused = CliRunner().invoke(
+        app, ["metadata", "backup", "--dir", str(dest), "--keep", "0", "--json"]
+    )
+    assert refused.exit_code == 2, refused.output
+    assert "--keep must be at least 1" in refused.output
+    assert not dest.exists() or not any(dest.iterdir())
 
 
 class TestBackupManifest:
@@ -2242,9 +2392,6 @@ class TestRestoreDrill:
         # A published bundle records an in-tree receipt so doctor can
         # tell "backed up" from "back-up-able"; the receipt itself is
         # derived state and must not ride in (or restore from) a bundle.
-        # Real wall clock here: under the harness SOURCE_DATE_EPOCH the
-        # receipt is pinned to 1980 and reads ancient, by design.
-        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
         _project(tmp_path, backend="toml")
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         assert backup_receipt_age(tmp_path) is None
@@ -2256,20 +2403,18 @@ class TestRestoreDrill:
         assert "backup-receipt.json" not in " ".join(verify_backup_manifest(bundle))
         assert not (bundle / ".rebrew" / "backup-receipt.json").exists()
 
-    def test_backup_receipt_stamp_honors_source_date_epoch(
+    def test_backup_receipt_is_fresh_under_a_build_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Seed + SOURCE_DATE_EPOCH replays the receipt byte-for-byte."""
-        import json
-
-        from rebrew.metadata.sqlite import BACKUP_RECEIPT_REL, _record_backup_receipt
-
-        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1700000000")
-        _record_backup_receipt(tmp_path, backend="toml", files=1)
-        first = (tmp_path / BACKUP_RECEIPT_REL).read_bytes()
-        _record_backup_receipt(tmp_path, backend="toml", files=1)
-        assert (tmp_path / BACKUP_RECEIPT_REL).read_bytes() == first
-        assert json.loads(first)["recorded_at_ns"] == 1700000000 * 1_000_000_000
+        """A receipt records when the backup ran; the build epoch never pins it,
+        or doctor reads a backup taken just now as decades old."""
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "315532800")
+        _project(tmp_path, backend="toml")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        receipt = backup_receipt_age(tmp_path)
+        assert receipt is not None
+        assert receipt[0] < 60
 
     def test_future_receipt_beyond_skew_tolerance_ages(self, tmp_path: Path) -> None:
         # A receipt stamped a day+ ahead (wall clock stepped back after

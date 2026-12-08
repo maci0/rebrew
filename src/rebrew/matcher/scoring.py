@@ -7,13 +7,13 @@ Uses capstone for x86 disassembly and numpy for vectorized byte comparison.
 
 import threading
 from collections import OrderedDict
-lazy import difflib
+from fractions import Fraction
 lazy from collections.abc import Callable
 lazy from io import StringIO
 lazy from typing import TYPE_CHECKING, Any
 
 import capstone
-lazy from rapidfuzz.distance import LCSseq
+lazy from rapidfuzz.distance import Indel, LCSseq
 lazy from rich.console import Console
 lazy from rich.text import Text
 
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     import numpy as np
 
 from rebrew.errors import RebrewError
-from rebrew.utils import BYTES_PER_MIB
+from rebrew.utils import BYTES_PER_MIB, floor_places
 lazy from rebrew.utils import TerminalTable
 
 lazy from .core import Score, StructuralSimilarity
@@ -46,42 +46,32 @@ _DEFAULT_CS_MODE = capstone.CS_MODE_32
 #: ``flag_sensitive`` cuts: a structural ratio under this with a mnemonic
 #: agreement above :data:`_FLAG_SENSITIVE_MNEMONIC` means compiler flags alone
 #: may close the diff.  Decided on the exact counts / raw ratio, not the
-#: 4-decimal stored ratio: ``round(9999/20000, 4)`` is ``0.5``, so deciding
-#: from the stored value read a below-cut structural share as at-cut and
-#: skipped the flag sweep.  The counts are in the record, so a consumer can
-#: recompute the flag exactly; the stored ratio is display only.
-_FLAG_SENSITIVE_STRUCTURAL = 0.5
+#: 4-decimal stored ratio: the stored value is floored
+#: (:func:`rebrew.utils.floor_places`), never rounded to nearest, so
+#: ``9999/20000`` reads ``0.4999`` (below the cut, matching the sweep
+#: decision) and ``19999/20000`` reads ``0.9999``, never a false ``1.0``
+#: for sequences that differ.  The structural counts are in the record,
+#: so a consumer can recompute that leg exactly.  The mnemonic leg cannot
+#: be recomputed from the record: a raw ratio just above its cut floors
+#: onto it (``0.80004`` is stored as ``0.8``).  The stored ratios are
+#: display only.
+_FLAG_SENSITIVE_STRUCTURAL = Fraction(1, 2)
 _FLAG_SENSITIVE_MNEMONIC = 0.8
 
 
 # Capstone ``Cs`` objects wrap a libcapstone handle whose internal state is
 # mutated on every ``disasm`` call, so a single instance cannot be shared
 # across threads safely.  ``score_candidate`` runs concurrently in
-# ``flag_sweep`` / ``BinaryMatchingGA`` worker pools; per-thread caching keeps
-# the construction-elision win without inviting handle-level races.  Other
-# per-function disassembly sites (``rebrew.compare.similar.disasm_signature``) build a
-# handle per function too and share this cache.
-_cs_tls = threading.local()
-
-
+# ``flag_sweep`` / ``BinaryMatchingGA`` worker pools; the shared per-thread
+# table in ``rebrew.formats.binary_loader.capstone_handle`` keeps the
+# construction-elision win without a second table per layer (and its
+# unbounded growth: this cache previously had no eviction bound).  Other
+# per-function disassembly sites share that table too.
 def get_cs(cs_arch: int, cs_mode: int, *, detail: bool = False) -> capstone.Cs:
-    """Return a per-thread cached Capstone disassembler instance.
+    """Return a per-thread cached Capstone disassembler instance."""
+    from rebrew.formats.binary_loader import capstone_handle
 
-    Each thread keeps its own dict keyed by (arch, mode, detail) so that
-    repeated calls in the GA scoring hot path skip the ``capstone.Cs``
-    constructor without sharing a mutable handle across workers.
-    """
-    cache: dict[tuple[int, int, bool], capstone.Cs] | None = getattr(_cs_tls, "cache", None)
-    if cache is None:
-        cache = {}
-        _cs_tls.cache = cache
-    key = (cs_arch, cs_mode, detail)
-    md = cache.get(key)
-    if md is None:
-        md = capstone.Cs(cs_arch, cs_mode)
-        md.detail = detail
-        cache[key] = md
-    return md
+    return capstone_handle(cs_arch, cs_mode, detail=detail)
 
 
 # ---------------------------------------------------------------------------
@@ -364,11 +354,53 @@ def _normalize_and_mnems_x86_32(
         return _normalize_reloc_non_x86(code, cs_arch, cs_mode), mnems
     md_det = get_cs(cs_arch, cs_mode, detail=True)
     out = bytearray(code)
+    out_len = len(out)
     mnems = []
+    append_mnem = mnems.append
+    prefixes = _PREFIX_BYTES
+    zero4 = _ZERO4
+    push_min = _PUSH_IMM_MIN
+    ff_modrm = _FF_ABS32_MODRM
+    mov_modrm = _MOV_ABS32_MODRM
     for addr, size, mnem, _op in md.disasm_lite(code, 0):
-        mnems.append(mnem)
-        if size >= 5:
-            _zero_reloc_fields_raw(addr, size, code[addr : addr + size], out, md_det)
+        append_mnem(mnem)
+        if size < 5:
+            continue
+        op0 = code[addr]
+        if op0 not in prefixes:
+            if op0 in (0xE8, 0xE9, 0xA0, 0xA1, 0xA2, 0xA3):
+                pos = addr + 1
+                if pos + 4 <= out_len:
+                    out[pos : pos + 4] = zero4
+                elif pos < out_len:
+                    out[pos:] = b"\x00" * (out_len - pos)
+                continue
+            if op0 == 0x68 or 0xB8 <= op0 <= 0xBF:
+                pos = addr + 1
+                if pos + 4 <= out_len and int.from_bytes(code[pos : pos + 4], "little") > push_min:
+                    out[pos : pos + 4] = zero4
+                continue
+            if (op0 == 0x83 and code[addr + 1] == 0x3D) or (
+                op0 == 0x0F and (code[addr + 1] & 0xF0) == 0x80
+            ):
+                if size >= 6:
+                    pos = addr + 2
+                    if pos + 4 <= out_len:
+                        out[pos : pos + 4] = zero4
+                    elif pos < out_len:
+                        out[pos:] = b"\x00" * (out_len - pos)
+                continue
+            if size >= 6 and (
+                (op0 == 0xFF and code[addr + 1] in ff_modrm)
+                or (op0 in (0x8B, 0x89) and code[addr + 1] in mov_modrm)
+            ):
+                pos = addr + 2
+                if pos + 4 <= out_len:
+                    out[pos : pos + 4] = zero4
+                elif pos < out_len:
+                    out[pos:] = b"\x00" * (out_len - pos)
+                continue
+        _zero_reloc_fields_raw(addr, size, code[addr : addr + size], out, md_det)
     return bytes(out), mnems
 
 
@@ -391,7 +423,7 @@ def _opcode_index(insn_bytes: bytes) -> int:
 
 
 def _has_disp32(insn_bytes: bytes) -> bool:
-    """Cheap superset test: could this instruction carry a 32-bit displacement?
+    """Cheap superset test: whether this instruction could carry a 32-bit displacement.
 
     Mirrors the ModR/M/SIB conditions under which capstone reports
     ``disp_size == 4``: mod=10 (disp32), mod=00 with rm=101 (absolute disp32),
@@ -452,7 +484,33 @@ def _zero_reloc_fields_raw(
         opi = 0
     op0 = b[opi] if n else 0
     after = opi + 1
-    if _zero_reloc_common(addr, size, b, op0, after, out):
+    # _zero_reloc_common inlined verbatim: this is the per-instruction GA
+    # path (thousands of candidates), and a call per instruction cost more
+    # than the branches it guards.  Semantics identical to the helper.
+    if op0 in (0xE8, 0xE9, 0xA0, 0xA1, 0xA2, 0xA3):
+        _zero_u32_at(out, addr, after)
+        return
+    if (op0 == 0x83 and after < n and b[after] == 0x3D) or (
+        op0 == 0x0F and after < n and (b[after] & 0xF0) == 0x80
+    ):
+        if size >= after + 5:
+            _zero_u32_at(out, addr, after + 1)
+        return
+    if op0 == 0x68 or 0xB8 <= op0 <= 0xBF:
+        if after + 4 <= n:
+            imm = int.from_bytes(b[after : after + 4], byteorder="little")
+            if imm > _PUSH_IMM_MIN:
+                _zero_u32_at(out, addr, after)
+        return
+    if (
+        size >= after + 5
+        and after < n
+        and (
+            (op0 == 0xFF and b[after] in _FF_ABS32_MODRM)
+            or (op0 in (0x8B, 0x89) and b[after] in _MOV_ABS32_MODRM)
+        )
+    ):
+        _zero_u32_at(out, addr, after + 1)
         return
 
     # Standard x86-32 ModR/M(+SIB)+disp32 instructions (e.g. LEA, MOV, ALU) carry
@@ -508,6 +566,8 @@ _register_mask_plans: OrderedDict[tuple[bytes, int, int], tuple[tuple[int, int, 
 )
 _register_mask_plans_bytes = 0
 _register_mask_plans_lock = threading.Lock()
+_REG_MASK_INSN_MAX = 4096
+_register_mask_insns: OrderedDict[tuple[bytes, int, int], tuple[int, int]] = OrderedDict()
 
 
 def clear_register_mask_plans() -> None:
@@ -516,6 +576,46 @@ def clear_register_mask_plans() -> None:
     with _register_mask_plans_lock:
         _register_mask_plans.clear()
         _register_mask_plans_bytes = 0
+        _register_mask_insns.clear()
+
+
+def _register_mask_insn(raw: bytes, norm: bytes, cs_arch: int, cs_mode: int) -> bytes:
+    """Mask register bits in one normalized instruction using its raw bytes."""
+    key = (raw, cs_arch, cs_mode)
+    with _register_mask_plans_lock:
+        hit = _register_mask_insns.get(key)
+        if hit is not None:
+            _register_mask_insns.move_to_end(key)
+    if hit is None:
+        md = get_cs(cs_arch, cs_mode, detail=True)
+        insn = next(md.disasm(raw, 0, count=1), None)
+        if insn is None or insn.size != len(raw):
+            hit = (0, 0)
+        else:
+            op0 = insn.opcode[0] if insn.opcode else 0
+            if not (
+                (0x40 <= op0 <= 0x5F)  # inc/dec/push/pop reg
+                or (0x90 <= op0 <= 0x97)  # xchg eax, reg
+                or (0xB8 <= op0 <= 0xBF)  # mov reg, imm32
+            ):
+                op0 = 0
+            hit = (insn.modrm_offset, op0)
+        with _register_mask_plans_lock:
+            _register_mask_insns[key] = hit
+            if len(_register_mask_insns) > _REG_MASK_INSN_MAX:
+                _register_mask_insns.popitem(last=False)
+    modrm_offset, op0 = hit
+    if not modrm_offset and not op0:
+        return norm
+    buf = bytearray(norm)
+    if modrm_offset > 0 and modrm_offset < len(buf):
+        buf[modrm_offset] &= _MODRM_OFFSET_MASK
+    if op0:
+        for i, byte in enumerate(buf):
+            if byte == op0:
+                buf[i] &= _OPCODE_MASK
+                break
+    return bytes(buf)
 
 
 def _register_mask_plan(
@@ -637,8 +737,8 @@ def score_candidate(
     import numpy as np  # Defer to save ~60 ms on non-GA startup.
 
     if min_len > 0:
-        t_arr = np.frombuffer(target_bytes[:min_len], dtype=np.uint8)
-        c_arr = np.frombuffer(candidate_bytes[:min_len], dtype=np.uint8)
+        t_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
+        c_arr = np.frombuffer(candidate_bytes, dtype=np.uint8, count=min_len)
         diff_mask = t_arr != c_arr
     else:
         diff_mask = np.array([], dtype=bool)
@@ -700,7 +800,7 @@ def score_candidate(
     # Explicit fixups account for every differing byte. Inline pointer tables
     # may decode as unrelated opcodes before linking; that mnemonic noise must
     # not make the GA or flag sweep reject an otherwise complete RELOC match.
-    if reloc_offsets is not None and byte_score == 0.0:
+    if reloc_offsets is not None and byte_diff_count == 0 and len_diff == 0:
         prologue_bonus = (
             _PROLOGUE_BONUS
             if min_len >= _PROLOGUE_LEN
@@ -730,8 +830,8 @@ def score_candidate(
             norm_target, target_mnems = _normalize_and_mnems_x86_32(target_bytes, cs_arch, cs_mode)
             norm_cand, cand_mnems = _normalize_and_mnems_x86_32(candidate_bytes, cs_arch, cs_mode)
         if min_len > 0:
-            nt_arr = np.frombuffer(norm_target[:min_len], dtype=np.uint8)
-            nc_arr = np.frombuffer(norm_cand[:min_len], dtype=np.uint8)
+            nt_arr = np.frombuffer(norm_target, dtype=np.uint8, count=min_len)
+            nc_arr = np.frombuffer(norm_cand, dtype=np.uint8, count=min_len)
             reloc_score = float(np.count_nonzero(nt_arr != nc_arr))
 
     md = get_cs(cs_arch, cs_mode)
@@ -923,18 +1023,7 @@ def diff_functions(
                 mnem, op = "db", raw.hex(" ")
             cand_insns.append((addr, size, mnem, op, raw))
 
-    if register_aware and norm_target and cs_arch == _DEFAULT_CS_ARCH:
-        _t_buf = bytearray(norm_target)
-        _apply_register_mask(target_bytes, _t_buf, cs_arch, cs_mode)
-        reg_norm_target = bytes(_t_buf)
-    else:
-        reg_norm_target = None
-    if register_aware and norm_cand and cs_arch == _DEFAULT_CS_ARCH:
-        _c_buf = bytearray(norm_cand)
-        _apply_register_mask(candidate_bytes, _c_buf, cs_arch, cs_mode)
-        reg_norm_cand = bytes(_c_buf)
-    else:
-        reg_norm_cand = None
+    use_reg_mask = register_aware and cs_arch == _DEFAULT_CS_ARCH
 
     # Precompute a boolean "invalid reloc" byte mask once instead of scanning
     # invalid_relocs per instruction (O(insns × invalid_relocs) → O(bytes)).
@@ -984,12 +1073,10 @@ def diff_functions(
                         # O(1) via the precomputed invalid-reloc mask.
                         is_invalid = bool(invalid_mask) and any(invalid_mask[t_a : t_a + t_s])
                         match_char = "XX" if is_invalid else "~~"
-                    elif (
-                        register_aware and reg_norm_target is not None and reg_norm_cand is not None
-                    ):
-                        t_reg = reg_norm_target[t_a : t_a + t_s]
-                        c_reg = reg_norm_cand[c_a : c_a + c_s]
-                        match_char = "RR" if (t_reg == c_reg and t_reg) else "**"
+                    elif use_reg_mask and t_s == c_s and t_norm and c_norm:
+                        t_reg = _register_mask_insn(t_b, t_norm, cs_arch, cs_mode)
+                        c_reg = _register_mask_insn(c_b, c_norm, cs_arch, cs_mode)
+                        match_char = "RR" if t_reg == c_reg else "**"
                     else:
                         match_char = "**"
 
@@ -1173,22 +1260,23 @@ def structural_similarity(
     if target_mnems == cand_mnems:
         mnemonic_ratio = 1.0
     else:
-        mnemonic_ratio = difflib.SequenceMatcher(
-            None, target_mnems, cand_mnems, autojunk=False
-        ).ratio()
+        mnemonic_ratio = Indel.normalized_similarity(target_mnems, cand_mnems)
     structural_ratio = structural / total if total > 0 else 0.0
 
-    mnemonic_stored = round(mnemonic_ratio, 4)
-    structural_stored = round(structural_ratio, 4)
+    # Floored, never rounded to nearest: round(9999/20000, 4) == 0.5 reads
+    # a below-cut structural share as at-cut (contradicting flag_sensitive
+    # below), and round(19999/20000, 4) == 1.0 claims identical mnemonics
+    # for sequences differing in one instruction. Flooring never lifts a
+    # stored ratio above a cut its raw ratio is below, like every other
+    # stored percent in rebrew.
+    mnemonic_stored = floor_places(mnemonic_ratio, 4)
+    structural_stored = floor_places(structural_ratio, 4)
 
-    # Decide on the exact values, not the rounded stored ratios:
-    # round(9999/20000, 4) == 0.5 reads a below-cut structural share as
-    # at-cut, and round(0.80004, 4) == 0.8 reads an above-cut mnemonic
-    # ratio as at-cut; both skipped the flag sweep for a candidate the
-    # raw ratios qualify.  Structural is exact integer counts
-    # (structural/total < 1/2  <=>  2*structural < total); the mnemonic
-    # legs use the raw ratio, matching presence.classify's exact-count rule.
-    structural_below_cut = total > 0 and 2 * structural < total
+    # Decide on the exact values, not the stored ratios: a raw ratio just
+    # above a cut floors onto it (0.80004 is stored as 0.8). Structural
+    # compares exact integer counts as a Fraction; the mnemonic leg uses
+    # the raw ratio, matching presence.classify's exact-count rule.
+    structural_below_cut = total > 0 and Fraction(structural, total) < _FLAG_SENSITIVE_STRUCTURAL
     # Sweep only when structure is close but not identical: register-only or
     # wildly different mnemonics won't be fixed by flags alone.
     flag_sensitive = (
@@ -1219,11 +1307,7 @@ def _nasm_text(code: bytes, md: capstone.Cs) -> str:
     line — the operand grammar capstone emits is close enough to NASM for
     the lexer to classify registers/immediates/labels correctly.
     """
-    lines: list[str] = []
-    for insn in md.disasm(code, 0):
-        op = insn.op_str
-        lines.append(f"{insn.mnemonic} {op}".rstrip())
-    return "\n".join(lines)
+    return "\n".join(f"{m} {o}".rstrip() for _a, _s, m, o in md.disasm_lite(code, 0))
 
 
 def code_similarity(

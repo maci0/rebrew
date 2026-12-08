@@ -160,7 +160,7 @@ def drop_redundant_presets(
 
         def _drop(presets: Any, key: Any, table: Any) -> None:
             del presets[key]
-            if len(presets) == 0:
+            if not presets:
                 del table["cflags_presets"]
 
         target_compiler: Any = None

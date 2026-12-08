@@ -12,7 +12,7 @@ from source_util import SourceFixture, write_source
 
 from rebrew.compare.coff_reloc import smart_reloc_compare
 from rebrew.metadata.bindings import (
-    make_function_binding,
+    SourceBinding,
     read_function_fields,
     read_source_bindings,
 )
@@ -103,51 +103,31 @@ class TestParserConsolidation:
 class TestCflagsValidation:
     """Verify CFLAGS format checks in SourceBinding.validate()."""
 
-    def test_valid_cflags_no_warning(self) -> None:
-        a = make_function_binding(
+    @pytest.mark.parametrize(
+        ("cflags", "needle"),
+        [
+            ("/O2 /Gd", None),
+            ("O2 Gd", "doesn't start with '/'"),
+            ("/O2/Gd", "glued together"),
+        ],
+    )
+    def test_cflags_warning(self, cflags: str, needle: str | None) -> None:
+        binding = SourceBinding(
             va=0x10001000,
             kind="FUNCTION",
             status="STUB",
             size=32,
-            cflags="/O2 /Gd",
+            cflags=cflags,
             symbol="_foo",
             blocker="test",
             name="foo",
             filepath="foo.c",
         )
-        _, warnings = a.validate()
-        cflags_warnings = [w for w in warnings if "CFLAGS" in w]
-        assert cflags_warnings == []
-
-    def test_missing_slash_warns(self) -> None:
-        a = make_function_binding(
-            va=0x10001000,
-            kind="FUNCTION",
-            status="STUB",
-            size=32,
-            cflags="O2 Gd",
-            symbol="_foo",
-            blocker="test",
-            name="foo",
-            filepath="foo.c",
-        )
-        _, warnings = a.validate()
-        assert any("doesn't start with '/'" in w for w in warnings)
-
-    def test_glued_flags_warns(self) -> None:
-        a = make_function_binding(
-            va=0x10001000,
-            kind="FUNCTION",
-            status="STUB",
-            size=32,
-            cflags="/O2/Gd",
-            symbol="_foo",
-            blocker="test",
-            name="foo",
-            filepath="foo.c",
-        )
-        _, warnings = a.validate()
-        assert any("glued together" in w for w in warnings)
+        _, warnings = binding.validate()
+        if needle is None:
+            assert [w for w in warnings if "CFLAGS" in w] == []
+        else:
+            assert any(needle in w for w in warnings)
 
 
 # ---------------------------------------------------------------------------
@@ -354,4 +334,6 @@ class TestDuplicateVADetection:
         from rebrew.matching.batch import find_all_stubs
 
         stubs = find_all_stubs(tmp_path)
-        assert len(stubs) == 2
+        # Both VAs, not just a count of two (a dedup keeping one VA twice
+        # would also give len 2).
+        assert sorted(s.va for s in stubs) == ["0x10008880", "0x10009990"]

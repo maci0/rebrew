@@ -80,7 +80,7 @@ listed below. Severity reflects the delay on the measured workflow.
   arrived at 207 / 220 and 225 / 234 ms (41 samples per viewport, three
   warm-ups). This separates field feedback from the intentional wait for
   a stable query.
-- In-process handler replay selected identity, gzip and zstd with explicit
+- In-process handler replay selected identity, gzip, br and zstd with explicit
   request headers (121 samples per response and encoding after ten
   warm-ups). Shell, app and bootstrap bodies total 56,354 B raw, 13,459 B
   gzip, 12,772 B zstd. Gzip/zstd bodies fit 14 KiB before HTTP/TLS overhead
@@ -161,8 +161,11 @@ a 31,203,863-byte function store, 888,631 bytes of data metadata and a
 in the local `holiday-rebrew-migration` fixtures. For CLI replay,
 set `PYTHONHASHSEED=0`, compare the same executable with `PYTHONPATH` pointing
 to the baseline archive or current `src`, and alternate order. Profile a
-separate run with `python -m cProfile -o /tmp/status.prof` or
-`/tmp/ne.prof` before the CLI script. Record wall with a monotonic clock
+separate run in the shipped standard mode with
+`env -u PYTHONOPTIMIZE python -m cProfile -o /tmp/status.prof` or `/tmp/ne.prof` before the CLI
+script, with `PYTHONOPTIMIZE` unset (`python -O` strips asserts repo-wide,
+so an `-O` profile measures a different program than the shipped standard
+interpreter; the `tools/bench_*` runners refuse it outright). Record wall with a monotonic clock
 and child CPU, peak RSS, filesystem blocks and context switches with
 `os.wait4`.
 
@@ -299,8 +302,9 @@ concurrent-user distributions remain unknown.
   Fixture availability, host load and instrumentation differ between the
   baseline clone and patched worktree. Local
   `make test-one` for the new gate took 0.73 / 2.64 s and
-  `make cli-contract` 0.52 / 0.56 s (21 each). `make jobs-check` passed,
-  including Windows cross-vet/build and Linux race tests. Three warmed Go
+  `make cli-contract` 0.52 / 0.56 s (21 each). At that baseline,
+  `make jobs-check` passed, including Windows cross-vet/build and Linux
+  race tests; the target no longer exists in this tree. Three warmed Go
   race invocations took 4.92–8.13 s, median 8.12 s including the Go driver.
 - The in-process Go HTTP replay used four logical CPUs, a discarded log
   sink and 1,536 requests per route and concurrency, after 32 warm-ups.
@@ -385,7 +389,7 @@ UV_OFFLINE=1 make build verify-dist sdist-check smoke-wheel build-repro sbom
   assertions. There is insufficient phase evidence to retire another case.
 - Keep independent source-tree and sdist wheel builds, provenance and
   reproducibility checks. Keep coverage and the hosted lint, pre-commit,
-  Python test, Go, package, CLI contract and scheduled toolchain-sync jobs.
+  Python test, package, CLI contract and scheduled toolchain-sync jobs.
   Their distinct gates give a way to validate future cache or schedule
   changes. The local review used historical hosted data.
 - Discarded root-mapped namespace runs because permission tests and
@@ -449,7 +453,7 @@ latency for those last two scenarios.
 
 The measurements used Linux and perf 7.3.6, CPython 3.15.2 and a Ryzen 9
 9950X. From the Guild clone, the corresponding counter command for status
-is `PYTHONHASHSEED=0 taskset -c 22 perf stat -e instructions:u,task-clock -- rebrew status --json`.
+is `PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 taskset -c 22 perf stat -e instructions:u,task-clock -- rebrew status --json`.
 The full command line for each route is in the ledger. Work-count gates
 use fixed local fixtures and run without Guild or perf:
 
@@ -833,7 +837,7 @@ Run from the project root with the existing development environment.
 OPENBLAS_NUM_THREADS=1 .venv/bin/python tools/bench_perf10_matcher.py --json
 .venv/bin/python tools/bench_perf10_analysis.py --json
 .venv/bin/python tools/bench_hotpaths.py --json
-hyperfine --warmup 2 --runs 21 '.venv/bin/rebrew schema skills list'
+PYTHONOPTIMIZE=0 hyperfine --warmup 2 --runs 21 '.venv/bin/rebrew schema skills list'
 ```
 
 The regression tests allow zero unrelated explicitly named commands to be
@@ -1030,9 +1034,9 @@ Chromium, 0–7 for pytest and 12–15 for Go and the four coverage shards.
 | Python worker | The exec and HTTP transports in `rebrew ops` share 47 operations. They stage local or remote inputs, dispatch analysis or child commands and validate bounded replies. | Local `call_references` dispatch on the 129,350-byte checked-in PE fixture. Exec and HTTP boundary coverage also ran in pytest. |
 | Go jobs service | `rebrew-jobs` startup and workspace digest, job admission, lifecycle and output routes, SSE, metrics and the job-scoped compiler mediator. | In-process health, receipt and capped output handler replay. Race suite exercises Unix sockets, the Docker double, cancellation and durable recovery. Windows is a build target. |
 | Compiler and external integrations | CMake and objdiff drivers, native unshare helper, compiler object and verdict caches, Docker and remote compile, Ghidra and BinSync, similarity and optional model seeding. | Local parser, scorer, cache and integration tests. Model request caps, usage accounting, coalescing and retries have local doubles. Earlier local compiler traces and Guild observations are recorded below. Live compiler queues, model latency and Ghidra startup were outside this replay. |
-| Developer and publication | `make test-one`, `make test`, `make coverage`, `make pr-check`, `make jobs-check`, wheel/sdist and provenance, the CLI contract, and the CI lint, pre-commit, Python, Go, package and toolchain-sync jobs. | Local collection, full suite, coverage shards, race suite and builds. Hosted step timings below come from previously recorded runs. |
+| Developer and publication | `make test-one`, `make test`, `make coverage`, `make pr-check`, `make jobs-check` (baseline only; the Go jobs service moved out in 6.98.0), wheel/sdist and provenance, the CLI contract, and the CI lint, pre-commit, Python, package and toolchain-sync jobs. | Local collection, full suite, coverage shards, race suite and builds. Hosted step timings below come from previously recorded runs. |
 
-The repository ships a web dashboard, static reports, CLI and services. There
+The repository ships a web dashboard, static reports and a CLI. There
 is no native graphical app or client-side bundle pipeline. The sample scales
 are fixture sizes or historical observations. Production concurrency, device
 and network distributions, cache hit rates and hosted queue times are unknown.
@@ -1064,8 +1068,8 @@ is exceeded by the measured append. For the static report's first 250-row
 page, first contentful paint was 32 / 36 ms over 41 file navigations. It
 renders useful HTML directly, with no script required.
 
-The dashboard shell and deferred client total 47,886 B raw, 12,458 B gzip
-or 11,973 B zstd. Compressed entry assets fit the tested 13,600 B body budget
+The dashboard shell and deferred client total 46,465 B raw, 12,002 B gzip
+or 11,524 B zstd. Compressed entry assets fit the tested 13,600 B body budget
 with the header reserve. System fonts and the boot guard avoid external
 dependencies. The bootstrap response and page used 526 and 3,091 B with
 zstd on the handler fixture. Warm zstd handler time was 0.37 / 0.52 ms for
@@ -1434,7 +1438,7 @@ give the attributable savings. To reproduce the runner and see its slowest
 phases, run the following from the repo root on a host with those CPUs.
 
 ```bash
-UV_CACHE_DIR="$(uv cache dir)" UV_OFFLINE=1 PIP_NO_INDEX=1 \
+UV_CACHE_DIR="$(uv cache dir)" UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONOPTIMIZE=0 \
   perf stat -r 3 -e instructions:u -- taskset -c 0-15 .venv/bin/pytest \
   -q -n 8 --dist worksteal --hypothesis-seed=481 --durations=10
 ```
@@ -1815,7 +1819,7 @@ checks CPU work. The event and virtual-clock assertions cover the waits.
 
 ```bash
 stats=$(mktemp -d)
-export UV_OFFLINE=1 PIP_NO_INDEX=1
+export UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONOPTIMIZE=0
 for run in 0 1 2 3; do
   LC_ALL=C perf stat -x, -e instructions:u -o "$stats/$run" -- \
     taskset -c 31 .venv/bin/pytest -q -n 0 --tb=short \
@@ -1886,7 +1890,7 @@ UV_OFFLINE=1 PIP_NO_INDEX=1 strace -f -s 1000 -e trace=execve -o "$trace" \
 
 guild-rebrew has 2,631 compiled sources and a replicated SQLite metadata store
 whose functions document is 25 MB (803,420 lines, about 36,000 records).
-`perf stat -e instructions:u` on `rebrew status`. "Warm" is the second of two
+`PYTHONOPTIMIZE=0 perf stat -e instructions:u` on `rebrew status`. "Warm" is the second of two
 runs. "Cold" bypasses the parsed-document cache (`document._read_doc_cache`
 and `_write_doc_cache` stubbed), as the first command after a metadata edit
 pays. Output was byte-identical at every step.
@@ -1935,7 +1939,7 @@ modules (about half of startup under cProfile), and typer converted the whole
 command tree to click (another quarter). `main()` now mounts only the invoked
 built-in when argv names one after root options alone, and
 `rebrew.app.builtins` builds each domain sub-app on first access. Base
-`22e0bd7b` against the candidate, `perf stat -r 15`, same host:
+`22e0bd7b` against the candidate, `PYTHONOPTIMIZE=0 perf stat -r 15`, same host:
 
 | command | instructions | CPU (task-clock) |
 |---|---|---|
@@ -2144,7 +2148,8 @@ ran on the same host during the measurement.
 
 cProfile charges a fixed cost per Python call, so it overstated call-heavy
 helpers (`clone_plain`, the asm token grouping) and could not show cyclic GC
-at all. `perf record` with `python -X perf` found GC at about 17% of `lint`'s
+at all. `PYTHONOPTIMIZE=0 perf record -o /tmp/lint.data -- .venv/bin/rebrew lint --json`
+with `python -X perf` found GC at about 17% of `lint`'s
 samples. Each candidate below was re-timed without a profiler before it was
 kept.
 
@@ -2208,7 +2213,7 @@ interpreter and the source tree chosen by `PYTHONPATH`. The metric is retired
 user-space instructions, which host load does not move:
 
 ```bash
-PYTHONHASHSEED=0 NO_COLOR=1 COLUMNS=120 PYTHONPATH=<rebrew>/src \
+PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 NO_COLOR=1 COLUMNS=120 PYTHONPATH=<rebrew>/src \
   perf stat -x, -e instructions:u,task-clock -- \
   <rebrew>/.venv/bin/python -m rebrew.app.main status --json
 ```
@@ -2329,9 +2334,9 @@ Synthetic fixtures are prepared outside the timed region, with one untimed
 warmup. Benchmark controls and the named-inlining workload are reproducible:
 
 ```sh
-uv run --frozen python -m tools.bench_source_scans named_string_reuse
-uv run --frozen python -m tools.bench_source_scans include_scan
-uv run --frozen python -m tools.bench_source_scans struct_scan
+uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans named_string_reuse
+uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans include_scan
+uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans struct_scan
 ```
 
 Two additional query conversions, for includes and struct discovery, increased
@@ -2620,8 +2625,10 @@ Profiled the actual timed callbacks in the eighteen-workload runner, then measur
 another twenty candidates in before/after/after/before order on CPU 0. Each
 process records nine warmed CPU/wall samples; setup, output hashing and profiling
 stay outside the timed region. Fifteen changes remain and five were rejected.
-Raw profiles, reports, edge probes and candidate patches stay in the ignored
-`docs/benchmarks/2026-10-14-twenty-rounds/` directory.
+Raw profiles, reports, edge probes and candidate patches were kept only in the
+gitignored `docs/benchmarks/2026-10-14-twenty-rounds/` directory, so they are not
+in shared history and no later reader can open the tried code; the table below
+is the record, and the ratios must be re-measured to reopen any rejection.
 
 These are individual experiment ratios, before subsequent combined checks:
 
@@ -2685,16 +2692,18 @@ check; other command-level gains are not established by these microbenchmarks.
 
 Committed the preceding work at `81a9ecbf`, then ran ten additional, interleaved
 CPU-time experiments. Nine changes remain; lazy prototype-line splitting was
-reverted. Raw measurements, candidate patches and the round ledger remain local
-under `docs/benchmarks/`, which Git ignores. Reusable benchmark runners and
+reverted. Raw measurements, candidate patches and the round ledger were kept
+only under gitignored `docs/benchmarks/`, so they are not in shared history;
+re-measure to reopen any rejection. Reusable benchmark runners and
 deterministic regression tests stay in the repository.
 
 The largest targeted changes are 9.81× for large variable inventories, 4.23× for
 warmed parse-cache lookups, and 2.45× for dense data-anchor binding. Other changes
 reduce signature, comment, assembly-token and callback-name work. Declaration
 text decoding drops from 14,700 calls to 400 with neutral CPU timing. These are
-workload-specific ratios; unchanged controls vary and no timing threshold enters
-the tests.
+workload-specific ratios; unchanged controls vary and no wall-clock timing
+threshold enters the tests (the ``MIN_VERDICT_SHIFT`` floor in
+``tools/bench_hotpaths.py`` refuses sub-5% verdicts on either clock).
 
 The paired 18-workload check reports about 1.14–1.15× for the large binding tree
 and annotation parsing. Guild's same 100-file scan retains its binding digest and
@@ -2709,14 +2718,44 @@ Python/platform information, and source revision/diff fingerprints. Fixture
 creation, imports, and warmup stay outside the timed calls. Native library
 thread pools are fixed to one. Historical wall-time constants are removed;
 comparisons consume a saved report from the same benchmark harness instead.
-`--json` emits one JSON document without a preceding terminal table.
+CPU decides a comparison's direction; a wall-time regression outside both
+wall spreads vetoes it, because CPU time excludes waits (a sleep or lock
+regression must not read as a CPU speedup). `--json` emits one JSON
+document without a preceding terminal table.
 
 ```sh
 mkdir -p docs/benchmarks
-uv run --frozen python tools/bench_hotpaths.py --output docs/benchmarks/before.json
+uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --output docs/benchmarks/before.json
 # Change the implementation, keeping benchmark workloads unchanged.
-uv run --frozen python tools/bench_hotpaths.py --compare docs/benchmarks/before.json --output docs/benchmarks/after.json
+# A ``regression`` verdict exits 1; ``inconclusive`` (shift inside either
+# side's sample spread, or at/under the 5% verdict floor) and ``speedup``
+# exit 0. CPU time decides the
+# direction, but a wall-time regression (shift outside both wall spreads)
+# vetoes a CPU speedup or flat verdict: CPU time excludes waits, so a
+# sleep/lock regression otherwise read as faster. A wall speedup never
+# upgrades a verdict, and unverifiable wall figures fail a would-be
+# speedup closed to ``inconclusive``.
+uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --compare docs/benchmarks/before.json --output docs/benchmarks/after.json
 ```
+
+A ``--compare`` verdict is only as trustworthy as its baseline protocol.
+The two processes above run at different times, not interleaved rounds,
+so drift between them (thermals, a neighbour on the host, a filesystem
+cache flush) reads as a code change. Before crediting a verdict: take an
+A/A pair (the same build as both sides — the unchanged tree saved then
+compared against itself, or saved twice back to back) and confirm the
+shift claimed exceeds that spread; a shift inside either side's sample
+spread already reads ``inconclusive`` by construction, and an A/A run
+shows whether the spread rule itself is swamped by drift. For a claim
+that merges, interleave the two builds (baseline/candidate/candidate/
+baseline processes, medians over both) rather than trusting one saved
+report timed once. ``--compare`` itself refuses a baseline whose runner
+fingerprint, build mode, clock, native-thread count, child-CPU
+accounting, hash randomization, platform, interpreter, workload set, or
+pinned output differs — and refuses outright where child CPU cannot be
+counted, since a self-only clock cannot verdict off-process work.
+Comparisons are canonical under ``PYTHONHASHSEED=0``: iteration order is
+part of the timed work.
 
 Eighteen workloads cover metadata loading, address binding, source-purpose
 reads, source-tree scans, catalog/status aggregation, verify and compile-cache
@@ -2944,20 +2983,26 @@ globals JSON 8053 → 4597 bytes (0.57×); gzip-5 872 → 821. Gate:
 `(target, name)` primary key instead of a second query plus a lookup dict.
 Gates: `test_sections`, `test_api_sections_includes_count_total`.
 
-Wire encoding: responses negotiate `zstd` then `gzip` from `Accept-Encoding`
-(q-values; zstd wins ties). HTML shell and `/app.js` are compressed lazily on
-first use and cached at both codecs. Measured 500-row functions JSON:
-gzip-5 4728 → zstd-5 2912 bytes. Gates: `TestEncodingNegotiation`,
-`test_handler_serves_precompressed_static`.
+Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
+`Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
+list `br` universally, so they no longer fall back to gzip: the entry flight
+measures 9908 bytes br-11 against 11395 gzip-9. HTML shell and `/app.js` are
+compressed lazily on first use and cached at all three codecs. Measured
+500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
+`TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
 
-Shell HTML (zstd-19): 4234 bytes on the wire (was ~8.2 KB with inlined JS).
-`/app.js` is served without its comments or leading indentation, and the
+Shell HTML (zstd-19): 3564 bytes on the wire (was ~8.2 KB with inlined JS;
+br-11: 2952).
+`/app.js` is served without its comments, leading indentation, or
+punctuation-adjacent spaces (a string-aware squeeze; regex literals and
+string contents pass through unchanged, and the newline after a line
+ending in `;`, `{` or `,` goes with them), and the
 shell's inline stylesheet is squeezed to one line (dead space around
 `;,{}>` removed, quoted strings and descendant combinators kept; they stay
 readable in source; the bun harness runs the commented copy). The served
 body markup likewise drops the template's inter-tag line breaks (only
 whitespace between `>` and the next `<`, never inside text). At this
-checkpoint, both entry assets totaled 11938 bytes zstd / 12435 gzip (the shell names the token-painted `/og.svg` share card; the card itself is a lazy crawler fetch, not entry bytes) (the Sections/Globals/History loaders and the status meanings ride a lazy `/views.js` chunk, 2356 bytes zstd, imported on first use and warmed on idle; the shell `modulepreload`s it at low priority so the fetch starts from the head in parallel instead of waiting for the deferred client to run and idle; excluded from the entry total), inside
+checkpoint, both entry assets totaled 11090 bytes zstd / 9908 br / 11395 gzip (the Sections/Globals/History loaders, their panel shells, table skeletons, Globals/History search handlers, their hint/empty/show-more CSS rules, the status meanings and the legend's open-contents rules ride a lazy `/views.js` chunk, 4135 bytes zstd / 3625 br, fetched on first intent only: a lazy-tab hover (`pointerover` per tab, not the tablist's `pointerenter`, which never re-fires between tabs), touch press (`pointerdown`), or focus, opening the Status reference, switching views, or a hash that names a lazy view (its import starts alongside the summary fetch, not after it), which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
 the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
@@ -2967,21 +3012,22 @@ the RFC 6928
 Gzip size also depends on the host's zlib version. These byte counts are a
 measurement checkpoint; tests enforce the 13600-byte budget on every host.
 
-At the current checkpoint, gzip uses 12435 of 13600 budgeted body
-bytes, leaving 1165
-(zstd has 1662). With the measured response headers (560 shell, 592 `/app.js`)
-the two entry responses total 13090 bytes, 1510 under the 14600-byte window,
+At the current checkpoint, gzip uses 11395 of 13600 budgeted body
+bytes, leaving 2205
+(zstd has 2510, br has 3692). With the measured response headers (641 shell, 673 `/app.js`, each including the `Server-Timing` line)
+the two entry responses total 12709 bytes, 1891 under the 14600-byte window,
 the preloaded bootstrap rides past it, as below. Any shell or client growth
 has to come out of that remaining space, so trim copy before adding an asset.
 `test_cold_flight_fits_the_window_against_measured_headers` is the check that
 counts the real header block, so it is the one to read when the fixed-reserve
 proxy is at its edge.
 
-Every non-entry 200 answers `Server-Timing: route;dur=<ms>`, so the browser's
+Every 200 answers `Server-Timing: route;dur=<ms>`, so the browser's
 Network panel separates the query from the transfer and a slow route shows up
-before the access log does. The entry assets omit it: their cold flight
-is budgeted to the byte, and the value is a constant there. Gate:
-`TestServerTiming`.
+before the access log does. The entry assets carry it too (~25 B each,
+charged to the measured cold flight below): a near-constant route time that
+stops being near-constant is exactly the cold-flight regression the budget
+alone would not attribute. Gate: `TestServerTiming`.
 
 The September 28 response-framing comparison measured two per-response changes. `send_response` is overridden
 to send the status line, `Date` and `X-Request-Id` only, dropping the stdlib
@@ -3012,7 +3058,11 @@ plus that one script's `sha256`, never `'unsafe-inline'`. Gates:
 
 Repeat loads: the shell links `/app.js?v=<content hash>` and
 `/favicon.svg?v=<content hash>`, both served
-`private, max-age=31536000, immutable`, and the mark is served from
+`private, max-age=31536000, immutable` (the 324 B mark and the 644 B
+`/og.svg?v=<content hash>` card ride the same precompressed serving:
+188 B br / 226 B zstd / 232 B gzip and 252 B br / 306 B zstd / 307 B gzip;
+gate the favicon/og cases in
+`test_handler_serves_precompressed_static`), and the mark is served from
 that route instead of being requested as an implicit
 `/favicon.ico` (a no-store 404). A warm reload is two requests
 (shell 304, bootstrap 200): the client and the mark are answered from
@@ -3047,8 +3097,24 @@ the cold flight is left to absorb a growing first page. Gates:
 `test_bootstrap_stays_inside_its_wire_budget`,
 `test_bootstrap_paginates_past_its_first_page`.
 
-Remaining: 100-row HTML join. Table virtualization, splitting the non-Functions
-views out of `/app.js`, and cross-request pooling were not measured. The
+The initial render inserts through the same 50-row slices as Show more
+(`appendRows`), so the first paint lands after one slice instead of the
+whole 100-row join; each slice re-reads the caller's stale probe, so a
+superseded first load stops instead of landing rows beside its replacement.
+Table virtualization and cross-request pooling were not measured.
+
+Show-more appends insert in 50-row slices with a frame between them
+(`appendRows`, Functions/Globals/History share it; each slice re-reads the
+caller's seq/abort probe, so a superseded append stops instead of landing
+rows in the reset table, and counts advance only for slices inserted).
+Measured in Chromium (390 px, 4x CPU throttle, 40-row first paint then one
+500-row append, longtask observer): the single-task insert ran 148-155 ms;
+50-row slices ran no long task over 50 ms in either run (one 50 ms task in
+the pair), painted the first new rows at 47-83 ms against 42-92 ms, and
+finished at 393-415 ms against 211-262 ms. The split trades total time for
+responsiveness: the click's feedback and scrolling stay live while the
+append completes. Gates: the dashboard JS harness scripts (bun/node stub
+DOM, microtask fallback when `requestAnimationFrame` is absent). The
 initial-window budget does not count the preloaded bootstrap among the
 entry assets. The measured-header replay left 1106 B, more than
 the bootstrap’s 776 B body at that checkpoint.
@@ -3066,8 +3132,8 @@ stylesheet already requires Safari 15.4 for `content-visibility`; the report
 page carries the same dead declaration and it is gone there too. Gate:
 `test_entry_assets_fit_initial_congestion_window` is what forces the trade.
 
-Dashboard shell gzip is 3943 bytes (the inline guard included) and
-`/app.js` gzip is 8706 bytes at this measurement checkpoint (full-line comments stripped from the served copy; the source the harness runs still has them). Fixed
+Dashboard shell gzip is 3837 bytes (the inline guard included) and
+`/app.js` gzip is 7765 bytes at this measurement checkpoint (full-line comments stripped from the served copy; the source the harness runs still has them). Fixed
 `mtime=0` makes those bytes a function of the content, so a restart does
 not serve a different body under the same ETag. Gate:
 `test_handler_serves_precompressed_static`.
@@ -3086,21 +3152,24 @@ Measured on synthetic payloads (raw HTML / gzip-9, `mtime=0`):
 | 2000 imports | 187344 / 12352 | 28614 / 3593 (8 pages) |
 | 900-node call graph | 119060 / 16025 | 8026 / 2585 (`callgraph.mmd` is 101956 bytes, gzip 13064) |
 
-`graph.html` inlines a trimmed stylesheet (2,407 B raw / 908 B gzip, against
-the full 5,399 / 1,731): its body has no table, card, legend, or pager, so
-those rules never match there and are dropped for that page only. Every
-other page keeps the full stylesheet.
+`graph.html` inlines a trimmed stylesheet (2,339 B raw / 856 B gzip, against
+the full 5,352 / 1,724): its body has no table, card, legend, pager, `h3`,
+note, or `code` element, so those rules never match there and are dropped
+for that page only; the plain-table, note-only, and index-continuation
+variants likewise drop the `h3` (and, on continuation pages, `.note`) rules
+their bodies never match. Every other page keeps the full stylesheet.
 
 A rebuild deletes owned pages and `.gz`/`.zst` sidecars it did not write,
 so a static server cannot keep serving the previous body under the same
 name. Gates: `TestReportPayloadShape`.
 
 The mark is a linked `favicon.svg` beside the pages, not a data URI in every
-head: 370 bytes of `rel=icon` markup become 57, and the 266-byte icon (208
-gzip) is fetched once for the site and cached after that, the same trade the
+head: 370 bytes of `rel=icon` markup become 57, and the 324-byte icon is
+fetched once for the site and cached after that, the same trade the
 dashboard shell makes with its own `/favicon.svg` route. Every page also
 ships its `.gz`/`.zst` sidecars, so a static server that prefers them serves
-the icon and the pages precompressed.
+the pages precompressed (the dashboard serves its copy of the mark and the
+`/og.svg` card from precompressed blobs too; see its repeat-loads note above).
 
 ## Idempotency
 
@@ -3114,7 +3183,7 @@ The same tool runs each of its 26 mutating commands (`source register`,
 `source document-unmatched`, `build link-stubs`, both `skeleton` forms, `coverage export`, `coverage import-history`, `export symbols`,
 `build cmake-toolchain`, `source fix`, `export context`, both `blocker set` forms, both
 `library set` forms, `coverage report`, the four `data` forms: `header`,
-`set --type`, `set --section`, `annotate`, `blocker clear`, and the five `cfg` forms that write
+`set --type`, `set --section`, `annotate`, plus `blocker clear`, and the five `cfg` forms that write
 `rebrew-project.toml`: `set`, `target set-compiler`, `module add`, `module set-cflags`,
 `target add`) twice against their own
 fresh fixture project and

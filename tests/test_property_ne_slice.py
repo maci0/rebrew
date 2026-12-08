@@ -147,7 +147,7 @@ def _check_slice(data: bytes, segment_index: int) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(_ne_slice_bytes(), st.integers(min_value=-1, max_value=4))
-def test_build_ne_slice_structured_blobs(data: bytes, segment_index: int) -> None:
+def test_build_ne_slice_structured_blobs(data: bytes, segment_index: int) -> None:  # type: ignore[misc]
     """Fuzz: linker-shaped NE with forged fixups.  Either ``NeParseError``
     or a slice honouring the geometry, accounting and rewrite invariants."""
     _check_slice(data, segment_index)
@@ -155,7 +155,7 @@ def test_build_ne_slice_structured_blobs(data: bytes, segment_index: int) -> Non
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=512), st.integers(min_value=-1, max_value=3))
-def test_build_ne_slice_random_bytes_never_leak(data: bytes, segment_index: int) -> None:
+def test_build_ne_slice_random_bytes_never_leak(data: bytes, segment_index: int) -> None:  # type: ignore[misc]
     """Fuzz: arbitrary bytes as an NE image.  Refusal is ``NeParseError``
     only, never a traceback from the relocation applier."""
     _check_slice(data, segment_index)
@@ -163,7 +163,7 @@ def test_build_ne_slice_random_bytes_never_leak(data: bytes, segment_index: int)
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=64), st.integers(min_value=-2, max_value=0x10000))
-def test_walk_fixup_chain_terminates_with_distinct_sites(raw: bytes, location: int) -> None:
+def test_walk_fixup_chain_terminates_with_distinct_sites(raw: bytes, location: int) -> None:  # type: ignore[misc]
     """Fuzz: chain links are the segment's own words.  The walk terminates,
     yields distinct in-segment locations, and each stored word is the
     next location yielded."""
@@ -183,7 +183,7 @@ def test_walk_fixup_chain_terminates_with_distinct_sites(raw: bytes, location: i
 
 @settings(max_examples=200, deadline=None)
 @given(_ne_slice_bytes())
-def test_read_segment_fixups_sites_stay_in_segment(data: bytes) -> None:
+def test_read_segment_fixups_sites_stay_in_segment(data: bytes) -> None:  # type: ignore[misc]
     """Fuzz: every site ``read_segment_fixups`` reports lies inside the raw
     segment, and re-reading the same bytes reports the same sites."""
     from rebrew.formats.ne_loader import NeParseError

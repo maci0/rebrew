@@ -24,11 +24,13 @@ from rebrew.utils import (
     binary_fingerprint,
     clear_source_text_memo,
     clip_span,
+    clip_spans_batch,
     container_runtime,
     detect_source_encoding,
     encode_source_text,
     filename_component,
     floor_pct,
+    floor_places,
     git_text,
     html_safe_text,
     is_safe_c_ident,
@@ -47,6 +49,7 @@ from rebrew.utils import (
     retry_log_detail,
     run_process_group,
     strip_bidi_format,
+    warnings_filters_locked,
     within_char_limit,
 )
 
@@ -204,6 +207,8 @@ def test_is_racy_stat_concurrent_step_never_certifies_fresh_file(
     """
     import threading
 
+    from thread_util import join_all
+
     from rebrew import utils
 
     real_wall, real_mono = time.time_ns, time.monotonic_ns
@@ -227,12 +232,62 @@ def test_is_racy_stat_concurrent_step_never_certifies_fresh_file(
     for thread in workers:
         thread.start()
     stepped.set()
-    for thread in workers:
-        thread.join()
+    join_all(workers)
     assert false_after_step == []
     anchor = utils._RACY_ANCHOR
     assert anchor is not None
     assert abs((real_wall() - anchor[0]) - (real_mono() - anchor[1])) < 10**9
+
+
+def test_warnings_filters_locked_serializes_overlapping_blocks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A peer block must not enter (and restore its snapshot) mid-block.
+
+    Without the shared lock, thread B entering after thread A, then A
+    setting ``ignore`` on B's filter list and B exiting (restoring its
+    pre-A snapshot), leaks A's warning to ``showwarning``.  With the
+    lock B blocks until A exits, so A's ``ignore`` holds throughout.
+    """
+    import warnings
+
+    shown: list[str] = []
+    monkeypatch.setattr(
+        warnings,
+        "showwarning",
+        lambda message, category, filename, lineno, file=None, line=None: shown.append(
+            str(message)
+        ),
+    )
+    a_inside = threading.Event()
+    b_attempting = threading.Event()
+    order: list[str] = []
+
+    def _a() -> None:
+        with warnings_filters_locked(), warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            order.append("a-enter")
+            a_inside.set()
+            assert b_attempting.wait(timeout=5)
+            warnings.warn("a-should-be-ignored", UserWarning, stacklevel=1)
+            order.append("a-exit")
+
+    def _b() -> None:
+        assert a_inside.wait(timeout=5)
+        b_attempting.set()
+        with warnings_filters_locked(), warnings.catch_warnings():
+            order.append("b-enter")
+            warnings.simplefilter("always", UserWarning)
+            warnings.warn("b-always", UserWarning, stacklevel=1)
+
+    threads = [threading.Thread(target=_a), threading.Thread(target=_b)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+    assert order == ["a-enter", "a-exit", "b-enter"]
+    assert shown == ["b-always"]
 
 
 def test_container_runtime_empty_treated_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -336,7 +391,7 @@ def test_atomic_write_bytes_survives_a_refused_fsync(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A FUSE, virtiofs, overlayfs or NFS mount can answer fsync with
-    # EINVAL/ENOTSUP.  Durability is best effort (_fsync_path), so the write
+    # EINVAL/ENOTSUP.  Durability is best effort (fsync_path), so the write
     # must still land instead of the whole call failing.
     real_fsync = os.fsync
 
@@ -793,30 +848,6 @@ class TestSafeShlexSplit:
 
         assert safe_shlex_split('/O2 "unbalanced /Gd') == ["/O2", '"unbalanced', "/Gd"]
 
-    def test_windows_paths_keep_backslashes(self) -> None:
-        """POSIX shlex deletes backslashes; MSVC paths must survive on any host."""
-        from rebrew.utils import safe_shlex_split
-
-        assert safe_shlex_split(r"/I C:\sdk\include /O2") == ["/I", r"C:\sdk\include", "/O2"]
-        assert safe_shlex_split(r"-I..\include /O2") == [r"-I..\include", "/O2"]
-        assert safe_shlex_split(r"C:\tools\cl.exe /c ..\src\a.c") == [
-            r"C:\tools\cl.exe",
-            "/c",
-            r"..\src\a.c",
-        ]
-        assert safe_shlex_split(r'/I"C:\Program Files\sdk" /O2') == [
-            r"/IC:\Program Files\sdk",
-            "/O2",
-        ]
-
-    def test_windows_path_backslashes_kept(self) -> None:
-        """POSIX shlex eats backslash escapes; compiler flags carry Windows paths."""
-        from rebrew.utils import safe_shlex_split
-
-        assert safe_shlex_split(r"/I C:\Users\a\src /O2") == ["/I", r"C:\Users\a\src", "/O2"]
-        assert safe_shlex_split(r"/IC:\foo\bar.h") == [r"/IC:\foo\bar.h"]
-        assert safe_shlex_split(r'/O2 /I"C:\My Dir\inc"') == ["/O2", r"/IC:\My Dir\inc"]
-
     def test_escaped_space_and_backslash_still_collapse(self) -> None:
         from rebrew.utils import safe_shlex_split
 
@@ -824,16 +855,73 @@ class TestSafeShlexSplit:
         assert safe_shlex_split(r"a\\b") == [r"a\b"]
         assert safe_shlex_split(r'"C:\\a"') == [r"C:\a"]
 
-    def test_windows_backslash_paths_survive(self) -> None:
+    @pytest.mark.parametrize(
+        "command",
+        [
+            r"-DSTR=\"hello\"",
+            r"-DVER=\"1.0\" -O2",
+            r"-DNAME=\'x\'",
+            r"-DPATH=\$ORIGIN",
+            r"-DCMD=\`id\`",
+            r'"-DMSG=\"hi there\""',
+            r"-I/opt/My\ Tools -O1",
+        ],
+    )
+    def test_posix_escapes_unescape_like_shlex(self, command: str) -> None:
+        """Shell-escaped quotes, ``$`` and backticks split as 6.116.0's ``shlex.split`` did."""
+        import shlex
+
+        from rebrew.utils import safe_shlex_split
+
+        assert safe_shlex_split(command) == shlex.split(command)
+
+    def test_relative_windows_path_keeps_separators(self) -> None:
+        from rebrew.utils import safe_shlex_split
+
+        assert safe_shlex_split(r"/I inc\sub /Foobj\a.obj -DSTR=\"x\"") == [
+            "/I",
+            r"inc\sub",
+            r"/Foobj\a.obj",
+            '-DSTR="x"',
+        ]
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ['/DSTR="hello"'],
+            ['/DMSG="hi there"', "/O2"],
+            [r"/DQ=a\"b"],
+            [r'/DR=a\\"b'],
+            [r"/IC:\Program Files\sdk" + "\\"],
+        ],
+    )
+    def test_msvc_split_inverts_list2cmdline(self, argv: list[str]) -> None:
+        """``subprocess.list2cmdline`` quotes by the MS C runtime rules cl.exe parses with."""
+        import subprocess
+
+        from rebrew.utils import safe_shlex_split
+
+        command = r"/I..\inc " + subprocess.list2cmdline(argv)
+        assert safe_shlex_split(command) == [r"/I..\inc", *argv]
+
+    @pytest.mark.parametrize(
+        ("command", "expected"),
+        [
+            (r"/I C:\sdk\include /O2", ["/I", r"C:\sdk\include", "/O2"]),
+            (r"/IC:\VC98\include", [r"/IC:\VC98\include"]),
+            (r"-I..\include /O2", [r"-I..\include", "/O2"]),
+            (r"C:\tools\cl.exe /c ..\src\a.c", [r"C:\tools\cl.exe", "/c", r"..\src\a.c"]),
+            (r"wine tools\msvc\CL.EXE", ["wine", r"tools\msvc\CL.EXE"]),
+            (r'/I"C:\Program Files\sdk" /O2', [r"/IC:\Program Files\sdk", "/O2"]),
+            (r'wine "tools/MS VC/CL.EXE"', ["wine", "tools/MS VC/CL.EXE"]),
+        ],
+    )
+    def test_windows_backslash_paths_survive(self, command: str, expected: list[str]) -> None:
         """POSIX shlex treats ``\\`` as an escape and eats every separator in a
         Windows-spelled compiler path or include; those tokens stay literal."""
         from rebrew.utils import safe_shlex_split
 
-        assert safe_shlex_split(r"wine C:\tools\CL.EXE /O2") == ["wine", r"C:\tools\CL.EXE", "/O2"]
-        assert safe_shlex_split(r"wine tools\msvc\CL.EXE") == ["wine", r"tools\msvc\CL.EXE"]
-        assert safe_shlex_split(r"/IC:\VC98\include") == [r"/IC:\VC98\include"]
-        assert safe_shlex_split(r'/I"C:\Program Files\include"') == [r"/IC:\Program Files\include"]
-        assert safe_shlex_split(r'wine "tools/MS VC/CL.EXE"') == ["wine", "tools/MS VC/CL.EXE"]
+        assert safe_shlex_split(command) == expected
 
 
 class TestWatchFiles:
@@ -1738,6 +1826,10 @@ class TestParseIntLiteral:
             parse_int_literal("1_0")
         with pytest.raises(ValueError, match="not a base-8 integer"):
             parse_int_literal("1_0", base=8)
+        # Past the interpreter digit limit: same parser-owned message,
+        # never the raw conversion-limit leak.
+        with pytest.raises(ValueError, match="not a base-10 integer"):
+            parse_int_literal("9" * 5000)
 
 
 class TestTryParseInt:
@@ -1984,9 +2076,6 @@ class TestPreserveCorrupt:
             return 100
 
         monkeypatch.setattr("rebrew.utils.time.time_ns", fake_time_ns)
-        # No pinned epoch: the suffix is the (faked) wall clock, not the
-        # harness SOURCE_DATE_EPOCH.
-        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
         path = tmp_path / "meta.toml"
         path.write_text("newest", encoding="utf-8")
         backup = preserve_corrupt(path)
@@ -1994,19 +2083,20 @@ class TestPreserveCorrupt:
         assert taken.read_text(encoding="utf-8") == "earlier"
         assert backup is not None and backup.read_text(encoding="utf-8") == "newest"
 
-    def test_corrupt_suffix_honors_source_date_epoch(
+    def test_corrupt_suffix_is_the_wall_clock_under_a_build_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Seed + SOURCE_DATE_EPOCH names the salvage deterministically."""
+        """A salvage name records when the file was set aside, never the build epoch."""
         from rebrew.utils import preserve_corrupt
 
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "1700000000")
+        monkeypatch.setattr("rebrew.utils.time.time_ns", lambda: 100)
         plain = tmp_path / "meta.toml.corrupt"
         plain.write_text("kept", encoding="utf-8")
         path = tmp_path / "meta.toml"
         path.write_text("newest", encoding="utf-8")
         backup = preserve_corrupt(path)
-        assert backup == tmp_path / "meta.toml.1700000000000000000.corrupt"
+        assert backup == tmp_path / "meta.toml.100.corrupt"
 
     def test_exhausted_corrupt_slots_raises(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2031,7 +2121,7 @@ def _assert_grandchild_killed(pidfile: Path) -> None:
     A missing or empty *pidfile* means the group kill landed before the
     grandchild recorded itself, so it is already dead.
     """
-    text = pidfile.read_text() if pidfile.exists() else ""
+    text = pidfile.read_text(encoding="utf-8") if pidfile.exists() else ""
     if not text.strip():
         return
     pid = int(text)
@@ -2039,7 +2129,7 @@ def _assert_grandchild_killed(pidfile: Path) -> None:
 
     def _alive() -> bool:
         try:
-            return stat.read_text().rsplit(") ", 1)[1][0] != "Z"
+            return stat.read_text(encoding="utf-8").rsplit(") ", 1)[1][0] != "Z"
         except FileNotFoundError, ProcessLookupError:
             return False
 
@@ -2237,6 +2327,27 @@ class TestFloorPct:
     def test_exact_decimal_survives_float_error(self) -> None:
         assert floor_pct(573, 1000) == 57.3  # 57.3 * 10 is 572.999... in binary
 
+    def test_large_denominator_never_rounds_up_to_next_tenth(self) -> None:
+        # 3000/3000001 = 0.09999996...%: the float product 100*ratio*10
+        # rounds to 1.0, so flooring in floats read 0.1. Exact integer
+        # counts floor to 0.0.
+        assert floor_pct(3000, 3000001) == 0.0
+        assert floor_pct(1334002, 2000003) == 66.6
+
+    def test_float_share_below_a_tenth_floors_exactly(self) -> None:
+        # 0.009 / 0.011 as floats sit one ulp below 0.9% / 1.1% exactly;
+        # rounding the float product lifted them to the boundary.
+        assert floor_pct(0.009, 1.0) == 0.8
+        assert floor_pct(0.011, 1.0) == 1.0
+        assert floor_pct(0.57, 1.0) == 56.9
+
+    def test_stored_percent_floors_its_decimal(self) -> None:
+        # whole=100: part is already a percent stored through JSON, so
+        # 99.6 floors to 99.6, not 99.5 (its exact binary value is below).
+        assert floor_pct(99.6, 100) == 99.6
+        assert floor_pct(57.3, 100.0) == 57.3
+        assert floor_pct(99.95, 100) == 99.9
+
     def test_zero_whole(self) -> None:
         assert floor_pct(5, 0) == 0.0
 
@@ -2264,6 +2375,33 @@ class TestFloorPct:
         # the division, not in isfinite): the share is far above 100%, so
         # saturate like the float-overflow path instead of crashing.
         assert floor_pct(10**500, 10**100) == 1000000.0
+
+    def test_bool_counts_are_not_percents(self) -> None:
+        # JSON true/false in a hand-edited cache must not read as 1/100 or
+        # invert the ratio (50/True == 5000%).
+        assert floor_pct(True, 100) == 0.0
+        assert floor_pct(50, True) == 0.0
+        assert floor_pct(True, True) == 0.0
+
+    def test_floor_places_huge_places_clamps(self) -> None:
+        # Unclamped 10**places hung for seconds/OOM; clamps like floor_pct.
+        from rebrew.utils import floor_places
+
+        assert floor_places(1.005, 10**7) == 1.005
+        assert floor_places(-1.005, 10**7) == -1.005
+        assert floor_places(10**400, 4) == 0.0
+
+
+class TestFloorPlaces:
+    def test_huge_int_reads_unmeasured_instead_of_raising(self) -> None:
+        # units / scale raises OverflowError past float range; a corrupt
+        # confidence/score row must read 0.0, not crash the report.
+        assert floor_places(10**400, 2) == 0.0
+        assert floor_places(-(10**400), 2) == 0.0
+
+    def test_absurd_places_clamp_instead_of_hanging(self) -> None:
+        # 10**places is built before scaling; clamp like floor_pct.
+        assert floor_places(1.23456789, 1000000) == floor_places(1.23456789, 6)
 
 
 class TestReadCappedBody:
@@ -2339,6 +2477,83 @@ class TestClipSpan:
         assert clipped == [(0x1000, 0x10), (0x1010, 0x30)]
         assert sum(size for _, size in clipped) == starts[-1] - starts[0]
 
+    def test_batch_lanes_match_scalar_clip_on_every_lane(self) -> None:
+        """At/above the numpy threshold lanes equal scalar ``clip_span``.
+
+        ``clip_spans_batch`` switches at ``_MERGED_SPAN_NP_THRESHOLD`` rows
+        to searchsorted lanes, and ``_clip_to_next_start`` trusts them for
+        every caller size once there are >=4096 functions. Wrong lanes
+        double-count or over-report coverage, so every row -- below, at
+        and above the threshold, duplicate starts, no starts, and values
+        past int64 (the lanes fall back to scalar there) -- must match
+        the scalar form exactly.
+        """
+        import random
+
+        import rebrew.utils as utils
+
+        rng = random.Random(3)
+        threshold = utils._MERGED_SPAN_NP_THRESHOLD
+        for n in (0, 1, threshold - 1, threshold, threshold + 1, threshold + 904):
+            for _ in range(6):
+                starts = sorted(rng.randint(-100, 100_000) for _ in range(rng.randint(0, 50)))
+                vas = [rng.randint(-100, 100_000) for _ in range(n)]
+                sizes = [rng.randint(0, 5_000) for _ in range(n)]
+                want = [clip_span(starts, va, size) for va, size in zip(vas, sizes, strict=True)]
+                assert clip_spans_batch(starts, vas, sizes) == want, n
+        # Empty starts at threshold size: every size passes through.
+        vas = [10] * (threshold + 1)
+        assert clip_spans_batch([], vas, [7] * len(vas)) == [7] * len(vas)
+        # Values past int64: the vector cast overflows and the scalar
+        # lane must answer, lane for lane, at both sides of the threshold.
+        huge_starts = [0, 10]
+        for n in (3, threshold + 1):
+            vas = [2**63] * n
+            want = [clip_span(huge_starts, va, 100) for va in vas]
+            assert clip_spans_batch(huge_starts, vas, [100] * n) == want, n
+
+    def test_concurrent_first_probe_publishes_numpy_once(self) -> None:
+        """Concurrent first ``clip_spans_batch`` calls share one locked probe.
+
+        Publishing the checked flag before the module let a peer observe
+        checked-with-no-module and stay on the scalar lane for the process
+        life.  Reset the shared pair under its lock, race the probe, and
+        require numpy published if it imports at all.
+        """
+        import threading
+
+        from thread_util import join_all
+
+        import rebrew.utils as utils
+
+        starts = list(range(0, 9000, 2))
+        vas = list(range(0, 9000, 2))
+        sizes = [10] * len(vas)
+        want = [clip_span(starts, va, size) for va, size in zip(vas, sizes, strict=True)]
+        with utils._NUMPY_PROBE_LOCK:
+            utils._NUMPY_CHECKED = False
+            utils._NUMPY_MOD = None
+        errors: list[BaseException] = []
+
+        def _work() -> None:
+            try:
+                assert clip_spans_batch(starts, vas, sizes) == want
+            except BaseException as exc:  # collected, asserted empty below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_work) for _ in range(16)]
+        for thread in threads:
+            thread.start()
+        join_all(threads)
+        assert errors == []
+        assert utils._NUMPY_CHECKED is True
+        try:
+            import numpy as np
+        except ImportError:
+            assert utils._NUMPY_MOD is None
+        else:
+            assert utils._NUMPY_MOD is np
+
 
 class TestMergedSpanBytes:
     def test_overlapping_spans_count_once(self) -> None:
@@ -2353,6 +2568,62 @@ class TestMergedSpanBytes:
         spans = [(0x1000, 0x1100)]
         assert merged_span_bytes(spans, (0x1000, 0x10)) == 0x10
         assert merged_span_bytes(spans, (0x2000, 0x10)) == 0
+
+    def test_numpy_lanes_match_scalar_on_random_spans(self) -> None:
+        """At/above the numpy threshold the lanes equal the scalar merge.
+
+        ``merged_span_bytes`` switches to numpy accumulates at 4096 spans;
+        the scalar reference below is the plain sort-and-merge. Random
+        overlapping, inverted and negative-start spans at both sides of
+        the threshold, with and without a section clip, must agree
+        exactly — a lane drift here miscounts accounted bytes.
+        """
+        import random
+
+        def _scalar(ranges, section=None):
+            if section is not None:
+                va, size = section
+                limit = va + size
+                spans = [
+                    (s, e) for s, e in ((max(a, va), min(b, limit)) for a, b in ranges) if e > s
+                ]
+            else:
+                spans = [r for r in ranges if r[1] > r[0]]
+            if not spans:
+                return 0
+            spans.sort()
+            cur_start, cur_end = spans[0]
+            total = 0
+            for start, end in spans[1:]:
+                if start <= cur_end:
+                    cur_end = max(cur_end, end)
+                else:
+                    total += cur_end - cur_start
+                    cur_start, cur_end = start, end
+            return total + (cur_end - cur_start)
+
+        rng = random.Random(1)
+        for n in (4096, 4097, 5000, 10000):
+            for _ in range(6):
+                ranges = []
+                for _i in range(n):
+                    start = rng.randint(-100, 100000)
+                    ranges.append((start, start + rng.randint(-10, 5000)))
+                for section in (None, (0, 50000), (1000, 20000)):
+                    assert merged_span_bytes(ranges, section) == _scalar(ranges, section)
+
+    def test_numpy_lane_int64_extremes_do_not_wrap(self) -> None:
+        """Gaps at opposite int64 extremes stay exact, never wrap negative.
+
+        The numpy lanes subtract in int64: ``I64MAX - I64MIN`` wraps to
+        ``-1``, which inflated the merged union and clipped sizes to
+        negative extents. The scalar lanes are exact Python ints.
+        """
+        i64_min, i64_max = -(1 << 63), (1 << 63) - 1
+        ranges = [(i64_min, i64_min + 10), (i64_max - 5, i64_max)] + [(10, 5)] * 4094
+        assert merged_span_bytes(ranges) == 15
+        assert merged_span_bytes(ranges, (i64_min, 20)) == 10
+        assert clip_spans_batch([i64_max] * 4096, [i64_min] * 4096, [5] * 4096) == [5] * 4096
 
 
 class TestSourceLines:
@@ -2592,6 +2863,17 @@ class TestInterruptiblePool:
         with interruptible_pool(3) as ex:
             assert sorted(ex.map(lambda i: i * 2, range(4))) == [0, 2, 4, 6]
 
+    def test_worker_count_clamped_to_affinity(self, monkeypatch: Any) -> None:
+        """A non-positive count clamps to one worker, never ``max_workers=0``."""
+        from rebrew.utils import interruptible_pool
+
+        with interruptible_pool(0) as ex:
+            assert ex._max_workers == 1
+        with interruptible_pool(-3) as ex:
+            assert ex._max_workers == 1
+        with interruptible_pool(3) as ex:
+            assert ex._max_workers == 3
+
     def test_every_job_runs_exactly_once_at_every_batch_size(self) -> None:
         """Every submitted job runs exactly once, in order, at every size.
 
@@ -2621,6 +2903,49 @@ class TestInterruptiblePool:
                 with lock:
                     assert sorted(seen) == jobs
                     assert len(seen) == size
+
+    def test_submit_bands_really_run_on_workers_and_cover_noise(self) -> None:
+        """Banded submits must use workers and overwrite every pre-filled lane.
+
+        ``interruptible_pool`` backs ``submit``+``as_completed`` callers
+        (batch compile, verify) that collect per-item results into a
+        destination.  Sizes span fewer jobs than workers and more; the
+        destination starts as noise, so a band starting one job late or a
+        job never run leaves a noise lane (or a short write tally) instead
+        of passing silently.  A serial fallback fails the worker-thread
+        check, so this never compares one-thread code with itself; the
+        pool is reused across batches to catch stale batch state.
+        """
+        import threading
+        import time
+
+        from rebrew.utils import interruptible_pool
+
+        main_thread = threading.get_ident()
+        lock = threading.Lock()
+        writes: dict[int, int] = {}
+        worker_threads: set[int] = set()
+
+        def _job(i: int) -> int:
+            time.sleep(0.01)
+            with lock:
+                writes[i] = writes.get(i, 0) + 1
+                worker_threads.add(threading.get_ident())
+            return i * 2
+
+        with interruptible_pool(4) as ex:
+            for size in (1, 3, 5, 12):
+                writes.clear()
+                worker_threads.clear()
+                dest = dict.fromkeys(range(size), -1)
+                futures = [ex.submit(_job, i) for i in range(size)]
+                for i, fut in enumerate(futures):
+                    dest[i] = fut.result(timeout=10)
+                assert dest == {i: i * 2 for i in range(size)}, size
+                assert writes == dict.fromkeys(range(size), 1), size
+                assert main_thread not in worker_threads, size
+                if size > 1:
+                    assert len(worker_threads) >= 2, size
 
 
 class TestSweepStaleTempDirs:

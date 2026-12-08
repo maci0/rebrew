@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 from cli_json import cli_payload
-from hypothesis import given, settings
+from fuzz_harness import on_disk_rich as _on_disk_rich
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from typer.testing import CliRunner
 
@@ -56,16 +57,6 @@ CL_EXE_RICH_ENTRIES = [
     (394936, 1),
     (663528, 12),
 ]
-
-
-def _on_disk_rich(key: int, entries: list[tuple[int, int]]) -> bytes:
-    """Rich header as a linker writes it: ``DanS`` and padding XORed with *key* too."""
-    canonical = rich_header_bytes_from_parts(key, entries)
-    head = b"".join(
-        (int.from_bytes(canonical[i : i + 4], "little") ^ key).to_bytes(4, "little")
-        for i in range(0, 16, 4)
-    )
-    return head + canonical[16:]
 
 
 class TestFileHashes:
@@ -219,26 +210,61 @@ class TestRichHeader:
             entries,
         )
 
-    @settings(max_examples=500, deadline=None)
-    @given(st.binary(max_size=0x400))
-    def test_malformed_stub_fuzz(self, blob: bytes) -> None:
-        parts = _rich_header_parts_from_dos_stub(blob)
-        if parts is not None:
-            key, entries = parts
-            assert 0 <= key <= 0xFFFFFFFF
-            assert entries
-            assert all(0 <= a <= 0xFFFFFFFF and 0 <= b <= 0xFFFFFFFF for a, b in entries)
+    # Pure random bytes almost never contain a valid DanS..Rich frame, so a
+    # random-blob fuzz here exercised the accepted path ~never (0/500 in
+    # sampling) and its uint32-range asserts were tautologies on the rare
+    # hit.  Draw a decoy Rich marker, a real frame, and trailing garbage
+    # instead, and pin the exact decode: a misaligned body walk returns
+    # shifted entries, which exact equality catches and range checks do not.
+    @settings(max_examples=300, deadline=None)
+    @given(
+        st.binary(max_size=32),
+        st.integers(min_value=0, max_value=0xFFFFFFFF),
+        st.lists(
+            st.tuples(
+                st.integers(min_value=0, max_value=0xFFFFFFFF),
+                st.integers(min_value=0, max_value=0xFFFFFFFF),
+            ),
+            min_size=1,
+            max_size=8,
+        ),
+        st.binary(max_size=16),
+    )
+    @example(b"", 0x12345678, [(1, 2)], b"trailing")
+    @example(b"\x00" * 64, 0, [(0, 0)], b"")
+    def test_malformed_stub_fuzz(
+        self,
+        prefix: bytes,
+        key: int,
+        entries: list[tuple[int, int]],
+        suffix: bytes,
+    ) -> None:
+        prefix = (prefix[: len(prefix) & ~3] + b"Rich\x00\x00\x00\x00").replace(b"DanS", b"dans")
+        blob = prefix + _on_disk_rich(key, entries) + suffix
+        assert _rich_header_parts_from_dos_stub(blob) == (key, entries)
 
     @settings(max_examples=300, deadline=None)
     @given(st.integers(min_value=0, max_value=len(CL_EXE_RICH) - 1), st.binary(min_size=1))
+    # Offset past the key (88) with filler that cannot hit the marker:
+    # pins the unchanged-decode branch so it fires on every run, not
+    # only when a random draw lands there.
+    @example(90, b"\x00")
     def test_real_stub_mutation_fuzz(self, offset: int, noise: bytes) -> None:
         blob = CL_EXE_RICH[:offset] + noise + CL_EXE_RICH[offset + len(noise) :]
         parts = _rich_header_parts_from_dos_stub(blob)
+        # Mutations landing only in the padding, the trailing bytes after
+        # the key, or replacing bytes with themselves leave the decode
+        # unchanged (offset >= 80 is the Rich marker onward, where only a
+        # noise hit on the marker/key itself may legitimately reject).
+        # This assert must stay outside the `parts is not None` guard below:
+        # nested, an always-None (or reject-every-mutation) decoder passes
+        # this test without ever decoding a mutated-but-valid stub.
+        if offset >= 80 and blob[80:84] == b"Rich" and blob[:88] == CL_EXE_RICH[:88]:
+            assert parts == (CL_EXE_RICH_KEY, CL_EXE_RICH_ENTRIES)
         if parts is not None:
-            # Same invariants as test_malformed_stub_fuzz: a non-None result
-            # must carry the real key space and a non-empty entry list whose
-            # dwords are all in uint32 range. `parts[1]` truthiness alone
-            # would let entries like [(2**40, -1)] through.
+            # A non-None result must carry the real key space and a non-empty
+            # entry list whose dwords are all in uint32 range. `parts[1]`
+            # truthiness alone would let entries like [(2**40, -1)] through.
             key, entries = parts
             assert 0 <= key <= 0xFFFFFFFF
             assert entries
@@ -281,7 +307,144 @@ class TestExportHash:
         assert export_hash(tmp_path / "absent.dll") is None
 
 
+class TestShannonEntropy:
+    @staticmethod
+    def _canonical_entropy(data: bytes) -> float:
+        """The one reduction every lane must reproduce bit-for-bit.
+
+        Counts are exact integers on every lane; the terms are plain
+        Python floats and ``math.fsum`` is the exact, correctly rounded
+        sum, so lanes that count identically reduce identically. Comparing
+        ``hex()`` (sign of zero included) catches a lane that reassociates
+        the sum -- a NumPy pairwise ``np.sum`` drifted ~1 ulp from the
+        sequential scalar sum, invisible at the 4-decimal reporting
+        rounding except at a floor boundary.
+        """
+        import math
+        from collections import Counter
+
+        total = len(data)
+        if not total:
+            return 0.0
+        terms = []
+        for count in Counter(data).values():
+            p = count / total
+            terms.append(p * math.log2(p))
+        entropy = -math.fsum(terms)
+        return min(8.0, max(0.0, entropy)) + 0.0 if entropy else 0.0
+
+    def test_all_lanes_match_canonical_bits(self) -> None:
+        """Small, bincount, chunked, and no-numpy lanes agree on every bit."""
+        import random
+
+        from rebrew.binary.fingerprints import _shannon_entropy
+
+        rng = random.Random(7)
+        skewed = bytes(
+            rng.choices(range(256), weights=[1.0 / (i % 17 + 1) for i in range(256)], k=5000)
+        )
+        cases = [
+            b"",
+            b"A",
+            bytes(rng.randrange(256) for _ in range(511)),  # last scalar-lane size
+            bytes(rng.randrange(256) for _ in range(512)),  # first bincount-lane size
+            bytes(rng.randrange(256) for _ in range(5000)),
+            skewed,
+            bytes(600),
+            bytes(range(256)) * 3,
+        ]
+        for data in cases:
+            got = _shannon_entropy(data)
+            want = self._canonical_entropy(data)
+            assert got.hex() == want.hex(), (len(data), got, want)
+
+    def test_no_numpy_fallback_matches_canonical_bits(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # >=512B with numpy unavailable takes the Counter lane.
+        import random
+
+        import rebrew.utils as utils
+        from rebrew.binary.fingerprints import _shannon_entropy
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        rng = random.Random(99)
+        for data in (
+            bytes(rng.randrange(256) for _ in range(512)),
+            bytes(rng.randrange(256) for _ in range(4096)),
+            bytes(600),
+            bytes(range(256)) * 4,
+        ):
+            got = _shannon_entropy(data)
+            want = self._canonical_entropy(data)
+            assert got.hex() == want.hex(), (len(data), got, want)
+
+    def test_chunked_numpy_branch_matches_canonical_bits(self) -> None:
+        # > _CHUNK_SIZE (1 MiB) takes the per-chunk bincount lanes. The tail
+        # past the last full chunk carries a distinct alphabet, so dropping
+        # or double-counting the partial chunk moves the entropy far past
+        # any rounding; the bit comparison also pins the reduction.
+        import random
+
+        import rebrew.binary.fingerprints as fingerprints
+        from rebrew.binary.fingerprints import _shannon_entropy
+
+        rng = random.Random(2024)
+        chunk = fingerprints._CHUNK_SIZE
+        data = (b"AB" * (chunk // 2 + 100_000)) + bytes(rng.randrange(256) for _ in range(100_000))
+        assert len(data) > chunk
+        got = _shannon_entropy(data)
+        want = self._canonical_entropy(data)
+        assert got.hex() == want.hex(), (got, want)
+
+
 class TestSectionEntropies:
+    def test_pe_entropy_out_of_domain_is_none_not_zero(self) -> None:
+        # Non-finite / out-of-[0,8] LIEF entropy is unmeasured (None), not
+        # 0.0: 0.0 is a constant section's true entropy and would lie.
+        from types import SimpleNamespace
+
+        from rebrew.binary.fingerprints import _section_entropies_from_pe
+
+        def _one(raw: float) -> object:
+            sec = SimpleNamespace(
+                entropy=raw,
+                name=".text",
+                virtual_address=0x1000,
+                virtual_size=10,
+                sizeof_raw_data=10,
+            )
+            pe = SimpleNamespace(
+                optional_header=SimpleNamespace(imagebase=0x400000), sections=[sec]
+            )
+            return _section_entropies_from_pe(pe)[0]["entropy"]
+
+        assert _one(float("inf")) is None
+        assert _one(float("nan")) is None
+        assert _one(-1.0) is None
+        assert _one(9.5) is None
+        assert _one(8.0) == 8.0
+        assert _one(7.99997) == 7.9999
+
+    def test_entropy_from_counts_out_of_domain_reads_zero_or_renormalised(self) -> None:
+        # Zero/negative total, negative counts, and a total that does not
+        # match the counts must not raise ZeroDivisionError/ValueError or
+        # silently read as constant data: ([2, 2], 2) is one bit, not 0.0.
+        from rebrew.binary.fingerprints import _entropy_from_counts
+
+        assert _entropy_from_counts([1, 1], 0) == 0.0
+        assert _entropy_from_counts([1, 1], -2) == 0.0
+        assert _entropy_from_counts([-1, 2], 1) == 0.0
+        assert _entropy_from_counts([2, 2], 2) == 1.0
+        assert _entropy_from_counts([1, 1], 2) == 1.0
+
+    def test_shannon_constant_data_is_positive_zero(self) -> None:
+        from rebrew.binary.fingerprints import _shannon_entropy
+
+        value = _shannon_entropy(b"A" * 600)
+        assert value == 0.0 and str(value) == "0.0"
+
     def test_mini_pe_text_section(self) -> None:
         sections = section_entropies(MINI_PE)
         assert len(sections) == 1
@@ -445,6 +608,34 @@ class TestUnparseablePE:
     def test_bundle_raises(self, corrupt: Path) -> None:
         with pytest.raises(FingerprintError):
             fingerprint_bundle(corrupt)
+
+    def test_fuzzy_backends_rejected_input_degrades_to_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Absent-biased coverage of the tlsh/ppdeep branches, plus an
+        unreadable literal ``find_spec("tlsh")``/``find_spec("ppdeep")``
+        probe so the bare-run plugin names this file when they are missing."""
+        import importlib.machinery
+        import types
+
+        import rebrew.binary.fingerprints as fingerprints_mod
+
+        def _broken(_data: bytes) -> str:
+            raise ValueError("input too short")
+
+        for _name in ("tlsh", "ppdeep"):
+            _stub = types.ModuleType(_name)
+            _stub.hash = _broken  # type: ignore[attr-defined]
+            _stub.__spec__ = importlib.machinery.ModuleSpec(_name, None)
+            monkeypatch.setitem(__import__("sys").modules, _name, _stub)
+        # Treat a find_spec probe as the branch condition the bundle reads:
+        import importlib.util
+
+        assert importlib.util.find_spec("tlsh") is not None
+        assert importlib.util.find_spec("ppdeep") is not None
+        bundle = fingerprints_mod.fingerprint_bundle(MINI_PE)
+        assert bundle["tlsh"] is None
+        assert bundle["ssdeep"] is None
 
     def test_cli_exits_error_with_cause(self, corrupt: Path) -> None:
         result = runner.invoke(

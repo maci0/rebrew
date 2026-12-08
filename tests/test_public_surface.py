@@ -422,20 +422,20 @@ class TestBreakClassification:
         assert (removed, changed) == (False, False)
 
     def test_dropped_parameter_is_a_break(self) -> None:
-        _, changed = self._classify("def f|a: int|b: int|-> int", "def f|a: int|-> int")
-        assert changed
+        removed, changed = self._classify("def f|a: int|b: int|-> int", "def f|a: int|-> int")
+        assert (removed, changed) == (False, True)
 
     def test_new_required_parameter_is_a_break(self) -> None:
-        _, changed = self._classify("def f|a: int|-> int", "def f|a: int|b: int|-> int")
-        assert changed
+        removed, changed = self._classify("def f|a: int|-> int", "def f|a: int|b: int|-> int")
+        assert (removed, changed) == (False, True)
 
     def test_changed_default_is_a_break(self) -> None:
-        _, changed = self._classify("def f|a: int = 1|-> int", "def f|a: int = 2|-> int")
-        assert changed
+        removed, changed = self._classify("def f|a: int = 1|-> int", "def f|a: int = 2|-> int")
+        assert (removed, changed) == (False, True)
 
     def test_narrowed_return_is_a_break(self) -> None:
-        _, changed = self._classify("def f|a: int|-> object", "def f|a: int|-> int")
-        assert changed
+        removed, changed = self._classify("def f|a: int|-> object", "def f|a: int|-> int")
+        assert (removed, changed) == (False, True)
 
     def test_widened_parameter_annotation_is_not_a_break(self) -> None:
         """``typer.Option(None, ...)`` passed ``None`` whatever the annotation said.
@@ -457,12 +457,12 @@ class TestBreakClassification:
         assert changed == {"utils": {"f": (old["utils"]["f"], new["utils"]["f"])}}
 
     def test_renamed_parameter_is_a_break(self) -> None:
-        _, changed = self._classify("def f|old: int|-> int", "def f|new: int|-> int")
-        assert changed
+        removed, changed = self._classify("def f|old: int|-> int", "def f|new: int|-> int")
+        assert (removed, changed) == (False, True)
 
     def test_changed_constant_is_a_break(self) -> None:
         removed, changed = self._classify("PAGE_SIZE = 100", "PAGE_SIZE = 50")
-        assert not removed and changed
+        assert (removed, changed) == (False, True)
 
     def test_registry_entry_appended_is_not_a_break(self) -> None:
         """A command appended to its ``DOMAIN_COMPONENTS`` family keeps every old entry."""

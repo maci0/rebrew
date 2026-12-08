@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import queue as queue_module
 import threading
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -109,3 +110,27 @@ def test_close_waits_for_in_flight_post_before_closing_client(
     finally:
         release.set()
         exporter._thread.join(5)
+
+
+def test_close_does_not_hang_when_thread_dead_and_queue_full() -> None:
+    # An exporter thread that died with a full queue leaves no consumer to
+    # free a slot: the sentinel put must not block close() forever.
+    exporter = telemetry._Exporter.__new__(telemetry._Exporter)
+    exporter._closed = threading.Event()
+    exporter._queue = queue_module.Queue(2)
+    exporter._lock = threading.Lock()
+    exporter._close_lock = threading.Lock()
+    exporter._client_lock = threading.Lock()
+    exporter._client = None
+    exporter._dropped = 0
+    exporter._export_failed = 0
+    exporter._thread = threading.Thread(target=lambda: None)
+    exporter._thread.start()
+    exporter._thread.join(timeout=5)
+    assert not exporter._thread.is_alive()
+    exporter._queue.put(cast("Any", object()))
+    exporter._queue.put(cast("Any", object()))
+    closer = threading.Thread(target=exporter.close, daemon=True)
+    closer.start()
+    closer.join(5)
+    assert not closer.is_alive()

@@ -10,8 +10,8 @@ Ruff targets Python 3.15, including deferred annotations and unparenthesized
 exception lists. Byte comparisons intentionally use `zip(..., strict=False)` when
 only the shared prefix contributes matches.
 
-`uv lock --upgrade` selects the latest stable versions permitted by upstream
-requirements. The remaining older transitive versions are intentional:
+Refresh the lockfile with `uv lock --upgrade` (selects the latest stable
+versions permitted by upstream requirements), then `make setup` to sync it. The remaining older transitive versions are intentional:
 `cle` pins `arpy==1.1.1`; `pyvex` requires `bitstring<5`, whose 4.4.0 release
 requires `tibs<0.6`; `angr` requires `pycparser~=3.11.0`,
 `pypcode==4.1.0`, `z3-solver==5.4.1.0` and `cachetools<9` (Rebrew requires
@@ -92,7 +92,7 @@ Follow the lazy-import and layering rules in [AGENTS.md](../AGENTS.md).
   at runtime through `__getattr__`.
 - `tools/public_surface.py` reads the public import surface out of the AST
   (no import of the package, so no optional extra is needed) and diffs it
-  against a ref: `uv run --frozen python tools/public_surface.py --diff <last-release-tag>` prints
+  against a ref: `uv run --frozen --managed-python --python 3.15.2 --no-default-groups python tools/public_surface.py --diff <last-release-tag>` prints
   what a consumer's `from rebrew.x import y` loses.  A removed or reshaped name
   there needs a `**Breaking:**` entry naming it; see "Versioning and releases"
   in [`CONTRIBUTING.md`](../CONTRIBUTING.md) and
@@ -146,8 +146,8 @@ published globals around every test in that module.
 - Matching helper and CLI tests can stub compile dependencies. Toolchain
   round-trip tests exercise the real compile and comparison when the required
   image is available and skip otherwise.
-- `make setup` (`uv sync --locked --all-extras --group similarity`) installs
-  `rebrew[prove]` for real angr tests. Keep ordinary discovery, matching and
+- `make setup` (`uv sync --locked --all-extras --group similarity --group m2c`) installs
+  `rebrew[prove]` for real angr tests and the m2c decompiler CI's test job uses. Keep ordinary discovery, matching and
   decompilation independent of this extra. Gate tests requiring angr on its
   availability. Proof tests can inject states through `_run_simulation` to
   exercise `_compare_state_pairs` without executing a binary.
@@ -167,8 +167,13 @@ only here:
 
 ```bash
 make setup  # installs pre-push hooks for make test and make idempotency-check
+make test-one T=tests/test_annotation_roundtrip.py  # edit-test loop: one file/nodeid (T=, FLAGS="-k ..." to narrow)
+make test-failed  # rerun only the failures recorded by the last make test/test-one run
+make lint   # ruff check . + ruff format --check (make format for the formatter, make fix for auto-fixable findings incl. biome-format)
+make biome-check  # biome check on dashboard JS (make biome-format writes; make biome installs the pin)
 make types   # checks the modules listed in pyproject.toml
 make check  # pre-commit hooks with consistent terminal settings
+make all    # lint+coverage floor (full test suite under slipcover)+cli-contract+shipped-C compile gates; make pr-check adds hooks, platforms, package gates
 ```
 
 ## Performance notes (GA scoring hot loop)

@@ -15,15 +15,19 @@ Entry points in order of abstraction:
     ``compiler_command`` string.  Returns ``[]`` for docker-only configs
     (empty host command; the image is the compiler).
 
-``compile_to_obj(cfg, source_path, cflags, workdir)``
+``compile_to_obj(cfg, source_path, cflags, workdir, *, cache=None, ...)``
     Compile a source file through the configured backend and return
-    ``(obj_path, error_msg)``.
+    ``(obj_path, error_msg)``.  Keyword-only options (cache, toolchain
+    override, extra include dirs, context, error sinks) are listed on the
+    function itself.
 
-``compile_and_compare(cfg, source_path, symbol, target_bytes, cflags)``
+``compile_and_compare(cfg, source_path, symbol, target_bytes, cflags, *, cache=None, ...)``
     High-level - compile, extract symbol bytes, compare to *target_bytes*,
-    and return a :class:`CompareResult`.
+    and return a :class:`CompareResult`.  Keyword-only options (cache,
+    ``name_to_va``/``section_va`` for relocation validation, toolchain
+    override, context) are listed on the function itself.
 
-``classify_compare_result(matched, msg, target_bytes, obj_bytes, reloc_offsets, inv_reloc_offsets=None)``
+``classify_compare_result(matched, msg, target_bytes, obj_bytes, reloc_offsets, inv_reloc_offsets=None, *, size_mismatch=False, size_delta=0, full_obj_size=None, full_obj_bytes=None, full_target_size=None, error=None)``
     Pure helper - classifies raw comparison outputs into a :class:`CompareResult`
     (status string, match %, delta).  Used internally by ``compile_and_compare``.
 
@@ -195,6 +199,7 @@ lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
     CONTAINERD_SHIMS,
     atomic_write_bytes,
+    file_bytes_equal,
     fold_ident,
     interruptible_pool,
     is_racy_stat,
@@ -496,15 +501,19 @@ def effective_compile_flags(
     shared = getattr(cfg, "shared_dir", None)
     if shared is not None:
         try:
+            # Resolve the shared root once: this runs per compile, and
+            # resolve() stats every path component.
+            shared_resolved = Path(shared).resolve()
             is_shared = any(
-                Path(directory).resolve().is_relative_to(Path(shared).resolve())
+                Path(directory).resolve().is_relative_to(shared_resolved)
                 for directory in [str(src_parent), *(extra_include_dirs or [])]
             )
         except OSError, ValueError:
             is_shared = False
-        if is_shared:
+            shared_resolved = None
+        if is_shared and shared_resolved is not None:
             prefix = "-I" if (spec is not None and spec.flags_style == "posix") else "/I"
-            flags.append(f"{prefix}{Path(shared).resolve()}")
+            flags.append(f"{prefix}{shared_resolved}")
     if spec is not None and getattr(spec, "flags_style", None) == "posix":
         flags = _without_msvc_switches(flags)
     return flags
@@ -564,12 +573,13 @@ def resolve_include_flags(flags: list[str], src_parent: Path, cfg_root: Path) ->
             continue
         p = Path(inc_dir)
         if not p.is_absolute():
-            from_src = (src_parent / p).resolve()
-            from_root = (cfg_root / p).resolve()
+            from_src = resolved_path(src_parent / p)
             if from_src.is_dir():
                 flag = f"{flag[:2]}{from_src}"
-            elif from_root.is_dir():
-                flag = f"{flag[:2]}{from_root}"
+            else:
+                from_root = resolved_path(cfg_root / p)
+                if from_root.is_dir():
+                    flag = f"{flag[:2]}{from_root}"
         resolved.append(flag)
     return resolved
 
@@ -669,16 +679,16 @@ def _docker_include_rewrite(
     roots: list[Path] = []
     for candidate in allowed_roots if allowed_roots is not None else [workdir]:
         with contextlib.suppress(OSError):
-            roots.append(Path(candidate).resolve())
+            roots.append(resolved_path(Path(candidate)))
     mounts: list[tuple[str, str]] = []
     seen_mounts: set[str] = set()
     out: list[str] = []
-    resolved_workdir = workdir.resolve()
+    resolved_workdir = resolved_path(workdir)
     for flag in flags:
         if flag.startswith(("/I", "-I")) and len(flag) > 2:
             d = flag[2:].strip('"').strip("'")
             p = Path(d)
-            resolved_p = p.resolve()
+            resolved_p = resolved_path(p)
             try:
                 rel = resolved_p.relative_to(resolved_workdir)
                 out.append(flag[:2] + rel.as_posix())
@@ -851,8 +861,9 @@ def recompile_url(cfg: ProjectConfig) -> str | None:
     """The recompile service base URL, or None when the local backend applies.
 
     Precedence: when ``REBREW_RECOMPILE_URL`` is **present** in the environment
-    it wins (even if empty — empty forces the local docker backend for one
-    run without editing TOML); otherwise ``[compiler] recompile_url``.
+    it wins (even if empty — empty forces the configured local backend,
+    docker by default, for one run without editing TOML); otherwise
+    ``[compiler] recompile_url``.
     A non-empty value that is not http(s) with a host raises ``ValueError``
     so a typo does not turn into a cryptic HTTP failure.
     """
@@ -1083,7 +1094,11 @@ class RemoteCompiles:
     def begin(self) -> str:
         """Append a recompile call about to be sent; its id goes to :meth:`record`."""
         call = secrets.token_hex(8)
-        self._append(f"+ {call}\n")
+        # Same lock pair as record/close: a begin racing close must either
+        # land before the rename (and be counted) or fail after it, never
+        # open the pre-rename inode and write a line nobody reads.
+        with _REMOTE_LEDGER_LOCK, _ledger_append_lock(self.ledger):
+            self._append(f"+ {call}\n")
         return call
 
     def record(self, call: str, *, outcome: RemoteOutcome, wait_ms: int) -> None:
@@ -1134,14 +1149,21 @@ class RemoteCompiles:
         error path, a finally block) returns the same totals.
         """
         closed = self.ledger.with_name(f"{self.ledger.name}.closed")
-        if not self.ledger.exists() and closed.exists():
+        # Hold the append locks across the rename: record/begin take the
+        # same pair, so a writer either lands its line before the rename
+        # (counted in the totals below) or opens after it and fails on the
+        # missing ledger. Without the lock a record could pass its
+        # already-ended check, then write into the renamed inode after the
+        # totals were read — a billed call silently dropped from the reply.
+        with _REMOTE_LEDGER_LOCK, _ledger_append_lock(self.ledger):
+            if not self.ledger.exists() and closed.exists():
+                return _ledger_totals(closed.read_text(encoding="ascii"))
+            # ``os.replace``, not ``Path.rename``: rename refuses an existing
+            # destination on Windows (a recreated ledger closed twice raises
+            # ``FileExistsError`` there, and silently discards the first
+            # ledger's totals on POSIX). Replace makes both hosts agree.
+            os.replace(self.ledger, closed)
             return _ledger_totals(closed.read_text(encoding="ascii"))
-        # ``os.replace``, not ``Path.rename``: rename refuses an existing
-        # destination on Windows (a recreated ledger closed twice raises
-        # ``FileExistsError`` there, and silently discards the first
-        # ledger's totals on POSIX). Replace makes both hosts agree.
-        os.replace(self.ledger, closed)
-        return _ledger_totals(closed.read_text(encoding="ascii"))
 
     def totals(self) -> dict[str, int]:
         """``{"count", "billed_undelivered", "unsettled", "wait_ms"}`` over every recorded call.
@@ -1302,8 +1324,22 @@ def _shared_recompile_client(timeout: float) -> Any:
             victim = _recompile_clients.pop(next(iter(_recompile_clients)))
             if _recompile_inflight.get(id(victim), 0) > 0:
                 _recompile_retired.append(victim)
+                # Soft cap, like the service gates: a retired client still
+                # held by an in-flight compile is never closed under its
+                # holder (``_recompile_release`` closes it instead); only
+                # an unheld overflow entry is dropped here.
                 while len(_recompile_retired) > _RECOMPILE_RETIRED_MAX:
-                    overflow = _recompile_retired.pop(0)
+                    overflow = next(
+                        (
+                            entry
+                            for entry in _recompile_retired
+                            if _recompile_inflight.get(id(entry), 0) <= 0
+                        ),
+                        None,
+                    )
+                    if overflow is None:
+                        break
+                    _recompile_retired.remove(overflow)
                     _recompile_inflight.pop(id(overflow), None)
                     overflow.close()
             else:
@@ -1318,8 +1354,8 @@ def _shared_recompile_client(timeout: float) -> Any:
 def _recompile_release(client: Any) -> None:
     """Drop one hold; close *client* if eviction already retired it.
 
-    A client the retired cap already closed under its holders is no longer
-    in either registry; releasing it is a no-op, not a second close."""
+    A client no longer in either registry (closed at the atexit sweep)
+    releases as a no-op, not a second close."""
     with _recompile_client_lock:
         key = id(client)
         held = _recompile_inflight.get(key)
@@ -1338,6 +1374,12 @@ def _close_recompile_client() -> None:
         clients = [*_recompile_clients.values(), *_recompile_retired]
         _recompile_clients.clear()
         _recompile_retired.clear()
+        # In-flight holds are keyed by ``id(client)``: dropping the clients
+        # without their counts leaves stale entries a future client whose
+        # ``id`` the allocator reuses would inherit, so eviction would
+        # defer its close as if still held (or a release would drain a
+        # phantom hold). Clear them with the registries, under the lock.
+        _recompile_inflight.clear()
     with contextlib.ExitStack() as cleanup:
         for client in clients:
             cleanup.callback(client.close)
@@ -1465,7 +1507,7 @@ def remote_include_bundle(
     from rebrew.compiler.cache import scan_include_closure
     from rebrew.compiler.recompile_client import RecompileError
 
-    root = Path(cfg.root).resolve()
+    root = resolved_path(Path(cfg.root))
     lead, tail = local_include_order(cfg, src_parent, flags, extra_include_dirs)
     # [compiler] includes outside the project, or in its toolchain layout
     # (``toolchain/``, resolve_msvc_toolchain), is the toolchain's own header
@@ -1474,12 +1516,12 @@ def remote_include_bundle(
     tail = [
         d
         for d in tail
-        if _within((resolved_d := Path(d).resolve()), root)
+        if _within((resolved_d := resolved_path(Path(d))), root)
         and not resolved_d.is_relative_to(toolchain_dir)
     ]
     search = [*lead, *extract_include_dirs(flags), *tail]
     anchor = next(
-        (resolved_lead for d in lead if _within((resolved_lead := Path(d).resolve()), root)),
+        (resolved_lead for d in lead if _within((resolved_lead := resolved_path(Path(d))), root)),
         root,
     )
     msvc = spec is None or spec.flags_style == "msvc"
@@ -1881,10 +1923,15 @@ def _compile_via_recompile(
                 _recompile_release(client)
         finally:
             if remote is not None and call is not None:
+                # Guard before round(): round(inf) raises OverflowError and
+                # round(nan) ValueError inside this finally, masking the
+                # compile outcome; a backwards clock would write a negative
+                # wait the ledger reader drops. Unmeasured reads as 0.
+                waited_ms = (time.monotonic() - waited_from) * 1000.0
                 remote.record(
                     call,
                     outcome=outcome,
-                    wait_ms=round((time.monotonic() - waited_from) * 1000),
+                    wait_ms=round(waited_ms) if math.isfinite(waited_ms) and waited_ms >= 0 else 0,
                 )
     record: dict[str, Any] = {"flags": list(all_flags), "execution": res.execution}
     if bundle is not None:
@@ -2362,7 +2409,7 @@ def compile_to_obj(
         if not in_place:
             return False
         try:
-            return source_path.read_bytes() != source_bytes
+            return not file_bytes_equal(source_path, source_bytes)
         except OSError:
             return True
 
@@ -2498,7 +2545,7 @@ def compile_to_obj(
             obj_file = next(
                 (
                     p
-                    for p in workdir.iterdir()
+                    for p in sorted(workdir.iterdir())
                     if fold_ident(p.suffix) == ".obj" and fold_ident(p.stem) == stem
                 ),
                 obj_file,
@@ -2796,6 +2843,11 @@ _BATCH_OBJ_DIRS: list[Path] = []
 _BATCH_LASTING_DIRS: list[Path] = []
 _BATCH_ATEXIT_REGISTERED = False
 _BATCH_OBJ_DIRS_LOCK = threading.Lock()
+#: Serializes stores into a caller-supplied batch ``image_receipts`` dict:
+#: group workers publish disjoint keys concurrently (see
+#: ``precompile_batch``), and uncoordinated dict stores can lose an entry
+#: when two workers resize the dict at once on a free-threaded interpreter.
+_BATCH_RECEIPTS_LOCK = threading.Lock()
 #: Cap on :data:`_BATCH_OBJ_DIRS`.  Only ``verify`` drains it per pass, so a
 #: long ``rebrew match batch`` or GA run against a runtime that keeps a bind
 #: mount busy past :func:`~rebrew.compiler.temp_dirs.remove_temp_dir`'s retry window
@@ -2887,8 +2939,12 @@ def cleanup_batch_obj_dirs(only: list[Path] | None = None) -> None:
         except OSError:
             remaining.append(path)
     if remaining:
+        # A peer sweep may have removed a claimed dir while this sweep's
+        # remove was still failing busy (duplicate tracking across sweeps):
+        # re-appending it would resurrect a deleted dir in the retry queue.
+        remaining = [p for p in remaining if p.exists()]
         remaining_lasting = [p for p in remaining if p in lasting_pending]
-        if len(remaining) > _BATCH_OBJ_DIRS_MAX:
+        if remaining and len(remaining) > _BATCH_OBJ_DIRS_MAX:
             logging.getLogger(__name__).debug(
                 "%d temp dirs still busy, keeping the newest %d for a later pass",
                 len(remaining),
@@ -3302,7 +3358,14 @@ def precompile_batch(
                 lasting.write_bytes(obj_bytes)
                 lasting_path = str(lasting)
                 if image_receipts is not None and group_receipts:
-                    image_receipts[lasting_path] = group_receipts[0]
+                    # Concurrent group workers each write disjoint
+                    # ``lasting_path`` keys, but a plain dict's store is
+                    # not atomic compound state on a free-threaded
+                    # interpreter: two workers resizing the dict at once
+                    # can lose one entry.  Serialize the merge only;
+                    # the compile above already ran outside any lock.
+                    with _BATCH_RECEIPTS_LOCK:
+                        image_receipts[lasting_path] = group_receipts[0]
                 for e in staged[name]:
                     group_out[id(e)] = lasting_path
                     if cache is None or (group_receipts and group_receipts[0] != admitted):
@@ -3628,12 +3691,12 @@ def compile_and_compare(
         name_to_va: Optional symbol → VA map for DIR32 absolute validation
             (same catalog used by ``rebrew test``).
         section_va: Optional function start VA for precise REL32 validation.
+        toolchain: Per-function toolchain override, passed through to
+            :func:`compile_to_obj`.
         context: Project-supplied declarations to compile with the source
             (:class:`rebrew.compiler.context.CompileContext`); the resulting
             ``CompareResult.context_hash`` records the digest the verdict was
             earned under.
-        toolchain: Per-function toolchain override, passed through to
-            :func:`compile_to_obj`.
         extra_include_dirs: Original source directories for staged candidates,
             passed through to :func:`compile_to_obj` and its cache key.
         _precompiled_obj: Path to an already-built ``.obj`` (verify's batch

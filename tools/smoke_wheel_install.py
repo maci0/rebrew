@@ -28,8 +28,9 @@ from __future__ import annotations
 
 lazy import subprocess
 lazy import sys
+lazy import tomllib
 lazy from importlib.metadata import EntryPoint, PackageNotFoundError, entry_points, version
-lazy from pathlib import Path
+lazy from pathlib import Path, PurePosixPath
 
 DIST_NAME = "rebrew"
 
@@ -76,6 +77,83 @@ def missing_skill_manifests(package: Path) -> list[str]:
         for skill in sorted(root.iterdir())
         if skill.is_dir() and not (skill / SKILL_MANIFEST).is_file()
     ]
+
+
+def _in_package(path: Path, source: Path) -> bool:
+    """True when every directory from *path*'s parent up to *source* is a package."""
+    directory = path.parent
+    while True:
+        if not (directory / "__init__.py").is_file():
+            return False
+        if directory == source:
+            return True
+        directory = directory.parent
+
+
+def _wheel_globs(source: Path) -> tuple[list[str], list[str]]:
+    """(package-data, exclude-package-data) globs from ``pyproject.toml``."""
+    data = tomllib.loads((source.parent.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    return (
+        list(data["tool"]["setuptools"]["package-data"]["rebrew"]),
+        list(data["tool"]["setuptools"]["exclude-package-data"]["rebrew"]),
+    )
+
+
+def declared_installed_files(source: Path) -> set[str]:
+    """Files the wheel rules declare, from ``pyproject.toml`` globs.
+
+    Declared = every ``.py`` under a package directory (setuptools ships
+    modules there) plus every non-``.py`` matching a ``package-data`` glob,
+    minus ``exclude-package-data`` matches. Deriving it from the globs —
+    not from whatever sits in the source tree — is the point: a source
+    glob would declare any new stray source file too, so a file riding
+    into the wheel beside its source twin passed unchecked.
+    """
+    patterns, excluded = _wheel_globs(source)
+    declared: set[str] = set()
+    for path in source.rglob("*"):
+        if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
+            continue
+        rel = PurePosixPath(path.relative_to(source).as_posix())
+        if any(rel.full_match(pattern) for pattern in excluded):
+            continue
+        if path.suffix == ".py":
+            if _in_package(path, source):
+                declared.add(rel.as_posix())
+        elif any(rel.full_match(pattern) for pattern in patterns):
+            declared.add(rel.as_posix())
+    return declared
+
+
+def unexpected_installed_files(package: Path) -> list[str]:
+    """Installed files under *package* the wheel rules do not declare.
+
+    A named-present check passes when a stray test/bench file (or a stale
+    ``build/lib`` copy setuptools carried in) rides into the wheel beside
+    the declared set: the runtime never reads it, so nothing fails on the
+    user's box, but every install pays its bytes. The declared set is
+    :func:`declared_installed_files` (ignored on both sides: an editable
+    install's package directory is the source tree, where contributor
+    ``AGENTS.md`` docs legitimately sit and the exclude rules already drop
+    them, and the wheel test owns the shipped-AGENTS.md ban); anything
+    else on disk is undeclared. ``__pycache__``/``.pyc`` residue from the
+    smoke run itself is ignored.
+    """
+    source = Path(__file__).resolve().parent.parent / "src" / "rebrew"
+    declared = declared_installed_files(source)
+    _, excluded = _wheel_globs(source)
+    installed = set()
+    for p in package.rglob("*"):
+        if not p.is_file() or "__pycache__" in p.parts or p.suffix == ".pyc":
+            continue
+        rel = PurePosixPath(p.relative_to(package).as_posix())
+        # An editable install's package directory is the source tree, where
+        # exclude-package-data docs legitimately sit (the wheel ban on
+        # shipped AGENTS.md is owned by the wheel test, not this diff).
+        if any(rel.full_match(pattern) for pattern in excluded):
+            continue
+        installed.add(rel.as_posix())
+    return [f"unexpected installed file {package / rel}" for rel in sorted(installed - declared)]
 
 
 def _is_ours(ep: EntryPoint) -> bool:
@@ -153,6 +231,7 @@ def check(probe_scripts: bool = True) -> list[str]:
         if not present:
             missing.append(f"missing {kind} {path}")
     missing.extend(f"missing file {path}" for path in missing_skill_manifests(package))
+    missing.extend(unexpected_installed_files(package))
     if probe_scripts:
         missing.extend(unusable_console_scripts())
     return missing

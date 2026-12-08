@@ -35,7 +35,6 @@ from rebrew.cli import (
 )
 from rebrew.theme import TOKENS
 lazy from rebrew.config import ProjectConfig, target_module
-lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_HEX
@@ -183,6 +182,9 @@ def _dot_label(label: str) -> str:
     return label.replace("\\", "\\\\").replace('"', '\\"').replace("\r", " ").replace("\n", " ")
 
 
+_EXTERN_FUNC_CANDIDATE_RE = re.compile(r"\bextern\b[^;]*\(")
+
+
 def _extract_callees(c_path: Path, text: str | None = None) -> list[str]:
     """Extract function names from extern declarations in a .c file.
 
@@ -200,6 +202,13 @@ def _extract_callees(c_path: Path, text: str | None = None) -> list[str]:
             # the graph rather than as an unreadable one.
             log.warning("no callee edges for unreadable source %s: %s", c_path, exc)
             return []
+
+    if (
+        "extern" not in text
+        or "(" not in text
+        or ('"C"' not in text and _EXTERN_FUNC_CANDIDATE_RE.search(text) is None)
+    ):
+        return []
 
     from rebrew.c_syntax.parser import find_extern_function_names
 
@@ -245,6 +254,9 @@ def build_graph(
     reversed_dir: Path,
     cfg: ProjectConfig | None = None,
     dispatch_tables: list[Any] | None = None,
+    *,
+    scanned: list[Path] | None = None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> tuple[dict[str, NodeInfo], list[tuple[str, str]], list[tuple[str, str]]]:
     """Build a call graph from reversed source files.
 
@@ -262,6 +274,10 @@ def build_graph(
             ``rebrew.data.scan.find_dispatch_tables``).  When provided, a virtual
             ``dispatch_0x<VA>`` node is created per table and connected to each
             entry function target via dispatch edges.
+        scanned: Optional pre-walked file list from
+            :func:`rebrew.source.discovery.scan_files` to share across passes.
+        function_entries: Optional preloaded function metadata map to avoid
+            re-reading ``rebrew-functions.toml``.
 
     Returns a ``(nodes, edges, dispatch_edges)`` tuple: *nodes* maps
     node keys to ``NodeInfo`` (``status``, ``va`` — ``None`` when unknown —
@@ -278,51 +294,69 @@ def build_graph(
     file_callers: list[tuple[str, list[str]]] = []
 
     # Single pass: collect all reversed functions and cache file text.
-    # Uses read_source_bindings to capture every annotation in multi-function files.
-    from rebrew.utils import rel_display_path
+    # Uses iter_source_bindings(inventory_only=True) first so files belonging to
+    # other targets in a multi-target tree are skipped without disk reads or AST parses.
+    from rebrew.c_syntax.parser import find_variable_roles
+    from rebrew.metadata.bindings import (
+        iter_source_bindings,
+        library_bindings_for_file,
+        library_inventory_bindings,
+        min_valid_va_for,
+    )
+    from rebrew.source.discovery import iter_library_headers
+    from rebrew.utils import read_source_text, rel_display_path
 
     # Both loops below visit a whole tree; resolve the store root and module
     # once instead of per source and per library header.
     metadata_dir = cfg.metadata_dir if cfg else None
     target = target_module(cfg)
     project_root = getattr(cfg, "root", None)
-    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None
-    if metadata_dir is not None:
+    if function_entries is None and metadata_dir is not None:
         from rebrew.metadata.functions import load_metadata
 
-        function_entries = load_metadata(metadata_dir, deepcopy=False)
+        function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
 
-    for cfile in iter_sources(reversed_dir, cfg):
-        rel_name = rel_display_path(cfile, reversed_dir)
-        # Read file once; read_source_text already caches recently-read file
-        # text process-wide, so a second read for annotation parsing below
-        # does not re-read from disk.  A per-call dict here would retain
-        # every source's text until build_graph returned, which for a large
-        # reversed tree duplicates the process cache and peaks at ~2x the tree.
+    from rebrew.source.discovery import scan_files
+    from rebrew.utils import posix_child, resolved_path
+
+    if scanned is None:
+        scanned = scan_files(reversed_dir)
+    reversed_root_str = str(resolved_path(reversed_dir))
+    sources = iter_sources(reversed_dir, cfg, scanned=scanned)
+    for cfile, annos in iter_source_bindings(
+        sources,
+        target=target,
+        metadata_dir=metadata_dir,
+        project_root=project_root,
+        inventory_only=True,
+        function_entries=function_entries,
+        include_evidence=False,
+    ):
+        fn_annos = [entry for entry in annos if not entry.is_data]
+        if not fn_annos:
+            continue
+        rel_name = posix_child(str(cfile), reversed_root_str) or rel_display_path(
+            cfile, reversed_dir
+        )
         try:
-            from rebrew.utils import read_source_text
-
             text = read_source_text(cfile)[0]
         except OSError as exc:
             log.warning("skipping unreadable source %s: %s", cfile, exc)
             continue
-        from rebrew.c_syntax.parser import find_c_function_definitions, find_variable_roles
 
-        lines_by_name = dict(find_c_function_definitions(text))
         externs = _extract_callees(cfile, text)
+        lines_by_name: dict[str, int] = {}
         function_uses: dict[int, set[str]] = {}
         global_uses: set[str] = set()
-        find_variable_roles(text, function_uses=function_uses, global_uses=global_uses)
-        for entry in read_source_bindings(
-            cfile,
-            target_name=target,
-            metadata_dir=metadata_dir,
-            project_root=project_root,
-            function_entries=function_entries,
-        ):
-            if entry.is_data:
-                continue
+        if externs:
+            find_variable_roles(
+                text,
+                function_uses=function_uses,
+                global_uses=global_uses,
+                function_lines=lines_by_name,
+            )
 
+        for entry in fn_annos:
             key = _func_key(entry, cfile.stem)
             label = _func_label(entry, cfile.stem)
             nodes[key] = {
@@ -334,12 +368,20 @@ def build_graph(
             }
             # Every spelling of the symbol resolves to this node
             _register_spellings(name_lookup, label, key)
-            line = lines_by_name.get(entry.name)
-            if line is not None:
-                uses = global_uses | function_uses.get(line, set())
-                callees = [name for name in externs if name in uses]
+            if not externs:
+                callees: list[str] = []
             else:
-                callees = externs
+                line = lines_by_name.get(entry.name)
+                if line is not None:
+                    fn_uses = function_uses.get(line)
+                    if fn_uses:
+                        callees = [
+                            name for name in externs if name in global_uses or name in fn_uses
+                        ]
+                    else:
+                        callees = [name for name in externs if name in global_uses]
+                else:
+                    callees = externs
             file_callers.append((key, callees))
 
     # library_*.h entries (rebrew library identify / rebrew library crt-match --fix-source) are
@@ -347,17 +389,17 @@ def build_graph(
     # must show them too.  Library rows need library_bindings_for_file with no
     # target filter (the source binding reader scopes rows to the active
     # target's module), and headers carry no bodies, so only nodes are added.
-    from rebrew.metadata.bindings import (
-        library_bindings_for_file,
-        library_inventory_bindings,
-        min_valid_va_for,
-    )
-    from rebrew.source.discovery import iter_library_headers
-
-    for header in iter_library_headers(reversed_dir, cfg):
+    min_va = min_valid_va_for(cfg)
+    for header in iter_library_headers(reversed_dir, cfg, scanned=scanned):
         header_rel = rel_display_path(header, reversed_dir)
-        for entry in library_bindings_for_file(header, metadata_dir=metadata_dir):
-            if entry.va < min_valid_va_for(cfg):
+        for entry in library_bindings_for_file(
+            header,
+            metadata_dir=metadata_dir,
+            function_entries=function_entries,
+            inventory_only=True,
+            project_root=project_root,
+        ):
+            if entry.va < min_va:
                 continue
             key = _func_key(entry, header.stem)
             label = _func_label(entry, header.stem)
@@ -371,8 +413,10 @@ def build_graph(
             _register_spellings(name_lookup, label, key)
 
     if metadata_dir is not None:
-        for entry in library_inventory_bindings(metadata_dir, reversed_dir):
-            if entry.va < min_valid_va_for(cfg):
+        for entry in library_inventory_bindings(
+            metadata_dir, reversed_dir, function_entries=function_entries
+        ):
+            if entry.va < min_va:
                 continue
             key = _func_key(entry, Path(entry.filepath).stem or "library")
             if key in nodes:
@@ -586,14 +630,12 @@ def render_mermaid(
 
     lines.append("")
 
-    # Direct call edges (solid)
     for caller, callee in edges:
         key = (_sanitize_id(caller), _sanitize_id(callee))
         if key not in seen_edges:
             seen_edges.add(key)
             lines.append(f"    {key[0]} --> {key[1]}")
 
-    # Dispatch edges (dashed)
     for caller, callee in dispatch_edges or []:
         key = (_sanitize_id(caller), _sanitize_id(callee))
         if key not in seen_edges:
@@ -703,7 +745,6 @@ def render_summary(
         if len(leaves) > 10:
             lines.append(f"  ... and {len(leaves) - 10} more")
 
-    # Find blocking unreversed (called by many)
     callee_counts: dict[str, int] = {}
     for _, callee in all_edges:
         callee_info = nodes.get(callee)

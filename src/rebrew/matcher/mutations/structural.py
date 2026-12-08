@@ -42,13 +42,16 @@ lazy from rebrew.matcher.mutations.runtime import (
     cap_bytes,
     capture,
     case_value_text,
+    decode_changed,
     find_function_body_insert_pos,
     first_caps,
+    grouped_bytes,
     operand_bytes,
     pick_match,
     query_cursor,
     under_postfix,
 )
+lazy from rebrew.utils import parse_c_integer_literal
 
 # --- Control flow & branch inversion ---
 
@@ -66,15 +69,9 @@ def mut_while_to_goto_loop(s: str, rng: random.Random) -> str | None:
               ;
     """
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_WHILE_LOOP)
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_WHILE_LOOP, rng)
+    if caps is None:
         return None
-
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
 
     cond = b_source[caps["cond"].start_byte : caps["cond"].end_byte]
     body_node = caps["body"]
@@ -185,9 +182,7 @@ def mut_scope_variable(s: str, rng: random.Random) -> str | None:
     d1_text = b_source[d1.start_byte : d1.end_byte]
     next_text = b_source[next_stmt.start_byte : next_stmt.end_byte]
 
-    # Wrap both in a bare block
     replacement = b"{\n        " + d1_text + b"\n        " + next_text + b"\n    }"
-
     result = b_source[: d1.start_byte] + replacement + b_source[next_stmt.end_byte :]
     return decode_source(result)
 
@@ -209,11 +204,7 @@ def mut_array_to_ptr_arith(s: str, rng: random.Random) -> str | None:
         deref = b"*(" + arr + b" + " + idx + b")"
         return b"(" + deref + b")" if under_postfix(captures["expr"]) else deref
 
-    res = apply_query_once(b_source, QUERY_ARRAY_INDEX, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_ARRAY_INDEX, _repl, rng), s)
 
 
 def mut_ptr_arith_to_array(s: str, rng: random.Random) -> str | None:
@@ -225,11 +216,7 @@ def mut_ptr_arith_to_array(s: str, rng: random.Random) -> str | None:
         idx = cap_bytes(b_source, captures, "idx")
         return ptr + b"[" + idx + b"]"
 
-    res = apply_query_once(b_source, QUERY_DEREF_PTR_ADD, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_DEREF_PTR_ADD, _repl, rng), s)
 
 
 def mut_decouple_index_math(s: str, rng: random.Random) -> str | None:
@@ -243,15 +230,10 @@ def mut_decouple_index_math(s: str, rng: random.Random) -> str | None:
     a lea.
     """
     b_source = encode_source(s)
-    tree = parse_c_ast(b_source)
-    cursor = query_cursor(QUERY_SUBSCRIPT_SCALED)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_SUBSCRIPT_SCALED, rng)
+    if caps is None:
         return None
 
-    _, captures = rng.choice(matches)
-    caps = first_caps(captures)
     expr = caps["expr"]
 
     arr = b_source[caps["arr"].start_byte : caps["arr"].end_byte]
@@ -292,15 +274,9 @@ def mut_preinit_byte_load(s: str, rng: random.Random) -> str | None:
     MSVC6 emits xor eax, eax + mov al, [mem] instead of movzx.
     """
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_BYTE_TYPE_DECL)
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_BYTE_TYPE_DECL, rng)
+    if caps is None:
         return None
-
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
 
     var = b_source[caps["var"].start_byte : caps["var"].end_byte]
     init_expr = b_source[caps["init"].start_byte : caps["init"].end_byte]
@@ -337,11 +313,7 @@ def mut_cast_to_bitmask(s: str, rng: random.Random) -> str | None:
             return cap_bytes(b_source, captures, "expr")
         return b"((" + val + b") & " + mask + b")"
 
-    res = apply_query_once(b_source, QUERY_BYTE_CAST, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_BYTE_CAST, _repl, rng), s)
 
 
 # --- Register pressure fuzzing ---
@@ -524,12 +496,33 @@ def _pick_switch_caps(tree: ts.Tree, rng: random.Random) -> dict[str, Any] | Non
     return caps
 
 
+#: Expressions that may change state, so evaluating one twice is not evaluating it once.
+_SIDE_EFFECT_TYPES = frozenset(
+    {"call_expression", "assignment_expression", "update_expression", "comma_expression"}
+)
+
+
+def _may_have_side_effects(node: ts.Node) -> bool:
+    """True when *node* or any subexpression may change state (a call counts)."""
+    return node.type in _SIDE_EFFECT_TYPES or any(
+        _may_have_side_effects(child) for child in node.named_children
+    )
+
+
+def _ends_case(case_node: ts.Node) -> bool:
+    """True when the ``case_statement``'s last statement leaves the switch (no fallthrough)."""
+    last = case_node.named_children[-1] if case_node.named_children else None
+    return last is not None and last.type in ("break_statement", "return_statement")
+
+
 def mut_reorder_switch_cases(s: str, rng: random.Random) -> str | None:
     """Swap two case clauses within a switch statement.
 
     MSVC6 generates comparison chains for sparse case values (e.g. Windows
     message IDs) in **source order**.  Reordering cases directly changes
-    the cmp/je/jne branch tree layout.
+    the cmp/je/jne branch tree layout.  Returns None when either clause
+    falls through or is reached by a fallthrough: moving it would change
+    what its value runs.
     """
     b_source = encode_source(s)
     tree = parse_c_ast(b_source)
@@ -539,11 +532,8 @@ def mut_reorder_switch_cases(s: str, rng: random.Random) -> str | None:
 
     body_node = caps["body"][0]
 
-    case_nodes = [
-        c
-        for c in body_node.children
-        if c.type == "case_statement" and c.children and c.children[0].type == "case"
-    ]
+    clauses = [c for c in body_node.children if c.type == "case_statement"]
+    case_nodes = [c for c in clauses if c.children and c.children[0].type == "case"]
     if len(case_nodes) < 2:
         return None
 
@@ -552,6 +542,10 @@ def mut_reorder_switch_cases(s: str, rng: random.Random) -> str | None:
     n2 = case_nodes[j]
     if n1.start_byte > n2.start_byte:
         n1, n2 = n2, n1
+    for node in (n1, n2):
+        at = clauses.index(node)
+        if not _ends_case(node) or (at > 0 and not _ends_case(clauses[at - 1])):
+            return None
 
     n1_text = b_source[n1.start_byte : n1.end_byte]
     n2_text = b_source[n2.start_byte : n2.end_byte]
@@ -572,7 +566,8 @@ def mut_switch_to_if_chain(s: str, rng: random.Random) -> str | None:
     MSVC6 generates fundamentally different code for if/else if vs switch:
     switch uses a comparison chain with subtraction-based dispatch;
     if/else if uses direct comparisons.  This mutation explores that
-    alternate codegen path.
+    alternate codegen path.  Returns None when the condition may have side
+    effects: the chain evaluates it once per comparison.
     """
     b_source = encode_source(s)
     tree = parse_c_ast(b_source)
@@ -584,7 +579,11 @@ def mut_switch_to_if_chain(s: str, rng: random.Random) -> str | None:
     cond_node = caps["cond"][0]
     body_node = caps["body"][0]
 
-    cond_text = b_source[cond_node.start_byte + 1 : cond_node.end_byte - 1].strip()
+    cond = cond_node.named_children[0]
+    # The rewrite evaluates the condition once per comparison.
+    if _may_have_side_effects(cond):
+        return None
+    cond_text = grouped_bytes(b_source, cond)
 
     def _case_body(case_node: ts.Node) -> bytes:
         body_parts = []
@@ -648,7 +647,10 @@ def mut_split_switch(s: str, rng: random.Random) -> str | None:
 
     This forces a two-level dispatch which can match binaries where the
     original code used nested message handling or where MSVC6 internally
-    split the comparison tree at a different pivot.
+    split the comparison tree at a different pivot.  The default goes into
+    both halves.  Returns None unless the case values are integer literals in
+    ascending order and no case falls through across the split or into or
+    out of the default, or when the condition may have side effects.
     """
     b_source = encode_source(s)
     tree = parse_c_ast(b_source)
@@ -660,16 +662,23 @@ def mut_split_switch(s: str, rng: random.Random) -> str | None:
     cond_node = caps["cond"][0]
     body_node = caps["body"][0]
 
-    cond_text = b_source[cond_node.start_byte + 1 : cond_node.end_byte - 1].strip()
+    cond = cond_node.named_children[0]
+    # The rewrite evaluates the condition once per comparison.
+    if _may_have_side_effects(cond):
+        return None
+    cond_text = grouped_bytes(b_source, cond)
+    switch_head = b"switch " + b_source[cond_node.start_byte : cond_node.end_byte]
 
-    case_nodes = []
-    default_text: bytes | None = None
+    case_nodes: list[ts.Node] = []
+    default_node: ts.Node | None = None
+    before_default: ts.Node | None = None
     for child in body_node.children:
         if child.type != "case_statement":
             continue
         is_default = child.children and child.children[0].type == "default"
         if is_default:
-            default_text = b_source[child.start_byte : child.end_byte]
+            default_node = child
+            before_default = case_nodes[-1] if case_nodes else None
         else:
             case_nodes.append(child)
 
@@ -677,28 +686,44 @@ def mut_split_switch(s: str, rng: random.Random) -> str | None:
     if len(case_nodes) < 3:
         return None
 
+    # The ``<=`` pivot holds only for integer case values in ascending order.
+    texts: list[bytes] = []
+    values: list[int] = []
+    for case in case_nodes:
+        text = case_value_text(b_source, case) or b""
+        try:
+            values.append(parse_c_integer_literal(decode_source(text).strip("()")))
+        except ValueError:
+            return None
+        texts.append(text)
+    if values != sorted(set(values)):
+        return None
+
     split_idx = rng.randint(1, len(case_nodes) - 1)
     left_cases = case_nodes[:split_idx]
     right_cases = case_nodes[split_idx:]
-
-    pivot_val = case_value_text(b_source, left_cases[-1])
-    if pivot_val is None:
+    # A fallthrough across the split, or into or out of a moved default, loses its target.
+    if not _ends_case(left_cases[-1]):
         return None
 
     left_body = b"\n    ".join(b_source[c.start_byte : c.end_byte] for c in left_cases)
     right_body = b"\n    ".join(b_source[c.start_byte : c.end_byte] for c in right_cases)
 
-    if default_text is not None:
-        if rng.random() < 0.5:
-            left_body += b"\n    " + default_text
-        else:
-            right_body += b"\n    " + default_text
+    if default_node is not None:
+        if not _ends_case(default_node) or (
+            before_default is not None and not _ends_case(before_default)
+        ):
+            return None
+        # Values on either side of the pivot that match no case still reach the default.
+        default_text = b_source[default_node.start_byte : default_node.end_byte]
+        left_body += b"\n    " + default_text
+        right_body += b"\n    " + default_text
 
     replacement = (
-        b"if (" + cond_text + b" <= " + pivot_val + b") {\n"
-        b"    switch (" + cond_text + b") {\n    " + left_body + b"\n    }\n"
+        b"if (" + cond_text + b" <= " + texts[split_idx - 1] + b") {\n"
+        b"    " + switch_head + b" {\n    " + left_body + b"\n    }\n"
         b"} else {\n"
-        b"    switch (" + cond_text + b") {\n    " + right_body + b"\n    }\n"
+        b"    " + switch_head + b" {\n    " + right_body + b"\n    }\n"
         b"}"
     )
 
@@ -1202,21 +1227,16 @@ def mut_ternary_lift_constant(s: str, rng: random.Random) -> str | None:
         op = binary.child_by_field_name("operator")
         if left is None or right is None or op is None:
             continue
+        arm = decode_source(grouped_bytes(b_source, consequence))
+        op_txt = _node_text(op, b_source)
+        # Operand order is kept: ``K - p`` is not ``p - K``.
         if left.start_byte == paren.start_byte:
-            other = right
+            combined = f"({arm} {op_txt} {_node_text(right, b_source)})"
         elif right.start_byte == paren.start_byte:
-            other = left
+            combined = f"({_node_text(left, b_source)} {op_txt} {arm})"
         else:
             continue
-        candidates.append(
-            (
-                binary,
-                _node_text(condition, b_source),
-                _node_text(op, b_source),
-                f"({_node_text(other, b_source)} {_node_text(op, b_source)} "
-                f"{_node_text(consequence, b_source)})",
-            )
-        )
+        candidates.append((binary, _node_text(condition, b_source), op_txt, combined))
 
     if not candidates:
         return None

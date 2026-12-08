@@ -1,7 +1,7 @@
 """Little-endian Xtensa ELF32 RELA decoding and exact operand relocation.
 
-LIEF owns the ELF layout and symbols but currently loses Xtensa relocation
-kinds. Read only the standard RELA entries from its section contents.
+LIEF owns the ELF layout and symbols but loses Xtensa relocation kinds,
+so only the standard RELA entries are read from its section contents.
 """
 
 from __future__ import annotations
@@ -86,6 +86,14 @@ def apply_xtensa_relocation(
         return
     if kind != 20:
         raise NotImplementedError(f"unsupported Xtensa relocation type {kind}")
+    # Reject a mixed low-nibble word before dispatch: an L32R opcode (low
+    # nibble 1) whose next bits also carry the CALL sub-opcode (bits 4-5 ==
+    # 01) decodes as neither form; dispatching on the nibble alone would
+    # rewrite it as L32R, silently corrupting the instruction. J words
+    # (low 6 bits 0b000110) are checked below by their full 6-bit field.
+    low6 = buf[offset] & 0x3F
+    if low6 & 0xF == 1 and (low6 >> 4) & 0x3 == 1:
+        raise NotImplementedError("unsupported Xtensa SLOT0 instruction; use the core-aware linker")
     word = int.from_bytes(buf[offset : offset + 3], "little")
     pc = section_va + offset
     if word & 15 == 1:  # L32R: aligned PC plus (0xffff0000 | imm16) << 2.

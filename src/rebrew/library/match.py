@@ -154,6 +154,41 @@ def _equal_under_mask(data: bytes, body: bytes, masked: set[int]) -> bool:
     return all(i in masked for i in compress(count(), map(ne, data, body, strict=False)))
 
 
+def _record_match(
+    matches: list[tuple[str, str]],
+    seen: set[tuple[str, str]],
+    candidate: tuple[str, str],
+) -> None:
+    if candidate not in seen:
+        seen.add(candidate)
+        matches.append(candidate)
+
+
+def _matches_fixed(
+    body: bytes,
+    relocs: set[int],
+    data: bytes,
+    d0: int,
+    d1: int,
+    min_fixed: float,
+) -> bool:
+    """True when *data* equals *body* under *relocs* with enough fixed bytes.
+
+    Only reloc offsets inside the compared window mask a byte here; relocs
+    past ``len(data)`` (a longer library body) must not make the
+    mostly-relocation guard stricter than the comparison itself.
+    """
+    if (d0 >= 0 and body[0] != d0 and 0 not in relocs) or (
+        d1 >= 0 and body[1] != d1 and 1 not in relocs
+    ):
+        return False
+    if not _equal_under_mask(data, body, relocs):
+        return False
+    fixed_count = len(data) - sum(1 for i in relocs if 0 <= i < len(data))
+    # A mostly-relocation table trivially matches anything.
+    return fixed_count >= min_fixed
+
+
 def match_bytes(
     index: Index,
     data: bytes,
@@ -168,29 +203,22 @@ def match_bytes(
     """
     matches: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
-    if len(data) < min_bytes:
+    n_data = len(data)
+    if n_data < min_bytes:
         return matches
+    d0 = data[0] if n_data >= 1 else -1
+    d1 = data[1] if n_data >= 2 else -1
+    min_fixed = min_fixed_fraction * n_data
     for sym, entries in index.items():
         for obj_name, body, relocs in entries:
-            if len(body) < len(data):
+            if len(body) < n_data:
                 continue
             if not relocs:
-                if body[: len(data)] == data and (sym, obj_name) not in seen:
-                    seen.add((sym, obj_name))
-                    matches.append((sym, obj_name))
+                if body[:n_data] == data:
+                    _record_match(matches, seen, (sym, obj_name))
                 continue
-            # Only reloc offsets inside the compared window mask a byte here;
-            # relocs past len(data) (a longer library body) must not make the
-            # mostly-relocation guard stricter than the comparison itself.
-            if not _equal_under_mask(data, body, relocs):
-                continue
-            fixed_count = len(data) - sum(1 for i in relocs if 0 <= i < len(data))
-            if fixed_count < min_fixed_fraction * len(data):
-                continue  # a mostly-relocation table trivially matches anything
-            candidate = (sym, obj_name)
-            if candidate not in seen:
-                seen.add(candidate)
-                matches.append(candidate)
+            if _matches_fixed(body, relocs, data, d0, d1, min_fixed):
+                _record_match(matches, seen, (sym, obj_name))
     return matches
 
 
@@ -202,29 +230,46 @@ def match_complete_body(
     min_fixed_fraction: float = MIN_FIXED_FRACTION,
 ) -> list[tuple[str, str]]:
     """Match a native extent against a complete object span, allowing alignment padding."""
-    bounded: Index = {}
+    n_data = len(data)
+    if n_data < min_bytes:
+        return []
+    matches: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    d0 = data[0] if n_data >= 1 else -1
+    d1 = data[1] if n_data >= 2 else -1
+    min_fixed = min_fixed_fraction * n_data
     for sym, entries in index.items():
         for obj, body, relocs in entries:
-            tail = body[len(data) :]
-            if len(body) < len(data) or len(tail) > 15:
+            blen = len(body)
+            if blen < n_data or blen - n_data > 15:
                 continue
-            if any(byte not in (0x90, 0xCC) for byte in tail):
+            if blen > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
                 continue
-            if any(i >= len(data) for i in relocs):
+            if relocs and any(i >= n_data for i in relocs):
                 continue
-            bounded.setdefault(sym, []).append((obj, body, relocs))
-    return match_bytes(bounded, data, min_bytes=min_bytes, min_fixed_fraction=min_fixed_fraction)
+            if not relocs:
+                if body[:n_data] == data:
+                    _record_match(matches, seen, (sym, obj))
+                continue
+            if _matches_fixed(body, relocs, data, d0, d1, min_fixed):
+                _record_match(matches, seen, (sym, obj))
+    return matches
 
 
 def native_sizes(cfg: Any) -> dict[int, int]:
     """Return positive extents from the configured discovery inventory."""
     from rebrew.catalog.loaders import cached_function_by_va
 
-    return {
-        va: int(entry["size"])
-        for va, entry in cached_function_by_va(cfg).items()
-        if int(entry["size"]) > 0
-    }
+    # try_parse_int, not int(): int(12.9) truncates the extent onto a
+    # shorter body, int(True) invents size 1, int(inf) raises.
+    from rebrew.utils import try_parse_int
+
+    sizes: dict[int, int] = {}
+    for va, entry in cached_function_by_va(cfg).items():
+        size = try_parse_int(entry["size"])
+        if size is not None and size > 0:
+            sizes[va] = size
+    return sizes
 
 
 def match_leading_body(index: Index, data: bytes) -> list[tuple[str, str]]:
@@ -276,12 +321,20 @@ def resolve_native_callees(
     provider. Missing callees, aliases, self-calls and unavailable native bytes
     remain unresolved. No identity or verdict is written.
     """
+    needed_owners = {owner for _, owner in matches}
+    needed_archives = {owner.split(":", 1)[0] for owner in needed_owners if ":" in owner}
     contents: dict[str, list[bytes]] = {}
     for archive in archives:
+        if archive.name not in needed_archives:
+            continue
+        prefix = f"{archive.name}:"
         for member, data in parse_archive(str(archive)):
-            contents.setdefault(f"{archive.name}:{member}", []).append(data)
+            key = f"{prefix}{member}"
+            if key in needed_owners:
+                contents.setdefault(key, []).append(data)
     for path in objects:
-        contents.setdefault(path.name, []).append(path.read_bytes())
+        if path.name in needed_owners:
+            contents.setdefault(path.name, []).append(path.read_bytes())
     kept: list[tuple[str, str]] = []
     evidence: list[dict[str, Any]] = []
     for symbol, owner in matches:
@@ -418,10 +471,27 @@ def _findings(
     cfg: Any, index: Index, allow: set[int]
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     from rebrew.catalog.loaders import scan_reversed_dir
+    from rebrew.formats.binary_loader import (
+        extract_bytes_at_va,
+        load_binary,
+    )
+    from rebrew.formats.binary_loader import (
+        extract_raw_bytes as _real_extract_raw_bytes,
+    )
 
     found: list[dict[str, Any]] = []
     unchecked: list[dict[str, str]] = []
     sizes = native_sizes(cfg)
+    by_len: dict[int, list[tuple[str, str, bytes, set[int]]]] = {}
+    for sym, entries in index.items():
+        for obj, body, relocs in entries:
+            by_len.setdefault(len(body), []).append((sym, obj, body, relocs))
+    binary_info = None
+    if extract_raw_bytes is _real_extract_raw_bytes:
+        try:
+            binary_info = load_binary(cfg.target_binary)
+        except Exception:
+            binary_info = None
     for entry in scan_reversed_dir(cfg.reversed_dir, cfg=cfg):
         module = getattr(entry, "module", "") or ""
         address = getattr(entry, "va", None)
@@ -440,7 +510,13 @@ def _findings(
                     {"module": module, "va": f"0x{va:08x}", "reason": "no native inventory extent"}
                 )
                 continue
-            data = extract_raw_bytes(cfg.target_binary, va, size)
+            if binary_info is not None:
+                extracted = extract_bytes_at_va(binary_info, va, size)
+                if extracted is None:
+                    raise ValueError(f"VA 0x{va:08x} ({size} bytes) not found in binary")
+                data = extracted
+            else:
+                data = extract_raw_bytes(cfg.target_binary, va, size)
         except Exception as exc:
             unchecked.append(
                 {
@@ -450,7 +526,28 @@ def _findings(
                 }
             )
             continue
-        hit = match_complete_body(index, data)
+        n_data = len(data)
+        hit: list[tuple[str, str]] = []
+        if n_data >= MIN_BYTES:
+            seen_hits: set[tuple[str, str]] = set()
+            d0 = data[0] if n_data >= 1 else -1
+            d1 = data[1] if n_data >= 2 else -1
+            min_fixed = MIN_FIXED_FRACTION * n_data
+            for blen in range(n_data, n_data + 16):
+                bucket = by_len.get(blen)
+                if not bucket:
+                    continue
+                for sym, obj, body, relocs in bucket:
+                    if blen > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
+                        continue
+                    if relocs and any(i >= n_data for i in relocs):
+                        continue
+                    if not relocs:
+                        if body[:n_data] == data:
+                            _record_match(hit, seen_hits, (sym, obj))
+                        continue
+                    if _matches_fixed(body, relocs, data, d0, d1, min_fixed):
+                        _record_match(hit, seen_hits, (sym, obj))
         if hit:
             found.append(
                 {

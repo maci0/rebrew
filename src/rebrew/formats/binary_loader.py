@@ -34,7 +34,6 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, overload
 lazy import hashlib
 lazy import importlib.metadata
 lazy import io
-lazy import json
 lazy from contextvars import Token
 lazy from dataclasses import asdict
 
@@ -60,8 +59,12 @@ _LIEF_LOGGING_LOCK = threading.Lock()
 # extent walk runs per function over whole sections in long-lived worker
 # pools; a per-thread cache elides repeated constructor calls (each
 # ``cs_open`` is a native handle closed only by GC) without handle races.
-# Bounded by distinct (arch, mode) pairs — a handful per thread.
+# This is the one shared table behind :func:`capstone_handle`: the binary,
+# scoring and format layers each kept a table of their own, so a thread
+# paid one native construction per layer and the tables evicted
+# independently.  Bounded oldest-first; a victim is rebuilt on demand.
 _extent_disassemblers = threading.local()
+_CAPSTONE_HANDLE_MAX = 16
 
 
 def __getattr__(name: str) -> Any:
@@ -180,12 +183,16 @@ def decode_binary_name(raw: str | bytes) -> str:
     writers mangle or reject them, so each is rewritten to the Latin-1
     character for the original byte before the name matches or is stored.
     """
-    if not isinstance(raw, bytes):
-        return "".join(
-            char if not 0xDC80 <= (code := ord(char)) <= 0xDCFF else chr(code - 0xDC00)
-            for char in str(raw)
-        )
-    return raw.decode(detect_source_encoding(raw))
+    if isinstance(raw, bytes):
+        if raw.isascii():
+            return raw.decode("ascii")
+        return raw.decode(detect_source_encoding(raw))
+    text = raw if type(raw) is str else str(raw)
+    if text.isascii():
+        return text
+    return "".join(
+        char if not 0xDC80 <= (code := ord(char)) <= 0xDCFF else chr(code - 0xDC00) for char in text
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -207,7 +214,7 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
     text_size = 0
     text_raw_offset = 0
     exec_flag = lief.PE.Section.CHARACTERISTICS.MEM_EXECUTE
-    exec_names: list[str] = []
+    exec_sections: list[SectionInfo] = []
 
     for section in binary.sections:
         name = decode_binary_name(section.name).rstrip("\x00")
@@ -217,7 +224,7 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
         raw_size = section.sizeof_raw_data
         is_code = section.has_characteristic(exec_flag)
 
-        sections[name] = SectionInfo(
+        info = SectionInfo(
             name=name,
             va=va,
             size=vsize,
@@ -226,21 +233,26 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
             is_code=is_code,
         )
         if is_code:
-            exec_names.append(name)
+            exec_sections.append(info)
+        # An all-NUL name stays out of the name-keyed map, as in _load_elf;
+        # an executable one can still back the `.text` alias below.
+        if not name:
+            continue
+        sections[name] = info
 
         if name == ".text":
             text_va = va
             text_size = vsize
             text_raw_offset = raw_offset
 
-    if ".text" not in sections and exec_names:
+    if ".text" not in sections and exec_sections:
         # Borland, Delphi and Watcom name their code section `CODE` or
         # `text`, not `.text`.  Without the alias below they keep
         # `text_va == image_base` and `text_size == 0`, and every consumer
         # that reads those (the FLIRT scan, the jump-table probe behind
         # `_resolve_canonical_size`) sees an empty code region.  The ELF
         # loader already aliases the largest executable section the same way.
-        best = max((sections[name] for name in exec_names), key=lambda sec: sec.size)
+        best = max(exec_sections, key=lambda sec: sec.size)
         sections[".text"] = _text_alias(best)
         text_va, text_size, text_raw_offset = best.va, best.size, best.file_offset
 
@@ -628,8 +640,10 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
 
     Args:
         path: Path to the binary file.
-        fmt: Format hint -- ``"pe"``, ``"elf"``, ``"macho"``, or ``"auto"``
-             (LIEF auto-detects from file headers).
+        fmt: Format hint -- ``"pe"``, ``"elf"``, ``"macho"``, ``"ne"``,
+             ``"mz"``, or ``"auto"``. NE and MZ files are parsed natively
+             (16-bit); the rest go through LIEF, which auto-detects from
+             file headers under ``"auto"``.
 
     Raises:
         FileNotFoundError: If the file does not exist.
@@ -904,10 +918,13 @@ def _extractor_identity() -> str:
         with _extractor_digest_lock:
             if _extractor_digest is None:
                 digest = hashlib.sha256()
-                digest.update(Path(__file__).read_bytes())
                 from rebrew.formats import binary_model
 
-                digest.update(Path(binary_model.__file__).read_bytes())
+                for module_file in (__file__, binary_model.__file__):
+                    # Chunked read: read_bytes() pinned each module whole.
+                    with Path(module_file).open("rb") as stream:
+                        for chunk in iter(lambda: stream.read(1 << 20), b""):
+                            digest.update(chunk)
                 _extractor_digest = digest.hexdigest()
     return _extractor_digest
 
@@ -952,10 +969,10 @@ def _load_regular(path: Path, fmt: str, resolved: str, size: int) -> BinaryInfo:
     # while LIEF runs. A cache miss uses the original LIEF format selection.
     info = _parse_regular(path, fmt, data)
     if info.format == "pe":
+        import msgspec
+
         layout = asdict(info)
-        payload = json.dumps([key, {name: layout[name] for name in _PE_LAYOUT_FIELDS}]).encode(
-            "utf-8"
-        )
+        payload = msgspec.json.encode([key, {name: layout[name] for name in _PE_LAYOUT_FIELDS}])
         if len(payload) + 32 <= _PE_LAYOUT_CACHE_LIMIT:
             with contextlib.suppress(OSError):
                 atomic_write_bytes(
@@ -967,12 +984,14 @@ def _load_regular(path: Path, fmt: str, resolved: str, size: int) -> BinaryInfo:
 def _read_pe_layout(entry: Path, key: list[str], path: Path) -> BinaryInfo | None:
     """Decode a complete, checksummed cache entry or force a fresh parse."""
     try:
+        import msgspec
+
         with entry.open("rb") as stream:
             blob = stream.read(_PE_LAYOUT_CACHE_LIMIT + 1)
         checksum, payload = blob[:32], blob[32:]
         if len(blob) > _PE_LAYOUT_CACHE_LIMIT or checksum != hashlib.sha256(payload).digest():
             return None
-        stored_key, layout = json.loads(payload)
+        stored_key, layout = msgspec.json.decode(payload)
         if (
             stored_key != key
             or not isinstance(layout, dict)
@@ -1176,6 +1195,8 @@ def extract_bytes_many(binary_path: Path, requests: list[tuple[int, int]]) -> li
 def function_extent_from_disasm(
     binary_path: Path | str, va: int, max_size: int = 65536
 ) -> int | None: ...
+
+
 @overload
 def function_extent_from_disasm(
     binary_path: Path | str, va: int, max_size: int = 65536, *, with_kind: Literal[True]
@@ -1237,6 +1258,36 @@ def function_extent_from_disasm(
     return function_extent_from_bytes(info, data, va, with_kind=with_kind)
 
 
+def capstone_handle(
+    cs_arch: int, cs_mode: int, *, detail: bool = False, skipdata: bool = False
+) -> Any:
+    """Return a cached thread-local ``capstone.Cs`` instance.
+
+    Keyed on ``(cs_arch, cs_mode, detail, skipdata)``: ``skipdata`` is part
+    of the key because it is a property of the handle, not of one ``disasm``
+    call — a caller that flips it on a shared handle changes every other
+    caller reusing that entry.  One table serves every layer
+    (``binary.analysis`` re-exports this; ``matcher.scoring.get_cs``
+    delegates), so a thread constructs each distinct handle once.
+    """
+    import capstone
+
+    cache = getattr(_extent_disassemblers, "cache", None)
+    if cache is None:
+        cache = {}
+        _extent_disassemblers.cache = cache
+    key = (cs_arch, cs_mode, detail, skipdata)
+    md = cache.get(key)
+    if md is None:
+        md = capstone.Cs(cs_arch, cs_mode)
+        md.detail = detail
+        md.skipdata = skipdata
+        cache[key] = md
+        while len(cache) > _CAPSTONE_HANDLE_MAX:
+            cache.pop(next(iter(cache)))
+    return md
+
+
 def function_extent_from_bytes(
     info: BinaryInfo,
     data: bytes,
@@ -1248,23 +1299,14 @@ def function_extent_from_bytes(
 
     Uses the same terminator and forward-target rules as
     :func:`function_extent_from_disasm`, without reading beyond *data*.
-    A real return has kind ``"ret"``; an int3 terminator has kind ``"padding"``.
+    With ``with_kind=True`` the kind is ``"ret"``, ``"jmp"``, ``"padding"``
+    (int3), or ``"ud2"`` (ud2/hlt) — the same set as
+    :func:`function_extent_from_disasm`.
     """
     import capstone
 
     def _disassembler(cs_arch: int, cs_mode: int) -> capstone.Cs:
-        cache = getattr(_extent_disassemblers, "cache", None)
-        if cache is None:
-            cache = {}
-            _extent_disassemblers.cache = cache
-        key = (cs_arch, cs_mode)
-        md = cache.get(key)
-        if md is None:
-            md = capstone.Cs(cs_arch, cs_mode)
-            cache[key] = md
-            while len(cache) > 16:
-                cache.pop(next(iter(cache)))
-        return md
+        return capstone_handle(cs_arch, cs_mode, detail=(cs_arch == capstone.CS_ARCH_X86))
 
     # The disassembler arch/mode
     # comes from the shared arch/endianness table; the function-end
@@ -1282,8 +1324,6 @@ def function_extent_from_bytes(
     ) -> int | tuple[int, str] | None:
         offset = 0
         forward_target = va
-        if cs_arch == capstone.CS_ARCH_X86:
-            md.detail = True
         for insn in md.disasm(data, va):
             mnem = insn.mnemonic
             if (
@@ -1661,6 +1701,16 @@ def _elf_endian(identity_data: Any) -> str:
     return "big" if identity_data == msb else "little"
 
 
+def pe_arch_name(machine: Any) -> str | None:
+    """Arch name for a LIEF PE ``Header.MACHINE_TYPES`` value, or ``None``.
+
+    Public wrapper over the private arch maps so a caller holding an
+    already-parsed PE (``load_binary``, fingerprinting) recovers the arch
+    without re-parsing the file through :func:`detect_format_and_arch`.
+    """
+    return _arch_maps()[0].get(machine)
+
+
 def _elf_is_64(identity_class: Any) -> bool:
     """True when the ident EI_CLASS byte says ``ELFCLASS64``.
 
@@ -1907,9 +1957,11 @@ def is_mz(path: str | Path) -> bool:
                 return False
             if len(head) == 0x40:
                 offset = int.from_bytes(head[0x3C:0x40], "little")
-                if 0 < offset <= os.fstat(f.fileno()).st_size - 4:
+                # The 2-byte signature is all is_ne needs, so a file ending
+                # right after it is still a wrapper, never plain MZ.
+                if 0 < offset <= os.fstat(f.fileno()).st_size - 2:
                     f.seek(offset)
-                    if f.read(4)[:2] in (b"NE", b"PE", b"LE", b"LX"):
+                    if f.read(2) in (b"NE", b"PE", b"LE", b"LX"):
                         return False
     except OSError:
         return False

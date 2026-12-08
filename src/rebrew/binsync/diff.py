@@ -103,7 +103,6 @@ def main(
     new_in_binsync: list[dict[str, str]] = []
     skipped = 0
 
-    # --- Functions ---
     for va, bs_entry in sorted(funcs_by_va.items()):
         bs_name = bs_entry.get("name", "")
         bs_proto = bs_entry.get("prototype", "")
@@ -179,7 +178,6 @@ def main(
                 }
             )
 
-    # --- Globals ---
     for va, bs_entry in sorted(globals_by_va.items()):
         bs_name = bs_entry.get("name", "")
         if not bs_name or not is_meaningful(bs_name):

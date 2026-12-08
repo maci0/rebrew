@@ -14,8 +14,12 @@ uv selects Python from `.python-version`. The bootstrap below is a Linux
 x86_64 host (or WSL2 on Windows); the Makefile, bash helpers, and
 apt/pacman/dnf hints assume it. Native Windows/macOS contributors run only
 the CI `platforms` probe — the `make platforms` invocation without make
-(`PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1
-uv run --frozen python -m pytest tests/test_platforms.py -v -rP -rs
+(`SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct 2>/dev/null || echo 0)` on
+POSIX, `$env:SOURCE_DATE_EPOCH = git log -1 --pretty=%ct` in PowerShell,
+then `TZ=UTC LC_ALL=C PYTHONHASHSEED=0
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 BUILD_PATH_PREFIX_MAP=<checkout>=.
+NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1
+uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev python -m pytest tests/test_platforms.py -v -rP -rs
 --tb=short --durations=20
 --junitxml=build/coverage/junit-platforms.xml -p no:xdist`, after
 `mkdir -p build/coverage` / `New-Item -ItemType Directory -Force
@@ -25,21 +29,24 @@ build/coverage`); the full gates run in CI.
 |--------------|-----|-----------|------------|
 | **uv** | `UV_VERSION` (`0.13.10`, CI's `uv-version` in `.github/actions/uv-env/action.yml`) | every target that runs `uv run` | fails with `ERROR: uv not on PATH`; `make setup`/`build`/`sbom`/`add-dep` fail when the uv version differs from the pin (older or newer); pass `UV_VERSION=<installed>` to use another uv explicitly |
 | **Python 3.15+** | `.python-version` | Python commands | uv can install the pinned interpreter online. Offline tool targets require it locally. |
-| sibling [`resembl`](https://github.com/maci0/resembl) at `../resembl` | `RESEMBL_REF` (tag `v6.0.0`, CI's `resembl-ref`) and `RESEMBL_SHA` | `uv sync` (path pin in `pyproject.toml` / `uv.lock`) | `make setup` rejects a package version different from `RESEMBL_REF` without its leading `v`, or Git HEAD different from `RESEMBL_SHA` even if the version matches. A non-Git checkout warns. Without the sibling, bare `uv sync` fails with "Distribution not found". |
+| sibling [`resembl`](https://github.com/maci0/resembl) at `../resembl` (override: `RESEMBL_DIR=<path>` links it to `../resembl`, since `pyproject.toml` pins that path) | `RESEMBL_REF` (tag `v6.0.0`, CI's `resembl-ref`) and `RESEMBL_SHA` | `make setup` (full sync `--all-extras --group similarity --group m2c`), `make types`, `make test`, `make coverage`, `make audit`, `make release-check` | `make setup` rejects a package version different from `RESEMBL_REF` without its leading `v`, or Git HEAD different from `RESEMBL_SHA` even if the version matches. A non-Git checkout warns. Day-to-day targets (`test-one`, `lint`, `format`, `gen-*`, `*-check`, `cli-contract`, `platforms`) run `--no-default-groups` and warn `SKIPPED-resembl` instead of failing; bare `uv run --frozen` and bare `uv sync --frozen` also work without the sibling (default groups only, no path-dep resolution); bare `uv run` without `--frozen` re-resolves the lock and fails on the missing sibling. Use `make setup` for the full gate (extras + similarity + m2c), which does need the sibling. |
 | **bash** | | `make clone-resembl`, `make setup`, `make smoke-wheel`, `make biome`, and `make vnu` | fails, naming bash |
 | **git** | | `make clone-resembl`, `make build`, `make pr-check` (HEAD/`git archive`) | fails, naming git |
 | **curl** | | `make biome`, `make vnu` (pinned validator downloads) | warns in `make doctor`/`make setup`; the installers fail naming curl |
 | **nasm** | | asm round-trip tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
-| **bun** | `BUN_VERSION` (`1.4.5`, CI's `bun-version` in `.github/workflows/ci.yml`) | `tests/dashboard_*.mjs` interaction tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn; a different version warns |
-| **cc**, **pkg-config**, **json-c** development files | | native runner tests (`build-essential pkg-config libjson-c-dev` on Debian/Ubuntu) | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
+| **bun** | `BUN_VERSION` (`1.4.5`, `.bun-version` and CI's pin in `tools/ci_install_bun.sh`) | `tests/dashboard_*.mjs` interaction tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn; a different version warns |
+| **cc**, **pkg-config**, **json-c** development files | | native runner tests, `make c-unoptimized-check` / `make c-optimized-check` / `make c-sanitizer-check` (`build-essential pkg-config libjson-c-dev` on Debian/Ubuntu) | fails `make test` / `make coverage`; `make test-one` and `make setup` warn; `make all`/`pr-check` fail naming it via `ensure-local-gates`; the standalone shipped-C checks warn-skip locally (exit 0) |
 | **JDK** (`java`) | | `make vnu` and the W3C HTML gate (`tests/html_validate.py`) | `make vnu` fails naming java; the HTML tests skip locally (CI installs a JDK) |
 | **Rust** (cargo + rustc) | `RUST_VERSION` (`1.99.1`, `rust-toolchain.toml`, `tools/ci_install_rust.sh`), maturin `1.15.0` | `python-flirt` sdist build in `make setup` when no prebuilt wheel matches (qualified CPython 3.15 + glibc 2.28+ hosts use a wheel and skip Rust) | `make setup` fails naming it where the sdist is selected; another rustc or maturin version warns; `make rust` installs the pin |
 | **GNU patch** | | vendor tests, `rebrew library vendor` | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
-| **shellcheck**, **yamllint** | | pre-commit shell and YAML hooks | warns: the hooks exit 0 locally, so `make check` can pass where CI's pre-commit job fails |
-| **biome** | `tools/ci_install_biome.sh` | pre-commit dashboard-JS hook | warns, same shape; `make biome` installs the pin |
-| **clang-format** | | `make clang-format-check` on every shipped C source under `src/` (CI lint job); `make check` also warns | warns: the check skips itself locally, so `make all` / `make check` can pass where CI's lint job fails |
-| **clang-tidy** | | `make clang-tidy-check` on every shipped C source under `src/` (CI lint job); `make check` also warns | warns: the check skips itself locally, so `make all` / `make check` can pass where CI's lint job fails |
+| **shellcheck**, **yamllint** | | pre-commit shell and YAML hooks | warns: the hooks exit 0 locally, so `make check` can pass where CI's pre-commit job fails; `make all`/`pr-check` fail naming them via `ensure-local-gates` |
+| **biome** | `tools/ci_install_biome.sh` | pre-commit dashboard-JS hook | warns, same shape; `make biome` installs the pin; `make all` fails naming it via `ensure-local-gates` |
+| **clang-format** | | `make clang-format-check` on every shipped C source under `src/` (CI lint job); `make check` also warns | warns: the standalone check skips itself locally; `make all`/`pr-check` fail naming it via `ensure-local-gates`, `make check` warns (exit 0) |
+| **clang-tidy** | | `make clang-tidy-check` on every shipped C source under `src/` (CI lint job); `make check` also warns | warns: the standalone check skips itself locally; `make all`/`pr-check` fail naming it via `ensure-local-gates`, `make check` warns (exit 0) |
+| **gcc** | | `make c-sanitizer-check` on the shipped C source (CI lint job); `make check` also warns | warns: the standalone check skips itself locally; `make all`/`pr-check` fail naming it via `ensure-local-gates`, `make check` warns (exit 0) |
 | **clang** | | multi-arch fixture assembly (`tests/test_multi_arch_p0.py`, `clang --target=<triple>`) | `make test`/`make coverage` skip those assemblies; `make doctor`/`make test-one` warn |
+| **cmake**, **binutils** (`objdump`) | | generated-toolchain tests (`tests/test_cmake_tc.py`, `tests/test_cmake_sources.py`), objdump COFF-parse test (`tests/test_objdiff_project.py`) | `make test`/`make coverage`/`make doctor` warn `SKIPPED-cmake`/`SKIPPED-objdump` and those tests skip; CI installs and probes both |
+| **objconv** (vendored `tools/objconv/objconv`, or `objconv` on PATH) | | OMF-to-COFF conversion tests (`tests/test_parsers_relocs_full.py`) | those tests skip on a fresh clone: `tools/objconv/` is gitignored, so clone [github.com/gitGNU/objconv](https://github.com/gitGNU/objconv), then from this repo run `mkdir -p tools/objconv && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct 2>/dev/null || echo 0) g++ -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection -ffile-prefix-map=$(pwd)=. -fdebug-prefix-map=$(pwd)=. -fmacro-prefix-map=$(pwd)=. -fno-ident -Wdate-time -Wl,--build-id=none <objconv-checkout>/src/objconv.cpp -o tools/objconv/objconv` (the `src/` is the objconv checkout's, not this repo's; see `.gitignore`; the flags mirror the shipped `unshare_runner` helper in `src/rebrew/compiler/unshare.py` so the vendored binary is hardened and path-free) or install `objconv` on PATH; CI skips without it too |
 | **vnu** (W3C validator) | `tools/ci_install_vnu.sh` | `tests/html_validate.py` validates the dashboard shell and reports | Local tests skip with a warning. CI runs them. `make vnu` needs `curl`, `tar`, and `java` and installs into `~/.cache/rebrew/vnu`. The launcher needs `java`. |
 | venv `prove` extra and `similarity` group | | `make types`, `make test`, `make coverage` | Bare `uv sync` omits them. Those targets fail and give the fix. `make test-one` warns. |
 
@@ -54,9 +61,10 @@ git clone https://github.com/maci0/rebrew.git
 cd rebrew
 make doctor                   # report every missing prerequisite, with the fix for each
 make clone-resembl            # clones sibling resembl pin (tag v6.0.0) into ../resembl
-make setup                    # uv sync --locked --all-extras --group similarity + pre-commit/pre-push hooks
+make setup                    # uv sync --locked --all-extras --group similarity --group m2c + pre-commit/pre-push hooks
 make vnu                      # optional: the W3C HTML gate skips without it, CI runs it
 make biome                    # optional: the dashboard-JS hook skips without it, CI runs it
+make biome-check              # optional local mirror of that gate; make biome-format writes fixes
 make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop
 ```
 
@@ -89,9 +97,12 @@ in `tests/test_packaging.py` fails the suite listing every distribution left
 bootstrap steps. The edit-test loop:
 
 ```bash
-make test-one                                              # defaults to tests/test_annotation_roundtrip.py
-make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k roundtrip"  # narrow with any pytest flag
+make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop (bare `make test-one` refuses; empty T never runs the suite)
+make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k single_value"  # narrow with any pytest flag
 make test-one T=tests/test_dashboard.py::TestSummaryRequests              # one class
+make test-one T='tests/test_annotation_roundtrip.py::test_roundtrip_single_value[STATUS-EXACT]'  # one parametrized case (quote the brackets)
+make test-failed              # rerun only the failures from the last make test/test-one run
+make lint                     # ruff check . + ruff format --check (CI lint job); make fix applies auto-fixable findings and formatting
 make test                     # full suite, a few minutes
 make all                      # local contributor gates; make pr-check adds hook and package checks
 ```

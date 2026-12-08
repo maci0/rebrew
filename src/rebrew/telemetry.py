@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import math
 import queue
 import threading
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from typing import override
 lazy import os
 lazy import re
 lazy import time
@@ -27,7 +29,10 @@ lazy from urllib.parse import urlsplit
 
 lazy import httpx
 
+from rebrew.config import OTLP_ALLOW_HTTP_ENV as ALLOW_HTTP_ENV
 from rebrew.config import OTLP_ENDPOINT_ENV as ENDPOINT_ENV
+from rebrew.config import parse_env_bool
+lazy from rebrew.utils import escape_log_text
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +42,9 @@ logger = logging.getLogger(__name__)
 
 #: Environment variable that hands the open span to a child process (the W3C trace context variable).
 TRACEPARENT_ENV = "TRACEPARENT"
+
+#: Hosts a plain ``http://`` endpoint may name without :data:`ALLOW_HTTP_ENV`.
+_LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 #: Finished spans waiting for the exporter before new ones are dropped.
 QUEUE_SIZE = 4096
@@ -208,7 +216,10 @@ def _value(value: Attribute) -> dict[str, Any]:
     if isinstance(value, int):
         return {"intValue": str(value)}
     if isinstance(value, float):
-        return {"doubleValue": value}
+        # JSON cannot represent NaN/Infinity: httpx's json= encodes with
+        # allow_nan=False semantics downstream, so a non-finite attribute
+        # would fail the whole batch POST. Read it as unmeasured 0.0.
+        return {"doubleValue": value if math.isfinite(value) else 0.0}
     return {"stringValue": value}
 
 
@@ -249,6 +260,9 @@ class _Exporter:
         self._client_lock = threading.Lock()
         self._dropped = 0
         self._export_failed = 0
+        # Spans lost (dropped or failed) since the collector last accepted a
+        # batch: the current state health reports, unlike the lifetime totals.
+        self._losing = False
         # One pooled client for the exporter's lifetime (created lazily in
         # _post): httpx.post per batch opened a fresh TCP/TLS connection
         # (and left TIME_WAIT) every flush.
@@ -273,6 +287,7 @@ class _Exporter:
                 self._queue.put_nowait(opened)
             except queue.Full:
                 self._dropped += 1
+                self._losing = True
                 if self._dropped == 1:
                     logger.warning(
                         "trace queue full (%d); spans dropped until it drains", QUEUE_SIZE
@@ -295,6 +310,12 @@ class _Exporter:
         with self._lock:
             return self._export_failed
 
+    @property
+    def losing_spans(self) -> bool:
+        """True when spans were dropped or failed since the last accepted export."""
+        with self._lock:
+            return self._losing
+
     def close(self) -> None:
         # Serialized: two concurrent closers (a reconfigure racing a
         # shutdown) would both pass the ``is_set`` check, both enqueue a
@@ -308,7 +329,16 @@ class _Exporter:
                 # Blocking put: a full queue at shutdown would silently drop the
                 # drain batch's sentinel and leave the thread parked on get(),
                 # so join() below would time out while the thread was still alive.
-                self._queue.put(None)
+                # Bounded slices while the thread lives: an unbounded put
+                # hangs close() forever if the thread already died (an
+                # unhandled BaseException in _run/_post) with a full queue,
+                # because no consumer will ever free a slot.
+                while self._thread.is_alive():
+                    try:
+                        self._queue.put(None, timeout=0.5)
+                        break
+                    except queue.Full:
+                        continue
             self._thread.join(SHUTDOWN_SECONDS)
             with self._client_lock:
                 client = getattr(self, "_client", None)
@@ -373,12 +403,15 @@ class _Exporter:
                 if close is not None:
                     with suppress(Exception):
                         close()
+            with self._lock:
+                self._losing = False
         except Exception as exc:
             # The exporter is a long-lived worker. A protocol-level HTTP error
             # must count this batch as lost, not kill the thread and silently
             # fill the queue on every later span.
             with self._lock:
                 self._export_failed += len(batch)
+                self._losing = True
                 first_failure = self._export_failed == len(batch)
                 total_failed = self._export_failed
             # Once per exporter like the queue-full drop above: a dead
@@ -426,13 +459,25 @@ def export_stats() -> dict[str, int]:
     }
 
 
+def export_losing() -> bool:
+    """True while spans dropped or failed since the collector last accepted a batch."""
+    exporter = _current_exporter()
+    return exporter is not None and exporter.losing_spans
+
+
 def configure(endpoint: str, service: str, version: str) -> Callable[[], None]:
     """Start exporting to the OTLP/HTTP collector at ``endpoint``; returns the shutdown.
 
     Raises :class:`ValueError` for an endpoint that is not an ``http(s)`` URL
     with a host, or that carries userinfo credentials, or that is plain
-    ``http://`` to a non-loopback host.
+    ``http://`` to a non-loopback host while :data:`ALLOW_HTTP_ENV` is unset
+    (``ConfigError`` when it is malformed).  When the opt-in lets such an
+    endpoint through, one warning naming it is logged.
     """
+    return _configure(endpoint, service, version, warn=True)
+
+
+def _configure(endpoint: str, service: str, version: str, *, warn: bool) -> Callable[[], None]:
     parts = urlsplit(endpoint)
     if (
         parts.scheme not in ("http", "https")
@@ -441,15 +486,23 @@ def configure(endpoint: str, service: str, version: str) -> Callable[[], None]:
         or parts.password
     ):
         raise ValueError(f"{ENDPOINT_ENV} must be an http(s) URL without credentials")
-    if parts.scheme == "http" and parts.hostname not in ("localhost", "127.0.0.1", "::1"):
+    if parts.scheme == "http" and parts.hostname not in _LOOPBACK_HOSTS:
         # Spans carry op names, sizes and trace ids; plaintext to a remote
         # collector exposes them on the wire. Refuse, like the LLM and
         # recompile endpoint gates: loopback http stays allowed (local dev
-        # collector), anything else must be https.
-        raise ValueError(
-            f"{ENDPOINT_ENV} must use https for a non-loopback host "
-            f"(got http://{parts.hostname}); plain http is refused"
-        )
+        # collector), anything else must be https or opted in.
+        if not parse_env_bool(ALLOW_HTTP_ENV, os.environ.get(ALLOW_HTTP_ENV, ""), default=False):
+            raise ValueError(
+                f"{ENDPOINT_ENV} must use https for a non-loopback host "
+                f"(got http://{parts.hostname}); plain http is refused unless "
+                f"{ALLOW_HTTP_ENV}=1"
+            )
+        if warn:
+            logger.warning(
+                "OTLP endpoint %s is plain http: spans travel unencrypted (allowed by %s)",
+                endpoint,
+                ALLOW_HTTP_ENV,
+            )
     exporter = _Exporter(endpoint.rstrip("/"), service, version)
     old: _Exporter | None
     with _exporter_lock:
@@ -471,9 +524,131 @@ def configure(endpoint: str, service: str, version: str) -> Callable[[], None]:
     return shutdown
 
 
-def configure_from_env(service: str, version: str) -> Callable[[], None]:
-    """:func:`configure` from :data:`ENDPOINT_ENV`; a no-op shutdown when it is unset."""
+def configure_from_env(service: str, version: str, *, warn: bool = True) -> Callable[[], None]:
+    """:func:`configure` from :data:`ENDPOINT_ENV`; a no-op shutdown when it is unset.
+
+    ``warn`` false skips the opt-in warning (a supervised child, whose worker
+    warned at start).
+    """
     endpoint = os.environ.get(ENDPOINT_ENV, "").strip()
     if not endpoint:
         return lambda: None
-    return configure(endpoint, service, version)
+    return _configure(endpoint, service, version, warn=warn)
+
+
+# ---------------------------------------------------------------------------
+# Server log handlers
+# ---------------------------------------------------------------------------
+
+#: Level column, padded to the width of the longest name we emit (CRITICAL).
+SERVER_LOG_LEVEL_FORMAT = "%(levelname)-8s"
+#: UTC stamp both server log streams share, so one grep orders the output.
+SERVER_LOG_TIME_FORMAT = "%H:%M:%S UTC"
+
+
+class EscapingFormatter(logging.Formatter):
+    """A formatter that escapes the rendered line: no forged second log line.
+
+    A record whose remote-controlled part a call site did not escape must
+    not newline-forge an access line or leak a home path / query token into
+    the retained log. A backslash in text a call site already escaped is
+    doubled by the second pass; the escapes themselves survive, so nothing
+    reopens.
+    """
+
+    @override
+    def format(self, record: logging.LogRecord) -> str:
+        """Escape newlines/home paths so one record stays on one log line."""
+        return escape_log_text(super().format(record))
+
+
+def utc_formatter(
+    fmt: str, *, cls: type[logging.Formatter] = EscapingFormatter
+) -> logging.Formatter:
+    """A *cls* formatter in the shared server-log shape: UTC, level column."""
+    formatter = cls(f"%(asctime)s {SERVER_LOG_LEVEL_FORMAT} %(message)s", fmt)
+    formatter.converter = time.gmtime
+    return formatter
+
+
+def attach_server_log_handler(
+    log: logging.Logger,
+    *,
+    stream: Any,
+    handler_name: str,
+    package_handler_name: str,
+    own_formatter: logging.Formatter,
+    package_formatter: logging.Formatter,
+    set_level_info: bool = True,
+) -> Callable[[], None]:
+    """Route *log* and the ``rebrew`` package logger to *stream* in one format.
+
+    Without a handler, records fall back to ``lastResort`` or to the root
+    handler ``configure_logging`` installed, in a different format with no
+    request id, so library warnings raised inside a request cannot be
+    pivoted to by id. *log* gets *own_formatter* (and an INFO level unless
+    *set_level_info* is false), the package logger gets
+    *package_formatter*, both stamped in UTC with a level column and both
+    escaping the rendered line. Returns an idempotent disposer restoring
+    both loggers.
+    """
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(own_formatter)
+    handler.set_name(handler_name)
+    replaced = [existing for existing in log.handlers if existing.get_name() == handler.get_name()]
+    previous_level = log.level
+    previous_propagate = log.propagate
+
+    package_log = logging.getLogger(__name__.partition(".")[0])
+    package_handler = logging.StreamHandler(stream)
+    package_handler.setFormatter(package_formatter)
+    package_handler.set_name(package_handler_name)
+    package_replaced = [
+        existing
+        for existing in package_log.handlers
+        if existing.get_name() == package_handler.get_name()
+    ]
+    package_previous_propagate = package_log.propagate
+
+    own_swapped = False
+    package_swapped = False
+    disposed = False
+
+    def restore() -> None:
+        from rebrew.utils import remove_identity
+
+        nonlocal disposed, own_swapped, package_swapped
+        if disposed:
+            return
+        disposed = True
+        if own_swapped:
+            remove_identity(log.handlers, handler)
+            for existing in replaced:
+                log.addHandler(existing)
+            log.setLevel(previous_level)
+            log.propagate = previous_propagate
+            own_swapped = False
+        if package_swapped:
+            remove_identity(package_log.handlers, package_handler)
+            for existing in package_replaced:
+                package_log.addHandler(existing)
+            package_log.propagate = package_previous_propagate
+            package_swapped = False
+
+    try:
+        for existing in replaced:
+            log.removeHandler(existing)
+        own_swapped = True
+        log.addHandler(handler)
+        if set_level_info:
+            log.setLevel(logging.INFO)
+        log.propagate = False
+        for existing in package_replaced:
+            package_log.removeHandler(existing)
+        package_swapped = True
+        package_log.addHandler(package_handler)
+        package_log.propagate = False
+    except BaseException:
+        restore()
+        raise
+    return restore

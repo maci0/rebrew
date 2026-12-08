@@ -14,7 +14,7 @@ body { font-family: var(--rb-sans); line-height: var(--rb-leading-body);
 header { background: var(--rb-ink); color: var(--rb-surface); padding: 0.75rem 1.5rem;
          display: flex; flex-wrap: wrap; align-items: baseline; gap: 1rem 2rem; }
 header h1 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display); margin: 0; }
-header h1 .mark { font-family: var(--rb-display); font-size: var(--rb-size-heading); color: var(--rb-mark); vertical-align: baseline; }
+header h1 .mark { font-size: var(--rb-size-heading); color: var(--rb-mark); vertical-align: baseline; }
 header nav, footer nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
 header nav a, footer nav a { color: var(--rb-nav); text-decoration: underline; min-height: 2.75rem; padding: 0.5rem 0.35rem;
         display: inline-flex; align-items: center; }
@@ -110,9 +110,6 @@ pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
      phone width squeeze the meaning beside a long token into a sliver. */
   .legend dl { grid-template-columns: 1fr; gap: .15rem .5rem; }
   .legend dd { margin-bottom: .35rem; }
-}
-@media (prefers-reduced-motion: reduce) {
-  * { transition: none !important; animation: none !important; }
 }
 /* Skip layout/paint for off-screen rows on large result pages. */
 tbody tr { content-visibility: auto; contain-intrinsic-size: auto 2.2rem; }

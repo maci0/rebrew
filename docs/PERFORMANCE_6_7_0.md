@@ -70,9 +70,7 @@ identity checks still prevent stale results when object IDs are reused.
 See the README files in the review archive and the
 [6.7.0 performance evidence](https://github.com/maci0/rebrew/releases/download/v6.7.0/rebrew-6.7.0-performance-evidence.tar.gz)
 for review scripts, fix measurements, raw samples, hashes, profiles and
-per-review omissions. The scripts read `REBREW_BENCH_BASELINE`
-for the checkout being measured and `REBREW_BENCH_PYTHON` for its configured
-Python 3.15 contributor interpreter. Run them on private generated fixtures.
+per-review omissions. Run them on private generated fixtures.
 Some supplemental microbenchmarks give a separate invocation in their README.
 
 The other review profiles did not establish further safe, measured changes.

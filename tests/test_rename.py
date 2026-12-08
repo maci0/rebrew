@@ -1091,6 +1091,29 @@ class TestRenameCli:
         assert data["new_name"] == "new_fn"
         assert data["files_updated"] >= 1
 
+    def test_typo_old_name_onto_an_existing_function_is_not_found(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """No record ties ``existing_fn`` to ``no_such_fn``: refuse, never "already renamed"."""
+        f = tmp_path / "src" / "SERVER" / "other_fn.c"
+        f.parent.mkdir(parents=True)
+        text = (
+            "/* ADDRESS: SERVER 0x1000 */\nint other_fn(void) { return 0; }\n"
+            "int existing_fn(void) { return 1; }\n"
+        )
+        write_source(
+            f, text, encoding="utf-8", metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}}
+        )
+        entries = [
+            SimpleNamespace(name="other_fn", symbol="_other_fn", filepath="other_fn.c", va=0x1000)
+        ]
+        result = self._invoke(
+            tmp_path, monkeypatch, "--json", "no_such_fn", "existing_fn", entries=entries
+        )
+        assert result.exit_code == 2, result.output
+        assert "existing_fn is already used" in result.output
+        assert f.read_text(encoding="utf-8") == text
+
     def test_rerun_is_a_noop(self, tmp_path: Path, monkeypatch: Any) -> None:
         """Running the same rename twice ends where one run ends."""
         f = tmp_path / "src" / "SERVER" / "old_fn.c"
@@ -1110,6 +1133,28 @@ class TestRenameCli:
             again = self._invoke(tmp_path, monkeypatch, "--json", target, "new_fn")
             assert again.exit_code == 0, again.output
             assert moved.read_text(encoding="utf-8") == landed
+
+    def test_rerun_after_the_renamed_file_is_deleted_names_it_missing(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """No record says where the definition went: refuse, and say the file is
+        gone rather than blaming permissions or encoding."""
+        f = tmp_path / "src" / "SERVER" / "old_fn.c"
+        f.parent.mkdir(parents=True)
+        write_source(
+            f,
+            "/* ADDRESS: SERVER 0x1000 */\nint old_fn(void) { return 0; }\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}},
+        )
+        assert self._invoke(tmp_path, monkeypatch, "--json", "old_fn", "new_fn").exit_code == 0
+        (f.parent / "new_fn.c").unlink()
+        again = self._invoke(tmp_path, monkeypatch, "--json", "new_fn", "new_fn", entries=[])
+        assert again.exit_code == 2, again.output
+        message = json.loads(again.output.strip().splitlines()[-1])["error"]["message"]
+        assert "these sources do not exist" in message, message
+        assert "permissions" not in message
+        assert "already_named" not in again.output
 
     @pytest.mark.parametrize("cause", ["disk", "store"])
     def test_a_disk_or_store_failure_is_no_usage_error(
@@ -1544,16 +1589,16 @@ class TestRenameData:
         assert scaffold.read_text() == "int g_new;\n"
 
     @pytest.mark.parametrize(
-        "body",
+        ("body", "reason"),
         [
-            "int other;\n",
-            "int g_old; int g_new;\n",
-            "int g_old(void) { return 1; }\n",
-            "#define g_new 1\nint g_old;\n",
+            ("int other;\n", "does not exclusively define data g_old"),
+            ("int g_old; int g_new;\n", "already uses g_new"),
+            ("int g_old(void) { return 1; }\n", "does not exclusively define data g_old"),
+            ("#define g_new 1\nint g_old;\n", "already uses g_new"),
         ],
     )
     def test_scaffold_must_define_old_without_collision(
-        self, tmp_path: Path, monkeypatch, body: str
+        self, tmp_path: Path, monkeypatch, body: str, reason: str
     ) -> None:
         import typer
         from typer.testing import CliRunner
@@ -1570,6 +1615,7 @@ class TestRenameData:
             app, ["g_old", "g_new", "--data", "--include-scaffold", "stubs/symbols.c", "--dry-run"]
         )
         assert result.exit_code == 2, result.output
+        assert reason in result.output
 
     @pytest.mark.parametrize("backing", ["stubs/symbols.c", "stubs/missing.c"])
     def test_additional_row_requires_its_bound_source(
@@ -2264,7 +2310,7 @@ class TestFunctionReferenceBinding:
             assert result.exit_code == 2, result.output
             reason = {
                 "other-target-definition": "one external function definition",
-                "missing": "could not be read",
+                "missing": "these sources do not exist",
                 "escape": "escapes the project",
             }[conflict]
             assert reason in result.output

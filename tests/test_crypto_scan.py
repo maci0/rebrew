@@ -239,6 +239,9 @@ class TestNameFindings:
         imports = [{"name": "MD5_Init"}, {"name": "MD5_Init"}, {"name": "MD5_Init"}]
         findings = name_findings(imports, [])
         assert len(findings) == 1
+        assert findings[0]["name"] == "MD5_Init"
+        assert findings[0]["kind"] == "import"
+        assert findings[0]["confidence"] == "high"
 
     def test_function_name_duplicate_of_import_skipped(self) -> None:
         findings = name_findings([{"name": "SHA256_Init"}], ["SHA256_Init", "SHA256_Init"])

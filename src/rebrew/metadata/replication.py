@@ -1,16 +1,14 @@
 """Ordered reads, durable multi-backend writes and causal replica reconciliation."""
 
 import contextlib
-import functools
 import logging
 import threading
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 lazy import hashlib
 lazy import json
 lazy import socket
-lazy import time
-lazy import tomllib
 lazy import uuid
 lazy from collections.abc import Callable, Generator, Iterator
 lazy from pathlib import Path
@@ -24,9 +22,17 @@ lazy from rebrew.metadata import lazydoc, rendered_toml
 lazy from rebrew.metadata.files import METADATA_FILENAMES, TomlStore
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import project_transaction
+lazy from rebrew.utils import resolved_path
 
 if TYPE_CHECKING:
     from rebrew.metadata.storage import BackendFactory, Fingerprint, MetadataStore, Validator
+
+__all__ = [
+    "JOURNAL_PATH",
+    "STATE_PATH",
+    "MetadataConflictError",
+    "RoutedStore",
+]
 
 STATE_PATH = ".rebrew/metadata-replication.toml"
 JOURNAL_PATH = ".rebrew/metadata-journal.toml"
@@ -78,8 +84,8 @@ def _normalized(value: Any) -> Any:
     return [kind.__name__, str(value)]
 
 
-def _normalized_json(content: str) -> str:
-    """``json.dumps(_normalized(tomllib.loads(content)), ensure_ascii=True)``.
+def _record_items(content: str) -> list[tuple[str, str]] | None:
+    """Per-record normalized JSON in key order; ``None`` for a small document.
 
     A large document is assembled from the JSON of each top-level record, cached
     by the record's text: a dict normalizes to its items sorted by key, so the
@@ -87,7 +93,7 @@ def _normalized_json(content: str) -> str:
     """
     split = lazydoc.split_records(content) if len(content) >= lazydoc.LAZY_MIN_CHARS else None
     if split is None:
-        return json.dumps(_normalized(rendered_toml.loads(content)), ensure_ascii=True)
+        return None
     _preamble, head, records = split
     items = [
         (key, json.dumps([key, _normalized(value)], ensure_ascii=True))
@@ -107,7 +113,25 @@ def _normalized_json(content: str) -> str:
                 if raw not in _RECORD_JSON and len(item) <= _RECORD_JSON_MAX_CHARS:
                     _RECORD_JSON[raw] = item
     items.sort(key=lambda pair: pair[0])
-    return '["table", [' + ", ".join(item for _key, item in items) + "]]"
+    return items
+
+
+def _digest_normalized(content: str) -> str:
+    """Hash the normalized JSON of *content* without materializing a joined 33 MB string."""
+    items = _record_items(content)
+    if items is None:
+        raw_json = json.dumps(_normalized(rendered_toml.loads(content)), ensure_ascii=True)
+        return hashlib.sha256(raw_json.encode("ascii")).hexdigest()
+    hasher = hashlib.sha256(b'["table", [')
+    first = True
+    for _key, item in items:
+        if first:
+            first = False
+        else:
+            hasher.update(b", ")
+        hasher.update(item.encode("ascii"))
+    hasher.update(b"]]")
+    return hasher.hexdigest()
 
 
 def _digest(content: str, deleted: bool = False) -> str:
@@ -117,8 +141,7 @@ def _digest(content: str, deleted: bool = False) -> str:
         cached = _DIGESTS.get(key)
         if cached is not None:
             return cached
-    values = json.dumps(["deleted"], ensure_ascii=True) if deleted else _normalized_json(content)
-    digest = hashlib.sha256(values.encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(b'["deleted"]').hexdigest() if deleted else _digest_normalized(content)
     with _DIGEST_LOCK:
         _DIGESTS[key] = digest
     return digest
@@ -166,18 +189,49 @@ def _parse_rendered(text: str) -> dict[str, Any] | None:
 
 @dataclass(frozen=True)
 class _Record:
-    clock: dict[str, int]
+    _clock: dict[str, int] | None
     updated_at_ns: int
     content: str
     deleted: bool
+    _untracked_store: str | None = None
+    # Guards the lazy hash/clock writes below: ``_LOADED``/``_VIEWS`` hand the same
+    # instance to concurrent handler threads, and a bare ``cached_property``
+    # is an unsynchronized check-then-set on a free-threaded interpreter.
+    _hash_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
-    @functools.cached_property
+    @property
+    def clock(self) -> dict[str, int]:
+        if self._clock is not None:
+            return self._clock
+        cached: dict[str, int] | None = self.__dict__.get("clock")
+        if cached is not None:
+            return cached
+        assert self._untracked_store is not None
+        digest = self.digest
+        with self._hash_lock:
+            cached = self.__dict__.get("clock")
+            if cached is None:
+                cached = {f"untracked:{self._untracked_store}:{digest}": 1}
+                self.__dict__["clock"] = cached
+            return cached
+
+    @property
     def content_sha256(self) -> str:
-        return _content_sha256(self.content)
+        with self._hash_lock:
+            cached = self.__dict__.get("content_sha256")
+            if cached is None:
+                cached = _content_sha256(self.content)
+                self.__dict__["content_sha256"] = cached
+            return cached
 
-    @functools.cached_property
+    @property
     def digest(self) -> str:
-        return _digest(self.content, self.deleted)
+        with self._hash_lock:
+            cached = self.__dict__.get("digest")
+            if cached is None:
+                cached = _digest(self.content, self.deleted)
+                self.__dict__["digest"] = cached
+            return cached
 
 
 #: Parsed journal and state documents by store fingerprint.  Each one carries a
@@ -247,7 +301,7 @@ def _parse_state(
         if (
             Path(key).is_absolute()
             or ".." in Path(key).parts
-            or not path.resolve().is_relative_to(store.root)
+            or not resolved_path(path).is_relative_to(store.root)
             or path.name not in METADATA_FILENAMES
         ):
             raise MetadataStorageError("invalid metadata replication document path")
@@ -302,40 +356,13 @@ def _save(
             _LOADED[(str(store.location), str(store.path), fingerprint)] = (dict(records), node)
 
 
-def _now_ns() -> int:
-    """Wall-clock nanoseconds, pinned when ``SOURCE_DATE_EPOCH`` is set.
-
-    The journal's ``updated_at_ns`` is the one stamp in a replicated write
-    that the reproducible-builds epoch did not already pin: the document
-    stamps go through ``stamp_now`` (which honors the epoch) while this
-    integer went straight to ``time.time_ns()``, so a seeded replay under
-    one epoch still differed in every journal record.  Callers fence with
-    ``max(_now_ns(), prior + 1)``, so a pinned epoch keeps per-record
-    monotonicity without inventing a new clock.
-    """
-    from rebrew.config import source_date_epoch
-
-    epoch = source_date_epoch()
-    if epoch is not None:
-        return int(epoch) * 1_000_000_000
-    return time.time_ns()
-
-
 def _new_node(scope: str) -> str:
-    """A fresh writer identity, deterministic under a pinned epoch.
+    """A fresh random writer identity.
 
-    Production keeps the random ``uuid4`` identity: two checkouts copied
-    from one another must not share a node, or their independent writes
-    merge as one writer's.  Under ``SOURCE_DATE_EPOCH`` the identity is
-    derived from the scope instead, so a replayed write lands the same
-    journal bytes; the scope already binds host and root, and the epoch
-    opt-in is the operator asserting this run is a replay, not a second
-    live writer.
+    Two checkouts copied from one another must not share a node, or their
+    independent writes merge as one writer's; ``SOURCE_DATE_EPOCH`` never
+    makes it deterministic.
     """
-    from rebrew.config import source_date_epoch
-
-    if source_date_epoch() is not None:
-        return hashlib.sha256(f"rebrew-node:{scope}".encode()).hexdigest() + ":" + scope
     return uuid.uuid4().hex + ":" + scope
 
 
@@ -345,20 +372,21 @@ def _observed(store: MetadataStore, recorded: _Record | None) -> _Record | None:
     if not exists and recorded is None:
         return None
     content = text or ""
-    if recorded is not None and recorded.deleted == (not exists) and recorded.content == content:
+    if recorded is None:
+        return _Record(None, 0, content, False, _untracked_store=store.name)
+    if recorded.deleted == (not exists) and recorded.content == content:
         # Same text, same digest: skip parsing the document to hash it.
         return recorded
     digest = _digest(content, not exists)
-    if recorded is not None and digest == recorded.digest:
+    if digest == recorded.digest:
         return recorded
-    clock = dict(recorded.clock) if recorded else {f"untracked:{store.name}:{digest}": 1}
-    if recorded is not None:
-        # An edit outside the router is independent of other replicas' pending writes.
-        node = f"external:{store.name}:{digest}"
-        clock[node] = clock.get(node, 0) + 1
+    # An edit outside the router is independent of other replicas' pending writes.
+    clock = dict(recorded.clock)
+    node = f"external:{store.name}:{digest}"
+    clock[node] = clock.get(node, 0) + 1
     return _Record(
         clock,
-        max(_now_ns(), recorded.updated_at_ns + 1) if recorded else 0,
+        max(time.time_ns(), recorded.updated_at_ns + 1),
         content,
         not exists,
     )
@@ -367,6 +395,8 @@ def _observed(store: MetadataStore, recorded: _Record | None) -> _Record | None:
 def _winner(key: str, records: list[_Record]) -> _Record | None:
     if not records:
         return None
+    if len(records) == 1:
+        return records[0]
     maxima = [
         r
         for r in records
@@ -398,7 +428,7 @@ def _winner(key: str, records: list[_Record]) -> _Record | None:
     # once merged, propagate through every later ``prior + 1`` fence.
     # The merged stamp is the least stamp among the maxima: the earliest
     # host claim both twins' contents already satisfy.
-    chosen = max(maxima, key=lambda record: record.digest)
+    chosen = maxima[0] if len(maxima) == 1 else max(maxima, key=lambda record: record.digest)
     clock: dict[str, int] = {}
     for record in maxima:
         for node, revision in record.clock.items():
@@ -496,7 +526,7 @@ class _Session:
         clock[self.node] = clock.get(self.node, 0) + 1
         self.records[key] = _Record(
             clock,
-            max(_now_ns(), prior.updated_at_ns + 1) if prior else _now_ns(),
+            max(time.time_ns(), prior.updated_at_ns + 1) if prior else time.time_ns(),
             content or "",
             deleted,
         )
@@ -552,7 +582,9 @@ class _Session:
             self.node = self.node or _new_node(self.scope)
             clock[self.node] = clock.get(self.node, 0) + 1
             newest = max((c.updated_at_ns for c in candidates), default=0)
-            self.records[key] = _Record(clock, max(_now_ns(), newest + 1), text or "", text is None)
+            self.records[key] = _Record(
+                clock, max(time.time_ns(), newest + 1), text or "", text is None
+            )
             self.changed.add(key)
 
     def diverged(self) -> dict[str, list[str]]:
@@ -578,7 +610,7 @@ class _Session:
         if self.validator is not None:
             for key, record in self.records.items():
                 if not record.deleted:
-                    self.validator(self.route.root / key, tomllib.loads(record.content))
+                    self.validator(self.route.root / key, rendered_toml.loads(record.content))
 
     def finish(self) -> None:
         self.reconcile()
@@ -680,6 +712,7 @@ class RoutedStore:
         self.read_backends, self.write_backends = read_backends, write_backends
         self.factories = factories
         self._handles: dict[tuple[str, str], MetadataStore] = {}
+        self._handles_lock = threading.Lock()
         self.name = read_backends[0]
         self.location = self.store(self.name, self.key).location
 
@@ -690,9 +723,13 @@ class RoutedStore:
             # These handles contain paths only. Each probe still reads the current fingerprint.
             index = (name, key)
             handle = self._handles.get(index)
-            if handle is None:
-                handle = self._handles[index] = factory(self.root / key, self.root)
-            return handle
+            if handle is not None:
+                return handle
+            with self._handles_lock:
+                handle = self._handles.get(index)
+                if handle is None:
+                    handle = self._handles[index] = factory(self.root / key, self.root)
+                return handle
         return factory(self.root / key, self.root)
 
     def state(self, name: str) -> MetadataStore:
@@ -814,8 +851,21 @@ class RoutedStore:
         return record
 
     def read(
-        self, _description: str, *, validate: Validator | None = None, roundtrip: bool = False
+        self,
+        _description: str,
+        *,
+        validate: Validator | None = None,
+        roundtrip: bool = False,
+        clone: bool = True,
     ) -> dict[str, Any]:
+        """Winning replica document as a dict; untracked keys read their backend."""
+        direct = self._untracked_store()
+        if direct is not None:
+            if isinstance(direct, (TomlStore, SqliteStore)):
+                return direct.read(
+                    _description, validate=validate, roundtrip=roundtrip, clone=clone
+                )
+            return direct.read(_description, validate=validate, roundtrip=roundtrip)
         record = self._view()
         if record is None or record.deleted:
             return {}
@@ -826,25 +876,58 @@ class RoutedStore:
             validate(doc)
         return doc
 
+    def _untracked_store(self) -> MetadataStore | None:
+        """Return the active read backend directly when *self.key* has no replication state."""
+        session: _Session | None = getattr(_ACTIVE, "sessions", {}).get(self.root)
+        if session is not None and self.key in session.changed:
+            return None
+        local, _ = _load(TomlStore(self.root / JOURNAL_PATH, self.root))
+        if self.key in local:
+            return None
+
+        def probe(store: MetadataStore, records: dict[str, _Record]) -> MetadataStore | None:
+            if self.key in records:
+                return None
+            receipts = self._other_receipts(store.name, local)
+            if any(self.key in replica for replica in receipts.values()):
+                return None
+            return store
+
+        return self._read_from(probe, local)
+
     def exists(self) -> bool:
+        """True when the winning record exists and is not a deletion."""
+        direct = self._untracked_store()
+        if direct is not None:
+            return direct.exists()
         record = self._view()
         return record is not None and not record.deleted
 
     def snapshot(self) -> bytes | None:
+        """Winning document bytes, or ``None`` when absent or deleted."""
         record = self._view()
         return record.content.encode("utf-8") if record is not None and not record.deleted else None
 
     def digest(self) -> str | None:
-        content = self.snapshot()
-        return hashlib.sha256(content).hexdigest() if content is not None else None
+        """Content SHA-256 of the winning record, or ``None`` when absent."""
+        direct = self._untracked_store()
+        if direct is not None:
+            return direct.digest()
+        record = self._view()
+        return record.content_sha256 if record is not None and not record.deleted else None
 
     def fingerprint(self) -> Fingerprint:
+        """Version fingerprint; empty when the document is absent or deleted."""
+        direct = self._untracked_store()
+        if direct is not None:
+            return direct.fingerprint()
         record = self._view()
         if record is None or record.deleted:
             return ()
-        return ((self.key, record.updated_at_ns, int(record.digest, 16), 0, 1),)
+        return ((self.key, record.updated_at_ns, int(record.content_sha256, 16), 0, 1),)
 
     def inputs(self) -> tuple[Path, ...]:
+        """Journal plus every read backend's input paths, sorted."""
         return tuple(
             sorted(
                 {
@@ -859,6 +942,7 @@ class RoutedStore:
         )
 
     def documents(self, *, recursive: bool = False) -> tuple[Path, ...]:
+        """Live document paths across replicas after winner selection."""
         local, _ = _load(TomlStore(self.root / JOURNAL_PATH, self.root))
 
         def discover(store: MetadataStore, records: dict[str, _Record]) -> tuple[Path, ...]:
@@ -939,25 +1023,31 @@ class RoutedStore:
             _ACTIVE.sessions[self.root].adopt(source)
 
     def write(self, doc: dict[str, Any], _description: str) -> None:
+        """Stage *doc* rendered as TOML (empty render becomes a newline)."""
         self.write_text(render(doc) or "\n")
 
     def text(self) -> str | None:
+        """Winning document text, or ``None`` when absent or deleted."""
         record = self._view()
         return record.content if record is not None and not record.deleted else None
 
     def write_text(self, content: str) -> None:
+        """Stage *content* as the document in the active transaction."""
         with self.transaction():
             _ACTIVE.sessions[self.root].stage(self.key, content)
 
     def provisioned(self) -> bool:
+        """True when any read backend already holds this document."""
         return any(self.store(name, self.key).provisioned() for name in self.read_backends)
 
     def remove(self) -> None:
+        """Stage a deletion of this document for the active transaction."""
         with self.transaction():
             _ACTIVE.sessions[self.root].stage(self.key, None)
 
     @contextlib.contextmanager
     def transaction(self) -> Generator[None]:
+        """Replicated transaction scope; nested use joins the active session."""
         with project_transaction(self.root, self.path.name):
             sessions: dict[Path, _Session] | None = getattr(_ACTIVE, "sessions", None)
             if sessions is None:

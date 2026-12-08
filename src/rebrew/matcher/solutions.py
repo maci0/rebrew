@@ -35,7 +35,9 @@ lazy import msgspec
 from rebrew.utils import BoundedLRU
 lazy from rebrew.utils import (
     atomic_write_bytes,
+    file_bytes_equal,
     file_lock,
+    floor_places,
     is_racy_stat,
     parse_int_literal,
     replace_lone_surrogates,
@@ -77,19 +79,13 @@ def utc_now_iso(now: datetime | None = None) -> str:
     A zone-less *now* is read as UTC, the same rule readers of the field
     apply, so a naive stamp never leaks into the log without an offset.
 
-    When no instant is supplied, ``SOURCE_DATE_EPOCH`` (the reproducible-
-    builds epoch already honored by the compiler/compile-cache paths) pins
-    the stamp, so a single seed plus that epoch replays a run byte-for-byte
-    without threading a ``now=`` through every batch driver.
+    With no instant the stamp is :func:`rebrew.utils.wall_clock`, never
+    ``SOURCE_DATE_EPOCH``.
     """
     if now is None:
-        from rebrew.config import source_date_epoch
+        from rebrew.utils import wall_clock
 
-        epoch = source_date_epoch()
-        if epoch is not None:
-            moment = datetime.fromtimestamp(int(epoch), UTC)
-            return moment.astimezone(UTC).isoformat()
-        moment = datetime.now(UTC)
+        moment = wall_clock()
     else:
         moment = now
     if moment.tzinfo is None:
@@ -191,14 +187,26 @@ def _ensure_runs_dir(project_root: Path) -> Path:
     return d / _GA_RUNS_FILE
 
 
+_SOLUTION_ENTRY_FIELDS: frozenset[str] | None = None
+_SOLUTION_ENTRY_FIELDS_LOCK = threading.Lock()
+
+
 def _entry_from_record(item: dict[str, Any]) -> SolutionEntry | None:
     """Build a SolutionEntry from a win record.
 
     Returns None when the record is not a usable win (missing fields, wrong
     types) — a malformed record must not break seeding for the whole batch.
     """
+    global _SOLUTION_ENTRY_FIELDS
+    known = _SOLUTION_ENTRY_FIELDS
+    if known is None:
+        with _SOLUTION_ENTRY_FIELDS_LOCK:
+            if _SOLUTION_ENTRY_FIELDS is None:
+                _SOLUTION_ENTRY_FIELDS = frozenset(
+                    f.name for f in dataclasses.fields(SolutionEntry)
+                )
+            known = _SOLUTION_ENTRY_FIELDS
     try:
-        known = {f.name for f in dataclasses.fields(SolutionEntry)}
         entry = SolutionEntry(**{k: v for k, v in item.items() if k in known})
     except TypeError:
         return None  # missing required field
@@ -431,7 +439,7 @@ def save_solution(project_root: Path, entry: SolutionEntry) -> None:
     the source moves on.
 
     An entry with no ``solved_at`` is stamped here — at the persist seam,
-    not at construction — so the wall clock (or ``SOURCE_DATE_EPOCH``) is
+    not at construction — so the wall clock (never ``SOURCE_DATE_EPOCH``) is
     read once per write and a built-but-unsaved entry never carries a
     timestamp its replay twin would not share.
     """
@@ -561,7 +569,6 @@ def _normalize_cflags(cflags: str) -> str:
     solutions normalizes every entry on every call.
     """
     parts = cflags.split()
-    # Remove build-noise flags that don't affect codegen (case-insensitive)
     skip = {"/nologo", "/c"}
     meaningful = sorted(
         (p for p in parts if p.lower() not in skip and not p.lower().startswith(("/fo", "/fe"))),
@@ -768,9 +775,22 @@ def record_ga_run(
     if score is not None:
         # A non-finite score is stored as null: json.dumps would write a bare
         # Infinity, which is not valid JSON and breaks every later reader.
-        record["score"] = round(float(score), 2) if math.isfinite(score) else None
+        # ``isfinite``/``float`` raise OverflowError on a huge int past float
+        # range; that reads as non-finite here, not as a crash after the run.
+        try:
+            finite = (
+                isinstance(score, (int, float))
+                and not isinstance(score, bool)
+                and math.isfinite(score)
+            )
+        except OverflowError:
+            finite = False
+        # Floor, not round: a persisted 0.0999999 rounded to 0.1 would
+        # read back as not-exact in history/skip-recent consumers.
+        record["score"] = floor_places(float(score), 2) if finite else None
     if generations:
-        record["generations"] = int(generations)
+        with contextlib.suppress(OverflowError, TypeError, ValueError):
+            record["generations"] = int(generations)
     if rng_seed is not None:
         record["rng_seed"] = rng_seed
     if matched:
@@ -1035,30 +1055,38 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
     with _ga_runs_append_lock(source):
         payload = source.read_bytes()
         dest = ga_runs_backup_path(backup_dir)
-        previous = dest.read_bytes() if dest.is_file() else None
-        if previous is not None and previous != payload:
-            # Keep the earlier generation: a scheduled backup to the same
-            # directory must not destroy the previous point-in-time copy.
-            rotated = dest.with_name(dest.name + ".1")
-            if rotated.is_file() and rotated.read_bytes() != previous:
-                # Bound the rotation search: suffixes are distinct files,
-                # but an unbounded scan would run until the filesystem
-                # rejects an overlong name instead of failing cleanly.
-                for n in range(1, _GA_BACKUP_ROTATION_MAX + 1):
-                    candidate = dest.with_name(f"{dest.name}.{n + 1}")
-                    if not candidate.is_file() or candidate.read_bytes() == previous:
-                        rotated = candidate
-                        break
-                else:
-                    raise ValueError(
-                        f"GA run log backup rotation exhausted at {dest} "
-                        f"({_GA_BACKUP_ROTATION_MAX} generations)"
-                    )
-            if not rotated.is_file() or rotated.read_bytes() != previous:
-                atomic_write_bytes(rotated, previous, mode=0o644)
-        atomic_write_bytes(dest, payload, mode=0o644)
-        if dest.read_bytes() != payload:
-            raise ValueError(f"GA run log backup verification failed for {dest}")
+        # Hold the destination's transaction across rotate-write-verify:
+        # two processes backing up different logs to one directory
+        # otherwise interleave rotation/write and lose a generation or
+        # fail verification on each other's bytes.  Lock order is
+        # source -> dest everywhere here, so no inversion.
+        from rebrew.metadata.locking import file_transaction
+
+        with file_transaction(dest.parent, dest.name):
+            previous = dest.read_bytes() if dest.is_file() else None
+            if previous is not None and previous != payload:
+                # Keep the earlier generation: a scheduled backup to the same
+                # directory must not destroy the previous point-in-time copy.
+                rotated = dest.with_name(dest.name + ".1")
+                if rotated.is_file() and not file_bytes_equal(rotated, previous):
+                    # Bound the rotation search: suffixes are distinct files,
+                    # but an unbounded scan would run until the filesystem
+                    # rejects an overlong name instead of failing cleanly.
+                    for n in range(1, _GA_BACKUP_ROTATION_MAX + 1):
+                        candidate = dest.with_name(f"{dest.name}.{n + 1}")
+                        if not candidate.is_file() or file_bytes_equal(candidate, previous):
+                            rotated = candidate
+                            break
+                    else:
+                        raise ValueError(
+                            f"GA run log backup rotation exhausted at {dest} "
+                            f"({_GA_BACKUP_ROTATION_MAX} generations)"
+                        )
+                if not rotated.is_file() or not file_bytes_equal(rotated, previous):
+                    atomic_write_bytes(rotated, previous, mode=0o644)
+            atomic_write_bytes(dest, payload, mode=0o644)
+            if not file_bytes_equal(dest, payload):
+                raise ValueError(f"GA run log backup verification failed for {dest}")
     return dest
 
 
@@ -1112,6 +1140,6 @@ def restore_ga_runs(backup: Path, project_root: Path) -> Path:
 
                 preserve_displaced(dest, current, 0o644)
         atomic_write_bytes(dest, raw, mode=0o644)
-        if dest.read_bytes() != raw:
+        if not file_bytes_equal(dest, raw):
             raise ValueError(f"GA run log restore verification failed for {dest}")
     return dest

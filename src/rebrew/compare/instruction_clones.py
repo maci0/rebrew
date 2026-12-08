@@ -53,7 +53,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-lazy import difflib
 lazy import hashlib
 lazy from types import SimpleNamespace
 lazy from typing import Any
@@ -64,6 +63,7 @@ from rebrew.binary.analysis import (
     disasm_insns,
     normalized_operands,
 )
+lazy from rebrew.utils import try_parse_int
 
 #: Shortest common instruction run reported by sub-function matching.  A run
 #: of fewer instructions is noise: a shared prologue of two or three
@@ -71,7 +71,7 @@ from rebrew.binary.analysis import (
 MIN_RUN_INSTRUCTIONS = 4
 
 #: Largest instruction count either side of a sub-match pair may have.
-#: ``difflib.SequenceMatcher`` is quadratic in the two lengths; a pair of
+#: The LCS alignment is quadratic in the two lengths; a pair of
 #: 20k-instruction functions would take minutes, so it is refused.
 MAX_SUBMATCH_INSTRUCTIONS = 5000
 
@@ -208,9 +208,9 @@ def find_common_runs(
 ) -> list[MatchRun]:
     """Ordered runs of matching normalized instructions between two streams.
 
-    SequenceMatcher selects contiguous matching blocks of normalized keys.
-    Only blocks of at least *min_run* instructions are reported. When no
-    block qualifies, the result is empty.
+    rapidfuzz ``LCSseq`` opcodes (difflib-shaped) select contiguous matching
+    blocks of normalized keys. Only blocks of at least *min_run* instructions
+    are reported. When no block qualifies, the result is empty.
 
     Raises:
         ValueError: either side exceeds :data:`MAX_SUBMATCH_INSTRUCTIONS`.
@@ -225,22 +225,21 @@ def find_common_runs(
     if not left or not right:
         return []
 
-    matcher = difflib.SequenceMatcher(
-        None,
+    from rapidfuzz.distance import LCSseq
+
+    runs: list[MatchRun] = []
+    for a, b, size in LCSseq.opcodes(
         [insn.key for insn in left],
         [insn.key for insn in right],
-        autojunk=False,
-    )
-    runs: list[MatchRun] = []
-    for block in matcher.get_matching_blocks():
-        if block.size < min_run:
+    ).as_matching_blocks():
+        if size < min_run:
             continue
-        chunk = left[block.a : block.a + block.size]
+        chunk = left[a : a + size]
         runs.append(
             MatchRun(
                 left_va=chunk[0].va,
-                right_va=right[block.b].va,
-                length=block.size,
+                right_va=right[b].va,
+                length=size,
                 instructions=[insn.text for insn in chunk],
             )
         )
@@ -263,6 +262,7 @@ def cluster_units(units: list[FunctionUnit], min_size: int = 2) -> list[Duplicat
 
     Groups smaller than *min_size* are dropped; the rest are ordered by size
     (largest first) then by lowest member VA, so the output is deterministic.
+    Raises :class:`ValueError` when *min_size* is below 2.
     """
     if min_size < 2:
         raise ValueError(f"min_size must be at least 2, got {min_size}")
@@ -341,7 +341,7 @@ def function_unit(
         entry = _registry(cfg).get(va)
         if entry is None:
             return None
-        size = int(entry.get("canonical_size", 0))
+        size = try_parse_int(entry.get("canonical_size", 0)) or 0
         name = name or str(entry.get("list_name") or "")
     cs_arch, cs_mode = _cs_pair(cfg)
     return _unit_for(cfg, va, size, name, cs_arch, cs_mode)
@@ -367,7 +367,7 @@ def load_function_units(
     for va, entry in sorted(registry.items()):
         if entry.get("is_thunk"):
             continue
-        size = int(entry.get("canonical_size", 0))
+        size = try_parse_int(entry.get("canonical_size", 0)) or 0
         if size <= 0:
             continue
         if len(eligible) >= limit:

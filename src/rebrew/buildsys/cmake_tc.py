@@ -63,6 +63,7 @@ lazy from rebrew.utils import (
     CONTAINERD_SHIMS,
     EXECUTION_BACKEND_ERROR,
     atomic_write_text,
+    available_cpus,
     container_backend,
     container_runtime,
     file_lock,
@@ -76,11 +77,13 @@ _EPILOG = (
     "  rebrew build cmake-toolchain --toolchain msvc-6.0\n\n"
     "  # Choose the output directory\n"
     "  rebrew build cmake-toolchain --toolchain msvc-6.0-sp5 --output cmake/\n\n"
-    "  cmake -B build --toolchain cmake/toolchain-msvc-6.0-sp5-docker.cmake\n\n"
+    "  cmake -B build --toolchain cmake/toolchain-msvc-6.0-sp5-docker.cmake -DCMAKE_BUILD_TYPE=Release\n\n"
     "Supports image-backed Wine profiles with Docker, Podman, or experimental unshare.\n\n"
     "[dim]Then configure and build as usual; the file routes cl/link/lib through rebrew build driver cl/link/lib.[/dim]\n"
 )
 
+
+_RSP_TOKEN_RE = re.compile(r'"[^"\r\n]*"|[^\s"]+')
 
 app = typer.Typer(
     help="Write a CMake toolchain file that drives a docker toolchain via rebrew.",
@@ -486,7 +489,7 @@ def _rewrite_response_files(
             value = copy_arg(value) if value.startswith("@") else _rewrite_args(mode, [value])[0]
             return '"' + value + '"' if quoted else value
 
-        content = re.sub(r'"[^"\r\n]*"|[^\s"]+', rewrite, content)
+        content = _RSP_TOKEN_RE.sub(rewrite, content)
         active.remove(source)
         dest = directory / (uuid.uuid4().hex + ".rsp")
         dest.write_text(content, encoding="utf-8", errors="surrogateescape", newline="")
@@ -506,7 +509,8 @@ def _docker_run(
             "CMake from inside the project (build dir under the project root)"
         )
     backend = container_backend(runtime)
-    env = image_compile_env(spec)
+    # Same-path mount: map the project root out of __FILE__/debug bytes.
+    env = image_compile_env(spec, workdir=root)
     wine = image_uses_wine(spec)
     entrypoint, command = _tool_command(spec, mode, wine, "SOURCE_DATE_EPOCH" in env)
     if backend in CONTAINERD_SHIMS:
@@ -675,12 +679,23 @@ def driver_main(
     sys.exit(rc)
 
 
+def _default_warm_workers() -> int:
+    """Warm sandbox count for an unset ``--workers``: the CPUs this process
+    may run on, not the host's (see ``utils.available_cpus``). A pinned
+    process must not mint sandboxes it can never run concurrently.
+    """
+    return available_cpus()
+
+
 def warm_sessions_main(
     command: list[str] = typer.Argument(
         ..., metavar="COMMAND...", help="Build command to run (place it after --)"
     ),
     workers: int | None = typer.Option(
-        None, "--workers", min=1, help="Most warm sandboxes at once (default: CPU count)"
+        None,
+        "--workers",
+        min=1,
+        help="Most warm sandboxes at once (default: CPUs this process may run on)",
     ),
 ) -> None:
     """Run a build command with warm Wine sessions for its unshare tool runs."""
@@ -695,8 +710,14 @@ def warm_sessions_main(
         )
     from rebrew.compiler.unshare import UnshareError, serve_sessions
 
+    if workers is None:
+        # Size the default pool from the CPUs this process may run on, not
+        # every CPU on the machine (``utils.available_cpus``). An explicit
+        # ``--workers`` is honoured as given.
+        workers = _default_warm_workers()
+
     try:
-        rc = serve_sessions(command, workers=workers or os.cpu_count() or 1)
+        rc = serve_sessions(command, workers=workers or _default_warm_workers())
     except (UnshareError, OSError) as exc:
         error_exit(f"rebrew build warm-sessions: {exc}")
     # A command killed by a signal exits the way a shell reports it.
@@ -743,7 +764,10 @@ else()
   find_program(_REBREW_EXECUTABLE NAMES rebrew)
 endif()
 if(NOT _REBREW_EXECUTABLE)
-  message(FATAL_ERROR "rebrew not found on PATH; activate the Rebrew environment")
+  message(FATAL_ERROR "REBREW_EXECUTABLE is not set and no rebrew was found on PATH; set REBREW_EXECUTABLE to an existing absolute executable path (the venv-managed rebrew) and reconfigure")
+endif()
+if(NOT IS_ABSOLUTE "${_REBREW_EXECUTABLE}" OR NOT EXISTS "${_REBREW_EXECUTABLE}" OR IS_DIRECTORY "${_REBREW_EXECUTABLE}")
+  message(FATAL_ERROR "resolved rebrew at ${_REBREW_EXECUTABLE} is not an existing absolute executable file; activate the Rebrew environment and reconfigure")
 endif()
 set(CMAKE_C_COMPILER "${_REBREW_EXECUTABLE}")
 set(CMAKE_C_COMPILER_ARG1 "build driver cl -- /REBREW_TOOLCHAIN:${_rebrew_cmake_profile}")
@@ -766,6 +790,14 @@ set(CMAKE_SHARED_LIBRARY_SUFFIX ".dll")
 set(CMAKE_IMPORT_LIBRARY_PREFIX "")
 set(CMAKE_IMPORT_LIBRARY_SUFFIX ".lib")
 set(CMAKE_EXECUTABLE_SUFFIX ".exe")
+
+# Shipped mode is Release: an omitted CMAKE_BUILD_TYPE leaves CMake's
+# default (no optimization flags), which rebrew then compares against
+# native bytes built optimized. Default here; an explicit
+# -DCMAKE_BUILD_TYPE=... on the command line or in the project still wins.
+if(NOT DEFINED CMAKE_BUILD_TYPE OR CMAKE_BUILD_TYPE STREQUAL "")
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type")
+endif()
 
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)

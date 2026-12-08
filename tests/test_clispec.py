@@ -457,10 +457,9 @@ def test_fields_hint_respects_explicit_text(
 def test_explicit_text_is_not_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = _invoke(["-o", "text", "skills", "list"], tmp_path, monkeypatch)
     assert result.exit_code == 0, result.output
-    # Text mode renders the table on stderr and leaves stdout empty; an
+    # Text mode renders the table on stdout as command data; an
     # empty-stdout regression must not pass via the JSONDecodeError alone.
-    assert result.stdout.strip() == ""
-    assert "rebrew-data-analysis" in result.output
+    assert "rebrew-data-analysis" in result.stdout
     with pytest.raises(json.JSONDecodeError):
         cli_payload(result)
 
@@ -650,6 +649,35 @@ def test_filtered_schema_skips_sibling_commands() -> None:
         assert build_schema(root, path="inferred-name")["commands"] == [expected]
     reflected = [call.kwargs["command_info"].callback for call in build.call_args_list]
     assert reflected == [inferred_name]
+
+
+def test_schema_multiple_paths_and_unknown_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`rebrew schema <a b> <c d>` segments words into known commands.
+
+    The fallback in ``schema_cmd`` exists because a single joined path
+    (``test verify skills list``) matches nothing; a regression that
+    dropped it would error on every multi-path invocation, and one that
+    mistook the longest match would silently return the wrong subtree.
+    """
+    multi = _invoke(["schema", "test", "verify", "skills", "list"], tmp_path, monkeypatch)
+    assert multi.exit_code == 0, multi.output
+    # `paths=` keeps each matched command plus its group parent row.
+    assert sorted(_commands(cli_payload(multi))) == ["skills list", "test", "verify"]
+
+    nested = _invoke(["schema", "binary", "functions"], tmp_path, monkeypatch)
+    assert nested.exit_code == 0, nested.output
+    assert list(_commands(cli_payload(nested))) == ["binary functions"]
+
+    unknown = _invoke(["schema", "no-such-command-xyz"], tmp_path, monkeypatch)
+    assert unknown.exit_code == 2
+    assert "no command matches 'no-such-command-xyz'" in unknown.output
+    assert unknown.stdout.strip() == ""
+
+    half_known = _invoke(["schema", "test", "no-such-leaf"], tmp_path, monkeypatch)
+    assert half_known.exit_code == 2
+    assert "no command matches 'test no-such-leaf'" in half_known.output
 
 
 def test_plugin_leaf_names_do_not_grant_read_only_effects() -> None:

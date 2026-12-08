@@ -173,7 +173,7 @@ class TestSourceSelectors:
             target_binary=tmp_path / "game.bin",
         )
         monkeypatch.setattr(owner, "require_config", lambda **kw: cfg)
-        seen: dict = {}
+        seen: dict[str, object] = {}
         if module == "decompme":
             original = owner._resolve_annotation
 

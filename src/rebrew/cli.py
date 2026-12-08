@@ -22,7 +22,7 @@ from __future__ import annotations
 import functools
 import logging
 import threading
-from typing import Any, Literal, NoReturn, cast, get_args, override
+from typing import Any, Literal, NoReturn, get_args, override
 lazy import copy
 lazy import json
 lazy import os
@@ -37,7 +37,6 @@ lazy from pathlib import Path
 import typer
 from rich.theme import Theme
 from typer.core import TyperGroup, TyperOption
-lazy from typer import rich_utils
 lazy from typer._click import globals as typer_click_globals
 lazy from typer._click.core import Command as TyperBaseCommand
 lazy from typer._click.core import Context as TyperContext
@@ -46,7 +45,18 @@ lazy from typer._click.exceptions import BadOptionUsage
 lazy from typer._click.exceptions import UsageError as TyperUsageError
 lazy from typer.models import ParamMeta
 
-from rebrew.config import (
+from rebrew.theme import RICH_STYLES
+from rebrew.utils import (
+    console,
+    make_stdout_console,
+    parse_int_literal,
+    redact_log_personal_data,
+    snapshot_stdout_consoles,
+    untrusted_ident,
+    untrusted_literal,
+    untrusted_text,
+)
+lazy from rebrew.config import (
     DEFAULT_LOG_LEVEL,
     ConfigError,
     ConfigNotFoundError,
@@ -56,17 +66,6 @@ from rebrew.config import (
     load_config,
     parse_env_log_level,
     target_module,
-)
-from rebrew.theme import RICH_STYLES
-from rebrew.utils import (
-    STDOUT_CONSOLES,
-    console,
-    make_stdout_console,
-    parse_int_literal,
-    redact_log_personal_data,
-    untrusted_ident,
-    untrusted_literal,
-    untrusted_text,
 )
 lazy from rebrew.metadata.bindings import (
     BindingConflictError,
@@ -648,6 +647,8 @@ _invocation_no_input = False
 #: threads can reach :func:`error_exit`/:func:`_write_error` from more than
 #: one thread (the ops server embeds commands in-process), and an
 #: unserialized ``sys.stderr.write`` tears the one-line JSON envelope.
+#: The rich color/config globals below share it: ``_configure_rich_utils``
+#: runs from help/error hooks on whichever thread formats first.
 _invocation_lock = threading.Lock()
 
 #: Message of the envelope :func:`run_cli` appends when a JSON-mode command
@@ -671,7 +672,8 @@ def capture_invocation_args(ctx: TyperContext, args: list[str]) -> None:
         _invocation_args_json, \
         _invocation_root_choice, \
         _invocation_root_ctx, \
-        _invocation_root_seen
+        _invocation_root_seen, \
+        _invocation_value_options
     is_root = ctx.parent is None
     with _invocation_lock:
         # Click re-parses a group with the same context after stripping a
@@ -757,19 +759,66 @@ def _close_unreported_failure(code: Any) -> None:
     _write_error("failure", _UNREPORTED_FAILURE, "")
 
 
+_rich_color_disabled = False
+_rich_force_terminal_off = False
+_rich_utils_configured = False
+
+
+def _configure_rich_utils() -> None:
+    """Apply rebrew's padding, color settings, and JSON error hook to ``typer.rich_utils``.
+
+    Serialized on :data:`_invocation_lock`: the help/error hooks call this
+    from whichever thread formats first, and the check-then-set on
+    ``_rich_utils_configured`` plus the ``rich_format_error`` wrap must be
+    one atomic step or two threads stack hooks (each re-entering
+    ``_write_error`` for one error).
+    """
+    global _rich_utils_configured
+    try:
+        from typer import rich_utils as _ru
+    except ImportError:
+        return
+    from typer._click.exceptions import UsageError as _TyperUsageError
+
+    with _invocation_lock:
+        if _rich_force_terminal_off:
+            _ru.FORCE_TERMINAL = False
+        if _rich_color_disabled:
+            _ru.FORCE_TERMINAL = False
+            _ru.COLOR_SYSTEM = None
+        if _rich_utils_configured:
+            return
+        _rich_utils_configured = True
+        # Rich accepts four-sided padding; one column gap keeps full flags visible at 60 columns.
+        _ru.__dict__["STYLE_OPTIONS_TABLE_PADDING"] = (0, 1, 0, 0)
+        original_rich = _ru.rich_format_error
+        if not getattr(original_rich, "_rebrew_hook", False):
+
+            def rich_show(self: Any) -> None:
+                if json_mode_active(getattr(self, "ctx", None)):
+                    click_mod = sys.modules.get("click.exceptions")
+                    click_usage = getattr(click_mod, "UsageError", None) if click_mod else None
+                    is_usage = isinstance(self, _TyperUsageError) or (
+                        click_usage is not None and isinstance(self, click_usage)
+                    )
+                    kind = "usage" if is_usage else "failure"
+                    _write_error(kind, self.format_message(), "")
+                    return
+                original_rich(self)
+
+            rich_show.__dict__["_rebrew_hook"] = True
+            _ru.__dict__["rich_format_error"] = rich_show
+
+
 def _install_click_error_hook() -> None:
     """JSON mode turns Click errors into the stderr envelope. Text mode stays human."""
-    # Typer vendors its own click copy under typer._click; patch both the
-    # upstream click classes and the vendored ones so JSON mode works
-    # regardless of which copy raises.
-    from click.exceptions import ClickException as _ClickClickException
-    from click.exceptions import UsageError as _ClickUsageError
     from typer._click.exceptions import ClickException as _TyperClickException
     from typer._click.exceptions import UsageError as _TyperUsageError
 
-    # Typer's ClickException is a separate class from click's, so the
-    # union covers both hierarchies the hook may receive.
-    _AnyClickException = _ClickClickException | _TyperClickException
+    pairs: list[tuple[type[Any], type[Any]]] = [(_TyperClickException, _TyperUsageError)]
+    click_exc_mod = sys.modules.get("click.exceptions")
+    if click_exc_mod is not None:
+        pairs.append((click_exc_mod.ClickException, click_exc_mod.UsageError))
 
     def _make_show(original: Any, usage_original: Any, usage_error: type[Any]) -> Any:
         def show(self: Any, file: Any = None) -> None:
@@ -785,46 +834,33 @@ def _install_click_error_hook() -> None:
         show.__dict__["_rebrew_hook"] = True
         return show
 
-    for click_exc, usage_exc in [
-        (_ClickClickException, _ClickUsageError),
-        (_TyperClickException, _TyperUsageError),
-    ]:
+    for click_exc, usage_exc in pairs:
         _exc_any: Any = click_exc
         _usage_any: Any = usage_exc
         original = _exc_any.show
         usage_original = _usage_any.show
-        if getattr(original, "_rebrew_hook", False) and getattr(
-            usage_original, "_rebrew_hook", False
+        if not (
+            getattr(original, "_rebrew_hook", False)
+            and getattr(usage_original, "_rebrew_hook", False)
         ):
-            continue
-        show = _make_show(original, usage_original, usage_exc)
-        _exc_any.show = show
-        # UsageError overrides show() in click 8.5, so patching only the
-        # base class never fires for usage errors (bad flags, missing args).
-        _usage_any.show = show
-    # Typer's rich error path bypasses show() entirely when rich_markup_mode
-    # is set: typer.core.main calls rich_utils.rich_format_error(e) instead.
-    try:
-        from typer import rich_utils
+            show = _make_show(original, usage_original, usage_exc)
+            _exc_any.show = show
+            # UsageError overrides show() in click 8.5, so patching only the
+            # base class never fires for usage errors (bad flags, missing args).
+            _usage_any.show = show
+        # Defer importing typer.rich_utils (and rich.markdown / markdown_it)
+        # until an exception is actually constructed or help is formatted.
+        orig_init = _exc_any.__init__
+        if not getattr(orig_init, "_rebrew_rich_init_hook", False):
 
-        original_rich = rich_utils.rich_format_error
-        if not getattr(original_rich, "_rebrew_hook", False):
+            def _init_with_rich_hook(
+                self: Any, *args: Any, _orig: Any = orig_init, **kwargs: Any
+            ) -> None:
+                _configure_rich_utils()
+                _orig(self, *args, **kwargs)
 
-            def rich_show(self: _AnyClickException) -> None:
-                if json_mode_active(getattr(self, "ctx", None)):
-                    kind = (
-                        "usage"
-                        if isinstance(self, (_ClickUsageError, _TyperUsageError))
-                        else "failure"
-                    )
-                    _write_error(kind, self.format_message(), "")
-                    return
-                original_rich(cast("_TyperClickException", self))
-
-            rich_show.__dict__["_rebrew_hook"] = True
-            rich_utils.__dict__["rich_format_error"] = rich_show
-    except ImportError:
-        pass
+            _init_with_rich_hook.__dict__["_rebrew_rich_init_hook"] = True
+            _exc_any.__init__ = _init_with_rich_hook
 
 
 _install_click_error_hook()
@@ -966,6 +1002,14 @@ def json_print(data: dict[str, Any] | list[Any]) -> None:
     else:
         text = json.dumps(data, separators=(",", ":"), allow_nan=False)
     print(text)
+
+
+def print_report(report: dict[str, Any] | list[Any], *, json_output: bool) -> None:
+    """Print *report* as JSON when *json_output*, else as console text."""
+    if json_output:
+        json_print(report)
+    else:
+        console.print(report)
 
 
 CACHE_STATS_FIELDS = {
@@ -1174,15 +1218,20 @@ def disable_color() -> None:
     Typer caches ``FORCE_TERMINAL`` from ``FORCE_COLOR`` at import, so the
     flag must clear it as well as the shared consoles' cached verdicts.
     """
-    rich_utils.FORCE_TERMINAL = False
-    rich_utils.COLOR_SYSTEM = None
+    global _rich_color_disabled
+    with _invocation_lock:
+        _rich_color_disabled = True
+    ru: Any = sys.modules.get("typer.rich_utils")
+    if ru is not None:
+        ru.FORCE_TERMINAL = False
+        ru.COLOR_SYSTEM = None
     console.disable_color()
-    for stdout_console in STDOUT_CONSOLES:
+    for stdout_console in snapshot_stdout_consoles():
         stdout_console.disable_color()
-    import rich
-
-    rich.get_console().no_color = True
-    rich.get_console()._color_system = None  # rich global console, not owned here
+    rich_mod = sys.modules.get("rich")
+    if rich_mod is not None:
+        rich_mod.get_console().no_color = True
+        rich_mod.get_console()._color_system = None  # rich global console, not owned here
 
 
 def _apply_no_color(ctx: TyperContext, _param: TyperParameter, value: bool) -> None:
@@ -1395,8 +1444,15 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
         return original_parse_for_output(ctx, args)
 
     cmd.parse_args = parse_args_for_output  # type: ignore[method-assign]
-    # Rich accepts four-sided padding; one column gap keeps full flags visible at 60 columns.
-    rich_utils.__dict__["STYLE_OPTIONS_TABLE_PADDING"] = (0, 1, 0, 0)
+    if not getattr(cmd.format_help, "_rebrew_rich_help_hook", False):
+        original_format_help = cmd.format_help
+
+        def _format_help_with_rich(ctx: TyperContext, formatter: Any) -> None:
+            _configure_rich_utils()
+            original_format_help(ctx, formatter)
+
+        _format_help_with_rich.__dict__["_rebrew_rich_help_hook"] = True
+        cmd.format_help = _format_help_with_rich  # type: ignore[method-assign]
     cmd.context_settings.setdefault("help_option_names", ["--help", "-h"])
     target_option = next(
         (
@@ -1562,6 +1618,7 @@ class VersionedGroup(TyperGroup):
 
     @override
     def get_command(self, ctx: TyperContext, cmd_name: str) -> TyperBaseCommand | None:
+        """Resolve *cmd_name*, injecting shared global options into the command."""
         cmd = super().get_command(ctx, cmd_name)
         return None if cmd is None else add_global_options(cmd)
 
@@ -1666,10 +1723,15 @@ def honor_force_color_off() -> None:
     its color system. Honor the conventional off spellings so a pipe never
     gains ANSI from ``FORCE_COLOR=0``.
     """
+    global _rich_force_terminal_off
     if os.environ.get("FORCE_COLOR", "").casefold() not in {"0", "false", "no", "off"}:
         return
     del os.environ["FORCE_COLOR"]
-    rich_utils.FORCE_TERMINAL = False
+    with _invocation_lock:
+        _rich_force_terminal_off = True
+    ru: Any = sys.modules.get("typer.rich_utils")
+    if ru is not None:
+        ru.FORCE_TERMINAL = False
     # Rich detects the color system at construction; redetect the shared
     # console (owners of other prebuilt consoles redetect their own).
     console.redetect_color_system()
@@ -1696,7 +1758,7 @@ def _argv_no_color(argv: list[str]) -> bool:
     return False
 
 
-def run_cli(app: Callable[[], Any]) -> None:
+def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
     """Run a Typer *app* as a process entry point with rebrew's exit contract.
 
     - reader closed the pipe early (``rebrew ... --json | head``): exit
@@ -1718,6 +1780,7 @@ def run_cli(app: Callable[[], Any]) -> None:
         _error_written, \
         _invocation_args_json, \
         _invocation_json_mode, \
+        _invocation_no_input, \
         _invocation_root_choice, \
         _invocation_root_ctx, \
         _invocation_root_seen, \
@@ -1734,7 +1797,8 @@ def run_cli(app: Callable[[], Any]) -> None:
     honor_no_color_env()
     if _argv_no_color(sys.argv[1:]):
         disable_color()
-    warnings.simplefilter("ignore", ConfigWarning)
+    if not skip_metadata:
+        warnings.simplefilter("ignore", ConfigWarning)
     reset_verbosity()
     with _invocation_lock:
         _error_written = False
@@ -1747,6 +1811,12 @@ def run_cli(app: Callable[[], Any]) -> None:
         _invocation_no_input = False
 
     def entry() -> None:
+        if skip_metadata:
+            if isinstance(app, typer.Typer):
+                add_global_options(exit_130_on_interrupt(typer.main.get_command(app)))()
+            else:
+                app()
+            return
         from rebrew.metadata.bindings import binding_conflicts, report_skipped_records
         from rebrew.metadata.sqlite import reading
 
@@ -1850,7 +1920,7 @@ def option_default(value: Any, default: Any) -> Any:
 
         toolchain_dir = option_default(toolchain_dir, None)
 
-    See docs/DEVELOPMENT.md ("Typer quirks") for the full convention.
+    See docs/DEVELOPMENT.md ("Typer behavior in tests") for the full convention.
     """
     from typer.models import OptionInfo
 
@@ -1896,7 +1966,7 @@ def no_input_requested() -> bool:
         if _invocation_no_input:
             return True
     ctx = typer_click_globals.get_current_context(silent=True)
-    return bool(ctx is not None and ctx.find_root().params.get("no_input"))
+    return ctx is not None and bool(ctx.find_root().params.get("no_input"))
 
 
 def ensure_watch_terminal(*, json_mode: bool = False) -> None:
@@ -2003,7 +2073,6 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     if src_dir is None:
         return p
 
-    # Hex VA lookup — scan annotations for a matching VA.
     va_int: int | None = None
     stripped = source_arg.strip().lower()
     if stripped.startswith("0x"):
@@ -2016,12 +2085,15 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     # Snapshot both stores once for the whole scan: passing no snapshot made
     # each read_source_bindings below re-resolve and re-fingerprint them.
     _func_entries: dict[tuple[str, int], dict[str, Any]] | None = None
+    _data_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     _needed = va_int is not None
     metadata_root = getattr(cfg, "metadata_dir", None)
     if _needed and metadata_root:
+        from rebrew.metadata.data import load_data_metadata as _ld
         from rebrew.metadata.functions import load_metadata as _lm
 
         _func_entries = _lm(metadata_root, deepcopy=False)
+        _data_entries = _ld(metadata_root, deepcopy=False)
 
     if va_int is not None:
         tm = target_module(cfg)
@@ -2051,6 +2123,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                     metadata_dir=cfg.metadata_dir,
                     project_root=getattr(cfg, "root", None),
                     function_entries=_func_entries,
+                    data_entries=_data_entries,
                 )
             except Exception:  # per-file parse noise in a scan
                 # WARNING, not DEBUG: a skipped file is invisible at the
@@ -2077,47 +2150,34 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     arg_p = Path(arg_norm)
     target_stem = arg_p.stem if arg_norm.casefold().endswith((".c", ".cpp", ".cxx")) else arg_norm
     arg_stem = target_stem.lstrip("_")
-    # One pass, priority preserved: exact/full/name beats exact-stem beats
-    # underscore-stem. First match per tier wins (sources is pre-sorted).
-    _exact: Path | None = None
+    # One pass, priority preserved: a full or source-root-relative path
+    # beats a bare file name beats an exact stem beats an underscore stem.
+    # First match per tier wins (sources is pre-sorted).
+    arg_name = unicodedata.normalize("NFC", arg_p.name)
+    _path: Path | None = None
+    _name: Path | None = None
     _stem: Path | None = None
     _under: Path | None = None
     for src in sources:
-        if _exact is None:
-            if (
-                unicodedata.normalize("NFC", str(src)) == arg_norm
-                or unicodedata.normalize("NFC", src.as_posix()) == arg_norm
-            ):
-                _exact = src
-            else:
-                try:
-                    _rel = src.relative_to(src_dir)
-                    if (
-                        unicodedata.normalize("NFC", str(_rel)) == arg_norm
-                        or unicodedata.normalize("NFC", _rel.as_posix()) == arg_norm
-                    ) or (
-                        unicodedata.normalize("NFC", src.name) == arg_norm
-                        or unicodedata.normalize("NFC", src.name)
-                        == unicodedata.normalize("NFC", arg_p.name)
-                    ):
-                        _exact = src
-                except ValueError, TypeError:
-                    if unicodedata.normalize("NFC", src.name) == arg_norm or unicodedata.normalize(
-                        "NFC", src.name
-                    ) == unicodedata.normalize("NFC", arg_p.name):
-                        _exact = src
+        if _path is None:
+            spellings = [str(src), src.as_posix()]
+            # Outside the source root: only the full path spellings apply.
+            with contextlib.suppress(ValueError, TypeError):
+                _rel = src.relative_to(src_dir)
+                spellings += [str(_rel), _rel.as_posix()]
+            if any(unicodedata.normalize("NFC", s) == arg_norm for s in spellings):
+                _path = src
+        if _name is None and unicodedata.normalize("NFC", src.name) in (arg_norm, arg_name):
+            _name = src
         if _stem is None and unicodedata.normalize("NFC", src.stem) == target_stem:
             _stem = src
         if _under is None and unicodedata.normalize("NFC", src.stem).lstrip("_") == arg_stem:
             _under = src
-        if _exact is not None and _stem is not None and _under is not None:
+        if _path is not None:
             break
-    if _exact is not None:
-        return _exact
-    if _stem is not None:
-        return _stem
-    if _under is not None:
-        return _under
+    for found in (_path, _name, _stem, _under):
+        if found is not None:
+            return found
 
     if va_int is None:
         from rebrew.source.rename_ops import c_name_from_symbol
@@ -2126,9 +2186,12 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
         want = fold_ident(arg_norm.strip())
         tm = target_module(cfg)
         if _func_entries is None and metadata_root:
+            from rebrew.metadata.data import load_data_metadata as _ld2
             from rebrew.metadata.functions import load_metadata as _lm2
 
             _func_entries = _lm2(metadata_root, deepcopy=False)
+            if _data_entries is None:
+                _data_entries = _ld2(metadata_root, deepcopy=False)
         for src in sources:
             try:
                 annos = read_source_bindings(
@@ -2137,6 +2200,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                     metadata_dir=getattr(cfg, "metadata_dir", None),
                     project_root=getattr(cfg, "root", None),
                     function_entries=_func_entries,
+                    data_entries=_data_entries,
                 )
             except OSError, ValueError:
                 # WARNING, not DEBUG, matching the VA branch above: a skipped
@@ -2191,7 +2255,7 @@ def require_positive_size(size: int, *, json_mode: bool = False) -> int:
 def require_non_negative(value: int, flag: str, *, json_mode: bool = False) -> int:
     """Return *value* when it is zero or positive, exiting when it is negative.
 
-    The "how many rows" options (``--count``, ``--limit``, ``--top``) reach
+    The "how many rows" options (``--count``, ``--limit``) reach
     Python as plain ints and end in a slice, where a negative value silently
     keeps everything *but* the last N rows and still exits 0.  A script that
     trusts the exit code then stores a truncated report as if it were the
@@ -2202,6 +2266,16 @@ def require_non_negative(value: int, flag: str, *, json_mode: bool = False) -> i
             f"{flag} must be zero or positive, got {value}", json_mode=json_mode, kind="usage"
         )
     return value
+
+
+def page_truncated(total: int, offset: int, page_len: int) -> bool:
+    """True when *page_len* rows at *offset* leave rows of *total* unshown."""
+    return total - offset - page_len > 0
+
+
+def truncated_notice(shown: int, total: int, offset: int, limit: int | None, *, hint: str) -> str:
+    """Dim list notice naming the unshown remainder; *hint* is the remedy."""
+    return f"[dim]showing {shown} of {total} (offset {offset}, limit {limit}); {hint}[/dim]"
 
 
 def select_annotation(
@@ -2305,7 +2379,9 @@ __all__ = [
     "json_print",
     "no_input_requested",
     "option_default",
+    "page_truncated",
     "parse_va",
+    "print_report",
     "refusal_kind",
     "require_config",
     "require_non_negative",
@@ -2322,6 +2398,7 @@ __all__ = [
     "select_output_fields",
     "source_targets_run",
     "stdin_is_tty",
+    "truncated_notice",
     "untrusted_ident",
     "untrusted_literal",
     "untrusted_text",

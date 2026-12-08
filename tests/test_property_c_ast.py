@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
+lazy from tree_sitter import Tree
 
 from rebrew.matcher.ast_engine import (
     clear_parse_tree_memo,
@@ -22,8 +23,8 @@ from rebrew.matcher.ast_engine import (
 _MAX = 4096
 
 
-def _assert_tree(source: bytes, tree: object) -> None:
-    root = tree.root_node  # type: ignore[attr-defined]
+def _assert_tree(source: bytes, tree: Tree) -> None:
+    root = tree.root_node
     assert root is not None
     assert root.type in ("translation_unit", "ERROR")
     assert 0 <= root.start_byte <= root.end_byte <= len(source)
@@ -34,7 +35,7 @@ def _assert_tree(source: bytes, tree: object) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=_MAX))
-def test_parse_c_ast_arbitrary_bytes(data: bytes) -> None:
+def test_parse_c_ast_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
     clear_parse_tree_memo()
     try:
         tree = parse_c_ast(data)
@@ -52,7 +53,7 @@ def test_parse_c_ast_arbitrary_bytes(data: bytes) -> None:
 
 @settings(max_examples=150, deadline=None)
 @given(st.text(max_size=512))
-def test_codec_roundtrip_text(text: str) -> None:
+def test_codec_roundtrip_text(text: str) -> None:  # type: ignore[misc]
     """Well-formed text (incl. lone-surrogate escapees) round-trips."""
     try:
         text.encode("utf-8", "surrogateescape")

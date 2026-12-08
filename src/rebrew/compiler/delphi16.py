@@ -90,7 +90,8 @@ def compile_ne(
 
     Each call gets a fresh input/output directory below workdir, so old
     executables, maps and compiled units cannot satisfy a failed build. The
-    default sandbox is discarded on return; pass workdir to retain it.
+    returned paths lie in that directory and stay until the caller removes
+    it (the default base is swept at process exit); pass workdir to retain it.
     -B always rebuilds source units. map_file adds -GS to the same invocation,
     preserving every other switch and requiring a newly produced map.
 
@@ -160,14 +161,14 @@ def compile_ne(
         # but an NFD host name uppercases differently from its NFC spelling.
         stem = fold_ident(Path(staged_name).stem)
         executable = next(
-            (p for p in sandbox.iterdir() if fold_ident(p.name) == f"{stem}.exe"), None
+            (p for p in sorted(sandbox.iterdir()) if fold_ident(p.name) == f"{stem}.exe"), None
         )
         if executable is None:
             raise Delphi16Error(f"DCC produced no executable:\n{log}")
         map_path = None
         if map_file:
             map_path = next(
-                (p for p in sandbox.iterdir() if fold_ident(p.name) == f"{stem}.map"), None
+                (p for p in sorted(sandbox.iterdir()) if fold_ident(p.name) == f"{stem}.map"), None
             )
             if map_path is None:
                 raise Delphi16Error(f"DCC produced no requested map:\n{log}")
@@ -184,11 +185,6 @@ def compile_ne(
     except BaseException:
         _discard_sandbox(sandbox)
         raise
-    # Default sandboxes are per-call trees under a per-thread base swept only
-    # at exit; discard ours so a long-lived caller does not accumulate one
-    # build tree per compile. Explicit workdirs stay the caller's.
-    if workdir is None:
-        _discard_sandbox(sandbox)
     return Delphi16Result(executable, functions, log, map_path, [*flags, staged_name])
 
 

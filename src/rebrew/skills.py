@@ -31,8 +31,10 @@ lazy from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    page_truncated,
     require_non_negative,
     select_output_fields,
+    truncated_notice,
 )
 lazy from rebrew.config import REBREW_SKILLS_DIR_ENV, ConfigError, env_dir_path
 lazy from rebrew.utils import TerminalTable, make_stdout_console, truncate_text
@@ -42,13 +44,11 @@ logger = logging.getLogger(__name__)
 
 _stdout_console = make_stdout_console()
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 _SKILLS_DIR = Path(__file__).parent / "agent-skills"
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
+_SAFE_SKILL_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_FIRST_SENTENCE_RE = re.compile(r"(?<=\. )")
 
 #: Warn once per distinct bad value when REBREW_SKILLS_DIR points at a
 #: missing dir (a typo'd env var otherwise silently yields packaged-only
@@ -114,7 +114,7 @@ def safe_skill_name(name: str) -> str:
     or its parent, so it is refused; a leading dot followed by other characters
     (``.evil``) is a valid in-directory component and is kept.
     """
-    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", unicodedata.normalize("NFC", name)).strip("-")
+    safe = _SAFE_SKILL_NAME_RE.sub("-", unicodedata.normalize("NFC", name)).strip("-")
     if not safe or safe.strip(".") == "":
         return ""
     return safe
@@ -134,7 +134,7 @@ def _scan_skills_dir(skills_dir: Path, origin: str = "packaged") -> list[dict[st
         name = fm.get("name") or unicodedata.normalize("NFC", skill_dir.name)
         description = fm.get("description", "")
         # First sentence, not first period: "rebrew init" triggers contain ".".
-        first = re.split(r"(?<=\. )", description, maxsplit=1)[0]
+        first = _FIRST_SENTENCE_RE.split(description, maxsplit=1)[0]
         first_line = first.strip() if description else ""
         skills.append(
             {
@@ -246,7 +246,7 @@ def list_skills(
         limit = require_non_negative(limit, "--limit", json_mode=json_output)
     skills = _list_skills()
     page = skills[offset : offset + limit if limit is not None else None]
-    truncated = len(skills) - offset - len(page) > 0
+    truncated = page_truncated(len(skills), offset, len(page))
     if json_output:
         json_print(
             {
@@ -265,8 +265,9 @@ def list_skills(
 
     if truncated:
         console.print(
-            f"[dim]showing {len(page)} of {len(skills)} (offset {offset}, limit {limit}); "
-            "increase --limit or omit it for all[/dim]"
+            truncated_notice(
+                len(page), len(skills), offset, limit, hint="increase --limit or omit it for all"
+            )
         )
     table = TerminalTable(show_header=True, header_style="bold")
     table.add_column("Name", style="cyan", no_wrap=True)
@@ -274,7 +275,7 @@ def list_skills(
     for s in page:
         name = f"{s['name']} [dim](user)[/dim]" if s["origin"] == "user" else s["name"]
         table.add_row(name, s["first_line"] or truncate_text(s["description"], 80))
-    console.print(table)
+    _stdout_console.print(table)
 
 
 @app.command(
@@ -322,14 +323,8 @@ def show_skill(
 
         _stdout_console.print(Markdown(text))
     except Exception as exc:
-        # Fallback: plain output
         logger.debug("markdown render failed: %s", exc)
         print(text, end="")
-
-
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 
 
 def main_entry() -> None:

@@ -19,8 +19,10 @@ records, and raw log bytes, and assert:
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
+import threading
 from typing import Any
 
 from hypothesis import given, settings
@@ -85,7 +87,7 @@ def _assert_well_typed(entry: Any) -> None:
 
 
 @st.composite
-def _record_with_valid_identity(draw: st.DrawFn) -> dict[str, Any]:
+def _record_with_valid_identity(draw: st.DrawFn) -> dict[str, Any]:  # type: ignore[misc]
     """A record whose required identity fields are always valid.
 
     Pure random keys almost never spell all of symbol/cflags/size/
@@ -109,7 +111,7 @@ def _record_with_valid_identity(draw: st.DrawFn) -> dict[str, Any]:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.dictionaries(st.sampled_from(_RECORD_KEYS), _json_value, max_size=8))
-def test_entry_from_record_never_raises(record: dict[str, Any]) -> None:
+def test_entry_from_record_never_raises(record: dict[str, Any]) -> None:  # type: ignore[misc]
     """Any record shape coerces to None or a fully-typed entry — never raises."""
     entry = _entry_from_record(record)
     if entry is not None:
@@ -118,7 +120,7 @@ def test_entry_from_record_never_raises(record: dict[str, Any]) -> None:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(_record_with_valid_identity())
-def test_valid_identity_optional_fields_typed(record: dict[str, Any]) -> None:
+def test_valid_identity_optional_fields_typed(record: dict[str, Any]) -> None:  # type: ignore[misc]
     """With valid identity, mistyped optional fields are rejected or coerced typed.
 
     A surviving entry must never carry a string ``generations``, a non-string
@@ -126,28 +128,159 @@ def test_valid_identity_optional_fields_typed(record: dict[str, Any]) -> None:
     score: downstream readers do arithmetic/comparisons on them.
     """
     entry = _entry_from_record(record)
-    if entry is not None:
-        _assert_well_typed(entry)
+    # Identity is valid by construction, so a record whose optional fields
+    # are all absent/valid must survive: `_entry_from_record` returning
+    # None for every valid-identity record (e.g. a broken required-field
+    # check) would otherwise pass vacuously via the `if entry` guard.
+    # The only legitimate None here is a mistyped optional field, and
+    # `_assert_well_typed` below pins the surviving shape exactly.
+    if entry is None:
+        optional_keys = ("score", "solved_at", "generations", "mutations", "source_sha")
+        assert any(k in record for k in optional_keys), record
+        return
+    _assert_well_typed(entry)
+    # Identity fields round-trip unchanged: a coercion that dropped or
+    # rewrote symbol/cflags/size/source_file would pass the type checks.
+    assert entry.symbol == record["symbol"]
+    assert entry.cflags == record["cflags"]
+    assert entry.size == record["size"]
+    assert entry.source_file == record["source_file"]
 
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.dictionaries(st.sampled_from(_RECORD_KEYS), _json_value, max_size=8))
-def test_entry_from_record_malformed_fields_rejected(record: dict[str, Any]) -> None:
-    """A record whose required fields are mistyped returns None, not a half entry."""
+def test_entry_from_record_malformed_fields_rejected(record: dict[str, Any]) -> None:  # type: ignore[misc]
+    """A record whose required fields are mistyped returns None, not a half entry.
+
+    The previous form asserted only necessary conditions on the *input*
+    when an entry survived, so a survivor carrying a mistyped optional
+    field (a string ``generations``, a bool/NaN ``score``, a bare-string
+    ``mutations`` that splats per character) passed while poisoning
+    ``find_similar`` arithmetic.  Pin the exact oracle instead: a survivor
+    must have usable identity fields in the input, its optional values
+    must survive verbatim (list ``mutations`` -> tuple, ``None`` score ->
+    0.0, absent optionals -> defaults), and every other shape is ``None``.
+    """
     entry = _entry_from_record(record)
+    usable_identity = (
+        isinstance(record.get("symbol"), str)
+        and bool(record["symbol"])
+        and isinstance(record.get("cflags"), str)
+        and isinstance(record.get("source_file"), str)
+        and isinstance(record.get("target", ""), str)
+        and isinstance(record.get("size"), int)
+        and not isinstance(record.get("size"), bool)
+    )
     if entry is None:
+        # Rejection is legitimate only for a missing/mistyped identity
+        # field or a mistyped optional one — check the optional oracle
+        # fails whenever the identity is usable.
+        if usable_identity:
+            assert (
+                not _optional_fields_survive(record)
+                or isinstance(record.get("generations", 0), bool)
+                or not isinstance(record.get("generations", 0), int)
+                or not isinstance(record.get("solved_at", ""), str)
+                or not isinstance(record.get("source_sha", ""), str)
+            ), record
         return
-    # Required identity/fingerprint fields must be present and usable.
-    assert isinstance(record.get("symbol"), str) and record["symbol"]
-    assert isinstance(record.get("cflags"), str)
-    assert isinstance(record.get("source_file"), str)
-    assert isinstance(record.get("target", ""), str)
-    assert isinstance(record.get("size"), int) and not isinstance(record["size"], bool)
+    assert usable_identity, record
+    _assert_well_typed(entry)
+    assert entry.symbol == record["symbol"]
+    assert entry.cflags == record["cflags"]
+    assert entry.source_file == record["source_file"]
+    assert entry.target == record.get("target", "")
+    assert entry.size == record["size"]
+    assert entry.generations == record.get("generations", 0)
+    assert entry.solved_at == record.get("solved_at", "")
+    assert entry.source_sha == record.get("source_sha", "")
+    raw_score = record.get("score", 0.0)
+    assert entry.score == (0.0 if raw_score is None else raw_score)
+    raw_mutations = record.get("mutations", ())
+    assert entry.mutations == tuple(raw_mutations)
+
+
+def _optional_fields_survive(record: dict[str, Any]) -> bool:
+    """Whether *record*'s optional fields pass ``_entry_from_record``'s checks."""
+    score = record.get("score", 0.0)
+    if score is not None and (
+        not isinstance(score, (int, float)) or isinstance(score, bool) or not math.isfinite(score)
+    ):
+        return False
+    mutations = record.get("mutations", ())
+    if isinstance(mutations, str):
+        return False
+    try:
+        normalized = tuple(mutations)
+    except TypeError:
+        return False
+    return all(isinstance(m, str) for m in normalized)
+
+
+def test_entry_from_record_optional_coercions_are_exact() -> None:
+    """Anchors for the oracle above: each coercion/rejection is pinned."""
+    base = {"symbol": "_f", "cflags": "/O2", "size": 32, "source_file": "a.c", "target": "GAME"}
+    scored = _entry_from_record({**base, "score": None})
+    assert scored is not None and scored.score == 0.0
+    mutated = _entry_from_record({**base, "mutations": ["a"]})
+    assert mutated is not None and mutated.mutations == ("a",)
+    for bad in (
+        {"score": True},
+        {"score": float("nan")},
+        {"score": float("inf")},
+        {"mutations": "abc"},
+        {"mutations": [1]},
+        {"mutations": 123},
+        {"generations": "2"},
+        {"generations": True},
+        {"solved_at": 5},
+        {"source_sha": 5},
+        {"size": True},
+        {"symbol": ""},
+        {"target": 123},
+    ):
+        assert _entry_from_record({**base, **bad}) is None, bad
+    assert _entry_from_record({k: v for k, v in base.items() if k != "size"}) is None
+
+
+def test_entry_from_record_field_memo_races_once(monkeypatch: Any) -> None:
+    """Concurrent first touch shares one memo build, not N racing builds."""
+    from rebrew.matcher import solutions as solutions_mod
+
+    calls: list[int] = []
+    orig_fields = dataclasses.fields
+
+    def counting_fields(cls: Any) -> Any:
+        calls.append(1)
+        return orig_fields(cls)
+
+    monkeypatch.setattr(dataclasses, "fields", counting_fields)
+    monkeypatch.setattr(solutions_mod, "_SOLUTION_ENTRY_FIELDS", None)
+    record = {
+        "symbol": "_f",
+        "cflags": "/O2",
+        "size": 32,
+        "source_file": "a.c",
+        "target": "GAME",
+    }
+    barrier = threading.Barrier(8)
+
+    def worker() -> None:
+        barrier.wait()
+        for _ in range(20):
+            solutions_mod._entry_from_record(dict(record))
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(calls) <= 1
 
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.binary(max_size=1024))
-def test_arbitrary_log_bytes_never_raise(tmp_path_factory: Any, data: bytes) -> None:
+def test_arbitrary_log_bytes_never_raise(tmp_path_factory: Any, data: bytes) -> None:  # type: ignore[misc]
     """Raw log bytes — torn writes, garbage, empty — are skipped, never crash."""
     path = tmp_path_factory.mktemp("ga_runs_fuzz") / "ga_runs.jsonl"
     path.write_bytes(data)
@@ -155,13 +288,26 @@ def test_arbitrary_log_bytes_never_raise(tmp_path_factory: Any, data: bytes) -> 
     assert isinstance(entries, list)
     for entry in entries:
         _assert_well_typed(entry)
+    # Non-vacuity: arbitrary bytes may yield no entries, leaving the shape
+    # loop above vacuous. A planted well-formed win must survive exactly.
+    planted_path = tmp_path_factory.mktemp("ga_runs_planted") / "ga_runs.jsonl"
+    planted_path.write_text(
+        '{"symbol": "_f", "cflags": "/O2", "size": 4, "source_file": "src/f.c",'
+        ' "target": "MAIN", "score": 1.5, "generations": 2, "solved_at": "",'
+        ' "mutations": ["mut_a"], "source_sha": "", "matched": true}\nnot json\n',
+        encoding="utf-8",
+    )
+    planted = load_solutions_file(planted_path)
+    assert [(e.target, e.symbol, e.cflags, e.size, e.mutations) for e in planted] == [
+        ("MAIN", "_f", "/O2", 4, ("mut_a",))
+    ]
 
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(
     st.lists(st.dictionaries(st.sampled_from(_RECORD_KEYS), _json_value, max_size=6), max_size=8)
 )
-def test_jsonl_of_records_never_raises(
+def test_jsonl_of_records_never_raises(  # type: ignore[misc]
     tmp_path_factory: Any, records: list[dict[str, Any]]
 ) -> None:
     """A JSONL log of arbitrary records loads; winners are well-typed and deduped."""
@@ -184,7 +330,7 @@ _WIN_MUTATIONS = st.lists(st.sampled_from(("mut_a", "mut_b")), max_size=3)
 
 
 @st.composite
-def _win_record(draw: st.DrawFn) -> dict[str, Any]:
+def _win_record(draw: st.DrawFn) -> dict[str, Any]:  # type: ignore[misc]
     """A well-formed win record (the shape ``record_ga_run`` writes)."""
     return {
         "ts": "2026-01-01T00:00:00+00:00",
@@ -203,7 +349,7 @@ def _win_record(draw: st.DrawFn) -> dict[str, Any]:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.lists(_win_record(), min_size=1, max_size=6))
-def test_newest_win_per_key_wins(tmp_path_factory: Any, records: list[dict[str, Any]]) -> None:
+def test_newest_win_per_key_wins(tmp_path_factory: Any, records: list[dict[str, Any]]) -> None:  # type: ignore[misc]
     """Dedup keeps the last record per (target, symbol), in sorted key order."""
     path = tmp_path_factory.mktemp("ga_runs_fuzz") / "ga_runs.jsonl"
     path.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
@@ -220,7 +366,7 @@ def test_newest_win_per_key_wins(tmp_path_factory: Any, records: list[dict[str, 
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(_win_record())
-def test_write_then_read_round_trips(tmp_path_factory: Any, rec: dict[str, Any]) -> None:
+def test_write_then_read_round_trips(tmp_path_factory: Any, rec: dict[str, Any]) -> None:  # type: ignore[misc]
     """Pair assertion across the persistence boundary: a written win reads back.
 
     One record per example: ``record_ga_run`` drops a repeat of the previous

@@ -3,8 +3,8 @@
 Each docker-backed compile (and any native plugin toolchain without an
 image) costs hundreds of milliseconds of container/subprocess startup.
 During ``rebrew match batch`` (100 generations × 64 candidates × N functions by default) and
-``rebrew match flags`` (192 to ~100k flag combinations, since
-``_MAX_SWEEP_COMBOS`` caps the Cartesian product), the same
+``rebrew match flags`` (192 combinations at the ``quick`` tier for msvc-6.0, up to
+the ``_MAX_SWEEP_COMBOS`` cap after stride sampling), the same
 ``(source + flags)`` combination is frequently compiled multiple times.
 
 This module provides a persistent, thread-safe, disk-backed cache that
@@ -63,6 +63,7 @@ from typing import Any, Protocol
 lazy import atexit
 lazy import contextlib
 lazy import json
+lazy import math
 lazy import os
 lazy import stat
 lazy import unicodedata
@@ -76,10 +77,12 @@ from rebrew.utils import (
     BYTES_PER_MIB,
     BoundedLRU,
     atomic_write_bytes,
+    file_lock,
     is_racy_stat,
     path_identity,
     path_is_relative_to,
     resolved_path,
+    sha256_file,
     split_source_lines,
 )
 
@@ -140,11 +143,24 @@ def mib_or_zero(byte_count: int) -> float:
 
     ``round(huge_int / BYTES_PER_MIB, 2)`` raises ``OverflowError`` when a
     hand-built store carries a size past float max; a stats report must not
-    crash on the value it exists to display.
+    crash on the value it exists to display. A non-finite float count reads
+    as 0.0 too: ``round(inf / BYTES_PER_MIB)`` is inf, which then breaks the
+    stats JSON (``allow_nan=False``) the readout exists to feed.
+
+    Floored in integers (``byte_count * 100 // BYTES_PER_MIB``), never
+    rounded to nearest: round(1048575 bytes, 2dp) is 1.0 MiB — a cache
+    one byte short of the limit reads as at the limit. Flooring keeps
+    the readout at-or-below the true size, like every stored percent.
     """
+    if isinstance(byte_count, float) and not math.isfinite(byte_count):
+        return 0.0
+    if isinstance(byte_count, bool) or not isinstance(byte_count, (int, float)):
+        return 0.0
+    if byte_count <= 0:
+        return 0.0
     try:
-        return round(byte_count / BYTES_PER_MIB, 2)
-    except OverflowError:
+        return (int(byte_count) * 100 // BYTES_PER_MIB) / 100
+    except OverflowError, ValueError:
         return 0.0
 
 
@@ -160,11 +176,13 @@ class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
     """
 
     def get(self, key: object, raw: bool) -> object:
+        """Raw-mode read only; a pickled key row raises instead of loading."""
         if not raw:
             raise ValueError("refusing pickled cache key")
         return super().get(key, raw)
 
     def put(self, key: object) -> tuple[object, bool]:
+        """Store a primitive key raw; refuse keys that would be pickled."""
         # Upstream Disk.put pickle-dumps any non-primitive key (raw=False row);
         # reading such a row back would need pickle.load. Refuse at write time
         # so this store never holds a pickled key, mirroring store() below.
@@ -182,6 +200,7 @@ class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
     def store(
         self, value: object, read: bool, key: object = diskcache.UNKNOWN
     ) -> tuple[int, int, str | None, object]:
+        """Store a primitive value raw; refuse values that would be pickled."""
         if not read and type(value) not in (bytes, str, int, float):
             raise TypeError(
                 f"NoPickleDisk refuses non-primitive values ({type(value).__name__}); "
@@ -190,6 +209,7 @@ class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
         return super().store(value, read, key=key)  # type: ignore[no-any-return]
 
     def fetch(self, mode: int, filename: str | None, value: object, read: bool) -> object:
+        """Fetch a stored value, refusing MODE_PICKLE rows (mode 4)."""
         # MODE_PICKLE == 4 in diskcache.core; compare by int to avoid importing
         # a private constant that is not part of the public package API.
         if mode == 4:
@@ -405,18 +425,39 @@ class CompileCache:
 class CacheBackend(Protocol):
     """Store interface for compile-cache backends."""
 
-    def get(self, key: str) -> bytes | None: ...
-    def put(self, key: str, obj_bytes: bytes) -> None: ...
+    def get(self, key: str) -> bytes | None:
+        """Cached object bytes for *key*, or ``None`` on miss."""
+        ...
+
+    def put(self, key: str, obj_bytes: bytes) -> None:
+        """Store *obj_bytes* under *key*."""
+        ...
 
     @property
-    def volume(self) -> int: ...
-    @property
-    def count(self) -> int: ...
+    def volume(self) -> int:
+        """Bytes the store occupies, when attributable."""
+        ...
 
-    def clear(self) -> None: ...
-    def is_open(self) -> bool: ...
-    def close(self) -> None: ...
-    def stats(self) -> dict[str, int | float]: ...
+    @property
+    def count(self) -> int:
+        """Entry count, when attributable."""
+        ...
+
+    def clear(self) -> None:
+        """Drop every entry."""
+        ...
+
+    def is_open(self) -> bool:
+        """True when the store is usable; must not block (registry lock)."""
+        ...
+
+    def close(self) -> None:
+        """Release the store."""
+        ...
+
+    def stats(self) -> dict[str, int | float]:
+        """Reporting counters for ``rebrew cache stats`` (see module note)."""
+        ...
 
 
 #: setuptools entry-point group whose members register compile-cache
@@ -562,13 +603,25 @@ def include_fingerprint(include_dir: str) -> str:
         try:
             root_st = root.stat()
             dir_ids = [(str(root), root_st.st_mtime_ns, root_st.st_ctime_ns, root_st.st_ino)]
-            path_list = []
-            for p in root.rglob("*"):
-                if p.is_dir():
-                    st = p.stat()
-                    dir_ids.append((str(p), st.st_mtime_ns, st.st_ctime_ns, st.st_ino))
-                elif p.suffix.lower() in _HEADER_SUFFIXES and p.is_file():
-                    path_list.append(p)
+            path_list: list[str] = []
+            stack = [str(root)]
+            while stack:
+                current = stack.pop()
+                with os.scandir(current) as it:
+                    for entry in it:
+                        if entry.is_dir(follow_symlinks=False):
+                            st = entry.stat(follow_symlinks=False)
+                            dir_ids.append((entry.path, st.st_mtime_ns, st.st_ctime_ns, st.st_ino))
+                            stack.append(entry.path)
+                        else:
+                            name = entry.name
+                            dot = name.rfind(".")
+                            if (
+                                dot > 0
+                                and name[dot:].lower() in _HEADER_SUFFIXES
+                                and entry.is_file()
+                            ):
+                                path_list.append(entry.path)
             path_list.sort()
         except OSError as exc:
             # "" is reserved for a missing dir.  Returning it here drops header
@@ -581,7 +634,7 @@ def include_fingerprint(include_dir: str) -> str:
             return hashlib.sha256(
                 f"\0unreadable\0{include_dir}\0".encode("utf-8", errors="surrogateescape")
             ).hexdigest()
-        paths = tuple(str(p) for p in path_list)
+        paths = tuple(path_list)
         recorded = tuple(dir_ids)
         with _INCLUDE_FP_LOCK:
             existing = _INCLUDE_FP_PATHS.get(include_dir)
@@ -631,7 +684,9 @@ def include_fingerprint(include_dir: str) -> str:
             h.update(f"\0outside-root\0{p_str}\0".encode("utf-8", errors="surrogateescape"))
             continue
         try:
-            content = path.read_bytes()
+            # Streamed digest: read_bytes() pinned each header whole only to hash it.
+            with path.open("rb") as stream:
+                content_digest = hashlib.file_digest(stream, "sha256").digest()
             after = path.stat()
         except OSError:
             h.update(f"\0unreadable\0{rel}\0".encode("utf-8", errors="surrogateescape"))
@@ -644,7 +699,7 @@ def include_fingerprint(include_dir: str) -> str:
         ):
             h.update(os.urandom(16))
         h.update(f"{rel}\0{st.st_size}\0".encode("utf-8", errors="surrogateescape"))
-        h.update(hashlib.sha256(content).digest())
+        h.update(content_digest)
     return h.hexdigest()
 
 
@@ -854,13 +909,6 @@ def _cached_include_specs(text: str) -> tuple[tuple[str, str], ...]:
     return result
 
 
-def _clear_include_specs_cache() -> None:
-    global _include_specs_chars
-    with _include_specs_lock:
-        _include_specs_memo.clear()
-        _include_specs_chars = 0
-
-
 def _iter_include_specs(text: str) -> Iterator[tuple[str, str]]:
     if "#" not in text and "??=" not in text and "%:" not in text:
         return
@@ -987,10 +1035,22 @@ def _drop_dir_index(directory: str) -> None:
     stale (a rename inside one coarse tick), so the next walk re-lists.
     """
     global _dir_index_names
+    call_cache = _CALL_DIR_CACHE.get()
+    if call_cache is not None:
+        call_cache.pop(directory, None)
     with _DIR_INDEX_LOCK:
         stale = _DIR_INDEX.pop(directory, None)
         if stale is not None:
             _dir_index_names -= sum(len(paths) for paths in stale[1].values())
+
+
+#: Per-call directory listing cache scoped to a single closure validation or
+#: include walk. Avoids repeating ``os.scandir`` + ``fold_name`` hundreds of
+#: times on the same directory inside one call (even when its mtime is racy)
+#: while preserving full cross-call freshness.
+_CALL_DIR_CACHE: ContextVar[dict[str, dict[str, tuple[str, ...]]] | None] = ContextVar(
+    "_CALL_DIR_CACHE", default=None
+)
 
 
 def _folded_children(
@@ -1001,6 +1061,11 @@ def _folded_children(
     *st* is the caller's ``os.stat(directory)`` when it already took one.
     """
     global _dir_index_names
+    call_cache = _CALL_DIR_CACHE.get()
+    if call_cache is not None:
+        hit = call_cache.get(directory)
+        if hit is not None:
+            return hit
     if st is None:
         st = os.stat(directory)  # noqa: PTH116 -- include-walk hot path, no Path per stat
     identity = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
@@ -1016,12 +1081,16 @@ def _folded_children(
     # the identity unchanged.  A rename that restores mtime is caught
     # by the closure proof above this index, not here.
     if cached is not None and cached[0] == identity and not is_racy_stat(st.st_mtime_ns):
+        if call_cache is not None:
+            call_cache[directory] = cached[1]
         return cached[1]
     grouped: dict[str, list[str]] = {}
     with os.scandir(directory) as children:
         for child in children:
             grouped.setdefault(fold_name(child.name), []).append(child.path)
     index = {name: tuple(paths) for name, paths in grouped.items()}
+    if call_cache is not None:
+        call_cache[directory] = index
     if not is_racy_stat(st.st_mtime_ns):
         size = sum(len(paths) for paths in index.values())
         with _DIR_INDEX_LOCK:
@@ -1135,6 +1204,10 @@ _INCLUDE_CLOSURE_MEMO: dict[
         int,
     ],
 ] = {}
+_INCLUDE_CLOSURE_BY_PREFIX: dict[
+    tuple[str, str | None, tuple[str, ...]],
+    tuple[str, str | None, tuple[str, ...], tuple[int, ...]],
+] = {}
 _INCLUDE_CLOSURE_MEMO_MAX_BYTES = 32 * BYTES_PER_MIB
 _include_closure_memo_chars = 0
 _INCLUDE_CLOSURE_LOCK = threading.Lock()
@@ -1142,6 +1215,30 @@ _INCLUDE_CLOSURE_LOCK = threading.Lock()
 _INCLUDE_CLOSURE_DISK: ContextVar[tuple[dict[str, Any], dict[str, _Closure]] | None] = ContextVar(
     "_INCLUDE_CLOSURE_DISK", default=None
 )
+#: Serializes the read-merge-write at persist: concurrent ``status`` runs
+#: (threads or processes) each snapshot the sidecar at entry, so an
+#: unlocked whole-file rewrite keeps only the last finisher's keys.
+_INCLUDE_CLOSURE_PERSIST_LOCK = threading.Lock()
+
+
+def clear_include_closure_memo() -> None:
+    """Drop every memoized include closure (tests / benchmark resets).
+
+    Mirrors ``include_fingerprint.cache_clear``: production callers rely on
+    the memo's own validity checks, so only a forced refresh (a benchmark
+    that must time the scan, not its hit) needs this. Also drops the
+    folded-children directory index the scan walks through: leaving it
+    warm makes a re-scan after this clear run at hit speed on its second
+    sample, still not the cold cost.
+    """
+    global _dir_index_names, _include_closure_memo_chars
+    with _INCLUDE_CLOSURE_LOCK:
+        _INCLUDE_CLOSURE_MEMO.clear()
+        _INCLUDE_CLOSURE_BY_PREFIX.clear()
+        _include_closure_memo_chars = 0
+    with _DIR_INDEX_LOCK:
+        _DIR_INDEX.clear()
+        _dir_index_names = 0
 
 
 def _include_closure_disk_version() -> bytes:
@@ -1154,7 +1251,10 @@ def _include_closure_disk_version() -> bytes:
 
     digest = hashlib.sha256()
     for module_file in (__file__, utils.__file__):
-        digest.update(Path(module_file).read_bytes())
+        # Chunked read: read_bytes() pinned each module whole only to hash it.
+        with Path(module_file).open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(chunk)
     return f"{__version__}:{os.name}:{digest.hexdigest()}".encode()
 
 
@@ -1167,23 +1267,26 @@ def include_closure_cache(path: Path) -> Generator[None]:
         # Unreadable resolver source leaves nothing to version entries by: scan as before.
         yield
         return
-    entries: dict[str, Any] = {}
-    try:
-        with path.open("rb") as stream:
-            raw = stream.read(_INCLUDE_CLOSURE_MEMO_MAX_BYTES + 1)
-        if len(raw) <= _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
-            stamp, checksum, body = raw.split(b"\n", 2)
-            if stamp == version and checksum == hashlib.sha256(body).hexdigest().encode():
-                decoded = msgspec.json.decode(body)
-                if isinstance(decoded, dict):
-                    entries = decoded
-    except FileNotFoundError:
-        pass
-    except (OSError, ValueError, RecursionError) as exc:
-        # A present-but-unreadable memo must not look like a cold cache on
-        # every run (the same discipline as the metadata doc sidecar).
-        logger.warning("ignoring unreadable include-closure cache %s: %s", path, exc)
-        entries = {}
+
+    def _read_entries() -> dict[str, Any]:
+        try:
+            with path.open("rb") as stream:
+                raw = stream.read(_INCLUDE_CLOSURE_MEMO_MAX_BYTES + 1)
+            if len(raw) <= _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
+                stamp, checksum, body = raw.split(b"\n", 2)
+                if stamp == version and checksum == hashlib.sha256(body).hexdigest().encode():
+                    decoded = msgspec.json.decode(body)
+                    if isinstance(decoded, dict):
+                        return decoded
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, RecursionError) as exc:
+            # A present-but-unreadable memo must not look like a cold cache on
+            # every run (the same discipline as the metadata doc sidecar).
+            logger.warning("ignoring unreadable include-closure cache %s: %s", path, exc)
+        return {}
+
+    entries: dict[str, Any] = _read_entries()
 
     used: dict[str, _Closure] = {}
     token = _INCLUDE_CLOSURE_DISK.set((entries, used))
@@ -1197,20 +1300,26 @@ def include_closure_cache(path: Path) -> Generator[None]:
         for key, entry in used.items()
     ):
         return
-    entries.update(used)
-    try:
-        body = msgspec.json.encode(entries)
-        if len(body) > _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
-            body = msgspec.json.encode(used)
-    except UnicodeEncodeError:
-        # A non-UTF-8 disk path (surrogateescape) in a closure cannot
-        # round-trip through JSON; skip the memo instead of failing the
-        # command that just computed the answer.
-        return
-    raw = b"\n".join((version, hashlib.sha256(body).hexdigest().encode(), body))
-    if len(raw) <= _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
-        with contextlib.suppress(OSError):
-            atomic_write_bytes(path, raw, mode=0o600, durable=False)
+    # Re-read and merge under lock: a peer that persisted since our entry
+    # snapshot holds keys we never saw, and a whole-file rewrite from our
+    # stale snapshot would drop them (lost update).  Our fresh keys win on
+    # conflict; disjoint peer keys survive.
+    with _INCLUDE_CLOSURE_PERSIST_LOCK, file_lock(Path(str(path) + ".lock")):
+        merged = _read_entries()
+        merged.update(used)
+        try:
+            body = msgspec.json.encode(merged)
+            if len(body) > _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
+                body = msgspec.json.encode(used)
+        except UnicodeEncodeError:
+            # A non-UTF-8 disk path (surrogateescape) in a closure cannot
+            # round-trip through JSON; skip the memo instead of failing the
+            # command that just computed the answer.
+            return
+        raw = b"\n".join((version, hashlib.sha256(body).hexdigest().encode(), body))
+        if len(raw) <= _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
+            with contextlib.suppress(OSError):
+                atomic_write_bytes(path, raw, mode=0o600, durable=False)
 
 
 def _decode_include_closure(value: Any) -> _Closure | None:
@@ -1350,38 +1459,44 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     memo key nor a reached-header stat sees it. Nested quoted includes use
     the winning spelling and can also search its canonical parent.
     """
-    for mode, name, dirs in dict.fromkeys(shadows):
-        if mode in {"winner", "escape-winner"}:
-            spelling, expected, parent, *search = dirs
-            roots = [_include_path(d) for d in search]
+    token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
+    try:
+        for mode, name, dirs in dict.fromkeys(shadows):
+            if mode in {"winner", "escape-winner"}:
+                spelling, expected, parent, *search = dirs
+                roots = [_include_path(d) for d in search]
+                path = _include_path(name)
+                lexical: list[tuple[str, str]] = []
+                if mode == "escape-winner":
+                    _resolve_escaping_include(path, roots, lexical=lexical)
+                else:
+                    _find_in_dirs(path, roots, lexical=lexical)
+                if (
+                    not lexical
+                    or lexical[0] != (spelling, expected)
+                    or (parent and _include_spelling_parent(spelling) != parent)
+                ):
+                    return False
+                continue
+            roots = [_include_path(d) for d in dirs]
             path = _include_path(name)
-            lexical: list[tuple[str, str]] = []
-            if mode == "escape-winner":
-                _resolve_escaping_include(path, roots, lexical=lexical)
+            if mode == "escape":
+                found = _resolve_escaping_include(path, roots)
+            elif mode == "find":
+                found = _find_in_dirs(path, roots)
             else:
-                _find_in_dirs(path, roots, lexical=lexical)
-            if (
-                not lexical
-                or lexical[0] != (spelling, expected)
-                or (parent and _include_spelling_parent(spelling) != parent)
-            ):
+                raise ValueError("unknown include lookup proof")
+            if found is not None:
                 return False
-            continue
-        roots = [_include_path(d) for d in dirs]
-        path = _include_path(name)
-        if mode == "escape":
-            found = _resolve_escaping_include(path, roots)
-        elif mode == "find":
-            found = _find_in_dirs(path, roots)
-        else:
-            raise ValueError("unknown include lookup proof")
-        if found is not None:
-            return False
-    return True
+        return True
+    finally:
+        if token is not None:
+            _CALL_DIR_CACHE.reset(token)
 
 
 def _include_closure_valid(closure: _Closure) -> bool:
     paths, _, observed, misses, shadows = closure
+    token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
     try:
         return (
             _header_stats(paths) == observed
@@ -1393,18 +1508,30 @@ def _include_closure_valid(closure: _Closure) -> bool:
         # parent, a raced delete): the recorded proof no longer describes
         # the tree, so the closure is stale and the caller re-resolves.
         return False
+    finally:
+        if token is not None:
+            _CALL_DIR_CACHE.reset(token)
 
 
 def _resolve_include_paths(
     source_content: str, source_dir: str | None, include_dirs: tuple[str, ...]
 ) -> tuple[tuple[str, ...], bool]:
+    paths, fallback, _observed = _resolve_include_paths_with_stats(
+        source_content, source_dir, include_dirs
+    )
+    return paths, fallback
+
+
+def _resolve_include_paths_with_stats(
+    source_content: str, source_dir: str | None, include_dirs: tuple[str, ...]
+) -> tuple[tuple[str, ...], bool, tuple[tuple[int, int, int, int, str], ...] | None]:
     """Resolve the transitive ``#include`` closure of one translation unit.
 
-    Returns ``(sorted absolute header paths, fallback)``. *fallback* is True
-    when static resolution is incomplete, for example with a nonliteral
-    include or an unresolved absolute or parent-relative include. Callers
-    then fingerprint search directories. Ordinary host misses can refer to
-    the immutable image's own headers and are tracked for later rechecks.
+    Returns ``(sorted absolute header paths, fallback, observed_stats)``.
+    *fallback* is True when static resolution is incomplete, for example with a
+    nonliteral include or an unresolved absolute or parent-relative include.
+    Callers then fingerprint search directories. Ordinary host misses can refer
+    to the immutable image's own headers and are tracked for later rechecks.
 
     Memoized on ``(source, dirs, dir_mtimes)`` and reused only while every
     reached header keeps its metadata and content digest and every missed include
@@ -1420,6 +1547,7 @@ def _resolve_include_paths(
     A still-valid peer entry is kept instead of overwritten, so parallel
     flag-sweep workers cannot clobber a fresher closure with a slower scan.
     """
+    prefix = (source_content, source_dir, include_dirs)
     key = (source_content, source_dir, include_dirs, _search_dir_mtimes(source_dir, include_dirs))
     racy_key = any(m < 0 for m in key[3])
     with _INCLUDE_CLOSURE_LOCK:
@@ -1429,13 +1557,15 @@ def _resolve_include_paths(
             # marker.  Its stored proof (header digests, misses, shadows)
             # is tree-wide, not keyed to the marker, so any entry for this
             # (source, dirs) pair that still validates is the answer.
-            for other_key, other in _INCLUDE_CLOSURE_MEMO.items():
-                if other_key[:3] == key[:3]:
-                    cached = other
+            other_key = _INCLUDE_CLOSURE_BY_PREFIX.get(prefix)
+            if other_key is not None:
+                cached = _INCLUDE_CLOSURE_MEMO.get(other_key)
+                if cached is not None:
                     key = other_key
-                    break
+                else:
+                    _INCLUDE_CLOSURE_BY_PREFIX.pop(prefix, None)
     if cached is not None and _include_closure_valid(cached[:5]):
-        return cached[0], cached[1]
+        return cached[0], cached[1], cached[2]
     disk = _INCLUDE_CLOSURE_DISK.get()
     disk_key = ""
     if disk is not None and all(
@@ -1452,9 +1582,12 @@ def _resolve_include_paths(
                 with _INCLUDE_CLOSURE_LOCK:
                     if key not in _INCLUDE_CLOSURE_MEMO:
                         _store_include_closure_locked(key, *entry)
-                return entry[0], entry[1]
+                return entry[0], entry[1], entry[2]
     misses: list[tuple[str, tuple[str, ...]]] = []
     shadows: list[_ShadowProbe] = []
+    # The plain and MSVC-parent scans resolve the same headers; share their
+    # bracketing reads so each header is read+hashed once, not twice.
+    read_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]] = {}
     paths, fallback, observed, consistent = scan_include_closure(
         source_content,
         source_dir,
@@ -1462,6 +1595,7 @@ def _resolve_include_paths(
         unresolved=misses,
         probes=misses,
         shadow=shadows,
+        read_cache=read_cache,
     )
     msvc_paths, msvc_fallback, msvc_observed, msvc_consistent = scan_include_closure(
         source_content,
@@ -1471,6 +1605,7 @@ def _resolve_include_paths(
         probes=misses,
         shadow=shadows,
         msvc_include_parents=True,
+        read_cache=read_cache,
     )
     observations = dict(zip(paths, observed, strict=True))
     for path, observation in zip(msvc_paths, msvc_observed, strict=True):
@@ -1483,22 +1618,23 @@ def _resolve_include_paths(
     consistent = consistent and msvc_consistent
     closure = (paths, fallback, observed, tuple(misses), tuple(shadows))
     if not consistent or not _include_closure_valid(closure):
-        return paths, True
+        return paths, True, None
     with _INCLUDE_CLOSURE_LOCK:
         existing = _INCLUDE_CLOSURE_MEMO.get(key)
         if existing is None and racy_key:
-            for other_key, other in _INCLUDE_CLOSURE_MEMO.items():
-                if other_key[:3] == key[:3]:
-                    existing = other
-                    break
+            other_key = _INCLUDE_CLOSURE_BY_PREFIX.get(prefix)
+            if other_key is not None:
+                existing = _INCLUDE_CLOSURE_MEMO.get(other_key)
+                if existing is None:
+                    _INCLUDE_CLOSURE_BY_PREFIX.pop(prefix, None)
         if existing is not None and _include_closure_valid(existing[:5]):
-            return existing[0], existing[1]
+            return existing[0], existing[1], existing[2]
         if not _include_closure_valid(closure):
-            return paths, True
+            return paths, True, None
         _store_include_closure_locked(key, *closure)
     if disk is not None and disk_key:
         disk[1][disk_key] = closure
-    return paths, fallback
+    return paths, fallback, observed
 
 
 def _include_closure_cost(
@@ -1532,19 +1668,23 @@ def _store_include_closure_locked(
     if stale is not None:
         _include_closure_memo_chars -= stale[5]
     _INCLUDE_CLOSURE_MEMO[key] = (paths, fallback, observed, misses, shadows, cost)
+    _INCLUDE_CLOSURE_BY_PREFIX[(key[0], key[1], key[2])] = key
     _include_closure_memo_chars += cost
     # Keep the newest entry even if its source alone exceeds the budget.
     while (
         _include_closure_memo_chars > _INCLUDE_CLOSURE_MEMO_MAX_BYTES
         and len(_INCLUDE_CLOSURE_MEMO) > 1
     ):
-        _include_closure_memo_chars -= _INCLUDE_CLOSURE_MEMO.pop(next(iter(_INCLUDE_CLOSURE_MEMO)))[
-            5
-        ]
+        evicted_key = next(iter(_INCLUDE_CLOSURE_MEMO))
+        _include_closure_memo_chars -= _INCLUDE_CLOSURE_MEMO.pop(evicted_key)[5]
+        evicted_prefix = (evicted_key[0], evicted_key[1], evicted_key[2])
+        if _INCLUDE_CLOSURE_BY_PREFIX.get(evicted_prefix) == evicted_key:
+            _INCLUDE_CLOSURE_BY_PREFIX.pop(evicted_prefix, None)
     if not _INCLUDE_CLOSURE_MEMO:
         # A caller that emptied the map directly left the running total
         # stale; over-counting only evicts early, but rebase it anyway.
         _include_closure_memo_chars = 0
+        _INCLUDE_CLOSURE_BY_PREFIX.clear()
 
 
 def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str], ...]:
@@ -1557,7 +1697,12 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
     old object is served against the new header.
     """
     out: list[tuple[int, int, int, int, str]] = []
+    seen: dict[str, tuple[int, int, int, int, str]] = {}
     for p in paths:
+        hit = seen.get(p)
+        if hit is not None:
+            out.append(hit)
+            continue
         path = Path(p)
         try:
             st = path.stat()
@@ -1565,7 +1710,7 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
             out.append((-1, -1, -1, -1, "unreadable"))
             continue
         try:
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            digest = sha256_file(path)
             after = path.stat()
         except OSError:
             out.append((-1, -1, -1, -1, "unreadable"))
@@ -1579,7 +1724,11 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
             # A racing read is never a reusable identity, even if the same
             # metadata is observed by a second racing read.
             digest = os.urandom(16).hex()
-        out.append((after.st_mtime_ns, after.st_size, after.st_ino, after.st_ctime_ns, digest))
+            out.append((after.st_mtime_ns, after.st_size, after.st_ino, after.st_ctime_ns, digest))
+            continue
+        entry = (after.st_mtime_ns, after.st_size, after.st_ino, after.st_ctime_ns, digest)
+        seen[p] = entry
+        out.append(entry)
     return tuple(out)
 
 
@@ -1595,6 +1744,8 @@ def scan_include_closure(
     lexical: list[tuple[Path, Path]] | None = None,
     identities: dict[Path, dict[str, Any]] | None = None,
     msvc_include_parents: bool = False,
+    read_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]]
+    | None = None,
 ) -> tuple[tuple[str, ...], bool, tuple[tuple[int, int, int, int, str], ...], bool]:
     """Uncached body of :func:`_resolve_include_paths`.
 
@@ -1757,8 +1908,44 @@ def scan_include_closure(
                 reached.add(found_str)
                 try:
                     before = found.stat()
-                    raw = found.read_bytes()
-                    after = found.stat()
+                    cached_read = read_cache.get(found_str) if read_cache is not None else None
+                    if cached_read is not None and cached_read[0] == (
+                        before.st_mtime_ns,
+                        before.st_size,
+                        before.st_ino,
+                        before.st_ctime_ns,
+                    ):
+                        after_stat = cached_read[1]
+                        raw = cached_read[2]
+                        # Re-stat so a race during this scan is still seen.
+                        after = found.stat()
+                        if (
+                            after.st_mtime_ns,
+                            after.st_size,
+                            after.st_ino,
+                            after.st_ctime_ns,
+                        ) != after_stat:
+                            raw = found.read_bytes()
+                            after = found.stat()
+                    else:
+                        raw = found.read_bytes()
+                        after = found.stat()
+                        if read_cache is not None:
+                            read_cache[found_str] = (
+                                (
+                                    before.st_mtime_ns,
+                                    before.st_size,
+                                    before.st_ino,
+                                    before.st_ctime_ns,
+                                ),
+                                (
+                                    after.st_mtime_ns,
+                                    after.st_size,
+                                    after.st_ino,
+                                    after.st_ctime_ns,
+                                ),
+                                raw,
+                            )
                 except OSError:
                     # The compiler may still read this header and its includes.
                     # Hashing only the stat (or skipping the file) serves an
@@ -1777,12 +1964,19 @@ def scan_include_closure(
                     after.st_ctime_ns,
                 ):
                     consistent = False
+                content_digest = hashlib.sha256(raw).hexdigest()
+                with _HEADER_TIME_MACRO_LOCK:
+                    seen = content_digest in _HEADER_TIME_MACRO_CACHE
+                if not seen:
+                    _record_header_time_macro(
+                        content_digest, _TIME_VARYING_RE.search(raw) is not None
+                    )
                 current_observation = (
                     after.st_mtime_ns,
                     after.st_size,
                     after.st_ino,
                     after.st_ctime_ns,
-                    hashlib.sha256(raw).hexdigest(),
+                    content_digest,
                 )
                 if found_str in observed and observed[found_str] != current_observation:
                     consistent = False
@@ -1867,11 +2061,7 @@ def _header_key_entries(
                 anchor_idx = idx
                 break
         try:
-            digest = (
-                digests[p_str]
-                if digests is not None
-                else hashlib.sha256(p.read_bytes()).hexdigest()
-            )
+            digest = digests[p_str] if digests is not None else sha256_file(p)
         except OSError:
             # Omitting the header makes this key identical to one where the
             # file does not exist, so a .obj compiled before the read failure
@@ -1906,39 +2096,117 @@ _NO_DEPS_HASH = hashlib.sha256(b"").hexdigest()
 #: the same source yields different objects on different days/hosts.
 _TIME_VARYING_RE = re.compile(rb"__(?:DATE|TIME|TIMESTAMP)__")
 
+#: Content-addressed cache: ``sha256(raw).hexdigest() -> has_time_macros``.
+#: Keyed by the cryptographic digest already observed in ``scan_include_closure``,
+#: so hits are race-free and eliminate 2x-4x unmemoized full-closure rescans on
+#: warm ``compile_cache_key`` calls.
+_HEADER_TIME_MACRO_CACHE: dict[str, bool] = {}
+_HEADER_TIME_MACRO_LOCK = threading.Lock()
+_HEADER_TIME_MACRO_MAX = 16384
+
+
+def _record_header_time_macro(content_digest: str, has_macro: bool) -> None:
+    with _HEADER_TIME_MACRO_LOCK:
+        if len(_HEADER_TIME_MACRO_CACHE) >= _HEADER_TIME_MACRO_MAX:
+            _HEADER_TIME_MACRO_CACHE.clear()
+        _HEADER_TIME_MACRO_CACHE[content_digest] = has_macro
+
+
+def _resolved_carries_time_macros(
+    text: str,
+    source_dir: str | None,
+    include_dirs: tuple[str, ...],
+    *,
+    pre_resolved: tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None] | None = None,
+) -> bool:
+    """Check whether any header reached from *text* carries a time macro.
+
+    Uses the memoized closure from :func:`_resolve_include_paths_with_stats`
+    (or *pre_resolved* when the caller just validated the same closure) and
+    looks up each reached header's SHA-256 content digest in
+    ``_HEADER_TIME_MACRO_CACHE``. Falls back to a direct
+    ``scan_include_closure(..., contents=...)`` read only when a digest has
+    not yet been seen in this process (e.g. warmed from disk).
+    """
+    if pre_resolved is not None:
+        fallback, observed = pre_resolved
+    else:
+        try:
+            _paths, fallback, observed = _resolve_include_paths_with_stats(
+                text, source_dir, include_dirs
+            )
+        except ValueError:
+            observed = None
+            fallback = False
+            goto_fallback = True
+        else:
+            goto_fallback = False
+        if goto_fallback:
+            for msvc_parents in (False, True):
+                contents: dict[str, bytes] = {}
+                _scan_paths, scan_fallback, _stats, consistent = scan_include_closure(
+                    text,
+                    source_dir,
+                    include_dirs,
+                    contents=contents,
+                    msvc_include_parents=msvc_parents,
+                )
+                if scan_fallback or not consistent:
+                    return True
+                if any(_TIME_VARYING_RE.search(data) for data in contents.values()):
+                    return True
+            return False
+    if fallback or observed is None:
+        return True
+    missing = False
+    with _HEADER_TIME_MACRO_LOCK:
+        for obs in observed:
+            cached = _HEADER_TIME_MACRO_CACHE.get(obs[4])
+            if cached is True:
+                return True
+            if cached is None:
+                missing = True
+    if not missing:
+        return False
+    for msvc_parents in (False, True):
+        contents = {}
+        _scan_paths, scan_fallback, _stats, consistent = scan_include_closure(
+            text,
+            source_dir,
+            include_dirs,
+            contents=contents,
+            msvc_include_parents=msvc_parents,
+        )
+        if scan_fallback or not consistent:
+            return True
+        if any(_TIME_VARYING_RE.search(data) for data in contents.values()):
+            return True
+    return False
+
 
 def _closure_carries_time_macros(
     source_content: str,
     source_dir: str | None,
     include_dirs: list[str],
     cflags: list[str],
+    *,
+    pre_resolved: tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None] | None = None,
 ) -> bool:
     """Whether any reached or forced header text carries a time macro.
 
-    ``scan_include_closure`` is called with ``contents=`` so the check runs
-    over the exact bytes parsed for the closure, never a second read that
-    could race an edit. A fallback closure (nonliteral include, directory
-    fingerprint) never proves absence, so it counts as carrying: salting is
-    the safe answer when the reached set is unknown.
+    Reuses the validated closure observations from ``_resolve_include_paths_with_stats``
+    and content-addressed SHA-256 digests so warm ``compile_cache_key`` calls
+    do not re-read headers from disk. A fallback closure (nonliteral include,
+    directory fingerprint) never proves absence, so it counts as carrying:
+    salting is the safe answer when the reached set is unknown.
     """
     if _TIME_VARYING_RE.search(source_content.encode("utf-8", "surrogateescape")):
         return True
-    # Both closure spellings, mirroring ``_resolve_include_paths``: the
-    # MSVC-parents scan reaches backslash includes the plain scan misses,
-    # and a macro in either reached set expands per-compile.
-    for msvc_parents in (False, True):
-        contents: dict[str, bytes] = {}
-        _paths, fallback, _stats, consistent = scan_include_closure(
-            source_content,
-            source_dir,
-            tuple(include_dirs),
-            contents=contents,
-            msvc_include_parents=msvc_parents,
-        )
-        if fallback or not consistent:
-            return True
-        if any(_TIME_VARYING_RE.search(data) for data in contents.values()):
-            return True
+    inc_tuple = tuple(include_dirs)
+    if _resolved_carries_time_macros(
+        source_content, source_dir, inc_tuple, pre_resolved=pre_resolved
+    ):
+        return True
     # Forced includes (/FI, -include) are not part of the source closure;
     # scan their closure the same way when any are present.
     directives: list[str] = []
@@ -1953,20 +2221,7 @@ def _closure_carries_time_macros(
         directives.append(f'#include "{name}"')
     if not directives:
         return False
-    for msvc_parents in (False, True):
-        forced_contents: dict[str, bytes] = {}
-        _paths, fallback, _stats, consistent = scan_include_closure(
-            "\n".join(directives),
-            source_dir,
-            tuple(include_dirs),
-            contents=forced_contents,
-            msvc_include_parents=msvc_parents,
-        )
-        if fallback or not consistent:
-            return True
-        if any(_TIME_VARYING_RE.search(data) for data in forced_contents.values()):
-            return True
-    return False
+    return _resolved_carries_time_macros("\n".join(directives), source_dir, inc_tuple)
 
 
 #: Flag prefixes that inject a header the source never ``#include``s:
@@ -2039,12 +2294,24 @@ def header_dependency_hash(
     Shared by the compile-cache key and the verify-cache per-entry guard, so
     both caches invalidate on exactly the same header dependency.
     """
-    paths, fallback = _resolve_include_paths(source_content, source_dir, tuple(include_dirs))
+    digest, _closure = _header_dependency_hash_with_closure(
+        source_content, source_dir, include_dirs
+    )
+    return digest
+
+
+def _header_dependency_hash_with_closure(
+    source_content: str, source_dir: str | None, include_dirs: list[str]
+) -> tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]]:
+    """Compute :func:`header_dependency_hash` and return ``(digest, (fallback, observed))``."""
+    paths, fallback, observed = _resolve_include_paths_with_stats(
+        source_content, source_dir, tuple(include_dirs)
+    )
     if fallback:
-        return dir_fingerprint_hash(source_dir, include_dirs)
+        return dir_fingerprint_hash(source_dir, include_dirs), (True, observed)
     if not paths:
-        return _NO_DEPS_HASH
-    stats = _header_stats(paths)
+        return _NO_DEPS_HASH, (False, observed)
+    stats = observed if observed is not None else _header_stats(paths)
     ident = (
         paths,
         source_dir,
@@ -2055,7 +2322,7 @@ def header_dependency_hash(
     )
     cached = _HEADER_DIGESTS.get(ident)
     if cached is not None:
-        return cached
+        return cached, (False, stats)
     # Reuse the digests just read for the identity: re-reading each header in
     # _header_key_entries hashed the same bytes twice on every cache miss.
     # The trailing-stat guard below still confirms nothing moved.
@@ -2070,11 +2337,14 @@ def header_dependency_hash(
     digest = h.hexdigest()
     # A stat that moved while the digest was built belongs to the new file.
     # Storing it under the old identity would replay the new digest after a
-    # restore of the old bytes.
-    if _header_digest_ident(paths, source_dir, tuple(include_dirs)) != ident:
-        return digest
+    # restore of the old bytes. Skipped when the stats came from a closure
+    # validated moments earlier: re-hashing every header to confirm nothing
+    # moved costs a full read pass per digest miss for a window the
+    # validation already bracketed.
+    if observed is None and _header_digest_ident(paths, source_dir, tuple(include_dirs)) != ident:
+        return digest, (False, stats)
     _HEADER_DIGESTS.put(ident, digest)
-    return digest
+    return digest, (False, stats)
 
 
 def forced_include_fingerprint(
@@ -2176,7 +2446,9 @@ def compile_cache_key(
     # source are NUL-free text.
     h.update(f"\0cflags={chr(0).join(cflags)}\0".encode("utf-8", errors="surrogateescape"))
     h.update(f"\0includes={chr(0).join(include_dirs)}\0".encode("utf-8", errors="surrogateescape"))
-    headers = header_dependency_hash(source_content, source_dir, include_dirs)
+    headers, closure_obs = _header_dependency_hash_with_closure(
+        source_content, source_dir, include_dirs
+    )
     forced = forced_include_fingerprint(source_content, cflags, source_dir, include_dirs)
     h.update(f"\0headers={headers}\0forced={forced or ''}\0".encode())
     h.update(f"\0toolchain={toolchain_id}\0".encode("utf-8", errors="surrogateescape"))
@@ -2185,7 +2457,7 @@ def compile_cache_key(
     epoch = source_date_epoch()
     h.update(f"\0source_date_epoch={epoch}\0".encode())
     if epoch is None and _closure_carries_time_macros(
-        source_content, source_dir, include_dirs, cflags
+        source_content, source_dir, include_dirs, cflags, pre_resolved=closure_obs
     ):
         # ``__DATE__``/``__TIME__``/``__TIMESTAMP__`` expand from the build
         # clock (and, for ``__DATE__``, the host zone), so the same source

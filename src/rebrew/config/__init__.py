@@ -12,7 +12,7 @@ Usage in any tool::
     bin_path = cfg.target_binary         # Path object
     src_dir  = cfg.reversed_dir          # Path object
     arch     = cfg.arch                  # "x86_32"
-    base     = cfg.image_base            # int, e.g. 0x10000000
+    base     = cfg.image_base            # int (0 when undetected)
 
 To load a specific target::
 
@@ -92,6 +92,9 @@ from rebrew.config.constants import (
     GHIDRA_MCP_ENDPOINT_ENV as GHIDRA_MCP_ENDPOINT_ENV,
 )
 from rebrew.config.constants import (
+    HOSTNAME_RE as HOSTNAME_RE,
+)
+from rebrew.config.constants import (
     KEY_CONTROL_RE as KEY_CONTROL_RE,
 )
 from rebrew.config.constants import (
@@ -161,6 +164,9 @@ from rebrew.config.constants import (
     METADATA_FILENAME as METADATA_FILENAME,
 )
 from rebrew.config.constants import (
+    OTLP_ALLOW_HTTP_ENV as OTLP_ALLOW_HTTP_ENV,
+)
+from rebrew.config.constants import (
     OTLP_ENDPOINT_ENV as OTLP_ENDPOINT_ENV,
 )
 from rebrew.config.constants import (
@@ -174,6 +180,9 @@ from rebrew.config.constants import (
 )
 from rebrew.config.constants import (
     RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV as RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV,
+)
+from rebrew.config.constants import (
+    SHA256_HEX_RE as SHA256_HEX_RE,
 )
 from rebrew.config.constants import (
     STRICT_REPLIES_ENV as STRICT_REPLIES_ENV,
@@ -218,16 +227,13 @@ from rebrew.config.env import (
     PE_RUNNERS as PE_RUNNERS,
 )
 from rebrew.config.env import (
-    check_env_absolute_executable as check_env_absolute_executable,
+    check_env_absolute_path as check_env_absolute_path,
 )
 from rebrew.config.env import (
     check_env_dir as check_env_dir,
 )
 from rebrew.config.env import (
     check_env_display as check_env_display,
-)
-from rebrew.config.env import (
-    check_env_file_path as check_env_file_path,
 )
 from rebrew.config.env import (
     check_env_github_token as check_env_github_token,
@@ -512,6 +518,7 @@ __all__ = [
     "KUNA_SPECS_ENV",
     "LLM_PROJECT_ENDPOINT_TRUST_ENV",
     "METADATA_FILENAME",
+    "OTLP_ALLOW_HTTP_ENV",
     "OTLP_ENDPOINT_ENV",
     "PE_RUNNERS",
     "REBREW_FLIRT_SIGS_DIR_ENV",
@@ -536,10 +543,9 @@ __all__ = [
     "arch_padding_bytes",
     "arch_pointer_size",
     "check_address_comment_pattern",
-    "check_env_absolute_executable",
+    "check_env_absolute_path",
     "check_env_dir",
     "check_env_display",
-    "check_env_file_path",
     "check_env_github_token",
     "check_env_insecure_cluster_host",
     "check_env_job_compile_socket",

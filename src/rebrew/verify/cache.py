@@ -17,7 +17,6 @@ import threading
 from dataclasses import dataclass, fields
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
-lazy import copy
 lazy import hashlib
 lazy import json
 lazy import logging
@@ -38,9 +37,10 @@ from rebrew.verify.hash import (
 )
 lazy from rebrew.utils import (
     atomic_write_text,
+    clone_plain,
     file_lock,
     is_racy_stat,
-    read_json_text,
+    load_tomllib,
     read_toml_text,
     sha256_file,
 )
@@ -285,13 +285,14 @@ def _content_hash(cache_path: Path) -> str | None:
     """SHA-256 of the TOML bytes, or None when unreadable.
 
     Stat alone cannot distinguish an equal-size rewrite inside one tick on a
-    filesystem with coarse mtime/ctime steps; the hash can.
+    filesystem with coarse mtime/ctime steps; the hash can. Streamed:
+    the caller re-reads the document next, so holding the whole file
+    only to hash it pinned a second copy.
     """
     try:
-        data = cache_path.read_bytes()
+        return sha256_file(cache_path)
     except OSError:
         return None
-    return hashlib.sha256(data).hexdigest()
 
 
 def _read_cache_document(cache_path: Path) -> dict[str, Any]:
@@ -319,7 +320,9 @@ def _read_verify_json(
     token = [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
     path = cache_path.with_suffix(".json")
     try:
-        payload = json.loads(read_json_text(path))
+        import msgspec
+
+        payload = msgspec.json.decode(path.read_bytes())
     except (OSError, ValueError, TypeError) as exc:
         # A missing sidecar is the normal cold path (no log); a present-but-
         # unreadable/corrupt one is logged so it is not mistaken for cold.
@@ -355,7 +358,11 @@ def _write_verify_json(
         "document": document,
     }
     try:
-        atomic_write_text(path, json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        import msgspec
+
+        from rebrew.utils import atomic_write_bytes
+
+        atomic_write_bytes(path, msgspec.json.encode(payload), durable=False)
     except (OSError, TypeError, ValueError) as exc:
         # Best-effort: the TOML path still works.  A persistent failure
         # silently reverts to the slow TOML parse on every read.
@@ -425,7 +432,7 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
         if key in _VERIFY_CACHE_MEMO:
             if content_hash is not None and _VERIFY_CACHE_MEMO_HASH.get(key) == content_hash:
                 cached = _VERIFY_CACHE_MEMO[key]
-                return copy.deepcopy(cached) if isolate and cached is not None else cached
+                return clone_plain(cached) if isolate and cached is not None else cached
             # Same stat, different (or unreadable) bytes: drop the stale
             # memo entry; the read below re-parses and re-memoizes.
             _VERIFY_CACHE_MEMO.pop(key, None)
@@ -455,12 +462,12 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
     if not stable:
         # File changed (or vanished) mid-read: return what we read without
         # memoizing it under a key that may already describe other bytes.
-        return copy.deepcopy(raw) if isolate and raw is not None else raw
+        return clone_plain(raw) if isolate and raw is not None else raw
     with _VERIFY_CACHE_MEMO_LOCK:
         # Another thread may have filled the same key while we decoded.
         if key in _VERIFY_CACHE_MEMO:
             cached = _VERIFY_CACHE_MEMO[key]
-            return copy.deepcopy(cached) if isolate and cached is not None else cached
+            return clone_plain(cached) if isolate and cached is not None else cached
         # Drop prior fingerprints for this path before storing — otherwise each
         # verify rewrite orphans a full decoded dict under the old mtime key.
         _drop_memo_for(path_key)
@@ -472,7 +479,7 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
         # evicted fingerprint forever.
         for stale in [k for k in _VERIFY_CACHE_MEMO_HASH if k not in _VERIFY_CACHE_MEMO]:
             _VERIFY_CACHE_MEMO_HASH.pop(stale, None)
-    return copy.deepcopy(raw) if isolate and raw is not None else raw
+    return clone_plain(raw) if isolate and raw is not None else raw
 
 
 #: A row's byte counts, as ``rebrew test --json`` names them; null when the
@@ -733,8 +740,16 @@ class VerifyCache:
         }
 
 
+#: Reference-binary digests by (path, mtime_ns, size, inode, ctime_ns), reused
+#: only once that stat is past the racy window. Bounded like the verify-cache memo.
+_BINARY_DIGEST_MEMO: LRUCache[tuple[str, int, int, int, int], str] = LRUCache(
+    maxsize=_VERIFY_CACHE_MEMO_MAX
+)
+_BINARY_DIGEST_MEMO_LOCK = threading.Lock()
+
+
 def binary_id(cfg: ProjectConfig) -> str:
-    """Stable id for the target binary (mtime_ns + size + inode + ctime), "" when unreadable.
+    """Stable id for the target binary (stat + content digest), "" when unreadable.
 
     Guards the verify cache: a rebuilt binary of the same target name must
     invalidate cached results, which the target-name check alone misses.
@@ -744,15 +759,24 @@ def binary_id(cfg: ProjectConfig) -> str:
     be served for the new one.  Change time covers the other in-place case:
     a same-size rewrite that restores the old mtime keeps the inode, but not
     the bytes, so the cached verdicts no longer describe the image.
+
+    The content digest is always part of the id, so an unchanged image keeps
+    its id once it ages past the racy window (a baseline saved right after a
+    checkout still gates ``--compare``). It is hashed again while the stat is
+    racy and memoized per stat after that.
     """
     try:
         st = Path(cfg.target_binary).stat()
     except OSError, TypeError, AttributeError:
         return ""
     token = f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
-    if is_racy_stat(st.st_mtime_ns):
+    key = (str(cfg.target_binary), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    racy = is_racy_stat(st.st_mtime_ns)
+    with _BINARY_DIGEST_MEMO_LOCK:
+        digest = None if racy else _BINARY_DIGEST_MEMO.get(key)
+    if digest is None:
         try:
-            token += ":" + sha256_file(Path(cfg.target_binary))
+            digest = sha256_file(Path(cfg.target_binary))
         except OSError:
             # Fail closed: an empty-string hash here made two different
             # images with the same stat collide on one id, so verdicts
@@ -760,8 +784,13 @@ def binary_id(cfg: ProjectConfig) -> str:
             # A fresh token never matches a stored id, forcing a re-verify.
             import secrets
 
-            token += ":unreadable:" + secrets.token_hex(16)
-    return hashlib.sha256(token.encode()).hexdigest()
+            return hashlib.sha256(
+                f"{token}:unreadable:{secrets.token_hex(16)}".encode()
+            ).hexdigest()
+        if not racy:
+            with _BINARY_DIGEST_MEMO_LOCK:
+                _BINARY_DIGEST_MEMO[key] = digest
+    return hashlib.sha256(f"{token}:{digest}".encode()).hexdigest()
 
 
 def catalog_hash(name_to_va: dict[str, int]) -> str:
@@ -850,7 +879,7 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
     it with 0; an unusable percent becomes ``None``. An explicit
     ``match_percent`` takes precedence over byte counts and is clamped to the
     finite percentage range; recomputing ``match_count / total`` disagrees with
-    :func:`rebrew.compiler.compile.classify_compare_result` whenever lengths differ
+    :func:`rebrew.compiler.result.classify_compare_result` whenever lengths differ
     (SIZE_MISMATCH / truncated compare), and status/todo would then rank ROI
     from a wrong percent until the next full verify.
 
@@ -912,13 +941,16 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
                 if valid:
                     assert isinstance(measured, dict)
                     try:
+                        from rebrew.utils import resolved_path
                         from rebrew.verify.hash import comparison_inputs_current
 
                         fspath = cfg.reversed_dir / entry.get("filepath", "")
                         valid = (
                             isinstance(entry.get("filepath"), str)
                             and bool(entry["filepath"])
-                            and fspath.resolve().is_relative_to(cfg.reversed_dir.resolve())
+                            and resolved_path(fspath).is_relative_to(
+                                resolved_path(cfg.reversed_dir)
+                            )
                             and int(str(measured.get("va")), 16) == p["va"]
                             and comparison_inputs_current(cfg, fspath, measured)
                         )
@@ -957,10 +989,34 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
                 # Same clamp as an explicit percent: match_count can exceed
                 # total on a truncated/SIZE_MISMATCH compare, and a percent
                 # above 100 (or a huge-int OverflowError) must not poison
-                # status/todo ranking or abort the patch write.
-                try:
-                    match_pct = _clamp_percent(100.0 * p["match_count"] / total)
-                except TypeError, ValueError, OverflowError:
+                # status/todo ranking or abort the patch write. Only plain
+                # non-negative int counts recompute: ``100.0 * True / 3``
+                # read a bool as one byte, a float total (3.9) truncated
+                # silently through the division, and a huge int overflowed
+                # float before the clamp could compare it. Anything else
+                # keeps the cached percent, like an unusable explicit one.
+                _mc = p.get("match_count")
+                if (
+                    isinstance(_mc, int)
+                    and not isinstance(_mc, bool)
+                    and isinstance(total, int)
+                    and not isinstance(total, bool)
+                    and _mc >= 0
+                ):
+                    # Exact integer percent past float range clamps to
+                    # 100.0; within range the float division is the
+                    # historical value callers/tests pin.
+                    if _mc >= total:
+                        match_pct = 100.0
+                    else:
+                        try:
+                            # ``100.0 * _mc / total`` rounds 59999999999999997/10**17
+                            # up to 60.0, across the NEAR_MATCHING gate todo ranks
+                            # by. Integer hundredths floor keeps it below.
+                            match_pct = (10_000 * _mc // total) / 100.0
+                        except OverflowError:
+                            match_pct = _cached_percent(entry.get("match_percent"))
+                else:
                     match_pct = _cached_percent(entry.get("match_percent"))
             else:
                 # No byte counts and no percent: keep what the last real
@@ -973,8 +1029,18 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
                 try:
                     # match_count can exceed total on a truncated compare;
                     # the byte delta is a magnitude, so clamp at 0 like the
-                    # percent above instead of storing "-5B diff".
-                    delta = max(0, total - p["match_count"])
+                    # percent above instead of storing "-5B diff". Only
+                    # plain int counts subtract: a bool/float/str count
+                    # would store a truncated or bool-derived delta.
+                    _mc_delta = p.get("match_count")
+                    delta = (
+                        max(0, total - _mc_delta)
+                        if isinstance(_mc_delta, int)
+                        and not isinstance(_mc_delta, bool)
+                        and isinstance(total, int)
+                        and not isinstance(total, bool)
+                        else entry.get("delta")
+                    )
                 except TypeError, ValueError, OverflowError:
                     delta = entry.get("delta")
                 # A huge-int count overflows TOML's int range at write time;
@@ -988,11 +1054,17 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
             # status equality left todo's prover queue reading the stale
             # percent and dropping the candidate.
             cached_pct = _cached_percent(entry.get("match_percent"))
+            # Exact equality, not isclose: both sides are the same float lane
+            # (clamped explicit percent, integer-hundredths recompute, or the
+            # cached value itself), and TOML round-trips a float exactly, so
+            # an unchanged percent compares equal bit-for-bit. ``isclose`` at
+            # rel_tol=1e-7 near 100 admits ~1e-5 absolute — ten 1e-6 floored
+            # steps — so a fresh 100.0 read as in-sync with a stored
+            # 99.999999 and the stale percent survived the patch.
             pct_matches = (
                 entry.get("match_percent") is None and match_pct is None
                 if cached_pct is None
-                else match_pct is not None
-                and math.isclose(cached_pct, match_pct, rel_tol=1e-7, abs_tol=1e-7)
+                else match_pct is not None and cached_pct == match_pct
             )
             # ``context_hash`` is cache identity (see the writer), so a patch
             # that earned its metrics under a different compile context must
@@ -1059,7 +1131,7 @@ def load_verify_cache(cache_path: Path, cfg: ProjectConfig) -> VerifyCache | Non
     # over every cached entry.  Any other path is read directly.
     root = getattr(cfg, "root", None)
     if root is not None and cache_path == cache_path_for(cfg):
-        raw = load_verify_cache_raw(cfg)
+        raw = load_verify_cache_raw(cfg, isolate=False)
         if raw is None:
             return None
     elif cache_path.exists():
@@ -1245,7 +1317,7 @@ def save_verify_cache(
             previous_path = cache_path_for(cfg, for_read=True)
         if preserve_keys and previous_path.exists():
             try:
-                previous = _decode_nulls(tomllib.loads(read_toml_text(previous_path)))
+                previous = _read_cache_document(previous_path)
             except (OSError, tomllib.TOMLDecodeError, TypeError, ValueError) as exc:
                 logger.warning(
                     "Could not read verify cache %s to preserve %d excluded "
@@ -1279,15 +1351,36 @@ def save_verify_cache(
                 if key not in cache_entries and isinstance(kept, dict):
                     cache_entries[key] = kept
 
-        cache_data = VerifyCache(
-            version=CACHE_VERSION,
-            compiler_hash=compiler_config_hash(cfg),
-            headers_hash=headers_hash(cfg),
-            target=cfg.target_name,
-            binary_id=binary_id(cfg),
-            entries={str(k): VerifyCacheEntry.from_dict(v) for k, v in cache_entries.items()},
-        )
-        atomic_write_text(cache_path, _dump(cache_data.to_dict()), encoding="utf-8")
+        entry_names = _entry_field_names()
+        entry_kinds = _entry_field_types(VerifyCacheEntry)
+        entry_defaults = {field.name: field.default for field in fields(VerifyCacheEntry)}
+        serialized_entries: dict[str, dict[str, Any]] = {}
+        for k, raw_entry in cache_entries.items():
+            row_dict: dict[str, Any] = {}
+            for name in entry_names:
+                if name in raw_entry:
+                    val = raw_entry[name]
+                    allowed = entry_kinds[name]
+                    if not isinstance(val, allowed) or (
+                        isinstance(val, bool) and bool not in allowed
+                    ):
+                        raise TypeError(
+                            f"verify cache field {name!r} holds {type(val).__name__}, "
+                            f"not {' | '.join(kind.__name__ for kind in allowed)}"
+                        )
+                    row_dict[name] = val
+                else:
+                    row_dict[name] = entry_defaults[name]
+            serialized_entries[str(k)] = row_dict
+        cache_dict = {
+            "version": CACHE_VERSION,
+            "compiler_hash": current_compiler_hash,
+            "headers_hash": headers_hash(cfg),
+            "target": cfg.target_name,
+            "binary_id": current_binary_id,
+            "entries": serialized_entries,
+        }
+        atomic_write_text(cache_path, _dump(cache_dict), encoding="utf-8")
         # Status uses this mtime as the full verification instant. The atomic
         # writer preserves it for identical bytes; a completed full run must
         # still advance it. A filtered run cannot refresh unmeasured rows.
@@ -1326,7 +1419,7 @@ def load_baseline(cfg: ProjectConfig) -> tuple[dict[str, Any] | None, str | None
     if not path.exists():
         return None, f"No previous verify baseline at {path}; skipping diff"
     try:
-        loaded = _decode_nulls(tomllib.loads(read_toml_text(path)))
+        loaded = _decode_nulls(load_tomllib(path))
     except (OSError, tomllib.TOMLDecodeError) as exc:
         # A TOML document is always a table, so a malformed file is the only
         # way this fails; the caller gets a warning and no gate.

@@ -29,6 +29,17 @@ lazy from rebrew.catalog import (
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import capstone_config_for, extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
+lazy from rebrew.utils import floor_places, try_parse_int
+
+
+def _canonical_size(entry: Any) -> int:
+    """Registry size without truncating casts.
+
+    ``int(12.9)`` truncates, ``int(inf)`` raises, ``int(True)`` is 1:
+    feed gap/overlap math only integral sizes, else 0 (unknown).
+    """
+    return try_parse_int(entry.get("canonical_size", 0)) or 0
+
 
 # ---------------------------------------------------------------------------
 # Data types
@@ -78,7 +89,7 @@ def classify_gap(
     :func:`rebrew.catalog.is_jump_table`. A 64-bit or big-endian pointer
     table is not a table when those stay at the x86-32 default.
     """
-    if len(data) == 0:
+    if not data:
         return "padding"
 
     if is_all_padding(data, padding_bytes):
@@ -161,9 +172,9 @@ def scan_call_targets(
 
     Returns ``{caller_va: {callee_vas}}`` for callees present in the registry.
     """
-    try:
-        from capstone import Cs
-    except ImportError:
+    import importlib.util
+
+    if importlib.util.find_spec("capstone") is None:
         return {}
 
     if cfg is not None:
@@ -171,13 +182,16 @@ def scan_call_targets(
         mode = cfg.capstone_mode
     else:
         arch, mode = capstone_config_for(info)
-    md = Cs(arch, mode)
+    from rebrew.binary.analysis import capstone_handle
+
+    md = capstone_handle(arch, mode, detail=False)
+    disasm_lite = getattr(md, "disasm_lite", None)
 
     registry_vas = set(registry.keys())
     call_map: dict[int, set[int]] = {}
 
     for va, entry in registry.items():
-        size = int(entry.get("canonical_size", 0))
+        size = _canonical_size(entry)
         if size <= 0:
             continue
         code = extract_bytes_at_va(info, va, size, trim_padding=False)
@@ -185,10 +199,16 @@ def scan_call_targets(
             continue
 
         targets: set[int] = set()
-        for insn in md.disasm(code, va):
-            target = direct_call_target(insn.mnemonic, insn.op_str)
-            if target is not None and target in registry_vas and target != va:
-                targets.add(target)
+        if disasm_lite is not None:
+            for _addr, _size, mnem, op_str in disasm_lite(code, va):
+                target = direct_call_target(mnem, op_str)
+                if target is not None and target in registry_vas and target != va:
+                    targets.add(target)
+        else:
+            for insn in md.disasm(code, va):
+                target = direct_call_target(insn.mnemonic, insn.op_str)
+                if target is not None and target in registry_vas and target != va:
+                    targets.add(target)
         if targets:
             call_map[va] = targets
 
@@ -230,9 +250,26 @@ def _call_graph_boost(
     return boost, evidence
 
 
-# ---------------------------------------------------------------------------
-# Main algorithm
-# ---------------------------------------------------------------------------
+def _gap_class(
+    info: BinaryInfo,
+    gap_start: int,
+    gap_len: int,
+    text_va: int,
+    text_size: int,
+    padding_bytes: tuple[int, ...],
+    arch: str,
+    endian: str,
+) -> str:
+    if gap_len == 0:
+        return "padding"
+    gap_data = extract_bytes_at_va(info, gap_start, gap_len, trim_padding=False)
+    # ``b""`` means the section's file-backed bytes are exhausted (a
+    # zero-filled tail with VirtualSize > SizeOfRawData): unavailable,
+    # NOT padding.  Classifying it as padding kept two functions in one
+    # TU on a positive signal that is absent.
+    if not gap_data:
+        return "unknown"
+    return classify_gap(gap_data, text_va, text_size, padding_bytes, arch, endian)
 
 
 def cluster_functions(
@@ -260,14 +297,13 @@ def cluster_functions(
     text_va = info.text_va
     text_size = info.text_size
 
-    # Filter: no thunks, no zero-size, only .text functions
     text_end = text_va + text_size
     eligible: list[tuple[int, RegistryEntry]] = []
 
     for va, entry in sorted(registry.items()):
         if entry.get("is_thunk"):
             continue
-        size = int(entry.get("canonical_size", 0))
+        size = _canonical_size(entry)
         if size <= 0:
             continue
         if va < text_va or va >= text_end:
@@ -281,14 +317,13 @@ def cluster_functions(
     arch = configured or getattr(info, "arch", "") or "x86_32"
     endian = getattr(info, "endian", "") or ""
 
-    # --- Pass 1: contiguity clustering ---
     clusters_raw: list[list[tuple[int, RegistryEntry]]] = [[eligible[0]]]
     gap_classes_raw: list[list[str]] = [[]]
 
     for i in range(1, len(eligible)):
         prev_va, prev_entry = eligible[i - 1]
         curr_va, curr_entry = eligible[i]
-        prev_size = int(prev_entry.get("canonical_size", 0))
+        prev_size = _canonical_size(prev_entry)
         gap_start = prev_va + prev_size
         gap_len = curr_va - gap_start
 
@@ -301,32 +336,18 @@ def cluster_functions(
                 f"overlapping functions 0x{prev_va:08x} (ends 0x{prev_end:08x}) "
                 f"and 0x{curr_va:08x}: fix the registry before clustering"
             )
-        if gap_len == 0:
-            gc = "padding"
-        else:
-            gap_data = extract_bytes_at_va(info, gap_start, gap_len, trim_padding=False)
-            # ``b""`` means the section's file-backed bytes are exhausted (a
-            # zero-filled tail with VirtualSize > SizeOfRawData): unavailable,
-            # NOT padding.  Classifying it as padding kept two functions in one
-            # TU on a positive signal that is absent.
-            if not gap_data:
-                gc = "unknown"
-            else:
-                gc = classify_gap(gap_data, text_va, text_size, padding_bytes, arch, endian)
+        gc = _gap_class(info, gap_start, gap_len, text_va, text_size, padding_bytes, arch, endian)
 
         if gc == "large_nonpadding":
-            # TU boundary — start new cluster
             clusters_raw.append([(curr_va, curr_entry)])
             gap_classes_raw.append([])
         else:
             clusters_raw[-1].append((curr_va, curr_entry))
             gap_classes_raw[-1].append(gc)
 
-    # --- Pass 2: call-graph refinement ---
     call_map = scan_call_targets(info, registry, cfg)
     caller_map = _invert_call_map(call_map) if call_map else {}
 
-    # Build final clusters
     result: list[TUCluster] = []
     for cid, (funcs, gaps) in enumerate(zip(clusters_raw, gap_classes_raw, strict=True)):
         vas = [va for va, _ in funcs]
@@ -334,7 +355,27 @@ def cluster_functions(
 
         if call_map:
             boost, call_evidence = _call_graph_boost(set(vas), caller_map)
-            score = min(round(score + boost, 2), 1.0)
+            # Floor to hundredths, not round-half-even: ``round`` on the
+            # float product banker's-rounds a half-hundredth up (0.995 ->
+            # 1.0) or down by operand parity/dust (0.985 -> 0.98), so a
+            # just-below-1.0 share reads as perfect confidence. Floor in
+            # decimal via ``floor_places``: a bare ``int(score * 100)``
+            # drops an exact hundredth whose binary product lands a hair
+            # low (0.57 * 100 == 56.999..., 0.29 * 100 == 28.999...),
+            # understating confidence by a full point. Non-finite parts
+            # read as 0.0 through ``floor_places`` instead of raising.
+            # Exact integer hundredths from the floored decimal, never
+            # ``round(floored * 100)`` on the float product: past ~1e306
+            # that product is inf and ``round`` raises OverflowError.
+            from decimal import Decimal
+            from fractions import Fraction
+
+            def _hundredths(value: float) -> int:
+                scaled = Fraction(Decimal(repr(floor_places(value, 2)))) * 100
+                return scaled.numerator // scaled.denominator
+
+            hundredths = _hundredths(score) + _hundredths(boost)
+            score = min(hundredths, 100) / 100
             evidence.extend(call_evidence)
 
         result.append(
@@ -364,7 +405,7 @@ def cluster_to_dict(
     for idx, va in enumerate(cluster.functions):
         entry = registry.get(va, {})
         name = entry.get("list_name") or ""
-        size = int(entry.get("canonical_size", 0))
+        size = _canonical_size(entry)
         # gap_after: gap class for the gap after this function, None for last
         gap_after: str | None = None
         if idx < len(cluster.gap_classes):
@@ -381,7 +422,7 @@ def cluster_to_dict(
     va_start = cluster.functions[0]
     va_end = cluster.functions[-1]
     last_entry = registry.get(va_end, {})
-    last_size = int(last_entry.get("canonical_size", 0))
+    last_size = _canonical_size(last_entry)
     va_end_actual = va_end + last_size
 
     return {

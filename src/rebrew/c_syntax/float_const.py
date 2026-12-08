@@ -12,6 +12,7 @@ data region is a constant. Complements :mod:`rebrew.source.inline_strings`
 
 from __future__ import annotations
 
+import bisect
 from dataclasses import dataclass
 lazy import struct
 lazy from collections.abc import Callable, Iterator, Sequence
@@ -127,6 +128,20 @@ def find_float_consts(
     A constant must lie wholly inside one const region, and a short read
     from *read_at* (truncated image) skips it rather than raising.
     """
+    # Sorted (start, end) index with prefix-max ends: each pointer probe
+    # binary-searches instead of scanning every const region per
+    # instruction. Sections rarely overlap, but the prefix-max keeps the
+    # answer exact for overlapping spans too.
+    ordered = sorted(const_regions)
+    starts = [start for start, _end in ordered]
+    prefix_max_end = [0]
+    for _start, end in ordered:
+        prefix_max_end.append(max(prefix_max_end[-1], end))
+
+    def _in_const(pointer: int, size: int) -> bool:
+        index = bisect.bisect_right(starts, pointer)
+        return index > 0 and prefix_max_end[index] >= pointer + size
+
     seen: set[int] = set()
     for region_va, region_data in code_regions:
         for inst in find_float_instructions_in_buffer(region_data, region_va):
@@ -141,7 +156,7 @@ def find_float_consts(
             # wrap: pointer+size must not wrap past 2**32.
             if pointer + size > 0x100000000:
                 continue
-            if not any(start <= pointer and pointer + size <= end for start, end in const_regions):
+            if not _in_const(pointer, size):
                 continue
             raw = read_at(pointer, size)
             if len(raw) != size:

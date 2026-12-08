@@ -17,7 +17,7 @@ lazy import hashlib
 lazy import weakref
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
-lazy from typing import Any
+lazy from typing import Any, Self
 
 from rebrew.utils import (
     BYTES_PER_MIB,
@@ -379,6 +379,14 @@ def _package_source_fingerprint() -> tuple[tuple[str, int, int, int, int, str], 
         entries.append((str(path), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content))
     fingerprint = tuple(sorted(entries))
     with _PACKAGE_FP_LOCK:
+        # Never overwrite a fresher peer's entry: a walk that started before
+        # a peer's publish holds an older snapshot, and storing it under its
+        # start timestamp would serve stale identity (or force re-walks).
+        # Stamping with the start instant is conservative: a slow walk's
+        # entry simply expires sooner.
+        cached_fp, cached_at = _PACKAGE_FP_MEMO
+        if cached_fp is not None and cached_at > now:
+            return cached_fp
         _PACKAGE_FP_MEMO = (fingerprint, now)
     return fingerprint
 
@@ -610,13 +618,15 @@ def _headers_digest(entries: list[_HeaderEntry], ext_digest: str) -> str:
     """Digest *entries*' header bytes plus *ext_digest*; unreadable reads as a marker."""
     h = hashlib.sha256()
     for hfile, rel, _fingerprint_name, _stat in entries:
+        # Linux accepts non-UTF-8 filenames (e.g. cp1252). Strict UTF-8
+        # encoding cannot hash the lone surrogates they produce.
+        h.update(rel.encode("utf-8", errors="surrogateescape"))
+        h.update(b"\x00")  # separator to prevent path/content collision
         try:
-            # Linux accepts non-UTF-8 filenames (e.g. cp1252). Strict UTF-8
-            # encoding cannot hash the lone surrogates they produce.
-            h.update(rel.encode("utf-8", errors="surrogateescape"))
-            h.update(b"\x00")  # separator to prevent path/content collision
-            h.update(hfile.read_bytes())
-            h.update(b"\x01")  # entry separator
+            # Streamed: read_bytes() pinned each header whole only to hash it.
+            with hfile.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1 << 20), b""):
+                    h.update(chunk)
         except OSError as exc:
             # Skipping an unreadable header makes this digest identical to a
             # tree that never contained it, so an edit behind the failed read
@@ -624,7 +634,7 @@ def _headers_digest(entries: list[_HeaderEntry], ext_digest: str) -> str:
             # (same convention as compiler.cache.include_fingerprint).
             log.warning("headers_hash: cannot read %s (%s); digesting it as unreadable", rel, exc)
             h.update(b"\x00unreadable\x00")
-            h.update(b"\x01")
+        h.update(b"\x01")  # entry separator
     h.update(ext_digest.encode("utf-8"))
     h.update(b"\x03")
     return h.hexdigest()
@@ -655,6 +665,7 @@ def expected_text_function_extents(cfg: ProjectConfig) -> dict[str, tuple[int, i
         target=target_module_name,
         metadata_dir=cfg.metadata_dir,
         project_root=getattr(cfg, "root", None),
+        inventory_only=True,
     ):
         for ann in annos:
             if not ann.is_function:
@@ -986,43 +997,175 @@ def comparison_inputs_current(cfg: Any, source: Path, inputs: dict[str, str] | N
     )
 
 
-def current_similarity(cfg: Any, entry: dict[str, Any]) -> float | None:
-    """Read a comparison percentage only while its verdict and inputs are current."""
-    from rebrew.compiler.overrides import resolve_compile_overrides_cached
-    from rebrew.metadata.functions import validate_metadata_field
-    from rebrew.source.discovery import contained_path
+class _SimilarityChecker:
+    """Batch checker for :func:`current_similarity` rows sharing one *cfg*.
 
-    value = entry.get("similarity")
-    evidence = entry.get("verification")
-    if value is None or not isinstance(evidence, dict) or not entry.get("file"):
-        return None
-    if not {"source_hash", "cflags", "headers_hash", "compiler_hash"} <= evidence.keys():
-        return None
-    if evidence.get("status") != entry.get("status") or evidence.get("similarity") != value:
-        return None
-    try:
-        validate_metadata_field("similarity", value)
-    except ValueError:
-        return None
-    if str(entry.get("size")) != evidence.get("reference_size") or not _compiler_inputs_current(
-        cfg, evidence
-    ):
-        return None
-    # A row's file identity is relative to the metadata root (identity_file).
-    source = contained_path(cfg.metadata_dir, entry["file"])
-    if source is None:
-        return None
-    toolchain, cflags = resolve_compile_overrides_cached(
-        cfg,
-        source.parent,
-        entry.get("toolchain", ""),
-        entry.get("cflags", ""),
-        evidence.get("module", ""),
+    ``compiler_config_hash`` (package walk) and ``defines_fingerprint`` are
+    cfg constants, and many rows share one source file: status/coverage scan
+    every row once, so recomputing the cfg hash and re-statting/re-reading
+    the same source per row is pure repeated work.  This checker computes
+    each cfg constant once and reads each distinct source once (memoized
+    per stat identity via :func:`_source_body`), then answers rows from
+    those.  A fresh checker per batch keeps freshness: a source edited
+    mid-batch is seen by the next batch, and within a batch rows for one
+    file agree on the body read.
+    """
+
+    __slots__ = (
+        "_bodies",
+        "_cfg",
+        "_compiler_hash",
+        "_defines",
+        "_headers_fp",
+        "_lock",
+        "_override_cm",
+        "_overrides",
     )
-    if (toolchain or DEFAULT_TOOLCHAIN) != evidence.get("toolchain") or cflags != evidence.get(
-        "cflags"
-    ):
-        return None
-    if not _source_inputs_current(cfg, source, evidence):
-        return None
-    return float(value)
+
+    def __init__(self, cfg: Any) -> None:
+        self._cfg = cfg
+        self._compiler_hash: str | None = None
+        self._defines: str | None = None
+        self._override_cm: Any = None
+        # One checker may be shared by pool workers (status/coverage scans):
+        # the lazy cfg constants and the two memos are check-then-act
+        # sequences, so each fill is under this lock.  Fill work (hash,
+        # stat/read, override resolve) runs inside it once per key; repeats
+        # are dict hits.
+        self._lock = threading.Lock()
+        # resolved source path spelling -> (bytes, digest) or None (unreadable),
+        # the order _source_body returns.
+        self._bodies: dict[str, tuple[bytes, str] | None] = {}
+        # (dir, toolchain, cflags, module) -> resolved overrides. The shared
+        # memo already answers repeats, but building its key re-walks the
+        # library-override fingerprint per row; within one batch scan the
+        # same tuple resolves identically, so answer it here.
+        self._overrides: dict[tuple[str, str, str, str], tuple[str | None, str]] = {}
+        # (source_str, cflags) -> entry_headers_fp. Multi-function TUs share the
+        # pinned source bytes from self._bodies and the same cflags, so computing
+        # the header closure once per (source, cflags) avoids redundant scans.
+        self._headers_fp: dict[tuple[str, str], str] = {}
+
+    def __enter__(self) -> Self:
+        from rebrew.compiler.overrides import batch_override_scope
+
+        self._override_cm = batch_override_scope()
+        self._override_cm.__enter__()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        cm = self._override_cm
+        self._override_cm = None
+        if cm is not None:
+            cm.__exit__(*exc)
+
+    def _compiler_current(self, evidence: dict[str, Any]) -> bool:
+        try:
+            with self._lock:
+                if self._compiler_hash is None:
+                    self._compiler_hash = compiler_config_hash(self._cfg)
+                compiler_hash = self._compiler_hash
+                if compiler_hash != evidence["compiler_hash"]:
+                    return False
+                if self._defines is None:
+                    self._defines = defines_fingerprint(getattr(self._cfg, "defines", None))
+                return self._defines == evidence.get("defines")
+        except OSError, AttributeError, TypeError, ValueError:
+            return False
+
+    def _body(self, source: Path) -> tuple[bytes, str] | None:
+        key = str(source)
+        with self._lock:
+            if key in self._bodies:
+                return self._bodies[key]
+            result: tuple[bytes, str] | None
+            try:
+                st = source.stat()
+                result = _source_body(
+                    str(resolved_path(source)),
+                    st.st_mtime_ns,
+                    st.st_size,
+                    st.st_ino,
+                    st.st_ctime_ns,
+                )
+            except OSError:
+                result = None
+            self._bodies[key] = result
+            return result
+
+    def __call__(self, entry: dict[str, Any]) -> float | None:
+        """Return the row's similarity only while its inputs are current."""
+        from rebrew.compiler.overrides import resolve_compile_overrides_cached
+        from rebrew.metadata.functions import validate_metadata_field
+        from rebrew.source.discovery import contained_path
+
+        cfg = self._cfg
+        value = entry.get("similarity")
+        evidence = entry.get("verification")
+        if value is None or not isinstance(evidence, dict) or not entry.get("file"):
+            return None
+        if not {"source_hash", "cflags", "headers_hash", "compiler_hash"} <= evidence.keys():
+            return None
+        if evidence.get("status") != entry.get("status") or evidence.get("similarity") != value:
+            return None
+        try:
+            validate_metadata_field("similarity", value)
+        except ValueError:
+            return None
+        if str(entry.get("size")) != evidence.get("reference_size") or not self._compiler_current(
+            evidence
+        ):
+            return None
+        # A row's file identity is relative to the metadata root (identity_file).
+        source = contained_path(cfg.metadata_dir, entry["file"])
+        if source is None:
+            return None
+        override_key = (
+            str(source.parent),
+            str(entry.get("toolchain", "")),
+            str(entry.get("cflags", "")),
+            str(evidence.get("module", "")),
+        )
+        with self._lock:
+            resolved = self._overrides.get(override_key)
+            if resolved is None:
+                resolved = resolve_compile_overrides_cached(
+                    cfg,
+                    source.parent,
+                    entry.get("toolchain", ""),
+                    entry.get("cflags", ""),
+                    evidence.get("module", ""),
+                )
+                self._overrides[override_key] = resolved
+        toolchain, cflags = resolved
+        if (toolchain or DEFAULT_TOOLCHAIN) != evidence.get("toolchain") or cflags != evidence.get(
+            "cflags"
+        ):
+            return None
+        body = self._body(source)
+        if body is None:
+            return None
+        data, digest = body
+        if digest != evidence["source_hash"]:
+            return None
+        headers_key = (str(source), evidence["cflags"])
+        with self._lock:
+            headers_fp = self._headers_fp.get(headers_key)
+            if headers_fp is None:
+                headers_fp = entry_headers_fp(cfg, source, evidence["cflags"], source_bytes=data)
+                self._headers_fp[headers_key] = headers_fp
+        return float(value) if headers_fp == evidence["headers_hash"] else None
+
+
+def similarity_checker(cfg: Any) -> _SimilarityChecker:
+    """Return a batch checker for rows sharing *cfg* (see :class:`_SimilarityChecker`)."""
+    return _SimilarityChecker(cfg)
+
+
+def current_similarity(cfg: Any, entry: dict[str, Any]) -> float | None:
+    """Read a comparison percentage only while its verdict and inputs are current.
+
+    Batch callers should use :func:`similarity_checker` once per scan so cfg
+    constants and per-file bodies are computed once, not per row.
+    """
+    return _SimilarityChecker(cfg)(entry)

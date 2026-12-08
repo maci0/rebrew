@@ -175,9 +175,9 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
 - No claim that "docker-only" covers toolchains registered by an entry point
   or a `REBREW_TOOLCHAIN_OVERLAY_DIR` TOML file: a spec without `image` runs
   its `binary` on the host, passing only `PATH`, `HOME`, `TMPDIR`,
-  `TEMP`, and `TMP` from the environment. A configured build epoch adds
-  `SOURCE_DATE_EPOCH` and `TZ=UTC0` (`native_compiler_env` in
-  `src/rebrew/compiler/toolchain.py`).
+  `TEMP`, and `TMP` from the environment; `LC_ALL=C` and `TZ=UTC0` are
+  pinned always, and a configured build epoch adds `SOURCE_DATE_EPOCH`
+  (`native_compiler_env` in `src/rebrew/compiler/toolchain.py`).
 - No claim that optional wibo / toolchain-media downloads are attested beyond
   the in-code host allow-list and hash checks described in
   [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Wibo asset bytes are
@@ -192,11 +192,7 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   `pyproject.toml` comments and the changelog. In particular, diskcache's
   open pickle advisory is mitigated for packaged backends by `NoPickleDisk`,
   not by claiming the upstream advisory is fixed.
-- The host DOSBox library helpers (`rebrew.compiler.msvc16`, `tc16`
-  and `delphi16` via `rebrew.compiler.dosbox`) sit outside the
-  image-backed CLI compile path; `msvc16`/`tc16` refuse flags carrying
-  DOS command separators (`&|<>^%"`) or controls that would otherwise
-  run as autoexec batch commands (commit 8c12e81c3). PDB reads on the shipped path use host
+- PDB reads on the shipped path use host
   `llvm-pdbutil` (`rebrew.binary.pdb_info` / `rebrew.toolchain_detect`).
 - No claim that every shipped CLI command stays inside a container.
   `rebrew build calibrate-bss` executes the link command read from the project's
@@ -466,30 +462,29 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
 These are checked behaviors, not guarantees beyond their stated scope.
 
 - **Config dump credential redaction.** `rebrew cfg show`/`cfg set` print `***` for credential-named keys incl. `[metadata.pgsql] dsn` (`_SECRET_KEY_SUFFIXES`/`_is_secret_key`/`_redact_secrets` in `src/rebrew/binary/cfg.py`, commit b00a4f6b1), so a DB password in the DSN authority cannot reach terminal/CI logs via a config dump.
-- **PostgreSQL schema validation.** `PgsqlStore._present` checks the exact
-  columns, primary key, and the CHECK constraints (`_PATH_CHECK` on
-  `path`, including the trailing `/.` and `/..` segments the v4 form
-  missed, `revision > 0`, `schema_version = 1`; the upgrade restores
-  missing `revision`/`schema_version` defaults (`SET DEFAULT 1`, commit
-  2ba35b679)). It caches successful
-  checks per connection and revalidates on a fresh connection. An advisory
-  lock serializes first-use DDL; an upgrade adds any missing
-  `revision > 0` / `schema_version = 1` CHECK `NOT VALID` and validates
-  it in the same transaction (a violating row rolls the upgrade back).
-  Queries have a 30-second statement timeout and diagnostics are redacted.
-  The `(project, path text_pattern_ops)` prefix index is likewise rebuilt
-  when the catalog shows it missing, invalid, or over the wrong
-  columns/opclasses (`_ensure_prefix_index` in
-  `src/rebrew/metadata/pgsql.py`), instead of trusting `IF NOT EXISTS` to
-  repair a same-name index. The `(project, (right(path, N)))` path-tail
-  expression indexes (`_TAIL_INDEXES` for N in 17/18/22, commit 5fcfe8002)
-  are rebuilt on the same terms: `_index_row_ok` pins the `project,`
-  column and `text_ops,` opclass lists and the `(project, (right(path, N)))`
-  definition shape, so a same-name index on `path` alone, on the expression
-  alone, or with the wrong opclass is dropped and recreated rather than
-  trusted (commit bcc254e73). They back `provisioned_documents_named` /
-  `named_documents_token`, so a pgsql-backed project's library lookups
-  memoize instead of re-walking the tree per lookup.
+- **PostgreSQL schema validation.** `PgsqlStore._present` requires the
+  columns (in order), the `revision`/`schema_version` defaults, the
+  `(project, path)` primary key and the validated CHECKs (`_PATH_CHECK` on
+  `path`, `revision > 0`, `schema_version = 1`) to equal what PostgreSQL
+  reports for a copy of the table built from the same DDL in `pg_temp` and
+  dropped in the same transaction (`_reference` in
+  `src/rebrew/metadata/pgsql.py`, once per process, DSN and server version),
+  so no expected text depends on how a server version deparses an
+  expression. It caches successful checks per connection and revalidates on
+  a fresh connection. An advisory lock serializes DDL; an upgrade restores
+  missing `SET DEFAULT 1` values, replaces the v4 path CHECK under the same
+  name, adds any missing CHECK `NOT VALID` and validates it in the same
+  transaction (a violating row rolls the upgrade back), and refuses a
+  same-name CHECK with any other expression. Queries have a 30-second
+  statement timeout and diagnostics are redacted. The prefix, root-partial
+  and `(project, (right(path, N)))` path-tail indexes (`_INDEXES`) are
+  compared with the reference copy's (validity, access method, each key's
+  definition and operator class, predicate) and a differing one is dropped
+  and recreated, instead of trusting `IF NOT EXISTS` to repair a same-name
+  index (`_ensure_prefix_index`). The global DDL lock is taken only when one
+  differs. They back `provisioned_documents_named` / `named_documents_token`,
+  so a pgsql-backed project's library lookups memoize instead of
+  re-walking the tree per lookup.
 - **Config load fails on stringy booleans and typo enums (8bb6dba2b).** `as_bool` (`src/rebrew/config/schema.py`), the `link.tsaware` check and `lint_enum` (`src/rebrew/config/project.py`) raise `ConfigError` at load instead of warning and running with the flag/rule silently off; an unquoted numeric `linker_version` likewise fails loud rather than warn-and-drop.
 - **Truncating casts on stored sizes refused (7e89ee975).** Bare `int()` truncated a float `size` and raised `OverflowError` on `inf` past the `TypeError`/`ValueError` catches; `try_parse_int` now backs the BinSync importer, symbolize and catalog-grid size reads. The metadata writer likewise refuses a negative (or bool) `blocker_delta` instead of persisting a `-5B diff` quick-win (commit 993cdc58a, `src/rebrew/metadata/functions.py`).
 - **SQLite schema v6 type guards.** The SQLite metadata schema carries
@@ -643,7 +638,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   and require it in `KNOWN_STATUSES` (empty allowed) before writing
   (commit 30aacd242), so no writer persists a spelling readers will
   not recognize. The trusted coverage bind (`TrustedCoverage.bind` in `src/rebrew/workspace/status.py`, commit cdcf2dd99) canonicalizes a worker verdict the same way (`exact`/`NEAR_MATCH` bind as `EXACT`/`NEAR_MATCHING`), refuses bool `va`/`size`/`match_count`, and refuses a partial `STUB`/`NEAR_MATCHING` verdict claiming every byte.
-- **Content-digest cache keys.** The verify-cache sidecar/memo and the metadata document/member caches key on a SHA-256 content digest on every read, so an equal-size rewrite — including one with a restored mtime on an aged file, where stat alone cannot distinguish the new bytes — is not served pre-rewrite bytes/verdicts (`_content_hash` in `src/rebrew/verify/cache.py`, `_parsed_member` in `src/rebrew/metadata/files.py`, `store.digest()` beside the fingerprint in `src/rebrew/metadata/document.py` `cache_key`; a changed file mid-read is not memoized). Inside 2 s after mtime — where an equal-size rewrite can share one stat tick on coarse-timestamp filesystems — the source/headers fingerprints likewise revalidate by SHA-256 (2 s window via `_is_racy`/`is_racy_stat` in `src/rebrew/verify/hash.py`/`utils.py`). The plain in-process stat-keyed memos with no content-hash fallback — `_obj_table` in `src/rebrew/data/layout.py`, `image_sha256` in `src/rebrew/buildsys/linked_exact.py`, `_source_sha` in `src/rebrew/matcher/solutions.py` — instead skip both lookup and publish inside the racy window (`is_racy_stat`/`_is_racy`), so a same-tick rewrite re-reads/re-parses rather than serving previous bytes. `_source_body` in `src/rebrew/verify/hash.py` is the exception since commit e85dec66f: inside the racy window its hit is never served blindly — the file is re-read, the digest checked before serving, a changed body replaces the stale entry under the same key, and no new entry is published under a shareable stat identity; older files keep the stat fast path for the fingerprint memos. Since commit 66c2a59e5 the digest-joins-key rule also covers the coverage ETag stat key (`_stat_key` in `src/rebrew/coverage/toml.py`), the verify sidecar key (`verify/cli.py`), and the import-table / catalog-loader / metadata-binding memos (`formats/import_table.py`, `catalog/loaders.py`, `metadata/bindings.py`): inside the racy window a SHA-256 digest joins each stat key, so a same-tick same-size rewrite is a miss, never a wrong hit.
+- **Content-digest cache keys.** The verify-cache sidecar/memo and the metadata document/member caches key on a SHA-256 content digest on every read, so an equal-size rewrite — including one with a restored mtime on an aged file, where stat alone cannot distinguish the new bytes — is not served pre-rewrite bytes/verdicts (`_content_hash` in `src/rebrew/verify/cache.py`, `_parsed_member` in `src/rebrew/metadata/files.py`, `store.digest()` beside the fingerprint in `src/rebrew/metadata/document.py` `cache_key`; a changed file mid-read is not memoized). Inside 2 s after mtime — where an equal-size rewrite can share one stat tick on coarse-timestamp filesystems — the source/headers fingerprints likewise revalidate by SHA-256 (2 s window via `_is_racy`/`is_racy_stat` in `src/rebrew/verify/hash.py`/`utils.py`). The plain in-process stat-keyed memos with no content-hash fallback — `_obj_table` in `src/rebrew/data/layout.py`, `image_sha256` in `src/rebrew/buildsys/linked_exact.py`, `_source_sha` in `src/rebrew/matcher/solutions.py` — instead skip both lookup and publish inside the racy window (`is_racy_stat`/`_is_racy`), so a same-tick rewrite re-reads/re-parses rather than serving previous bytes. `_source_body` in `src/rebrew/verify/hash.py` is the exception since commit e85dec66f: inside the racy window its hit is never served blindly — the file is re-read, the digest checked before serving, a changed body replaces the stale entry under the same key, and no new entry is published under a shareable stat identity; older files keep the stat fast path for the fingerprint memos. Since commit 66c2a59e5 the digest-joins-key rule also covers the coverage ETag stat key (`_stat_key` in `src/rebrew/coverage/toml.py`), the verify sidecar key (`verify/cli.py`), and the import-table / catalog-loader / metadata-binding memos (`formats/import_table.py`, `catalog/loaders.py`, `metadata/bindings.py`): inside the racy window a SHA-256 digest joins each stat key, so a same-tick same-size rewrite is a miss, never a wrong hit. The reference-binary id (`binary_id` in `src/rebrew/verify/cache.py`) always carries the binary's SHA-256, re-hashed inside the racy window and memoized by stat after it, so an unchanged reference keeps one id as it ages and a verify baseline saved right after a checkout still gates `--compare`.
 - **Ops download client lifetime.** `download_file` closes its `httpx.Client`
   through a context manager.
 - **Ops project-archive import.** `rebrew.import_archive` fetches the archive
@@ -665,8 +660,8 @@ These are checked behaviors, not guarantees beyond their stated scope.
 - **MCP streaming cap, session echo, argv helper.** Streamed MCP tool
   replies (`src/rebrew/ghidra/client.py` `_read_body_capped` /
   `_post_mcp_tool_streamed`, commit e9ea99b38) stop at
-  `MAX_MCP_RESPONSE_BYTES` plus one chunk instead of buffering whole (a
-  `post`-only client still buffers, then checks); a server-supplied
+  `MAX_MCP_RESPONSE_BYTES` plus one chunk instead of buffering whole (every
+  `tools/call` reads through `stream`; there is no buffered path); a server-supplied
   `Mcp-Session-Id` is echoed only when printable-ASCII `_valid_session_id`
   accepts it, else dropped sessionless. `run_process_group`
   (`src/rebrew/utils.py`) refuses `shell=True`/`executable=` kwargs before
@@ -716,7 +711,8 @@ These are checked behaviors, not guarantees beyond their stated scope.
   cannot be fingerprinted.
 - **Retained-log personal-data redaction.** `escape_log_text` in
   `src/rebrew/utils.py` runs `redact_log_personal_data` before bidi/control
-  escaping: emails become `[redacted-email]`, URLs drop query, fragment and
+  escaping: emails (and bare `user@host`) become `[redacted-email]` while
+  decorated x86 symbols (`_WndProc@16`, `@f@8`, `?f@@YAHH@Z`) stay, URLs drop query, fragment and
   userinfo (scheme/host/path kept), and POSIX (`/home/<user>/…`, `/Users/…`,
   `~`) and Windows (`C:\Users\<user>\…`) home paths lose the user-name
   component. `retry_log_detail` and the LLM `sanitize_log_value` run the

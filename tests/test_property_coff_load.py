@@ -50,7 +50,7 @@ def _load_coff_or_none(data: bytes) -> tuple[object, list[Any], list[str]] | Non
 class TestLoadCoffFuzz:
     @_SETTINGS
     @given(st.binary(max_size=512))
-    def test_raw_bytes_never_crashes(self, data: bytes) -> None:
+    def test_raw_bytes_never_crashes(self, data: bytes) -> None:  # type: ignore[misc]
         out = _load_coff_or_none(data)
         if out is None:
             return
@@ -69,7 +69,7 @@ class TestLoadCoffFuzz:
 
     @_SETTINGS
     @given(st.binary(max_size=512))
-    def test_names_agree_with_raw_reader(self, data: bytes) -> None:
+    def test_names_agree_with_raw_reader(self, data: bytes) -> None:  # type: ignore[misc]
         out = _load_coff_or_none(data)
         if out is None:
             return
@@ -96,7 +96,7 @@ class TestLoadCoffFuzz:
         st.binary(max_size=256, min_size=1),
         st.integers(min_value=0, max_value=64),
     )
-    def test_mutated_mini_obj_never_crashes(self, noise: bytes, flips: int) -> None:
+    def test_mutated_mini_obj_never_crashes(self, noise: bytes, flips: int) -> None:  # type: ignore[misc]
         seed = bytearray(_MINI_OBJ.read_bytes())
         # Flip a handful of bytes at deterministic pseudo-random offsets
         # derived from the fuzzed noise, plus optionally truncate.
@@ -121,12 +121,19 @@ class TestLoadCoffFuzz:
 class TestObjectArchFuzz:
     @_SETTINGS
     @given(st.binary(max_size=512))
-    def test_raw_bytes_never_crashes(self, data: bytes) -> None:
+    def test_raw_bytes_never_crashes(self, data: bytes) -> None:  # type: ignore[misc]
+        # Pin the arch to the closed map object_arch documents: any
+        # non-empty str passes a type check, so a machine mis-map (e.g.
+        # ARM64 labelled "arm32") would slip through.  Seed tests above
+        # pin the two fixture mappings exactly.
+        from rebrew.formats.binary_loader import _arch_maps
+
+        known_arches = set(_arch_maps()[0].values()) | set(_arch_maps()[1].values())
         result = object_arch(data)
         assert result is None or (
             isinstance(result, tuple)
             and len(result) == 2
-            and isinstance(result[0], str)
+            and result[0] in known_arches
             and result[1] in ("little", "big")
         )
 
@@ -147,12 +154,24 @@ class TestObjectArchFuzz:
 
     @_SETTINGS
     @given(st.binary(max_size=256, min_size=1))
-    def test_mutated_seed_never_crashes(self, noise: bytes) -> None:
+    def test_mutated_seed_never_crashes(self, noise: bytes) -> None:  # type: ignore[misc]
+        from rebrew.formats.binary_loader import _arch_maps
+
         seed = bytearray(_MINI_OBJ.read_bytes())
         for i, byte in enumerate(noise[: min(len(noise), 8)]):
             seed[(byte * 31 + i) % len(seed)] ^= 0xFF
+        known_arches = set()
+        for arch_map in _arch_maps():
+            known_arches |= set(arch_map.values())
         result = object_arch(bytes(seed))
-        assert result is None or result[1] in ("little", "big")
+        # COFF always little-endian and machine-mapped (object_arch docstring);
+        # endian-only let a mis-mapped machine (x86_64 labelled arm32) through.
+        assert result is None or (
+            isinstance(result, tuple)
+            and len(result) == 2
+            and result[0] in known_arches
+            and result[1] == "little"
+        ), result
 
 
 class TestLoadCoffPair:

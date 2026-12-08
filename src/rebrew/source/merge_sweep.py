@@ -49,6 +49,7 @@ lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import extract_raw_bytes, load_binary
 lazy from rebrew.metadata.bindings import derive_c_symbol, read_source_bindings
 lazy from rebrew.source.discovery import contained_path, iter_sources, source_roots
+lazy from rebrew.utils import try_parse_int
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -89,10 +90,13 @@ def _shared_call_edge(
     call_map: dict[int, set[int]],
 ) -> bool:
     """True when any call crosses the left/right boundary in either direction."""
-    for caller, callees in call_map.items():
-        if caller in left and not callees.isdisjoint(right):
+    for va in left:
+        callees = call_map.get(va)
+        if callees and not callees.isdisjoint(right):
             return True
-        if caller in right and not callees.isdisjoint(left):
+    for va in right:
+        callees = call_map.get(va)
+        if callees and not callees.isdisjoint(left):
             return True
     return False
 
@@ -370,7 +374,10 @@ def _gap_classes(
     for prev_va, curr_va in pairwise(vas):
         # pairwise drops the trailing element, which is the one with no
         # successor.
-        size = int(registry.get(prev_va, {}).get("canonical_size", 0))
+        # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12,
+        # shifting the gap by one byte) and raises on inf/NaN/str/None; a
+        # corrupt size reads as unknown (0), matching cu_map._canonical_size.
+        size = try_parse_int(registry.get(prev_va, {}).get("canonical_size", 0)) or 0
         gap_start = prev_va + size
         gap_len = curr_va - gap_start
         if gap_len <= 0:
@@ -644,6 +651,8 @@ def _load_annotations(cfg: ProjectConfig) -> dict[int, Any]:
         target=target_module_name,
         metadata_dir=cfg.metadata_dir,
         project_root=getattr(cfg, "root", None),
+        inventory_only=True,
+        include_evidence=False,
     ):
         for ann in anns:
             if ann.va not in out:
@@ -669,9 +678,11 @@ def _parse_annotations_fallback(cfg: ProjectConfig) -> dict[int, Any]:
     out: dict[int, Any] = {}
     metadata_dir = cfg.metadata_dir
     project_root = getattr(cfg, "root", None)
+    from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
+    data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     for src in iter_sources(cfg.reversed_dir, cfg):
         try:
             anns = read_source_bindings(
@@ -680,6 +691,7 @@ def _parse_annotations_fallback(cfg: ProjectConfig) -> dict[int, Any]:
                 metadata_dir=metadata_dir,
                 project_root=project_root,
                 function_entries=function_entries,
+                data_entries=data_entries,
             )
         except (OSError, ValueError) as exc:
             # Every annotation in this file is then absent from the fallback

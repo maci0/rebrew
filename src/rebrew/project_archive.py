@@ -87,6 +87,14 @@ class ProjectArchiveError(RebrewError):
     """The archive is not one this module unpacks; the message names the member and is safe to show."""
 
 
+class _WriteFailed(Exception):
+    """Carries an ``OSError`` from writing under *into* past the damaged-archive mapping."""
+
+    def __init__(self, error: OSError) -> None:
+        super().__init__(error)
+        self.error = error
+
+
 class _DecodedReader(io.RawIOBase):
     """A decompressing stream that refuses the archive when its compressed data is damaged."""
 
@@ -392,23 +400,28 @@ def _unpack(archive: Path, into: Path) -> int:
             raise ProjectArchiveError(f"archive member {shown!r} is also a directory")
         dirs.update("/".join(parts[:depth]).casefold() for depth in range(1, len(parts) + is_dir))
         target = into.joinpath(*parts)
-        if is_dir:
-            target.mkdir(parents=True, exist_ok=True)
-            continue
         if declared > ARCHIVE_MAX_BYTES - total:
             raise ProjectArchiveError(f"the archive unpacks to more than {ARCHIVE_MAX_BYTES} bytes")
-        files.add(folded)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("xb") as out:
-            source = reader if reader is not None else io.BytesIO()
-            while chunk := source.read(_CHUNK):
-                total += len(chunk)
-                if total > ARCHIVE_MAX_BYTES:
-                    raise ProjectArchiveError(
-                        f"the archive unpacks to more than {ARCHIVE_MAX_BYTES} bytes"
-                    )
-                out.write(chunk)
-        target.chmod(0o644)
+        # Member reads raise ProjectArchiveError (_DecodedReader), so an OSError
+        # here is the worker's own write failing, not the archive's damage.
+        try:
+            if is_dir:
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            files.add(folded)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as out:
+                source = reader if reader is not None else io.BytesIO()
+                while chunk := source.read(_CHUNK):
+                    total += len(chunk)
+                    if total > ARCHIVE_MAX_BYTES:
+                        raise ProjectArchiveError(
+                            f"the archive unpacks to more than {ARCHIVE_MAX_BYTES} bytes"
+                        )
+                    out.write(chunk)
+            target.chmod(0o644)
+        except OSError as exc:
+            raise _WriteFailed(exc) from exc
     return skipped
 
 
@@ -424,6 +437,9 @@ def unpack_project_archive(archive: Path, into: Path) -> tuple[Path, int]:
         raise ValueError(f"{into} is not empty")
     try:
         skipped = _unpack(archive, into)
+    except _WriteFailed as failed:
+        # A full disk, quota or I/O fault on the worker: a server error, not the upload's.
+        raise failed.error from None
     except (
         tarfile.TarError,
         zipfile.BadZipFile,

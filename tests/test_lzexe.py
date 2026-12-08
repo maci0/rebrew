@@ -11,6 +11,7 @@ from __future__ import annotations
 import struct
 from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import pytest
 from cli_json import cli_payload
@@ -156,13 +157,49 @@ class TestCorruption:
         del data[len(data) // 3 : len(data) // 3 + 100]
         f = tmp_path / "corrupt.exe"
         f.write_bytes(bytes(data))
-        if lzexe_version(f) is not None:
-            with pytest.raises(NotLzexeError):
-                unpack_lzexe(f)
-        else:
-            # detection rejected it — also fine (clean error path)
-            with pytest.raises(NotLzexeError):
-                unpack_lzexe(f)
+        # The deletion lands inside the stub signature region, so detection
+        # (not decompression) is what rejects this file. Pin that branch:
+        # the old if/else raised in both arms, so it passed even if
+        # unpack_lzexe silently accepted a file detection rejected.
+        assert lzexe_version(f) is None
+        with pytest.raises(NotLzexeError):
+            unpack_lzexe(f)
+
+    def test_midstream_stream_corruption_raises_cleanly(self, tmp_path: Path) -> None:
+        """Corrupting a byte past the stub keeps detection (91) and must
+        make decompression raise NotLzexeError naming the corrupt stream,
+        not struct.error/IndexError or a silent wrong image."""
+        data = bytearray(PACKED.read_bytes())
+        data[1024] = 0xFF
+        f = tmp_path / "corrupt-stream.exe"
+        f.write_bytes(bytes(data))
+        assert lzexe_version(f) == 91
+        with pytest.raises(NotLzexeError, match="corrupt LZEXE stream"):
+            unpack_lzexe(f)
+
+
+class TestToBytesOverflow:
+    def test_reloc_count_past_word_raises_cleanly(self) -> None:
+        """65536 relocations overflow the 16-bit MZ crlc field: a crafted
+        table must raise NotLzexeError, not a raw struct.error."""
+        result = LzexeResult(
+            version=91,
+            image=b"\x00" * 8,
+            header_words=[0] * 14,
+            relocs=[(0, 0)] * 0x10000,
+        )
+        result.header_words[3] = len(result.relocs)
+        result.header_words[4] = ((0x1C + 4 * len(result.relocs) + 0x1FF) & ~0x1FF) >> 4
+        with pytest.raises(NotLzexeError):
+            result.to_bytes()
+
+    def test_reloc_segment_past_word_raises_cleanly(self) -> None:
+        result = LzexeResult(
+            version=91, image=b"\x00" * 8, header_words=[0] * 14, relocs=[(0, 0x10000)]
+        )
+        result.header_words[4] = 2
+        with pytest.raises(NotLzexeError):
+            result.to_bytes()
 
 
 class TestReloc90:
@@ -202,7 +239,9 @@ class TestReloc90:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=0, max_size=256), st.integers(min_value=0, max_value=200))
-def test_decompress_random_stream_no_crash(stream: bytes, stream_off: int) -> None:
+def test_decompress_random_stream_no_crash(  # type: ignore[misc]
+    stream: bytes, stream_off: int
+) -> None:
     """Arbitrary bitstreams into ``_decompress`` must raise ``NotLzexeError``
     or return bytes within the budget — never IndexError/struct.error."""
     with suppress(NotLzexeError):
@@ -213,7 +252,9 @@ def test_decompress_random_stream_no_crash(stream: bytes, stream_off: int) -> No
 
 @settings(max_examples=150, deadline=None)
 @given(st.binary(min_size=1, max_size=64), st.integers(min_value=1, max_value=12))
-def test_unpack_lzexe_fixture_mutation_no_crash(noise: bytes, n_flips: int) -> None:
+def test_unpack_lzexe_fixture_mutation_no_crash(  # type: ignore[misc]
+    noise: bytes, n_flips: int
+) -> None:
     """Byte-flip mutations of a real LZEXE pack must unpack cleanly or raise
     ``NotLzexeError`` — never a raw traceback.  Seed corpus = production pack."""
     import tempfile
@@ -251,7 +292,7 @@ class TestUnpackCli:
     """``rebrew binary unpack-lzexe``'s own contract: where the bytes land, and what
     the two error classes say.  The unpacker itself is covered above."""
 
-    def _run(self, *args: str):
+    def _run(self, *args: str) -> Any:
         from typer.testing import CliRunner
 
         from rebrew.binary import lzexe as lzexe_cli

@@ -23,7 +23,6 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
-    option_default,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -46,27 +45,47 @@ _EPILOG = (
 )
 
 
+_MEAN_DELTA_MAX = float.fromhex("0x1.fffffffffffffp+1023")
+
+
 def data_shift_scores(
     reference: bytes, built: bytes, *, step: int, shifts: int
 ) -> list[dict[str, int]]:
     """Matching bytes after each candidate shift of *built* against *reference*.
 
     A size edit moves every byte after its cut. Score each shift on the tail
-    and let the caller decide whether shift 0 already wins.
+    and let the caller decide whether shift 0 already wins. Raises
+    :class:`ValueError` when *step* is not positive.
     """
     if step < 1:
         raise ValueError("step must be positive")
     width = len(reference)
-    scores = []
+    scores: list[dict[str, int]] = []
+    if width >= 256 and len(built) >= 256:
+        import numpy as np
+
+        ref_arr = np.frombuffer(reference, dtype=np.uint8)
+        built_arr = np.frombuffer(built, dtype=np.uint8)
+        for delta in range(-shifts * step, shifts * step + 1, step):
+            if delta < 0:
+                ref = ref_arr[-delta:]
+                cand = built_arr[: max(0, width + delta)]
+            else:
+                ref = ref_arr[: max(0, width - delta)]
+                cand = built_arr[delta : delta + len(ref)]
+            limit = min(len(ref), len(cand))
+            matches = int(np.count_nonzero(ref[:limit] == cand[:limit])) if limit > 0 else 0
+            scores.append({"shift": delta, "matches": matches})
+        return scores
     for delta in range(-shifts * step, shifts * step + 1, step):
         if delta < 0:
-            ref = reference[-delta:]
-            cand = built[: width + delta]
+            ref_b = reference[-delta:]
+            cand_b = built[: width + delta]
         else:
-            ref = reference[: width - delta]
-            cand = built[delta : delta + len(ref)]
-        limit = min(len(ref), len(cand))
-        scores.append({"shift": delta, "matches": sum(ref[i] == cand[i] for i in range(limit))})
+            ref_b = reference[: width - delta]
+            cand_b = built[delta : delta + len(ref_b)]
+        limit = min(len(ref_b), len(cand_b))
+        scores.append({"shift": delta, "matches": sum(ref_b[i] == cand_b[i] for i in range(limit))})
     return scores
 
 
@@ -110,18 +129,16 @@ def main(
     selected_fields = select_output_fields(
         fields, ("symbol", "expected", "actual", "delta"), json_mode=json_output
     )
-    limit = require_non_negative(option_default(limit, 15), "--limit", json_mode=json_output)
-    offset = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit = require_non_negative(limit, "--limit", json_mode=json_output)
+    offset = require_non_negative(offset, "--offset", json_mode=json_output)
     cfg = require_config(target=target, json_mode=json_output)
     root = Path(cfg.root)
-    data_metadata = option_default(data_metadata, None)
     if data_metadata is None:
         metadata = Path(cfg.metadata_dir) / "rebrew-data.toml"
     else:
         metadata = data_metadata if data_metadata.is_absolute() else root / data_metadata
     if not metadata_store(metadata).exists():
         error_exit(f"data metadata not found: {metadata}", json_mode=json_output)
-    built = option_default(built, None)
     if built is None:
         # The ACTIVE target's build output — one project serves several
         # binaries and each keeps its own build/<target> file.
@@ -188,15 +205,26 @@ def main(
     shift_report = _shift_report(cfg, dll, cut, shift_step, shifts, json_output)
 
     # Only objects with at least one misplaced symbol, worst delta first.
+    def _mean_delta(delta_sum: int, misplaced: int) -> float:
+        # Two decimals, floored in exact integers (like ``floor_pct``):
+        # ``round(599999 / 100000, 2)`` is 6.0 and ``round(-2675 / 1000, 2)``
+        # is -2.67, the float quotient landing across the hundredth, so
+        # the reported mean and its sort key both drifted from the counts.
+        # Integer hundredths also keep a hand-edited metadata VA past
+        # float range (0x + 400 hex digits) exact until the final
+        # conversion, which saturates at float max for such a drift
+        # instead of aborting the report.
+        try:
+            return (100 * delta_sum) // misplaced / 100
+        except OverflowError:
+            return -_MEAN_DELTA_MAX if delta_sum < 0 else _MEAN_DELTA_MAX
+
     drifted: list[dict[str, Any]] = sorted(
         (
-            # Two decimals: round() with no digits returns an int and banks
-            # rounds, so a mean byte delta of 1/2 read as 0 and the sort put
-            # the drifted object last.
             {
                 "object": obj,
                 **stats,
-                "mean_delta": round(stats["delta_sum"] / stats["misplaced"], 2),
+                "mean_delta": _mean_delta(stats["delta_sum"], stats["misplaced"]),
             }
             for obj, stats in per_object.items()
             if stats["misplaced"]
@@ -267,8 +295,8 @@ def _shift_report(
         return None
     from rebrew.cli import parse_va
 
-    step = require_non_negative(option_default(step, 8), "--shift-step", json_mode=json_output)
-    shifts = require_non_negative(option_default(shifts, 4), "--shifts", json_mode=json_output)
+    step = require_non_negative(step, "--shift-step", json_mode=json_output)
+    shifts = require_non_negative(shifts, "--shifts", json_mode=json_output)
     if step < 1 or shifts < 1:
         error_exit("--shift-step and --shifts must be positive", json_mode=json_output)
     cut_va = parse_va(cut, json_mode=json_output)

@@ -25,26 +25,9 @@ entry whose stored bytes spell ``Rich`` -- never production traffic).
 
 from __future__ import annotations
 
-import sys
 import warnings
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-try:
-    import atheris  # type: ignore[import-untyped]
-except ImportError:  # Hypothesis twin import in a fuzz-less env (bare pytest)
-
-    class _MissingAtheris:
-        @staticmethod
-        def Setup(*_args: object) -> None:
-            raise ImportError("atheris is required to fuzz; install --group fuzz")
-
-        @staticmethod
-        def Fuzz() -> None:
-            raise ImportError("atheris is required to fuzz; install --group fuzz")
-
-    atheris = _MissingAtheris()
+from fuzz_harness import on_disk_rich, run_main
 
 from rebrew.binary.fingerprints import (
     _RICH_PADDING,
@@ -61,17 +44,6 @@ _MARKER = b"Rich"
 #: ``Rich`` there is the decoy case the decoder's forward search falls for.
 _ENTRY_SPAN_HEAD = 4 + _RICH_PADDING
 _ENTRY_SPAN_TAIL = 8
-
-
-def _on_disk_rich(key: int, entries: list[tuple[int, int]]) -> bytes:
-    """A Rich header as the linker writes it: ``DanS`` and the padding XORed
-    with *key* as well (the canonical encoder leaves them as zero bytes)."""
-    canonical = rich_header_bytes_from_parts(key, entries)
-    head = b"".join(
-        (int.from_bytes(canonical[i : i + 4], "little") ^ key).to_bytes(4, "little")
-        for i in range(0, 4 + _RICH_PADDING, 4)
-    )
-    return head + canonical[4 + _RICH_PADDING :]
 
 
 def run_one_input(data: bytes) -> None:
@@ -113,7 +85,7 @@ def run_one_input(data: bytes) -> None:
     # unless an entry's stored bytes spell the marker, in which case the
     # forward search lands inside the entry list (documented limitation,
     # mirrored from tests/test_property_rich_header.py).
-    rebuilt = _on_disk_rich(key, entries)
+    rebuilt = on_disk_rich(key, entries, padding_bytes=_RICH_PADDING)
     if _MARKER not in rebuilt[_ENTRY_SPAN_HEAD:-_ENTRY_SPAN_TAIL]:
         assert _rich_header_parts_from_dos_stub(rebuilt) == (key, entries)
 
@@ -129,5 +101,4 @@ def TestOneInput(data: bytes) -> None:
 
 
 if __name__ == "__main__":
-    atheris.Setup(sys.argv, TestOneInput)
-    atheris.Fuzz()
+    run_main(TestOneInput)

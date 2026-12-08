@@ -34,6 +34,8 @@ Usage:
 
 from __future__ import annotations
 
+import contextlib
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
@@ -57,10 +59,11 @@ lazy from rebrew.metadata.data import (
     module_visible_to_target,
     set_data_fields_batch,
 )
+lazy from rebrew.metadata.functions import stored_file_matches
+lazy from rebrew.metadata.locking import file_transaction
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
-    fold_ident,
     join_source_lines,
     read_source_text,
     replace_lone_surrogates,
@@ -81,6 +84,7 @@ _WORD_TOKEN_RE = re.compile(r"\b\w+\b")
 
 #: Word tokens in raw bytes.
 _WORD_TOKEN_BYTES_RE = re.compile(rb"\b\w+\b")
+_BYTES_WORD_RE = re.compile(rb"\w+")
 
 
 @lru_cache(maxsize=1024)
@@ -152,23 +156,28 @@ def _mask_keep_regions(text: str) -> bytearray:
 
     raw = text.encode("utf-8", errors="surrogateescape")
     # Map byte offsets from tree-sitter back to str character offsets when
-    # non-ASCII characters are present; ASCII fast path is 1:1.
+    # non-ASCII characters are present; ASCII fast path is 1:1.  Only the
+    # per-character byte starts are kept (``len(text)+1`` ints, bisected per
+    # span) instead of a per-byte table paid on every non-ASCII file.
     is_ascii = len(raw) == len(text)
-    byte_to_char: list[int] = []
+    char_starts: list[int] = []
     if not is_ascii:
-        byte_to_char = [0] * (len(raw) + 1)
+        char_starts = [0] * (len(text) + 1)
         bpos = 0
         for ci, ch in enumerate(text):
-            blen = len(ch.encode("utf-8", errors="surrogateescape"))
-            for k in range(blen):
-                byte_to_char[bpos + k] = ci
-            bpos += blen
-        byte_to_char[len(raw)] = len(text)
+            char_starts[ci] = bpos
+            bpos += len(ch.encode("utf-8", errors="surrogateescape"))
+        char_starts[len(text)] = bpos
+
+    def to_char(byte_offset: int) -> int:
+        if is_ascii:
+            return byte_offset
+        index = bisect_right(char_starts, min(byte_offset, len(raw))) - 1
+        return max(index, 0)
 
     mask = bytearray(b"1" * len(text))
     for start, end in (*protected_spans(raw), *msvc_asm_spans(text)):
-        cs = start if is_ascii else byte_to_char[min(start, len(raw))]
-        ce = end if is_ascii else byte_to_char[min(end, len(raw))]
+        cs, ce = to_char(start), to_char(end)
         if cs < ce:
             mask[cs:ce] = b"0" * (ce - cs)
 
@@ -249,6 +258,28 @@ def _pass_write(
         preview[path] = (text, encoding)
 
 
+def _literal_rows_by_name(
+    metadata_dir: Any, cfg: Any
+) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
+    """Visible ``literal`` data rows keyed by name, loaded once per run.
+
+    A whole-tree pass loads this once and shares one snapshot across
+    files instead of reloading the data store per file.
+    """
+    by_name: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+    for (row_module, va), row in load_data_metadata(metadata_dir, deepcopy=False).items():
+        name = row.get("name")
+        if not isinstance(name, str):
+            continue
+        if row.get("storage_kind") != "literal":
+            continue
+        if not module_visible_to_target(row_module, cfg):
+            # Another target's row does not describe the selected binary.
+            continue
+        by_name.setdefault(name, []).append((row_module, va, row))
+    return by_name
+
+
 def inline_g_literal_uses(
     path: Path,
     orig: bytes,
@@ -259,6 +290,7 @@ def inline_g_literal_uses(
     *,
     cache: dict[tuple[int, int | None], bytes | None] | None = None,
     preview: Preview | None = None,
+    literal_rows_by_name: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
 ) -> GLiteralResult:
     """Inline ``extern char g_x[]`` uses bound to ``storage_kind = "literal"`` rows.
 
@@ -283,31 +315,19 @@ def inline_g_literal_uses(
     if not externs:
         return result
 
-    rows = load_data_metadata(metadata_dir, deepcopy=False)
-    by_name: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
-    for (row_module, va), row in rows.items():
-        name = row.get("name")
-        if not isinstance(name, str) or name not in externs:
-            continue
-        if row.get("storage_kind") != "literal":
-            continue
-        if not module_visible_to_target(row_module, cfg):
-            # Another target's row does not describe the selected binary.
-            continue
-        by_name.setdefault(name, []).append((row_module, va, row))
+    if literal_rows_by_name is None:
+        literal_rows_by_name = _literal_rows_by_name(metadata_dir, cfg)
+    by_name = {name: literal_rows_by_name[name] for name in externs if name in literal_rows_by_name}
 
     if cache is None:
         cache = {}
 
     resolved: dict[str, tuple[int, str] | str] = {}
     rel = _rel_of(metadata_dir, path)
-    # Fold the stored spelling (separator + case): a row recorded as GAME.C
-    # on a case-insensitive volume is the same file as rel on POSIX.
-    rel_folded = fold_ident(rel)
 
     def _same_file(row: dict[str, Any]) -> bool:
         stored = row.get("file")
-        return not stored or fold_ident(str(stored).replace("\\", "/")) == rel_folded
+        return not stored or stored_file_matches(str(stored), rel)
 
     active = target_module(cfg) if cfg is not None else ""
     for name in externs:
@@ -519,6 +539,15 @@ _DECLARING_PARENTS = frozenset(
 
 
 @dataclass
+class _OtherEntry:
+    """One cached other-source text, its lazy parse, and stat key."""
+
+    text: str
+    parsed: _ParsedSource | None = None
+    stat_key: tuple[int, int, int] | None = None
+
+
+@dataclass
 class _ParsedSource:
     """One source's UTF-8 bytes, non-code spans, and identifier nodes by name."""
 
@@ -530,6 +559,9 @@ class _ParsedSource:
     identifiers: dict[str, list[Any]] = field(default_factory=dict)
     occurrence_queries: int = 0
     code_counts: dict[bytes, int] | None = None
+    #: Guards the lazy ``code_counts`` build and its query counter, which
+    #: concurrent readers of one cached parse would otherwise race.
+    _counts_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
 
 @dataclass
@@ -574,18 +606,20 @@ def _word_pattern(encoded: bytes) -> re.Pattern[bytes]:
 def _code_occurrences(parsed: _ParsedSource, name: str) -> int:
     """Whole-word occurrences of *name* outside comments and literals."""
     encoded = name.encode("utf-8", errors="surrogateescape")
-    if re.fullmatch(rb"\w+", encoded):
-        parsed.occurrence_queries += 1
-        if parsed.code_counts is None and parsed.occurrence_queries >= 3:
-            counts: dict[bytes, int] = {}
-            for match in _WORD_TOKEN_BYTES_RE.finditer(parsed.data):
-                i = bisect_right(parsed.non_code_starts, match.start()) - 1
-                if i < 0 or match.start() >= parsed.non_code[i][1]:
-                    token = match.group()
-                    counts[token] = counts.get(token, 0) + 1
-            parsed.code_counts = counts
-        if parsed.code_counts is not None:
-            return parsed.code_counts.get(encoded, 0)
+    if _BYTES_WORD_RE.fullmatch(encoded):
+        with parsed._counts_lock:
+            parsed.occurrence_queries += 1
+            counts = parsed.code_counts
+            if counts is None and parsed.occurrence_queries >= 3:
+                counts = {}
+                for match in _WORD_TOKEN_BYTES_RE.finditer(parsed.data):
+                    i = bisect_right(parsed.non_code_starts, match.start()) - 1
+                    if i < 0 or match.start() >= parsed.non_code[i][1]:
+                        token = match.group()
+                        counts[token] = counts.get(token, 0) + 1
+                parsed.code_counts = counts
+        if counts is not None:
+            return counts.get(encoded, 0)
     count = 0
     word = _word_pattern(encoded)
     for m in word.finditer(parsed.data):
@@ -697,11 +731,108 @@ def _removal_span(data: bytes, start: int, end: int) -> tuple[int, int]:
     return line_start, line_end
 
 
+class _OtherSourceCache:
+    """Lazy, bounded cache of ``others`` texts/parses shared across targets.
+
+    ``_run_named`` inlines many target files against every other source.
+    Re-reading each other per (target, name) was O(targets × names × others)
+    disk reads.  Texts are cached by path as given (the driver passes one
+    consistent spelling per file; bounded by entry count and total chars,
+    LRU-evicted) and validated by ``(mtime_ns, size, ino)`` on every look-up
+    — one ``stat`` replaces a read+decode, and an edit landing mid-scan
+    (mtime/size change) is re-read, as before.  Parses are built lazily only
+    for a file containing the queried name and dropped with their text.
+    ``_code_counts`` inside a parse already answers every name from one
+    token scan.
+    """
+
+    _MAX_ENTRIES = 512
+    _MAX_CHARS = 32 * 1024 * 1024
+
+    def __init__(self, prefix: str) -> None:
+        self._prefix = prefix
+        # Insertion order = LRU (oldest first).  One lock guards the dict,
+        # the char accounting, and each entry's lazy parse slot: a cache
+        # shared across targets is also reachable from concurrent ops
+        # handler threads, where the unsynchronized move-to-end/evict
+        # interleavings raised KeyError and drifted ``_chars``.
+        self._lock = threading.RLock()
+        self._entries: dict[Path, _OtherEntry] = {}
+        self._chars = 0
+
+    @staticmethod
+    def _stat_key(path: Path) -> tuple[int, int, int] | None:
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+    def text(self, path: Path) -> str:
+        """Cached text for *path*, re-read when its stat key changed."""
+        key = path
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is not None and entry.stat_key == self._stat_key(path):
+                del self._entries[key]
+                self._entries[key] = entry
+                return entry.text
+            if entry is not None:
+                self._chars -= len(entry.text)
+                del self._entries[key]
+            text, _enc = read_source_text(path)
+            if len(text) <= self._MAX_CHARS:
+                self._entries[key] = _OtherEntry(text, stat_key=self._stat_key(path))
+                self._chars += len(text)
+                while len(self._entries) > self._MAX_ENTRIES or self._chars > self._MAX_CHARS:
+                    old_key, old_entry = next(iter(self._entries.items()))
+                    if old_key == key:
+                        break
+                    del self._entries[old_key]
+                    self._chars -= len(old_entry.text)
+            return text
+
+    def invalidate(self, path: Path) -> None:
+        """Drop *path*'s cached text/parse (its file was rewritten)."""
+        with self._lock:
+            entry = self._entries.pop(path, None)
+            if entry is not None:
+                self._chars -= len(entry.text)
+
+    def parsed(self, path: Path, text: str) -> _ParsedSource:
+        """Parse for *path*/*text*, reusing the cached parse for that text."""
+        key = path
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is not None and entry.text == text and entry.parsed is not None:
+                return entry.parsed
+        parsed = _parse_source(text, self._prefix)[1]
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is not None and entry.text == text:
+                if entry.parsed is None:
+                    entry.parsed = parsed
+                return entry.parsed
+        return parsed
+
+    def used_from(self, name: str, others: list[Path], exclude: Path) -> Path | None:
+        """First other (in order) with a code occurrence of *name*, else None."""
+        for other in others:
+            if other == exclude:
+                continue
+            other_text = self.text(other)
+            if name in other_text and _code_occurrences(self.parsed(other, other_text), name):
+                return other
+        return None
+
+
 def inline_named_strings(
     path: Path,
     prefix: str,
     others: list[Path],
     dry_run: bool,
+    *,
+    other_cache: _OtherSourceCache | None = None,
 ) -> NamedInline:
     """Inline *path*'s own ``char <prefix>x[] = "...";`` definitions at their uses.
 
@@ -717,7 +848,7 @@ def inline_named_strings(
     data = parsed.data
     definitions = _named_definitions(tree.root_node, data, prefix)
     externs = _extern_declarations(tree.root_node, data, set(definitions))
-    other_parses: dict[str, _ParsedSource] = {}
+    cache = other_cache if other_cache is not None else _OtherSourceCache(prefix)
     edits: list[tuple[int, int, bytes]] = []
 
     for name in sorted(definitions):
@@ -756,15 +887,8 @@ def inline_named_strings(
             uses.append(ident)
         if not reason and _code_occurrences(parsed, name) != len(parsed.identifiers.get(name, [])):
             reason = "used where the parser sees no identifier (macro body?)"
-        if not reason:
-            for other in others:
-                other_text, _enc = read_source_text(other)
-                if name in other_text:
-                    if other_text not in other_parses:
-                        other_parses[other_text] = _parse_source(other_text, prefix)[1]
-                    if _code_occurrences(other_parses[other_text], name):
-                        reason = f"used from {other}"
-                        break
+        if not reason and (hit := cache.used_from(name, others, exclude=path)) is not None:
+            reason = f"used from {hit}"
         if not reason and not uses:
             reason = "no uses"
         if reason:
@@ -822,10 +946,47 @@ def _run_named(
     dry_run: bool,
     json_output: bool,
 ) -> None:
-    """``--named`` driver: inline per file, retype data rows, report."""
+    """``--named`` driver: inline per file, retype data rows, report.
+
+    A non-dry run holds the project-configuration lock across the whole
+    read-decide-write sequence (the same lock every coordinated source
+    edit takes): :func:`inline_named_strings` reads a file, decides from
+    the other sources, then atomically replaces it, so a second
+    ``inline-strings`` process — or any rebrew writer under the lock —
+    landing between the read and the replace would be silently overwritten
+    by a rename built from the older bytes.  The lock is reentrant, so the
+    data-row write inside the loop nests under it.
+    """
+    txn = (
+        contextlib.nullcontext()
+        if dry_run
+        else file_transaction(Path(cfg.root).resolve(), "rebrew-project.toml")
+    )
+    with txn:
+        _run_named_locked(cfg, targets, others, prefix, dry_run, json_output)
+
+
+def _run_named_locked(
+    cfg: Any,
+    targets: list[Path],
+    others: list[Path],
+    prefix: str,
+    dry_run: bool,
+    json_output: bool,
+) -> None:
     files: list[dict[str, Any]] = []
+    # One cache for every target: each other is read/parsed once, not once
+    # per (target, name).  Writes are applied per target below, so a later
+    # target must not see stale text for an earlier target it lists as an
+    # other — drop that entry's cache slot when its file is rewritten by
+    # clearing parses (text() re-reads only after eviction); targets are
+    # processed in order and each target's own text is read fresh above.
+    cache = _OtherSourceCache(prefix)
     for f in targets:
-        res = inline_named_strings(f, prefix, [o for o in others if o != f], dry_run)
+        res = inline_named_strings(f, prefix, others, dry_run, other_cache=cache)
+        if not dry_run and (res.inlined or res.skipped):
+            # File may have been rewritten; next target must re-read it.
+            cache.invalidate(f)
         rows = retype_data_rows(cfg.metadata_dir, f, set(res.inlined), dry_run)
         if res.inlined or res.skipped:
             files.append(
@@ -870,7 +1031,7 @@ def inline_raw_addresses(
     from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
     from rebrew.metadata.data import load_data_metadata
     from rebrew.source.discovery import iter_sources_and_headers
-    from rebrew.utils import detect_source_encoding, parse_c_integer_literal
+    from rebrew.utils import detect_source_encoding, parse_c_integer_literal, resolved_path
     from rebrew.workspace import read_config, targets_table
 
     root = cfg.root.resolve()
@@ -878,11 +1039,11 @@ def inline_raw_addresses(
     roots: set[Path] = set()
     for name in targets_table(read_config(root)):
         target_cfg = cfg if name == cfg.target_name else load_config(root, target=name)
-        roots.add(target_cfg.reversed_dir.resolve())
+        roots.add(resolved_path(target_cfg.reversed_dir))
         if target_cfg.shared_dir is not None and target_cfg.shared_dir.is_dir():
-            roots.add(target_cfg.shared_dir.resolve())
-        source_paths.update(path.resolve() for path in iter_sources_and_headers(target_cfg))
-    sources = sorted({p.resolve() for p in files})
+            roots.add(resolved_path(target_cfg.shared_dir))
+        source_paths.update(resolved_path(path) for path in iter_sources_and_headers(target_cfg))
+    sources = sorted({resolved_path(p) for p in files})
     if not sources or any(
         path not in source_paths or not path.is_relative_to(root) for path in sources
     ):
@@ -906,6 +1067,11 @@ def inline_raw_addresses(
         wanted.update(va for _, _, va in sites)
     # Count both raw numbers and named placeholders in source and headers.
     uses: dict[int, int] = dict.fromkeys(wanted, 0)
+    wanted_tokens: tuple[str, ...] | None = (
+        tuple({tok for va in wanted for tok in (f"{va:x}", str(va), f"{va:o}")})
+        if 0 < len(wanted) <= 128
+        else None
+    )
     for path in sorted(source_paths):
         if path in selected:
             text = selected[path][0]
@@ -913,7 +1079,15 @@ def inline_raw_addresses(
             raw = path.read_bytes()
             if hashlib.sha256(raw).hexdigest() != snapshots[str(path)]:
                 raise ValueError(f"source changed during review: {path}")
+            if not wanted:
+                continue
             text = raw.decode(detect_source_encoding(raw), errors="replace")
+        if not wanted:
+            continue
+        if wanted_tokens is not None:
+            lowered = text.lower()
+            if "0b" not in lowered and not any(tok in lowered for tok in wanted_tokens):
+                continue
         tree, parsed = parse_c_source(mask_msvc_syntax(text))
         pending = [(node, parsed) for node in iter_c_nodes(tree.root_node)]
         if spans := msvc_asm_spans(text):
@@ -1119,10 +1293,14 @@ def main(
     if files:
         # By path, as --raw-addresses selects: a base name also matches the
         # same file name in another directory of the target or shared tree.
-        wanted = {p.resolve() for p in files}
+        # resolved_path memoizes on lstat identity; Path.resolve() re-walks
+        # every component per file.
+        from rebrew.utils import resolved_path
+
+        wanted = {resolved_path(p) for p in files}
         # Resolve each scanned file once: re-resolving in the filter and again
         # for the unmatched set cost two extra filesystem walks per file.
-        resolved_targets = [(f, f.resolve()) for f in targets]
+        resolved_targets = [(f, resolved_path(f)) for f in targets]
         targets = [f for f, resolved in resolved_targets if resolved in wanted]
         unmatched = wanted - {resolved for _, resolved in resolved_targets}
         if unmatched:
@@ -1182,9 +1360,19 @@ def main(
     g_cache: dict[tuple[int, int | None], bytes | None] = {}
     g_inlined: dict[str, int] = {}
     g_skipped: dict[str, str] = {}
+    # One data-store snapshot for the whole pass, shared across target files.
+    g_rows = _literal_rows_by_name(cfg.metadata_dir, cfg)
     for f in targets:
         res = inline_g_literal_uses(
-            f, orig, data_base, cfg.metadata_dir, cfg, dry_run, cache=g_cache, preview=preview
+            f,
+            orig,
+            data_base,
+            cfg.metadata_dir,
+            cfg,
+            dry_run,
+            cache=g_cache,
+            preview=preview,
+            literal_rows_by_name=g_rows,
         )
         g_inlined.update(res.inlined)
         g_skipped.update(res.skipped)

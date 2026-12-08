@@ -115,6 +115,26 @@ def _load(root: Path) -> dict[str, Any] | None:
     return cfg.as_dict()
 
 
+def test_a_well_formed_document_loads_with_its_declared_values() -> None:
+    """Pinned happy path: the properties below return early on a config
+    error, so without this a loader rejecting every document would pass
+    vacuously."""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "game"\n\n'
+            '[targets.game]\nbinary = "game.exe"\nformat = "pe"\narch = "x86_32"\n',
+            encoding="utf-8",
+        )
+        result = _load(root)
+    assert result is not None
+    _assert_shape(result)
+    assert result["target_name"] == "game"
+    assert result["all_targets"] == ["game"]
+    assert result["binary_format"] == "pe"
+    assert result["arch"] == "x86_32"
+
+
 def _assert_shape(result: dict[str, Any]) -> None:
     assert isinstance(result["target_name"], str) and result["target_name"]
     assert result["target_name"] in result["all_targets"]
@@ -131,7 +151,7 @@ def _assert_shape(result: dict[str, Any]) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=512))
-def test_arbitrary_bytes_fail_only_with_config_error(data: bytes) -> None:
+def test_arbitrary_bytes_fail_only_with_config_error(data: bytes) -> None:  # type: ignore[misc]
     """Garbage / truncated TOML yields a config error or a well-typed load."""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -152,7 +172,7 @@ def test_arbitrary_bytes_fail_only_with_config_error(data: bytes) -> None:
     ),
     _TOML_VALUE,
 )
-def test_typed_documents_fail_only_with_config_error(
+def test_typed_documents_fail_only_with_config_error(  # type: ignore[misc]
     fields: dict[str, Any], default_target: Any
 ) -> None:
     """Type-confused fields in a valid-shaped document never leak a raw error."""
@@ -170,7 +190,7 @@ def test_typed_documents_fail_only_with_config_error(
 
 @settings(max_examples=100, deadline=None)
 @given(st.text(max_size=300))
-def test_arbitrary_text_never_leaks_raw_error(text: str) -> None:
+def test_arbitrary_text_never_leaks_raw_error(text: str) -> None:  # type: ignore[misc]
     """Arbitrary text (valid UTF-8) is a config error or a well-typed load."""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)

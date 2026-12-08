@@ -443,12 +443,13 @@ def import_verify_rows(
     )
     from rebrew.config import target_module
     from rebrew.metadata.functions import load_metadata
-    from rebrew.verify.hash import current_similarity
+    from rebrew.verify.hash import similarity_checker
 
     durable: dict[int, dict[str, Any]] = {}
     if hasattr(cfg, "metadata_dir"):
+        target_mod = target_module(cfg)
         for (module, va), metadata_row in load_metadata(cfg.metadata_dir, deepcopy=False).items():
-            if module == target_module(cfg) and "similarity" in metadata_row:
+            if module == target_mod and "similarity" in metadata_row:
                 durable[va] = metadata_row
     cache_path = cache_path_for(cfg, for_read=True)
     raw = load_verify_cache_raw(cfg)
@@ -470,8 +471,9 @@ def import_verify_rows(
                 keys_by_va[parse_int_literal(str(item.get("va", key)))] = key
             except TypeError, ValueError:
                 continue
+    check_similarity = similarity_checker(cfg)
     for va, metadata_row in durable.items():
-        score = current_similarity(cfg, metadata_row)
+        score = check_similarity(metadata_row)
         cache_key = keys_by_va.get(va)
         if cache_key is not None:
             entries[cache_key] = {**entries[cache_key], "similarity": score}

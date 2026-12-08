@@ -158,8 +158,11 @@ class TestHintFor:
         # push -1; push 0x413220; push 0x410e18; mov eax, fs:[0]; push eax;
         # mov fs:[0], esp
         insns = _insns("6aff682032410068180e410064a1000000005064892500000000")
-        hint = _hint_for(insns, 3) or _hint_for(insns, 5)
-        assert hint is not None and "SEH prologue" in hint
+        # Both `mov eax, fs:[0]` (3) and the closing `mov fs:[0], esp` (5)
+        # are pinned; an `or` fallback would pass if either regressed.
+        for idx in (3, 5):
+            hint = _hint_for(insns, idx)
+            assert hint is not None and "SEH prologue" in hint, idx
 
     def test_crt_strlen_magic(self) -> None:
         insns = _insns("bafffefe7e")

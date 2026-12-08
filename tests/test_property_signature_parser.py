@@ -15,6 +15,8 @@ import re
 import tempfile
 from pathlib import Path
 
+import pytest
+from fuzz_harness import balanced_parens
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -101,18 +103,6 @@ def _c_source(draw: st.DrawFn) -> bytes:
     return ("\n".join(chunks) + "\n").encode("utf-8", "surrogateescape")
 
 
-def _balanced_parens(text: str) -> bool:
-    depth = 0
-    for ch in text:
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth < 0:
-                return False
-    return depth == 0
-
-
 def _write(tmp: str, data: bytes) -> Path:
     path = Path(tmp) / "fuzz.c"
     path.write_bytes(data)
@@ -121,7 +111,7 @@ def _write(tmp: str, data: bytes) -> Path:
 
 @settings(max_examples=150, deadline=None)
 @given(_c_source())
-def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:
+def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:  # type: ignore[misc]
     """Every emitted signature is Ghidra-safe and never raises on junk input.
 
     The normalizer's contract: one line, no MSVC calling conventions, no
@@ -130,7 +120,9 @@ def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:
     rejects, so anything left behind is a real ingestion failure.
     """
     if get_ts_parser() is None:
-        return
+        # Visible skip, not a silent pass: a bare return lets a broken
+        # tree-sitter install report green while checking nothing.
+        pytest.skip("tree-sitter C runtime unavailable")
     with tempfile.TemporaryDirectory() as tmp:
         path = _write(tmp, data)
         for name, sig in extract_function_signatures(path):
@@ -143,7 +135,7 @@ def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:
             assert not sig.startswith((" ", "\t")), sig
             # A definition always keeps its parameter list after the body is
             # cut off, and the parens must balance for Ghidra to parse it.
-            assert _balanced_parens(sig), sig
+            assert balanced_parens(sig), sig
             assert sig.endswith(")"), sig
             # An inline function-pointer parameter is rewritten to ``void *``.
             assert "(*" not in sig, sig
@@ -151,7 +143,7 @@ def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:
 
 @settings(max_examples=150, deadline=None)
 @given(_c_source())
-def test_struct_extraction_yields_balanced_bodies(data: bytes) -> None:
+def test_struct_extraction_yields_balanced_bodies(data: bytes) -> None:  # type: ignore[misc]
     """Struct extraction never raises and never emits an unbalanced body.
 
     Both are fed verbatim to Ghidra's ``parse-c-structure``, so a missing
@@ -159,13 +151,13 @@ def test_struct_extraction_yields_balanced_bodies(data: bytes) -> None:
     warning.
     """
     if get_ts_parser() is None:
-        return
+        pytest.skip("tree-sitter C runtime unavailable")
     with tempfile.TemporaryDirectory() as tmp:
         path = _write(tmp, data)
         structs = list(extract_structs_from_file(path))
         for text in structs:
             assert "{" in text and "}" in text, text
-            assert _balanced_parens(text), text
+            assert balanced_parens(text), text
             assert text.count("{") == text.count("}"), text
             assert "\x00" not in text
         # The all-typedefs mode is a superset: it also yields standalone

@@ -7,6 +7,7 @@ library callers do not import the Typer entry module.
 
 from __future__ import annotations
 
+lazy import math
 lazy from typing import Any
 
 lazy from rebrew.binary.sections import get_text_section_size
@@ -45,7 +46,14 @@ def build_catalog_data(
 
     if progress:
         console.print(f"Scanning {reversed_dir}...", style="dim")
-    entries = scan_reversed_dir(reversed_dir, cfg=cfg)
+    from rebrew.catalog.loaders import scan_reversed_dir as _real_scan_reversed_dir
+
+    if scan_reversed_dir is _real_scan_reversed_dir:
+        entries = scan_reversed_dir(
+            reversed_dir, cfg=cfg, inventory_only=True, similarity=(trusted is None)
+        )
+    else:
+        entries = scan_reversed_dir(reversed_dir, cfg=cfg)
 
     funcs = cached_function_list(cfg) if trusted is None else trusted_function_list(cfg)
     if trusted is not None:
@@ -107,7 +115,22 @@ def build_catalog_data(
         for entry in entries:
             function = data["functions"].get(f"0x{entry.va:08x}")
             if function is not None and entry.similarity is not None:
-                function["similarity"] = entry.similarity / 100.0
+                # entry.similarity is a 0-100 percent from the checker;
+                # the grid stores the unit interval. Guard the division:
+                # a non-finite/bool/huge value (corrupt row, test double)
+                # would emit NaN/Infinity into JSON or raise OverflowError
+                # and abort the whole catalog build.
+                _sim = entry.similarity
+                if isinstance(_sim, bool) or not isinstance(_sim, (int, float)):
+                    continue
+                if isinstance(_sim, float) and not math.isfinite(_sim):
+                    continue
+                if not 0 <= _sim <= 100:
+                    continue
+                try:
+                    function["similarity"] = _sim / 100.0
+                except OverflowError:
+                    continue
     return {
         "target": cfg.target_name,
         "entries": entries,

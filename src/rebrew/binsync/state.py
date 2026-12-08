@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import logging
 import re
-lazy import copy
 lazy import unicodedata
 lazy import warnings
 lazy from collections.abc import Callable, Sequence
@@ -33,6 +32,7 @@ lazy from rebrew.utils import (
     preset_module_key,
     read_toml_text,
     try_parse_int,
+    warnings_filters_locked,
 )
 
 log = logging.getLogger(__name__)
@@ -334,7 +334,7 @@ def index_local_and_catalog(
 
     catalog_sizes: dict[int, int] = {}
     try:
-        with warnings.catch_warnings():
+        with warnings_filters_locked(), warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             funcs = cached_function_list(cfg)
         registry = build_function_registry(funcs, cfg, cfg.target_binary)
@@ -343,7 +343,8 @@ def index_local_and_catalog(
                 continue
             if reg_entry.get("is_thunk"):
                 continue
-            size = int(reg_entry.get("canonical_size", 0) or 0)
+            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+            size = try_parse_int(reg_entry.get("canonical_size", 0) or 0) or 0
             if size <= 0:
                 continue
             catalog_sizes[va] = size
@@ -707,8 +708,16 @@ def local_sync_records(
             for field, (attr, _direction) in SYNC_FIELD_RULES[kind].items()
         }
         if kind == "global":
-            metadata = copy.deepcopy(data_rows.get(key) or {})
-            fields.update({k: metadata[k] for k in fields if k in metadata})
+            row = data_rows.get(key)
+            if row:
+                from rebrew.utils import clone_plain
+
+                for k in fields:
+                    if k in row:
+                        v = row[k]
+                        fields[k] = (
+                            v if type(v) in (str, int, float, bool, type(None)) else clone_plain(v)
+                        )
             fields["name"] = fields.get("name") or names.get(va) or f"g_{va:08x}"
             fields["type"] = fields.get("type") or types.get(va) or "char"
         else:
@@ -731,9 +740,21 @@ def local_sync_records(
                 "name", fields["name"]
             ):
                 fields["ghidra"] = ""
-            metadata = copy.deepcopy(function_rows.get(key) or {})
-            fields["stack_vars"] = metadata.get("locals") or fields.get("stack_vars") or {}
-            fields["comments"] = metadata.get("comments") or fields.get("comments") or {}
+            row = function_rows.get(key)
+            if row:
+                from rebrew.utils import clone_plain
+
+                raw_locals = row.get("locals")
+                raw_comments = row.get("comments")
+                fields["stack_vars"] = (
+                    clone_plain(raw_locals) if raw_locals else fields.get("stack_vars") or {}
+                )
+                fields["comments"] = (
+                    clone_plain(raw_comments) if raw_comments else fields.get("comments") or {}
+                )
+            else:
+                fields["stack_vars"] = fields.get("stack_vars") or {}
+                fields["comments"] = fields.get("comments") or {}
         records[sync_key(kind, module, va)] = fields
     records.update(type_sync_records(cfg))
     return records
@@ -1062,6 +1083,7 @@ def sync_health(
     }
     stale_verification: list[str] = []
     stale_origins: list[dict[str, str]] = []
+    from rebrew.compiler.overrides import batch_override_scope
     from rebrew.metadata.data import data_definition_hash
     from rebrew.source.discovery import contained_path, source_roots
     from rebrew.verify.hash import compiler_config_hash, entry_fingerprint, source_hash
@@ -1071,58 +1093,69 @@ def sync_health(
         "data": None,
     }
     indexed: dict[int, object] | None = None
-    for key, values in local.items():
-        parsed = _sync_identity(key)
-        if parsed is None:
-            continue
-        kind, module, va = parsed
-        entry = _sync_metadata_entry(kind, (module, va), cfg.metadata_dir, caches)
-        for field, origin in (entry.get("origins") or {}).items():
-            if (
-                isinstance(origin, dict)
-                and origin.get("value_hash")
-                and origin["value_hash"] != sync_value_hash(field, values.get(field), kind=kind)
-            ):
-                stale_origins.append({"identity": key, "field": field})
-        evidence = entry.get("verification")
-        if not isinstance(evidence, dict) or not evidence:
-            continue
-        stale = evidence.get("status") != entry.get("status")
-        if kind == "global" and evidence.get("definition_hash"):
-            stale |= evidence["definition_hash"] != data_definition_hash(
-                module, va, entry, arch=getattr(cfg, "arch", "x86_32")
-            )
-        elif evidence.get("source_hash"):
-            if indexed is None:
-                indexed, _ = index_local_and_catalog(cfg)
-            annotation = indexed.get(va)
-            fingerprint = entry_fingerprint(cfg, annotation) if annotation is not None else None
-            if fingerprint is None:
-                stale = True
-            else:
-                current = {
-                    "source_hash": fingerprint.source_hash,
-                    "headers_hash": fingerprint.headers_fp,
-                    "toolchain": fingerprint.toolchain,
-                    "cflags": fingerprint.cflags,
-                    "reference_size": str(fingerprint.size),
-                    "compiler_hash": compiler_config_hash(cfg),
-                    "defines": msgspec.json.encode(
-                        sorted(getattr(cfg, "defines", None) or [])
-                    ).decode("utf-8"),
-                }
-                stale |= any(
-                    evidence[field] != value
-                    for field, value in current.items()
-                    if field in evidence
+    compiler_hash_val: str | None = None
+    defines_json_val: str | None = None
+    roots_val: tuple[Path, ...] | None = None
+    with batch_override_scope():
+        for key, values in local.items():
+            parsed = _sync_identity(key)
+            if parsed is None:
+                continue
+            kind, module, va = parsed
+            entry = _sync_metadata_entry(kind, (module, va), cfg.metadata_dir, caches)
+            for field, origin in (entry.get("origins") or {}).items():
+                if (
+                    isinstance(origin, dict)
+                    and origin.get("value_hash")
+                    and origin["value_hash"] != sync_value_hash(field, values.get(field), kind=kind)
+                ):
+                    stale_origins.append({"identity": key, "field": field})
+            evidence = entry.get("verification")
+            if not isinstance(evidence, dict) or not evidence:
+                continue
+            stale = evidence.get("status") != entry.get("status")
+            if kind == "global" and evidence.get("definition_hash"):
+                stale |= evidence["definition_hash"] != data_definition_hash(
+                    module, va, entry, arch=getattr(cfg, "arch", "x86_32")
                 )
-            path = contained_path(source_roots(cfg), getattr(annotation, "filepath", ""))
-            try:
-                stale |= path is None or source_hash(path) != evidence["source_hash"]
-            except OSError:
-                stale = True
-        if stale:
-            stale_verification.append(key)
+            elif evidence.get("source_hash"):
+                if indexed is None:
+                    indexed, _ = index_local_and_catalog(cfg)
+                    compiler_hash_val = compiler_config_hash(cfg)
+                    defines_json_val = msgspec.json.encode(
+                        sorted(getattr(cfg, "defines", None) or [])
+                    ).decode("utf-8")
+                    roots_val = source_roots(cfg)
+                annotation = indexed.get(va)
+                fingerprint = entry_fingerprint(cfg, annotation) if annotation is not None else None
+                if fingerprint is None:
+                    stale = True
+                else:
+                    current = {
+                        "source_hash": fingerprint.source_hash,
+                        "headers_hash": fingerprint.headers_fp,
+                        "toolchain": fingerprint.toolchain,
+                        "cflags": fingerprint.cflags,
+                        "reference_size": str(fingerprint.size),
+                        "compiler_hash": compiler_hash_val,
+                        "defines": defines_json_val,
+                    }
+                    stale |= any(
+                        evidence[field] != value
+                        for field, value in current.items()
+                        if field in evidence
+                    )
+                assert roots_val is not None
+                path = contained_path(roots_val, getattr(annotation, "filepath", ""))
+                if path is None:
+                    stale = True
+                elif fingerprint is None:
+                    try:
+                        stale |= source_hash(path) != evidence["source_hash"]
+                    except OSError:
+                        stale = True
+            if stale:
+                stale_verification.append(key)
     return {
         "issues": issues,
         "stale_verification": stale_verification,
@@ -1417,8 +1450,17 @@ def _expand_member_types(source_text: str, aliases: dict[str, str]) -> str:
         expanded = expand_type_aliases(spelling, aliases)
         if expanded != spelling:
             edits.append((base.start_byte, base.end_byte, expanded))
-    for start, end, spelling in sorted(edits, reverse=True):
-        source = source[:start] + spelling.encode("utf-8", errors="surrogateescape") + source[end:]
+    if edits:
+        parts: list[bytes] = []
+        pos = 0
+        for start, end, spelling in sorted(edits):
+            if start < pos:
+                continue
+            parts.append(source[pos:start])
+            parts.append(spelling.encode("utf-8", errors="surrogateescape"))
+            pos = end
+        parts.append(source[pos:])
+        source = b"".join(parts)
     return source.decode("utf-8", errors="surrogateescape")
 
 

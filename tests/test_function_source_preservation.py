@@ -1,6 +1,7 @@
 """Function and addressless source writers preserve each other's durable records."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -26,7 +27,7 @@ def test_function_writers_preserve_addressless_records(
     (tmp_path / "rebrew-project.toml").write_text(f'[metadata]\nbackend = "{backend}"\n')
     helper = tmp_path / "helper.c"
     helper.write_text("static void fill(void) { __asm { nop } }\n")
-    rows = {
+    rows: dict[tuple[str, int], dict[str, Any]] = {
         ("S", 0x1000): {"note": "edit", "status": "STUB"},
         ("C", 0x2000): {
             "name": "other",

@@ -63,7 +63,7 @@ class TestApplyXtensaRelocationFuzz:
         st.integers(min_value=-(2**31), max_value=2**33),
         st.integers(min_value=0, max_value=2**32 - 1),
     )
-    def test_never_raises_unexpected(
+    def test_never_raises_unexpected(  # type: ignore[misc]
         self, raw: bytes, offset: int, kind: int, dest: int, pc: int
     ) -> None:
         buf = bytearray(raw)
@@ -86,7 +86,7 @@ class TestApplyXtensaRelocationFuzz:
 
     @_SETTINGS
     @given(st.binary(max_size=16), st.integers(min_value=0, max_value=2**32 - 1))
-    def test_kind1_writes_exact_destination(self, raw: bytes, dest: int) -> None:
+    def test_kind1_writes_exact_destination(self, raw: bytes, dest: int) -> None:  # type: ignore[misc]
         if len(raw) < 4:
             return
         buf = bytearray(raw)
@@ -99,7 +99,7 @@ class TestApplyXtensaRelocationFuzz:
         st.binary(max_size=16),
         st.integers(min_value=0, max_value=2**32 - 1),
     )
-    def test_relaxation_kinds_are_noops(self, raw: bytes, dest: int) -> None:
+    def test_relaxation_kinds_are_noops(self, raw: bytes, dest: int) -> None:  # type: ignore[misc]
         for kind in (0, 11, 12):
             buf = bytearray(raw)
             apply_xtensa_relocation(buf, 0, kind, dest, 0x32001000)
@@ -110,7 +110,7 @@ class TestApplyXtensaRelocationFuzz:
         st.integers(min_value=0, max_value=2**32 - 1),
         st.integers(min_value=0, max_value=2**32 - 1),
     )
-    def test_j_displacement_roundtrip(self, pc: int, dest: int) -> None:
+    def test_j_displacement_roundtrip(self, pc: int, dest: int) -> None:  # type: ignore[misc]
         # Use a J word (low 6 bits == 6) so the J branch is taken.
         word = 6 | (0xA7 << 24)  # top byte is outside the 3-byte window check below
         buf = bytearray((word & 0xFFFFFF).to_bytes(3, "little") + b"\xa7")
@@ -130,7 +130,7 @@ class TestApplyXtensaRelocationFuzz:
 class TestXtensaSymbolRelocationsFuzz:
     @_SETTINGS
     @given(st.binary(max_size=48), st.integers(min_value=0, max_value=32))
-    def test_random_rela_never_crashes_unexpectedly(self, raw: bytes, size: int) -> None:
+    def test_random_rela_never_crashes_unexpectedly(self, raw: bytes, size: int) -> None:  # type: ignore[misc]
         elf, function = _elf_mock(raw, size)
         try:
             records = xtensa_symbol_relocations(elf, function)
@@ -155,7 +155,7 @@ class TestXtensaSymbolRelocationsFuzz:
         ),
         st.integers(min_value=1, max_value=64),
     )
-    def test_structured_rela_offsets_in_range(
+    def test_structured_rela_offsets_in_range(  # type: ignore[misc]
         self, entries: list[tuple[int, int, int]], size: int
     ) -> None:
         raw = b"".join(

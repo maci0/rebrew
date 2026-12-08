@@ -5,9 +5,12 @@
 # disabled tail, each with its reason, so enabling one is a deliberate
 # fix-then-enable step rather than silent coverage loss:
 # - bugprone-easily-swappable-parameters/-multi-level-implicit-pointer-conversion/
-#   -narrowing-conversions/-suspicious-string-compare, -reserved-identifier:
-#   idiomatic C in this file (syscall narrowing, poll flags, strcmp);
+#   -suspicious-string-compare, -reserved-identifier:
+#   idiomatic C in this file (poll flags, strcmp);
 #   fixing them is a code change, not a config change.
+# bugprone-narrowing-conversions passes tree-clean after explicit casts
+# at the syscall/write sites (verified with clang-tidy and
+# -Wconversion/-Wsign-conversion, 2026-12) and stays enabled.
 # bugprone-implicit-widening-of-multiplication-result passes tree-clean
 # (REQUEST_MAX and the clone stack size are size_t/ptrdiff_t-explicit) and
 # stays enabled.
@@ -25,21 +28,64 @@
 # misc-overloaded-operator, misc-unconventional-assign-operator,
 # misc-use-anonymous-namespace, cppcoreguidelines-avoid-goto and
 # cppcoreguidelines-avoid-c-arrays verified zero-finding (2026-12).
-# cert-*-c tail (except cert-dcl37-c/_GNU_SOURCE and cert-err33-c unchecked
-# fprintf returns, still firing) and the readability-* tail below verified
+# cert-*-c tail (except cert-dcl37-c/_GNU_SOURCE, still firing) verified
 # zero-finding with clang-tidy --checks=<check> on this file: a CERT C
 # defect or these readability defects must not merge unseen. Checks that
 # still fire (readability-magic-numbers/-isolate-declaration/
 # -identifier-length, readability-function-cognitive-complexity) stay off.
-# - clang-analyzer-security.insecureAPI.*: snprintf/memcpy/fprintf are the
-#   bounded idiom here (sizes are sizeof buffers / checked returns);
-#   the analyzer's C11 _s replacements do not exist on glibc/Linux.
+# cppcoreguidelines pro-type/bounds tail, hicpp-*, google-readability-* and
+# readability-identifier-naming verified zero-finding with
+# clang-tidy --checks=<check> on this file (2026-12).
+# - clang-analyzer-security.insecureAPI.* stays off as a family:
+#   snprintf/memcpy/fprintf are the bounded idiom here (sizes are sizeof
+#   buffers / checked returns); the analyzer's C11 _s replacements do not
+#   exist on glibc/Linux. insecureAPI.gets and the other verified
+#   zero-finding sub-checks below (bcmp/bcopy/bzero/getpw/mkstemp/mktemp/
+#   rand/vfork, SecuritySyntaxChecker) are re-enabled, so a future call
+#   to them fails the gate; the firing sub-checks stay off —
+#   DeprecatedOrUnsafeBufferHandling (fprintf/snprintf idiom), strcpy
+#   (flags the length-checked strcat sites), and the analyser's sprintf
+#   checker — idioms the analyzer cannot see.
+# android-cloexec-* (except -open, fixed with O_CLOEXEC on /dev/null)
+# verified zero-finding (2026-12): no such call sites on this file, so a
+# future fd-open without CLOEXEC fails the gate.
+# readability-function-size, hicpp-vararg/-no-malloc, google-runtime-int,
+# linuxkernel-must-check-errs, llvm-else-after-return and
+# clang-analyzer-security.insecureAPI.UncheckedReturn verified
+# zero-finding on this file (2026-12) and stay enabled.
+# insecureAPI.bcmp/-bcopy/-bzero/-getpw/-mkstemp/-mktemp/-rand/-vfork and
+# SecuritySyntaxChecker, the android-cloexec-* family (open gained
+# O_CLOEXEC so it passes too), google-readability-function-size,
+# hicpp-function-size and hicpp-ignored-remove-result likewise verified
+# zero-finding (2026-12) and stay enabled; insecureAPI.strcpy (strcat,
+# length-checked above) and DeprecatedOrUnsafeBufferHandling still fire
+# on the bounded idiom and stay off. insecureAPI.decodeValueOfObjCType
+# (Objective-C only, never fires on this C file) is enabled so the family
+# stays complete apart from those two justified-off checks.
+# misc-* (except include-cleaner, which fires on json-c umbrella headers),
+# google-*, llvm-*, android-*, abseil-*, fuchsia-* and mpi-*/objc-*/openmp-*
+# verified zero-finding (2026-12): the misc tail and otherwise-unlisted
+# families are now on so a future defect there fails the gate.
+# cert-*-cpp (except cert-dcl51-cpp, which fires on _GNU_SOURCE like
+# cert-dcl37-c) and the cppcoreguidelines/hicpp/readability C++ tail
+# likewise verified zero-finding here (2026-12): the shipped file is C,
+# so they never fire today, but a future shipped C++ source must pass.
+# darwin-*, zircon-temporary-objects, boost-use-to-string and
+# concurrency-thread-canceltype-asynchronous likewise verified
+# zero-finding (2026-12) and stay enabled; concurrency-mt-unsafe (strerror
+# and friends, single-threaded helper) stays off (fires), as does the
+# altera-* tail below that still fires (id-dependent branches, struct
+# packing, unroll pragmas: FPGA kernel checks on a host C file).
+# hicpp-multiway-paths-covered/-signed-bitwise, the llvmlibc namespace
+# tail, readability-qualified-auto and the remaining altera-*
+# (kernel-name-restriction, single-work-item-barrier) verified
+# zero-finding with clang-tidy --checks=<check> on this file (2026-12)
+# and stay enabled.
 Checks: >
   clang-analyzer-*,-clang-analyzer-security.insecureAPI.*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
   -bugprone-multi-level-implicit-pointer-conversion,
-  -bugprone-narrowing-conversions,
   -bugprone-reserved-identifier,
   -bugprone-suspicious-string-compare,
   portability-*,
@@ -70,7 +116,7 @@ Checks: >
   readability-simplify-boolean-expr,
   readability-named-parameter,
   readability-braces-around-statements,
-  cert-*-c,-cert-dcl37-c,-cert-err33-c,
+  cert-*-c,-cert-dcl37-c,
   misc-confusable-identifiers,
   misc-definitions-in-headers,
   misc-misleading-bidirectional,
@@ -95,7 +141,151 @@ Checks: >
   readability-redundant-preprocessor,
   readability-simplify-subscript-expr,
   readability-string-compare,
-  readability-suspicious-call-argument
+  readability-suspicious-call-argument,
+  readability-identifier-naming,
+  readability-use-anyofallof,
+  misc-header-include-cycle,
+  cppcoreguidelines-avoid-do-while,
+  cppcoreguidelines-macro-to-enum,
+  cppcoreguidelines-macro-usage,
+  cppcoreguidelines-narrowing-conversions,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  cppcoreguidelines-pro-bounds-constant-array-index,
+  cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  cppcoreguidelines-pro-type-const-cast,
+  cppcoreguidelines-pro-type-cstyle-cast,
+  cppcoreguidelines-pro-type-reinterpret-cast,
+  cppcoreguidelines-pro-type-static-cast-downcast,
+  cppcoreguidelines-pro-type-union-access,
+  hicpp-avoid-c-arrays,
+  hicpp-avoid-goto,
+  hicpp-braces-around-statements,
+  hicpp-explicit-conversions,
+  hicpp-named-parameter,
+  hicpp-no-array-decay,
+  hicpp-no-assembler,
+  hicpp-static-assert,
+  google-build-using-namespace,
+  google-readability-braces-around-statements,
+  google-readability-casting,
+  google-readability-todo,
+  readability-function-size,
+  hicpp-vararg,
+  hicpp-no-malloc,
+  google-runtime-int,
+  linuxkernel-must-check-errs,
+  llvm-else-after-return,
+  clang-analyzer-security.insecureAPI.UncheckedReturn,
+  clang-analyzer-security.insecureAPI.gets,
+  clang-analyzer-security.insecureAPI.SecuritySyntaxChecker,
+  clang-analyzer-security.insecureAPI.bcmp,
+  clang-analyzer-security.insecureAPI.bcopy,
+  clang-analyzer-security.insecureAPI.bzero,
+  clang-analyzer-security.insecureAPI.getpw,
+  clang-analyzer-security.insecureAPI.mkstemp,
+  clang-analyzer-security.insecureAPI.mktemp,
+  clang-analyzer-security.insecureAPI.rand,
+  clang-analyzer-security.insecureAPI.vfork,
+  clang-analyzer-security.insecureAPI.decodeValueOfObjCType,
+  android-cloexec-*,
+  android-cloexec-accept,
+  android-cloexec-accept4,
+  android-cloexec-creat,
+  android-cloexec-dup,
+  android-cloexec-epoll-create,
+  android-cloexec-epoll-create1,
+  android-cloexec-fopen,
+  android-cloexec-inotify-init,
+  android-cloexec-inotify-init1,
+  android-cloexec-memfd-create,
+  android-cloexec-open,
+  android-cloexec-pipe,
+  android-cloexec-pipe2,
+  android-cloexec-socket,
+  android-comparison-in-temp-failure-retry,
+  misc-misleading-identifier,
+  hicpp-deprecated-headers,
+  llvm-header-guard,
+  llvm-include-order,
+  llvm-namespace-comment,
+  llvm-qualified-auto,
+  google-readability-function-size,
+  google-readability-namespace-comments,
+  readability-container-contains,
+  hicpp-function-size,
+  hicpp-ignored-remove-result,
+  misc-*,-misc-include-cleaner,
+  google-*,
+  llvm-*,
+  android-*,
+  abseil-*,
+  fuchsia-*,
+  mpi-*,
+  objc-*,
+  openmp-*,
+  darwin-*,
+  zircon-temporary-objects,
+  boost-use-to-string,
+  concurrency-thread-canceltype-asynchronous,
+  cert-*-cpp,-cert-dcl51-cpp,
+  cppcoreguidelines-avoid-capturing-lambda-coroutines,
+  cppcoreguidelines-avoid-const-or-ref-data-members,
+  cppcoreguidelines-avoid-reference-coroutine-parameters,
+  cppcoreguidelines-c-copy-assignment-signature,
+  cppcoreguidelines-explicit-virtual-functions,
+  cppcoreguidelines-interfaces-global-init,
+  cppcoreguidelines-misleading-capture-default-by-value,
+  cppcoreguidelines-missing-std-forward,
+  cppcoreguidelines-noexcept-destructor,
+  cppcoreguidelines-noexcept-move-operations,
+  cppcoreguidelines-noexcept-swap,
+  cppcoreguidelines-non-private-member-variables-in-classes,
+  cppcoreguidelines-no-suspend-with-lock,
+  cppcoreguidelines-prefer-member-initializer,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-rvalue-reference-param-not-moved,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-special-member-functions,
+  cppcoreguidelines-use-default-member-init,
+  cppcoreguidelines-virtual-class-destructor,
+  hicpp-exception-baseclass,
+  hicpp-invalid-access-moved,
+  hicpp-member-init,
+  hicpp-move-const-arg,
+  hicpp-new-delete-operators,
+  hicpp-noexcept-move,
+  hicpp-special-member-functions,
+  hicpp-undelegated-constructor,
+  hicpp-use-auto,
+  hicpp-use-emplace,
+  hicpp-use-equals-default,
+  hicpp-use-equals-delete,
+  hicpp-use-noexcept,
+  hicpp-use-nullptr,
+  hicpp-use-override,
+  readability-container-data-pointer,
+  readability-container-size-empty,
+  readability-convert-member-functions-to-static,
+  readability-make-member-function-const,
+  readability-redundant-access-specifiers,
+  readability-redundant-member-init,
+  readability-redundant-smartptr-get,
+  readability-redundant-string-cstr,
+  readability-redundant-string-init,
+  readability-reference-to-constructed-temporary,
+  readability-static-accessed-through-instance,
+  readability-static-definition-in-anonymous-namespace,
+  readability-uniqueptr-delete-release,
+  hicpp-multiway-paths-covered,
+  hicpp-signed-bitwise,
+  llvmlibc-callee-namespace,
+  llvmlibc-implementation-in-namespace,
+  llvmlibc-inline-function-decl,
+  readability-qualified-auto,
+  altera-kernel-name-restriction,
+  altera-single-work-item-barrier
 WarningsAsErrors: '*'
 # The gate derives its file set from `find src -name '*.c'` (Makefile), so a
 # second shipped .c must be analysed too: filter on the src/ tree, not on

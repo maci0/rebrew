@@ -60,10 +60,6 @@ lazy from pathlib import Path
 lazy from rebrew.formats.pe_headers import pe_header
 lazy from rebrew.utils import atomic_write_text, last_change_ns, load_tomllib
 
-#: Cap on import name-table / descriptor slots read from one PE.  A missing
-#: null terminator would otherwise walk past EOF into ``struct.error``.
-_MAX_IMPORT_SLOTS = 65536
-
 #: Cap on export AddressOfFunctions / AddressOfNames entries.  A forged
 #: NumberOfNames/NumberOfFunctions of ``0xFFFFFFFF`` would otherwise hang in
 #: ``range()`` or raise ``struct.error`` past EOF.
@@ -146,6 +142,7 @@ class SectionMeta:
     chars: int
 
     def as_dict(self) -> dict[str, Any]:
+        """Section row as a plain dict (name, VA, sizes, raw pointer, characteristics)."""
         return {
             "name": self.name,
             "va": self.va,
@@ -166,6 +163,7 @@ class ImportMeta:
     iat_va: int  # reference IAT slot address
 
     def as_dict(self) -> dict[str, Any]:
+        """Import row as a plain dict; ordinal-only imports omit ``name``."""
         out: dict[str, Any] = {"dll": self.dll, "iat": self.iat_va}
         if self.name is not None:
             out["name"] = self.name
@@ -200,6 +198,7 @@ class LayoutMetadata:
     # -- convenience accessors -------------------------------------------
 
     def section(self, name: str) -> SectionMeta:
+        """The section named *name*, or ``KeyError`` when absent."""
         for s in self.sections:
             if s.name == name:
                 return s
@@ -312,6 +311,8 @@ def extract_layout(data: bytes, target: str = "") -> LayoutMetadata:
     if binary is None:
         raise ValueError("not a PE32 binary")
 
+    from rebrew.formats.pe_image import walk_import_slots
+
     sections: list[SectionMeta] = [
         SectionMeta(
             s.name.decode("latin1") if isinstance(s.name, bytes) else str(s.name),
@@ -399,41 +400,63 @@ def extract_layout(data: bytes, target: str = "") -> LayoutMetadata:
     hi_d = data_sec.va + data_sec.vs
 
     operands: dict[int, int] = {}
-    for i in range(len(tb) - 3):
-        v = struct.unpack_from("<I", tb, i)[0]
-        rva = v - image_base
-        if (lo_r <= rva < hi_r) or (lo_d <= rva < hi_d):
-            operands[i] = v
-
     calls: dict[int, tuple[int, int, int, int | None]] = {}
-    for i in range(3, len(tb) - 5):
-        if tb[i - 1] in (0xE8, 0xE9):
-            rel32 = struct.unpack_from("<I", tb, i)[0]
-            pre = int.from_bytes(tb[i - 3 : i - 1], "big")
-            suf = int.from_bytes(tb[i + 4 : i + 6], "big")
-            calls[i] = (rel32, pre, suf, tb[i - 1])
+    tb_len = len(tb)
+    if tb_len >= 4096:
+        import numpy as np
+
+        mv = memoryview(tb)
+        lo_r_va = lo_r + image_base
+        hi_r_va = hi_r + image_base
+        lo_d_va = lo_d + image_base
+        hi_d_va = hi_d + image_base
+        op_hits: list[tuple[int, int]] = []
+        for align in range(4):
+            n_words = (tb_len - align) // 4
+            if n_words <= 0:
+                continue
+            view = np.frombuffer(mv, dtype="<u4", count=n_words, offset=align)
+            mask = ((view >= lo_r_va) & (view < hi_r_va)) | ((view >= lo_d_va) & (view < hi_d_va))
+            idxs = np.flatnonzero(mask)
+            if idxs.size:
+                vals = view[idxs].tolist()
+                op_hits.extend(
+                    (align + idx * 4, int(val))
+                    for idx, val in zip(idxs.tolist(), vals, strict=True)
+                )
+        op_hits.sort()
+        operands = dict(op_hits)
+
+        if tb_len > 8:
+            u8 = np.frombuffer(mv, dtype=np.uint8)
+            call_sites = np.flatnonzero((u8[2:-6] == 0xE8) | (u8[2:-6] == 0xE9)) + 3
+            for i in call_sites.tolist():
+                rel32 = struct.unpack_from("<I", tb, i)[0]
+                pre = int.from_bytes(tb[i - 3 : i - 1], "big")
+                suf = int.from_bytes(tb[i + 4 : i + 6], "big")
+                calls[i] = (rel32, pre, suf, tb[i - 1])
+    else:
+        for i in range(tb_len - 3):
+            v = struct.unpack_from("<I", tb, i)[0]
+            rva = v - image_base
+            if (lo_r <= rva < hi_r) or (lo_d <= rva < hi_d):
+                operands[i] = v
+
+        for i in range(3, tb_len - 5):
+            if tb[i - 1] in (0xE8, 0xE9):
+                rel32 = struct.unpack_from("<I", tb, i)[0]
+                pre = int.from_bytes(tb[i - 3 : i - 1], "big")
+                suf = int.from_bytes(tb[i + 4 : i + 6], "big")
+                calls[i] = (rel32, pre, suf, tb[i - 1])
 
     exp = binary.get_export()
     export_stamp = (int(exp.export_flags), int(exp.timestamp)) if exp is not None else (0, 0)
 
-    imports: list[ImportMeta] = []
-    import_slots = 0
-    for imp in list(binary.imports):
-        raw_dll = imp.name
-        dll = raw_dll.decode("latin1") if isinstance(raw_dll, bytes) else (raw_dll or "?")
-        for imp_entry in list(imp.entries):
-            import_slots += 1
-            if import_slots > _MAX_IMPORT_SLOTS:
-                raise ValueError("PE import slot limit exceeded")
-            iat_rva_entry = int(imp_entry.iat_address)
-            if imp_entry.is_ordinal:
-                imports.append(
-                    ImportMeta(dll, None, int(imp_entry.ordinal) & 0xFFFF, iat_rva_entry)
-                )
-            elif imp_entry.name:
-                raw_name = imp_entry.name
-                name = raw_name.decode("latin1") if isinstance(raw_name, bytes) else str(raw_name)
-                imports.append(ImportMeta(dll, name, None, iat_rva_entry))
+    imports = [
+        ImportMeta(dll, name, ordinal, int(entry.iat_address))
+        for dll, name, ordinal, entry in walk_import_slots(binary)
+        if name is not None or ordinal is not None
+    ]
 
     exports: list[dict[str, Any]] = []
     if exp is not None:

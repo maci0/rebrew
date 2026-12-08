@@ -1,8 +1,9 @@
 """Tests for tools/bench_perf10_analysis.py and the depgraph edge list it times."""
 
 import json
+import sys
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 lazy from pathlib import Path
 
 import pytest
@@ -10,6 +11,91 @@ from source_util import write_source
 
 from rebrew.depgraph import build_graph
 from tools import bench_perf10_analysis as bench
+lazy from rebrew.config import ProjectConfig
+
+
+def test_main_refuses_current_row_with_unrecomputable_median(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A current row whose samples disagree with its median read as
+    # inconclusive (exit 0) hiding a CPU regression, unlike the baseline
+    # side which validate_compare_baseline refuses. Refuse whole.
+    def fake() -> dict[str, Any]:
+        return {
+            "cpu_median_seconds": 0.01,
+            "cpu_samples": [10.0, 10.0, 10.0],
+            "wall_median_seconds": 0.01,
+            "wall_samples": [10.0, 10.0, 10.0],
+            "output_sha256": bench.EXPECTED_DIGEST["depgraph_build"],
+        }
+
+    monkeypatch.setattr(bench, "WORKLOADS", {"depgraph_build": fake})
+    monkeypatch.setattr(
+        bench,
+        "EXPECTED",
+        {"depgraph_build": next(iter(bench.EXPECTED.values()))},
+    )
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "samples do not recompute its median" in capsys.readouterr().err
+
+
+def test_main_compare_exits_nonzero_on_planted_slowdown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Planted slowdown end to end: baseline tight at 1s, current row
+    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
+    # its verdicts to exit 0 would pass a doubled median unseen (the
+    # hotpaths runner pins this through ``main``; this runner shares
+    # the verdict code but wires its own exit path).
+    import hashlib
+    import platform as _platform
+
+    tight_old = [0.9, 1.0, 1.1]
+    tight_new = [1.9, 2.0, 2.1]
+    output = bench.EXPECTED_DIGEST["depgraph_build"]
+
+    def fake() -> dict[str, Any]:
+        return {
+            "cpu_median_seconds": 2.0,
+            "cpu_samples": tight_new,
+            "wall_median_seconds": 2.0,
+            "wall_samples": tight_new,
+            "child_cpu_samples": [0.0] * len(tight_new),
+            "output_sha256": output,
+        }
+
+    monkeypatch.setattr(bench, "WORKLOADS", {"depgraph_build": fake})
+    fp = hashlib.sha256()
+    fp.update(Path(bench.__file__ or "").read_bytes())
+    fp.update(Path(bench.__file__ or "").with_name("bench_hotpaths.py").read_bytes())
+    baseline = {
+        "benchmark_sha256": fp.hexdigest(),
+        "build_mode": bench.BUILD_MODE,
+        "native_threads": 1,
+        "hash_randomization": bench.HASH_RANDOMIZATION,
+        "hash_seed": bench.HASH_SEED,
+        "child_cpu_counted": bench._child_cpu_counted(),
+        "clock": bench.CLOCK,
+        "platform": _platform.platform(),
+        "python": sys.version,
+        "workloads": {
+            "depgraph_build": {
+                "cpu_median_seconds": 1.0,
+                "cpu_samples": tight_old,
+                "wall_median_seconds": 1.0,
+                "wall_samples": tight_old,
+                "child_cpu_samples": [0.0] * len(tight_old),
+                "output_sha256": output,
+            }
+        },
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+    assert bench.main() == 1
 
 
 def _once(
@@ -29,7 +115,18 @@ def _once(
         if reset is not None:
             reset()
         fn()
-    return {"cache_state": cache_state}
+    # Plausible paired timing so ``main``'s current-row validation sees a
+    # timed row; a timing-free stub read as a pass through exit 0/[None].
+    # Sample count mirrors ``runs`` like the real ``measure``.
+    samples = [1.0] * runs
+    return {
+        "cache_state": cache_state,
+        "cpu_median_seconds": 1.0,
+        "cpu_samples": samples,
+        "wall_median_seconds": 1.0,
+        "wall_samples": list(samples),
+        "child_cpu_samples": [0.0] * len(samples),
+    }
 
 
 class TestBenchmarkInputs:
@@ -52,6 +149,27 @@ class TestBenchmarkInputs:
         assert bench._make_decomps(random.Random(7)) == bench._make_decomps(random.Random(7))
         assert len(bench._make_decomps(random.Random(7))) == bench.DECOMP_FUNCS
 
+    def test_depgraph_reset_clears_anchor_cache_per_sample(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Cold claim needs the anchor cache dropped too: parse-only clears
+        # left repeats reading anchor hits (92ms vs 117ms full clear), so
+        # an anchor-bind regression passed flat. Reset must clear anchors
+        # before every timed sample.
+        import rebrew.metadata.anchors as anchors_mod
+
+        calls = {"n": 0}
+        orig = anchors_mod.clear_anchor_cache
+
+        def counting() -> None:
+            calls["n"] += 1
+            orig()
+
+        monkeypatch.setattr(anchors_mod, "clear_anchor_cache", counting)
+        monkeypatch.setattr(bench, "measure", _once)
+        bench.bench_depgraph_build()
+        assert calls["n"] == bench.REPEAT
+
     def test_workloads_hit_expected_results(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(bench, "measure", _once)
         dep = bench.bench_depgraph_build()
@@ -66,6 +184,37 @@ class TestBenchmarkInputs:
             dims["anonymous_vars"],
             dims["synthesized"],
         ) == bench.EXPECTED["struct_extract_recover"]
+
+    def test_depgraph_rejects_right_counts_wrong_edges(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Counts-only pins passed a graph build returning the right sizes
+        # over placeholder edges. The content digest must refuse it.
+        import rebrew.depgraph as depgraph_mod
+
+        orig = depgraph_mod.build_graph
+
+        def fake(root: Any, *args: Any, **kwargs: Any) -> Any:
+            nodes, edges, dispatch = orig(root, *args, **kwargs)
+            fake_nodes = {f"sym:fake{i}": node for i, node in enumerate(nodes.values())}
+            fake_edges = [(f"sym:fake{i}", f"sym:fake{i}") for i in range(len(edges))]
+            return fake_nodes, fake_edges, dispatch
+
+        monkeypatch.setattr(depgraph_mod, "build_graph", fake)
+        monkeypatch.setattr(bench, "measure", _once)
+        with pytest.raises(AssertionError):
+            bench.bench_depgraph_build()
+
+    def test_struct_rejects_right_counts_wrong_text(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Likewise: a synthesizer returning constant text keeps every
+        # count (rendered still increments per call) while doing no
+        # recovery work. The synthesized-text digest must refuse it.
+        import rebrew.c_syntax.struct_recover as recover_mod
+
+        monkeypatch.setattr(recover_mod, "synthesize_struct", lambda name, offsets: "struct {};\n")
+        monkeypatch.setattr(bench, "measure", _once)
+        with pytest.raises(AssertionError):
+            bench.bench_struct_extract_recover()
 
     def test_json_document(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -99,7 +248,7 @@ class TestBuildGraphEdges:
                 "SERVER.0x10002000": {"status": "STUB"},
             },
         )
-        _, edges, _ = build_graph(tmp_path, cfg=self._cfg(tmp_path))
+        _, edges, _ = build_graph(tmp_path, cfg=cast("ProjectConfig", self._cfg(tmp_path)))
         first, second = "va:0x10001000", "va:0x10002000"
         assert edges == [
             (first, "Alpha"),

@@ -73,7 +73,7 @@ lazy from rebrew.compiler.compile import (
     counting_remote_compiles,
     current_remote_compiles,
 )
-lazy from rebrew.config.constants import OTLP_ENDPOINT_ENV
+lazy from rebrew.config.constants import OTLP_ALLOW_HTTP_ENV, OTLP_ENDPOINT_ENV
 lazy from rebrew.utils import remove_tree
 
 if TYPE_CHECKING:
@@ -106,6 +106,7 @@ FORK_SERVER_WITHOUT_PRELOAD = (
 #: it runs no op and starts no command.
 CHILD_ENVIRONMENT = frozenset(
     {
+        OTLP_ALLOW_HTTP_ENV,
         OTLP_ENDPOINT_ENV,
         telemetry.TRACEPARENT_ENV,
         "HOME",
@@ -212,21 +213,21 @@ LOCAL_COMPILE_ADDRESS_SPACE_BYTES = 3584 << 20
 #: recondb ``v4.0.0``, and ``bench-rebrew`` compiled locally (MSVC 6.0 SP6 through
 #: ``unshare``; a production worker compiles remotely, so its commands are rebrew alone).
 PEAK_RSS_BYTES: dict[str, int] = {
-    # its largest function
+    # Its largest function.
     "rebrew.skeleton": 149 << 20,
-    # the scan of tcmd
+    # The scan of tcmd.
     "rebrew.call_references": 204 << 20,
-    # every x86 signature file of the recondb checkout (about 42,000), in batches
+    # Every x86 signature file of the recondb checkout (about 42,000), in batches.
     "rebrew.identify_library": 1033 << 20,
-    # flare_msvc_atlmfc_32_64.sig (7.6 MB, the largest-inflating real file); child and
-    # scan-signatures command alike
+    # The flare_msvc_atlmfc_32_64.sig scan (7.6 MB, the largest-inflating real
+    # file); child and scan-signatures command alike.
     "rebrew.reference_flirt": 628 << 20,
-    # an archive of tcmd's analysed project (5.6 MB)
+    # An archive of tcmd's analysed project (5.6 MB).
     "rebrew.import_archive": 169 << 20,
-    # one function of bench-rebrew
+    # One function of bench-rebrew.
     "rebrew.rename_identifier": 121 << 20,
     "rebrew.verify_function": 137 << 20,
-    # every function of bench-rebrew; the peak is a compile command's
+    # Every function of bench-rebrew; the peak is a compile command's.
     "rebrew.verify_target": 130 << 20,
     "rebrew.build": 121 << 20,
 }
@@ -443,6 +444,9 @@ def _probe_capabilities() -> Supervision:
     return supervision
 
 
+_capabilities_lock = threading.Lock()
+
+
 def capabilities() -> Supervision:
     """What this host can do for a supervised call, probed once per process.
 
@@ -457,12 +461,18 @@ def capabilities() -> Supervision:
     that found real limits, or a server that answered without the preload, is
     memoized: a preload set after the server started is never picked up.
     """
-    result = _probe_capabilities()
-    if result.lacking:
-        clear = getattr(_probe_capabilities, "cache_clear", None)
-        if clear is not None:
-            clear()
-    return result
+    # One lock around the probe + conditional clear: concurrent first calls
+    # on handler threads otherwise each probe (``lru_cache`` deduplicates only
+    # calls that overlap inside it, and a clearing thread evicts the entry the
+    # next thread just filled), and a straggler's delayed clear can evict a
+    # newer good probe, re-probing a held fork server on the next call.
+    with _capabilities_lock:
+        result = _probe_capabilities()
+        if result.lacking:
+            clear = getattr(_probe_capabilities, "cache_clear", None)
+            if clear is not None:
+                clear()
+        return result
 
 
 def _monotonic() -> float:
@@ -688,8 +698,9 @@ def _answer_in_child(
     # under the call's trace: the endpoint rides the scrubbed environment and
     # the open span's traceparent is passed explicitly, because the fork
     # server's child never sees the worker's contextvars.
-    if OTLP_ENDPOINT_ENV in os.environ:
-        environment[OTLP_ENDPOINT_ENV] = os.environ[OTLP_ENDPOINT_ENV]
+    for knob in (OTLP_ENDPOINT_ENV, OTLP_ALLOW_HTTP_ENV):
+        if knob in os.environ:
+            environment[knob] = os.environ[knob]
     environment.update(telemetry.child_environment())
     context = _context()
     receiver, sender = context.Pipe(duplex=False)
@@ -978,7 +989,7 @@ def _child_main(
     from rebrew import __version__
 
     try:
-        stop_telemetry = telemetry.configure_from_env("relumea-rebrew", __version__)
+        stop_telemetry = telemetry.configure_from_env("relumea-rebrew", __version__, warn=False)
     except ValueError:
         # The worker validated the endpoint at serve; a direct dispatch
         # caller may not have.  Export nothing rather than lose the reply.
@@ -1011,8 +1022,14 @@ def _child_main(
                     outcome = ("reply", dict(reply))
             # Records/skip snapshot read inside the with: exiting it first
             # would lose the binding-conflict set the worker needs.
+            # Copy ``taken`` under the handler lock: the telemetry exporter
+            # thread keeps logging (queue-full/export warnings) while the
+            # main thread later pickles this outcome in ``send``.
             if outcome is not None:
-                outcome = (*outcome, skipped, records.taken)
+                records_lock = records.lock
+                assert records_lock is not None  # Handler.__init__ creates it
+                with records_lock:
+                    outcome = (*outcome, skipped, list(records.taken))
     finally:
         stop_telemetry()
     if outcome is not None:

@@ -57,7 +57,7 @@ lazy from rebrew.formats.pe_symbols import (
 lazy from rebrew.formats.pe_symbols import (
     as_list as _safe_list,
 )
-lazy from rebrew.utils import TerminalTable, untrusted_ident
+lazy from rebrew.utils import TerminalTable, floor_places, untrusted_ident
 
 # ---------------------------------------------------------------------------
 # Named constants
@@ -151,9 +151,6 @@ _SECURITY_ITEMS: tuple[tuple[str, int, str, bool], ...] = (
     ("high_entropy", _DLL_HIGH_ENTROPY_VA, "HIGH_ENTROPY_VA", False),
     ("seh", _DLL_NO_SEH, "NO_SEH", True),
 )
-
-#: Checklist size: the ten DllCharacteristics items plus ``bound_image``.
-_SECURITY_ITEM_COUNT = len(_SECURITY_ITEMS) + 1
 
 #: The bound-import directory type name the checklist reads.
 _BOUND_IMPORT_DIRECTORY = "BOUND_IMPORT"
@@ -284,7 +281,7 @@ def _text(value: Any) -> str:
 
 def _flag(value: Any) -> bool:
     """Truthiness of a LIEF boolean, false for a missing attribute."""
-    return bool(value) if value is not None else False
+    return bool(value)
 
 
 # ---------------------------------------------------------------------------
@@ -854,10 +851,20 @@ def _section_entropy(section: Any) -> float | None:
     value = getattr(section, "entropy", None)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    entropy = float(value)
+    try:
+        entropy = float(value)
+    except OverflowError:
+        # A huge int past float range is not a bits-per-byte measurement.
+        return None
     if not math.isfinite(entropy):
         return None
-    return round(entropy, 4)
+    # Shannon entropy over bytes lies in [0, 8] (log2 of 256 symbols); a
+    # value outside is not a measurement. Floor to 4dp like every gated
+    # percent in rebrew: round-half-even of 7.99997 reads 8.0, and of
+    # 8.00004 reads 8.0 too, hiding an impossible excursion either way.
+    if entropy < 0.0 or entropy > 8.0:
+        return None
+    return floor_places(entropy, 4)
 
 
 def _exports(pe: Any) -> list[dict[str, object]]:
@@ -956,11 +963,25 @@ def _bound_import_size(pe: Any) -> int | None:
 
 
 def _security_score(security: dict[str, object]) -> dict[str, int]:
-    """Enabled count over the checklist's fixed size, unknowns excluded."""
-    enabled = sum(
-        1 for item in security.values() if isinstance(item, dict) and item.get("enabled") is True
-    )
-    return {"enabled": enabled, "total": _SECURITY_ITEM_COUNT}
+    """Enabled count over known items only; unknowns are excluded, not scored as off.
+
+    An item whose source value LIEF could not expose carries ``enabled=None``
+    (see :func:`_security`). Counting it in the denominator reads an
+    unreadable PE as fully unhardened (0/11) and a half-readable one as
+    weaker than its known mitigations are (the two inverted items enabled
+    on a zero DllCharacteristics word read 2/11 with ``bound_image``
+    unknown, not 2/10). The denominator is the known-item count, so the
+    ratio is over what was actually measured; all-unknown reads 0/0.
+    """
+    enabled = 0
+    known = 0
+    for item in security.values():
+        if not isinstance(item, dict) or item.get("enabled") is None:
+            continue
+        known += 1
+        if item.get("enabled") is True:
+            enabled += 1
+    return {"enabled": enabled, "total": known}
 
 
 def _load_config(pe: Any) -> Any | None:

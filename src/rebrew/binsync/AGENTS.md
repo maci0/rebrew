@@ -4,7 +4,7 @@ declib BinSync state I/O: the artifact layer a `rebrew binsync` push/pull moves 
 
 Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `c_syntax.parser`, `c_syntax.struct_parser`, `c_syntax.types`, `catalog`, `cli`, `config`, `cross_import`, `data.scan`, `errors`, `formats.binary_loader`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `metadata.storage`, `naming`, `source.discovery`, `source.rename_ops`, `utils`, `verify.hash`, `workspace.names`. Enforced in `tools/check_layering.py`.
+Externals (the only allowed imports from other Rebrew packages): `c_syntax.parser`, `c_syntax.struct_parser`, `c_syntax.types`, `catalog`, `cli`, `compiler.overrides`, `config`, `cross_import`, `data.scan`, `errors`, `formats.binary_loader`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `metadata.storage`, `naming`, `source.discovery`, `source.rename_ops`, `utils`, `verify.hash`, `workspace.names`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 

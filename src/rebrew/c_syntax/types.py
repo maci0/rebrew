@@ -15,6 +15,7 @@ lazy from typing import Any
 lazy from rebrew.c_syntax.parser import walk_tree
 
 _PACK_RE = re.compile(r"\s*#\s*pragma\s+pack\s*\(([^)]*)\)")
+_LABEL_RE = re.compile(r"[A-Za-z_]\w*")
 
 _PRIMITIVE_SIZES: dict[str, int] = {
     "char": 1,
@@ -41,6 +42,11 @@ _PRIMITIVE_SIZES: dict[str, int] = {
 
 #: Scalars with 8-byte natural alignment on 32-bit MSVC, including after a char.
 _EIGHT_BYTE_ALIGNED = frozenset({"double", "long double", "long long", "long long int", "__int64"})
+
+#: Largest object extent in the 32-bit model: the whole address space.
+#: Array bounds fold within signed-int range, but the byte product can
+#: still pass this; such an object cannot exist, so its size is unknown.
+_MAX_OBJECT_BYTES = 0xFFFFFFFF
 
 
 def _align_up(offset: int, align: int) -> int:
@@ -74,6 +80,13 @@ def type_size(
     struct names via *known_structs*.  Struct/union/enum spellings without a
     definition, bitfields, and function pointers are unknown.
     """
+    # A loader that never filled in its pointer size reports 0
+    # (``BinaryInfo.pointer_size``); a negative width is nonsense. Either
+    # sized pointer fields at 0/negative bytes, overlapping the next field
+    # at the same offset and reading as a complete layout. An invalid
+    # width makes every size unknown so the layout truncates instead.
+    if pointer_width <= 0:
+        return None
     text = " ".join(spelling.strip().split())
     if not text:
         return None
@@ -110,6 +123,13 @@ def type_size(
                 if not isinstance(bound, int) or bound < 0:
                     return None
                 count *= bound
+                # Per-bound folding caps each bound at signed-int range, but
+                # the byte product can still pass the 32-bit address space
+                # (``int *[2**30]`` = 2**32 bytes); no such object exists in
+                # the 32-bit model, so the size is unknown, mirroring
+                # ``estimate_type_size``'s ``_MAX_ESTIMATED_BYTES`` cap.
+                if count > _MAX_OBJECT_BYTES // pointer_width:
+                    return None
             return pointer_width * count
         if "[" not in text:
             return None
@@ -124,7 +144,13 @@ def type_size(
                 return None
             count *= bound
         base_size = type_size(base, known_structs, pointer_width=pointer_width)
-        return None if base_size is None else base_size * count
+        if base_size is None:
+            return None
+        size = base_size * count
+        # Same 32-bit object cap as the pointer-array leg above: each bound
+        # folds within signed-int range, but ``int[2**30]`` still multiplies
+        # out to 2**32 bytes, past every addressable object.
+        return size if size <= _MAX_OBJECT_BYTES else None
     if known_structs and text in known_structs:
         struct = known_structs[text]
         return struct.size if struct.complete else None
@@ -175,6 +201,39 @@ def array_declarator_brackets(node: Any, source: bytes) -> str:
     if start is None or end is None:
         return ""
     return source[start:end].decode("utf-8", errors="surrogateescape")
+
+
+def unwrap_declarator(
+    declarator: Any,
+) -> tuple[Any, Any, int] | None:
+    """``(inner_target, found_paren, outer_array_count)`` for a declarator.
+
+    Walks outer array/function/pointer wrappers to a parenthesized
+    declarator (``(*name)[N]``) and unwraps its single inner child.
+    Returns ``None`` when that paren holds anything but one inner child.
+    ``outer_array_count`` counts array wrappers outside the paren.
+    """
+    outer_array_count = 0
+    found_paren: Any = None
+    probe = declarator
+    while probe is not None:
+        if probe.type == "parenthesized_declarator":
+            found_paren = probe
+            break
+        if probe.type == "array_declarator":
+            outer_array_count += 1
+            probe = probe.child_by_field_name("declarator")
+        elif probe.type in ("function_declarator", "pointer_declarator"):
+            probe = probe.child_by_field_name("declarator")
+        else:
+            break
+    inner_target = declarator
+    if found_paren is not None:
+        inner_children = [c for c in found_paren.named_children if c.type != "comment"]
+        if len(inner_children) != 1:
+            return None
+        inner_target = inner_children[0]
+    return inner_target, found_paren, outer_array_count
 
 
 def _array_bracket(node: Any, source: bytes) -> str | None:
@@ -297,7 +356,7 @@ def _packing_after(text: str, current: int, stack: list[tuple[str, int]]) -> int
     for arg in args:
         if arg in {"1", "2", "4", "8", "16"} and number is None:
             number = int(arg)
-        elif operation and not label and re.fullmatch(r"[A-Za-z_]\w*", arg):
+        elif operation and not label and _LABEL_RE.fullmatch(arg):
             label = arg
         else:
             return current
@@ -335,6 +394,8 @@ def parse_structs(
     C forbids embedding cycles, so the pass count is bounded by the number
     of structs.
     """
+    if "struct" not in source_text:
+        return {}
     from rebrew.c_syntax.parser import parse_c_source
 
     tree, source = parse_c_source(source_text)
@@ -367,6 +428,8 @@ def parse_structs(
         yield from node.children
 
     walk_tree(tree.root_node, collect)
+    if not bodies:
+        return {}
 
     def signature(defs: dict[str, StructDef]) -> dict[str, tuple[int, bool, int, tuple[Any, ...]]]:
         return {n: (d.size, d.complete, d.alignment, tuple(d.fields)) for n, d in defs.items()}
@@ -486,22 +549,44 @@ def check_struct(
     another declared struct gets its real span instead of a zero-width one
     (which would report every read inside it as ``missing``).
     """
+    from bisect import bisect_right
+
     findings: list[dict[str, object]] = []
     spans = [
         (off, off + (type_size(spelling, known_structs) or 0), name)
         for name, spelling, off in declared.fields
     ]
+    non_empty = sorted((s for s in spans if s[1] > s[0]), key=lambda s: s[0])
+    disjoint = all(non_empty[i][1] <= non_empty[i + 1][0] for i in range(len(non_empty) - 1))
+    if disjoint:
+        starts = [s[0] for s in non_empty]
+        for ev_off, ev_width in sorted(evidence.items()):
+            idx = bisect_right(starts, ev_off) - 1
+            if idx < 0 or ev_off >= non_empty[idx][1]:
+                findings.append({"offset": ev_off, "evidenced_width": ev_width, "issue": "missing"})
+                continue
+            _start, end, cover = non_empty[idx]
+            if ev_off + ev_width > end:
+                findings.append(
+                    {
+                        "offset": ev_off,
+                        "evidenced_width": ev_width,
+                        "issue": "width",
+                        "field": cover,
+                    }
+                )
+        return findings
+
     for ev_off, ev_width in sorted(evidence.items()):
-        cover = next(
-            (name for start, end, name in spans if start <= ev_off < end),
+        match = next(
+            ((start, end, name) for start, end, name in spans if start <= ev_off < end),
             None,
         )
-        if cover is None:
+        if match is None:
             findings.append({"offset": ev_off, "evidenced_width": ev_width, "issue": "missing"})
             continue
-        start = next(s for s, _e, n in spans if n == cover)
-        covered = next(e for s, e, n in spans if n == cover) - start
-        if ev_off + ev_width > start + covered:
+        _start, end, cover = match
+        if ev_off + ev_width > end:
             findings.append(
                 {
                     "offset": ev_off,

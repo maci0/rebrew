@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass
 lazy import hashlib
 lazy import itertools
@@ -37,7 +38,9 @@ lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
     atomic_write_bytes,
     detect_source_encoding,
+    file_bytes_equal,
     is_safe_c_ident,
+    resolved_path,
     run_process_group,
 )
 lazy from rebrew.workspace import read_config, targets_table
@@ -773,22 +776,36 @@ def _plan(
     sites = constants or array_bounds
     names = _constant_sites(raw, sites) if sites else None
     contexts: dict[tuple[str, ...], set[str]] = {}
-    resolved_source = source.resolve()
+    resolved_source = resolved_path(source)
+    # One resolve per config root, not one per (config, root) inside the
+    # generator re-evaluated per element; roots repeat across configs only
+    # via shared_dir, so cache by path.
+    _resolved_roots: dict[Path, Path] = {}
+
+    def _resolve_root(path: Path) -> Path:
+        hit = _resolved_roots.get(path)
+        if hit is None:
+            hit = resolved_path(path)
+            _resolved_roots[path] = hit
+        return hit
+
     for cfg in configs:
         module = target_module(cfg)
         roots = [cfg.reversed_dir, *([cfg.shared_dir] if cfg.shared_dir is not None else [])]
         selected = (
-            [source]
-            if any(resolved_source.is_relative_to(path.resolve()) for path in roots)
-            else []
+            [source] if any(resolved_source.is_relative_to(_resolve_root(p)) for p in roots) else []
         )
         files, _ = collect_target_sources(cfg, module, sources=selected)
-        if resolved_source not in {file.resolve() for file in files}:
+        # Membership against the returned list (usually 0/1 files here) via
+        # any() avoids resolving every file to build a set discarded at once.
+        if not any(resolved_source == resolved_path(file) for file in files):
             continue
         rel = identity_file(source, cfg.metadata_dir)
         rows = [
             row
-            for (owner, _), row in load_metadata(cfg.metadata_dir, deepcopy=False).items()
+            for (owner, _), row in load_metadata(
+                cfg.metadata_dir, deepcopy=False, slim=True
+            ).items()
             if owner == module and row.get("file") == rel
         ]
         overrides = {
@@ -1013,8 +1030,9 @@ def _review(
     project = require_config(json_mode=json_output)
     applied = False
     try:
-        source = source.resolve()
-        if not source.is_relative_to(project.root.resolve()) or source.suffix.lower() != ".c":
+        source = resolved_path(source)
+        resolved_root = resolved_path(project.root)
+        if not source.is_relative_to(resolved_root) or source.suffix.lower() != ".c":
             raise ValueError("select a project-local .c file")
         if copies and (expected_digest is not None or constants or array_bounds or link_check):
             raise ValueError("--copies is a standalone report and cannot be applied")
@@ -1047,7 +1065,7 @@ def _review(
             policy = b"\0verify" if verify else b""
             if simplify:
                 inputs = {
-                    "source": source.relative_to(project.root.resolve()).as_posix(),
+                    "source": source.relative_to(resolved_root).as_posix(),
                     "compiler_contexts": [list(flags) for flags in plan.contexts],
                     "functions": sorted((target, symbol) for _, target, symbol in plan.required),
                 }
@@ -1058,7 +1076,7 @@ def _review(
                 policy += json.dumps((str(linked[0]), linked[1])).encode("utf-8")
             digest = hashlib.sha256(raw + b"\0" + candidate + b"\0" + ids + policy).hexdigest()
             if expected_digest is not None and not (dry_run or check):
-                if expected_digest != digest or source.read_bytes() != raw:
+                if expected_digest != digest or not file_bytes_equal(source, raw):
                     raise ValueError("review input or candidate changed")
                 if headers is not None:
                     headers.verify()
@@ -1074,9 +1092,16 @@ def _review(
                 elif edits:
                     atomic_write_bytes(source, candidate, mode=source.stat().st_mode & 0o777)
                 applied = bool(edits)
+        # Line numbers: one newline-offset scan answers every cast/copy
+        # instead of rescanning ``raw`` from byte zero per item.
+        newline_offsets = [i for i, byte in enumerate(raw) if byte == 0x0A]
+
+        def _line_at(offset: int) -> int:
+            return bisect_left(newline_offsets, offset) + 1
+
         items = [
             {
-                "line": raw.count(b"\n", 0, cast.start) + 1,
+                "line": _line_at(cast.start),
                 "offset": cast.start,
                 "reason": cast.reason,
                 **({"function": cast.function} if cast.function else {}),
@@ -1087,8 +1112,8 @@ def _review(
         if copies:
             items = [
                 {
-                    "line": raw.count(b"\n", 0, copy.declaration) + 1,
-                    "use_line": raw.count(b"\n", 0, copy.use) + 1,
+                    "line": _line_at(copy.declaration),
+                    "use_line": _line_at(copy.use),
                     "name": copy.name,
                     "source_name": copy.original,
                     "reason": "single-read local copy",
@@ -1097,7 +1122,7 @@ def _review(
             ]
         diff = rewrite_diff(
             source,
-            project.root.resolve(),
+            resolved_root,
             raw.decode(encoding, errors="backslashreplace"),
             candidate.decode(encoding, errors="backslashreplace"),
         )

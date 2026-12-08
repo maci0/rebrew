@@ -27,10 +27,13 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    page_truncated,
     parse_va,
+    print_report,
     require_config,
     require_non_negative,
     select_output_fields,
+    truncated_notice,
 )
 lazy from rebrew.metadata.functions import (
     LIBRARY_METADATA_FILE,
@@ -47,6 +50,8 @@ lazy from rebrew.metadata.storage import (
     project_metadata_stores,
 )
 lazy from rebrew.workspace.config import walk_up_to_root
+
+_NON_IDENT_RE = re.compile(r"[^0-9A-Za-z_]+")
 
 app = typer.Typer(
     help="Identify libraries, compare code, and manage source providers and compiler settings.",
@@ -191,7 +196,12 @@ def bind_source_cmd(
     from rebrew.config import target_module
     from rebrew.metadata.binding_history import change_source_binding, retired_binding
     from rebrew.metadata.bindings import derive_c_symbol, library_bindings_for_file
-    from rebrew.metadata.functions import get_entry, record_function_identity, record_function_rows
+    from rebrew.metadata.functions import (
+        get_entry,
+        load_metadata,
+        record_function_identity,
+        record_function_rows,
+    )
     from rebrew.metadata.storage import input_digest
     from rebrew.source.binding import has_unique_source_definition, supported_decorated_signature
     from rebrew.source.discovery import iter_library_headers
@@ -203,10 +213,17 @@ def bind_source_cmd(
     store = metadata_store(cfg.metadata_dir / METADATA_FILENAME)
     digest = store.digest()
     target_module_name = preset_module_key(target_module(cfg))
+    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
     known = any(
         entry.va == address and preset_module_key(entry.module or "") == target_module_name
         for header in iter_library_headers(cfg.reversed_dir, cfg)
-        for entry in library_bindings_for_file(header, metadata_dir=cfg.metadata_dir)
+        for entry in library_bindings_for_file(
+            header,
+            metadata_dir=cfg.metadata_dir,
+            function_entries=function_entries,
+            inventory_only=True,
+            project_root=getattr(cfg, "root", None),
+        )
     )
     existing = get_entry(cfg.metadata_dir, address, target_module(cfg))
     known = known or existing.get("kind") == "LIBRARY"
@@ -397,10 +414,7 @@ def review_native_cmd(
         )
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    if json_output:
-        json_print(report)
-    else:
-        console.print(report)
+    print_report(report, json_output=json_output)
 
 
 def _resolve_root(dir_arg: str | None) -> Path:
@@ -500,7 +514,7 @@ def list_cmd(
             }
         )
     page = found[offset : offset + limit if limit is not None else None]
-    truncated = len(found) - offset - len(page) > 0
+    truncated = page_truncated(len(found), offset, len(page))
     if json_output:
         rendered = (
             page if selected is None else [{key: row[key] for key in selected} for row in page]
@@ -520,8 +534,9 @@ def list_cmd(
         return
     if truncated:
         console.print(
-            f"[dim]showing {len(page)} of {len(found)} (offset {offset}, limit {limit}); "
-            "increase --limit or omit it for all[/dim]"
+            truncated_notice(
+                len(page), len(found), offset, limit, hint="increase --limit or omit it for all"
+            )
         )
     for lib in page:
         tc = lib["toolchain"] or "(inherit)"
@@ -681,7 +696,7 @@ def _safe_library_name(symbol: str) -> str:
     have no C identifier form. The native symbol stays exact in ``symbol``; the
     display name keeps every alphanumeric run so the row stays a valid identity.
     """
-    name = re.sub(r"[^0-9A-Za-z_]+", "_", symbol).strip("_")
+    name = _NON_IDENT_RE.sub("_", symbol).strip("_")
     if not name:
         name = "library_symbol"
     if not (name[0].isalpha() or name[0] == "_"):

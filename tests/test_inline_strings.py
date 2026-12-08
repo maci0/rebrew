@@ -1,6 +1,7 @@
 """Tests for rebrew source inline-strings (string-literal global materialization)."""
 
 import re
+from typing import Any
 lazy from pathlib import Path
 
 import pytest
@@ -530,6 +531,20 @@ class TestGLiteralNames:
         assert isinstance(skipped, dict)
         assert "g_6a8428" in skipped
 
+    def test_row_recorded_for_a_file_differing_in_case_is_not_applied(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        src = self._project(tmp_path, monkeypatch)
+        a = src / "game.c"
+        text = "extern char g_6a8428[];\n/* ADDRESS: TEST 0x1000 */\nint f(void) { return g_6a8428[0]; }\n"
+        write_source(
+            a, text, encoding="utf-8", metadata_fields={"TEST.0x1000": {"kind": "FUNCTION"}}
+        )
+        self._set_row(tmp_path, "TEST", 0x10027000, "g_6a8428", 6, file="src/Game.c")
+        payload = self._run()
+        assert payload["inlined"] == 0, payload
+        assert a.read_text(encoding="utf-8") == text
+
 
 class TestNamedMode:
     """``--named`` inlines same-file ``char s_x[] = "...";`` definitions."""
@@ -693,6 +708,86 @@ class TestNamedMode:
         assert row["storage_kind"] == "literal"
         assert row["updated_by"] == "inline-strings"
 
+    def test_concurrent_writer_waits_for_the_lock(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A lock-respecting edit landing mid-scan is queued, not overwritten.
+
+        ``inline_named_strings`` reads the owner, decides from the other
+        sources, then replaces the owner file whole.  Without the
+        project lock the ``--named`` driver held across that sequence, a
+        second writer could land between the read and the replace and
+        its edit would vanish under the rename built from older bytes.
+        """
+        import threading
+        import time
+        from types import SimpleNamespace
+
+        from thread_util import join_all
+
+        from rebrew.metadata.locking import file_transaction
+        from rebrew.source import inline_strings
+
+        self._project(tmp_path, monkeypatch)
+        src = tmp_path / "src"
+        a = src / "a.c"
+        a.write_text('char s_x[] = "x";\nint f(void) { return s_x[0]; }\n', encoding="utf-8")
+        other = src / "other.c"
+        other.write_text("int g(void) { return 1; }\n", encoding="utf-8")
+
+        real_text = inline_strings._OtherSourceCache.text
+        reached_scan = threading.Event()
+        release_scan = threading.Event()
+
+        def slow_text(cache: Any, path: Path) -> str:
+            result = real_text(cache, path)
+            if not reached_scan.is_set():
+                reached_scan.set()
+                release_scan.wait(timeout=10)
+            return result
+
+        monkeypatch.setattr(inline_strings._OtherSourceCache, "text", slow_text)
+        cfg = SimpleNamespace(root=tmp_path, metadata_dir=tmp_path)
+        errors: list[BaseException] = []
+
+        def run_named() -> None:
+            try:
+                inline_strings._run_named(cfg, [a], [other], "s_", False, True)
+            except BaseException as exc:  # failure surfaces via errors below
+                errors.append(exc)
+
+        def competitor() -> None:
+            try:
+                with file_transaction(tmp_path, "rebrew-project.toml"):
+                    a.write_text(
+                        a.read_text(encoding="utf-8") + "int rival(void) { return 42; }\n",
+                        encoding="utf-8",
+                    )
+            except BaseException as exc:
+                errors.append(exc)
+
+        driver = threading.Thread(target=run_named, name="named-driver")
+        rival = threading.Thread(target=competitor, name="rival-writer")
+        driver.start()
+        try:
+            assert reached_scan.wait(timeout=10)
+            rival.start()
+            # Bounded poll, not a sleep-assert: the rival must still be
+            # queued on the lock while the driver holds it mid-scan.
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and not rival.is_alive():
+                time.sleep(0.01)
+            assert rival.is_alive()
+        finally:
+            release_scan.set()
+            join_all([driver])
+            if rival.is_alive():
+                join_all([rival])
+        assert errors == []
+        assert a.read_text(encoding="utf-8") == (
+            'int f(void) { return "x"[0]; }\nint rival(void) { return 42; }\n'
+        )
+
 
 class TestNamedScanBudget:
     def test_other_source_parsed_once_and_next_call_sees_edits(
@@ -728,19 +823,22 @@ class TestNamedScanBudget:
             'char s_a[] = "a"; char s_b[] = "b";\nint f(void) { return s_a[0] + s_b[0]; }\n'
         )
         other = tmp_path / "other.c"
-        from rebrew.utils import read_source_text
+        other.write_text("/* s_a s_b */\n")
 
-        read = read_source_text
-        calls = 0
+        parse = inline_strings._parse_source
+        parses = 0
 
-        def changing_read(path: Path) -> tuple[str, str]:
-            nonlocal calls
-            if path == other:
-                calls += 1
-                return ("/* s_a s_b */" if calls == 1 else "#define EXTERNAL s_b\n", "utf-8")
-            return read(path)
+        def editing_parse(text: str, prefix: str) -> tuple[object, object]:
+            nonlocal parses
+            result = parse(text, prefix)
+            parses += 1
+            if parses == 2:
+                # Real edit landing mid-scan, after `other` was parsed for
+                # s_a: the stat-validated cache must re-read it for s_b.
+                other.write_text("#define EXTERNAL s_b\n")
+            return result
 
-        monkeypatch.setattr(inline_strings, "read_source_text", changing_read)
+        monkeypatch.setattr(inline_strings, "_parse_source", editing_parse)
         result = inline_strings.inline_named_strings(source, "s_", [other], True)
         assert result.inlined == {"s_a": 1}
         assert result.skipped == {"s_b": f"used from {other}"}
@@ -793,7 +891,6 @@ class TestOccurrenceIndex:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from rebrew.source import inline_strings
-        from rebrew.utils import read_source_text
 
         source = tmp_path / "owner.c"
         source.write_text(
@@ -802,16 +899,63 @@ class TestOccurrenceIndex:
             )
         )
         other = tmp_path / "other.c"
-        reads = 0
+        other.write_text("/* s_0 s_1 s_2 s_3 */\n")
 
-        def changing_read(path: Path) -> tuple[str, str]:
-            nonlocal reads
-            if path == other:
-                reads += 1
-                return ("/* s_0 s_1 s_2 s_3 */" if reads < 4 else "#define X s_3\n", "utf-8")
-            return read_source_text(path)
+        parse = inline_strings._parse_source
+        parses = 0
 
-        monkeypatch.setattr(inline_strings, "read_source_text", changing_read)
+        def editing_parse(text: str, prefix: str) -> tuple[object, object]:
+            nonlocal parses
+            result = parse(text, prefix)
+            parses += 1
+            if parses == 2:
+                # Real edit mid-scan, after `other` was parsed once; stat
+                # validation must re-read it before s_3, not reuse text.
+                other.write_text("#define X s_3\n")
+            return result
+
+        monkeypatch.setattr(inline_strings, "_parse_source", editing_parse)
         result = inline_strings.inline_named_strings(source, "s_", [other], True)
         assert result.inlined == {"s_0": 1, "s_1": 1, "s_2": 1}
         assert result.skipped == {"s_3": f"used from {other}"}
+
+
+class TestOtherSourceCacheConcurrent:
+    def test_shared_cache_survives_concurrent_readers(self, tmp_path: Path) -> None:
+        """One cache shared by handler threads: no KeyError, no char drift.
+
+        The unlocked LRU move-to-end/evict and the unsynchronized lazy
+        ``code_counts`` build raised ``KeyError`` and corrupted the
+        ``_chars`` accounting when threads interleaved (free-threaded
+        builds expose the ``+=`` races directly).
+        """
+        import threading
+
+        from thread_util import join_all
+
+        from rebrew.source import inline_strings
+
+        files = []
+        for i in range(8):
+            f = tmp_path / f"f{i}.c"
+            f.write_text("int g_foo_1;\nint x = g_foo_1 + g_foo_1;\n" * 50, encoding="utf-8")
+            files.append(f)
+        cache = inline_strings._OtherSourceCache("g_")
+        errors: list[BaseException] = []
+
+        def worker(index: int) -> None:
+            try:
+                for _ in range(30):
+                    for f in files:
+                        parsed = cache.parsed(f, cache.text(f))
+                        assert inline_strings._code_occurrences(parsed, "g_foo_1") == 150
+                    cache.invalidate(files[index % len(files)])
+            except BaseException as exc:  # surfaced via errors below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        join_all(threads)
+        assert errors == []
+        assert cache._chars == sum(len(e.text) for e in cache._entries.values())

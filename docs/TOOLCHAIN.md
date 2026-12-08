@@ -1,7 +1,7 @@
 # Toolchain & Environment
 
 `rebrew toolchain list` lists profiles, including plugins. In a contributor
-checkout, use `uv run --frozen rebrew toolchain list`.
+checkout, use `uv run --frozen --managed-python --python 3.15.2 rebrew toolchain list`.
 See the [vendored manifest](../src/rebrew/compiler/toolchains.json) for packaged
 profiles and image pins.
 
@@ -207,9 +207,10 @@ rest of the matrix (GCC built from the GNU source tarball, Clang from LLVM's
 prebuilt release, MinGW-w64 from the mingw-builds release, Watcom from its
 snapshot), so a compile needs no host toolchain. Only a plugin toolchain
 registered without an `image` runs as a host binary, with only `PATH`, `HOME`,
-`TMPDIR`, `TEMP` and `TMP` from the host environment, plus `SOURCE_DATE_EPOCH`
-and `TZ=UTC0` when an epoch is set; variables such as `CPATH`, `CL` or `INCLUDE`
-would change the object without changing its cache key. See ADR 015.
+`TMPDIR`, `TEMP` and `TMP` from the host environment, plus `LC_ALL=C` and
+`TZ=UTC0` always, and `SOURCE_DATE_EPOCH` when an epoch is set (image-backed
+compiles pin the same `LC_ALL`/`TZ` pair); variables such as `CPATH`, `CL` or
+`INCLUDE` would change the object without changing its cache key. See ADR 015.
 
 ---
 
@@ -559,29 +560,29 @@ The configured execution backend and its profile restrictions still apply.
 `rebrew toolchain` (see [CLI.md](CLI.md)) manages compiler toolchains
 through a uniform abstraction (`rebrew.compiler.toolchain`), modeled on Godbolt's
 Compiler Explorer convention: **one container image per toolchain-version**,
-with the compiler behind a wrapper inside the image. **Every shipped toolchain
-is image-backed**: its image supplies Wine, DOSBox or a native Linux compiler.
-Docker is the default local backend; select Podman or, for supported 32-bit
-MSVC/Wine profiles, [experimental unshare](#experimental-unshare-backend)
-through `execution_backend`. There is no host Wine/wibo/DOSBox fallback; a
-missing image is a hard error (run `rebrew toolchain build <name>` or
-`rebrew toolchain pull <name>`). A plugin toolchain registered without an image
-executes its vendored binary directly; no PATH lookup is used. The image build source (Dockerfiles,
+with the compiler behind a wrapper inside the image. All 346 shipped
+toolchains are image-backed: each image supplies Wine, DOSBox, or a native
+Linux compiler (see `rebrew toolchain list`). Docker is the default local
+backend; select Podman or, for supported 32-bit MSVC/Wine profiles,
+[experimental unshare](#experimental-unshare-backend) through
+`execution_backend`. There is no host Wine/wibo/DOSBox fallback for shipped
+profiles; a missing image is a hard error (run `rebrew toolchain build <name>`
+or `rebrew toolchain pull <name>`). A plugin toolchain registered without an
+image executes its vendored binary directly; no PATH lookup is used. The image build source (Dockerfiles,
 wrappers, the shared `base`) lives in the standalone **recompile-toolchains**
 checkout: the sibling repo (overridable via `REBREW_TOOLCHAINS_DIR`),
 and `rebrew toolchain build` and `rebrew toolchain vendor` read it from there.
 
-`rebrew toolchain list` is the inventory (`--json` adds each profile's image,
-runtime and flag style). Notes on the families documented here:
+`rebrew toolchain list` is the inventory (`--json` adds image, runtime, and
+flag style per profile). Notes on the families documented here:
 
 - `msvc-6.0`: image `rebrew/msvc:6.0-win32`, MSVC 6.0 under wine from the
   sha256-pinned archaic-msvc `msvc600` tarball, CL.EXE 12.00.8168.
-- The **MSVC 1.0–11.0 examples** ([matrix below](#the-msvc-10110-matrix)):
-  the table lists selected classic-line profiles;
-  the registry also includes variants such as `msvc-6.0-sp5-pp` and
-  newer profiles such as `msvc-12.0-u4`. Each image
-  `rebrew/msvc:<version>-<arch>` and its `rebrew toolchain vendor` source
-  tree use the same SHA-256-pinned source archive.
+- The **MSVC 1.0–11.0 examples** ([matrix below](#the-msvc-10110-matrix))
+  list selected classic-line profiles; the registry also includes variants
+  such as `msvc-6.0-sp5-pp` and newer profiles such as `msvc-12.0-u4`. Each
+  image `rebrew/msvc:<version>-<arch>` and its `rebrew toolchain vendor`
+  source tree use the same SHA-256-pinned source archive.
 - `msvc-1.52`: see [16-bit Windows NE builds](#16-bit-windows-ne-binaries-native-parsing--disassembly--byte-matching).
 - `delphi-1.0`: DOSBox; image `rebrew/delphi:1.0-win16`; a containerized
   compile produces a genuine NE 6.01 executable.
@@ -590,8 +591,8 @@ runtime and flag style). Notes on the families documented here:
   Windows PE binary, so the image's wrapper runs it under wine.
 - `gcc-*` and `clang-*` ELF images: see [ELF/x86_64 profiles](#elfx86_64-profiles).
 - `watcom-2.0-win32`: Open Watcom 2.0 x86 32-bit; image
-  `rebrew/watcom:2.0-win32`. In a prior comparison, the container and host
-  paths produced the same object and relocations. `watcom-2.0-win16` is Open
+  `rebrew/watcom:2.0-win32` (native Linux `wcc386`; the image path is the
+  compile path). `watcom-2.0-win16` is Open
   Watcom 2.0 `wcc`,
   16-bit DOS; image `rebrew/watcom:2.0-win16`, the compiler running natively
   inside it. This pair pins `2026-09-01-Build`. The corresponding
@@ -600,14 +601,13 @@ runtime and flag style). Notes on the families documented here:
 - `borland-5.5`: Borland C++ 5.5 free command-line tools under wine; image
   `rebrew/borland:5.5-win32`; bcc32 emits OMF objects that parse via
   objconv; vendored from the archive.org `BorlandC55` item.
-- `borland-3.1`: Turbo C++ 3.1, 16-bit DOS under DOSBox via
-  `rebrew.compiler.tc16`; image `rebrew/borland:3.1-win16`; TCC.EXE produces
+- `borland-3.1`: Turbo C++ 3.1, 16-bit DOS under DOSBox in image
+  `rebrew/borland:3.1-win16`; TCC.EXE produces
   Borland 16-bit OMF that parses via `rebrew.formats.omf16`; vendored from the
   archive.org `turboc3.1_202112` item (the classic DOS-game compiler, e.g. id
   Software's early titles); `compile_and_compare` returns EXACT against a
   TCC-built object.
-- `borland-2.0`: Turbo C 2.0, 16-bit DOS under DOSBox via the same
-  `rebrew.compiler.tc16` module with `version="2.0"`; tree
+- `borland-2.0`: Turbo C 2.0, 16-bit DOS under DOSBox; tree
   `recompile-toolchains/borland/2.0-win16` assembled from the archive.org
   `turboc20` floppies; image `rebrew/borland:2.0-win16`, in the smoke gate.
   diec reports this 1988/89 compiler as "Borland C/C++ 1991". C89-strict: it
@@ -620,9 +620,8 @@ runtime and flag style). Notes on the families documented here:
 
 **Every registry toolchain with a pinned source has a verified containerized
 path.** The compile pipeline has no fallback to host-installed Wine/DOSBox;
-unshare uses the admitted image filesystem. Only the standalone
-`rebrew.compiler.msvc16`/`rebrew.compiler.tc16` 16-bit DOSBox drivers retain legacy
-sandbox helpers. The Delphi whole-program API requires an image.
+unshare uses the admitted image filesystem. The Delphi whole-program API
+requires an image.
 `rebrew toolchain smoke` gates byte-reproducibility for every image-backed
 profile with a golden object hash. The pre-ANSI `msc-3.0` and `msc-4.0`
 compile a K&R form of the smoke source (`kr.c`).
@@ -690,7 +689,10 @@ without ambiguity.
 
 **Base images.** `rebrew toolchain build` resolves the Dockerfile's `FROM`,
 including a default `ARG BASE_IMAGE`, and builds local Rebrew bases oldest
-first. `rebrew/base:1.0` supplies Wine, Wine32, DOSBox, download tools, and
+first. A `rebrew/` base with no Dockerfile in the checkout must already be
+present locally; the build refuses rather than pull it under that tag.
+`docker build --pull` is a boolean, so the build passes no pull flag.
+`rebrew/base:1.0` supplies Wine, Wine32, DOSBox, download tools, and
 `WINEDEBUG=-all`, `WINEPREFIX=/opt/wineprefix`, and `SDL_VIDEODRIVER=dummy`.
 Toolchain images add their compiler and wrapper. Vendored files live at the
 version directory's top level so the host and image share the layout.
@@ -810,10 +812,6 @@ byte-identical.  Two layout rules apply during assembly:
   decomp.me mirrors (flat `Bin/Include`, no `Lib`) are compile-only:
   `rebrew doctor` warns about the missing lib path, which is expected and
   harmless for `/c` object builds.
-- **The vendored tree backs the host-side 16-bit path**: outside the
-  docker flow, `rebrew.compiler.tc16`/`rebrew.compiler.msvc16` symlink
-  `source/BIN|INCLUDE|LIB` into a DOSBox sandbox (research/tests; the
-  docker images build from the same tarball, byte-identical).
 
 ### Toolchain Detection (doctor alignment check)
 
@@ -1057,7 +1055,9 @@ classic 16-bit profiles use the `archaic-toolchains` archives described under
 sources its `toolchain build`/`vendor` from a checkout of that repo: the
 sibling directory by default, overridable via `REBREW_TOOLCHAINS_DIR` (a
 missing checkout errors with
-`git clone https://github.com/maci0/recompile-toolchains ../recompile-toolchains`).
+`git clone https://github.com/maci0/recompile-toolchains ../recompile-toolchains`;
+a git checkout not at the vendored release tag `v<TOOLCHAINS_RELEASE>` is
+refused until checked out at that tag).
 Any tool (e.g. a `recompile`-style compiler-as-a-service) can build or
 pull these images without rebrew itself.
 
@@ -1116,7 +1116,7 @@ Notes:
   `microsoft-visual-studio-6-sp4-x05-78387-x05-78367d1-2000-microsoft-cd`,
   part numbers X05-78387 / X05-78367D1): its `vc98/bin/cl.exe` is exactly
   12.00.8804, the same binary SP4/SP5/SP6 carry (sha `1bf99f20…`).
-- **SP1/SP2/SP4 profiles**: SP1/SP2/SP3 changed no compiler binaries and no
+- **SP1/SP2/SP3 profiles**: SP1/SP2/SP3 changed no compiler binaries and no
   include headers (verified from the official SP2 disc payload); the delta
   is CRT/MFC sources+libs and the runtime DLLs.  `msvc-6.0-sp1` and
   `msvc-6.0-sp2` thus share msvc-6.0's byte-identical smoke object; the
@@ -1207,8 +1207,8 @@ Two consequences:
   just the seven table rows, add
   `--exclude-toolchains msvc-6.0-sp5-crt,msvc-6.0-sp5-pp,msvc-6.0-win9x`
   and compare their reported `bytes` counts for the same seed.
-- **CRT and code generation.** In those builds, the 8168 profiles with a
-  `LIBCMT.LIB` shared one copy. SP4, SP5, and SP6 each had a different one,
+- **CRT and code generation.** In those builds, the 8168 (RTM..SP3) profiles
+  with a `LIBCMT.LIB` shared one copy. SP4, SP5, and SP6 each had a different one,
   including differences in the CRT small-block-heap family (`___sbh_*`,
   `___old_sbh_*`). In a sweep of a target's near-miss functions, the seven
   builds produced byte-identical objects for all but one function,
@@ -1301,9 +1301,7 @@ and Delphi 1.0 applications with an MZ stub and `NE` header.
    back to RTL string evidence when segments are absent.
 6. **16-bit compilation and byte matching.** `msvc-1.52` runs the Phar Lap
    TNT DOS-extender compiler under DOSBox in `rebrew/msvc:1.52-win16`. The
-   `cl16` wrapper accepts a source argument and supplies `/nologo /c`. The
-   vendored `recompile-toolchains/msvc/1.52-win16` tree also supports the
-   standalone `rebrew.compiler.msvc16` driver via `rebrew.compiler.dosbox`.
+   `cl16` wrapper accepts a source argument and supplies `/nologo /c`.
    `rebrew test`, `rebrew verify`, and `rebrew match flags` support the C89
    objects it emits. The flag sweep covers 75 targeted combinations,
    including memory models `/AS /AM /AC /AL`. `msvc-4.2` emits i386 COFF
@@ -1455,6 +1453,8 @@ layout equality. Remote recompile services do not inherit this local clock.
 
 `rebrew build cmake-toolchain` resolves Rebrew again on each configure, discarding
 an old `_REBREW_EXECUTABLE` cache entry. Set the `REBREW_EXECUTABLE` environment
-variable to an existing absolute executable path to select a specific install.
-Regenerate older toolchain files and reconfigure after moving a uv environment;
-already-generated build recipes retain their configured executable until then.
+variable to an existing absolute executable path to select a specific install;
+without it the toolchain takes the first `rebrew` on `PATH` and refuses a
+resolution that is not an existing absolute file. Regenerate older toolchain
+files and reconfigure after moving a uv environment; already-generated build
+recipes retain their configured executable until then.

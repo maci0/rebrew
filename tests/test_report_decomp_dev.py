@@ -50,7 +50,9 @@ class TestDecompDevReport:
         monkeypatch.setattr(
             report,
             "iter_source_bindings",
-            lambda sources, target=None, metadata_dir=None, project_root=None: [(src_file, annos)],
+            lambda sources, target=None, metadata_dir=None, project_root=None, inventory_only=False, skip_contradicted=False, include_evidence=True: [
+                (src_file, annos)
+            ],
         )
         monkeypatch.setattr("rebrew.binary.sections.get_text_section_size", lambda _p: 0x1000)
         monkeypatch.setattr("rebrew.verify.cache.load_verify_cache", lambda _p, _c: None)
@@ -224,6 +226,28 @@ class TestDecompDevReport:
         assert doc["units"][0]["measures"]["fuzzy_match_percent"] == 99.99
         assert doc["measures"]["fuzzy_match_percent"] == 99.99
 
+    def test_fuzzy_percent_huge_annotation_size_is_exact(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A corrupt huge-int SIZE must not OverflowError the fuzzy totals."""
+        annos = [_fake_ann(0x1000, 10**400, "huge_fn", "NEAR_MATCHING")]
+        self._setup(tmp_path, monkeypatch, annos)
+        self._mock_progress(
+            monkeypatch, total_functions=1, status_counts={}, total_text_bytes=10**400
+        )
+
+        class _Entry:
+            match_percent = 50.0
+
+        class _Cache:
+            entries: ClassVar[dict] = {0x1000: _Entry()}
+
+        monkeypatch.setattr("rebrew.verify.cache.load_verify_cache", lambda _p, _c: _Cache())
+        out = tmp_path / "report.json"
+        report.generate_decomp_dev_report(_cfg(tmp_path), out)
+        doc = json.loads(out.read_text(encoding="utf-8"))
+        assert doc["units"][0]["measures"]["fuzzy_match_percent"] == 50.0
+
     def test_fuzzy_percent_cannot_exceed_100(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -276,7 +300,7 @@ class TestDecompDevDataMeasure:
         monkeypatch.setattr(
             report,
             "iter_source_bindings",
-            lambda sources, target=None, metadata_dir=None, project_root=None: [
+            lambda sources, target=None, metadata_dir=None, project_root=None, inventory_only=False, skip_contradicted=False, include_evidence=True: [
                 (src_file, [_fake_ann(0x1000, 64, "f", "EXACT")])
             ],
         )

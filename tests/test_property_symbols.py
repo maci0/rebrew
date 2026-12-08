@@ -50,7 +50,7 @@ def _proc_dump(draw: st.DrawFn) -> tuple[str, list[str]]:
 class TestPdbInfoFuzz:
     @settings(max_examples=300, deadline=None)
     @given(st.text(max_size=600))
-    def test_parse_procs_arbitrary_text(self, text: str) -> None:
+    def test_parse_procs_arbitrary_text(self, text: str) -> None:  # type: ignore[misc]
         procs = _parse_procs(text)
         assert len(procs) <= 500
         for entry in procs:
@@ -58,13 +58,13 @@ class TestPdbInfoFuzz:
 
     @settings(max_examples=200, deadline=None)
     @given(_proc_dump())
-    def test_parse_procs_recovers_names_in_order(self, dump: tuple[str, list[str]]) -> None:
+    def test_parse_procs_recovers_names_in_order(self, dump: tuple[str, list[str]]) -> None:  # type: ignore[misc]
         text, names = dump
         assert [e["name"] for e in _parse_procs(text)] == names
 
     @settings(max_examples=300, deadline=None)
     @given(st.text(max_size=600))
-    def test_parse_compile3_arbitrary_text(self, text: str) -> None:
+    def test_parse_compile3_arbitrary_text(self, text: str) -> None:  # type: ignore[misc]
         frontend, backend, flags = _parse_compile3(text)
         assert "\n" not in frontend and "\n" not in backend
         for tok in flags:
@@ -78,7 +78,7 @@ class TestPdbInfoFuzz:
         ),
         st.sampled_from([" ", " | "]),
     )
-    def test_parse_compile3_flag_round_trip(self, flags: list[str], sep: str) -> None:
+    def test_parse_compile3_flag_round_trip(self, flags: list[str], sep: str) -> None:  # type: ignore[misc]
         if [f.lower() for f in flags] == ["none"]:
             flags = ["/O2"]
         text = (

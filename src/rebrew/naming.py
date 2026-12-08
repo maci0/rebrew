@@ -9,7 +9,7 @@ Shared by ``rebrew.skeleton`` and ``rebrew.todo`` to avoid circular imports.
 
 import functools
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 lazy import bisect
 lazy import unicodedata
 lazy from collections.abc import Iterable, Mapping, Sequence
@@ -28,7 +28,6 @@ lazy from rebrew.metadata.bindings import (
     iter_source_bindings,
     library_bindings_for_file,
     min_valid_va_for,
-    read_source_bindings,
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, source_exts
 lazy from rebrew.utils import (
@@ -58,6 +57,10 @@ _SEH_FS = bytes([0x64, 0xA1, 0x00, 0x00, 0x00, 0x00])
 # Pre-compiled regex for sanitize_name (used in loops by todo/skeleton).
 _SANITIZE_NON_ALNUM_RE = re.compile(r"[^a-zA-Z0-9_]")
 _SANITIZE_MULTI_UNDERSCORE_RE = re.compile(r"_+")
+
+
+def _blocker_delta_text(delta: int | None) -> str:
+    return str(delta) if delta is not None else ""
 
 
 def avoid_windows_reserved(name: str) -> str:
@@ -186,6 +189,19 @@ def normalize_name(name: str) -> str:
 _DELTA_PATTERN_DIFF = re.compile(r"(\d+)\s*B?\s*(?:byte[s]?)?\s*diff", re.IGNORECASE)
 # Matches: "XB vs YB" → delta = abs(X - Y)
 _DELTA_PATTERN_VS = re.compile(r"(\d+)\s*B\s*vs\s*(\d+)\s*B", re.IGNORECASE)
+#: A byte delta past 2**63 names no real function extent; checking digit
+#: count first keeps ``int()`` off unbounded strings (conversion raises past
+#: the interpreter limit on a hand-edited blocker annotation).
+_MAX_DELTA = 2**63 - 1
+_MAX_DELTA_DIGITS = len(str(_MAX_DELTA))
+
+
+def _bounded_int(digits: str) -> int | None:
+    """``int(digits)`` when it fits a signed 64-bit byte count, else None."""
+    if len(digits) > _MAX_DELTA_DIGITS:
+        return None
+    value = int(digits)
+    return value if value <= _MAX_DELTA else None
 
 
 def parse_byte_delta(blocker: str) -> int | None:
@@ -203,11 +219,15 @@ def parse_byte_delta(blocker: str) -> int | None:
 
     m = _DELTA_PATTERN_DIFF.search(blocker)
     if m:
-        return int(m.group(1))
+        return _bounded_int(m.group(1))
 
     m = _DELTA_PATTERN_VS.search(blocker)
     if m:
-        return abs(int(m.group(1)) - int(m.group(2)))
+        left = _bounded_int(m.group(1))
+        right = _bounded_int(m.group(2))
+        if left is None or right is None:
+            return None
+        return abs(left - right)
 
     return None
 
@@ -240,7 +260,6 @@ def estimate_difficulty(
             return 2, f"small {module} function, reference source available"
         return 3, f"{module} function, check reference sources"
 
-    # Standard function
     if size < 80:
         return 1, "tiny function, likely simple getter/setter"
     if size < 150:
@@ -261,6 +280,7 @@ def load_data(
     cfg: ProjectConfig,
     *,
     tree: Sequence[Path] | None = None,
+    metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> tuple[list[FunctionEntry], dict[int, dict[str, str]], dict[int, str]]:
     """Load the active target's function inventory, existing rows, and covered addresses.
 
@@ -278,7 +298,6 @@ def load_data(
     src_dir = Path(cfg.reversed_dir)
     ghidra_json = inventory_path_for(src_dir, cfg)
 
-    # Ghidra functions
     ghidra_funcs = load_function_structure(ghidra_json)
 
     # Inventory views use durable identities; source parsing remains for
@@ -289,9 +308,13 @@ def load_data(
     # answer with a filesystem probe per ancestor on every access.
     metadata_root = cfg.metadata_dir
     module_name = target_module(cfg)
-    from rebrew.metadata.functions import load_metadata
+    if metadata is None:
+        from rebrew.metadata.functions import load_metadata
 
-    metadata = load_metadata(metadata_root, deepcopy=False)
+        metadata = load_metadata(metadata_root, deepcopy=False)
+    source_vas: set[int] = set()
+    target_key = preset_module_key(module_name) if module_name else ""
+    floor = min_valid_va_for(cfg)
     for cfile, entries in iter_source_bindings(
         iter_sources(src_dir, cfg, scanned=tree),
         target=module_name,
@@ -299,12 +322,13 @@ def load_data(
         project_root=getattr(cfg, "root", None),
         inventory_only=True,
         function_entries=metadata,
+        include_evidence=False,
     ):
         rel_name = rel_display_path(cfile, src_dir)
         for entry in entries:
             if entry.is_data:
                 continue
-            if entry.va < min_valid_va_for(cfg):
+            if entry.va < floor:
                 continue
             existing[entry.va] = {
                 "filename": rel_name,
@@ -313,13 +337,13 @@ def load_data(
                 "module": entry.module or "",
                 "kind": entry.kind or "",
                 "blocker": entry.blocker,
-                "blocker_delta": str(entry.blocker_delta)
-                if entry.blocker_delta is not None
-                else "",
+                "blocker_delta": _blocker_delta_text(entry.blocker_delta),
                 "symbol": entry.symbol,
                 "source": entry.source or "",
             }
             covered_vas[entry.va] = rel_name
+            if not target_key or preset_module_key(entry.module or "") == target_key:
+                source_vas.add(entry.va)
 
     # Scan library_*.h files for identified CRT/zlib functions.  A shared tree
     # holds every target's headers, so a library row counts only when its
@@ -335,7 +359,7 @@ def load_data(
             hfile, metadata_dir=metadata_root, function_entries=metadata, inventory_only=True
         )
         for entry in lib_entries:
-            if entry.va < min_valid_va_for(cfg):
+            if entry.va < floor:
                 continue
             if target_module_name and preset_module_key(entry.module or "") not in own_modules:
                 continue
@@ -346,20 +370,20 @@ def load_data(
                 "module": entry.module or "",
                 "kind": entry.kind or "",
                 "blocker": entry.blocker or "",
-                "blocker_delta": str(entry.blocker_delta)
-                if entry.blocker_delta is not None
-                else "",
+                "blocker_delta": _blocker_delta_text(entry.blocker_delta),
                 "symbol": entry.symbol,
                 "source": entry.source or "",
             }
             covered_vas[entry.va] = hfile.name
+            source_vas.discard(entry.va)
 
-    # Managed source bindings can name a .c outside reversed_dir. Keep them
-    # in status/todo without changing FUNCTION vs LIBRARY classification.
+    # Managed source bindings can name a .c outside reversed_dir or override a
+    # migrated library header. Skip VAs already bound from in-tree sources.
     from rebrew.function_providers import compiled_source_annotations
 
-    floor = min_valid_va_for(cfg)
-    for entry in compiled_source_annotations(cfg, metadata=metadata):
+    for entry in compiled_source_annotations(
+        cfg, metadata=metadata, include_evidence=False, skip_vas=source_vas
+    ):
         if entry.va < floor:
             continue
         existing[entry.va] = {
@@ -369,17 +393,18 @@ def load_data(
             "module": entry.module or "",
             "kind": entry.kind,
             "blocker": entry.blocker or "",
-            "blocker_delta": str(entry.blocker_delta) if entry.blocker_delta is not None else "",
+            "blocker_delta": _blocker_delta_text(entry.blocker_delta),
             "symbol": entry.symbol,
             "source": entry.source or "",
         }
         covered_vas[entry.va] = entry.filepath
 
-    from rebrew.verify.hash import current_similarity
+    from rebrew.verify.hash import similarity_checker
 
+    check_similarity = similarity_checker(cfg)
     for va, values in existing.items():
         row = metadata.get((values.get("module", ""), va), {})
-        score = current_similarity(cfg, row)
+        score = check_similarity(row)
         if score is not None:
             values["similarity"] = str(score)
 
@@ -424,9 +449,18 @@ def _clip_to_next_start(funcs: list[FunctionEntry], annotated: Iterable[int]) ->
     annotation.  Summing such sizes counted the neighbour's bytes twice, and
     an unmatched neighbour as matched.
     """
+    import sys
+
     starts = sorted({f.va for f in funcs}.union(annotated))
-    for f in funcs:
-        f.size = clip_span(starts, f.va, max(f.size, 0))
+    if len(funcs) >= 4096 and ("numpy" in sys.modules or len(funcs) >= 100_000):
+        from rebrew.utils import clip_spans_batch
+
+        clipped = clip_spans_batch(starts, [f.va for f in funcs], [max(f.size, 0) for f in funcs])
+        for f, new_size in zip(funcs, clipped, strict=True):
+            f.size = new_size
+    else:
+        for f in funcs:
+            f.size = clip_span(starts, f.va, max(f.size, 0))
 
 
 def inside_annotated_vas(
@@ -440,14 +474,49 @@ def inside_annotated_vas(
     """
     from rebrew.metadata.bindings import span_contains_factory
 
-    inside = span_contains_factory(
-        [
-            (va, va + int(str(info.get("size") or "0")))
-            for va, info in existing.items()
-            if str(info.get("size") or "").strip().isdecimal()
-        ]
-    )
-    return {f.va for f in funcs if f.va not in existing and inside(f.va)}
+    spans = [
+        (va, va + int(s))
+        for va, info in existing.items()
+        if (s := str(info.get("size") or "").strip()).isdecimal()
+    ]
+    if not spans:
+        return set()
+    probes = [f.va for f in funcs if f.va not in existing]
+    if not probes:
+        return set()
+    import sys
+
+    if (
+        len(spans) >= 4096
+        and len(probes) >= 1024
+        and ("numpy" in sys.modules or len(spans) >= 100_000)
+    ):
+        try:
+            import itertools
+
+            import numpy as np
+
+            arr = np.fromiter(
+                itertools.chain.from_iterable(spans), dtype=np.int64, count=2 * len(spans)
+            ).reshape(-1, 2)
+            starts = arr[:, 0]
+            ends = arr[:, 1]
+            valid = ends > starts
+            if not np.any(valid):
+                return set()
+            starts = starts[valid]
+            ends = ends[valid]
+            order = np.argsort(starts, kind="quicksort")
+            starts = starts[order]
+            max_ends = np.maximum.accumulate(ends[order])
+            probe_arr = np.asarray(probes, dtype=np.int64)
+            idx = np.searchsorted(starts, probe_arr, side="right") - 1
+            hit = (idx >= 0) & (probe_arr < max_ends[np.maximum(idx, 0)])
+            return {int(v) for v in probe_arr[hit].tolist()}
+        except ImportError, OverflowError, ValueError:
+            pass
+    inside = span_contains_factory(spans)
+    return {va for va in probes if inside(va)}
 
 
 def scope_to_target(
@@ -530,43 +599,45 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
     target = target_module(cfg)
     # Load once read-only. Otherwise read_source_bindings and library_bindings_for_file
     # fingerprint the same store per source and library header.
-    from rebrew.metadata.bindings import binding_conflicts
+    from rebrew.metadata.bindings import iter_source_bindings
     from rebrew.metadata.functions import load_metadata
+    from rebrew.source.discovery import scan_files
 
-    function_entries = load_metadata(metadata_dir, deepcopy=False) if metadata_dir else None
-    for cfile in iter_sources(src_path, cfg):
+    function_entries = (
+        load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir else None
+    )
+    floor = min_valid_va_for(cfg)
+    tree = scan_files(src_path) if src_path.exists() else []
+    project_root = getattr(cfg, "root", None)
+    for cfile, entries in iter_source_bindings(
+        iter_sources(src_path, cfg, scanned=tree),
+        target=target,
+        metadata_dir=metadata_dir,
+        project_root=project_root,
+        inventory_only=True,
+        function_entries=function_entries,
+        include_evidence=False,
+    ):
         rel_name = rel_display_path(cfile, src_path)
-        with binding_conflicts() as skipped:
-            entries = read_source_bindings(
-                cfile,
-                target_name=target,
-                metadata_dir=metadata_dir,
-                project_root=getattr(cfg, "root", None),
-                function_entries=function_entries,
-            )
-        # A record whose source names another function is skipped by the read, but its
-        # address stays covered: nothing may generate or identify a second function there.
-        for module, va in skipped:
-            if module == target and va >= min_valid_va_for(cfg):
-                existing[va] = rel_name
         for entry in entries:
             if entry.is_data:
                 continue
-            if entry.va < min_valid_va_for(cfg):
+            if entry.va < floor:
                 continue
             existing[entry.va] = rel_name
 
     # Scan library_*.h files for identified CRT/zlib functions (plus the
     # project's shared root when cfg says this directory is the target tree).
-    for hfile in iter_library_headers(src_path, cfg):
+    for hfile in iter_library_headers(src_path, cfg, scanned=tree):
         lib_entries = library_bindings_for_file(
             hfile,
             metadata_dir=metadata_dir,
             function_entries=function_entries,
-            project_root=getattr(cfg, "root", None),
+            inventory_only=True,
+            project_root=project_root,
         )
         for entry in lib_entries:
-            if entry.va < min_valid_va_for(cfg):
+            if entry.va < floor:
                 continue
             existing[entry.va] = hfile.name
 
@@ -576,8 +647,9 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
     if cfg is not None:
         from rebrew.function_providers import compiled_source_annotations
 
-        floor = min_valid_va_for(cfg)
-        for entry in compiled_source_annotations(cfg):
+        for entry in compiled_source_annotations(
+            cfg, metadata=function_entries, include_evidence=False, skip_vas=existing.keys()
+        ):
             if entry.va < floor:
                 continue
             existing[entry.va] = entry.filepath

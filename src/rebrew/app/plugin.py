@@ -513,12 +513,17 @@ class Component(Protocol):
     """
 
     @property
-    def needs(self) -> tuple[str, ...]: ...
+    def needs(self) -> tuple[str, ...]:
+        """Service keys that must be available before ``apply`` runs."""
+        ...
 
     @property
-    def provides(self) -> tuple[str, ...]: ...
+    def provides(self) -> tuple[str, ...]:
+        """Service keys this component owns."""
+        ...
 
-    def apply(self, ctx: Context) -> None: ...
+    def apply(self, ctx: Context) -> None:
+        """Install this component's effects on its scoped context."""
 
 
 @dataclass
@@ -1152,6 +1157,7 @@ class CliComponent(Component):
 
     @override
     def apply(self, ctx: Context) -> None:
+        """Import and mount the registered command or group on the root app."""
         app: typer.Typer = ctx.resolve(CLI_SERVICE)
         console: Console = ctx.resolve(CONSOLE_SERVICE)
         registration = Registration(

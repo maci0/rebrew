@@ -152,6 +152,7 @@ class TestLoadSave:
             )
         loaded = load_solutions(project_root)
         assert len(loaded) == 3
+        assert {e.symbol for e in loaded} == {"_a", "_b", "_c"}
 
     def test_batch_save_single_write(self, project_root: Path) -> None:
         """save_solutions merges into existing entries with one write."""
@@ -202,10 +203,13 @@ class TestLoadSave:
             save_solutions(root, entries)
             roots.append(root)
         logs = [(r / ".rebrew" / "ga_runs.jsonl").read_text(encoding="utf-8") for r in roots]
-        # "ts" is a wall-clock stamp on every line, so compare the record
-        # bodies; the order of the two lines is what this pins.
+        # "ts" and "solved_at" are wall-clock stamps on every line, so compare
+        # the record bodies; the order of the two lines is what this pins.
         bodies = [
-            [{k: v for k, v in json.loads(line).items() if k != "ts"} for line in log.splitlines()]
+            [
+                {k: v for k, v in json.loads(line).items() if k not in ("ts", "solved_at")}
+                for line in log.splitlines()
+            ]
             for log in logs
         ]
         assert bodies[0] == bodies[1]
@@ -339,11 +343,14 @@ class TestAppendDurability:
     ) -> None:
         import os
 
-        synced: list[int] = []
+        synced: list[str] = []
         real_fsync = os.fsync
 
         def _fsync(fd: int) -> None:
-            synced.append(fd)
+            try:
+                synced.append(Path(f"/proc/self/fd/{fd}").readlink().as_posix())
+            except OSError:
+                synced.append(f"fd:{fd}")
             real_fsync(fd)
 
         monkeypatch.setattr(os, "fsync", _fsync)
@@ -358,9 +365,11 @@ class TestAppendDurability:
             size=4,
             source_file="demo.c",
         )
-        # The log file itself and the directory holding it: a synced file in an
-        # unsynced directory is still a file a crash can unlink.
-        assert len(synced) >= 2
+        # Log file itself and its directory: count alone passes with two
+        # directory syncs and no file sync (win lost on power failure).
+        log = str(project_root / ".rebrew" / "ga_runs.jsonl")
+        assert log in synced, synced
+        assert str(project_root / ".rebrew") in synced, synced
         records = list(iter_ga_runs(project_root))
         assert [r["symbol"] for r in records] == ["_demo"]
 
@@ -415,11 +424,16 @@ class TestAppendDurability:
         per-run fsync of the file is what every later record pays for."""
         import os
 
-        synced: list[int] = []
+        synced: list[str] = []
         real_fsync = os.fsync
 
         def _fsync(fd: int) -> None:
-            synced.append(fd)
+            # Capture target while fd open: a bare count passes even if the
+            # one sync hit the directory instead of the file.
+            try:
+                synced.append(Path(f"/proc/self/fd/{fd}").readlink().as_posix())
+            except OSError:
+                synced.append(f"fd:{fd}")
             real_fsync(fd)
 
         record_ga_run(
@@ -437,7 +451,8 @@ class TestAppendDurability:
             symbol="_second",
             matched=False,
         )
-        assert len(synced) == 1
+        log = str(project_root / ".rebrew" / "ga_runs.jsonl")
+        assert [target for target in synced if target == log] == [log], synced
 
 
 # -------------------------------------------------------------------------
@@ -503,6 +518,13 @@ class TestFindSimilar:
         self._seed_db(project_root)
         results = find_similar(project_root, 100, top_k=100)
         assert len(results) == 5  # all 5 seeded entries
+        assert {e.symbol for e in results} == {
+            "_small",
+            "_medium",
+            "_large",
+            "_crt_func",
+            "_game_o1",
+        }
 
     def test_tie_break_independent_of_caller_order(self, project_root: Path) -> None:
         """Equal-similarity entries rank by content, not list order: the
@@ -1029,6 +1051,16 @@ class TestMutationsProvenance:
         assert "Infinity" not in content
         record = json.loads(content.strip())
         assert record["score"] is None
+
+    def test_record_ga_run_score_floors_below_exact_threshold(self, tmp_path: Path) -> None:
+        import json
+
+        p = record_ga_run(
+            tmp_path, target="T", va="0x1000", symbol="_f", matched=True, score=0.0999999
+        )
+        record = json.loads(p.read_text(encoding="utf-8").strip())
+        assert record["score"] == 0.09
+        assert record["score"] < 0.1
 
     def test_record_ga_run_surrogateescape_symbol(self, tmp_path: Path) -> None:
         """A non-UTF-8 symbol/path lands as U+FFFD instead of crashing msgspec."""

@@ -13,7 +13,8 @@ import json
 import tempfile
 from pathlib import Path
 
-from hypothesis import event, given, settings
+from fuzz_harness import mutated_strategy
+from hypothesis import event, example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.binary.pe_info import pe_info
@@ -28,24 +29,7 @@ _HEADER_SPAN = 0x400
 _IDENTITY_KEYS = {"format", "arch", "bits", "image_base", "entry_point", "size"}
 
 
-@st.composite
-def _mutated_image(draw: st.DrawFn) -> bytes:
-    """A fixture image with drawn byte patches and an optional truncation."""
-    data = bytearray(_SEEDS[draw(st.sampled_from(sorted(_SEEDS)))])
-    span = min(_HEADER_SPAN, len(data))
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
-            ),
-            max_size=8,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return bytes(data)
+_mutated_image = mutated_strategy(list(_SEEDS.values()), _HEADER_SPAN, max_patches=8)
 
 
 def _run(blob: bytes) -> dict[str, object] | None:
@@ -61,7 +45,11 @@ def _run(blob: bytes) -> dict[str, object] | None:
 
 @settings(max_examples=150, deadline=None)
 @given(_mutated_image())
-def test_pe_info_mutated_fixture_payload_or_value_error(blob: bytes) -> None:
+# Pin both seeds: drawn mutations may reject every example in a run,
+# letting a ``pe_info`` that refused every mutated image pass unseen.
+@example(_SEEDS["pe"])
+@example(_SEEDS["elf"])
+def test_pe_info_mutated_fixture_payload_or_value_error(blob: bytes) -> None:  # type: ignore[misc]
     payload = _run(blob)
     event("parsed" if payload is not None else "rejected")
     if payload is None:
@@ -75,7 +63,7 @@ def test_pe_info_mutated_fixture_payload_or_value_error(blob: bytes) -> None:
         "pe_info parsed on the first run and rejected the same bytes on the second"
     )
     if "binary" in payload:
-        assert Path(payload["binary"]).name == Path(repeat["binary"]).name == "target.bin"
+        assert Path(str(payload["binary"])).name == Path(str(repeat["binary"])).name == "target.bin"
         payload.pop("binary")
         repeat.pop("binary")
     assert json.dumps(repeat, sort_keys=True) == json.dumps(payload, sort_keys=True)
@@ -83,9 +71,16 @@ def test_pe_info_mutated_fixture_payload_or_value_error(blob: bytes) -> None:
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(max_size=512))
-def test_pe_info_random_bytes_payload_or_value_error(blob: bytes) -> None:
+# Pure random bytes essentially never parse (0/300 sampled), so without
+# pinned accepted examples the payload asserts below never ran.  The seeds
+# keep the accepted path exercised on every run.
+@example(_SEEDS["pe"])
+@example(_SEEDS["elf"])
+def test_pe_info_random_bytes_payload_or_value_error(blob: bytes) -> None:  # type: ignore[misc]
     payload = _run(blob)
-    if payload is not None:
-        assert payload.keys() >= _IDENTITY_KEYS
-        assert payload["size"] == len(blob)
-        assert json.loads(json.dumps(payload, sort_keys=True)) == payload
+    event("parsed" if payload is not None else "rejected")
+    if payload is None:
+        return
+    assert payload.keys() >= _IDENTITY_KEYS
+    assert payload["size"] == len(blob)
+    assert json.loads(json.dumps(payload, sort_keys=True)) == payload

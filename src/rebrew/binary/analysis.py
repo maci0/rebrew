@@ -40,6 +40,9 @@ lazy from rebrew.formats.binary_loader import (
     iat_slot_vas,
     va_to_file_offset,
 )
+lazy from rebrew.formats.binary_loader import (
+    capstone_handle as capstone_handle,
+)
 lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo, section_at_va
 
 
@@ -204,11 +207,6 @@ class StringEntry:
     section: str
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 # Capstone ``Cs`` objects wrap a libcapstone handle mutated on every
 # ``disasm`` call, so one instance cannot be shared across threads.
 # ``iter_instructions`` runs per function over whole code sections; a
@@ -221,7 +219,7 @@ _capstone_tls = threading.local()
 _CAPSTONE_TLS_MAX = 16
 
 
-def capstone_for(info: BinaryInfo | None = None) -> Any:
+def capstone_for(info: BinaryInfo | None = None, *, detail: bool = True) -> Any:
     """Return a capstone ``Cs`` disassembler.
 
     Defaults to x86-32.  A ``BinaryInfo`` selects the arch, the x86 bitness
@@ -230,7 +228,7 @@ def capstone_for(info: BinaryInfo | None = None) -> Any:
     emitted as ``.byte`` pseudo instructions instead of terminating the
     linear scan — required for real binaries whose code contains embedded data.
 
-    Instances are cached per thread keyed on (arch, mode).
+    Instances are cached per thread keyed on ``(arch, mode, detail)``.
     """
     try:
         from capstone import CS_ARCH_X86, CS_MODE_32, Cs
@@ -245,11 +243,11 @@ def capstone_for(info: BinaryInfo | None = None) -> Any:
     if cache is None:
         cache = {}
         _capstone_tls.cache = cache
-    key = (cs_arch, mode)
+    key = (cs_arch, mode, detail)
     md = cache.get(key)
     if md is None:
         md = Cs(cs_arch, mode)
-        md.detail = True
+        md.detail = detail
         md.skipdata = True
         md.skipdata_setup = ("db", None, None)
         cache[key] = md
@@ -258,40 +256,9 @@ def capstone_for(info: BinaryInfo | None = None) -> Any:
     return md
 
 
-_cs_handle_tls = threading.local()
-
-
-def capstone_handle(
-    cs_arch: int, cs_mode: int, *, detail: bool = False, skipdata: bool = False
-) -> Any:
-    """A cached capstone handle for an explicit ``(cs_arch, cs_mode)``.
-
-    ``detail`` off is the hot path: mnemonics, operands and bytes only, no
-    operand/detail decoding.  ``skipdata`` keeps an undecodable byte as a
-    ``.byte`` pseudo-instruction instead of ending the scan; it is part of
-    the key because it is a property of the handle, not of one ``disasm``
-    call, and a caller that flips it on a shared handle changes every other
-    caller reusing that entry.  Cached per thread for the same reason
-    :func:`capstone_for` is: a ``Cs`` mutates its libcapstone handle on every
-    ``disasm``, so one instance cannot be shared across threads.
-    """
-    from capstone import Cs
-
-    cache = getattr(_cs_handle_tls, "cache", None)
-    if cache is None:
-        cache = {}
-        _cs_handle_tls.cache = cache
-    key = (cs_arch, cs_mode, detail, skipdata)
-    md = cache.get(key)
-    if md is None:
-        md = Cs(cs_arch, cs_mode)
-        md.detail = detail
-        md.skipdata = skipdata
-        cache[key] = md
-        while len(cache) > _CAPSTONE_TLS_MAX:
-            cache.pop(next(iter(cache)))
-    return md
-
+# ``capstone_handle`` is re-exported from ``rebrew.formats.binary_loader``:
+# one per-thread table serves every layer, so each distinct handle is
+# constructed once per thread instead of once per layer (see the owner).
 
 _X86_PAD_BYTES = frozenset({0xCC, 0x90})
 
@@ -342,10 +309,8 @@ def is_x86_padding_bytes(raw: bytes | bytearray) -> bool:
     return True
 
 
-def resolve_capstone(value: str | int) -> int:
-    """Resolve a capstone constant-name string ("CS_MODE_32") or int to an int."""
-    if isinstance(value, int):
-        return value
+@lru_cache(maxsize=128)
+def _resolve_capstone_name(value: str) -> int:
     try:
         return int(getattr(capstone, value))
     except AttributeError, TypeError:
@@ -353,6 +318,13 @@ def resolve_capstone(value: str | int) -> int:
         from rebrew.utils import parse_int_literal
 
         return parse_int_literal(value)
+
+
+def resolve_capstone(value: str | int) -> int:
+    """Resolve a capstone constant-name string ("CS_MODE_32") or int to an int."""
+    if isinstance(value, int):
+        return value
+    return _resolve_capstone_name(value)
 
 
 def disasm_insns(
@@ -475,14 +447,15 @@ def iter_instruction_stream(info: BinaryInfo, va: int, size: int) -> Iterator[In
     if size <= 0:
         return
     raw = extract_bytes(info, va, size)
-    md = capstone_for(info)
-    for insn in md.disasm(raw, va):
+    md = capstone_for(info, detail=False)
+    for address, insn_size, mnemonic, op_str in md.disasm_lite(raw, va):
+        offset = address - va
         yield Insn(
-            va=insn.address,
-            size=insn.size,
-            mnemonic=insn.mnemonic,
-            op_str=insn.op_str,
-            raw=raw[insn.address - va : insn.address - va + insn.size],
+            va=address,
+            size=insn_size,
+            mnemonic=mnemonic,
+            op_str=op_str,
+            raw=raw[offset : offset + insn_size],
         )
 
 
@@ -571,6 +544,8 @@ def _screens_operands(info: BinaryInfo, starts: list[int]) -> bool:
 
 def _prints_image_address(op_str: str, starts: list[int], ends: list[int]) -> bool:
     """Whether *op_str* prints a value inside the merged image ranges."""
+    if "0x" not in op_str and "0X" not in op_str:
+        return False
     return any(_inside_ranges(starts, ends, int(h, 16)) for h in _HEX_LITERAL_RE.findall(op_str))
 
 
@@ -589,12 +564,14 @@ def is_inside(info: BinaryInfo, va: int) -> bool:
     # Virtual size only (no raw fallback): a size-0 section maps nothing here,
     # unlike section_at_va's extent rule; binary-search the sorted starts,
     # walking back over overlaps like the section index does.
-    starts, _ends, rows = _section_index_rows(info)
+    starts, prefix_max_ends, rows = _section_index_rows(info)
     at = bisect_right(starts, va) - 1
     while at >= 0:
+        if va >= prefix_max_ends[at]:
+            break
         section = rows[at]
         if section is None or info.sections.get(section.name) is not section:
-            starts, _ends, rows = _section_index_rows(info)
+            starts, prefix_max_ends, rows = _section_index_rows(info)
             at = bisect_right(starts, va) - 1
             continue
         if va < section.va + section.size:
@@ -612,11 +589,12 @@ def _section_index_rows(
     shares it instead of scanning every section per call.
     """
     section_at_va(info, info.text_va or 0)
-    index: tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]] | None = getattr(
-        info, "_section_index", None
-    )
-    if index is not None:
-        return index
+    published: (
+        tuple[tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]], tuple[int, int]]
+        | None
+    ) = getattr(info, "_section_index", None)
+    if published is not None:
+        return published[0]
     ordered = tuple(sorted(info.sections.values(), key=lambda s: s.va))
     return (
         tuple(s.va for s in ordered),
@@ -676,6 +654,7 @@ def scan_references(
     md = capstone_for(info)
     starts, ends = _merged_ranges(info)
     screen = _screens_operands(info, starts)
+    md_lite = capstone_for(info, detail=False) if screen else None
     slots: frozenset[int] = frozenset()
     if info.format == "pe" and info.arch == "x86_32":
         slots = iat_slot_vas(info.path)
@@ -690,21 +669,45 @@ def scan_references(
         # instruction stream — skipping it keeps the disasm aligned.
         start = 2 if info.format == "ne" else 0
         held = _RegisterImportCalls(md, raw, va, slots, starts, ends) if slots else None
-        for insn in md.disasm(raw[start:], va + start):
-            mnemonic = insn.mnemonic
-            # skipdata placeholders have no operands; screened instructions
-            # print no in-image value, so decoding their details finds none.
-            candidate = mnemonic != "db" and (
-                not screen or _prints_image_address(insn.op_str, starts, ends)
-            )
-            refs = _classify_insn(info, insn, include_indexed=include_indexed) if candidate else ()
-            if held is not None:
-                held.observe(insn, mnemonic, refs, candidate)
-            for kind, from_va, to_va in refs:
-                if target_va is not None and to_va != target_va:
-                    continue
-                if _inside_ranges(starts, ends, to_va):
-                    xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
+        if md_lite is not None:
+            # Two-phase sweep: disasm_lite filters out ~85% of instructions
+            # without detail=True CsInsn allocation; only candidates decode
+            # full operand details.
+            raw_view = memoryview(raw)
+            for address, insn_size, mnemonic, op_str in md_lite.disasm_lite(
+                raw_view[start:], va + start
+            ):
+                if mnemonic != "db" and _prints_image_address(op_str, starts, ends):
+                    off = address - va
+                    insn = next(md.disasm(raw_view[off : off + insn_size], address, count=1), None)
+                    if insn is None:
+                        if held is not None:
+                            held.observe_lite(address, mnemonic, op_str)
+                        continue
+                    refs = _classify_insn(info, insn, include_indexed=include_indexed)
+                    if held is not None:
+                        held.observe(insn, mnemonic, refs, True)
+                    for kind, from_va, to_va in refs:
+                        if target_va is not None and to_va != target_va:
+                            continue
+                        if _inside_ranges(starts, ends, to_va):
+                            xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
+                elif held is not None:
+                    held.observe_lite(address, mnemonic, op_str)
+        else:
+            for insn in md.disasm(raw[start:], va + start):
+                mnemonic = insn.mnemonic
+                candidate = mnemonic != "db"
+                refs = (
+                    _classify_insn(info, insn, include_indexed=include_indexed) if candidate else ()
+                )
+                if held is not None:
+                    held.observe(insn, mnemonic, refs, candidate)
+                for kind, from_va, to_va in refs:
+                    if target_va is not None and to_va != target_va:
+                        continue
+                    if _inside_ranges(starts, ends, to_va):
+                        xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
         if held is not None:
             xrefs.extend(
                 Xref(kind=kind, from_va=from_va, to_va=to_va)
@@ -1094,6 +1097,19 @@ class _RegisterImportCalls:
         self._sites: list[tuple[int, str, int]] = []
         self._effects: dict[int, tuple[int, int, int]] = {}
         self._op_mem = _op_constants()[2]
+
+    def observe_lite(self, va: int, mnemonic: str, op_str: str) -> None:
+        """Record a non-candidate instruction from ``disasm_lite`` without a CsInsn."""
+        self._vas.append(va)
+        self._falls_through.append(mnemonic not in _NO_FALLTHROUGH)
+        if mnemonic in ("call", "jmp"):
+            register = _TRACKED_REGISTERS.get(op_str)
+            if register is not None:
+                self._sites.append((va, mnemonic, register))
+        elif mnemonic.startswith(("j", "loop")):
+            target = _immediate_address(op_str)
+            if target is not None:
+                self._branch_sources.setdefault(target, []).append(va)
 
     def observe(
         self,

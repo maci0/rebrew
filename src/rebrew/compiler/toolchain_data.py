@@ -84,23 +84,53 @@ SOURCE_LAYOUTS: dict[str, SourceLayout] = {
 }
 
 
+@lru_cache(maxsize=8)
+def _toolchains_manifest(path: Path) -> dict[str, Any]:  # type: ignore[misc]
+    """Parsed manifest at *path*; cached so per-profile lookups stop re-reading,
+    re-hashing and re-parsing the 280 KB file on every call. Keyed on the path
+    so a swapped file (tests monkeypatch :data:`TOOLCHAINS_MANIFEST`) re-verifies."""
+    from rebrew.compiler.toolchain import ToolchainError
+
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != TOOLCHAINS_MANIFEST_SHA256:
+        raise ToolchainError(
+            f"{path.name} is not the recompile-toolchains "
+            f"{TOOLCHAINS_RELEASE} manifest (sha256 differs); re-vendor it",
+            kind="validation",
+        )
+    manifest: dict[str, Any] = json.loads(data)
+    return manifest
+
+
 def toolchains_manifest() -> dict[str, Any]:
     """The vendored recompile-toolchains manifest, checked against its pinned sha256.
 
     Raises :class:`rebrew.compiler.toolchain.ToolchainError` (``kind
     "validation"``) when the file holds other bytes than the vendored release.
     """
-    from rebrew.compiler.toolchain import ToolchainError
+    return _toolchains_manifest(TOOLCHAINS_MANIFEST)
 
-    data = TOOLCHAINS_MANIFEST.read_bytes()
-    if hashlib.sha256(data).hexdigest() != TOOLCHAINS_MANIFEST_SHA256:
-        raise ToolchainError(
-            f"{TOOLCHAINS_MANIFEST.name} is not the recompile-toolchains "
-            f"{TOOLCHAINS_RELEASE} manifest (sha256 differs); re-vendor it",
-            kind="validation",
+
+@lru_cache(maxsize=1)
+def manifest_sources() -> Mapping[str, ToolchainSource]:
+    """The pinned source of every profile in the vendored manifest.
+
+    Unlike :func:`pinned_sources` (the host-vendored subset in
+    ``SOURCE_LAYOUTS``), this covers every image profile too, so supply-chain
+    drift checks (``rebrew toolchain check-updates`` / ``update``) verify the
+    pins of the images actually built, not only the host trees.  ``layout``
+    and ``host_dir`` stay empty: image builds unpack in the
+    recompile-toolchains Dockerfile, not on the host.
+    """
+    sources: dict[str, ToolchainSource] = {}
+    for entry in toolchains_manifest()["toolchains"]:
+        pin = entry["source"]
+        sources[entry["id"]] = ToolchainSource(
+            url=pin["url"],
+            sha256=pin["sha256"],
+            commit=pin.get("commit") or "",
         )
-    manifest: dict[str, Any] = json.loads(data)
-    return manifest
+    return MappingProxyType(sources)
 
 
 @lru_cache(maxsize=1)
@@ -3745,7 +3775,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         host_path=vendored_path("msvc/1.52-win16")
         if vendored_path("msvc/1.52-win16").exists()
         else None,
-        description="MSVC 1.52 (16-bit, Windows 3.x) — DOSBox via rebrew.compiler.msvc16",
+        description="MSVC 1.52 (16-bit, Windows 3.x, DOSBox)",
     ),
     "msvc-2.0": ToolchainSpec(
         name="msvc-2.0",
@@ -4125,7 +4155,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         if vendored_path("msvc/1.5-win16").exists()
         else None,
         host_bin="BIN",
-        description="MSVC 1.5 (16-bit, Windows 3.x) — DOSBox via rebrew.compiler.msvc16 (version=1.5-win16)",
+        description="MSVC 1.5 (16-bit, Windows 3.x, DOSBox)",
     ),
     "msvc-1.0": ToolchainSpec(
         name="msvc-1.0",
@@ -4140,7 +4170,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         if vendored_path("msvc/1.0-win16").exists()
         else None,
         host_bin="BIN",
-        description="MSVC 1.0 (16-bit, Windows 3.x) — DOSBox via rebrew.compiler.msvc16 (version=1.0-win16)",
+        description="MSVC 1.0 (16-bit, Windows 3.x, DOSBox)",
     ),
     "borland-2.0": ToolchainSpec(
         name="borland-2.0",
@@ -4155,7 +4185,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         if vendored_path("borland/2.0-win16").exists()
         else None,
         host_bin="BIN",
-        description="Turbo C 2.0 (16-bit DOS) — DOSBox via rebrew.compiler.tc16 (version=2.0)",
+        description="Turbo C 2.0 (16-bit DOS, DOSBox)",
     ),
     "borland-3.1": ToolchainSpec(
         name="borland-3.1",
@@ -4170,7 +4200,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         if vendored_path("borland/3.1-win16").exists()
         else None,
         host_bin="BIN",
-        description="Turbo C++ 3.1 (16-bit DOS) — DOSBox via rebrew.compiler.tc16",
+        description="Turbo C++ 3.1 (16-bit DOS, DOSBox)",
     ),
     "borland-5.5": ToolchainSpec(
         name="borland-5.5",

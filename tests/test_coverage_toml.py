@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, ClassVar, cast
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Mapping
 
 import pytest
 
@@ -521,6 +521,34 @@ class TestHistory:
         )
         assert len(doc["history"]) == 2
         assert doc["history"][1]["changed_at"] == "2026-01-01T01:00:00+00:00"
+
+    def test_a_build_epoch_never_holds_the_replay_window_open(
+        self, data: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """History records when a transition happened. Under a pinned clock
+        every repeat of a transition stamped at the epoch fell inside the
+        replay window and was dropped, so a real regression went unrecorded."""
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "315532800")
+        previous = {
+            "version": _TOML_VERSION,
+            "functions": [{"va": 0x10001000, "status": "STUB"}],
+            "history": [
+                {
+                    "va": 0x10001000,
+                    "old_status": "STUB",
+                    "new_status": "EXACT",
+                    "changed_at": "1980-01-01T00:00:00+00:00",
+                    "updated_by": "tester",
+                }
+            ],
+        }
+        before = datetime.now(UTC)
+        doc = tomllib.loads(render_coverage_toml(TARGET, copy.deepcopy(data), previous=previous))
+        assert len(doc["history"]) == 2
+        assert (
+            datetime.fromisoformat(doc["history"][1]["changed_at"]).timestamp()
+            >= before.replace(microsecond=0).timestamp()
+        )
 
     def test_older_version_file_starts_history_empty(self, data: dict[str, Any]) -> None:
         previous = {
@@ -1232,7 +1260,7 @@ class TestMemo:
 
         monkeypatch.setattr(coverage_toml, "_read_document", slow)
 
-        def load() -> dict[str, CoverageSnapshot]:
+        def load() -> Mapping[str, CoverageSnapshot]:
             start.wait()
             return load_all_coverage_from(tmp_path / "db")
 

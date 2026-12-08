@@ -17,7 +17,8 @@ lazy import hashlib
 
 from cachetools import LRUCache
 
-lazy from rebrew.metadata.files import METADATA_FILENAMES, TomlStore
+lazy from rebrew.metadata.files import METADATA_FILENAMES
+lazy from rebrew.metadata.files import TomlStore as TomlStore
 lazy from rebrew.metadata.locking import project_transaction
 lazy from rebrew.metadata.pgsql import PgsqlStore, validate_pgsql_settings
 lazy from rebrew.metadata.replication import JOURNAL_PATH, RoutedStore
@@ -335,6 +336,13 @@ def metadata_store(
                 return selected_store
             store = _builtin_store(path, backend, project)
         with _SELECTED_STORES_LOCK:
+            selected = _SELECTED_STORES.get(path)
+            if (
+                selected is not None
+                and selected[0] == config_identity
+                and selected[1].root == project
+            ):
+                return selected[1]
             _SELECTED_STORES[path] = (config_identity, store)
         return store
     if backend is None:
@@ -346,6 +354,13 @@ def metadata_store(
     if not isinstance(store, MetadataStore):
         raise ValueError(f"metadata backend {backend!r} does not implement MetadataStore")
     return store
+
+
+def read_metadata_readonly(store: MetadataStore, description: str) -> dict[str, Any]:
+    """Read *store* reusing its parsed cache; callers receive an owned copy."""
+    if isinstance(store, (TomlStore, SqliteStore, RoutedStore)):
+        return store.read(description, clone=False)
+    return store.read(description)
 
 
 @contextlib.contextmanager

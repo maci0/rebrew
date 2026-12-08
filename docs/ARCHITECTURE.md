@@ -63,13 +63,13 @@ Paths below are under `src/rebrew/`.
 | Configuration and sources | `workspace/` resolves the project root and target. `config/` builds `ProjectConfig`. `source/` discovers source files, resolves metadata paths, audits contracts, and handles merge/split/rename workflows. |
 | Binary analysis | `formats/` parses binaries, objects, and archives. `binary/` handles disassembly, CFG construction, discovery, and PE/PDB/NE inspection. `c_syntax/` parses and rewrites C ASTs, casts, structs, and types. `decompiler.py` selects a decompiler. |
 | Metadata | `metadata/bindings.py` joins source addresses and stored identities. `metadata/functions.py` and `metadata/data.py` own domain fields and writes. `metadata/storage.py` selects TOML, SQLite, or PostgreSQL. `metadata/replication.py` coordinates replicas. |
-| Compilation | `compiler/toolchain.py` resolves profiles and images. `compiler/compile.py` compiles, extracts, and compares. `compiler/cache.py` owns object cache keys. `compiler/recompile_client.py` handles the remote backend. |
-| Matching and diagnosis | `matcher/` implements scoring, flag sweeps, mutations, and history; `matching/` orchestrates sweeps, GA, LLM seeding, and symbolic proving (`matching/prove.py`). `compare/` handles relocation-aware diffs (`compare/coff_reloc.py`), near-match analysis, and stack comparisons. |
+| Compilation | `compiler/toolchain.py` resolves profiles and images. `compiler/compile.py` compiles, extracts, and compares. `compiler/cache.py` owns object cache keys. `compiler/recompile_client.py` handles the remote backend. `toolchain_cli/` is the `rebrew toolchain` CLI; `toolchain_detect/` holds heuristic compiler/CRT detection signals. |
+| Matching and diagnosis | `matcher/` implements scoring, flag sweeps, mutations, and history; `matching/` orchestrates sweeps, GA, LLM seeding, and symbolic proving (`matching/prove.py`). `compare/` handles relocation-aware diffs (`compare/coff_reloc.py`), near-match analysis, and stack comparisons. `cross_import/` matches functions across targets and imports related source (`rebrew source import-related`). |
 | Library identification | `library/` handles FLIRT signatures (`library/flirt.py`), CRT matching (`library/crt_match.py`), library identification (`library/identify.py`), and vendored inspection. |
-| Verification and coverage | `verify/` coordinates batch checks and `test` runs. `catalog/` builds the function registry. `coverage/project.py` supplies live views to `coverage/dashboard.py`. The export command in `coverage/build_db.py` calls `coverage/db.py`, which delegates snapshot writing to `coverage/toml.py`. |
+| Verification and coverage | `verify/` coordinates batch checks and `test` runs. `catalog/` builds the function registry. `coverage/project.py` supplies live views to `coverage/dashboard.py`. The export command in `coverage/build_db.py` calls `coverage/db.py`, which delegates snapshot writing to `coverage/toml.py`. `doctor/` implements `rebrew doctor` project-health checks. |
 | Data and build system | `data/` handles global scanning, layout, ownership, pairing, and verification. `buildsys/` integrates CMake, objdiff, link order, stub/layout generation, and splat. `ops/` implements the backend op worker and wire contracts. |
 | Synchronization | `binsync/` owns field exchange, reconciliation, and Git-backed state. `ghidra/` provides the `sync` CLI and live structural operations. |
-| Extensions | `registry.py` discovers entry-point plugins. `skills.py` resolves packaged and overlaid skills. |
+| Extensions | `registry.py` discovers entry-point plugins. `skills.py` resolves packaged and overlaid skills. Packaged skills live in `agent-skills/`; report Jinja templates live in `templates/report/`. |
 
 For subpackage boundaries, see each subpackage's `AGENTS.md`. For public entry
 points and exception types, see the [Python API](PYTHON_API.md).
@@ -81,11 +81,11 @@ Choose the tool by the unit you want to compare.
 | Question | Command or implementation | What it compares |
 | --- | --- | --- |
 | Which functions resemble this one? | `rebrew similarity function` | Mnemonic histogram, call and branch counts, and byte size for each candidate in the target. |
-| Where do two functions agree? | `rebrew similarity function --submatch` | Ordered runs of matching normalized instructions. Worst-case work is quadratic in the lengths of the two instruction streams. |
-| Which functions have identical normalized instructions? | `rebrew similarity function --cluster` | One sequence digest per candidate in the target. |
-| How similar are two binaries? | `rebrew similarity binary` | Section and structural summaries across two images. |
-| How similar are two control-flow graphs? | `binary/cfg_ged.py` | A bounded graph-edit approximation over basic blocks and edges. |
-| How similar are these compiled buffers? | `matcher/scoring.py` | An optional pairwise structural score from Resembl. |
+| Where do two functions agree? | `rebrew similarity function --submatch` | Ordered runs of matching normalized instructions. Worst-case work is quadratic in the two instruction counts; a pair over 5,000 instructions on either side is refused. |
+| Which functions have identical normalized instructions? | `rebrew similarity function --cluster` | Groups of functions in the target whose normalized instruction sequence is identical, largest first (skipped count reported past 4,000 candidates). |
+| How similar are two binaries? | `rebrew similarity binary` | For each function in the first binary, its best structural match in the second (mnemonic-histogram cosine plus call/branch agreement, 0–100); reports the byte-weighted mean and the lowest-scoring matches. |
+| How similar are two control-flow graphs? | `binary/cfg_ged.py` (`cfg_similarity`) | Greedy block matching plus Jaccard edge similarity (0–100). |
+| How similar are these compiled buffers? | `matcher/scoring.py` (`code_similarity`) | Optional Resembl structural score (0–100) over normalized assembly tokens; byte-identical buffers score 100 without importing Resembl. `score_candidate` in the same module instead scores GA candidates with byte, relocation, mnemonic, and prologue metrics, without Resembl. |
 | Which libraries are candidate matches? | `library/identify.py`, `library/crt_match.py`, `library/flirt.py`, `library/match.py` | Compare functions with reference sources, signatures, or archive member bodies. |
 
 For searches across a persistent corpus, see
@@ -97,8 +97,9 @@ For searches across a persistent corpus, see
    anchors to canonical metadata.
 2. `compile_and_compare()` builds the selected source, extracts the function,
    and compares it with the original bytes. It returns a `CompareResult`.
-3. `test` and `verify` persist accepted results through the verdict writers.
-   Blocker commands use the ordinary metadata field writers.
+3. Byte-verdict writers (`test`, `verify`, matching intake) persist accepted
+   results; `prove` records `PROVEN` through the same writer, replaced by the
+   next byte verdict. Blocker commands use the ordinary metadata field writers.
 
 See [compile backends](TOOLCHAIN.md#compile-backends) for execution and
 [metadata ownership](METADATA.md#who-owns-which-fact) for the writer contract.

@@ -16,7 +16,13 @@ lazy from rebrew.metadata.storage import (
     pin_metadata_stores,
     toml_fragment_paths,
 )
-lazy from rebrew.utils import atomic_write_bytes, path_identity, unlink_readonly
+lazy from rebrew.utils import (
+    atomic_write_bytes,
+    path_identity,
+    resolved_path,
+    sha256_file,
+    unlink_readonly,
+)
 
 
 def _unlink_one_name(
@@ -54,7 +60,7 @@ def _fsync_dir_best_effort(directory: Path) -> None:
     source has already committed.  Mounts that refuse directory fsync
     (some overlays, Windows) must not fail an otherwise complete
     publish, so errors are suppressed — same discipline as
-    ``rebrew.utils._fsync_path``.
+    ``rebrew.utils.fsync_path``.
     """
     try:
         fd = os.open(directory, os.O_RDONLY)
@@ -85,19 +91,21 @@ def coordinated_inputs(
     result: dict[str, str | None] = {}
     for path in sorted({p.absolute() for p in [*sources, *(watched or [])]}):
         result["path-identity:" + str(path)] = path_identity_digest(path)
-    for path in sorted({p.resolve() for p in [*sources, *(watched or [])]}):
+    # One resolve per path: sources recur across the digest and mode loops.
+    resolved_sources = sorted({resolved_path(p) for p in sources})
+    for path in sorted({*resolved_sources, *(resolved_path(p) for p in watched or [])}):
         result[str(path)] = (
             metadata_store(path).digest()
             if path.name in managed_metadata_filenames()
-            else hashlib.sha256(path.read_bytes()).hexdigest()
+            else sha256_file(path)
             if path.is_file()
             else None
         )
-    for path in sorted({p.resolve() for p in sources}):
+    for path in resolved_sources:
         result["source-mode:" + str(path)] = (
             oct(path.stat().st_mode & 0o777) if path.is_file() else None
         )
-    for root in sorted({p.resolve() for p in discovery_roots or []}):
+    for root in sorted({resolved_path(p) for p in discovery_roots or []}):
         if not root.is_dir():
             raise ValueError(f"source discovery root is missing: {root}")
         names = sorted(
@@ -113,9 +121,7 @@ def coordinated_inputs(
         result[str(directory / name)] = store.digest()
     config = metadata_store(directory / "rebrew-functions.toml").root / "rebrew-project.toml"
     result["path-identity:" + str(config.absolute())] = path_identity_digest(config)
-    result[str(config)] = (
-        hashlib.sha256(config.read_bytes()).hexdigest() if config.is_file() else None
-    )
+    result[str(config)] = sha256_file(config) if config.is_file() else None
     return result
 
 
@@ -180,7 +186,7 @@ class CoordinatedStage(dict[Path, Path]):
         return (
             stat.st_dev,
             stat.st_ino,
-            hashlib.sha256(path.read_bytes()).hexdigest(),
+            sha256_file(path),
             stat.st_mode & 0o777,
         ) == expected
 
@@ -205,7 +211,7 @@ class CoordinatedStage(dict[Path, Path]):
                 and (
                     stat.st_dev,
                     stat.st_ino,
-                    hashlib.sha256(held.read_bytes()).hexdigest(),
+                    sha256_file(held),
                     stat.st_mode & 0o777,
                 )
                 == expected
@@ -272,14 +278,17 @@ def coordinated_transaction(
         raise ValueError("staged files must be included in selected source inputs")
     base = [directory / name for name in sorted(managed_metadata_filenames())]
     project_root = metadata_store(base[0]).root
+    # Resolve each watched path once: the filter and the value both need
+    # it, and the comprehension otherwise stats the same path twice.
     store_paths = sorted(
         {
             *base,
             *(
-                p.resolve()
+                resolved
                 for p in watched or []
                 if p.name in managed_metadata_filenames()
-                and p.resolve().is_relative_to(project_root)
+                for resolved in (p.resolve(),)
+                if resolved.is_relative_to(project_root)
             ),
         }
     )
@@ -378,7 +387,7 @@ def coordinated_transaction(
                         backup.is_symlink()
                         or not backup.is_file()
                         or not os.path.samestat(original_stat, backup.lstat())
-                        or hashlib.sha256(backup.read_bytes()).hexdigest() != expected
+                        or sha256_file(backup) != expected
                         or oct(backup.stat().st_mode & 0o777) != expected_mode
                     ):
                         raise ValueError(f"source changed during staging; edit preserved: {path}")
@@ -395,8 +404,7 @@ def coordinated_transaction(
                     if (
                         backup.is_symlink()
                         or not backup.is_file()
-                        or hashlib.sha256(backup.read_bytes()).hexdigest()
-                        != expected_inputs.get(key)
+                        or sha256_file(backup) != expected_inputs.get(key)
                         or oct(backup.stat().st_mode & 0o777)
                         != expected_inputs.get("source-mode:" + key)
                     ):
@@ -413,9 +421,7 @@ def coordinated_transaction(
                         )
                 for path in set(paths) - set(stage_paths):
                     key = str(path.resolve())
-                    digest = (
-                        hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
-                    )
+                    digest = sha256_file(path) if path.is_file() else None
                     source_mode = oct(path.stat().st_mode & 0o777) if path.is_file() else None
                     if digest != expected_inputs.get(key) or source_mode != expected_inputs.get(
                         "source-mode:" + key

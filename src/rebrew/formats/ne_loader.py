@@ -22,6 +22,7 @@ source (``dlls/winedump/ne.c``) — field offsets below follow that layout.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import override
 lazy import itertools
@@ -32,6 +33,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
 
 logger = logging.getLogger(__name__)
+_NE_PROLOG_RE = re.compile(rb"(?=\x55|\xc8..\x00)", re.DOTALL)
 
 NE_MAGIC = b"NE"
 
@@ -79,7 +81,8 @@ class NeSegment:
 
     @property
     def is_iterated(self) -> bool:
-        return bool(self.flags & SEG_ITERATED)
+        """True when the segment uses iterated (run-length) loading."""
+        return self.flags & SEG_ITERATED != 0
 
     @property
     def base_va(self) -> int:
@@ -158,16 +161,19 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
     while pos < len(window) and _looks_like_name_string(window, pos):
         pos += 1 + window[pos]
 
-    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+    from rebrew.formats.binary_loader import capstone_handle
+
+    md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
 
     # Near pass: the first code anchor within 128 bytes after the name, the
     # rule every existing verdict rests on. A miss here falls through to the
     # deep pass instead of deciding the segment is data.
     for i in range(pos, min(pos + 128, len(window))):
         if window[i] in _CODE_ANCHORS:
-            decoded = list(md.disasm(window[i:], 0))
+            decoded = list(md.disasm_lite(window[i:], 0))
             if len(decoded) >= 5 and any(
-                j.mnemonic in ("call", "jmp", "ret", "retf", "loop", "jcxz", "int") for j in decoded
+                mnem in ("call", "jmp", "ret", "retf", "loop", "jcxz", "int")
+                for _, _, mnem, _ in decoded
             ):
                 return True
             break
@@ -247,23 +253,6 @@ def _segment_content_start(raw: bytes, index: int) -> int:
     return 0
 
 
-def _is_prolog(raw: bytes, off: int) -> bool:
-    """True when *off* starts a Delphi 1.0 function prolog.
-
-    Prologs are ``push bp`` (55) — optionally followed by ``mov bp,sp``
-    (8b ec) — or ``enter imm16, 0`` (c8 XX XX 00).  An ``enter`` with a
-    non-zero level byte is unusual; accept level 0.
-    """
-    b = raw[off]
-    if b == 0x55:  # push bp
-        return True
-    if b == 0xC8:  # enter
-        if off + 4 > len(raw):
-            return False
-        return raw[off + 3] == 0x00  # enter imm16, 0
-    return False
-
-
 def _is_epilog(mnemonic: str) -> bool:
     """True when *mnemonic* terminates a function body.
 
@@ -306,9 +295,9 @@ def parse_entry_table(data: bytes, ne_offset: int, header: NeHeader) -> list[tup
             if indicator == _ENTRY_CONSTANT:
                 pass
             elif indicator == _ENTRY_MOVABLE:
-                out.append((ordinal, data[pos + 3], _u16(data, pos + 4)))
+                out.append((ordinal, data[pos + 3], u16(data, pos + 4)))
             else:
-                out.append((ordinal, indicator, _u16(data, pos + 1)))
+                out.append((ordinal, indicator, u16(data, pos + 1)))
             pos += size
     return out
 
@@ -336,8 +325,10 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
     """
     import capstone
 
+    from rebrew.formats.binary_loader import capstone_handle
+
     data = info.data
-    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+    md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
     funcs: list[NeFunction] = []
     seeds = ne_entry_seeds(data, info.ne_header) if info.ne_header else set()
     seeded_vas: set[int] = set()
@@ -350,10 +341,10 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
         # Find candidate prologs, starting after any Borland marker/name
         # prefix (MSVC segments have none, so the scan starts at 0).
         content_start = _segment_content_start(raw, seg.index)
-        candidates: set[int] = set()
-        for off in range(content_start, len(raw) - 3):
-            if _is_prolog(raw, off):
-                candidates.add(off)
+        limit = len(raw) - 3
+        candidates: set[int] = {
+            m.start() for m in _NE_PROLOG_RE.finditer(raw, content_start) if m.start() < limit
+        }
         # MSVC-style code segments (no Borland ``[index\x00]`` marker) start
         # directly with a real function — the segment entry — even when it
         # does not open with a recognizable prolog (16-bit MSVC entry code
@@ -375,6 +366,8 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
         # and to the segment's decode budget).
         budget = min(SWEEP_DECODE_BUDGET, SWEEP_DECODE_PER_BYTE * len(raw))
         warned = False
+        mv = memoryview(raw)
+        raw_len = len(raw)
         # Seeded entries are known function starts: they are decoded first and charged like the
         # guessed prologs, since the file sets how many there are.
         for start in sorted(candidates, key=lambda off: (seg.base_va + off not in seeded_vas, off)):
@@ -388,17 +381,29 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                     )
                     warned = True
                 continue
-            body = raw[start : start + budget]
             va = seg.base_va + start
+            limit = min(raw_len, start + budget)
+            pos = start
             size = 0
             insn_count = 0
             found_epilog = False
-            for insn in md.disasm(body, va):
-                insn_count += 1
-                size = insn.address - va + insn.size
-                if _is_epilog(insn.mnemonic):
-                    found_epilog = True
+            chunk = 128
+            while pos < limit:
+                end = min(limit, pos + chunk)
+                chunk_va = seg.base_va + pos
+                advanced = 0
+                for addr, insn_size, mnemonic, _op_str in md.disasm_lite(mv[pos:end], chunk_va):
+                    insn_count += 1
+                    size = addr - va + insn_size
+                    advanced = addr + insn_size - chunk_va
+                    if _is_epilog(mnemonic):
+                        found_epilog = True
+                        break
+                if found_epilog or advanced == 0 or end >= limit:
                     break
+                pos += advanced
+                if chunk < 4096:
+                    chunk *= 4
             budget -= size
             # Keep the function only when the body is credible: a real epilog
             # (ret/retf) or a long decoded run.  A lone `enter`/`push bp` in
@@ -423,9 +428,6 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
     # candidate is a false prolog (mid-function push bp) and the outer span
     # stands.
     funcs.sort(key=lambda f: (f.va, f.size))
-    import capstone as _cs
-
-    _md = _cs.Cs(_cs.CS_ARCH_X86, _cs.CS_MODE_16)
     deduped: list[NeFunction] = []
     for f in funcs:
         if deduped and f.va < deduped[-1].va + deduped[-1].size:
@@ -436,8 +438,8 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                 seg_off = info.ne_segments[prev.segment - 1].file_offset
                 body = data[seg_off + prev.offset : seg_off + prev.offset + new_size]
                 last_mnem = ""
-                for insn in _md.disasm(body, prev.va):
-                    last_mnem = insn.mnemonic
+                for _, _, mnem, _ in md.disasm_lite(body, prev.va):
+                    last_mnem = mnem
                 if last_mnem in ("ret", "retf", "retn", "jmp"):
                     prev.size = new_size
                     deduped.append(f)
@@ -477,7 +479,8 @@ class NeParseError(RebrewError, ValueError):
     """Raised when a file claims to be NE but its tables are malformed."""
 
 
-def _u16(data: bytes, off: int) -> int:
+def u16(data: bytes, off: int) -> int:
+    """Little-endian unsigned 16-bit word at *off*; raises on truncation."""
     return int(struct.unpack_from("<H", data, off)[0])
 
 
@@ -498,18 +501,18 @@ def parse_ne_header(data: bytes, ne_offset: int) -> NeHeader:
     h = ne_offset
     try:
         return NeHeader(
-            entry_table_offset=_u16(data, h + 0x04),
-            entry_table_length=_u16(data, h + 0x06),
-            autodata_segment=_u16(data, h + 0x0E),
-            segment_count=_u16(data, h + 0x1C),
-            module_reference_count=_u16(data, h + 0x1E),
-            segment_table_offset=_u16(data, h + 0x22),
-            resident_names_offset=_u16(data, h + 0x26),
-            module_ref_table_offset=_u16(data, h + 0x28),
-            imported_names_offset=_u16(data, h + 0x2A),
-            alignment_shift=_u16(data, h + 0x32),
-            entry_offset=_u16(data, h + 0x14),
-            entry_segment=_u16(data, h + 0x16),
+            entry_table_offset=u16(data, h + 0x04),
+            entry_table_length=u16(data, h + 0x06),
+            autodata_segment=u16(data, h + 0x0E),
+            segment_count=u16(data, h + 0x1C),
+            module_reference_count=u16(data, h + 0x1E),
+            segment_table_offset=u16(data, h + 0x22),
+            resident_names_offset=u16(data, h + 0x26),
+            module_ref_table_offset=u16(data, h + 0x28),
+            imported_names_offset=u16(data, h + 0x2A),
+            alignment_shift=u16(data, h + 0x32),
+            entry_offset=u16(data, h + 0x14),
+            entry_segment=u16(data, h + 0x16),
         )
     except (struct.error, IndexError) as exc:
         raise NeParseError("corrupt NE header") from exc
@@ -603,7 +606,7 @@ def parse_imports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeImpor
     modules: list[NeImportModule] = []
     try:
         for i in range(header.module_reference_count):
-            name_off = _u16(data, modtab + i * 2)
+            name_off = u16(data, modtab + i * 2)
             name, _ = _pascal_string(data, impnames + name_off)
             modules.append(NeImportModule(module=name))
     except struct.error, IndexError:
@@ -629,7 +632,7 @@ def parse_imports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeImpor
         for mod in modules:
             if pos + 2 > len(data):
                 break
-            count = _u16(data, pos)
+            count = u16(data, pos)
             pos += 2
             if count == 0xFFFF:
                 break  # table terminator
@@ -640,7 +643,7 @@ def parse_imports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeImpor
             if not (0 < count <= 0x1000) or pos + count * 2 > len(data):
                 break
             for _ in range(count):
-                v = _u16(data, pos)
+                v = u16(data, pos)
                 pos += 2
                 if v & 0x8000:
                     if not _name_ok(v & 0x7FFF):
@@ -681,7 +684,7 @@ def parse_exports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeExpor
             if pos + 1 + ln + 2 > min(end, len(data)):
                 break
             name, pos = _pascal_string(data, pos)
-            ordinal = _u16(data, pos)
+            ordinal = u16(data, pos)
             pos += 2
             exports.append(NeExport(name=name, ordinal=ordinal))
     except (struct.error, IndexError) as exc:

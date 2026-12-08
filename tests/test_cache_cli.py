@@ -39,6 +39,22 @@ def _clearable_cache(
     )
 
 
+class TestMibOrZero:
+    def test_non_finite_counts_read_as_zero(self) -> None:
+        """inf/nan byte counts must not reach stats JSON (allow_nan=False)."""
+        from rebrew.compiler.cache import mib_or_zero
+
+        for bad in (float("inf"), float("-inf"), float("nan")):
+            value = mib_or_zero(bad)  # ty: ignore[invalid-argument-type]
+            assert value == 0.0
+            assert json.dumps({"size_limit_mib": value}, allow_nan=False)
+        assert mib_or_zero(1024 * 1024) == 1.0
+        assert mib_or_zero(10**400) == 0.0
+        # Floored, not rounded: one byte short of 1 MiB reads 0.99, not 1.0.
+        assert mib_or_zero(1024 * 1024 - 1) == 0.99
+        assert mib_or_zero(1536 * 1024) == 1.5
+
+
 class TestStats:
     def test_selects_json_fields(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _patch_cfg(monkeypatch, tmp_path)

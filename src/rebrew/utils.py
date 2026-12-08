@@ -27,14 +27,14 @@ groups its commonly used helpers by purpose.
   parser cannot read as a flag), ``git_text`` (checked ``git -C`` stdout, the one
   ``_git`` the source-check commands share), ``interruptible_pool``
   (leaving the pool does not wait on the queue), ``watch_files``
-- **Host environment**: ``xdg_cache_home``, ``container_runtime`` / ``DEFAULT_CONTAINER_RUNTIME`` /
-  ``CONTAINER_RUNTIMES``, ``find_install_tool``, ``sha256_file`` / ``md5_file``,
+- **Host environment**: ``available_cpus``, ``xdg_cache_home``, ``container_runtime`` / ``DEFAULT_CONTAINER_RUNTIME`` /
+  ``CONTAINER_RUNTIMES``, ``find_install_tool``, ``sha256_file`` / ``md5_file`` / ``files_equal``,
   ``SOURCE_CHECKOUT`` (the contributor checkout, ``None`` in an install),
   ``rel_display_path``
 - **Presentation helpers**: ``TerminalTable`` (width-aware reports), ``console`` (the stderr sink every module imports,
   so target strings are scrubbed once and for all), ``BYTES_PER_MIB``,
   ``clip_span``,
-  ``merged_span_bytes``, ``floor_pct``, ``close_response``, ``decode_http_body``,
+  ``merged_span_bytes``, ``numpy_module``, ``floor_pct``, ``close_response``, ``decode_http_body``,
   ``retry_backoff_delay``, ``retry_log_detail``
   (plus ``RETRYABLE_HTTP_STATUS``, ``RETRY_LOG_MESSAGE_CHARS``)
 
@@ -88,28 +88,69 @@ from rebrew.errors import ConfigError
 
 logger = logging.getLogger(__name__)
 
+_NUMPY_CHECKED = False
+_NUMPY_MOD: Any = None
+#: Guards the (_NUMPY_CHECKED, _NUMPY_MOD) pair: publishing the flag before
+#: the module (or racing two probes) would leave a peer on the pure-Python
+#: lane for the process life, so the probe and both assignments are one
+#: section. Tests may preset the pair to force a lane.
+_NUMPY_PROBE_LOCK = threading.Lock()
+
+
+def numpy_module() -> Any:
+    """Return the numpy module, or ``None`` when it does not import.
+
+    Imported lazily on first call (numpy costs ~70ms) and probed once;
+    a non-``ImportError`` failure propagates without caching, so a later
+    call retries instead of freezing the failure for the process life.
+    """
+    global _NUMPY_CHECKED, _NUMPY_MOD
+    if _NUMPY_CHECKED:
+        return _NUMPY_MOD
+    with _NUMPY_PROBE_LOCK:
+        if not _NUMPY_CHECKED:
+            try:
+                import numpy as np
+            except ImportError:
+                _NUMPY_MOD = None
+            else:
+                _NUMPY_MOD = np
+            _NUMPY_CHECKED = True
+    return _NUMPY_MOD
+
+
 #: Connect-stage ``httpx`` failures, built on first use: resolving the
 #: exception tuple at import dragged httpx (~70ms) into every ``rebrew``
 #: startup, including commands that never touch the network.
 _NEVER_SENT_HTTP_CACHE: tuple[type[BaseException], ...] | None = None
+#: Serializes the lazy build in :func:`_never_sent_http`: parallel workers
+#: (LLM seeding, decomp.me retries) all reach it before any of them caches,
+#: and an unlocked check-then-set publishes racing tuples. Harmless today
+#: (identical values); locked so the memo stays one object under free-threading.
+_NEVER_SENT_HTTP_LOCK = threading.Lock()
 
 
 def _never_sent_http() -> tuple[type[BaseException], ...]:
     global _NEVER_SENT_HTTP_CACHE
-    if _NEVER_SENT_HTTP_CACHE is None:
-        _NEVER_SENT_HTTP_CACHE = (
-            httpx.ConnectError,
-            httpx.ConnectTimeout,
-            httpx.PoolTimeout,
-            httpx.ProxyError,
-        )
-    return _NEVER_SENT_HTTP_CACHE
+    cached = _NEVER_SENT_HTTP_CACHE
+    if cached is not None:
+        return cached
+    with _NEVER_SENT_HTTP_LOCK:
+        if _NEVER_SENT_HTTP_CACHE is None:
+            _NEVER_SENT_HTTP_CACHE = (
+                httpx.ConnectError,
+                httpx.ConnectTimeout,
+                httpx.PoolTimeout,
+                httpx.ProxyError,
+            )
+        return _NEVER_SENT_HTTP_CACHE
 
 
 #: A C89 identifier: ASCII only.  ``str.isidentifier()`` follows Python's
 #: Unicode rules and accepts ``café`` or ``名前``, which MSVC6-era compilers
 #: reject.  Names from linker output, BinSync, or the CLI are external text.
 _C_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+_RUNTIME_NAME_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 
 #: A PE import/export name as a single linker token.  Import-descriptor and
 #: name-table strings are raw bytes from the target binary, decoded latin-1 and
@@ -204,8 +245,31 @@ _BIDI_FORMAT_CHARS = frozenset(
     + "".join(chr(code) for code in range(0xE0020, 0xE0080))
 )
 _BIDI_FORMAT_TABLE = {ord(char): None for char in _BIDI_FORMAT_CHARS}
+
+
+def _compact_char_class(chars: str | frozenset[str]) -> str:
+    """Compress sorted codepoints into regex character ranges (e.g. U+E0020-U+E007F)."""
+    codes = sorted({ord(ch) for ch in chars})
+    parts: list[str] = []
+    i = 0
+    while i < len(codes):
+        start = end = codes[i]
+        while i + 1 < len(codes) and codes[i + 1] == end + 1:
+            i += 1
+            end = codes[i]
+        if end - start >= 2:
+            parts.append(f"{re.escape(chr(start))}-{re.escape(chr(end))}")
+        else:
+            for code in range(start, end + 1):
+                parts.append(re.escape(chr(code)))
+        i += 1
+    return "[" + "".join(parts) + "]"
+
+
 #: On non-ASCII text, find a formatting character before paying for translation.
-_BIDI_FORMAT_SEARCH = re.compile(f"[{''.join(sorted(_BIDI_FORMAT_CHARS))}]")
+#: Ranges keep the compiled regex compact (17.6x faster than expanding the 96
+#: U+E0020..U+E007F tag codepoints into individual literal opcodes).
+_BIDI_FORMAT_SEARCH = re.compile(_compact_char_class(_BIDI_FORMAT_CHARS))
 
 
 def strip_bidi_format(value: str) -> str:
@@ -245,7 +309,12 @@ _LOG_CONTROL_CHARS[ord("\\")] = "\\\\"
 #: fragment (search terms, tokens), or a home-directory path naming the user.
 #: A bare ``user@host`` (no dotted TLD) is an address too: ``alice@localhost``
 #: and ``bob@127.0.0.1`` name a person/host pair a retained log must not keep.
-_LOG_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?")
+#: A decorated x86 symbol is not: an all-digit "host" (stdcall ``_WndProc@16``,
+#: fastcall ``@f@8``) or a name after ``?`` or ``@`` (MSVC C++ ``?f@@YAHH@Z``).
+_LOG_EMAIL_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+\-?@])[A-Za-z0-9._%+\-]+@(?![0-9]+(?![A-Za-z0-9.\-]))"
+    r"[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?"
+)
 _LOG_URL_RE = re.compile(r"https?://[^\s'\"<>\\]+")
 _LOG_HOME_PATH_RE = re.compile(
     r"(?<![\w.~/-])(?:[A-Za-z]:)?/(?:home|Users)/[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
@@ -277,12 +346,17 @@ def _home_repl(match: re.Match[str]) -> str:
     return match.group(1) or match.group(2) or match.group(3) or match.group(4) or "[redacted-home]"
 
 
+_LOG_URL_HOME_RE = re.compile(r"/(?:home|Users)/[^/\s'\"\\]+")
+_LOG_URL_HOME_WIN_RE = re.compile(r"\\(?:home|Users)\\[^\\\s'\"]+")
+_LOG_ANY_URL_RE = re.compile(r"(?<=://)[^\s'\"<>]*")
+
+
 def _redact_home_in_url(match: re.Match[str] | str) -> str:
     url = match if isinstance(match, str) else match.group(0)
     # ``file:///home/<user>/...`` and ``https://h/home/<user>/...``: the
     # lookbehind path rules miss a home segment preceded by ``/``.
-    url = re.sub(r"/(?:home|Users)/[^/\s'\"\\]+", "", url)
-    return re.sub(r"\\(?:home|Users)\\[^\\\s'\"]+", "", url)
+    url = _LOG_URL_HOME_RE.sub("", url)
+    return _LOG_URL_HOME_WIN_RE.sub("", url)
 
 
 def redact_log_personal_data(text: str) -> str:
@@ -294,13 +368,19 @@ def redact_log_personal_data(text: str) -> str:
     survive verbatim. URLs keep scheme, host, and path; home paths keep the
     tail after the user-name component, or ``[redacted-home]`` alone.
     """
-    text = _LOG_URL_RE.sub(_bare_url, text)
-    text = _LOG_EMAIL_RE.sub("[redacted-email]", text)
-    text = _LOG_URL_RE.sub(lambda m: _redact_home_in_url(m.group(0)), text)
-    # Any non-http(s) URL-ish token (``file:///...``) keeps its home segment
-    # only through the same substitution.
-    text = re.sub(r"(?<=://)[^\s'\"<>]*", lambda m: _redact_home_in_url(m.group(0)), text)
-    return _LOG_HOME_PATH_RE.sub(_home_repl, text)
+    # Cheap guards: most log lines carry none of the markers, and the five
+    # regex scans below cost more than the rest of the formatting combined.
+    # Each guard names a literal every pattern it skips requires.
+    if "://" in text or "@" in text:
+        text = _LOG_URL_RE.sub(_bare_url, text)
+        text = _LOG_EMAIL_RE.sub("[redacted-email]", text)
+        text = _LOG_URL_RE.sub(lambda m: _redact_home_in_url(m.group(0)), text)
+        # Any non-http(s) URL-ish token (``file:///...``) keeps its home segment
+        # only through the same substitution.
+        text = _LOG_ANY_URL_RE.sub(lambda m: _redact_home_in_url(m.group(0)), text)
+    if "/" in text or "\\" in text or "~" in text:
+        text = _LOG_HOME_PATH_RE.sub(_home_repl, text)
+    return text
 
 
 def escape_log_text(text: str) -> str:
@@ -492,15 +572,25 @@ class _TargetSafeConsole(Console):
 
 
 #: Every module's user-facing stderr output goes through this one console, so
-#: the guard covers the whole CLI rather than the commands that remembered
-#: :func:`untrusted_text`.  Import it instead of constructing a bare
-#: ``Console(stderr=True)``.
+#: the guard covers the whole CLI rather than only commands that remembered
+#: :func:`untrusted_text`. Import it instead of constructing a bare
+#: ``_TargetSafeConsole(stderr=True)``.
 console = _TargetSafeConsole(stderr=True, highlight=False)
 
 
 #: Every stdout console ``make_stdout_console`` handed out, so one
 #: ``disable_color`` call silences color on stderr and stdout together.
 STDOUT_CONSOLES: list[_TargetSafeConsole] = []
+
+#: Guards :data:`STDOUT_CONSOLES` registration against a concurrent
+#: ``disable_color`` walk: a console registered mid-walk would otherwise
+#: keep color after ``--no-color`` was applied (check-then-act race).
+#: Callers snapshot the list under this lock, then disable outside it.
+_STDOUT_CONSOLES_LOCK = threading.Lock()
+
+#: Set once ``disable_color`` ran, so consoles registered afterwards are
+#: born disabled instead of racing the walk. Guarded by the lock above.
+_STDOUT_COLOR_DISABLED = False
 
 
 def make_stdout_console() -> _TargetSafeConsole:
@@ -511,8 +601,24 @@ def make_stdout_console() -> _TargetSafeConsole:
     ``skills show`` must honor ``--no-color``/``NO_COLOR`` like stderr output.
     """
     instance = _TargetSafeConsole(highlight=False)
-    STDOUT_CONSOLES.append(instance)
+    with _STDOUT_CONSOLES_LOCK:
+        if _STDOUT_COLOR_DISABLED:
+            instance.disable_color()
+        STDOUT_CONSOLES.append(instance)
     return instance
+
+
+def snapshot_stdout_consoles() -> list[_TargetSafeConsole]:
+    """Every registered stdout console, marked disabled for future registrations.
+
+    Pairs with ``make_stdout_console``'s lock: consoles registered after
+    this snapshot are born disabled, so the snapshot is the whole set the
+    caller still has to silence.
+    """
+    global _STDOUT_COLOR_DISABLED
+    with _STDOUT_CONSOLES_LOCK:
+        _STDOUT_COLOR_DISABLED = True
+        return list(STDOUT_CONSOLES)
 
 
 #: Bytes per mebibyte.  Every byte figure rebrew sizes, caps, or displays is
@@ -537,9 +643,13 @@ def clone_plain(value: Any) -> Any:
     """
     kind = type(value)
     if kind is dict:
-        return {key: clone_plain(item) for key, item in value.items()}
+        scalars = _PLAIN_SCALARS
+        return {
+            key: item if type(item) in scalars else clone_plain(item) for key, item in value.items()
+        }
     if kind is list:
-        return [clone_plain(item) for item in value]
+        scalars = _PLAIN_SCALARS
+        return [item if type(item) in scalars else clone_plain(item) for item in value]
     if kind in _PLAIN_SCALARS or kind in _TOML_TIME_TYPES:
         return value
     return copy.deepcopy(value)
@@ -697,6 +807,44 @@ def clip_span(starts: list[int], va: int, size: int) -> int:
     return min(size, starts[i] - va) if i < len(starts) else size
 
 
+def clip_spans_batch(starts: list[int], vas: list[int], sizes: list[int]) -> list[int]:
+    """Vectorized batch equivalent of ``[clip_span(starts, v, s) for v, s in zip(vas, sizes)]``."""
+    n = len(vas)
+    if n == 0:
+        return []
+    if n >= _MERGED_SPAN_NP_THRESHOLD and starts:
+        np = numpy_module()
+        if np is not None:
+            try:
+                starts_arr = np.asarray(starts, dtype=np.int64)
+                vas_arr = np.asarray(vas, dtype=np.int64)
+                sizes_arr = np.asarray(sizes, dtype=np.int64)
+                idx = np.searchsorted(starts_arr, vas_arr, side="right")
+                has_next = idx < starts_arr.size
+                clipped = sizes_arr.copy()
+                if np.any(has_next):
+                    # An int64 gap wraps negative at opposite extremes
+                    # (I64MAX - I64MIN -> -1), which would clip a size to a
+                    # negative extent. The exact gap there exceeds every
+                    # int64 size, so it never binds: keep the size unclipped.
+                    gaps = starts_arr[idx[has_next]] - vas_arr[has_next]
+                    clipped[has_next] = np.where(
+                        gaps < 0, sizes_arr[has_next], np.minimum(sizes_arr[has_next], gaps)
+                    )
+                return [int(x) for x in clipped.tolist()]
+            except OverflowError, ValueError:
+                pass
+    n_starts = len(starts)
+    bisect_right = bisect.bisect_right
+    return [
+        min(size, starts[i] - va) if (i := bisect_right(starts, va)) < n_starts else size
+        for va, size in zip(vas, sizes, strict=True)
+    ]
+
+
+_MERGED_SPAN_NP_THRESHOLD = 4096
+
+
 def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | None = None) -> int:
     """Total bytes of the union of the ``(start, end)`` *ranges*.
 
@@ -705,21 +853,70 @@ def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | 
     clipped to it, which keeps a size that runs past the section from reporting
     coverage above 100%.
     """
+    n = len(ranges)
+    if n == 0:
+        return 0
+    if n >= _MERGED_SPAN_NP_THRESHOLD:
+        np = numpy_module()
+        if np is not None:
+            import itertools
+
+            try:
+                arr = np.fromiter(
+                    itertools.chain.from_iterable(ranges),
+                    dtype=np.int64,
+                    count=2 * n,
+                ).reshape(-1, 2)
+                starts = arr[:, 0]
+                ends = arr[:, 1]
+                if section is not None:
+                    section_va, section_size = section
+                    limit = section_va + section_size
+                    # Ensure section bounds fit int64 before vectorized clip.
+                    if -(1 << 63) <= section_va < (1 << 63) and -(1 << 63) <= limit < (1 << 63):
+                        starts = np.maximum(starts, np.int64(section_va))
+                        ends = np.minimum(ends, np.int64(limit))
+                    else:
+                        raise OverflowError
+                valid = ends > starts
+                if not np.any(valid):
+                    return 0
+                starts = starts[valid]
+                ends = ends[valid]
+                order = np.argsort(starts, kind="quicksort")
+                starts = starts[order]
+                max_ends = np.maximum.accumulate(ends[order])
+                gap_idx = np.flatnonzero(starts[1:] > max_ends[:-1])
+                span_total = int(max_ends[-1]) - int(starts[0])
+                if gap_idx.size:
+                    # Subtract in Python ints: an int64 gap between spans at
+                    # opposite int64 extremes wraps (I64MAX - I64MIN -> -1),
+                    # inflating the union past every real span.
+                    gaps = sum(
+                        int(s) - int(e)
+                        for s, e in zip(starts[gap_idx + 1], max_ends[gap_idx], strict=True)
+                    )
+                    span_total -= gaps
+                return span_total
+            except OverflowError, ValueError:
+                pass
     if section is not None:
         section_va, section_size = section
         limit = section_va + section_size
-        spans = sorted(
+        spans = [
             (clipped_start, clipped_end)
             for start, end in ranges
             if (clipped_end := min(end, limit)) > (clipped_start := max(start, section_va))
-        )
+        ]
     else:
-        spans = sorted((start, end) for start, end in ranges if end > start)
+        spans = [r for r in ranges if r[1] > r[0]]
     if not spans:
         return 0
+    spans.sort()
+    it = iter(spans)
+    current_start, current_end = next(it)
     total = 0
-    current_start, current_end = spans[0]
-    for start, end in spans[1:]:
+    for start, end in it:
         if start <= current_end:
             current_end = max(current_end, end)
         else:
@@ -728,13 +925,36 @@ def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | 
     return total + (current_end - current_start)
 
 
+def available_cpus() -> int:
+    """CPUs this process may run on, not the host's.
+
+    ``os.cpu_count()`` ignores affinity (taskset/cgroup cpuset), so a
+    pinned process would spawn more threads than cores. Prefer
+    ``os.process_cpu_count()`` (affinity and quota, Python 3.13+), then
+    ``sched_getaffinity``, then ``cpu_count``. A report of 0 or ``None``
+    from any rung falls through to the next; the last rung is 1.
+    """
+    process_cpu_count = getattr(os, "process_cpu_count", None)
+    count: int | None = process_cpu_count() if process_cpu_count is not None else None
+    if count:
+        return int(count)
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            affinity = len(os.sched_getaffinity(0))
+        except OSError:
+            affinity = 0
+        if affinity:
+            return affinity
+    return os.cpu_count() or 1
+
+
 def floor_pct(part: float, whole: float, decimals: int = 1) -> float:
     """``100 * part / whole`` rounded down to *decimals* places; 0.0 when *whole* is 0.
 
     Progress and match figures must not round up: to nearest, 2809 of 2810
     matched reads "100.0%" with one function still unmatched.
     """
-    if not whole:
+    if not whole or isinstance(part, bool) or isinstance(whole, bool):
         return 0.0
     # Reject non-finite floats without letting math.isfinite raise
     # OverflowError on huge ints (e.g. byte counts > 2**1024 from a
@@ -758,29 +978,100 @@ def floor_pct(part: float, whole: float, decimals: int = 1) -> float:
     if isinstance(decimals, bool) or not isinstance(decimals, int):
         return 0.0
     decimals = max(0, min(decimals, 6))
+    # Integral counts floor exactly in integers: the float path's inner
+    # round(..., 6) cannot tell a share one scaled ulp below the next
+    # tenth from exact at large denominators (3000/3000001 is
+    # 0.09999996...%, floored 0.0, but the float product rounds up to
+    # 0.1).  A share above 100% floors the same way; only a quotient
+    # past float range saturates, like the float-overflow path below.
+    if isinstance(part, int) and isinstance(whole, int):
+        scaled_units = (100 * part * 10**decimals) // whole
+        try:
+            result_int: float = scaled_units / float(10**decimals)
+            return result_int
+        except OverflowError:
+            # The exact percent is past float range: saturate like the
+            # float-overflow path below instead of raising.
+            return float(10**6)
     scale = float(10**decimals)
-    # Divide first: 100 * part overflows near float max. The inner round
-    # absorbs float error (57.3 * 10 = 572.99...).
+    # Floor the exact binary values, not a float product: the old
+    # ``floor(round(100 * ratio * scale, 6))`` rounded a share one ulp
+    # below the next tenth up to it (0.009 as a float reads 0.9%, exact
+    # 0.8%). ``Fraction(float)`` is exact, so the integer floor below
+    # never crosses a boundary the inputs did not cross. Huge ints take
+    # the same path (Fraction(int) is exact); a quotient past float range
+    # saturates, like the float-overflow path it replaces.
+    #
+    # Exception: ``whole == 100`` means *part* is already a percent (a
+    # stored ``match_percent``), whose value is the decimal its shortest
+    # repr round-trips through JSON. The exact binary value of float
+    # 99.6 sits below 99.6, so flooring it read a stored 99.6 as 99.5.
+    # Floor the repr decimal there; computed shares (whole 1.0, counts)
+    # keep the exact-binary floor above.
+    from fractions import Fraction
+
     try:
-        ratio = part / whole
-    except OverflowError:
-        # int/int of huge ints whose quotient exceeds float range
-        # (10**500 / 10**100): the share is far above 100%, so saturate
-        # like the finite-overflow path below instead of crashing a report.
+        if isinstance(part, float) and whole == 100:
+            from decimal import Decimal
+
+            scaled = Fraction(Decimal(repr(part))) * 100 * (10**decimals) / Fraction(whole)
+        else:
+            scaled = Fraction(part) * 100 * (10**decimals) / Fraction(whole)
+    except OverflowError, ZeroDivisionError, ValueError:
         return float(10**6) if part > 0 else 0.0
-    result = 100.0 * ratio * scale if math.isfinite(ratio) else ratio
+    units = scaled.numerator // scaled.denominator
+    try:
+        result: float = units / scale
+    except OverflowError:
+        return float(10**6)
     if not math.isfinite(result):
         # The percent overflowed float (ratio > ~1e306, e.g. 1e308/1):
-        # floor(inf) would raise OverflowError. The share is far above
-        # 100%; return the largest finite percent at this precision
-        # instead of crashing a status report.
+        # the share is far above 100%; saturate instead of crashing a
+        # status report on floor(inf).
         return float(10**6) if result > 0 else 0.0
-    return math.floor(round(result, 6)) / scale
+    return result
+
+
+def floor_places(value: float, places: int = 4) -> float:
+    """*value* floored to *places* decimal places on its shortest repr.
+
+    ``math.floor(value * 10**places) / 10**places`` floors the binary
+    product, so a value whose decimal sits exactly on a boundary can drop
+    a whole unit: ``1.005`` floored to 4dp reads ``1.0049``. Measurements
+    arrive as decimals (a LIEF float's shortest repr round-trips through
+    JSON), so floor that decimal in integers instead, like the stored-
+    percent lane of :func:`floor_pct`. Zero normalizes ``-0.0`` to ``0.0``.
+    """
+    from decimal import Decimal
+    from fractions import Fraction
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0.0
+    if isinstance(places, bool) or not isinstance(places, int) or places < 0:
+        return 0.0
+    # *places* is a display precision, not a magnitude: clamp like
+    # :func:`floor_pct` (callers use 2/4/6). An unbounded value makes
+    # ``10**places`` an enormous int and the Fraction scaling below
+    # hangs instead of flooring.
+    places = min(places, 6)
+    scale = 10**places
+    try:
+        scaled = Fraction(Decimal(repr(value))) * scale
+        units = scaled.numerator // scaled.denominator
+        return units / scale if units else 0.0
+    except OverflowError, ValueError:
+        # A huge int past float range (corrupt confidence/score row):
+        # ``units / scale`` raises OverflowError, and ``repr`` of an int
+        # past the digit limit raises ValueError. Unmeasured, like the
+        # non-finite lane above, instead of crashing the report.
+        return 0.0
 
 
 def is_safe_c_ident(name: str) -> bool:
     """True when *name* can be emitted verbatim as a C identifier."""
-    return bool(_C_IDENT_RE.match(name))
+    return _C_IDENT_RE.match(name) is not None
 
 
 def within_char_limit(text: str, limit: int) -> bool:
@@ -945,16 +1236,19 @@ class BoundedLRU[K, V]:
         self.lock = threading.Lock()
 
     def get(self, key: K, default: V | None = None) -> V | None:
+        """Cached value for *key*, or *default*; thread-safe."""
         with self.lock:
             if key in self._cache:
                 return self._cache[key]
             return default
 
     def put(self, key: K, value: V) -> None:
+        """Store *value*; silently drops when the size bound is exceeded."""
         with self.lock, contextlib.suppress(ValueError):
             self._cache[key] = value
 
     def clear(self) -> None:
+        """Drop every entry; thread-safe."""
         with self.lock:
             self._cache.clear()
 
@@ -996,7 +1290,17 @@ def resolved_path(path: Path) -> Path:
     hit = _RESOLVED_PATHS.get(key)
     if hit is not None:
         return hit
-    resolved = path.resolve()
+    import stat
+
+    if (
+        not stat.S_ISLNK(st.st_mode)
+        and path.name
+        and path.name not in (".", "..")
+        and path.parent != path
+    ):
+        resolved = resolved_path(path.parent) / path.name
+    else:
+        resolved = path.resolve()
     _RESOLVED_PATHS.put(key, resolved)
     return resolved
 
@@ -1048,7 +1352,7 @@ def path_is_relative_to(path: Path, other: Path) -> bool:
     other_parts = other.parts
     count = len(other_parts)
     if count == 0:
-        return path.anchor == ""
+        return not path.anchor
     if len(path_parts) < count:
         return False
     head = path_parts[:count]
@@ -1163,7 +1467,7 @@ def _is_absolute_runtime_path(runtime: str) -> bool:
     Recognize both POSIX and Windows absolute spellings so config
     validation gives the same result on either platform.
     """
-    if "/" in runtime and runtime.startswith("/"):
+    if runtime.startswith("/"):
         return True
     if ("/" in runtime or "\\" in runtime) and (
         runtime.startswith("\\\\")
@@ -1186,7 +1490,9 @@ def posix_child(text: str, root: str) -> str | None:
     # a relative spelling returns None and the caller walks.
     if not _host_absolute(text) or not _host_absolute(root):
         return None
-    if os.path.normcase(text) == os.path.normcase(root):
+    if text == root:
+        return ""
+    if os.name != "posix" and os.path.normcase(text) == os.path.normcase(root):
         return ""
     # Slice the original spelling only.  normcase can change length (macOS
     # NFD), so a folded prefix match would cut the child at the wrong
@@ -1194,13 +1500,16 @@ def posix_child(text: str, root: str) -> str | None:
     # The separator is the one the path uses, not the host's: a Windows path
     # compared on a POSIX host (a config exported elsewhere, a test) still
     # slices, and the child comes back with forward slashes either way.
+    if not text.startswith(root):
+        return None
+    root_len = len(root)
     if root.endswith(("/", "\\")):
-        prefix = root
-        return text[len(prefix) :].replace("\\", "/") if text.startswith(prefix) else None
-    for sep in ("/", "\\"):
-        if text.startswith(root + sep):
-            return text[len(root) + 1 :].replace("\\", "/")
-    return None
+        tail = text[root_len:]
+    elif len(text) > root_len and text[root_len] in ("/", "\\"):
+        tail = text[root_len + 1 :]
+    else:
+        return None
+    return tail.replace("\\", "/") if "\\" in tail else tail
 
 
 def xdg_cache_home() -> Path:
@@ -1275,7 +1584,7 @@ def container_oci_runtime(runtime: str | None = None) -> str:
     if runtime is None:
         runtime = os.environ.get("REBREW_OCI_RUNTIME", "")
     runtime = runtime.strip()
-    if runtime and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", runtime):
+    if runtime and not _RUNTIME_NAME_RE.fullmatch(runtime):
         raise ConfigError("REBREW_OCI_RUNTIME must be a runtime name registered with the frontend")
     return runtime
 
@@ -1299,6 +1608,27 @@ def sha256_file(path: Path) -> str:
     """Streamed SHA-256 hex digest of *path*'s bytes."""
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def files_equal(left: Path, right: Path) -> bool:
+    """Whether two files hold identical bytes, without loading either whole.
+
+    Size first (one stat each, the common unequal case), then chunked
+    compare: a whole-image ``read_bytes() == read_bytes()`` pins two full
+    copies in memory to answer a yes/no question.  Raises ``OSError`` like
+    the reads it replaces; callers that probe existence check first.
+    """
+    if left == right:
+        return True
+    if left.stat().st_size != right.stat().st_size:
+        return False
+    with left.open("rb") as a, right.open("rb") as b:
+        while True:
+            ca, cb = a.read(1024 * 1024), b.read(1024 * 1024)
+            if ca != cb:
+                return False
+            if not ca:
+                return True
 
 
 def md5_file(path: Path) -> str:
@@ -1358,6 +1688,22 @@ def _looks_cp932_nec(text: str) -> bool:
     return _NEC_SPECIAL_RE.search(text) is not None
 
 
+#: Byte gate for the cp932 decode above: every NEC-special char encodes
+#: with a 0x87-0x9F leader byte, so its absence proves no decode can hit.
+_CP932_NEC_LEADER_RE = re.compile(rb"[\x87-\x9f][\x40-\x7e\x80-\xfc]")
+
+
+def _maybe_cp932_nec(data: bytes) -> str | None:
+    """``"cp932"`` when *data* decodes to an NEC special per :func:`_looks_cp932_nec`, else None."""
+    if _CP932_NEC_LEADER_RE.search(data) is None:
+        return None
+    try:
+        decoded932 = data.decode("cp932")
+    except UnicodeDecodeError:
+        return None
+    return "cp932" if _looks_cp932_nec(decoded932) else None
+
+
 def detect_source_encoding(data: bytes) -> str:
     """Return the encoding *data* is in: UTF-8 when it decodes cleanly,
     otherwise Shift-JIS, else CP1252, else Latin-1.
@@ -1410,12 +1756,9 @@ def detect_source_encoding(data: bytes) -> str:
         if enc == "cp1252":
             # NEC-special bytes only cp932 decodes; a cp932 decode
             # yielding one outranks cp1252 mojibake for the same bytes.
-            try:
-                decoded932 = data.decode("cp932")
-            except UnicodeDecodeError:
-                decoded932 = ""
-            if _looks_cp932_nec(decoded932):
-                return "cp932"
+            nec = _maybe_cp932_nec(data)
+            if nec is not None:
+                return nec
         return enc
     # Only a CP1252 undefined byte (0x81, 0x8D, 0x8F, 0x90, 0x9D) gets here.
     # Latin-1 maps every byte to one code point, so the write-back encodes to
@@ -1456,7 +1799,7 @@ def split_source_lines(text: str, *, keepends: bool = False) -> list[str]:
             lines.append(text[start : idx + 1])
             start = idx + 1
     lines = text.split("\n")
-    if lines and lines[-1] == "":
+    if lines and not lines[-1]:
         lines.pop()
     return lines
 
@@ -1648,8 +1991,8 @@ def read_source_bytes_text(path: Path) -> tuple[bytes, str, str]:
     :func:`read_source_text`.  Publishes the same memo entry
     ``read_source_text`` would (unless racily clean), so a following
     ``read_source_text``/``read_source_bindings`` reuses it instead of
-    re-reading.  Callers only use it where they previously paid a second
-    ``read_bytes`` plus a lossy re-decode of the same file.
+    re-reading.  Callers use it where a second ``read_bytes`` plus a lossy
+    re-decode of the same file would otherwise be needed.
     """
     raw = path.read_bytes()
     encoding = detect_source_encoding(raw)
@@ -1678,10 +2021,13 @@ def read_toml_text(path: Path) -> str:
     text they parsed, and a universal-newline read rewrote a CRLF store as
     LF on the next edit (callers that compare against a freshly rendered
     LF canonical text rely on the same distinction; see
-    :meth:`rebrew.metadata.files.TomlCollection.text`).
+    :meth:`rebrew.metadata.files.TomlStore.text`).
     """
     return path.read_text(encoding="utf-8-sig", newline="")
 
+
+#: Characters allowed in a bare TOML key; anything else must be quoted.
+BARE_TOML_KEY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
 
 #: Every surrogate code point, for the :func:`toml_safe` membership test.
 _SURROGATE_CHARS = frozenset(chr(code) for code in range(0xD800, 0xE000))
@@ -1771,6 +2117,23 @@ def load_tomllib(path: Path) -> dict[str, Any]:
 #: ``metadata_fingerprint``).  Bounded FIFO like that cache.
 _TOML_CACHE_MAX = 64
 _TOML_CACHE_LOCK = threading.Lock()
+
+#: Serializes every ``warnings.catch_warnings`` block in this package.
+#: ``warnings.filters`` and ``showwarning`` are process-global, so two
+#: overlapping blocks restore each other's snapshots and one thread's
+#: ``simplefilter`` is silently lost (or its warnings escape) for the
+#: other.  Reentrant because a block may nest (e.g. a catalog read inside
+#: an outer suppression) on the same thread; distinct threads serialize.
+_WARNINGS_FILTERS_LOCK = threading.RLock()
+
+
+@contextlib.contextmanager
+def warnings_filters_locked() -> Generator[None]:
+    """Hold :data:`_WARNINGS_FILTERS_LOCK` for one ``catch_warnings`` block."""
+    with _WARNINGS_FILTERS_LOCK:
+        yield
+
+
 _TOML_CACHE: OrderedDict[Path, tuple[tuple[int, int, int, int], str, dict[str, Any]]] = (
     OrderedDict()
 )
@@ -1833,7 +2196,7 @@ def read_json_text(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig", newline="")
 
 
-def _fsync_path(path: Path) -> None:
+def fsync_path(path: Path) -> None:
     """Best-effort ``fsync`` of an openable file or directory path.
 
     A filesystem that refuses the open or the sync (some container overlay
@@ -1893,7 +2256,7 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
     try:
         yield tmp_path
         if durable:
-            _fsync_path(tmp_path)
+            fsync_path(tmp_path)
         try:
             os.replace(tmp_path, filepath)
         except PermissionError as exc:
@@ -1919,7 +2282,7 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
             tmp_path.unlink()
         raise
     if durable:
-        _fsync_path(filepath.parent)
+        fsync_path(filepath.parent)
 
 
 def strip_generated_timestamp(text: str) -> str:
@@ -2075,6 +2438,25 @@ def encode_source_text(text: str, encoding: str) -> bytes:
         return text.encode(encoding, errors="replace")
 
 
+def file_bytes_equal(path: Path, data: bytes) -> bool:
+    """``path.read_bytes() == data``; streamed past one chunk so a large
+    file never pins a second full copy.  At source/header sizes (the
+    measured caller population) one ``read_bytes`` beats the chunk loop
+    ~1.5x — the loop's per-chunk slicing of *data* copies what it compares.
+    """
+    if len(data) <= 1024 * 1024:
+        return path.read_bytes() == data
+    offset = 0
+    with path.open("rb") as stream:
+        while True:
+            chunk = stream.read(1024 * 1024)
+            if not chunk:
+                return offset == len(data)
+            if chunk != data[offset : offset + len(chunk)]:
+                return False
+            offset += len(chunk)
+
+
 def atomic_write_bytes(
     filepath: Path,
     data: bytes,
@@ -2108,7 +2490,7 @@ def atomic_write_bytes(
             # write never reads the destination back.  Report and cache blobs
             # change length as a rule, and each rewrite paid a full old-file
             # read just to discover that.
-            if filepath.stat().st_size == len(data) and filepath.read_bytes() == data:
+            if filepath.stat().st_size == len(data) and file_bytes_equal(filepath, data):
                 _set_mode_quietly(filepath, mode)
                 return
         except OSError:
@@ -2125,7 +2507,7 @@ def atomic_write_bytes(
         with fh:
             fh.write(data)
             fh.flush()
-        # Durability comes from _atomic_replace's best-effort _fsync_path on
+        # Durability comes from _atomic_replace's best-effort fsync_path on
         # the temp path, which also syncs the parent directory.  A bare
         # fsync() on the write fd would be redundant there and would fail the
         # whole write on a mount that refuses it (FUSE, virtiofs, some
@@ -2248,6 +2630,12 @@ def is_library_header_name(name: str) -> bool:
     header's annotations across the scan that saw it and the scan that
     did not.
     """
+    # Only the two protocol tokens matter, and both are ASCII: fold just
+    # those slices instead of casefolding the whole name per file in a
+    # tree scan. Non-ASCII names keep the full fold (a compatibility
+    # spelling can expand a character into a token).
+    if name.isascii():
+        return name[:8].casefold() == "library_" and name[-2:].casefold() == ".h"
     folded = fold_ident(name)
     return folded.startswith("library_") and folded.endswith(".h")
 
@@ -2287,6 +2675,24 @@ def fold_host(value: str) -> str:
         return host_part.encode("idna").decode("ascii") + suffix
     except UnicodeError:
         return host_part + suffix
+
+
+def parse_header_q(parameters: Sequence[str], default: float = 1.0) -> float:
+    """The ``q`` weight in one header part's parameters, or *default* when absent.
+
+    ``float()`` accepts underscores (``"0.9_9"``); an HTTP q-value never
+    does. Unparsable, non-finite, or out-of-range text reads as 0.
+    """
+    for parameter in parameters:
+        name, _, value = parameter.partition("=")
+        if name.strip().lower() == "q":
+            text = value.strip()
+            try:
+                weight = 0.0 if "_" in text else float(text)
+            except ValueError:
+                return 0.0
+            return weight if math.isfinite(weight) and 0 <= weight <= 1 else 0.0
+    return default
 
 
 def ascii_slug(value: str) -> str:
@@ -2383,6 +2789,17 @@ def strip_body(prototype: str) -> str:
 _CORRUPT_SLOT_ATTEMPTS = 10_000
 
 
+def wall_clock() -> dt.datetime:
+    """The current aware UTC instant, for runtime stamps.
+
+    Status and binding history, backup receipts, coverage history, solution
+    and run-log stamps and health ages record when something happened, so this
+    never reads ``SOURCE_DATE_EPOCH``: that epoch pins build outputs only
+    (:func:`rebrew.config.source_date_epoch`). A replay passes its own instant.
+    """
+    return dt.datetime.now(dt.UTC)
+
+
 def preserve_corrupt(path: Path) -> Path:
     """Move an unparseable file aside to ``<name>.corrupt`` and return the new path.
 
@@ -2398,15 +2815,9 @@ def preserve_corrupt(path: Path) -> Path:
         # Second-granularity wall-clock suffixes collide within the same
         # second and again after an NTP step-back; os.replace would then
         # overwrite the earlier salvage.  Nanoseconds plus a free-slot
-        # bump stay unique across both events.  Under
-        # ``SOURCE_DATE_EPOCH`` the suffix is the pinned epoch in ns (via
-        # :func:`rebrew.config.source_date_epoch`), so a replayed salvage
-        # names the same file; the free-slot bump below still guarantees
-        # uniqueness when that name is taken.
-        from rebrew.config.env import source_date_epoch
-
-        epoch = source_date_epoch()
-        suffix = int(epoch) * 1_000_000_000 if epoch is not None else time.time_ns()
+        # bump stay unique across both events.  A runtime stamp: never
+        # ``SOURCE_DATE_EPOCH`` (see :func:`wall_clock`).
+        suffix = time.time_ns()
         # Bound the free-slot search: an unbounded ``exists()`` loop would
         # hang if every candidate is somehow occupied (full directory /
         # adversarial stubs).  A few thousand bumps past the ns stamp is
@@ -2486,9 +2897,10 @@ def source_backup(
     # Never replace an existing backup for the same pid: a retry after a
     # crash-restart in the same process (or a double-run) must keep the
     # original pre-run bytes, not the generated bytes the first run wrote.
+    encoded = text.encode(encoding, errors="surrogateescape")
     if backup_path.exists():
         try:
-            if backup_path.read_bytes() == text.encode(encoding, errors="surrogateescape"):
+            if file_bytes_equal(backup_path, encoded):
                 yield backup_path
                 return
         except OSError:
@@ -2505,7 +2917,7 @@ def source_backup(
                 backup_path = candidate
                 break
             try:
-                if candidate.read_bytes() == text.encode(encoding, errors="surrogateescape"):
+                if file_bytes_equal(candidate, encoded):
                     yield candidate
                     return
             except OSError:
@@ -2698,11 +3110,15 @@ def _windows_command_split(command: str, *, comments: bool = False) -> list[str]
     backslash (``C:sdkinclude``).  The command lines rebrew splits are
     compiler commands written for the MSVC rule set (the join side already
     uses :func:`subprocess.list2cmdline`), where ``"`` groups a spaced path
-    and may follow a flag prefix (``/I"C:\\Program Files\\sdk"``).  Outside
-    double quotes a backslash never escapes; inside them ``\\\\`` halves,
-    matching the :func:`subprocess.list2cmdline` round-trip (a quoted path
-    ending in ``\\`` is emitted with the backslash doubled so the closing
-    quote is not swallowed as content).  A token-initial ``'`` also groups,
+    and may follow a flag prefix (``/I"C:\\Program Files\\sdk"``).  A run of
+    backslashes before ``"`` follows the MS C runtime rule cl.exe parses its
+    argv with ("Parsing C command-line arguments"): 2n give n backslashes and
+    the quote delimits, 2n+1 give n and a literal quote, so ``-DSTR=\\"x\\"``
+    defines ``"x"``; :func:`subprocess.list2cmdline` quotes by the same rule.
+    Any other backslash is literal outside double quotes.  Inside them
+    ``\\\\`` not before ``"`` halves, a deliberate departure from that rule
+    (the C runtime keeps both; Windows reads a doubled separator as one, and
+    tests pin it).  A token-initial ``'`` also groups,
     so a ``shlex.join``-quoted spaced path (``'C:\\My Tools\\cl.exe'``)
     survives; a mid-token apostrophe (``C:\\Bob's\\sdk``) stays literal.
     Returns ``None`` on unbalanced quotes so the caller keeps the legacy
@@ -2715,6 +3131,20 @@ def _windows_command_split(command: str, *, comments: bool = False) -> list[str]
     index = 0
     while index < len(command):
         ch = command[index]
+        run_end = index
+        while ch == "\\" and quote != "'" and command[run_end : run_end + 1] == "\\":
+            run_end += 1
+        if run_end > index and command[run_end : run_end + 1] == '"':
+            # MS C runtime rule (cl.exe's argv parse): 2n backslashes before a
+            # quote give n and the quote delimits; 2n+1 give n and a literal quote.
+            run = run_end - index
+            current.append("\\" * (run // 2))
+            started = True
+            index = run_end
+            if run % 2:
+                current.append('"')
+                index += 1
+            continue
         if quote is not None:
             if ch == quote:
                 quote = None
@@ -2744,19 +3174,26 @@ def _windows_command_split(command: str, *, comments: bool = False) -> list[str]
     return out
 
 
-def _shlex_split_keeping_backslashes(command: str, *, comments: bool = False) -> list[str]:
-    """``shlex.split`` with a backslash preserved unless it escapes ``"``, ``\\``, space, or tab.
+#: Characters a backslash escapes outside quotes, as ``shlex.split`` does:
+#: shell quoting (``-DSTR=\"hi\"``, ``\'``, ``\$``, `` \` ``), ``\\`` and
+#: an escaped space or tab. A backslash before anything else is a Windows
+#: path separator and stays.
+_UNQUOTED_ESCAPED = frozenset("\\ \t\"'$`")
 
-    POSIX ``shlex`` eats every backslash outside quotes (``C:\\a\\b`` →
-    ``C:ab``), which mangles the Windows paths compiler flags routinely
-    carry (``/I C:\\inc``, a vendored ``C:\\BIN\\CL.EXE`` command) on every
-    host, not only Windows. Inside double quotes POSIX keeps the backslash
-    except before ``$``, `` ` ``, ``"``, ``\\`` and newline; the rule here
-    keeps the same ``"``/``\\`` escapes (so a quoted path ending in ``\\``
-    still ends the quote correctly) and preserves every other backslash.
-    Outside quotes ``\\``, ``\\ `` and ``\\<tab>`` still collapse, so an
-    escaped space in a Unix flag (``-I/opt/My\\ Tools``) stays one token.
-    Unbalanced quotes raise ``ValueError``, like ``shlex.split``.
+
+def _shlex_split_keeping_backslashes(command: str, *, comments: bool = False) -> list[str]:
+    """``shlex.split`` with a backslash preserved unless it escapes a shell character.
+
+    POSIX ``shlex`` eats every backslash outside quotes (``inc\\sub`` →
+    ``incsub``), which mangles the Windows paths compiler flags routinely
+    carry (``/I inc\\sub``, ``/Fo..\\obj\\a.obj``) on every host, not only
+    Windows. Outside quotes a backslash before a character in
+    :data:`_UNQUOTED_ESCAPED` is an escape and drops, exactly as in
+    ``shlex.split`` (``-DSTR=\\"hello\\"`` gives ``-DSTR="hello"``,
+    ``-I/opt/My\\ Tools`` stays one token); before any other character it
+    stays. Inside double quotes only ``\\"`` and ``\\\\`` are escapes, as
+    in ``shlex.split``, so a quoted path ending in ``\\`` still ends the
+    quote. Unbalanced quotes raise ``ValueError``, like ``shlex.split``.
     """
     tokens: list[str] = []
     current: list[str] = []
@@ -2783,10 +3220,7 @@ def _shlex_split_keeping_backslashes(command: str, *, comments: bool = False) ->
                 tokens.append("".join(current))
                 current = []
                 started = False
-        elif char == "\\" and command[index + 1 : index + 2] in ("\\", " ", "\t"):
-            # ``\\`` halves; ``\ ``/``\t`` is an escaped space in Unix flags
-            # (``-I/opt/My\ Tools``). A backslash before any other character
-            # is a Windows separator and stays literal.
+        elif char == "\\" and command[index + 1 : index + 2] in _UNQUOTED_ESCAPED:
             current.append(command[index + 1])
             started = True
             index += 1
@@ -2812,8 +3246,8 @@ def safe_shlex_split(
     instead of POSIX ``shlex`` rules that delete the separators.  Any other
     command uses :func:`_shlex_split_keeping_backslashes`: backslashes are
     kept (flags carry Windows paths on claimed-Windows hosts too, and POSIX
-    ``shlex`` would eat every separator in one), while ``\\\\``, ``\\ `` and
-    ``\\<tab>`` still collapse as escapes.
+    ``shlex`` would eat every separator in one), while a backslash before a
+    quote, ``$``, a backtick, ``\\``, space or tab is still an escape.
 
     With *comments*, an unquoted ``#`` ends the line (``shlex.split``
     ``comments=True`` semantics), for line-oriented plan files.  With
@@ -3025,8 +3459,16 @@ def interruptible_pool(max_workers: int) -> Generator[concurrent.futures.ThreadP
     On an exception the queued-but-unstarted work is cancelled and the
     in-flight workers are left to finish on their own (the interpreter
     joins them at exit); the pool is still shut down on a clean exit.
+
+    A non-positive count clamps to one worker (a CLI ``--jobs 0`` bypasses
+    config validation). Affinity capping of the *default* lives in
+    ``load_config``; an explicit ``--jobs`` is the operator's stated total,
+    and compile-oversubscription callers (flag sweeps keep ``n_jobs``
+    combos in flight, most blocked on a compiler subprocess) legitimately
+    exceed the core count, so this pool does not second-guess it.
     """
-    executor = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
+    clamped = max(1, max_workers)
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=clamped)
     try:
         yield executor
     except BaseException:
@@ -3232,6 +3674,16 @@ def watch_files(
 #: backoff.  Shared by ``rebrew.compiler.recompile_client`` and ``decompme`` so the two
 #: clients cannot drift on which failures are worth another attempt.
 RETRYABLE_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
+
+#: Browser hardening headers both loopback HTTP servers (coverage dashboard,
+#: ops serve) send on every response, so neither can drift to a weaker set.
+SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+    ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"),
+    ("Strict-Transport-Security", "max-age=31536000"),
+)
 
 #: Base delay (seconds) for exponential backoff between retryable attempts,
 #: and the ceiling that keeps a long backoff bounded.
@@ -3557,7 +4009,16 @@ def _parse_ascii_int(text: str, base: int) -> int:
     digits = _BASE_DIGITS.get(base)
     if digits is None or not text or text.strip(digits):
         raise ValueError(f"not a base-{base} integer: {text!r}")
-    return int(text, base)
+    try:
+        return int(text, base)
+    except ValueError:
+        # Past the interpreter digit limit: a valid digit string no caller
+        # can use as a bound-checked value. Report it in this parser's own
+        # terms instead of leaking the conversion-limit message.
+        raise ValueError(f"not a base-{base} integer: {text!r}") from None
+
+
+_HEX_LITERAL_RE = re.compile(r"0[xX][0-9a-fA-F]+\Z")
 
 
 def parse_int_literal(text: str, *, base: int = 10) -> int:
@@ -3573,6 +4034,13 @@ def parse_int_literal(text: str, *, base: int = 10) -> int:
     :func:`parse_c_integer_literal` instead. Python's ``int(s, 0)`` rejects
     octal literals spelled like ``010``.
     """
+    if base == 10 and text.isascii() and text.isdigit():
+        try:
+            return int(text)
+        except ValueError:
+            raise ValueError(f"not a base-10 integer: {text!r}") from None
+    if _HEX_LITERAL_RE.match(text) is not None:
+        return int(text, 16)
     stripped = text.strip()
     sign = -1 if stripped.startswith("-") else 1
     s = stripped[1:] if stripped.startswith(("+", "-")) else stripped
@@ -3592,6 +4060,11 @@ def parse_decimal_int(text: str) -> int:
     address.  Underscores and non-ASCII digits are rejected as in
     :func:`parse_int_literal`.  A leading ``+``/``-`` sign is accepted.
     """
+    if text.isascii() and text.isdigit():
+        try:
+            return int(text)
+        except ValueError:
+            raise ValueError(f"not a base-10 integer: {text!r}") from None
     stripped = text.strip()
     sign = -1 if stripped.startswith("-") else 1
     digits = stripped[1:] if stripped.startswith(("+", "-")) else stripped
@@ -3606,14 +4079,27 @@ def try_parse_int(value: Any, *, base: int = 10) -> int | None:
     that want a fallback use this instead of a ``try``/``except`` around
     ``int()``.
     """
+    kind = type(value)
+    if kind is int:
+        return int(value)
+    if value is None or kind is bool:
+        return None
+    if kind is str:
+        if base == 10 and value.isascii() and value.isdigit():
+            try:
+                return int(value)
+            except ValueError:
+                return None
+        try:
+            return parse_int_literal(value, base=base)
+        except ValueError:
+            return None
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value
     if isinstance(value, float):
         return int(value) if math.isfinite(value) and value.is_integer() else None
-    if value is None:
-        return None
     try:
         return parse_int_literal(str(value), base=base)
     except ValueError:

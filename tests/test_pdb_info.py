@@ -5,6 +5,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 lazy from pathlib import Path
 
+import pytest
+import tomlkit
+from typer.testing import CliRunner
+
 from rebrew.binary.pdb_info import extract_pdb_info
 from rebrew.formats.pdb import parse_compile3 as _parse_compile3
 from rebrew.formats.pdb import parse_procs as _parse_procs
@@ -197,3 +201,55 @@ class TestProcIdRecords:
         )
         funcs = _parse_procs(text)
         assert [f["name"] for f in funcs] == ["do_thing", "helper"]
+
+
+class TestImportCflags:
+    def test_import_cflags_writes_under_the_project_lock(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """``import-cflags`` edits ``rebrew-project.toml`` inside its lock.
+
+        Another writer (``lint --fix``, ``cfg set``) holding the lock across
+        its read-modify-write would otherwise lose its edit to this one's
+        stale parse. At the save, a second open file description, standing
+        in for that other process, must find the sidecar lock taken.
+        """
+        fcntl = pytest.importorskip("fcntl")
+        import rebrew.config
+        from rebrew.binary.pdb_info import app
+
+        (tmp_path / "game.exe").write_bytes(b"MZ")
+        (tmp_path / "game.pdb").write_bytes(b"")
+        (tmp_path / "rebrew-project.toml").write_text('[compiler]\nprofile = "msvc-6.0"\n')
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            "rebrew.formats.pdb.shutil.which",
+            lambda name: "/usr/bin/llvm-pdbutil" if name == "llvm-pdbutil" else None,
+        )
+        syms = "S_COMPILE3 [size = 200]\n frontend = 14.00.24210, backend = 14.00.24210\n flags = /O1 /MT\n"
+        monkeypatch.setattr(
+            "rebrew.binary.pdb_info.run_process_group",
+            lambda cmd, **kwargs: SimpleNamespace(returncode=0, stdout=syms, stderr=""),
+        )
+        held_at_save: list[bool] = []
+        real_save = rebrew.config.save_project_toml
+
+        def _probing_save(doc: object, path: Path) -> None:
+            with (tmp_path / "rebrew-project.toml.lock").open("a") as other:
+                try:
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    held_at_save.append(True)
+                else:
+                    fcntl.flock(other, fcntl.LOCK_UN)
+                    held_at_save.append(False)
+            real_save(doc, path)
+
+        monkeypatch.setattr(rebrew.config, "save_project_toml", _probing_save)
+        result = CliRunner().invoke(app, ["import-cflags", "game.exe", "--json"])
+
+        assert result.exit_code == 0, result.output
+        assert held_at_save == [True]
+        doc = tomlkit.parse((tmp_path / "rebrew-project.toml").read_text(encoding="utf-8"))
+        assert doc["compiler"]["cflags"] == "/O1 /MT"
+        assert doc["compiler"]["profile"] == "msvc-6.0"

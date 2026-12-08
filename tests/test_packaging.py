@@ -193,13 +193,19 @@ def _build_dist(out: Path, kind: str, uv_cache_dir: str) -> str:
     because setuptools packs every file left in ``build/lib`` into the wheel
     (``install_lib`` copy_tree): residue from an aborted or bare ``uv build``
     — e.g. a module renamed since — ships in the wheel while the sdist,
-    which never reads ``build/``, drops it.  Mirror that clean here so the
-    fixture wheel is the artifact a clean tree produces, not the residue.
+    which never reads ``build/``, drops it.  Here setuptools builds in a
+    fresh ``build_base`` under *out* (``DIST_EXTRA_CONFIG``), so the fixture
+    wheel is the artifact a clean tree produces and the repository's
+    ``build/`` (the coverage gate's ``build/coverage``) is never touched.
     """
     import shutil
 
-    for residue in (ROOT / "build", ROOT / "rebrew.egg-info", PKG.parent / "rebrew.egg-info"):
+    for residue in (ROOT / "rebrew.egg-info", PKG.parent / "rebrew.egg-info"):
         shutil.rmtree(residue, ignore_errors=True)
+    work = out / ".build"
+    work.mkdir()
+    config = work / "setup.cfg"
+    config.write_text(f"[build]\nbuild_base = {work}\n", encoding="utf-8")
     env = {
         **os.environ,
         "UV_CACHE_DIR": uv_cache_dir,
@@ -207,17 +213,21 @@ def _build_dist(out: Path, kind: str, uv_cache_dir: str) -> str:
         "TZ": "UTC",
         "LC_ALL": "C",
         "PYTHONHASHSEED": "0",
+        "DIST_EXTRA_CONFIG": str(config),
     }
-    proc = subprocess.run(
-        ["uv", "build", f"--{kind}", "--out-dir", str(out)],
-        cwd=ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-    )
+    try:
+        proc = subprocess.run(
+            ["uv", "build", f"--{kind}", "--out-dir", str(out)],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+    finally:
+        shutil.rmtree(work)
     assert proc.returncode == 0, proc.stderr or proc.stdout
     (archive,) = out.glob("*.whl" if kind == "wheel" else "*.tar.gz")
     return archive.name
@@ -806,7 +816,7 @@ class TestPackagingMetadata:
         flirt bump moving the sdist pin would leave the advice stale.
         """
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-        m = re.search(r"(?m)^MATURIN_VERSION\s*\?=\s*(\S+)\s*$", makefile)
+        m = re.search(r"(?m)^MATURIN_VERSION\s*=\s*(\S+)\s*$", makefile)
         assert m is not None, "MATURIN_VERSION missing from Makefile"
         assert m.group(1) == "1.15.0", m.group(1)
 
@@ -1128,6 +1138,8 @@ class TestPackagingMetadata:
         except Exception as exc:
             assert "capstone required" in str(exc)
             core_hints.append(str(exc))
+        else:
+            pytest.fail("poisoned capstone must raise, not return")
         finally:
             if saved_capstone is None:
                 sys.modules.pop("capstone", None)
@@ -1144,6 +1156,8 @@ class TestPackagingMetadata:
         except ImportError as exc:
             assert "tree-sitter and tree-sitter-c are required" in str(exc)
             core_hints.append(str(exc))
+        else:
+            pytest.fail("poisoned tree_sitter_c must raise ImportError, not return")
         finally:
             _parser_mod._language = saved_language
             if saved_ts_c is None:
@@ -1157,11 +1171,14 @@ class TestPackagingMetadata:
         except Exception as exc:
             assert "libpq" in str(exc)
             core_hints.append(str(exc))
+        else:
+            pytest.fail("poisoned psycopg must raise, not return")
         finally:
             if saved_psycopg is None:
                 sys.modules.pop("psycopg", None)
             else:
                 sys.modules["psycopg"] = saved_psycopg
+        assert len(core_hints) == 3, core_hints
         for text in core_hints:
             assert f"uv tool install --reinstall rebrew {pinned}" in text or (
                 f"uv tool install --reinstall 'rebrew[pgsql] {pinned}'" in text
@@ -1548,6 +1565,22 @@ class TestCycloneDxSbom:
         assert all(c.get("scope") in {"required", "optional", "excluded"} for c in components)
         assert any(c.get("scope") == "required" for c in components)
 
+    def test_components_sorted_by_canonical_name(self) -> None:
+        """Component order must not depend on a lock stanza's name casing.
+
+        PyPI legacy projects spell names with casing (``Django``,
+        ``Zope.interface``); a raw-name sort interleaves them before the
+        lowercase names while PEP 503 canonical order groups them. The
+        BOM must sort by the canonical name so the same lock bytes
+        always emit the same bytes.
+        """
+        from tools.generate_sbom import _project_version, build_bom, canonicalize
+
+        bom = build_bom((ROOT / "uv.lock").read_text(encoding="utf-8"), _project_version())
+        components = bom["components"]
+        keys = [(canonicalize(c["name"]), c["version"], c.get("bom-ref", "")) for c in components]
+        assert keys == sorted(keys), [c["name"] for c in components[:5]]
+
     def test_timestamp_comes_from_source_date_epoch(self) -> None:
         """`make sbom` sets SOURCE_DATE_EPOCH; the BOM must honor it.
 
@@ -1603,6 +1636,35 @@ class TestCycloneDxSbom:
         lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
         with pytest.raises(ValueError, match="outside the 1970..9999 range"):
             build_bom(lock, _project_version(), 253402300800)
+
+    def test_unset_epoch_defaults_to_zero_reproducibly(self) -> None:
+        """Unset/empty SOURCE_DATE_EPOCH stamps epoch 0, never wall clock.
+
+        ``make sbom`` on a non-git tree exports the empty expansion; the CLI
+        must fold that into the same 0 default `make build` uses, so the
+        shipped BOM is byte-identical for a given lockfile. A set-but-invalid
+        value still fails (see above); only unset/empty defaults.
+        """
+        import os
+        import subprocess
+        import sys
+
+        if sys.executable is None:  # pragma: no cover - never under pytest
+            raise AssertionError("no interpreter to run the SBOM CLI")
+        for env_extra in ({}, {"SOURCE_DATE_EPOCH": ""}):
+            env = {k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"}
+            env.update(env_extra)
+            result = subprocess.run(
+                [sys.executable, "tools/generate_sbom.py"],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            assert result.returncode == 0, (env_extra, result.stderr)
+            assert '"timestamp": "1970-01-01T00:00:00Z"' in result.stdout
 
     def test_validator_rejects_an_empty_inventory(self) -> None:
         """A BOM that inventories nothing reads to a scanner as a clean result."""
@@ -1790,6 +1852,43 @@ class TestWheelSmokeScript:
         assert missing == [
             f"missing file {package / 'agent-skills' / 'rebrew-workflow' / 'SKILL.md'}"
         ]
+
+    def test_names_unexpected_installed_files(self, tmp_path: Path) -> None:
+        """An installed file no source file accounts for fails the gate.
+
+        A stray test/bench file riding into the wheel beside the declared
+        set passes every named-present check (the runtime never reads it),
+        so the smoke gate must name the whole-set diff, not only missing
+        names. Declared = source tree minus contributor ``AGENTS.md``.
+        """
+        import rebrew
+        from tools.smoke_wheel_install import RUNTIME_ENTRIES, check
+
+        package = tmp_path / "pkg"
+        package.mkdir()
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        for entry, kind in RUNTIME_ENTRIES:
+            path = package / entry
+            if kind == "dir":
+                path.mkdir(parents=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("", encoding="utf-8")
+        (package / "agent-skills" / "rebrew-workflow").mkdir(parents=True)
+        (package / "agent-skills" / "rebrew-workflow" / "SKILL.md").write_text("", encoding="utf-8")
+        (package / "test_stray.py").write_text("", encoding="utf-8")
+        (package / "bench_stray.py").write_text("", encoding="utf-8")
+        monkey = pytest.MonkeyPatch()
+        monkey.setattr(rebrew, "__file__", str(package / "__init__.py"))
+        try:
+            missing = check(probe_scripts=False)
+        finally:
+            monkey.undo()
+        unexpected = [m for m in missing if m.startswith("unexpected installed file")]
+        assert unexpected == [
+            f"unexpected installed file {package / 'bench_stray.py'}",
+            f"unexpected installed file {package / 'test_stray.py'}",
+        ], missing
 
     def test_every_expected_runtime_entry_is_declared(self) -> None:
         from tools.smoke_wheel_install import RUNTIME_ENTRIES
@@ -2007,6 +2106,17 @@ class TestSdistManifest:
         assert "global-exclude .env.*" in text
         for doc in ("CHANGELOG.md", "SECURITY.md"):
             assert f"include {doc}" in text, doc
+        # Build-environment record: buildinfo hashes uv.lock and
+        # build-constraints.txt; the sdist must carry them (and the
+        # interpreter/Rust pins buildinfo names) so the hashes are
+        # recomputable from the release artifacts alone.
+        for record in (
+            "uv.lock",
+            "build-constraints.txt",
+            ".python-version",
+            "rust-toolchain.toml",
+        ):
+            assert f"include {record}" in text, record
 
     def test_built_sdist_omits_dev_trees_and_egg_info_residue(
         self, tmp_path: Path, uv_cache_dir: str
@@ -2070,9 +2180,30 @@ class TestSdistManifest:
         assert any(n.endswith("src/rebrew/workspace/py.typed") for n in names)
         assert any(n.endswith("src/rebrew/PRINCIPLES.md") for n in names)
         assert any(n.endswith("src/rebrew/AGENTS.md.template") for n in names)
+        assert any(n.endswith("src/rebrew/coverage/dashboard_app.mjs") for n in names)
+        assert any(n.endswith("src/rebrew/coverage/dashboard_views.mjs") for n in names)
         assert any(n.endswith("/NOTICE") for n in names)
         assert any(n.endswith("/CHANGELOG.md") for n in names)
         assert any(n.endswith("/SECURITY.md") for n in names)
+        # The build-environment record buildinfo hashes must ship in the
+        # sdist, byte-identical to the checkout files.
+        import hashlib
+
+        for record in (
+            "uv.lock",
+            "build-constraints.txt",
+            ".python-version",
+            "rust-toolchain.toml",
+        ):
+            member = next(n for n in names if n.endswith("/" + record))
+            with tarfile.open(sdist) as tf:
+                raw = tf.extractfile(member)
+                assert raw is not None
+                shipped = raw.read()
+            assert (
+                hashlib.sha256(shipped).hexdigest()
+                == hashlib.sha256((ROOT / record).read_bytes()).hexdigest()
+            ), record
         # Normalization must ensure all files have mode 0644 (no spurious executable bits).
         from tools.normalize_sdist import normalize
 
@@ -2080,6 +2211,30 @@ class TestSdistManifest:
         with tarfile.open(sdist) as tf:
             exec_files = [m.name for m in tf.getmembers() if m.isfile() and (m.mode & 0o111)]
         assert exec_files == [], f"normalized sdist has executable files: {exec_files}"
+
+    def test_wheel_build_leaves_the_repo_build_directory(
+        self, tmp_path: Path, uv_cache_dir: str
+    ) -> None:
+        """Building the fixture wheel neither removes nor writes ``ROOT/build``.
+
+        The coverage gate keeps its shard logs and junit records in
+        ``build/coverage`` while this suite runs; removing ``build/`` lost
+        them mid-run and crashed the gate.
+        """
+        build = ROOT / "build"
+        created = not build.exists()
+        build.mkdir(exist_ok=True)
+        marker = build / f"keep-{os.getpid()}-{tmp_path.name}"
+        marker.write_text("kept\n", encoding="utf-8")
+        before = sorted(build.iterdir())
+        try:
+            _build_dist(tmp_path, "wheel", uv_cache_dir)
+            assert marker.is_file()
+            assert sorted(build.iterdir()) == before
+        finally:
+            marker.unlink(missing_ok=True)
+            if created and not any(build.iterdir()):
+                build.rmdir()
 
     def test_built_wheel_ships_skill_tree_and_typing_marker(self, wheel: Path) -> None:
         """Wheel must carry every on-disk skill asset plus Typing :: Typed."""
@@ -2102,6 +2257,8 @@ class TestSdistManifest:
         assert "rebrew/workspace/py.typed" in names
         assert "rebrew/PRINCIPLES.md" in names
         assert "rebrew/AGENTS.md.template" in names
+        assert "rebrew/coverage/dashboard_app.mjs" in names
+        assert "rebrew/coverage/dashboard_views.mjs" in names
         for script_name in _project()["scripts"]:
             assert f"{script_name} = " in ep_text, f"wheel missing entry point: {script_name}"
         assert "Typing :: Typed" in meta
@@ -2215,7 +2372,7 @@ class TestReleaseCheck:
         listed: list[str] = []
         monkeypatch.setattr(release_check, "_ls_remote_tag", lambda ref: listed.append(ref))
         problems = release_check._resembl_problems()
-        pinned = re.search(r"(?m)^RESEMBL_REF \?= (v\S+)$", (ROOT / "Makefile").read_text())
+        pinned = re.search(r"(?m)^RESEMBL_REF = (v\S+)$", (ROOT / "Makefile").read_text())
         assert pinned is not None and listed == [pinned.group(1)]
         assert len(problems) == 1 and "ls-remote failed" in problems[0]
 

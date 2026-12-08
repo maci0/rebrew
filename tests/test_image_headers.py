@@ -189,15 +189,28 @@ def test_msvc_quoted_include_prefers_its_own_directory(tmp_path: Path, runtime):
         assert (src / "target.h").resolve() not in contexts
 
 
-@pytest.mark.parametrize("directive", ["#include <missing.h>\n", "#include SDK_HEADER\n"])
-def test_unresolved_and_macro_includes_stay_unknown(tmp_path: Path, runtime, directive):
+@pytest.mark.parametrize(
+    ("directive", "missing"),
+    [("#include <missing.h>\n", ["missing.h"]), ("#include SDK_HEADER\n", [])],
+)
+def test_unresolved_and_macro_includes_stay_unknown(tmp_path: Path, runtime, directive, missing):
     src = tmp_path / "src"
     src.mkdir()
-    (src / "unit.c").write_text(directive)
+    unit = src / "unit.c"
+    unit.write_text(directive)
     cfg = ProjectConfig(root=tmp_path, reversed_dir=src, module="GAME")
     with ImageHeaders() as images:
         _contexts, unknown = contract_contexts(cfg, image_headers=images)
-    assert unknown
+    # Truthiness alone passes for any refusal (e.g. unknown profile): pin the
+    # exact incomplete-closure entry per case — a literal miss names its
+    # header, a macro include leaves the closure inconsistent with no name.
+    assert unknown == [
+        {
+            "context": str(unit),
+            "reason": "include closure is incomplete or changed",
+            "missing": missing,
+        }
+    ]
 
 
 @pytest.mark.parametrize(

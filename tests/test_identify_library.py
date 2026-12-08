@@ -62,6 +62,13 @@ class TestLibCandidateAsDict:
             assert row["confidence"] == 0.0
             json.dumps(row, allow_nan=False)
 
+    def test_confidence_floors_below_auto_write_gate(self) -> None:
+        row = LibCandidate(
+            va=0x1000, name="_malloc", module="MSVCRT", kind="crt", confidence=0.8499
+        ).as_dict()
+        assert row["confidence"] == 0.84
+        assert row["confidence"] < 0.85
+
 
 class TestCollectCandidates:
     def test_merge_precedence_crt_wins(self, tmp_path: Path, monkeypatch) -> None:

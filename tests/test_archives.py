@@ -25,7 +25,7 @@ def _member(name: bytes, body: bytes, size: bytes | None = None) -> bytes:
 
 
 class TestParseArchiveBytes:
-    @pytest.mark.parametrize("size", [b"4x", b"-4"])
+    @pytest.mark.parametrize("size", [b"4x", b"-4", b"1_0", b"+10"])
     def test_bad_member_size_refuses_the_archive(self, size: bytes, tmp_path: Path) -> None:
         data = (
             b"!<arch>\n"

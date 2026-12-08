@@ -70,6 +70,7 @@ dependencies = [
     "tree-sitter>=0.27.0,<1",  # C AST parsing (c_syntax/parser.py, c_syntax/struct_parser.py, matcher/ast_engine.py)
     "tree-sitter-c>=0.24.2,<1",  # C grammar for tree-sitter
     "typer>=0.29.3,<1",  # CLI framework (every main_entry); floor tracks lock
+    "brotli>=1.2.1,<2",
 ]
 
 [project.optional-dependencies]
@@ -113,7 +114,7 @@ version = { attr = "rebrew.__version__" }
 # (docs/codegen/README.md#machine-readable-corpus-codegen_corpusjson).
 # ``compiler/toolchains.json`` is the vendored recompile-toolchains release
 # manifest the toolchain source pins come from (docs/TOOLCHAIN.md).
-rebrew = ["agent-skills/**/*", "*.template", "PRINCIPLES.md", "codegen_corpus.json", "rebrew.schema.json", "compiler/*.c", "compiler/toolchains.json", "compiler/offline-vm-seccomp.json", "templates/**/*", "**/py.typed", "py.typed"]
+rebrew = ["agent-skills/**/*", "*.template", "PRINCIPLES.md", "codegen_corpus.json", "rebrew.schema.json", "compiler/*.c", "compiler/toolchains.json", "compiler/offline-vm-seccomp.json", "coverage/dashboard_*.mjs", "templates/**/*", "**/py.typed", "py.typed"]
 
 # Exclude every subpackage contributor AGENTS.md from the wheel.
 [tool.setuptools.exclude-package-data]
@@ -133,7 +134,7 @@ egg_base = "."
 testpaths = ["tests"]
 # ``tests`` is on the path so the suite plugins load without a conftest.
 pythonpath = ["src", ".", "tests"]
-# Force the same ANSI-off env as ``make test`` / CI so bare ``uv run pytest``
+# Force the same ANSI-off env as ``make test`` / CI so bare ``uv run --frozen pytest``
 # stays green when FORCE_COLOR or GITHUB_ACTIONS is set in the developer shell.
 # ``-rs`` names every skip reason (a bare count reads as a full run), as every
 # named gate (make test, coverage shards, cli-contract, platforms) already
@@ -180,7 +181,8 @@ source = ["src/rebrew"]
 # the Makefile's COV_FLOOR passes --fail-under; keep the two equal.  The floor
 # ratchets (AGENTS.md): coverage may rise, never fall.
 fail_under = 85
-# Or for JSON output: uv run python -m slipcover --json cov.json -m pytest
+# Or for JSON output (standard mode; -O strips asserts and undercounts):
+#   env -u PYTHONOPTIMIZE uv run --frozen --managed-python --python 3.15.2 python -m slipcover --json cov.json -m pytest
 
 [tool.ruff]
 target-version = "py315"
@@ -189,8 +191,11 @@ line-length = 100
 # `ruff-check` hook resolves filenames against) so a top-level script cannot
 # fall outside the gate.  These gitignored trees hold scratch scripts and
 # hypothesis databases; ruff already excludes .mypy_cache/.pytest_cache/
-# .ruff_cache.
-extend-exclude = [".hypothesis", ".scratch"]
+# .ruff_cache.  `docs` carries Python snippets inside Markdown that neither
+# the ruff-check hook (types: [python]) nor `make format` should rewrite;
+# excluding it here keeps a bare `ruff format .` in step with the make
+# targets instead of relying on their `--exclude docs` flag.
+extend-exclude = [".hypothesis", ".scratch", "docs"]
 # Preview rules verified zero-finding on this tree: the bandit
 # subprocess/import checks (S401-S415 subset), B043/B909, TC008, PT029, and
 # the single-finding fixes for SIM113/PERF102/RUF065/SIM118 (in-tree fixes
@@ -202,7 +207,7 @@ preview = true
 
 [tool.ruff.format]
 # Lint preview on, formatter preview off: the formatter's preview style
-# would reformat 294 files; the lint preview rules above are the ratchet.
+# would reformat 314 files; the lint preview rules above are the ratchet.
 preview = false
 
 [tool.ruff.lint]
@@ -231,10 +236,12 @@ preview = false
 # ty verifies the same annotations on the src/+tools/ tree it covers,
 # while tests/ is only partially type-checked.
 #
-# Deliberately off: D203/D213 (conflict with D211), D300 (formatter),
-# ISC001/ISC002 (ruff format), PT004/PT005 (deprecated upstream). RET504 is
-# selected (tree-clean 2026-12); drop it here only with a named readability
-# counterexample.
+# Deliberately off: D203/D213 (conflict with D211) and PT004/PT005
+# (removed upstream; selecting them fails). D300 and ISC001/ISC002 are
+# selected below and pass because the tree already conforms; the formatter
+# preview stays off (see [tool.ruff.format]), so they gate check only.
+# RET504 is selected (tree-clean 2026-12); drop it here only with a named
+# readability counterexample.
 # PERF403, C416 and C402 disagree on `{k: v for k, v in it}`: index the parsed
 # rows instead (layout_meta). The pylint PLR*/PLW*/PLC* rows below are the
 # zero-finding subset of pylint rules. Individual TRY*/S*/PT*/PTH* rules
@@ -254,21 +261,21 @@ select = [
     "PLR1714", "PLR1716", "PLR1722", "PLR1730", "PLR1733", "PLR1736", "PLR2044",
     "PLR5501", "PLR0202", "PLR0203", "PLR1712",
     "RUF006", "RUF007", "RUF008", "RUF009", "RUF012", "RUF013", "RUF015", "RUF016", "RUF017",
-    "RUF018", "RUF019", "RUF020", "RUF021", "RUF022", "RUF024", "RUF026", "RUF028", "RUF030", "RUF029",
+    "RUF018", "RUF019", "RUF020", "RUF021", "RUF022", "RUF024", "RUF026", "RUF028", "RUF030", "RUF029", "RUF069",
     "RUF100",
     "RUF032", "RUF033", "RUF034", "RUF036", "RUF037", "RUF040", "RUF041",
     "RUF048", "RUF049", "RUF051", "RUF053", "RUF057", "RUF058", "RUF060",
     "RUF061", "RUF063", "RUF064", "RUF068", "RUF071", "RUF101", "RUF102",
     "RUF103", "RUF104", "RUF200", "RUF010", "RUF023", "RUF046", "RUF038", "RUF045", "RUF047",
     "RUF050", "RUF054", "RUF055", "RUF072", "RUF073", "RUF074", "RUF077", "RUF106", "RUF202", "RUF039",
-    "S102", "S103", "S105", "S106", "S107", "S110", "S112", "S113", "S201", "S202", "S301",
+    "S102", "S103", "S104", "S105", "S106", "S107", "S110", "S112", "S113", "S201", "S202", "S301",
     "S302", "S303", "S304", "S305", "S306", "S307", "S308", "S310", "S312",
-    "S313", "S314", "S315", "S316", "S317", "S318", "S319", "S321", "S323",
+    "S313", "S314", "S315", "S316", "S317", "S318", "S319", "S321", "S323", "S311",
 
     "S501", "S502", "S503", "S504", "S505", "S506", "S507", "S508", "S509",
     "S601", "S602", "S604", "S605", "S606", "S608", "S609", "S610", "S611", "S612",
     "S701", "S702", "S704", "S401", "S402", "S403", "S406", "S407", "S408", "S409",
-    "S411", "S412", "S413", "S415", "S405", "B043", "B909", "B017", "B018", "B905", "TC008", "PT029", "SIM113", "RUF043", "RUF065",
+    "S411", "S412", "S413", "S415", "S405", "S324", "B043", "B909", "B017", "B018", "B905", "B911", "B912", "DTZ901", "TC008", "PT029", "PT030", "SIM113", "RUF043", "RUF065", "RUF027", "RUF066", "SIM101", "B035", "B904",
     "TRY002", "TRY201", "TRY203", "TRY400", "TRY401",
     "FURB105", "FURB148", "FURB152", "FURB116", "FURB122", "FURB129", "FURB132",
     "FURB136", "FURB157", "FURB103", "FURB131", "FURB145", "FURB180",
@@ -280,21 +287,21 @@ select = [
     "PIE790", "PIE794", "PIE796", "PIE800", "PIE804", "PIE807", "PIE808", "PIE810",
     "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ANN204", "ANN205", "ANN206",
     "LOG001", "LOG002", "LOG004", "LOG007", "LOG009", "LOG014", "LOG015", "G010",
-    "ARG001", "ARG003", "ARG004", "ARG005",
+    "ARG001", "ARG002", "ARG003", "ARG004", "ARG005",
     "TC001", "TC002", "TC003", "TC004", "TC005", "TC006", "TC007", "TC010",
     "INT001", "INT002", "INT003", "ISC003", "EM103", "COM819",
     "PTH100", "PTH102", "PTH103", "PTH104", "PTH106", "PTH107", "PTH109",
     "PTH111", "PTH112", "PTH113", "PTH114", "PTH115", "PTH116", "PTH117", "PTH118",
     "PTH119", "PTH120", "PTH121", "PTH122", "PTH124", "PTH108", "PTH203", "PTH204", "PTH205",
     "PTH206", "PTH207", "PTH208", "PTH210", "PTH211", "PTH110", "PTH202",
-    "PT002", "PT003", "PT007", "PT008", "PT009", "PT010", "PT015", "PT016",
-    "PT020", "PT021", "PT022", "PT023", "PT024", "PT025", "PT026", "PT027",
+    "PT002", "PT003", "PT006", "PT007", "PT008", "PT009", "PT010", "PT011", "PT012", "PT015", "PT016",
+    "PT017", "PT019", "PT020", "PT021", "PT022", "PT023", "PT024", "PT025", "PT026", "PT027",
     "PT028", "PT031", "PT001", "PT013", "PT014",
     "D100", "D104", "D106", "D200", "D201", "D204", "D206", "D207", "D208", "D214",
-    "D210", "D211", "D212", "D215", "D402", "D404", "D405", "D406", "D407",
+    "D210", "D211", "D212", "D215", "D400", "D402", "D404", "D405", "D406", "D407",
     "D408", "D409", "D410",
     "D411", "D412", "D414", "D416", "D417", "D418", "D419", "COM818",
-    "N801", "N803", "N804", "N805", "N807", "N811", "N813", "N816", "N999",
+    "N801", "N803", "N804", "N805", "N807", "N811", "N812", "N813", "N814", "N816", "N817", "N999",
     "TD001", "TD002", "TD003", "TD004", "TD005", "TD006", "TD007", "TID251", "TID252", "TID253", "TID254", "FIX001", "FIX002", "FIX003", "FIX004",
     "PYI001", "PYI002", "PYI003", "PYI004", "PYI005", "PYI006", "PYI007", "PYI008",
     "PYI009", "PYI010", "PYI011", "PYI012", "PYI013", "PYI014", "PYI015", "PYI016",
@@ -302,19 +309,18 @@ select = [
     "PYI029", "PYI030", "PYI032", "PYI033", "PYI035", "PYI041", "PYI042", "PYI043",
     "PYI044", "PYI045", "PYI046", "PYI047", "PYI048", "PYI049", "PYI050", "PYI051",
     "PYI052", "PYI053", "PYI054", "PYI055", "PYI056", "PYI057", "PYI058", "PYI059", "PYI061",
-    "PYI036", "PYI062", "PYI063", "PYI064", "PYI066",
+    "PYI036", "PYI062", "PYI063", "PYI064", "PYI066", "PYI034",
     "AIR001", "AIR002", "AIR301", "AIR302", "AIR303", "AIR311", "AIR312",
     "FAST001", "FAST002", "FAST003",
     "DJ001", "DJ003", "DJ006", "DJ007", "DJ008", "DJ012", "DJ013",
     "ISC001", "ISC002",
     "PD002", "PD003", "PD004", "PD007", "PD008", "PD009", "PD010", "PD011",
     "PD012", "PD013", "PD015", "PD101",
-    "DOC102", "DOC202", "DOC403", "NPY002", "NPY003", "NPY001", "NPY201", "C402", "C416",
+    "DOC102", "DOC202", "DOC403", "DOC502", "NPY002", "NPY003", "NPY001", "NPY201", "C402", "C416",
     "C400", "C401", "C403", "C404", "C405", "C406", "C408", "C409", "C410", "C411",
     "C413", "C414", "C415", "C417", "C418", "C419", "C420",
-    "PLW0244", "PLW3201", "RSE102", "PLC2801", "RUF056", "RUF070", "D421",
-    "PLR6104", "RUF059", "B903",
-    "DTZ005", "DTZ011", "RUF018", "SIM108", "SIM110",
+    "PLW0244", "PLW3201", "RSE102", "PLC2801", "D421",
+    "PLR6104", "RUF059", "B903", "PLR0904", "PLR0402", "RUF075", "PLR6301",
     "ASYNC100", "ASYNC105", "ASYNC109", "ASYNC110", "ASYNC115", "ASYNC116", "ASYNC210",
     "ASYNC212", "ASYNC220", "ASYNC221", "ASYNC222", "ASYNC230", "ASYNC240", "ASYNC250",
     "ASYNC251", "ASYNC119", "ASYNC401", "D415", "D420",
@@ -325,17 +331,61 @@ select = [
     "PLE1141", "PLE1142", "PLE1205", "PLE1206", "PLE1300", "PLE1307", "PLE1310",
     "PLE1519", "PLE1520", "PLE1700", "PLE2502", "PLE2510", "PLE2512", "PLE2513",
     "PLE2514", "PLE2515", "PLE4703",
-    "D300",
+    "D300", "ERA001",
+    # Tree-clean on the whole tree under the project config (verified with
+    # `ruff check --select PLE1507 .`): an invalid os.getenv key is a
+    # runtime TypeError, not style. D102/INP001 are zero-finding on
+    # src/+tools/ only and join below with tests/ waivers, mirroring the
+    # existing per-code ratchet. RUF201 (rule-codes-in-selectors) stays
+    # off: this select list is codes by project convention, and the rule
+    # would rewrite all 1197 selectors to names with no defect gain. The
+    # duplicate entries it surfaced are removed above/below instead.
+    "PLE1507",
+    "D102", "INP001",
+    # Tree-clean under the project config (verified with
+    # `ruff check --select B033,B043,DTZ005,DTZ011,SIM108,SIM110,RUF056,RUF070 .`):
+    # duplicate set values, loop-else-continue, call-date-not-datetime,
+    # datetime call exactly at midnight, ternary-over-if/else, re-try loop,
+    # typing-constant mappings, and suite-absence are real-defect/style
+    # gates a new finding must trip rather than scroll by.
+    "B033", "DTZ005", "DTZ011", "SIM108", "SIM110", "RUF056", "RUF070",
+    # Tree-clean under the project config (verified with
+    # `ruff check --preview --select UP048,UP051,UP052,W391,E111,E112,E113,E114,E115,E116,E117,E201,E202,E203,E204,E211,E221,E222,E223,E224,E225,E226,E227,E228,E231,E241,E242,E251,E252,E261,E262,E265,E266,E271,E272,E273,E274,E275,E301,E302,E303,E304,E305,E306,E502 .`
+    # 2026-12): the UP/W391 preview tail plus the preview-only E1/E2
+    # whitespace family, which `E` alone never enables without preview.
+    # UP048/UP051/UP052 catch real defects (truthiness accident, deprecated
+    # abc decorator, iterator-vs-generator context manager); the rest pin
+    # whitespace the formatter already produces, so a hand edit that breaks
+    # indentation or pads EOF fails lint instead of passing silently.
+    "UP048", "UP051", "UP052", "W391",
+    "E111", "E112", "E113", "E114", "E115", "E116", "E117",
+    "E201", "E202", "E203", "E204", "E211",
+    "E221", "E222", "E223", "E224", "E225", "E226", "E227", "E228",
+    "E231", "E241", "E242", "E251", "E252",
+    "E261", "E262", "E265", "E266", "E271", "E272", "E273", "E274", "E275",
+    "E301", "E302", "E303", "E304", "E305", "E306", "E502",
+    # Tree-clean under the project config (verified with
+    # `ruff check --select S604,S611,S612 .`): subprocess shell=True and
+    # SQL injection via partitioning are real-defect gates; S603/S607/S404
+    # still fire on the project's subprocess call sites and stay off.
+    # S604/S611/S612 and PERF402 were already selected above; the
+    # duplicate entries are gone.
+    # Tree-clean under the project config (verified with
+    # `ruff check --select S310,S608,RET503 .`): url-open without
+    # allowlist validation, SQL string built by formatting, and implicit
+    # None return are real-defect gates; S603/S607/S404 still fire on the
+    # project's subprocess call sites and stay off. S310/S608/RET503 and
+    # S307 were already selected above; the duplicate entries are gone.
 ]
 # E501: formatter owns wrapping (line-length=100).  B008: Typer Option/Argument
-# defaults are intentional function calls in signatures.  B901: preview
-# findings owned by later passes (generator return values are StopIteration
-# payloads) -- listed here so the preview ratchet stays blocking for every
-# other code instead of silently uncovered.  B903 is waived only for the two
-# fixture classes that are the subject under test (see per-file-ignores).
-# ASYNC401 is selected but waived under tests/ (see per-file-ignores): it is
-# clean on src/+tools/ and fires only on test raises-group style.
-ignore = ["E501", "B008", "B901"]
+# defaults are intentional function calls in signatures.
+# B901: generator `return <value>` is the StopIteration payload consumed by
+# the walk_tree trampoline (the step protocol's result channel, not a bare
+# return); waived only in the five walk_tree call-site files (per-file-ignores
+# below) so every other preview code stays blocking tree-wide.
+# B903 is waived only for the two fixture classes that are the subject
+# under test (see per-file-ignores).
+ignore = ["E501", "B008"]
 
 [tool.ruff.lint.per-file-ignores]
 # The codes below are selected globally but waived under tests/: each is
@@ -344,17 +394,309 @@ ignore = ["E501", "B008", "B901"]
 # only partially type-checked (see [tool.ty.src] include). Waiving per-code
 # instead of leaving the code unselected keeps the shipped tree gated;
 # drop an entry as tests/ comes clean, mirroring the type-check allowlist ratchet.
-"tests/**" = [
-    "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG001", "ARG005", "ASYNC401", "B903", "D415",
-    "FURB148", "FURB152", "PLW1510", "PLW1514", "PTH108", "PYI036", "RUF043", "RUF029", "RUF059", "TC002",
+# ANN001/2/3/201/202, N812/4/7, PT006/012/017/019/030, RUF029, PTH108,
+# PLW1510 and TC002 left this tests-wide list: they are now waived only in
+# the test files that still fire (per-file entries below, verified with
+# `ruff check --preview --select <code> tests`), so every other test file
+# is gated for them.
+    "tests/**" = [
+    "ARG001", "ARG002", "ARG005",
+    "PLR0904", "PT011", "RUF043", "RUF059", "RUF069", "S311", "PLR0402", "PLR6301",
+    # D102/INP001 verified zero-finding on src/+tools/ this pass; tests/
+    # fires (undocumented test methods, namespace-package layout), so
+    # waive tests/ here and drop each entry as tests/ comes clean,
+    # mirroring the entries above.
+    "D102", "INP001",
 ]
+# Near-clean codes are waived only in the test files that still fire
+# (verified with `ruff check --isolated --preview --select <code> tests`):
+# every other test file is gated, so a new finding elsewhere fails lint
+# instead of hiding under the tests-wide waiver above.
+"tests/binsync_peer.py" = ["TC002"]
+"tests/test_asm.py" = ["TC002"]
+"tests/test_ast_engine.py" = ["TC002"]
+"tests/test_cache_cli.py" = ["TC002"]
+"tests/test_cache_cli_extended.py" = ["TC002"]
+"tests/test_calibrate_bss.py" = ["TC002"]
+"tests/test_catalog.py" = ["TC002"]
+"tests/test_check_layering.py" = ["TC002"]
+"tests/test_context.py" = ["TC002"]
+"tests/test_cordis_docs.py" = ["TC002"]
+"tests/test_crt_match.py" = ["TC002"]
+"tests/test_data_mark_literals.py" = ["TC002"]
+"tests/test_data_status.py" = ["TC002"]
+"tests/test_delphi_build.py" = ["TC002"]
+"tests/test_detect_cycles_unit.py" = ["TC002"]
+"tests/test_idempotency.py" = ["TC002"]
+"tests/test_inline_strings.py" = ["TC002"]
+"tests/test_library_override_routing.py" = ["TC002"]
+"tests/test_link_anchors.py" = ["TC002"]
+"tests/test_matcher_lazy_exports.py" = ["TC002"]
+"tests/test_nested_dirs.py" = ["TC002"]
+"tests/test_readability.py" = ["TC002"]
+"tests/test_signature_parser.py" = ["TC002"]
+"tests/test_similar_cli.py" = ["TC002"]
+"tests/test_skills_extended.py" = ["TC002"]
+"tests/test_struct_parser_extended.py" = ["TC002"]
+"tests/test_symbolize.py" = ["TC002"]
+"tests/test_tu_data_check.py" = ["TC002"]
+"tests/test_types.py" = ["TC002"]
+"tests/test_types_cli.py" = ["TC002"]
+"tests/test_verify_watch.py" = ["TC002"]
+"tests/decompiler_engine.py" = ["TC002"]
+"tests/fake_runtime.py" = ["TC002"]
+"tests/fuzz_arch_coff.py" = ["PTH108"]
+"tests/fuzz_binary_imports.py" = ["PTH108"]
+"tests/fuzz_binary_loader.py" = ["PT017"]
+"tests/fuzz_binsync_serial.py" = ["PTH108"]
+"tests/fuzz_coverage_toml.py" = ["PT017"]
+"tests/fuzz_flirt_pat.py" = ["PTH108"]
+"tests/fuzz_layout_meta.py" = ["PT017"]
+"tests/fuzz_lzexe_dfm.py" = ["PTH108"]
+"tests/fuzz_metadata_sqlite.py" = ["PT017", "PTH108"]
+"tests/fuzz_mz.py" = ["PTH108"]
+"tests/fuzz_obj_symbol.py" = ["PTH108"]
+"tests/fuzz_pascal_syntax.py" = ["PT017"]
+"tests/fuzz_pe_headers.py" = ["PTH108"]
+"tests/fuzz_pe_image.py" = ["PT017"]
+"tests/fuzz_project_archive.py" = ["PT017"]
+"tests/fuzz_rendered_toml.py" = ["PT017"]
+"tests/fuzz_residue.py" = ["PT017"]
+"tests/fuzz_splat_config.py" = ["PT017"]
+"tests/fuzz_struct_recover.py" = ["PT017"]
+"tests/recompile_stub.py" = ["TC002"]
+"tests/route_help.py" = ["TC002"]
+"tests/session_cache.py" = ["TC002"]
+"tests/test_address_comment_formats.py" = ["PT006"]
+"tests/test_analysis.py" = ["ANN202", "PT006"]
+"tests/test_analyze.py" = ["ANN001", "ANN003", "ANN202", "B903"]
+"tests/test_annotation_roundtrip.py" = ["PT006"]
+"tests/test_asm_cfg.py" = ["TC002"]
+"tests/test_asm_cli_outputs.py" = ["PT006"]
+"tests/test_asm_extended.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_asm_helpers.py" = ["ANN001", "N814"]
+"tests/test_asm_hints.py" = ["TC002"]
+"tests/test_audit_edge_cases.py" = ["ANN001"]
+"tests/test_binary_gate.py" = ["ANN001"]
+"tests/test_binary_loader.py" = ["ANN001", "N814", "PT006"]
+"tests/test_binary_similarity.py" = ["ANN001", "ANN202", "TC002"]
+"tests/test_binsync_cli.py" = ["ANN001", "PLW1510"]
+"tests/test_binsync_diff.py" = ["ANN001"]
+"tests/test_binsync_export.py" = ["PLW1510", "S324"]
+"tests/test_binsync_init.py" = ["ANN001", "ANN003", "ANN202", "PLW1510"]
+"tests/test_binsync_overlay.py" = ["ANN001", "PT006"]
+"tests/test_blocker.py" = ["ANN001"]
+"tests/test_build_check.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "PT006"]
+"tests/test_c_parser.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "PT006"]
+"tests/test_catalog_grid_gen.py" = ["ANN001"]
+"tests/test_cfg.py" = ["ANN001", "ANN202"]
+"tests/test_check_sdist_wheel.py" = ["PT017"]
+"tests/test_checkpoint.py" = ["PT017"]
+"tests/test_ci_pins.py" = ["PLW1510"]
+"tests/test_cli.py" = ["ANN001"]
+"tests/test_cli_choices.py" = ["PT006"]
+"tests/test_cli_contract.py" = ["ANN001", "PT006"]
+"tests/test_cli_path_options.py" = ["PT006"]
+"tests/test_cli_visual.py" = ["TC002"]
+"tests/test_cli_watch_json.py" = ["PT006"]
+"tests/test_climb.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "PLW1510"]
+"tests/test_clispec.py" = ["ANN202"]
+"tests/test_cmake_cache.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "PT006"]
+"tests/test_cmake_tc.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "PLW1510", "PT006"]
+"tests/test_coff_reloc.py" = ["PT006"]
+"tests/test_compile.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "N812", "PT017", "PT006"]
+"tests/test_compile_cache.py" = ["ANN001", "ANN202", "PT006"]
+"tests/test_compile_helpers.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_config.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "PT017", "PT030", "PT006"]
+"tests/test_corpus_sweep.py" = ["TC002"]
+"tests/test_coverage_input_contract.py" = ["ANN001", "ANN201", "ANN202"]
+"tests/test_coverage_shards.py" = ["PLW1510"]
+"tests/test_cross_import.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_dashboard.py" = ["PT006", "S104"]
+"tests/test_data.py" = ["ANN001", "PT006"]
+"tests/test_data_annotate.py" = ["ANN001"]
+"tests/test_data_extended.py" = ["ANN001", "ANN003", "ANN202"]
+"tests/test_data_layout.py" = ["PT006"]
+"tests/test_data_library_ownership.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_data_metadata.py" = ["PT012", "PT006"]
+"tests/test_data_ownership.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_data_pair.py" = ["ANN001", "ANN202"]
+"tests/test_data_patch.py" = ["PT006"]
+"tests/test_data_placement.py" = ["ANN001", "ANN202", "PT006"]
+"tests/test_data_scan.py" = ["TC002"]
+"tests/test_data_verify.py" = ["ANN001", "ANN202"]
+"tests/test_decompiler.py" = ["ANN001", "ANN003", "ANN202", "PT019"]
+"tests/test_decompme.py" = ["ANN001", "ANN003", "ANN202"]
+"tests/test_delphi16.py" = ["PT006"]
+"tests/test_depgraph.py" = ["ANN001"]
+"tests/test_depgraph_extended.py" = ["ANN001", "ANN202", "TC002"]
+"tests/test_diff_extended.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_discover.py" = ["ANN001", "ANN002", "ANN202", "PT006", "B903"]
+"tests/test_dispatch_table.py" = ["ANN001"]
+"tests/test_docs_hygiene.py" = ["TC002"]
+"tests/test_doctor.py" = ["ANN001", "ANN202", "PLW1510", "S324"]
+"tests/test_doctor_compiler.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_dosbox.py" = ["ANN001"]
+"tests/test_drift.py" = ["ANN001", "ANN201", "ANN202"]
+"tests/test_external_libs.py" = ["TC002"]
+"tests/test_extract_cli.py" = ["ANN001", "ANN202", "PT006"]
+"tests/test_extract_extended.py" = ["ANN001", "ANN202"]
+"tests/test_flirt_cli.py" = ["ANN001", "ANN202"]
+"tests/test_function_providers.py" = ["ANN202"]
+"tests/test_ga.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "N812"]
+"tests/test_ga_checkpoint.py" = ["ANN001"]
+"tests/test_gen_flirt_pat.py" = ["ANN001", "ANN202", "PT006"]
+"tests/test_ghidra_cli_backend.py" = ["ANN001", "ANN003", "ANN202"]
+"tests/test_ghidra_client.py" = ["ANN202"]
+"tests/test_guarded_merge.py" = ["PT006"]
+"tests/test_headless.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_hotpath_work.py" = ["PT006"]
+"tests/test_identify_library.py" = ["ANN001"]
+"tests/test_image_headers.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202"]
+"tests/test_import_cycles.py" = ["PLW1510"]
+"tests/test_imports.py" = ["ANN001", "ANN202"]
+"tests/test_init.py" = ["ANN001", "ANN202", "PT012", "PT006"]
+"tests/test_init_wizard.py" = ["ANN001", "TC002"]
+"tests/test_intake.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "PT006"]
+"tests/test_layout_map.py" = ["ANN001", "ANN202", "TC002"]
+"tests/test_lib_match.py" = ["ANN002", "ANN003", "ANN202"]
+"tests/test_lib_presence.py" = ["TC002"]
+"tests/test_library_adopt.py" = ["ANN001", "ANN202"]
+"tests/test_link_tools.py" = ["TC002"]
+"tests/test_lint.py" = ["PT006"]
+"tests/test_llm_seed.py" = ["ANN001", "ANN002", "ANN003", "N814"]
+"tests/test_main_extended.py" = ["ANN001", "ANN003", "ANN202"]
+"tests/test_match.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "PLW1510", "PT006"]
+"tests/test_match_cli.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_matcher.py" = ["ANN001", "ANN003", "ANN202"]
+"tests/test_matcher_compiler_helpers.py" = ["ANN001", "ANN202"]
+"tests/test_metadata.py" = ["PT012"]
+"tests/test_metadata_coordinated.py" = ["PT012", "ASYNC401"]
+"tests/test_metadata_doc.py" = ["PT012", "PT006"]
+"tests/test_metadata_pgsql.py" = ["PT012"]
+"tests/test_metadata_replication.py" = ["PT012", "RUF075"]
+"tests/test_metadata_storage.py" = ["PT012"]
+"tests/test_msvc16.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_multi_arch_p0.py" = ["ANN001"]
+"tests/test_mutator.py" = ["ANN001"]
+"tests/test_mutator_ast.py" = ["ANN001"]
+"tests/test_mutator_p5.py" = ["ANN001"]
+"tests/test_name_decomp.py" = ["ANN001", "ANN202"]
+"tests/test_named_snapshot.py" = ["PT006"]
+"tests/test_naming.py" = ["ANN001"]
+"tests/test_ne_loader.py" = ["PT006"]
+"tests/test_near_diag.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "N814"]
+"tests/test_objdiff_project.py" = ["ANN001", "ANN003", "ANN202", "PLW1510", "PT006"]
+"tests/test_ops.py" = ["PLW1510", "PT006", "S104"]
+"tests/test_packaging.py" = ["PT017"]
+"tests/test_parsers_elf.py" = ["ANN001"]
+"tests/test_parsers_relocs_full.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_pdb_info.py" = ["ANN001"]
+"tests/test_perf10_matcher.py" = ["ANN002", "ANN003", "ANN202"]
+"tests/test_plugin.py" = ["ASYNC401", "PT012", "RUF029"]
+"tests/test_progress_svg.py" = ["PT006"]
+"tests/test_property_arch_coff.py" = ["PTH108"]
+"tests/test_property_binsync_serial.py" = ["PTH108"]
+"tests/test_property_data_layout_literals.py" = ["PT017"]
+"tests/test_property_metadata_doc.py" = ["PT006"]
+"tests/test_property_ne_analysis.py" = ["PT019"]
+"tests/test_property_obj_symbol.py" = ["PTH108"]
+"tests/test_property_omf16.py" = ["PT006"]
+"tests/test_property_ops.py" = ["PT017"]
+"tests/test_property_project_archive.py" = ["PT017"]
+"tests/test_property_recompile_client.py" = ["PT017"]
+"tests/test_property_splat_config.py" = ["PT017"]
+"tests/test_prove.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "TC002"]
+"tests/test_provenance_tags.py" = ["PT012"]
+"tests/test_pytest_workers.py" = ["TC002"]
+"tests/test_qual_sweep.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "PT006"]
+"tests/test_reanalysis_name_binding.py" = ["PT019"]
+"tests/test_recommend.py" = ["N814"]
+"tests/test_recompile_client.py" = ["ANN001", "ANN202", "PT006"]
+"tests/test_recompile_managed_adapter.py" = ["ANN001", "ANN201", "ANN202"]
+"tests/test_recoverage_contract.py" = ["ANN001"]
+"tests/test_recovery.py" = ["ANN001", "PT012"]
+"tests/test_refactor.py" = ["TC002"]
+"tests/test_rename.py" = ["ANN001", "ANN202", "PT006"]
+"tests/test_rendered_toml.py" = ["PT017"]
+"tests/test_report.py" = ["ANN001", "ANN003", "ANN202"]
+"tests/test_review_regressions.py" = ["ANN001", "PT006"]
+"tests/test_round_trip.py" = ["ANN001", "ANN202", "N817"]
+"tests/test_sdk_surface.py" = ["ANN001"]
+"tests/test_security_snapshot.py" = ["ANN202"]
+"tests/test_shared_sources.py" = ["ANN001", "ANN003", "ANN202"]
+"tests/test_similar.py" = ["ANN001", "ANN202"]
+"tests/test_similarity_metadata.py" = ["PT012", "PT006"]
+"tests/test_skeleton.py" = ["N814"]
+"tests/test_skeleton_xrefs.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_skill_commands_validate.py" = ["PT019"]
+"tests/test_skills.py" = ["ANN001"]
+"tests/test_source_binding.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202"]
+"tests/test_source_ext.py" = ["TC002"]
+"tests/test_source_provenance.py" = ["PT006"]
+"tests/test_source_rehome.py" = ["PT012"]
+"tests/test_status.py" = ["ANN001", "PT006"]
+"tests/test_struct_recover.py" = ["ANN001", "ANN202"]
+"tests/test_sweep_toolchain.py" = ["ANN001", "ANN003", "ANN202"]
+"tests/test_sync_binsync.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_sync_decomp_flags.py" = ["PT017", "B903"]
+"tests/test_target_defaults.py" = ["PT006"]
+"tests/test_tc16.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_telemetry_dropped.py" = ["TC002"]
+"tests/test_test_helpers.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "N814", "PT006"]
+"tests/test_todo.py" = ["ANN001", "ANN003", "ANN202", "N817"]
+"tests/test_toolchain.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "PLW1510", "PT006", "B903"]
+"tests/test_toolchain_detect.py" = ["ANN001", "B903"]
+"tests/test_toolchain_detect_codegen.py" = ["TC002", "B903"]
+"tests/test_toolchain_detect_version.py" = ["ANN001", "ANN202"]
+"tests/test_type_metadata.py" = ["PT006"]
+"tests/test_typer_convention.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_unshare.py" = ["ANN001", "ANN003", "ANN202", "N814", "PLW1510"]
+"tests/test_utils.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "PT012", "PT006"]
+"tests/test_verify_entries.py" = ["ANN001", "ANN202", "PT006"]
+"tests/test_verify_extended.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "RUF075"]
+"tests/test_verify_incremental.py" = ["ANN001", "ANN202", "PT006"]
+"tests/test_workspace_public_api.py" = ["TC002"]
+"tests/test_xrefs.py" = ["N814"]
+"tests/test_xtensa.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
+"tests/test_property_dashboard.py" = ["S104"]
+"tests/test_fingerprints.py" = ["S324"]
+"tests/test_metadata_dropins.py" = ["ASYNC401"]
+"tests/test_flirt_helpers.py" = ["B903"]
+"tests/test_verify_exports.py" = ["B903"]
+# B901 waived only where step generators feed walk_tree: their
+# `return <value>` is the StopIteration payload the trampoline reads as the
+# step result (see c_syntax.parser.walk_tree), not a discarded value. Every
+# other file is gated, so a new generator-with-return elsewhere still fails.
+"src/rebrew/c_syntax/parser.py" = ["B901"]
+"src/rebrew/c_syntax/signature_parser.py" = ["B901"]
+"src/rebrew/c_syntax/types.py" = ["B901"]
+"src/rebrew/source/c_rename.py" = ["B901"]
+"src/rebrew/source/layout.py" = ["B901"]
+# PLR0402 waived only in ne_compare.py: the aliased module attribute is the
+# documented monkeypatch seam for WindowIndex (tests/test_ne_analysis.py
+# patches rebrew.formats.ne_analysis.WindowIndex to count constructions),
+# which a from-import would bypass.
+"src/rebrew/binary/ne_compare.py" = ["PLR0402"]
+# RUF075 waived only where verify-before/after-`yield` is the point: an
+# exception from the `with` body skips the post-yield re-check by design
+# (the body already failed), while the surrounding `with` still cleans up.
+"src/rebrew/ops/named_snapshot.py" = ["RUF075"]
+"src/rebrew/ops/staging.py" = ["RUF075"]
 # archives.py matches raw NUL bytes (`b"\0|/\n"`); `rb"\0|/\n"` would match a
 # literal backslash-zero instead, so the unraw form is the correct one there.
 "src/rebrew/formats/archives.py" = ["RUF039"]
 # _Fixture in bench_perf10_metadata.py is the subject under test (a bench
 # fixture class holding a Path and dicts), so B903's dataclass advice does
 # not apply to it; every other non-tests file is gated.
-"tools/bench_perf10_metadata.py" = ["B903"]
+"tools/bench_perf10_metadata.py" = ["B903", "S311"]
+# S311 waived in bench scripts (seeded benchmarks): random.Random is the
+# deterministic generator those harnesses replay by design.
+"tools/bench_hotpaths.py" = ["S311"]
+"tools/bench_perf10_analysis.py" = ["S311"]
+"tools/bench_perf10_formats.py" = ["S311"]
+"tools/bench_perf10_matcher.py" = ["S311"]
+"tools/bench_perf10_workflow.py" = ["S311"]
 
 [tool.uv]
 package = true
@@ -420,8 +762,8 @@ extra-paths = ["tests"]
 [tool.ty.analysis]
 # Optional fuzz/peer environments and external libraries without stubs.
 allowed-unresolved-imports = [
-    "atheris", "binsync.**", "capstone.**", "diskcache.**",
-    "declib.**", "flirt.**", "resembl.**", "yaml.**",
+    "angr.**", "atheris", "binsync.**", "brotli.**", "capstone.**", "diskcache.**",
+    "declib.**", "flirt.**", "psycopg.**", "resembl.**", "yaml.**",
 ]
 
 [tool.ty.src]
@@ -429,23 +771,62 @@ include = [
     "src/rebrew",
     "tools",
     "tests/pytest_ansi_env.py",
+    "tests/test_json_purity.py",
+    "tests/test_alignment.py",
+    "tests/test_catalog_registry_build.py",
+    "tests/test_cli_help_copy.py",
+    "tests/test_depgraph_focus_unicode.py",
+    "tests/test_link_sweep.py",
+    "tests/test_lint_rules.py",
+    "tests/test_c_compile_cost.py",
+    "tests/test_property_c_parser.py",
+    "tests/test_property_catalog_loaders.py",
+    "tests/test_property_cfg_ged.py",
+    "tests/test_property_config_values.py",
+    "tests/test_property_coverage_input.py",
+    "tests/test_property_data_scan.py",
+    "tests/test_property_dfm.py",
+    "tests/test_property_ga_runs_log.py",
+    "tests/test_property_int_literals.py",
+    "tests/test_property_matching.py",
+    "tests/test_property_ne_lzexe.py",
+    "tests/test_property_pe_headers.py",
+    "tests/test_property_postlink.py",
+    "tests/test_property_status.py",
+    "tests/test_property_xtensa.py",
+    "tests/test_pytest_log_isolation.py",
+    "tests/test_property_float_const.py",
+    "tests/test_property_ghidra_cli_backend.py",
+    "tests/test_property_pe_info.py",
+    "tests/test_property_unshare_tar.py",
+    "tests/test_sync_validate.py",
+    "tests/test_sync_pull_data.py",
+    "tests/test_wibo.py",
+    "tests/test_solutions_db.py",
+    "tests/test_skeleton_extended.py",
     "tests/typer_command_cache.py",
     "tests/reply_paths.py",
     "tests/hypothesis_profile.py",
     "tests/bin_util.py",
     "tests/cache_util.py",
+    "tests/parse_util.py",
+    "tests/library_util.py",
     "tests/html_validate.py",
     "tests/thread_util.py",
     "tests/memory_cap.py",
     "tests/test_annotation_roundtrip.py",
+    "tests/test_analysis_capture_inventory.py",
     "tests/test_apply_relocations.py",
+    "tests/test_address_anchors.py",
     "tests/test_address_comment_formats.py",
     "tests/test_apply_candidate.py",
     "tests/test_asm.py",
+    "tests/test_asm_cfg.py",
     "tests/test_asm_cli_outputs.py",
     "tests/test_ast_engine.py",
     "tests/test_batch.py",
     "tests/test_bench_hotpaths.py",
+    "tests/test_cu_map_cli.py",
     "tests/test_binary_score.py",
     "tests/test_binding_model.py",
     "tests/test_binsync_roundtrip.py",
@@ -475,6 +856,8 @@ include = [
     "tests/test_cli_watch_json.py",
     "tests/test_coff_reloc.py",
     "tests/test_compile_classify.py",
+    "tests/test_compile_context.py",
+    "tests/test_compile_extract_compare.py",
     "tests/test_context.py",
     "tests/test_cordis_docs.py",
     "tests/test_core.py",
@@ -484,6 +867,7 @@ include = [
     "tests/test_data_layout.py",
     "tests/test_data_mark_literals.py",
     "tests/test_delphi_build.py",
+    "tests/test_detect_cycles_unit.py",
     "tests/test_dfm.py",
     "tests/test_docs_hygiene.py",
     "tests/test_docs_links.py",
@@ -521,6 +905,7 @@ include = [
     "tests/test_normalize_sdist.py",
     "tests/test_onboarding.py",
     "tests/test_order_sources.py",
+    "tests/test_ops.py",
     "tests/test_orphans.py",
     "tests/test_pe_symbols.py",
     "tests/test_postlink.py",
@@ -558,6 +943,8 @@ include = [
     "tests/test_text_audit.py",
     "tests/test_toolchain_detect_codegen.py",
     "tests/test_types_cli.py",
+    "tests/test_switch.py",
+    "tests/test_types.py",
     "tests/test_verify_text.py",
     "tests/test_verify_watch.py",
     "tests/test_coverage_toml.py",
@@ -574,16 +961,20 @@ include = [
     "tests/test_xrefs.py",
     "tests/test_archives.py",
     "tests/test_bench_source_scans.py",
+    "tests/test_bench_optimized_refusal.py",
     "tests/test_cache_json_limits.py",
     "tests/test_c_statement_macros.py",
     "tests/test_coverage_input_compat.py",
+    "tests/test_coverage_project.py",
     "tests/test_data_definition_hash.py",
     "tests/test_identity_file_symlink.py",
     "tests/test_matcher_lazy_exports.py",
     "tests/test_pe_historical_arches.py",
     "tests/test_readability.py",
+    "tests/test_reaching_defs.py",
     "tests/test_source_paths.py",
     "tests/test_stmt_walk.py",
+    "tests/test_telemetry.py",
     "tests/test_telemetry_dropped.py",
     "tests/binsync_peer.py",
     "tests/cli_json.py",
@@ -592,9 +983,11 @@ include = [
     "tests/fake_runtime.py",
     "tests/fork_server_preempted.py",
     "tests/fuzz_coverage_toml.py",
+    "tests/fuzz_harness.py",
     "tests/fuzz_metadata_doc.py",
     "tests/fuzz_project_archive.py",
     "tests/hash_seeds.py",
+    "tests/fuzz_seeds.py",
     "tests/recompile_stub.py",
     "tests/session_cache.py",
     "tests/source_util.py",
@@ -622,6 +1015,7 @@ include = [
     "tests/test_review_fixes.py",
     "tests/test_source_bindings.py",
     "tests/test_source_consolidate.py",
+    "tests/test_source_contracts.py",
     "tests/test_source_fixture_writes.py",
     "tests/test_source_guard_context.py",
     "tests/test_source_organization.py",
@@ -691,8 +1085,105 @@ include = [
     "tests/test_fuzz_pe_image.py",
     "tests/test_fuzz_pdb_export.py",
     "tests/test_fuzz_rich_header.py",
+    "tests/test_fuzz_binary_strings.py",
+    "tests/test_fuzz_coverage_input.py",
+    "tests/test_fuzz_layout_meta.py",
+    "tests/test_fuzz_ne_slice.py",
+    "tests/test_fuzz_pdb_catalog.py",
+    "tests/test_fuzz_pe_info.py",
+    "tests/test_fuzz_rendered_toml.py",
+    "tests/test_fuzz_residue.py",
+    "tests/test_fuzz_harnesses.py",
     "tests/test_fuzz_pascal_syntax.py",
     "tests/fuzz_metadata_sqlite.py",
     "tests/test_fuzz_metadata_sqlite.py",
     "tests/test_property_binary_loader.py",
+    "tests/test_property_address_anchors.py",
+    "tests/test_property_c_ast.py",
+    "tests/test_property_import_table.py",
+    "tests/test_property_layout_meta.py",
+    "tests/test_property_ne_slice.py",
+    "tests/test_property_pe_symbols.py",
+    "tests/test_property_security_scan.py",
+    "tests/test_property_signature_parser.py",
+    "tests/test_prove_soundness.py",
+    "tests/test_inventory_repair.py",
+    "tests/test_metadata_carry.py",
+    "tests/test_property_binsync_serial.py",
+    "tests/test_property_data_metadata.py",
+    "tests/test_property_ne_analysis_fuzz.py",
+    "tests/test_property_pe_image.py",
+    "tests/test_property_project_config.py",
+    "tests/test_property_pseudo_c.py",
+    "tests/test_property_relocations.py",
+    "tests/test_property_rich_header.py",
+    "tests/test_layout_meta.py",
+    "tests/test_property_crypto_scan.py",
+    "tests/test_property_inline_strings.py",
+    "tests/test_property_residue.py",
+    "tests/test_property_source_provenance.py",
+    "tests/test_property_symbols.py",
+    "tests/test_similarity_metadata.py",
+    "tests/test_property_binary_strings.py",
+    "tests/test_property_build_check.py",
+    "tests/test_property_coff_load.py",
+    "tests/test_property_link_map.py",
+    "tests/test_property_mz_loader.py",
+    "tests/test_property_verify_hash.py",
+    "tests/test_property_vtordisp.py",
+    "tests/test_splat_config.py",
+    "tests/test_binary_fixtures.py",
+    "tests/test_cli_round2_runtime.py",
+    "tests/test_data_scan.py",
+    "tests/test_decompme_concurrent.py",
+    "tests/test_lib_presence.py",
+    "tests/test_reloc_diff.py",
+    "tests/test_status_history.py",
+    "tests/test_data_status.py",
+    "tests/test_flag_search_op.py",
+    "tests/test_source_cflags.py",
+    "tests/test_binary_loader_lang.py",
+    "tests/test_build_db.py",
+    "tests/test_c_parser_declarators.py",
+    "tests/test_cache_cli_extended.py",
+    "tests/test_catalog_cli.py",
+    "tests/test_config_extended.py",
+    "tests/test_delphi16.py",
+    "tests/test_diff.py",
+    "tests/test_guild_tooling.py",
+    "tests/test_help_accuracy.py",
+    "tests/test_idempotency.py",
+    "tests/test_metadata_hotpaths.py",
+    "tests/test_ne_info_and_readset_limits.py",
+    "tests/test_ne_relocations.py",
+    "tests/test_perf10_analysis.py",
+    "tests/test_rehome.py",
+    "tests/test_relocations.py",
+    "tests/test_signature_parser.py",
+    "tests/test_similar_cli.py",
+    "tests/test_source_anchors.py",
+    "tests/test_source_rehome.py",
+    "tests/test_symbolize.py",
+    "tests/test_target_module.py",
+    "tests/test_toolchain_roundtrip.py",
+    "tests/test_toolchain_withdrawn.py",
+    "tests/test_vendor.py",
+    "tests/test_compression.py",
+    "tests/test_native_strict_dispatch.py",
+    "tests/test_ne_decompile.py",
+    "tests/test_checked_cflags.py",
+    "tests/test_flirt_helpers.py",
+    "tests/test_function_source_preservation.py",
+    "tests/test_check_idempotency.py",
+    "tests/test_compile_verdict.py",
+    "tests/test_layout_header.py",
+    "tests/test_near_diag_cli.py",
+    "tests/test_op_budget.py",
+    "tests/test_relative_includes.py",
+    "tests/test_data_patch.py",
+    "tests/test_prove_strings.py",
+    "tests/test_lzexe.py",
+    "tests/test_stack_cmp.py",
+    "tests/test_verify_exports.py",
+    "tests/test_perf10_metadata.py",
 ]

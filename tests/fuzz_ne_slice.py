@@ -17,15 +17,10 @@ production traffic).
 
 from __future__ import annotations
 
-import struct
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
 import itertools
+import struct
 
-import atheris  # type: ignore[import-untyped]
+from fuzz_harness import run_main
 
 from rebrew.formats.ne_loader import NeParseError, parse_segments, read_ne_header
 from rebrew.formats.ne_relocations import (
@@ -38,7 +33,7 @@ from rebrew.formats.ne_relocations import (
 _SOURCE_WIDTH = {0: 1, 2: 2, 3: 4, 5: 2}  # mirrors ne_relocations._SOURCE_WIDTH
 
 
-def TestOneInput(data: bytes) -> None:
+def run_one_input(data: bytes) -> None:
     """``build_ne_slice`` fails only with ``NeParseError``; an accepted
     slice keeps its geometry, accounts for every fixup site, leaves
     uncovered bytes untouched, and places only named stubs past the
@@ -100,6 +95,10 @@ def TestOneInput(data: bytes) -> None:
         )
 
 
+def TestOneInput(data: bytes) -> None:
+    """Atheris entry point; delegates to ``run_one_input``."""
+    run_one_input(data)
+
+
 if __name__ == "__main__":
-    atheris.Setup(sys.argv, TestOneInput)
-    atheris.Fuzz()
+    run_main(TestOneInput)

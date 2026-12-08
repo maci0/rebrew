@@ -2,12 +2,14 @@
 
 The backend names each call ``rebrew.<op>`` with a JSON request and reads a
 JSON reply (contract: the backend's ``internal/engines/rebrew`` package and its
-generated ``contracts/dispatch/rebrew.schema.json``).  One dispatcher serves two
+generated ``contracts/dispatch/rebrew.schema.json`` in the backend repository;
+this repository generates the same schema at
+``tests/fixtures/dispatch/rebrew.schema.json``).  One dispatcher serves two
 transports:
 
 ``rebrew ops call <op>`` reads the request on stdin and writes the reply on
 stdout.  A refusal writes ``{"error", "detail", "status"}`` on stdout and exits
-``EXIT_ERROR``.
+2 (``EXIT_ERROR``).
 
 ``rebrew ops serve --port N`` answers ``POST /<op>`` with the request as the
 body and the same JSON reply. A refusal uses its HTTP ``status``. Every
@@ -61,6 +63,7 @@ lazy from typing import Any
 import typer
 
 from rebrew.call_progress import ProgressPipe as ProgressPipe
+from rebrew.errors import EXITS as EXITS
 from rebrew.errors import RebrewError as RebrewError
 from rebrew.metadata.bindings import BindingConflictError as BindingConflictError
 from rebrew.ops.core import (
@@ -206,9 +209,6 @@ from rebrew.ops.core import (
 )
 from rebrew.ops.core import (
     ENGINE_STATE_DIRS as ENGINE_STATE_DIRS,
-)
-from rebrew.ops.core import (
-    EXITS as EXITS,
 )
 from rebrew.ops.core import (
     FAILED_STEP_VAR as FAILED_STEP_VAR,
@@ -735,21 +735,6 @@ from rebrew.ops.handlers_project import (
 from rebrew.ops.handlers_project import (
     verify_target as verify_target,
 )
-from rebrew.ops.http import (
-    OpsHandler as OpsHandler,
-)
-from rebrew.ops.http import (
-    OpsServer as OpsServer,
-)
-from rebrew.ops.http import (
-    ProgressStream as ProgressStream,
-)
-from rebrew.ops.http import (
-    accepts_progress as accepts_progress,
-)
-from rebrew.ops.http import (
-    allowed_hosts_for as allowed_hosts_for,
-)
 from rebrew.ops.requests import (
     AddressRequest as AddressRequest,
 )
@@ -966,8 +951,28 @@ lazy from rebrew import __version__, telemetry
 lazy from rebrew.cli import EXIT_ERROR, console, error_exit, stdin_is_tty
 lazy from rebrew.compiler.compile import RemoteCompiles, counting_remote_compiles
 lazy from rebrew.formats.binary_loader import UnsupportedBinaryFormat
+lazy from rebrew.ops.http import (
+    OpsHandler as OpsHandler,
+)
+lazy from rebrew.ops.http import (
+    OpsServer as OpsServer,
+)
+lazy from rebrew.ops.http import (
+    ProgressStream as ProgressStream,
+)
+lazy from rebrew.ops.http import (
+    accepts_progress as accepts_progress,
+)
+lazy from rebrew.ops.http import (
+    allowed_hosts_for as _allowed_hosts_for,  # noqa: F401
+)
+lazy from rebrew.ops.http import (
+    allowed_hosts_for as allowed_hosts_for,
+)
 
 logger = logging.getLogger(__name__)
+
+_ALLOWED_HOST_RE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?")
 
 # Read by name through ``ops_binding`` (``invalid_request`` is public on
 # this module; ``named_snapshot`` imports it from here under that name).
@@ -975,7 +980,6 @@ _DNS_SLOTS = DNS_SLOTS
 _communicate = communicate
 _run_rebrew_child = run_rebrew_child
 _stage_retained_snapshot = stage_retained_snapshot
-_allowed_hosts_for = allowed_hosts_for
 _fresh_sqlite_metadata = fresh_sqlite_metadata
 _run_intake = run_intake
 
@@ -1526,7 +1530,11 @@ def _descriptor_progress() -> Callable[[int, int], None] | None:
     if value is None:
         return None
     try:
-        fd = int(value)
+        # Strict decimal, like the cfg-effective validator: bare int()
+        # reads "1_0"/non-ASCII digits as a descriptor nobody named.
+        from rebrew.utils import parse_decimal_int
+
+        fd = parse_decimal_int(value)
         os.fstat(fd)
     except ValueError, OverflowError, OSError:
         error_exit(f"{DISPATCH_PROGRESS_FD_ENV} must name an open file descriptor, got {value!r}")
@@ -1597,6 +1605,8 @@ def serve_command(
 
     Operation, health and metrics requests require the configured bearer
     token. The required --workspace confines all project paths in requests.
+    REBREW_OTLP_ENDPOINT must be https, or http to loopback; plain http to
+    another host needs REBREW_OTLP_ALLOW_HTTP=1 and is warned once at start.
     """
     token = os.environ.get(TOKEN_ENV, "").strip()
     if not token:
@@ -1630,7 +1640,7 @@ def serve_command(
     except OpsError as exc:
         error_exit(str(exc))
     hosts = frozenset(fold_host(item.strip()) for item in allowed_hosts.split(",") if item.strip())
-    if any(not re.fullmatch(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?", item) for item in hosts):
+    if any(not _ALLOWED_HOST_RE.fullmatch(item) for item in hosts):
         error_exit("--allowed-hosts must contain exact DNS names and optional ports")
     try:
         stop_telemetry = telemetry.configure_from_env("relumea-rebrew", __version__)

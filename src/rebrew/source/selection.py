@@ -1,14 +1,17 @@
 """Shared target participation for build providers and source-context audits."""
 
+lazy import os
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.function_providers import bind_compiled_source
-lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings
+lazy from rebrew.function_providers import (
+    compiled_source_binder_context,
+    resolve_compiled_source_location,
+)
 lazy from rebrew.metadata.functions import identity_file, load_metadata
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import preset_module_key
+lazy from rebrew.utils import preset_module_key, resolved_path
 
 
 def _read(path: Path) -> str:
@@ -35,56 +38,97 @@ def collect_target_sources(
     # Library providers are project-root relative; FUNCTION rows use metadata-relative
     # paths. Retain every module's bindings
     # before deciding a body is an unannotated helper shared by all targets.
-    from rebrew.metadata.binding_history import historical_source_files
-
-    retired_sources: set[Path] = set()
-    library_entries: dict[Path, list[SourceBinding]] = {}
+    retired_sources: set[Path] | None = None
     # ``metadata_dir`` probes the ancestors for the store on every access, and
     # the loop below visits every source in the tree.
     metadata_dir = cfg.metadata_dir
-    project_root = getattr(cfg, "root", None)
     # One read for the whole tree: read_source_bindings otherwise re-resolves
     # and re-fingerprints the store once per source below.
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
-    for (module, va), row in function_entries.items():
-        retired_sources.update(historical_source_files(row, metadata_dir, cfg.root))
-        stored = str(row.get("file", ""))
-        if row.get("kind") not in {"FUNCTION", "LIBRARY"} or Path(stored).suffix.casefold() not in {
-            ".c",
-            ".cpp",
-            ".cc",
-            ".cxx",
-        }:
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
+    from rebrew.metadata.data import load_data_metadata
+
+    data_entries = load_data_metadata(metadata_dir, deepcopy=False)
+    discovered = list(sources) if sources is not None else list(iter_sources(cfg.reversed_dir, cfg))
+    discovered_resolved: set[Path] = set()
+    if sources is None:
+        # iter_sources already proved every yielded path is an existing file.
+        discovered_resolved = {resolved_path(p) for p in discovered}
+    compiled_suffixes = frozenset({".c", ".cpp", ".cc", ".cxx"})
+    compiled_kinds = frozenset({"FUNCTION", "LIBRARY"})
+    binder_root, binder_meta_base, binder_rev_dir, real_parents, base_facts = (
+        compiled_source_binder_context(cfg, metadata_dir=metadata_dir)
+    )
+    # Cache (is_library, stored) -> resolved_source and track only module keys
+    # per path: collect_target_sources only inspects module membership, so
+    # allocating tens of thousands of SourceBinding objects is pure overhead.
+    from rebrew.metadata.binding_history import retired_binding
+
+    resolved_cache: dict[tuple[bool, str], Path] = {}
+    compiled_modules: dict[Path, set[str]] = {}
+    for (module, _va), row in function_entries.items():
+        kind = row.get("kind")
+        if kind not in compiled_kinds:
             continue
-        bound = bind_compiled_source(
-            cfg,
-            SourceBinding(module=module, va=va, kind=str(row["kind"])),
-            row,
-            metadata_dir=metadata_dir,
-        )
-        source = (cfg.reversed_dir / bound.filepath).resolve()
-        if not source.is_file():
-            raise ValueError(f"compiled source is missing: {source}")
-        library_entries.setdefault(source, []).append(bound)
+        if row.get("binding_history") and retired_binding(row):
+            continue
+        stored = row.get("file") or ""
+        if not isinstance(stored, str):
+            stored = str(stored)
+        dot = stored.rfind(".")
+        if dot < 0 or stored[dot:].lower() not in compiled_suffixes:
+            continue
+        cache_key = (kind == "LIBRARY", stored)
+        source = resolved_cache.get(cache_key)
+        if source is None:
+            source, _rel_filepath = resolve_compiled_source_location(
+                stored,
+                str(kind),
+                root=binder_root,
+                metadata_base=binder_meta_base,
+                reversed_dir=binder_rev_dir,
+                real_parents=real_parents,
+                base_facts=base_facts,
+            )
+            if source not in discovered_resolved and not source.is_file():
+                raise ValueError(f"compiled source is missing: {source}")
+            resolved_cache[cache_key] = source
+        mod_key = preset_module_key(module)
+        mods = compiled_modules.get(source)
+        if mods is None:
+            compiled_modules[source] = {mod_key}
+        else:
+            mods.add(mod_key)
+
+    data_modules_by_rel: dict[str, set[str]] = {}
+    for (module, _va), row in data_entries.items():
+        stored = row.get("file") or ""
+        if not stored:
+            continue
+        rel_key = stored if isinstance(stored, str) else str(stored)
+        mod_key = preset_module_key(module)
+        dmods = data_modules_by_rel.get(rel_key)
+        if dmods is None:
+            data_modules_by_rel[rel_key] = {mod_key}
+        else:
+            dmods.add(mod_key)
+
     # One store read for the whole tree: probing it per unbound source made the
     # walk stat and glob the metadata collection once per file. Loaded only
     # when a source has no annotation, so a fully bound tree pays nothing.
     support_modules: dict[str, set[str]] | None = None
-    metadata_root = metadata_dir.resolve()
-    discovered = sources if sources is not None else iter_sources(cfg.reversed_dir, cfg)
-    source_files = set(discovered) | set(library_entries)
+    metadata_root = resolved_path(metadata_dir)
+    source_files = sorted(set(discovered) | set(compiled_modules), key=os.fspath)
     target_key = preset_module_key(target_module_name)
-    for src in sorted(source_files):
-        resolved = src.resolve()
-        anns = read_source_bindings(
-            src,
-            metadata_dir=metadata_dir,
-            project_root=project_root,
-            function_entries=function_entries,
-            with_prototypes=False,
-        )
-        anns.extend(library_entries.get(resolved, []))
-        if not anns:
+    for src in source_files:
+        resolved = src if src in compiled_modules else resolved_path(src)
+        mods = compiled_modules.get(resolved)
+        src_dmods: set[str] | None = None
+        if data_modules_by_rel:
+            relative = identity_file(resolved, metadata_root)
+            src_dmods = data_modules_by_rel.get(relative)
+        else:
+            relative = ""
+        if not mods and not src_dmods:
             # An anchor that resolved to no live row still names a module: a
             # leftover of another target's claim must not join this build as a
             # shared helper, or it drags that target's unbound callees in.
@@ -95,21 +139,30 @@ def collect_target_sources(
             if modules_named and target_key not in modules_named:
                 foreign.append(resolved)
                 continue
-            relative = identity_file(resolved, metadata_root)
+            if not relative:
+                relative = identity_file(resolved, metadata_root)
             if support_modules is None:
                 support_modules = {}
                 for record in load_source_files(metadata_dir):
                     support_modules.setdefault(record.file, set()).add(record.module)
             modules = support_modules.get(relative, set())
-            if not modules and resolved in retired_sources:
-                foreign.append(resolved)
-            elif not modules or target_key in modules:
+            if not modules:
+                if retired_sources is None:
+                    from rebrew.metadata.binding_history import historical_source_paths
+
+                    retired_sources = historical_source_paths(
+                        function_entries, metadata_dir, cfg.root
+                    )
+                if resolved in retired_sources:
+                    foreign.append(resolved)
+                    continue
+            if not modules or target_key in modules:
                 own.append(resolved)
             else:
                 foreign.append(resolved)
             continue
-        if any(preset_module_key(a.module) == target_key for a in anns):
+        if (mods and target_key in mods) or (src_dmods and target_key in src_dmods):
             own.append(resolved)
         else:
             foreign.append(resolved)
-    return sorted(own), sorted(foreign)
+    return sorted(own, key=os.fspath), sorted(foreign, key=os.fspath)

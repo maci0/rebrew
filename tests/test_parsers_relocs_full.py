@@ -182,12 +182,21 @@ def _require_objconv() -> None:
     """Skip when neither the vendored objconv nor a PATH one is present.
 
     ``tools/objconv`` is gitignored (a third-party binary), so a fresh
-    checkout — CI included — has no OMF→COFF converter."""
+    checkout — CI included — has no OMF→COFF converter: without a
+    vendored binary these tests run in no gate, local or CI, and the
+    skip reason must say so rather than read as a plain missing tool."""
     import shutil
 
     vendored = Path(__file__).resolve().parents[2] / "tools" / "objconv" / "objconv"
     if shutil.which("objconv") is None and not vendored.exists():
-        pytest.skip("objconv not present (tools/objconv is gitignored)")
+        pytest.skip(
+            "objconv not present: these OMF-to-COFF tests run in no gate"
+            " without it (CI installs no objconv; tools/objconv is gitignored); "
+            "clone github.com/gitGNU/objconv, then run "
+            "'mkdir -p tools/objconv && g++ -O2 <objconv-checkout>/src/objconv.cpp "
+            "-o tools/objconv/objconv' "
+            "or put objconv on PATH; see CONTRIBUTING.md prerequisites)"
+        )
 
 
 def test_omf_format_detected() -> None:
@@ -372,11 +381,19 @@ def test_omf16_failure_falls_through_to_objconv(monkeypatch) -> None:
         code, relocs, records = parse_obj_symbol_and_relocs(omf, "_callg")
     except ValueError, OSError:
         return  # stock objconv: conversion failed loudly — acceptable
+    # Accept exactly the two documented outcomes; any other shape (code
+    # without relocs, wrong bytes, records for a code-less result) fails.
+    # The old `if code is None: assert relocs is None / else: ...` passed
+    # vacuously when code was None and relocs was None even if records
+    # claimed entries, and never checked records in the success branch.
     if code is None:
         assert relocs is None, "fall-through must not return code-less relocs"
+        assert records == [], records
     else:
         assert code == bytes.fromhex("9a 00 00 00 00 03 06 00 00 cb")
+        assert relocs is not None
         assert sorted(relocs) == [1, 3, 7]
+        assert [r.offset for r in records] == [1, 3, 7], records
 
 
 def test_omf_to_coff_failed_conversion_raises(monkeypatch, tmp_path: Path) -> None:

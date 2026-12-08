@@ -85,6 +85,99 @@ class TestNeComparison:
         with pytest.raises(ValueError, match="positive"):
             WindowIndex(b"abc", 0)
 
+    @pytest.mark.parametrize("length", [0, 1, 511, 512, 513, 1024])
+    def test_count_matching_bytes_vector_path_matches_scalar(self, length: int) -> None:
+        # NumPy/plain-loop counters agree lane for lane (switch at 512).
+        import random
+
+        from rebrew.binary.ne_compare import _count_matching_bytes
+
+        rng = random.Random(11)
+        left = bytes(rng.randrange(256) for _ in range(length))
+        right = bytearray(left)
+        for i in range(0, length, 3):
+            right[i] ^= 0xFF
+        want = sum(x == y for x, y in zip(left, right, strict=False))
+        assert _count_matching_bytes(left, bytes(right)) == want
+        assert _count_matching_bytes(left, bytes(right) + b"extra") == want
+
+    @pytest.mark.parametrize(
+        "length",
+        [16 * 1024 * 1024 - 1, 16 * 1024 * 1024, 16 * 1024 * 1024 + 1, 32 * 1024 * 1024 + 7],
+    )
+    def test_count_matching_bytes_matches_scalar_across_chunk_seams(self, length: int) -> None:
+        """Chunked lanes agree with the scalar count at every seam.
+
+        ``_count_matching_bytes`` counts in 16 MiB chunks; a seam
+        off-by-one (``range(0, n, _MATCH_CHUNK)`` with a short final
+        chunk) would double-count or drop the boundary lane.  Flips
+        sit on the seam lanes themselves so either drift changes
+        the count.
+        """
+        import random
+
+        from rebrew.binary.ne_compare import _count_matching_bytes
+
+        rng = random.Random(1)
+        left = bytes(rng.randrange(256) for _ in range(length))
+        right = bytearray(left)
+        for i in (0, 16 * 1024 * 1024 - 1, length - 1):
+            if 0 <= i < length:
+                right[i] ^= 0xFF
+        want = sum(x == y for x, y in zip(left, right, strict=False))
+        assert _count_matching_bytes(left, bytes(right)) == want
+
+    def test_count_matching_bytes_forced_vector_and_fallback_match_scalar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced vector and no-numpy lanes equal the scalar count exactly.
+
+        The existing parametrized cases run whichever lane the probe
+        selected (numpy here), so they never prove the fallback agrees,
+        and a chunk-seam fault in the vector lane would only surface on
+        a machine whose probe cached the other lane.  Seeding the probe
+        cache forces each lane on every run; mismatched lengths exercise
+        the ``min`` tail and a seam flip pins the chunk boundary.
+        """
+        import random
+
+        import rebrew.utils as utils
+        from rebrew.binary.ne_compare import _count_matching_bytes
+
+        rng = random.Random(23)
+        left = bytes(rng.randrange(256) for _ in range(2000))
+        right = bytearray(left)
+        for i in (0, 511, 512, 1023, 1024, 1999):
+            right[i] ^= 0xFF
+        right = bytes(right)
+        want = sum(x == y for x, y in zip(left, right, strict=False))
+        longer = right + b"extra"
+        want_longer = sum(x == y for x, y in zip(left, longer, strict=False))
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        assert utils._NUMPY_MOD is None
+        assert _count_matching_bytes(left, right) == want
+        assert _count_matching_bytes(left, longer) == want_longer
+
+        import numpy as np
+
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        assert utils._NUMPY_MOD is np
+        assert _count_matching_bytes(left, right) == want
+        assert _count_matching_bytes(left, longer) == want_longer
+
+    def test_empty_image_and_short_batch_never_match(self) -> None:
+        """An empty image indexes nothing; a data batch shorter than the
+        window has no starts — both lanes stay zero length / all-zero."""
+        empty = WindowIndex(b"", 1)
+        assert empty.starts(b"aa") == b"\x00\x00"
+        assert empty.starts(b"") == b""
+        short = WindowIndex(b"abcabc", 3)
+        assert short.starts(b"ab") == b""
+        assert short.starts(b"abc") == b"\x01"
+        assert covered_bytes(b"", empty) == 0
+
     @given(
         image=st.binary(max_size=96).map(lambda raw: bytes(b % 3 for b in raw)),
         data=st.binary(max_size=96).map(lambda raw: bytes(b % 3 for b in raw)),
@@ -136,6 +229,135 @@ class TestNeComparison:
             )
         ]
         assert keys.tolist() == expected
+
+    @pytest.mark.parametrize(
+        ("left_at", "right_at", "agree"),
+        [
+            (0, 0, 0),
+            (5, 7, 63),
+            (5, 7, 64),
+            (10, 3, 65),
+            (10, 3, 191),
+            (10, 3, 192),
+            (10, 3, 400),
+        ],
+    )
+    def test_agreeing_prefix_matches_scalar_prefix_at_span_seams(
+        self, left_at: int, right_at: int, agree: int
+    ) -> None:
+        """Doubling spans agree with a byte-wise prefix count at every seam.
+
+        The first span is 64 bytes; a differ in the last byte of a span, the
+        first byte of the next, and agreement spanning three spans all pin
+        the ``done + differ[0]`` arithmetic and the slice offsets.
+        """
+        import numpy as np
+
+        from rebrew.formats.ne_analysis import _agreeing_prefix
+
+        common = bytes((i * 37 + 11) & 0xFF for i in range(agree))
+        left = b"\x01" * left_at + common + b"\xaa" + b"\x02" * 29
+        right = b"\x03" * right_at + common + b"\x55" + b"\x04" * 41
+        got = _agreeing_prefix(
+            np.frombuffer(left, dtype=np.uint8),
+            left_at,
+            np.frombuffer(right, dtype=np.uint8),
+            right_at,
+        )
+        assert got == agree
+
+    def test_agreeing_prefix_runs_to_the_shorter_side_and_empty_remainder(self) -> None:
+        """Full agreement stops at the shorter side; an empty remainder is 0."""
+        import numpy as np
+
+        from rebrew.formats.ne_analysis import _agreeing_prefix
+
+        common = bytes((i * 37 + 11) & 0xFF for i in range(300))
+        left = b"\x01" * 9 + common + b"\x02" * 13
+        right = b"\x03" * 4 + common
+        got = _agreeing_prefix(
+            np.frombuffer(left, dtype=np.uint8), 9, np.frombuffer(right, dtype=np.uint8), 4
+        )
+        assert got == len(common)
+        assert (
+            _agreeing_prefix(
+                np.frombuffer(left, dtype=np.uint8),
+                len(left),
+                np.frombuffer(right, dtype=np.uint8),
+                0,
+            )
+            == 0
+        )
+
+    def test_equal_runs_match_scalar_runs_including_leading_zero(self) -> None:
+        """Run starts/lengths equal a scalar walk, incl. a leading zero byte."""
+        import numpy as np
+
+        from rebrew.formats.ne_analysis import _equal_runs
+
+        def _scalar(data: bytes) -> tuple[list[int], list[int]]:
+            starts: list[int] = []
+            lengths: list[int] = []
+            for i, byte in enumerate(data):
+                if i and byte == data[i - 1]:
+                    lengths[-1] += 1
+                else:
+                    starts.append(i)
+                    lengths.append(1)
+            return starts, lengths
+
+        for data in (
+            b"",
+            b"\x07",
+            b"\x07" * 5,
+            b"\x00\x00\x01\x01\x01\x00\xff\xff",
+            bytes(range(256)) + b"\x00",
+        ):
+            starts, lengths = _equal_runs(np.frombuffer(data, dtype=np.uint8))
+            assert (starts.tolist(), lengths.tolist()) == _scalar(data), data[:20]
+
+    def test_window_starts_follow_long_diagonal_past_first_agree_span(self) -> None:
+        """A >64-byte agreement marks every start on the diagonal exactly once."""
+        common = (bytes(range(256)) * 2)[:300]
+        image = b"H" + common + b"!"
+        data = b"X" + common + b"?"
+        window = 8
+        present = {image[j : j + window] for j in range(len(image) - window + 1)}
+        expected = bytes(data[i : i + window] in present for i in range(len(data) - window + 1))
+        # The diagonal run must exceed the first 64-byte span, else this
+        # never leaves the single-span lane.
+        assert sum(expected) > 64 + window
+        assert WindowIndex(image, window).starts(data) == expected
+
+    def test_oversize_ne_image_refused_before_read(self, tmp_path: Path) -> None:
+        """A file past the 512 MiB binary cap reads as a parse refusal, not a huge read.
+
+        ``WindowIndex`` position lanes are fixed-width; an unbounded
+        ``NeImage`` read let a >4 GiB file wrap them. The cap matches
+        ``BinaryInfo.data`` (``MAX_BINARY_SIZE``) and fires on stat size,
+        so the test pads past the cap with a sparse truncate instead of
+        writing half a gigabyte.
+        """
+        from rebrew.formats.binary_model import MAX_BINARY_SIZE
+
+        path = tmp_path / "huge.exe"
+        with path.open("wb") as stream:
+            stream.truncate(MAX_BINARY_SIZE + 1)
+        with pytest.raises(NeParseError, match="too large"):
+            NeImage(path)
+
+    def test_window_index_order_lane_never_wraps(self) -> None:
+        """``_order`` positions stay exact values, not uint32-wrapped residues.
+
+        The lane is uint64 now; a small image still proves the lane type
+        and that ``starts`` resolves candidates through it exactly.
+        """
+        import numpy as np
+
+        index = WindowIndex(b"abcabcabc", 3)
+        assert index._order.dtype == np.uint64
+        assert index.starts(b"abc") == b"\x01"
+        assert index.starts(b"xyz") == b"\x00"
 
     def test_fixups_and_truncation(self, tmp_path: Path) -> None:
         path = tmp_path / "a.exe"

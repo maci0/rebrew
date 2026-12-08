@@ -52,7 +52,7 @@ class TestCosine:
 
     def test_partial(self) -> None:
         score = similar_mod._cosine({"a": 1, "b": 1}, {"a": 1})
-        assert 0.0 < score < 1.0
+        assert score == pytest.approx(1 / 2**0.5)  # 1 / (sqrt(2) * 1), not merely in (0, 1)
 
 
 class TestSimilarityScore:
@@ -67,7 +67,10 @@ class TestSimilarityScore:
     def test_size_mismatch_penalized(self) -> None:
         """Same opcode mix at wildly different sizes must not score ~100."""
         sig = similar_mod.disasm_signature(_CALL_RET, 0, "CS_ARCH_X86", "CS_MODE_32")
-        assert similar_mod.similarity_score(sig, sig, 10, 1000) < 90.0
+        # Identical histogram/calls/branches (80 points) plus a size term
+        # for 10-vs-1000 that floors to 0.2: any ``< 90`` would also pass
+        # a dropped size term (exactly 80.0) or a full one (100.0).
+        assert similar_mod.similarity_score(sig, sig, 10, 1000) == 80.2
 
     def test_unknown_size_skips_penalty(self) -> None:
         sig = similar_mod.disasm_signature(_CALL_RET, 0, "CS_ARCH_X86", "CS_MODE_32")
@@ -81,7 +84,17 @@ class TestSimilarityScore:
         short = similar_mod.disasm_signature(_CALL_RET, 0, "CS_ARCH_X86", "CS_MODE_32")
         long_sig = similar_mod.disasm_signature(_CALL_RET * 20, 0, "CS_ARCH_X86", "CS_MODE_32")
         assert short["size"] == len(_CALL_RET)
-        assert similar_mod.similarity_score(short, long_sig) < 95.0
+        assert similar_mod.similarity_score(short, long_sig) == 66.75
+
+    def test_just_below_gate_stays_below_after_six_decimal_floor(self) -> None:
+        """60 (histogram) + 40 * 0.874999999 (calls/branches) = 94.99999996
+        exactly: nearest rounding at six decimals read it as 95.0, across
+        the ``>= 95.0`` gate. Floored, it stays below."""
+        sig_a = {"histogram": {"mov": 500}, "calls": 4374999995, "branches": 4374999995}
+        sig_b = {"histogram": {"mov": 500}, "calls": 5000000000, "branches": 5000000000}
+        score = similar_mod.similarity_score(sig_a, sig_b)
+        assert score == 94.999999
+        assert score < 95.0
 
     def test_none_returns_zero(self) -> None:
         sig = similar_mod.disasm_signature(_CALL_RET, 0, "CS_ARCH_X86", "CS_MODE_32")
@@ -91,7 +104,10 @@ class TestSimilarityScore:
     def test_different_sigs_score_lower(self) -> None:
         a = similar_mod.disasm_signature(_CALL_RET, 0, "CS_ARCH_X86", "CS_MODE_32")
         b = similar_mod.disasm_signature(_THREE_RETS, 0, "CS_ARCH_X86", "CS_MODE_32")
-        assert 0.0 < similar_mod.similarity_score(a, b) < 100.0
+        # Histogram cosine 1-based overlap plus call/branch/size terms
+        # floor to 60.355339; the (0, 100) range alone passes any score
+        # a shifted weight produces.
+        assert similar_mod.similarity_score(a, b) == 60.355339
 
 
 class TestFindSimilar:
@@ -158,6 +174,43 @@ class TestFindSimilar:
         results = run(min_score=70.0)
         assert [r["va"] for r in results] == ["0x00002000"]
 
+    def test_size_prefilter_skips_infeasible_candidate(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """At ``min_score=95`` a size ratio of 0.70 cannot qualify: max score
+        is 80 + 20 * 0.70 = 94 (``_weighted_score`` weights). The pre-filter
+        must skip its disassembly instead of keeping it on the old 85/15
+        threshold (0.667), which scored-and-discarded it."""
+        seen: list[int] = []
+
+        def extract(binary: Any, va: int, size: int, *, trim_padding: bool) -> bytes:
+            seen.append(va)
+            return _CALL_RET
+
+        registry: dict[int, dict[str, Any]] = {
+            0x1000: {"canonical_size": 100, "list_name": "_query"},
+            0x2000: {"canonical_size": 70, "list_name": "_twin"},
+        }
+        monkeypatch.setattr("rebrew.catalog.cached_function_list", lambda cfg: [])
+        monkeypatch.setattr(
+            "rebrew.catalog.build_function_registry",
+            lambda funcs, cfg, bin_path: registry,
+        )
+        monkeypatch.setattr(binary_loader, "load_binary", lambda _: object())
+        monkeypatch.setattr("rebrew.formats.binary_loader.extract_bytes_at_va", extract)
+        cfg = type(
+            "Cfg",
+            (),
+            {
+                "capstone_arch": "CS_ARCH_X86",
+                "capstone_mode": "CS_MODE_32",
+                "reversed_dir": Path("/tmp"),
+                "target_binary": Path("/tmp/target.dll"),
+            },
+        )()
+        assert similar_mod.find_similar(cfg, 0x1000, min_score=95.0) == []
+        assert 0x2000 not in seen
+
     def test_top_limits(self, monkeypatch: pytest.MonkeyPatch) -> None:
         run, _reg = self._setup(
             monkeypatch,
@@ -169,6 +222,48 @@ class TestFindSimilar:
         )
         results = run(top=1)
         assert [r["va"] for r in results] == ["0x00002000"]
+
+    def test_vector_scores_match_scalar_oracle_within_quantum(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``find_similar`` lanes stay within the scalar quantum, lane for lane.
+
+        ``find_similar`` computes cosines through ``score_matrix`` (floored
+        to six decimals), rescales via ``_unscale_cosine``, then re-weights
+        with ``_weighted_score`` — a reassociation the scalar
+        ``similarity_score`` lane never takes. ``similarity_scores`` has
+        this oracle test; this path did not: a dropped size term or a
+        misindexed lane would move a gated score without failing. Tolerance
+        is the same 3e-6 bound (two six-decimal floors), far below any
+        weight/term drift.
+        """
+        import random
+
+        from rebrew.binary.similarity import score_matrix
+        from rebrew.compare.similar import _unscale_cosine, _weighted_score, similarity_score
+
+        rng = random.Random(20261208)
+        vocab = [f"op{i}" for i in range(24)]
+
+        def _rand_sig() -> dict[str, Any]:
+            return {
+                "histogram": {m: rng.randint(0, 20) for m in rng.sample(vocab, rng.randint(0, 12))},
+                "calls": rng.randint(0, 8),
+                "branches": rng.randint(0, 8),
+                "size": rng.choice([0, 10, 100, 1000]),
+            }
+
+        for _ in range(80):
+            query = _rand_sig()
+            candidates = [_rand_sig() for _ in range(25)]
+            scaled = score_matrix(
+                [{"histogram": query["histogram"], "calls": 0, "branches": 0}],
+                [{"histogram": sig["histogram"], "calls": 1, "branches": 1} for sig in candidates],
+            )[0]
+            for sig, value in zip(candidates, scaled, strict=True):
+                got = _weighted_score(query, sig, _unscale_cosine(float(value)))
+                want = similarity_score(query, sig)
+                assert abs(got - want) <= 3e-6, (want, got)
 
 
 class TestFindSimilarEdgeCases:
@@ -195,16 +290,23 @@ class TestFindSimilarEdgeCases:
         assert run() == []
 
     def test_zero_size_candidates_skipped(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        run, registry = TestFindSimilar()._setup(monkeypatch, {0x1000: b"\x90" * 6})
+        run, registry = TestFindSimilar()._setup(
+            monkeypatch, {0x1000: _CALL_RET, 0x2000: _CALL_RET, 0x3000: _THREE_RETS}
+        )
         registry[0x2000]["canonical_size"] = 0
         results = run()
-        # 0x3000 (canonical 3) still compares; 0x2000 is skipped.
-        assert all(r["va"] != "0x00002000" for r in results)
+        # 0x3000 (canonical 3) still compares; 0x2000 is skipped. Exact:
+        # a bare ``all(va != ...)`` also passes when the search returns
+        # nothing at all, which would hide the twin and the survivor.
+        assert [r["va"] for r in results] == ["0x00003000"]
+        assert results[0]["name"] == "_other"
 
     def test_candidate_sig_none_skipped(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import rebrew.compare.similar as similar_mod
 
-        run, _ = TestFindSimilar()._setup(monkeypatch, {0x1000: b"\x90" * 6, 0x2000: b"\x90" * 6})
+        run, _ = TestFindSimilar()._setup(
+            monkeypatch, {0x1000: _CALL_RET, 0x2000: _CALL_RET, 0x3000: _THREE_RETS}
+        )
         real_sig = similar_mod.disasm_signature
 
         def _sig(code, va, cs_arch, cs_mode):
@@ -214,7 +316,10 @@ class TestFindSimilarEdgeCases:
 
         monkeypatch.setattr(similar_mod, "disasm_signature", _sig)
         results = run()
-        assert all(r["va"] != "0x00002000" for r in results)
+        # Exact survivor, as in the zero-size case above: a sig-None
+        # twin is skipped while 0x3000 still compares.
+        assert [r["va"] for r in results] == ["0x00003000"]
+        assert results[0]["name"] == "_other"
 
     def test_cosine_zero_denominator(self) -> None:
         from rebrew.compare.similar import _cosine
@@ -236,6 +341,26 @@ class TestFindSimilarEdgeCases:
         assert _ratio(10**400, 10**400) == 1.0
         assert _ratio(10**400, 1) == 0.0
         assert _ratio(True, 1) == 0.0
+
+    def test_ratio_non_numeric_count_reads_like_vector_lane(self) -> None:
+        from rebrew.compare.similar import _ratio
+
+        # A corrupt signature's string/None count used to raise TypeError
+        # out of the scalar lane while the vector lane read it via
+        # ``clean_count``; both lanes now agree.
+        assert _ratio("5", 10) == 0.5  # type: ignore[arg-type]
+        assert _ratio(None, 0) == 1.0  # type: ignore[arg-type]
+        assert _ratio("x", 1) == 0.0  # type: ignore[arg-type]
+
+    def test_ratio_unequal_huge_counts_do_not_read_as_equal(self) -> None:
+        import math
+
+        from rebrew.compare.similar import _ratio
+
+        # (2**54 - 1) / 2**54 rounds to 1.0 in float; 1.0 is reserved for
+        # equal counts, so an unequal pair caps below it instead.
+        assert _ratio(2**54 - 1, 2**54) == math.nextafter(1.0, 0.0)
+        assert _ratio(2**54, 2**54) == 1.0
 
     def test_ratio_negative_count_stays_in_unit_interval(self) -> None:
         from rebrew.compare.similar import _ratio
@@ -286,6 +411,16 @@ class TestFindSimilarEdgeCases:
         assert _weighted_score(sig, sig, -0.5) == 50.0
         assert _weighted_score(sig, sig, 1.5) == 100.0
 
+    def test_floor_score_nonfinite_reads_zero(self) -> None:
+        """``math.floor`` on NaN/inf raises; a corrupt term must score 0."""
+        from rebrew.compare.similar import _floor_score
+
+        assert _floor_score(float("nan")) == 0.0
+        assert _floor_score(float("inf")) == 0.0
+        assert _floor_score(-float("inf")) == 0.0
+        assert _floor_score(True) == 0.0  # type: ignore[arg-type]
+        assert _floor_score(57.3) == 57.3
+
 
 class TestDisasmSignatureIntConstants:
     def test_accepts_int_constants(self) -> None:
@@ -314,8 +449,8 @@ def test_inventory_loads_are_bounded(tmp_path: Path) -> None:
     with patch.object(binary_loader, "load_binary", wraps=binary_loader.load_binary) as loads:
         side = similarity._load_side(binary, listing, "CS_ARCH_X86", "CS_MODE_32")
         assert len(side) == len(rows) and all(r["signature"] for r in side)
-        assert loads.call_count <= 1
+        assert loads.call_count == 1
         loads.reset_mock()
         results = similar_mod.find_similar(cfg, 0x401000)
         assert results and results[0]["name"].startswith("row")
-        assert loads.call_count <= 2  # registry extent checks and signature extraction
+        assert loads.call_count == 1

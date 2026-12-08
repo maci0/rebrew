@@ -28,6 +28,8 @@ lazy from rebrew.cli import (
     TTY_REQUIRED_KIND,
 )
 
+_OFFSET_PAGINATION = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+
 # Only verified full paths may be declared read-only. This includes cache fills
 # but excludes optional writes such as binary forms --pack-res. Plugin commands
 # cannot inherit retry or auto-approval guarantees from a familiar leaf name.
@@ -459,7 +461,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         entry["media_type"] = media_type
     elif path == "skills list":
         entry["cardinality"] = "unbounded"
-        entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
         entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "name", "type": "string"},
@@ -468,7 +470,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         ]
     elif path == "todo":
         entry["cardinality"] = "unbounded"
-        entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
         entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "category", "type": "string"},
@@ -490,7 +492,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         ]
     elif path == "binary functions":
         entry["cardinality"] = "unbounded"
-        entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
         entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "va", "type": "string"},
@@ -499,7 +501,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         ]
     elif path == "binary strings":
         entry["cardinality"] = "unbounded"
-        entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
         entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "va", "type": "integer"},
@@ -514,12 +516,12 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # truncated and the text list is cut by --limit, so a script paging
         # with --offset must see the declaration.
         entry["cardinality"] = "unbounded"
-        entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
         entry["fields_arg"] = "--fields"
         entry["stdout_schema"] = {}
     elif path == "toolchain list":
         entry["cardinality"] = "unbounded"
-        entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
         entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "binary", "type": "string"},
@@ -536,7 +538,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         ]
     elif path == "library list":
         entry["cardinality"] = "unbounded"
-        entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
         entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "cflags", "type": "string"},

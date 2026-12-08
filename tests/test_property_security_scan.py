@@ -70,7 +70,9 @@ def _require_parser() -> None:
 
 @given(_sources(), st.text(alphabet=st.characters(), max_size=12))
 @settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-def test_findings_match_the_rule_table_and_the_source_lines(text: str, file: str) -> None:
+def test_findings_match_the_rule_table_and_the_source_lines(  # type: ignore[misc]
+    text: str, file: str
+) -> None:
     """Every finding is backed by a declared rule and by a real source line."""
     _require_parser()
     findings: list[dict[str, Any]] = scan_source(text, file=file)
@@ -91,7 +93,7 @@ def test_findings_match_the_rule_table_and_the_source_lines(text: str, file: str
 
 @given(st.text(max_size=400))
 @settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-def test_arbitrary_text_never_raises(text: str) -> None:
+def test_arbitrary_text_never_raises(text: str) -> None:  # type: ignore[misc]
     """Any text, including a syntax error or one that is only whitespace,
     scans to a well-formed list without raising."""
     _require_parser()

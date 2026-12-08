@@ -2525,10 +2525,18 @@ def docker_build(
     collation into the layers, and ``docker build`` does not forward the
     caller's environment on its own.
 
-    ``--pull=never``: the base chain is built oldest-first from local tags
-    by the caller, and a missing local base must fail here rather than be
-    silently fetched from a registry under the same tag. Pulling stays
-    the explicit ``rebrew toolchain pull`` operation, as on the run path.
+    No pull flag: ``docker build --pull`` is a boolean ("always pull") and
+    refuses a ``never`` policy, and the default uses a base present
+    locally. The caller builds the ``rebrew/`` base chain oldest-first and
+    checks a ``rebrew/`` base it does not build for local presence, so none
+    is fetched from a registry under the same tag; the digest-pinned
+    distribution base at the bottom of the chain may be pulled.
+
+    ``--provenance=false --sbom=false``: BuildKit's default provenance/SBOM
+    attestations embed builder id, timestamps and input digests that vary
+    per build host, defeating the epoch/locale pins above. These toolchain
+    images are local build inputs, not shipped artifacts, so no attestation
+    is recorded here; reproducibility is the layer bytes themselves.
     """
     run_proc = run_fn if run_fn is not None else run_process_group
     get_runtime = runtime_fn if runtime_fn is not None else container_runtime
@@ -2536,7 +2544,8 @@ def docker_build(
     argv = [
         get_runtime(),
         "build",
-        "--pull=never",
+        "--provenance=false",
+        "--sbom=false",
         "--build-arg",
         f"SOURCE_DATE_EPOCH={epoch}",
         "--build-arg",

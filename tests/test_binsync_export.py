@@ -8,7 +8,7 @@ from typing import Any, cast
 
 import pytest
 import tomlkit
-from cli_json import cli_payload
+from cli_json import cli_payload, undocumented_members
 from source_util import SourceFixture, write_source, write_store_fixture
 from typer.testing import CliRunner
 
@@ -291,11 +291,19 @@ class TestBinsyncExportComments:
             for p in sorted(outdir.rglob("*.toml"))
             if p.name != "manifest.toml"
         )
+        # Non-vacuity: the scan below is meaningful only if the export
+        # actually carries this function's fields (an empty export_dir
+        # would satisfy every ``not in`` below).
+        assert doc["name"] == "f"
+        assert doc["addr"] == 0x10010000
         assert "[rebrew" not in exported
         assert "STATUS=" not in exported
         assert "CFLAGS=" not in exported
         comments = doc.get("comments")
-        assert comments is None or not any("[rebrew" in str(v) for v in comments.values())
+        # The exported function carries no BinSync comments in this
+        # scenario; pin that instead of a disjunction that also passes if
+        # comments exist but happen to avoid the marker.
+        assert comments is None
 
     def test_note_written_at_va_plus_one(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -478,6 +486,7 @@ class TestBinsyncExportJson:
         assert "globals" in data
         assert "structs" in data
         assert "function_files" in data
+        assert undocumented_members(data, "binsync export") == []
         assert data["functions"] == 1
         assert data["globals"] == 0
 
@@ -496,6 +505,44 @@ class TestBinsyncWriters:
                 total_size=1,
             )
         assert path.read_text() == "preserved"
+
+    def test_struct_member_float_and_bool_sizes_do_not_truncate(self, tmp_path: Path) -> None:
+        """Remote member size/offset go through _as_int: 12.9 must not become
+        12, True must not become 1, and inf must not raise OverflowError."""
+        from rebrew.binsync.export import _write_struct_toml
+        from rebrew.binsync.serial import load_artifact
+
+        out = tmp_path / "S.toml"
+        _write_struct_toml(
+            out,
+            "S",
+            fields=[
+                {"name": "a", "type": "int", "offset": 0, "size": 12.9},
+                {"name": "b", "type": "int", "offset": 4, "size": True},
+                {"name": "c", "type": "int", "offset": 8, "size": float("inf")},
+            ],
+        )
+        struct = load_artifact(out, "struct")
+        assert struct is not None
+        assert struct.members[0].size == 0
+        assert struct.members[4].size == 0
+        assert struct.members[8].size == 0
+
+    def test_struct_member_negative_offset_or_size_raises(self, tmp_path: Path) -> None:
+        from rebrew.binsync.export import _write_struct_toml
+
+        with pytest.raises(ValueError, match="negative offset"):
+            _write_struct_toml(
+                tmp_path / "S.toml",
+                "S",
+                fields=[{"name": "a", "type": "int", "offset": -4, "size": 4}],
+            )
+        with pytest.raises(ValueError, match="negative size"):
+            _write_struct_toml(
+                tmp_path / "S.toml",
+                "S",
+                fields=[{"name": "a", "type": "int", "offset": 0, "size": -3}],
+            )
 
     def test_global_vars_sizes(self, tmp_path: Path) -> None:
         from rebrew.binsync.export import _write_global_vars_toml
@@ -656,6 +703,10 @@ class TestBinsyncExportModuleFilter:
         assert result.exit_code == 0
         assert (outdir / "functions" / "10001000.toml").exists()
         assert not (outdir / "functions" / "10002000.toml").exists()
+        # Existence alone passes if the filter swaps which module's file is
+        # written; the exported artifact must be SERVER's `a` at its VA.
+        func = _load_func(outdir / "functions" / "10001000.toml")
+        assert (func.addr, func.name) == (0x10001000, "a")
 
     def test_module_filter_unknown_exits_nonzero(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -766,9 +817,10 @@ class TestBinsyncCatalogSync:
         assert result.exit_code == 0, result.output
         assert (outdir / "functions" / "10001000.toml").exists()
         assert (outdir / "functions" / "10002000.toml").exists()
-        # Catalog-only gets no rebrew provenance comment; name is raw.
+        # Catalog-only gets no rebrew provenance comment; name is the raw
+        # inventory name verbatim (export keeps ``list_name`` undecorated).
         func = _load_func(outdir / "functions" / "10002000.toml")
-        assert func.name in ("bar_func", "_bar_func")
+        assert func.name == "bar_func"
         comments_path = outdir / "comments.toml"
         comments = _load_artifacts(comments_path, "comment") if comments_path.exists() else []
         assert not any(c.func_addr == 0x10002000 for c in comments)
@@ -817,6 +869,12 @@ class TestBinsyncCatalogSync:
         assert not (outdir / "functions" / "10001050.toml").exists(), (
             "a VA inside an annotated function must not be exported"
         )
+        # Existence alone passes if foo/after_func contents are swapped or
+        # the interior VA is exported under a neighbour's file name.
+        foo = _load_func(outdir / "functions" / "10001000.toml")
+        assert (foo.addr, foo.name) == (0x10001000, "foo")
+        neighbour = _load_func(outdir / "functions" / "10001100.toml")
+        assert (neighbour.addr, neighbour.name) == (0x10001100, "after_func")
 
     def test_catalog_clean_removes_orphans(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -932,6 +990,10 @@ class TestBinsyncCatalogSync:
         # No annotations, but catalog has a function — should still export (not "No annotations found")
         assert result.exit_code == 0, result.output
         assert (outdir / "functions" / "10002000.toml").exists()
+        # The catalog-only artifact must carry the catalog VA/name, not an
+        # empty function that merely occupies the right filename.
+        bar = _load_func(outdir / "functions" / "10002000.toml")
+        assert (bar.addr, bar.name) == (0x10002000, "bar_func")
 
 
 class TestBinsyncStructNames:
@@ -1112,6 +1174,16 @@ class TestBinaryHashAndSharedTypes:
         result, outdir = _invoke(tmp_path, monkeypatch)
         assert result.exit_code == 0, result.output
         assert (outdir / "structs" / "Point.toml").exists()
+        # Existence alone passes for an empty/comment-only artifact; the
+        # shared header's fields must actually be exported.
+        from rebrew.binsync.serial import load_artifact
+
+        point = load_artifact(outdir / "structs" / "Point.toml", "struct")
+        assert point is not None and point.name == "Point"
+        # declib Struct.members is {offset: StructMember}; iterating it
+        # yields offsets, not members.
+        member_names = {m.name for m in point.members.values() if m.name}
+        assert {"x", "y"} <= member_names, member_names
 
     def test_failing_header_does_not_drop_later_structs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1136,6 +1208,15 @@ class TestBinaryHashAndSharedTypes:
         assert result.exit_code == 0, result.output
         assert (outdir / "structs" / "Point.toml").exists()
         assert not (outdir / "structs" / "Bad.toml").exists()
+        # The surviving artifact must carry Point's fields, not merely exist:
+        # a handler that swallowed the Bad failure by writing empty structs
+        # for every header would pass the existence checks above.
+        from rebrew.binsync.serial import load_artifact
+
+        point = load_artifact(outdir / "structs" / "Point.toml", "struct")
+        assert point is not None and point.name == "Point"
+        member_names = {m.name for m in point.members.values() if m.name}
+        assert {"x", "y"} <= member_names, member_names
 
 
 class TestBinsyncEnumsAndTypedefs:
@@ -1332,6 +1413,7 @@ class TestDeclibParse:
         monkeypatch.chdir(proj_b)
         result = runner.invoke(app, ["binsync", "import", str(state_a), "--json"])
         assert result.exit_code == 0, result.output
+        assert undocumented_members(cli_payload(result), "binsync import") == []
         entry = get_entry(proj_b, 0x10001000, "SERVER")
         assert entry.get("locals") == {"-4": {"name": "ret", "type": "int", "size": 4}}
         assert entry.get("comments")

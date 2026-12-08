@@ -142,7 +142,7 @@ def _assert_rows_well_formed(rows: list[LinkSymbol], *, include_imports: bool) -
 class TestLinkMapNeverCrashes:
     @given(st.text(max_size=1024))
     @settings(max_examples=_MAX_EXAMPLES)
-    def test_arbitrary_text_never_raises(self, text: str) -> None:
+    def test_arbitrary_text_never_raises(self, text: str) -> None:  # type: ignore[misc]
         rows = parse_link_map(text)
         _assert_rows_well_formed(rows, include_imports=False)
         # Pair: re-parsing identical text is deterministic.
@@ -150,7 +150,7 @@ class TestLinkMapNeverCrashes:
 
     @given(st.binary(max_size=512))
     @settings(max_examples=_MAX_EXAMPLES)
-    def test_arbitrary_bytes_via_surrogateescape_never_raise(self, raw: bytes) -> None:
+    def test_arbitrary_bytes_via_surrogateescape_never_raise(self, raw: bytes) -> None:  # type: ignore[misc]
         """The decode ``enrich_library_owners`` uses (surrogateescape) must not
         turn a non-UTF-8 byte into a crash farther down the pipeline."""
         text = raw.decode("utf-8", errors="surrogateescape")
@@ -160,7 +160,7 @@ class TestLinkMapNeverCrashes:
 
     @given(_map_text())
     @settings(max_examples=_MAX_EXAMPLES)
-    def test_structured_map_never_raises(self, text: str) -> None:
+    def test_structured_map_never_raises(self, text: str) -> None:  # type: ignore[misc]
         rows = parse_link_map(text)
         _assert_rows_well_formed(rows, include_imports=False)
         with_imports = parse_link_map(text, include_imports=True)
@@ -177,9 +177,15 @@ class TestLinkMapNeverCrashes:
 
 
 class TestLinkMapInvariants:
+    # A symbol named like a hex length (``1H``) also fits the segment-row
+    # pattern; it must not register its address column as a section.
+    @example(
+        segment="0000:00000000 0H .data DATA",
+        symbol=" 0000:00000000 1H 000000000 <common>",
+    )
     @given(_segment_line(), _symbol_line())
     @settings(max_examples=_MAX_EXAMPLES)
-    def test_section_is_the_covering_segment_row(self, segment: str, symbol: str) -> None:
+    def test_section_is_the_covering_segment_row(self, segment: str, symbol: str) -> None:  # type: ignore[misc]
         rows = parse_link_map(f"{segment}\n{symbol}")
         for row in rows:
             if not row.section:
@@ -192,7 +198,7 @@ class TestLinkMapInvariants:
     @example(text=" 0002:000001a0 00002468H .rdata$5 DATA\n 0002:00000200 _s 10025200 a.c.obj\n")
     @given(_map_text())
     @settings(max_examples=50)
-    def test_known_section_attribution(self, text: str) -> None:
+    def test_known_section_attribution(self, text: str) -> None:  # type: ignore[misc]
         rows = parse_link_map(
             " 0002:000001a0 00002468H .rdata$5 DATA\n 0002:00000200 _s 10025200 a.c.obj\n"
         )

@@ -29,8 +29,12 @@ import tarfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+
+from rebrew.compiler.toolchain import ToolchainError
+from rebrew.toolchain_cli.vendor import safe_extract_tar
 
 if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
     from fuzz_toolchain_tar import run_one_input as _run_one_input
@@ -180,3 +184,13 @@ def test_seed_corpus_archives_pass() -> None:
     listing = corpus / "7z_listing.txt"
     assert listing.is_file()
     _drive(b"Z" + listing.read_bytes())
+
+
+@pytest.mark.parametrize("seed", ["empty-symlink-cycle-1.tar.bz2", "empty-symlink-cycle-2.tar.bz2"])
+@pytest.mark.parametrize("strip", [0, 1])
+def test_empty_symlink_target_is_refused(tmp_path: Path, seed: str, strip: int) -> None:
+    """Hypothesis's saved inputs: symlink ``package/`` -> ``""`` sent tarfile's
+    link fallback back to the same member until RecursionError."""
+    archive = Path(__file__).parent / "fixtures" / "toolchain_tar" / seed
+    with pytest.raises(ToolchainError, match="refusing"):
+        safe_extract_tar(archive, tmp_path / "out", strip_components=strip)

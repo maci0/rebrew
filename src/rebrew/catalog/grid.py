@@ -373,7 +373,11 @@ def build_coverage_data(
             value.pop("status", None)
     embedded_labels: dict[int, GhidraDataLabel] = {}
     if metadata_dir is not None and not trusted:
-        from rebrew.metadata.data import load_data_metadata, module_visible_to_target
+        from rebrew.metadata.data import (
+            load_data_metadata,
+            module_visible_in_scope,
+            target_scope,
+        )
 
         try:
             data_entries = load_data_metadata(metadata_dir, deepcopy=False)
@@ -385,8 +389,9 @@ def build_coverage_data(
                 "Failed to load data metadata from %s; global STATUS omitted: %s", metadata_dir, exc
             )
             data_entries = {}
+        scope = target_scope(cfg)
         for (module, va), fields in data_entries.items():
-            if not module_visible_to_target(module, cfg):
+            if not module_visible_in_scope(module, scope):
                 continue
             extent = fields.get("size")
             text_section = _bin_info.sections.get(".text") if _bin_info else None
@@ -467,14 +472,15 @@ def build_coverage_data(
 
     functions: dict[str, _GridFunction] = {}
     emitted_by_va: dict[int, list[SourceBinding]] = {}
-    for va in sorted(unique_vas):
+    # Filtering the sorted superset above keeps order: one sort serves the
+    # next-start bisect and this emission walk.
+    for va in [start for start in function_starts if start in unique_vas]:
         elist = by_va[va]
         e = next(
             (entry for group in _STATUS_PRIORITY for entry in elist if entry["status"] in group),
             elist[0],
         )
 
-        # Find which section this VA belongs to (O(log n) via bisect)
         sec_name = ".text"
         file_off = 0
         text_off = 0
@@ -649,20 +655,25 @@ def build_coverage_data(
         # next start, so ends never move past starts and the loop terminates
         # once every gap is settled.
         if sec_name == ".text" and text_data is not None:
-            absorbed_any = True
-            while absorbed_any:
-                absorbed_any = False
-                # Rebuild func_end_to_name and reverse lookup after each round
-                func_end_to_name.clear()
-                name_end_to_start: dict[tuple[str, int], int] = {}
-                for item_off, item_data in items_by_off.items():
-                    end_off = item_off + item_data["size"]
-                    func_end_to_name[end_off] = item_data["name"]
-                    name_end_to_start[(item_data["name"], end_off)] = item_off
+            # Build end -> (parent_name, parent_off) once and process only
+            # endpoints that actually grow.  Because boundary_starts never
+            # changes, absorbing bytes at one function's tail cannot alter any
+            # other function's gap.
+            end_to_parent: dict[int, tuple[str, int]] = {}
+            for item_off, item_data in items_by_off.items():
+                end_off = item_off + item_data["size"]
+                end_to_parent[end_off] = (item_data["name"], item_off)
 
-                for func_end_off in sorted(func_end_to_name):
+            worklist = sorted(end_to_parent)
+            while worklist:
+                next_worklist: list[int] = []
+                for func_end_off in worklist:
                     if func_end_off >= sec_size:
                         continue
+                    parent_info = end_to_parent.get(func_end_off)
+                    if parent_info is None:
+                        continue
+                    parent_name, parent_off = parent_info
                     # Find next function start after this end (O(log n) via
                     # bisect).  Uses ALL known starts (incl. unannotated
                     # registry functions) so absorption never crosses one.
@@ -702,14 +713,14 @@ def build_coverage_data(
                         absorb_size = pad_len
 
                     # Out-of-line code jumps back into the function body.
-                    if absorb_size == 0 and pad_len > 0:
-                        func_start_off = name_end_to_start.get(
-                            (func_end_to_name[func_end_off], func_end_off)
+                    if (
+                        absorb_size == 0
+                        and pad_len > 0
+                        and has_back_jumps(
+                            gap_bytes, parent_off, func_end_off, base_offset=func_end_off
                         )
-                        if func_start_off is not None and has_back_jumps(
-                            gap_bytes, func_start_off, func_end_off, base_offset=func_end_off
-                        ):
-                            absorb_size = pad_len
+                    ):
+                        absorb_size = pad_len
 
                     # Catch-all: small non-padding gaps that follow a function
                     # and weren't detected as separate functions by any tool,
@@ -725,23 +736,27 @@ def build_coverage_data(
                     ):
                         absorb_size = pad_len
 
-                    if absorb_size > 0:
-                        parent_name = func_end_to_name[func_end_off]
-                        # Find the parent via pre-built reverse lookup (O(1))
-                        parent_off = name_end_to_start.get((parent_name, func_end_off))
-                        if parent_off is not None and parent_off in items_by_off:
-                            if trusted:
-                                items_by_off[parent_off].setdefault(
-                                    "verified_extent", items_by_off[parent_off]["size"]
-                                )
-                            items_by_off[parent_off]["size"] += absorb_size
-                            # Also update the functions dict if present
-                            if not trusted and parent_name in functions:
-                                functions[parent_name]["size"] += absorb_size
-                            absorbed_any = True
+                    if absorb_size > 0 and parent_off in items_by_off:
+                        if trusted:
+                            items_by_off[parent_off].setdefault(
+                                "verified_extent", items_by_off[parent_off]["size"]
+                            )
+                        items_by_off[parent_off]["size"] += absorb_size
+                        if not trusted and parent_name in functions:
+                            functions[parent_name]["size"] += absorb_size
+                        del end_to_parent[func_end_off]
+                        new_end_off = func_end_off + absorb_size
+                        end_to_parent[new_end_off] = (parent_name, parent_off)
+                        next_worklist.append(new_end_off)
 
-                if absorbed_any:
-                    item_starts = sorted(items_by_off)
+                # next_worklist holds one new end per absorbed gap; sorting
+                # it whole each round re-sorts ends the previous round already
+                # ordered. insort keeps it sorted in O(n) shifts per insert.
+                worklist = []
+                for new_end in next_worklist:
+                    bisect.insort(worklist, new_end)
+            # Absorption only grows sizes; item starts (keys) never change,
+            # so item_starts stays sorted and needs no re-sort here.
 
         # Rebuild func_end_to_name after absorption
         func_end_to_name.clear()
@@ -847,14 +862,18 @@ def build_coverage_data(
     # global is missing from the coverage document.  Surface it (R4: data VAs not
     # cross-checked against section ranges).
     if globals_dict:
-        placed_vas: set[int] = set()
-        for sec_data in sections.values():
-            sec_va = sec_data["va"]
-            sec_size = sec_data["size"]
-            for va in globals_dict:
-                if 0 <= va - sec_va < sec_size:
-                    placed_vas.add(va)
-        unplaced = sorted(set(globals_dict) - placed_vas)
+        sec_ranges = sorted(
+            (sec_data["va"], sec_data["va"] + sec_data["size"])
+            for sec_data in sections.values()
+            if sec_data["size"] > 0
+        )
+        sec_starts = [start for start, _ in sec_ranges]
+        unplaced: list[int] = []
+        for va in globals_dict:
+            idx = bisect.bisect_right(sec_starts, va) - 1
+            if idx < 0 or va >= sec_ranges[idx][1]:
+                unplaced.append(va)
+        unplaced.sort()
         if unplaced:
             log.warning(
                 "Catalog: %d annotated global(s) fall outside every section and "

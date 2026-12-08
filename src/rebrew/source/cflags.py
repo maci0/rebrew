@@ -2,7 +2,7 @@
 
 import typer
 
-from rebrew.cli import SOURCE_HELP, TargetOption, console, error_exit, json_print, require_config
+from rebrew.cli import SOURCE_HELP, TargetOption, error_exit, print_report, require_config
 lazy from rebrew.blocker import resolve_function
 lazy from rebrew.metadata.functions import get_entry, remove_field
 
@@ -44,10 +44,7 @@ def main(
         "dry_run": dry_run,
         "cleared": cleared,
     }
-    if json_output:
-        json_print(report)
-    else:
-        console.print(report)
+    print_report(report, json_output=json_output)
 
 
 def main_entry() -> None:

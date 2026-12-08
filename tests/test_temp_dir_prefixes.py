@@ -11,9 +11,9 @@ from __future__ import annotations
 import ast
 from functools import cache
 from pathlib import Path
-from typing import Any
 
 import pytest
+from parse_util import assert_scan_parses_once
 
 from rebrew.compiler.temp_dirs import _TEMP_DIR_PREFIXES
 
@@ -21,8 +21,8 @@ _SRC = Path(__file__).resolve().parent.parent / "src" / "rebrew"
 
 #: ``writable_temp_dir("x")`` and ``make_sandbox_dir("x")``: both the direct
 #: callers and the toolchain modules that hand a prefix to
-#: :func:`rebrew.compiler.dosbox.make_sandbox_dir` (including ``compile_staged_source``).
-_SANDBOX_FACTORIES = frozenset({"writable_temp_dir", "make_sandbox_dir", "compile_staged_source"})
+#: :func:`rebrew.compiler.dosbox.make_sandbox_dir`.
+_SANDBOX_FACTORIES = frozenset({"writable_temp_dir", "make_sandbox_dir"})
 
 
 @cache
@@ -64,22 +64,7 @@ def _shipped_prefixes() -> set[str]:
 class TestSandboxPrefixSweep:
     def test_prefix_scan_parses_each_file_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A second call does not parse. The count does not move with load."""
-        _shipped_prefixes.cache_clear()
-        parses = 0
-        real_parse = ast.parse
-
-        def counting(source: str, *args: Any, **kwargs: Any) -> ast.AST:
-            nonlocal parses
-            parses += 1
-            tree: ast.AST = real_parse(source, *args, **kwargs)
-            return tree
-
-        monkeypatch.setattr(ast, "parse", counting)
-        first = _shipped_prefixes()
-        once = parses
-        assert once > 0
-        assert _shipped_prefixes() is first
-        assert parses == once
+        assert_scan_parses_once(monkeypatch, _shipped_prefixes)
 
     def test_every_shipped_prefix_is_swept(self) -> None:
         """No shipped caller creates a sandbox the sweep cannot reclaim."""
@@ -151,6 +136,24 @@ class TestCallerSuppliedPrefixes:
 
         assert sweep_stale_temp_dirs(tmp_path, age_s=60) == []
         assert (work / "fresh").is_dir()
+
+    @pytest.mark.parametrize("bad_age", [float("nan"), float("inf"), -(10**9)])
+    def test_nonfinite_or_negative_age_keeps_fresh_sandbox(
+        self, tmp_path: Path, bad_age: float
+    ) -> None:
+        """NaN/negative thresholds must not sweep live sandboxes.
+
+        NaN makes ``age < threshold`` always False, so a NaN ``age_s``
+        swept every directory; a large negative threshold did the same
+        past the 1h tolerance floor. Both fall back to the default age.
+        """
+        from rebrew.compiler.temp_dirs import sweep_stale_temp_dirs
+
+        fresh = tmp_path / "rebrew_fresh"
+        fresh.mkdir()
+
+        assert sweep_stale_temp_dirs(tmp_path, age_s=bad_age) == []
+        assert fresh.is_dir()
 
     def test_caller_prefix_selects_what_is_removed(self, tmp_path: Path) -> None:
         from rebrew.compiler.temp_dirs import sweep_stale_temp_dirs

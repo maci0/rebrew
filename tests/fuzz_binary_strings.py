@@ -26,15 +26,11 @@ bytes fed through the section scanners and, when they parse, the full
 
 from __future__ import annotations
 
-import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-
-import atheris  # type: ignore[import-untyped]
 from bin_util import PROBE_TEXT_VA, make_pe
+from fuzz_harness import run_main
 
 from rebrew.binary.analysis import (
     StringEntry,
@@ -74,7 +70,7 @@ def _check_entries(entries: list[StringEntry], raw: bytes, va: int) -> None:
             assert raw[offset + 1 : offset + entry.size].decode("ascii", "replace") == entry.text
 
 
-def TestOneInput(data: bytes) -> None:
+def run_one_input(data: bytes) -> None:
     """The scanners must never raise; whatever they return is well-formed.
 
     Pair assertions across the trust boundary: an entry re-read at its
@@ -125,6 +121,10 @@ def TestOneInput(data: bytes) -> None:
             assert all(xref.to_va == va for xref in xrefs)
 
 
+def TestOneInput(data: bytes) -> None:
+    """Atheris entry point; delegates to ``run_one_input``."""
+    run_one_input(data)
+
+
 if __name__ == "__main__":
-    atheris.Setup(sys.argv, TestOneInput)
-    atheris.Fuzz()
+    run_main(TestOneInput)

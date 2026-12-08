@@ -358,7 +358,13 @@ def test_arbitrary_config_text_is_rejected_or_modelled(text: str) -> None:
 def test_well_formed_config_reaches_the_model(text: str) -> None:
     """Configs that pass the required-field gate must survive the round into
     a model.  Only unsupported values (a non-PE platform, a non-integer
-    address) may stop them, and those stop with ``ValueError``."""
+    address) may stop them, and those stop with ``ValueError``.
+
+    Non-vacuity: the ``ValueError`` return below lets a parser that
+    rejects *every* config (with any message) pass this test while
+    never reaching ``_assert_model_invariants``.  The seed test after
+    it pins a known-good config to an exact model.
+    """
     with tempfile.TemporaryDirectory() as tmpdir:
         try:
             cfg = _parse(tmpdir, text)
@@ -367,6 +373,31 @@ def test_well_formed_config_reaches_the_model(text: str) -> None:
             assert str(exc)
             return
         _assert_model_invariants(cfg)
+
+
+def test_known_good_config_reaches_the_model() -> None:
+    """Anchor for the vacuous-reject path above: this exact config is
+    known-good (supported platform/compiler, integer address, one named
+    segment) and must parse to exact field values, not merely raise a
+    messaged ValueError."""
+    text = (
+        "options:\n"
+        "  target_path: original/game.z64\n"
+        f"  platform: {SUPPORTED_PLATFORM}\n"
+        "  compiler: msvc\n"
+        "segments:\n"
+        "  - name: .text\n"
+        "    start: 0x1000\n"
+    )
+    with tempfile.TemporaryDirectory() as tmpdir:
+        cfg = _parse(tmpdir, text)
+    _assert_model_invariants(cfg)
+    assert cfg.platform == SUPPORTED_PLATFORM
+    assert cfg.target_path is not None and cfg.target_path.name == "game.z64"
+    assert len(cfg.segments) == 1
+    seg = cfg.segments[0]
+    assert seg.name == ".text"
+    assert seg.rom_start == 0x1000
 
 
 @settings(max_examples=200, deadline=None)

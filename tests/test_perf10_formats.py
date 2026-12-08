@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import struct
+import sys
 lazy from pathlib import Path
 
 import pytest
@@ -11,6 +12,171 @@ import pytest
 from rebrew.formats.archives import parse_archive
 from rebrew.formats.omf16 import Omf16Module, parse_obj_omf16, parse_omf16
 from tools import bench_perf10_formats as bench
+
+
+def test_main_refuses_current_row_with_unrecomputable_median(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake(work: Path) -> dict[str, object]:
+        return {
+            "workload": "archive_members",
+            "cpu_median_seconds": 0.01,
+            "cpu_samples_seconds": [10.0, 10.0, 10.0],
+            "wall_median_seconds": 0.01,
+            "wall_samples_seconds": [10.0, 10.0, 10.0],
+            "output_sha256": bench.EXPECTED_DIGEST["archive_members"],
+            "cache_state": "cold: test stub",
+            "inputs": {"members": 1},
+        }
+
+    def fake_omf16(work: Path) -> dict[str, object]:
+        row = fake(work)
+        row["workload"] = "omf16_relocs"
+        row["output_sha256"] = bench.EXPECTED_DIGEST["omf16_relocs"]
+        row["cpu_median_seconds"] = 10.0
+        row["wall_median_seconds"] = 10.0
+        return row
+
+    monkeypatch.setattr(bench, "_bench_archive", fake)
+    monkeypatch.setattr(bench, "_bench_omf16", fake_omf16)
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "samples do not recompute its median" in capsys.readouterr().err
+
+
+def test_main_refuses_renamed_workload_row(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A renamed row emitted a short, misnamed plain report (exit 0) and
+    # a later ``--compare`` crashed on the missing baseline key.
+    def fake(work: Path) -> dict[str, object]:
+        return {
+            "workload": "archive_members_typo",
+            "cpu_median_seconds": 1.0,
+            "cpu_samples_seconds": [0.9, 1.0, 1.1],
+            "wall_median_seconds": 1.0,
+            "wall_samples_seconds": [0.9, 1.0, 1.1],
+            "output_sha256": bench.EXPECTED_DIGEST["archive_members"],
+            "cache_state": "cold: test stub",
+            "inputs": {"members": 1},
+        }
+
+    def fake_omf16(work: Path) -> dict[str, object]:
+        row = fake(work)
+        row["workload"] = "omf16_relocs"
+        row["output_sha256"] = bench.EXPECTED_DIGEST["omf16_relocs"]
+        return row
+
+    monkeypatch.setattr(bench, "_bench_archive", fake)
+    monkeypatch.setattr(bench, "_bench_omf16", fake_omf16)
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "differ from" in capsys.readouterr().err
+
+
+def test_main_refuses_unpinned_current_output(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake(work: Path) -> dict[str, object]:
+        return {
+            "workload": "archive_members",
+            "cpu_median_seconds": 1.0,
+            "cpu_samples_seconds": [0.9, 1.0, 1.1],
+            "wall_median_seconds": 1.0,
+            "wall_samples_seconds": [0.9, 1.0, 1.1],
+            "output_sha256": "deadbeef",
+            "cache_state": "cold: test stub",
+            "inputs": {"members": 1},
+        }
+
+    def fake_omf16(work: Path) -> dict[str, object]:
+        row = fake(work)
+        row["workload"] = "omf16_relocs"
+        row["output_sha256"] = bench.EXPECTED_DIGEST["omf16_relocs"]
+        return row
+
+    monkeypatch.setattr(bench, "_bench_archive", fake)
+    monkeypatch.setattr(bench, "_bench_omf16", fake_omf16)
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "pinned output_sha256" in capsys.readouterr().err
+
+
+def test_main_compare_exits_nonzero_on_planted_slowdown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Planted slowdown end to end: baseline tight at 1s, current rows
+    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
+    # its verdicts to exit 0 would pass a doubled median unseen.
+    import hashlib
+    import platform as _platform
+
+    tight_old = [0.9, 1.0, 1.1]
+    tight_new = [1.9, 2.0, 2.1]
+
+    def fake(work: Path) -> dict[str, object]:
+        return {
+            "workload": "archive_members",
+            "cpu_median_seconds": 2.0,
+            "cpu_samples_seconds": tight_new,
+            "wall_median_seconds": 2.0,
+            "wall_samples_seconds": tight_new,
+            "child_cpu_samples_seconds": [0.0] * len(tight_new),
+            "output_sha256": bench.EXPECTED_DIGEST["archive_members"],
+            "cache_state": "cold: test stub",
+            "inputs": {"members": 1},
+        }
+
+    def fake_omf16(work: Path) -> dict[str, object]:
+        row = fake(work)
+        row["workload"] = "omf16_relocs"
+        row["output_sha256"] = bench.EXPECTED_DIGEST["omf16_relocs"]
+        return row
+
+    monkeypatch.setattr(bench, "_bench_archive", fake)
+    monkeypatch.setattr(bench, "_bench_omf16", fake_omf16)
+    own = Path(bench.__file__ or "")
+    fp = hashlib.sha256()
+    fp.update(own.read_bytes())
+    fp.update(own.with_name("bench_hotpaths.py").read_bytes())
+
+    def _row(name: str) -> dict[str, object]:
+        return {
+            "cpu_median_seconds": 1.0,
+            "cpu_samples_seconds": tight_old,
+            "wall_median_seconds": 1.0,
+            "wall_samples_seconds": tight_old,
+            "child_cpu_samples_seconds": [0.0] * len(tight_old),
+            "output_sha256": bench.EXPECTED_DIGEST[name],
+        }
+
+    baseline = {
+        "benchmark_sha256": fp.hexdigest(),
+        "build_mode": bench.BUILD_MODE,
+        "native_threads": 1,
+        "hash_randomization": bench.HASH_RANDOMIZATION,
+        "hash_seed": bench.HASH_SEED,
+        "child_cpu_counted": bench._child_cpu_counted(),
+        "clock": bench.CLOCK,
+        "platform": _platform.platform(),
+        "python": sys.version,
+        "workloads": {
+            "archive_members": _row("archive_members"),
+            "omf16_relocs": _row("omf16_relocs"),
+        },
+    }
+    report = tmp_path / "baseline.json"
+    import json as _json
+
+    report.write_text(_json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["bench", "--compare", str(report)])
+    assert bench.main() == 1
 
 
 def _record(rtype: int, body: bytes) -> bytes:

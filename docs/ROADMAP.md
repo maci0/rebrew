@@ -22,16 +22,16 @@ shipped as the `gcc-*-mipsel` and `gcc-*-psx` profile families.
 
 ### Already arch-agnostic (no work needed)
 
-- Byte-compare loop: `test.py` / `verify.py` / `diff.py` / `compiler/compile.py` compare
-  bytes, not instructions; architecture-independent.
+- Byte-compare loop: `verify/test.py` / `verify/cli.py` / `compare/diff.py` /
+  `compiler/compile.py` compare bytes, not instructions; architecture-independent.
 - GA core: `matcher/scoring.py` takes `cs_arch`/`cs_mode`/`pointer_size` params;
-  `mutator.py` is tree-sitter C, arch-neutral.
+  `matcher/mutator.py` is tree-sitter C, arch-neutral.
 - Coverage/reporting: catalog, reports, status, dashboards, and
   [coverage export](CLI.md#rebrew-coverage-export) (called `build-db` at the audit).
   Also decomp.dev reports, objdiff, `symbol_addrs`, and context exports.
-- `cfg_ged.py` (CFG structural). `prove.py` is not: angr supports MIPS/PPC/ARM,
-  but rebrew's prover sets up an x86 blob project, ESP/EBP and ECX/EDX
-  argument state, so it belongs in the architecture-specific work.
+- `binary/cfg_ged.py` (CFG structural). `matching/prove.py` is not: angr supports
+  MIPS/PPC/ARM, but rebrew's prover sets up an x86 blob project, ESP/EBP and
+  ECX/EDX argument state, so it belongs in the architecture-specific work.
 - `binary_loader` format detection (PE/ELF/Mach-O via LIEF), `compiler/toolchain.py`
   image/spec pattern (every shipped profile; see ADR 016).
 
@@ -39,7 +39,7 @@ shipped as the `gcc-*-mipsel` and `gcc-*-psx` profile families.
 
 | Surface | Where | What's hardcoded |
 |---|---|---|
-| Arch presets | `config/constants.py::ARCH_PRESETS` | Eleven presets, including `mips32/64`, `ppc32/64`, `sh2`, and `xtensa`, alongside `x86_16/32/64` and `arm32/64` |
+| Arch presets | `config/constants.py::ARCH_PRESETS` | Fourteen presets: `x86_16/32/64`, `arm32/64`, `mips32/64`, `ppc32/64`, `sh2`, `xtensa`, plus PE-only layout rows `alpha`, `alpha64`, `ia64` (the installed Capstone cannot disassemble them; `xtensa` likewise needs `CS_ARCH_XTENSA`, else the `xt-objdump` decoder) |
 | Arch detection | `binary_loader._arch_maps` | done: LIEF-enum-keyed PE/ELF/Mach-O maps cover MIPS/PPC/SH |
 | Function extent walker | `binary_loader.function_extent_from_disasm` | done: per-arch terminator/jump table incl. MIPS delay slots |
 | Reloc masking | `compare/coff_reloc.py::smart_reloc_compare` | Typed MIPS and PPC support shipped. See [supported relocation fields](#supported-relocation-fields). ISA-specific fallback heuristics remain open. |
@@ -50,11 +50,11 @@ shipped as the `gcc-*-mipsel` and `gcc-*-psx` profile families.
 | Flags | `flag_data.py` | Generic GCC presets ship. Dedicated MIPS/PPC axes such as `-mabi` and `-march` remain open. |
 | Toolchain specs | `compiler/toolchain_spec.py::ToolchainSpec` | Carries `bits`. Architecture is recorded in registry data, and architecture-aware alignment and detection remain open. |
 | Import/PE lane | `round_trip`, `gen_layout`, `postlink`, `link_sweep`, `imports.py`, `formats/pe_headers.py` | PE-specific: N/A for ELF targets (gate or ELF equivalents later) |
-| Known arches | `doctor/checks.py::KNOWN_ARCHES` | done: all eleven presets, including Xtensa |
+| Known arches | `doctor/checks.py::KNOWN_ARCHES` | done: all fourteen presets (`set(ARCH_PRESETS)`), including Xtensa and the PE-only rows |
 
 ### Supported relocation fields
 
-`coff-i386` plus `elf-mips`/`elf-ppc` type tables.
+`coff-i386` plus `elf-i386`, `elf-mips`/`elf-mipsel`, and `elf-ppc` type tables.
 
 MIPS ELF `R_MIPS_26`/`HI16`/`LO16` bind against the catalog and mask only
 the relocated field. An operand against the function's own section (a
@@ -90,7 +90,7 @@ green, **zero change to x86 behavior**.
 > records the broader proposal and remaining work.
 > The list below gives the design rationale and the affected per-arch tables.
 
-1. `config.py`: ~~add `mips32` (CS_ARCH_MIPS + CS_MODE_MIPS32, ptr 4, padding
+1. `config/constants.py`: ~~add `mips32` (CS_ARCH_MIPS + CS_MODE_MIPS32, ptr 4, padding
    `[0x00]`), `mips64`, `ppc32` (CS_ARCH_PPC + CS_MODE_32), `ppc64`, `sh2`
    presets~~ *(DONE)*.
 2. `binary_loader`: ~~extend the three machine→arch maps (ELF: MIPS=8, PPC=20,
@@ -367,12 +367,12 @@ Grouped by the four seams that need work.  Ordered by dependency (1 → 4).
 > point and include some later observations. See the Phase 0 and Phase 1
 > milestones above for shipped work.
 
-### 5.1 Architecture Presets & Disassembly (`config.py`, `scoring.py`, `asm.py`)
+### 5.1 Architecture Presets & Disassembly (`config/constants.py`, `matcher/scoring.py`, `binary/asm.py`)
 
 | Gap | Audit observation | Proposed work |
 |-----|---------|--------|
 | **No console arch presets** | `ARCH_PRESETS` already ships `mips32/64`, `ppc32/64`, `sh2`; what is still missing is the endian- and revision-split names. | Add (beyond the shipped `mips32/64`, `ppc32/64`, `sh2`) `mipsel`, `ppc_gekko`, `sh2eb`, `sh4`, `sh4le`, `arm7`, `armv4t`, `allegrex`, `r5900`. Each needs `capstone_arch/mode`, `pointer_size` from the target ABI, `padding_bytes` (mostly `0x00`). Capstone mappings: `CS_ARCH_MIPS + CS_MODE_MIPS32+CS_MODE_LITTLE_ENDIAN/BIG_ENDIAN`, `CS_ARCH_PPC+CS_MODE_32`, `CS_ARCH_SH+CS_MODE_SH2/SH4+CS_MODE_BIG_ENDIAN`, `CS_ARCH_ARM+CS_MODE_ARM`. |
-| **Endian-aware scoring** | `scoring.py`'s `_zero_reloc_fields` is hard-coded x86-32 (`call rel32`, `mov abs32`, `ModR/M`). | Dispatch per ISA: MIPS (zero `jal` target + `lui`/`addiu` hi/lo pairs), PPC (zero `bl`/`lis`/`addi` immediates), SH (zero `mov.l` literal-pool + `bsr`/`bra` disp). Or switch heuristic reloc masking to explicit `reloc_offsets` (already supported) once obj parsers supply typed relocs: heuristic is only a fallback. |
+| **Endian-aware scoring** | `matcher/scoring.py`: `_zero_reloc_fields` covers x86-32 (`call rel32`, `mov abs32`, `ModR/M`); `_normalize_reloc_non_x86` masks MIPS `j`/`jal`, PPC `b`/`bl`, SH `bra`/`bsr` targets. | Remaining gaps: MIPS `lui`/`addiu` hi/lo pairs, PPC `lis`/`addi` immediates, SH literal-pool `mov.l`. Typed relocs (`reloc_offsets`, already supported) bypass the heuristic where obj parsers supply them. |
 | **Register masking** | `_apply_register_mask` masks `ModR/M`. | Extend or generalize: MIPS/PPC/SH register fields are simpler. `near_diag`'s `RR` class should become ISA-aware. |
 | **Instruction-level diff** | `diff_functions` assumes 32→32 diff. | Works once capstone produces correct mnems; only the reloc/register heuristics are ISA-specific. |
 
@@ -386,12 +386,12 @@ Grouped by the four seams that need work.  Ordered by dependency (1 → 4).
 | **Section names not portable** | Saturn `_TEXT` vs `CODE` vs `.text`. | Normalize section-name checks (already partly handled for Watcom `_TEXT`). |
 | **No ISO/GCM/GD-ROM filesystem walk** | Expected input is the inner binary, not the disc image. | `rebrew intake` should accept a disc image path, detect filesystem (ISO9660/FST/GD), and prompt/extract the inner `1ST_READ.BIN` / `SLUS_*` / `*.dol`. Do not embed a full ISO parser: shell out to `7z`/`gditools`/`ndstool` or document manual extraction and detect common containers. |
 
-### 5.3 Toolchain Detection & Compiler Profiles (`toolchain_detect.py`, `config.py`, `matcher/compiler.py`, `flag_data.py`)
+### 5.3 Toolchain Detection & Compiler Profiles (`toolchain_detect/`, `config/constants.py`, `matcher/compiler.py`, `flag_data.py`)
 
 | Gap | Audit observation | Proposed work |
 |-----|---------|--------|
 | **Heuristics are PE/MZ-only** | `detect_toolchain` looks for `.buildid`, `msvcrt.dll`, Borland sections, MSVC nops, GNU ld signals. | Add console heuristics: PS-EXE magic / `Sony Computer Entertainment` strings / `libgte` markers; N64 `81000000` IPL3 + `libultra` symbols; DOL `00 00 00` entry-at-0 + `Metrowerks` string; SH `SH2`/`SH4` machine type in ELF `e_machine` (`0x2A`/`0x2C`) + `Hitachi`/`Renesas` strings. |
-| **Compiler and flag coverage** | Registry snapshot (346 profiles, `rebrew toolchain list`): the PC-era lines `msvc-1.0` through `msvc-11.0` with SP variants (37 `msvc-*` entries, counting `msvc-12.0-u4` and two `msvc-ppc-*`), `borland-1.0`/`2.0`/`3.1`/`5.0`/`5.5`/`5.6`, `borland-tcpp-1.0`, `watcom-2.0-win32`/`-win16`, `delphi-1.0`, `gcc-12.3.0`/`14.2.0`/`16.2.0`, `clang-16.0.4`/`18.1.8`/`23.1.4`, `mingw-14.2.0`/`16.2.0`, `ido-5.3`/`7.1`; console lines `gcc-*-mipsel`/`-psx` (with `-maspsx` variants), `ee-gcc-2.9-*`/`2.95.*`/`3.2-*`, `mwcc-2.3.3-*`/`2.4.2-*`/`4.1-*` (version plus `-<build>` suffix; bare `mwcc-2.3.3` is not a profile name), `psyq-*`, `devkit*` and more (152 console-family entries by the same grep: `mwcc\|ee-gcc\|psyq\|gcc-2\|gcc-.*mipsel`); packaged profiles use images (the earlier local `borland-2.0` golden mismatch is recorded in [TOOLCHAIN.md](TOOLCHAIN.md)); `rebrew match flags` needs a registered flag set, which most console profiles lack. | `mwcc-*`, `shc-*`, and `psp-gcc-1.3.1` already ship. Review missing versioned profiles and add the needed `FlagSet` and `Checkbox` definitions using compiler-specific flag evidence. |
+| **Compiler and flag coverage** | Registry snapshot (346 profiles, `rebrew toolchain list`): the PC-era lines `msvc-1.0` through `msvc-11.0` with SP variants (37 `msvc-*` entries, counting `msvc-12.0-u4` and two `msvc-ppc-*`), `borland-1.0`/`2.0`/`3.1`/`5.0`/`5.5`/`5.6`, `borland-tcpp-1.0`, `watcom-2.0-win32`/`-win16`, `delphi-1.0`, `gcc-12.3.0`/`14.2.0`/`16.2.0`, `clang-16.0.4`/`18.1.8`/`23.1.4`, `mingw-14.2.0`/`16.2.0`, `ido-5.3`/`7.1`; console lines `gcc-*-mipsel`/`-psx` (with `-maspsx` variants), `ee-gcc-2.9-*`/`2.95.*`/`3.2-*`, `mwcc-2.3.3-*`/`2.4.2-*`/`2.4.7-*`/`4.1-*`/`4.2-*`/`4.3-*` (version plus `-<build>` suffix; bare `mwcc-2.3.3` is not a profile name), `psyq-*`, `devkit*` and more (152 console-family entries by the same grep: `mwcc\|ee-gcc\|psyq\|gcc-2\|gcc-.*mipsel`); packaged profiles use images (the earlier local `borland-2.0` golden mismatch is recorded in [TOOLCHAIN.md](TOOLCHAIN.md)); `rebrew match flags` needs a registered flag set, which no console profile above registers yet. | `mwcc-*`, `shc-*`, and `psp-gcc-1.3.1` already ship. Review missing versioned profiles and add the needed `FlagSet` and `Checkbox` definitions using compiler-specific flag evidence. |
 | **Flag sync is decomp.me-only** | `tools/sync_decomp_flags.py` pulls from `decompme/decomp.me`. | Console flag sets already live in `decomp.me` (`platforms/mwcc`, `platforms/ido`, `platforms/ps1`). Extend sync to pull `mwcc`/`ido` axes. Watcom `wcc386` already under research (`docs/OMF_NOTES.md`). |
 | **No overlay linker scripts** | `matching/round_trip.py` splices PE or ELF. Header repair applies to PE. | Console round-trip would need overlay linker scripts (N64), DOL placement or a scramble step. The original sketch used `ld -T script.ld` or `ld.lld`/`sh-elf-ld` before ROM/DOL packaging. |
 | **Compiler runtimes** | The original audit listed direct host invocations such as `wine CL.EXE`. | Packaged CodeWarrior (`mwcceppc.exe`), Psy-Q (`ccpsx.exe`) and SHC (`shc.exe`) profiles encapsulate their runtimes in images. IDO also has image-backed native Linux variants from `ido-static-recomp`. |
@@ -401,7 +401,7 @@ Grouped by the four seams that need work.  Ordered by dependency (1 → 4).
 
 | Gap | Audit observation | Proposed work |
 |-----|---------|--------|
-| **Only COFF/ELF/Mach-O** | `parsers.py` handles COFF, ELF, Mach-O via LIEF. Watcom OMF already needs a custom parser (`docs/OMF_NOTES.md`). | Console objects are mostly **ELF** (IDO, GCC, CodeWarrior, sh-elf-gcc, ee-gcc), so *most consoles already work* for the compile side. The gap is **Psy-Q PSYOBJ** (custom) and **Hitachi SH COFF** (variant). Both are small parsers (record framing like OMF). Prioritize ELF consoles first to defer this work. |
+| **Only COFF/ELF/Mach-O** | `parsers.py` handles COFF, ELF, and Mach-O via LIEF, plus OMF via `objconv`; COFF detection accepts machine types `0x14C`, `0x8664`, `0x1C0`, `0xAA64`, `0x1F2` only. | Console objects are mostly **ELF** (IDO, GCC, CodeWarrior, sh-elf-gcc, ee-gcc), so *ELF consoles already work* for the compile side. The gap is **Psy-Q PSYOBJ** (custom) and **Hitachi SH COFF** (variant, machine `0x01A8` not yet accepted). Both are small parsers (record framing like OMF). Prioritize ELF consoles first to defer this work. |
 | **Typed relocation coverage** | MIPS and PPC types shipped. See [supported relocation fields](#supported-relocation-fields). | Add SH types (`R_SH_DIR32`, `R_SH_REL32`, literal-pool `R_SH_CODE`) where supported by object fixtures. Track heuristic masking separately from typed records. |
 | **Pointer widths vary by ABI** | The N64 o32 ABI uses 32-bit pointers on MIPS64 hardware. | Set `pointer_size` from the target ABI. See the ISA table for the eight-byte entries. |
 | **Mutator ISA assumptions** | ~15/128 mutations emit or pattern-match x86 codegen idioms (`_asm { int 3 }`, `__try/__except`, `rep movs`, `fs:[0]`). | Tag mutations with `arch` applicability (e.g. `x86_only`, `generic`). Console matching doesn't need these filtered immediately: just disable `x86_only` when arch ≠ x86. Generic C mutations (loop form, const shape, branch order) transfer directly. |
@@ -428,9 +428,9 @@ the existing docs listed in the tables that follow.
 
 | Doc | What it already says | Patch for consoles |
 |-----|---------------------|---------------------|
-| `ARCHITECTURE.md` | Data flow `BIN → load_binary (LIEF) → BinaryInfo → catalog/CMP/diff`; module map lists every package. | Keep the shape: console loaders still produce `BinaryInfo`. Add rows to the module map (`rebrew/psexe_loader.py`, `n64rom_loader.py`, `dol_loader.py`, `gdrom_loader.py`) and a one-line note that `format != elf/pe/macho/ne` flows through a native loader (ADR-001 pattern), not LIEF. |
+| `ARCHITECTURE.md` | Data flow `BIN → load_binary (LIEF) → BinaryInfo → catalog/CMP/diff`; module map lists every package. | Keep the shape: console loaders still produce `BinaryInfo`. Add rows to the module map (`formats/psexe_loader.py`, `formats/n64rom_loader.py`, `formats/dol_loader.py`, `formats/gdrom_loader.py`) and a one-line note that `format != elf/pe/macho/ne` flows through a native loader (ADR-001 pattern), not LIEF. |
 | `TOOLCHAIN.md` | Toolchain standardization (ADR-006), MSVC archived toolchains, 16-bit NE support matrix (DONE/FUTURE), DIE/PDB/heuristics chain. | Append a **Consoles support matrix** mirroring the NE matrix covering PS-EXE, N64 ROM, DOL/REL, Saturn flat images, SH ELF, and Dreamcast descrambling. Add sub-section "IDO / CodeWarrior / SHC: vendor fetch" that mirrors the `archaic-msvc` codeload recipe: `docker pull` for IDO-static-recomp + `watcom-win32`-style vendored path for `mwcceppc.exe` / `shc.exe` (user-owned SDK dump, `.gitignore`d). |
-| `CONFIG.md` | `format ∈ {pe,elf,macho,ne,mz}`, `arch ∈ {x86_16,x86_32,x86_64,arm32,arm64,mips32,mips64,ppc32,ppc64,sh2,xtensa}`, preset table, profile table (`msvc-6.0`, `msvc-7.0`, `gcc-14.2.0`, `clang-18.1.8`, `watcom-2.0-win32`), validation (an unknown format or arch is a `ConfigError` at load). | Extend `KNOWN_FORMATS` and `ARCH_PRESETS` in place (proposed: keep unknown values fail-closed). Proposed arch names to reserve: `mips` (BE), `mipsel` (LE), `mips64`, `ppc_gekko`, `sh2`, `sh2eb`, `sh4`, `sh4le`, `armv4t`, `allegrex`, `r5900`. Section 5.1's preset list is the source of truth: keep Capstone strings as `CS_ARCH_MIPS` + `CS_MODE_MIPS32` + target endianness etc. so validation messaging stays 1:1 with `detect_format_and_arch`. |
+| `CONFIG.md` | `format ∈ {pe,elf,macho,ne,mz}`, `arch ∈ {x86_16,x86_32,x86_64,arm32,arm64,mips32,mips64,ppc32,ppc64,sh2,xtensa,alpha,alpha64,ia64}`, preset table, profile table (`msvc-6.0`, `msvc-7.0`, `gcc-14.2.0`, `clang-18.1.8`, `watcom-2.0-win32`), validation (an unknown format or arch is a `ConfigError` at load). | Extend `KNOWN_FORMATS` and `ARCH_PRESETS` in place (proposed: keep unknown values fail-closed). Proposed arch names to reserve: `mips` (BE), `mipsel` (LE), `ppc_gekko`, `sh2eb`, `sh4`, `sh4le`, `armv4t`, `allegrex`, `r5900` (`mips64`, `ppc64`, and `sh2` already exist). Section 5.1's preset list is the source of truth: keep Capstone strings as `CS_ARCH_MIPS` + `CS_MODE_MIPS32` + target endianness etc. so validation messaging stays 1:1 with `detect_format_and_arch`. |
 | `WORKFLOW.md` | Canonical iteration loop `todo→skeleton→decomp→write→test→diff→match→prove→verify`; JSON purity; multi-binary `shared/` wrapper pattern. | Console projects reuse the loop unchanged. Add a sibling **`CODEGEN_PATTERNS` per ISA** (not one mega-doc): `docs/CODEGEN_PATTERNS_MIPS.md`, `CODEGEN_PATTERNS_PPC.md`, `CODEGEN_PATTERNS_SH.md`; each seeded from community flag docs + `decomp.me` axes. `CODEGEN_PATTERNS.md` itself gets an index paragraph linking to them. |
 | `ANNOTATIONS.md` + `METADATA_FORMAT.md` | `/* ADDRESS: MODULE 0xVA */` gives the source association. `rebrew-functions.toml` owns `MODULE.0xVA` records. E013 checks duplicate VAs within the same module. | Define distinct identities for functions at the same VA in different overlays. The original alternatives were a `MODULE.OVERLAY.0xVA` key or an `overlay = "boot"` field. A field on its own cannot distinguish duplicate keys. Decide identity, binding and E013 behavior together before adding overlay coverage fields. |
 | `COVERAGE_DOCUMENT.md` | Clear-text per-target documents (`coverage-<target>.toml` from `rebrew coverage export --output`: `[sections]` with their cells, `[functions]`, `[globals]`, `[metadata]`, `[verify_results]`, `[history]`); every aggregate is derived at load, and the document carries a validated `version` (`_TOML_VERSION`). | Overlay-aware is a **document-format addition**: a stored function row gains `overlay`, and a section and its cells carry the overlay segment they belong to. Whether that bumps `version` is part of the proposal (CONTRIBUTING: a format bump is **Breaking**). Record the added fields in `COVERAGE_DOCUMENT.md`. |
@@ -465,7 +465,10 @@ Each phase is shippable independently and ordered by (decreasing payoff) / (incr
   Capstone mode and ABI-specific pointer width and padding. Configuration
   rejects unknown architectures. The first additions were `mips32`,
   `mips64`, `ppc32`, `ppc64`, and `sh2`.
-- [ ] **0.2 ISA-dispatched reloc heuristics** (`matcher/scoring.py`, ADR-005 analogue): turn the x86-32 `_zero_reloc_fields` into a per-ISA dispatch; add MIPS/PPC/SH stubs that at minimum zero `jal`/`bl`/`bsr` targets (prove with tiny obj fixtures). Improve over time: typed relocs already bypass this, so scope is "fallback only". *Still open: `_zero_reloc_fields` in `scoring.py` reads x86 opcodes and `X86_OP_MEM` directly.*
+- [x] **0.2 ISA-dispatched reloc heuristics** (`matcher/scoring.py`): `_normalize_and_mnems_x86_32`
+  handles x86-32; `_normalize_reloc_non_x86` masks MIPS `j`/`jal`, PPC `b`/`bl`,
+  and SH `bra`/`bsr` target fields on the heuristic fallback path (typed
+  relocs still bypass it). Broader per-ISA field coverage remains open.
 - [ ] **0.3 Mutator tagging**: add `arch` tag, mark x86-only mutations, filter in GA when `cfg.arch` != x86.
 - [ ] **0.4 Console formats** (`config/constants.py::KNOWN_FORMATS`,
   `formats/binary_loader.py`): admit `psexe/n64rom/dol/rel/xbe/prx/saturnbin`
@@ -683,6 +686,10 @@ rebrew coverage report                       # static HTML for the PR artifact
 ## 8. Brainstorm: Extra Console-Useful Features
 
 Ideas beyond "port the existing engine": native console strengths that would be *new* capabilities in Rebrew.
+Command names below are proposals, not shipped CLI (for example `rebrew todo --c++`,
+`rebrew match run --seed-project`, `rebrew binary resource --diff-iso`, and
+`rebrew intake --decomp-me` / `--splat` do not exist). Verify any flag against
+`rebrew <command> --help`.
 
 ### 8.1 Overlay/REL-Aware Editing
 - `rebrew source split` / `merge` already exist: extend to overlay boundaries (one file per overlay, like N64's `src/boot`, `src/ovl_Boss`). `cu_map` should infer CU boundaries *per overlay* (linker script = authoritative partition).
@@ -743,7 +750,7 @@ Ideas beyond "port the existing engine": native console strengths that would be 
 | **3DS** | ARM11 + ARM9 (CXI/CIA) | `arm11` (`arm_3ds`) | `ARM + ARM/THUMB` | LE | 4 | NCCH, `Code` ELF |
 | **Switch** | ARM64 Cortex-A57 | `arm64` (ships) | `ARM64 + ARM` | LE | 8 | `NRO0`/`NSO0` ELF, `MOD0` |
 | **PS3 PPU** | PPC64 PPU (Cell) | `ppc64` | `PPC + 64` | BE | 8 | `elf64-powerpc` |
-| Embedded targets | Xtensa | `xtensa` (ships) | `CS_ARCH_XTENSA + CS_MODE_LITTLE_ENDIAN` | LE | 4 | Little-endian ELF |
+| Embedded targets | Xtensa | `xtensa` (ships) | `CS_ARCH_XTENSA + CS_MODE_LITTLE_ENDIAN` when the installed Capstone has it; else `xt-objdump` decode | LE | 4 | Little-endian ELF |
 | PS3 SPU | SPU (vector, deferred) | `spu` (parse-only) | `SPU` (verify) | LE | 4 | ASM blocker: no GA |
 | PS2 | MIPS R5900 | `r5900` | `MIPS+MIPS32+LE` | LE | 4 | COP2 VIF/VU |
 | Xbox | x86 PIII | `x86_32` | `X86+32` | LE | 4 | ISA preset ships. XBE loading is proposed. |
@@ -755,9 +762,15 @@ The listed Switch, PS3 PPU and PS4 ABIs use eight-byte pointers.
 
 <a id="b-binary-container-at-a-glance-rev"></a>
 
-### B. Binary-container at a glance
+### B. Binary-container at a glance (proposed)
 
-| Console | Container(s) | Detected by | Loader synthesis | Round-trip check |
+The built-in formats are `pe`, `elf`, `macho`, `ne`, and `mz`
+(`KNOWN_FORMATS`); `elf` already covers PS2 EE/IOP. The console
+containers below are proposed loaders, not shipped detection — a
+`rebrew.binary_loaders` plugin is the current extension point for a
+novel container.
+
+| Console | Container(s) | Detected by (proposed) | Loader synthesis (proposed) | Round-trip check |
 |---------|--------------|-------------|------------------|------------------|
 | PS1 | PS-X EXE (inside ISO9660) | `PS-X EXE` magic + `CD001` | 1 Section `@0x80010000`, off `0x800` | `SYSTEM.CNF` entry + EXE header |
 | N64 | ROM (`z64` BE) | `0x80371240` / IPL3 | 1 outer + overlay Sections from `splat.yaml` | N64 checksum (`CRC1/CRC2`) |
@@ -830,7 +843,7 @@ the build inputs or published images are available.
 
 ## 11. Sources & Prior Art
 
-- **Rebrew own research**: `docs/TOOLCHAIN.md` (x86 profile caveat, NE loader pattern), `docs/OMF_NOTES.md` (binary container parser pattern to reuse for PSYOBJ/DOL/ROM), `docs/CODEGEN_PATTERNS.md` / `docs/GA_MUTATIONS.md` (what transfers), `src/rebrew/formats/binary_loader.py` / `config.py` (seams to extend).
+- **Rebrew own research**: `docs/TOOLCHAIN.md` (x86 profile caveat, NE loader pattern), `docs/OMF_NOTES.md` (binary container parser pattern to reuse for PSYOBJ/DOL/ROM), `docs/CODEGEN_PATTERNS.md` / `docs/GA_MUTATIONS.md` (what transfers), `src/rebrew/formats/binary_loader.py` / `src/rebrew/config/constants.py` (seams to extend).
 - **Console tooling canon**: `splat`/`splat64` (N64 ROM → splat.yaml), `doldecomp`/`dtk` (GC DOL/REL), `ndstool`/`gdit` (disc images), `maspsx` (Psy-Q ASM proxy), `psxdecomp`, `ghidra-dreamcast-loader`, `ido-static-recomp` (Linux-native IDO), `KallistiOS` (Dreamcast GCC), `Jo Engine` (Saturn), LIEF (ELF/PE/COFF), Capstone (ISA).
 - **Compiler corpora**: `decomp.me` compiler repo (`platforms/win32`, `platforms/mwcc`, `platforms/ido`, `platforms/ps1`), `archaic-msvc` (MSVC model to mirror for SDK vendors), `OmniBlade/decomp.me` releases.
 - **Decomp communities**: SM64/OOT (N64), doldecomp Melee/SMS/WW (GC), PS1/PS2 matching discords, Dreamcast `dcdecomp`, Saturn `saturndecomp`; all converge on the same byte-match loop documented above.

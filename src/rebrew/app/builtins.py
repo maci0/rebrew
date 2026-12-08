@@ -9,6 +9,8 @@ removes the whole domain without changing another component's registrations.
 from __future__ import annotations
 
 import importlib
+import threading
+import typing
 
 lazy import typer
 
@@ -766,6 +768,15 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
 
 _DOMAIN_SCOPES: dict[str, tuple[Context, CoeffectScope]] = {}
 
+#: Serializes first composition of each ``<domain>_app``.  Without it, two
+#: threads racing a first access both compose separate apps/scopes, and
+#: the later store silently replaces the earlier scope while a caller
+#: already holds the orphaned app.  Held across the compose so check,
+#: compose, and publish are one section.  RLock, not Lock: composition
+#: imports command modules, and a module that asks this package for
+#: another domain app on the same thread would otherwise self-deadlock.
+_DOMAIN_APP_LOCK = threading.RLock()
+
 _DOMAIN_GUIDANCE = {
     "source": (
         "Organize, import, and inspect C sources.",
@@ -803,7 +814,12 @@ _DOMAIN_GUIDANCE = {
 
 
 def _domain_app(name: str, *, base: typer.Typer | None = None) -> typer.Typer:
-    """Compose one declared domain through the ordinary component loader."""
+    """Compose one declared domain through the ordinary component loader.
+
+    The scope publish runs under ``_DOMAIN_APP_LOCK``: composing and
+    publishing are one section, so a direct call cannot race a first
+    access and orphan a scope.
+    """
     guidance = _DOMAIN_GUIDANCE.get(
         name, (f"{name.capitalize()} operations.", f"rebrew {name} --help")
     )
@@ -819,7 +835,10 @@ def _domain_app(name: str, *, base: typer.Typer | None = None) -> typer.Typer:
     ctx = Context()
     ctx.provide(CLI_SERVICE, app)
     ctx.provide(CONSOLE_SERVICE, console)
-    _DOMAIN_SCOPES[name] = (ctx, activate(DOMAIN_COMPONENTS[name], ctx))
+    # RLock: __getattr__ already holds it across this call, so a direct
+    # call composes under the same lock instead of publishing unlocked.
+    with _DOMAIN_APP_LOCK:
+        _DOMAIN_SCOPES[name] = (ctx, activate(DOMAIN_COMPONENTS[name], ctx))
     return app
 
 
@@ -871,10 +890,17 @@ def __getattr__(name: str) -> typer.Typer:
     domain = name.removesuffix("_app")
     if domain == name or domain not in DOMAIN_COMPONENTS:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    base = _DOMAIN_BASES.get(domain)
-    app = _domain_app(domain, base=importlib.import_module(base).app if base else None)
-    globals()[name] = app
-    return app
+    cached = globals().get(name)
+    if cached is not None:
+        return typing.cast("typer.Typer", cached)
+    with _DOMAIN_APP_LOCK:
+        cached = globals().get(name)
+        if cached is not None:
+            return typing.cast("typer.Typer", cached)
+        base = _DOMAIN_BASES.get(domain)
+        app = _domain_app(domain, base=importlib.import_module(base).app if base else None)
+        globals()[name] = app
+        return app
 
 
 BUILTIN_COMPONENTS: tuple[CliComponent, ...] = (

@@ -259,11 +259,14 @@ class TestConstraints:
     def test_gcc_mentions_elf(self) -> None:
         assert "ELF" in GCC_CONSTRAINTS
 
-    def test_msvc_mentions_wine(self) -> None:
-        assert "wine" in MSVC_CONSTRAINTS
-
-    def test_msvc7_mentions_wine(self) -> None:
-        assert "wine" in MSVC7_CONSTRAINTS
+    @pytest.mark.parametrize("block", [MSVC_CONSTRAINTS, MSVC7_CONSTRAINTS])
+    def test_msvc_blocks_execute_in_the_pinned_image(self, block: str) -> None:
+        """The only line naming wine is the pinned-image line that rules it out."""
+        execution = (
+            "- **Execution**: CL.EXE/LINK.EXE use the pinned toolchain image via the configured "
+            "docker, podman or experimental unshare backend; no host wine/wibo fallback"
+        )
+        assert [line for line in block.splitlines() if "wine" in line] == [execution]
 
 
 # ---------------------------------------------------------------------------
@@ -602,6 +605,10 @@ class TestInit:
             write_completion_scripts=False,
         )
         assert not (tmp_path / "src" / "t" / "functions.txt").exists()
+        # Sole negative check passes if main() created nothing at all:
+        # pin the scaffold init is supposed to create.
+        assert (tmp_path / "rebrew-project.toml").exists()
+        assert (tmp_path / "src" / "t").is_dir()
 
     def test_binary_original_prefix_stripped(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -773,6 +780,72 @@ class TestInit:
         main(**kwargs)  # rerun must not raise
         assert (tmp_path / "rebrew-project.toml").read_bytes() == toml_before
 
+
+class TestInitRerun:
+    """A rerun converges only when the project already has what was asked."""
+
+    _FIRST = ("--no-wizard", "--target", "server", "--binary", "server.exe")
+
+    @staticmethod
+    def _init(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str) -> Any:
+        from typer.testing import CliRunner
+
+        from rebrew.init import app
+
+        monkeypatch.chdir(tmp_path)
+        return CliRunner().invoke(app, [*args, "--json"])
+
+    def test_same_request_reports_the_project(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from cli_json import cli_payload
+
+        first = self._init(tmp_path, monkeypatch, *self._FIRST, "--toolchain", "msvc-7.1")
+        assert first.exit_code == 0, first.output
+        toml_before = (tmp_path / "rebrew-project.toml").read_bytes()
+        rerun = self._init(tmp_path, monkeypatch, *self._FIRST, "--toolchain", "msvc-7.1")
+        assert rerun.exit_code == 0, rerun.output
+        assert cli_payload(rerun) == {
+            "already_initialized": True,
+            "path": str(tmp_path / "rebrew-project.toml"),
+            "target": "server",
+            "binary": "original/server.exe",
+            "toolchain": "msvc-7.1",
+        }
+        assert (tmp_path / "rebrew-project.toml").read_bytes() == toml_before
+
+    @pytest.mark.parametrize(
+        ("change", "named"),
+        [
+            (("--target", "client", "--binary", "client.exe"), "target 'client'"),
+            (("--target", "server", "--binary", "client.exe"), "binary 'original/client.exe'"),
+            (("--target", "server", "--toolchain", "msvc-6.0"), "toolchain 'msvc-6.0'"),
+        ],
+    )
+    def test_different_request_is_refused(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        change: tuple[str, ...],
+        named: str,
+    ) -> None:
+        from cli_json import cli_payload
+
+        first = self._init(tmp_path, monkeypatch, *self._FIRST, "--toolchain", "msvc-7.1")
+        assert first.exit_code == 0, first.output
+        toml_before = (tmp_path / "rebrew-project.toml").read_bytes()
+        args = dict(zip(self._FIRST[1::2], self._FIRST[2::2], strict=True))
+        args.update(zip(change[::2], change[1::2], strict=True))
+        args.setdefault("--toolchain", "msvc-7.1")
+        rerun = self._init(
+            tmp_path, monkeypatch, "--no-wizard", *[w for pair in args.items() for w in pair]
+        )
+        assert rerun.exit_code == 2, rerun.output
+        message = cli_payload(rerun)["error"]
+        assert "already exists" in message
+        assert named in message
+        assert (tmp_path / "rebrew-project.toml").read_bytes() == toml_before
+
     def test_unknown_compiler_profile(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -848,19 +921,21 @@ class TestFamilyMismatchWarning:
 
         warn_profile_family_mismatch("mingw-16.2.0", self._tc("mingw"))
         warn_profile_family_mismatch("msvc-6.0", self._tc("msvc"))
-        assert "looks like" not in capsys.readouterr().err
+        # Exact silence: "looks like" not in err passes if a wrong warning
+        # (e.g. a different phrasing) is emitted for a matching family.
+        assert capsys.readouterr().err == ""
 
     def test_low_confidence_silent(self, capsys: pytest.CaptureFixture[str]) -> None:
         from rebrew.init import warn_profile_family_mismatch
 
         warn_profile_family_mismatch("msvc-6.0", self._tc("zig", confidence="low"))
-        assert "looks like" not in capsys.readouterr().err
+        assert capsys.readouterr().err == ""
 
     def test_unknown_family_silent(self, capsys: pytest.CaptureFixture[str]) -> None:
         from rebrew.init import warn_profile_family_mismatch
 
         warn_profile_family_mismatch("msvc-6.0", self._tc("unknown"))
-        assert "looks like" not in capsys.readouterr().err
+        assert capsys.readouterr().err == ""
 
 
 class TestInitTemplate:
@@ -1004,10 +1079,15 @@ class TestInitAgentSkills:
         skills_dir = tmp_path / ".agents" / "skills"
         assert skills_dir.is_dir()
         subdirs = sorted(d.name for d in skills_dir.iterdir() if d.is_dir())
-        assert len(subdirs) >= 5
+        from rebrew.init import _AGENT_SKILLS_SRC
+
+        expected = sorted(d.name for d in _AGENT_SKILLS_SRC.iterdir() if d.is_dir())
+        # >=5 passes if one skill stops copying but a stray dir appears;
+        # the copy must mirror the source tree exactly.
+        assert subdirs == expected
         for subdir in skills_dir.iterdir():
             if subdir.is_dir():
-                assert (subdir / "SKILL.md").exists()
+                assert (subdir / "SKILL.md").exists(), subdir
         for md_file in skills_dir.rglob("*.md"):
             content = md_file.read_text(encoding="utf-8")
             assert "<target>" not in content
@@ -1453,7 +1533,7 @@ class TestProfileMismatchWarning:
         from rebrew.init import warn_profile_mismatch
 
         warn_profile_mismatch("msvc-1.52", "ne", "x86_16")
-        assert "warning" not in capsys.readouterr().err
+        assert capsys.readouterr().err == ""
 
     def test_32bit_pe_warns_on_msvc152(self, capsys) -> None:
         from rebrew.init import warn_profile_mismatch
@@ -1466,7 +1546,7 @@ class TestProfileMismatchWarning:
         from rebrew.init import warn_profile_mismatch
 
         warn_profile_mismatch("msvc-6.0", "pe", "x86_32")
-        assert "warning" not in capsys.readouterr().err
+        assert capsys.readouterr().err == ""
 
     def test_init_emits_warning_stderr_not_stdout(
         self, tmp_path: Path, monkeypatch, capsys

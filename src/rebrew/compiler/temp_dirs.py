@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 lazy import contextlib
 lazy import logging
+lazy import math
 lazy import os
 lazy import re
 lazy import time
@@ -36,6 +37,11 @@ _MOUNTINFO = Path("/proc/self/mountinfo")
 #: RAM-backed filesystems DOSBox 0.74-3 cannot drive (see :mod:`rebrew.compiler.dosbox`).
 #: ``ramfs`` is tmpfs's non-size-limited twin and breaks it the same way.
 _RAM_FS_TYPES = frozenset({"tmpfs", "ramfs"})
+_OCTAL_ESCAPE_RE = re.compile(r"\\(\d{3})")
+
+
+def _octal_chr(match: re.Match[str]) -> str:
+    return chr(int(match.group(1), 8))
 
 
 def on_ram_filesystem(path: Path) -> bool:
@@ -57,7 +63,7 @@ def on_ram_filesystem(path: Path) -> bool:
     best: tuple[int, str] | None = None
     for line in lines:
         fields = line.split(" ")
-        # "<id> <parent> <maj:min> <root> <mount point> ... - <fstype> ..."
+        # mountinfo fields: id, parent, maj:min, root, mount point, ... - fstype ...
         try:
             sep = fields.index("-")
             mount_point = fields[4]
@@ -65,7 +71,7 @@ def on_ram_filesystem(path: Path) -> bool:
         except IndexError, ValueError:
             continue
         # The kernel octal-escapes space, tab, newline and backslash.
-        mount_point = re.sub(r"\\(\d{3})", lambda m: chr(int(m.group(1), 8)), mount_point)
+        mount_point = _OCTAL_ESCAPE_RE.sub(_octal_chr, mount_point)
         if target != Path(mount_point) and not target.is_relative_to(mount_point):
             continue
         if best is None or len(mount_point) > best[0]:
@@ -85,7 +91,7 @@ STALE_TEMP_DIR_AGE_S = 24 * 60 * 60
 #: Every prefix a shipped sandbox is created under, so a sweep of a shared base
 #: (``SOURCE_CHECKOUT/.cache``) touches rebrew scratch and nothing else that
 #: happens to live there.  Declared rather than assumed: the DOSBox sandboxes
-#: keep short 8.3-safe prefixes (``msvc16-``) because the path is mounted as the
+#: keep short 8.3-safe prefixes (``delphi16-``) because the path is mounted as the
 #: DOSBox C: drive, so they cannot be renamed under a common prefix, and a
 #: sweep keyed on one prefix would never see the multi-GB dirs it exists to
 #: reclaim.  ``tests/test_temp_dir_prefixes.py`` pins every shipped caller to
@@ -94,8 +100,6 @@ _TEMP_DIR_PREFIXES: tuple[str, ...] = (
     "rebrew",
     "matcher_",
     "test_multi_",
-    "msvc16-",
-    "tc16-",
     "delphi16-",
 )
 
@@ -183,6 +187,17 @@ def sweep_stale_temp_dirs(
     """
     if now is None:
         now = time.time()
+    # A non-finite or negative threshold is not an age: NaN makes every
+    # comparison False and sweeps live sandboxes, and a large negative
+    # threshold does the same past the 1h tolerance floor below. Fall
+    # back to the default threshold instead of deleting today's work.
+    try:
+        _age_s = float(age_s)
+    except TypeError, ValueError, OverflowError:
+        _age_s = float(STALE_TEMP_DIR_AGE_S)
+    if not math.isfinite(_age_s) or _age_s < 0:
+        _age_s = float(STALE_TEMP_DIR_AGE_S)
+    age_s = _age_s
     # Forward NTP steps can age live sandboxes past age_s. Backward steps
     # understate age and can future-date touched. Require wall-clock age
     # beyond age_s plus the plausible step and reject future newest mtimes.
@@ -359,8 +374,9 @@ def remove_temp_dir(
     A container that has not released its mount yet makes the top-level
     dir non-removable ("Device or resource busy") even after its contents
     are gone; the short retry absorbs the unmount race so sandboxes do not
-    accumulate empty shells in their parent.  Raises :class:`OSError` when
-    the dir is still busy after *retries*.
+    accumulate empty shells in their parent.  Raises :class:`ValueError` when
+    *retries* is below 1, and :class:`OSError` when the dir is still busy
+    after *retries* attempts.
 
     *sleep* is the retry gap's only time source, the same seam
     :func:`rebrew.compiler.recompile_client.compile_source` takes: inject a stepper to

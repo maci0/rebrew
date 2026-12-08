@@ -4,6 +4,7 @@ import difflib
 import itertools
 import random
 from typing import Any
+lazy from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,6 +12,119 @@ from rapidfuzz.distance import LCSseq
 
 from rebrew.matcher import scoring
 from tools import bench_perf10_matcher as matcher_bench
+
+
+def test_main_refuses_current_row_with_unrecomputable_median(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    name = next(iter(matcher_bench.EXPECTED_DIGEST))
+
+    def fake_measure(wl: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "cpu_ns": {"median": 1, "samples": [10, 10, 10]},
+            "wall_ns": {"median": 1, "samples": [10, 10, 10]},
+            "output_sha256": matcher_bench.EXPECTED_DIGEST[name],
+        }
+
+    monkeypatch.setattr(
+        matcher_bench,
+        "WORKLOADS",
+        (lambda: {"name": name},),
+    )
+    monkeypatch.setattr(matcher_bench, "_measure", fake_measure)
+    with pytest.raises(SystemExit) as exc:
+        matcher_bench.main(["--json"])
+    assert exc.value.code == 2
+    assert "samples do not recompute its median" in capsys.readouterr().err
+
+
+def test_main_compare_exits_nonzero_on_planted_slowdown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Planted slowdown end to end: baseline tight at 1s, current row
+    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
+    # its verdicts to exit 0 would pass a doubled median unseen.
+    import hashlib
+    import json as _json
+    import platform as _platform
+    import sys
+
+    tight_old = [900_000_000, 1_000_000_000, 1_100_000_000]
+    tight_new = [1_900_000_000, 2_000_000_000, 2_100_000_000]
+
+    def fake_measure(wl: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "cpu_ns": {"median": 2_000_000_000, "samples": tight_new},
+            "wall_ns": {"median": 2_000_000_000, "samples": tight_new},
+            "child_cpu_ns": {"median": 0, "samples": [0] * len(tight_new)},
+            "output_sha256": matcher_bench.EXPECTED_DIGEST[wl["name"]],
+        }
+
+    monkeypatch.setattr(
+        matcher_bench,
+        "WORKLOADS",
+        tuple((lambda n=n: {"name": n}) for n in matcher_bench.EXPECTED_DIGEST),
+    )
+    monkeypatch.setattr(matcher_bench, "_measure", fake_measure)
+    own = Path(matcher_bench.__file__ or "")
+    fp = hashlib.sha256()
+    fp.update(own.read_bytes())
+    fp.update(own.with_name("bench_hotpaths.py").read_bytes())
+
+    def _old(digest: str) -> dict[str, Any]:
+        return {
+            "cpu_ns": {"median": 1_000_000_000, "samples": tight_old},
+            "wall_ns": {"median": 1_000_000_000, "samples": tight_old},
+            "child_cpu_ns": {"median": 0, "samples": [0] * len(tight_old)},
+            "output_sha256": digest,
+        }
+
+    baseline = {
+        "benchmark_sha256": fp.hexdigest(),
+        "build_mode": matcher_bench.BUILD_MODE,
+        "native_threads": 1,
+        "hash_randomization": matcher_bench.HASH_RANDOMIZATION,
+        "hash_seed": matcher_bench.HASH_SEED,
+        "child_cpu_counted": matcher_bench._child_cpu_counted(),
+        "clock": matcher_bench.CLOCK,
+        "platform": _platform.platform(),
+        "python": sys.version,
+        "workloads": {
+            wl_name: _old(digest) for wl_name, digest in matcher_bench.EXPECTED_DIGEST.items()
+        },
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(_json.dumps(baseline), encoding="utf-8")
+    assert matcher_bench.main(["--compare", str(report)]) == 1
+
+
+def test_score_candidate_workload_never_builds_register_mask_plans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The workload's cache_state used to claim warm-up fills the register-mask
+    # plan memo, but score_candidate's heuristic path never calls it (that
+    # memo belongs to diff_functions): a reader discounted plan builds the
+    # timed samples never paid, and a future change routing this path
+    # through the memo would time warm hits under the old claim unnoticed.
+    calls = {"plan": 0, "insn": 0}
+    orig_plan = scoring._register_mask_plan
+    orig_insn = scoring._register_mask_insn
+
+    def counting_plan(*args: Any, **kwargs: Any) -> Any:
+        calls["plan"] += 1
+        return orig_plan(*args, **kwargs)
+
+    def counting_insn(*args: Any, **kwargs: Any) -> Any:
+        calls["insn"] += 1
+        return orig_insn(*args, **kwargs)
+
+    monkeypatch.setattr(scoring, "_register_mask_plan", counting_plan)
+    monkeypatch.setattr(scoring, "_register_mask_insn", counting_insn)
+    wl = matcher_bench._workload_score_candidate()
+    wl["run"]()
+    assert calls == {"plan": 0, "insn": 0}
+    assert "never builds register-mask" in wl["cache_state"]
+
 
 _Sig = dict[str, Any]
 
@@ -128,10 +242,8 @@ def _old_score_matrix(sigs_a: list[_Sig], sigs_b: list[_Sig]) -> np.ndarray:
     cb = np.array([s["calls"] for s in sigs_b], dtype=float)[None, :]
     ba = np.array([s["branches"] for s in sigs_a], dtype=float)[:, None]
     bb = np.array([s["branches"] for s in sigs_b], dtype=float)[None, :]
-    scores: np.ndarray = np.round(
-        0.6 * cos * 100.0 + 0.2 * _pair_ratio(ca, cb) * 100.0 + 0.2 * _pair_ratio(ba, bb) * 100.0,
-        6,
-    )
+    raw = 0.6 * cos * 100.0 + 0.2 * _pair_ratio(ca, cb) * 100.0 + 0.2 * _pair_ratio(ba, bb) * 100.0
+    scores: np.ndarray = np.floor(np.round(raw * 10**6, 6)) / 10**6
     return scores
 
 
@@ -221,6 +333,69 @@ class TestMatcherBenchmarkWindow:
         assert state["inside"] == 0, "digest ran inside timed window"
         assert state["outside"] == 4  # first + 3 timed, after timing
 
+    def test_emptied_timed_result_fails_work_check(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Per-run verify must refuse a timed run returning an emptied result.
+        calls = {"n": 0}
+
+        def run_emptied() -> Any:
+            calls["n"] += 1
+            return {"v": [1, 2, 3]} if calls["n"] <= 1 else {"v": []}
+
+        def verify_work(result: Any) -> None:
+            assert result["v"] == [1, 2, 3], "timed run did no work"
+
+        monkeypatch.setattr(matcher_bench, "SAMPLES", 2)
+        monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
+        monkeypatch.setattr(matcher_bench, "EXPECTED_DIGEST", {"wl": ""})
+        with pytest.raises(AssertionError, match="did no work"):
+            matcher_bench._measure(
+                {
+                    "name": "wl",
+                    "run": run_emptied,
+                    "verify": verify_work,
+                    "dimensions": {},
+                    "cache_state": "x",
+                }
+            )
+
+    def test_pinned_digests_match_real_workloads(self) -> None:
+        # The pinned digests are the no-op proof for the timed kernels. The
+        # suite otherwise stubs EXPECTED_DIGEST to "", so a semantics change
+        # (or a stale pin) left the runner crashing on assert with no test
+        # noticing: every real invocation failed before timing anything.
+        for build in matcher_bench.WORKLOADS:
+            wl = build()
+            result = wl["run"]()
+            wl["verify"](result)
+            assert (
+                matcher_bench._canonical_digest(result) == matcher_bench.EXPECTED_DIGEST[wl["name"]]
+            ), wl["name"]
+
+    def test_canned_timed_result_still_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Canned identical result on every run: repeats compared to the
+        # first run matched, so the shortcut passed. Pinning timed
+        # repeats to EXPECTED_DIGEST refuses a canned shape.
+        def run() -> Any:
+            return {"v": [9, 9, 9]}
+
+        monkeypatch.setattr(matcher_bench, "SAMPLES", 2)
+        monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
+        monkeypatch.setattr(
+            matcher_bench,
+            "EXPECTED_DIGEST",
+            {"wl": matcher_bench._canonical_digest({"v": [1, 2, 3]})},
+        )
+        with pytest.raises(AssertionError, match="result digest"):
+            matcher_bench._measure(
+                {
+                    "name": "wl",
+                    "run": run,
+                    "verify": lambda _r: None,
+                    "dimensions": {},
+                    "cache_state": "x",
+                }
+            )
+
     def test_changed_timed_result_still_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = {"n": 0}
 
@@ -231,7 +406,7 @@ class TestMatcherBenchmarkWindow:
         monkeypatch.setattr(matcher_bench, "SAMPLES", 2)
         monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
         monkeypatch.setattr(matcher_bench, "EXPECTED_DIGEST", {"wl": ""})
-        with pytest.raises(AssertionError, match="result changed between runs"):
+        with pytest.raises(AssertionError, match="timed result digest"):
             matcher_bench._measure(
                 {
                     "name": "wl",

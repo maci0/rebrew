@@ -29,10 +29,13 @@ for name, spec in sorted(TOOLCHAINS.items()):
 ```
 
 `TOOLCHAINS` maps profile names to `ToolchainSpec` objects. A nonempty
-`spec.withdrawn` explains why compiling with that profile raises
-`CompilerNotOffered` with `error_code="compiler_withdrawn"`.
+`spec.withdrawn` explains why a compile with that profile is refused
+before anything is sent: `compile_and_compare` returns it as
+`CompilerNotOffered` with `error_code="compiler_withdrawn"`, and the
+direct container runner raises it wrapped as a `ToolchainError`.
 
-`list_toolchains()` returns one dictionary per profile, including `origin`.
+`list_toolchains()` returns one dictionary per profile, including `origin`
+and `withdrawn` (`None` when offered, else the reason string).
 Each row repeats the same Docker availability flag under `docker`.
 `rebrew toolchain list --json` returns this shape (the default page is every
 row; `--offset`/`--limit`/`--fields` page and project it, and `items` and
@@ -92,7 +95,9 @@ and a serialized error leaves it out.
 
 Pass an HTTP client to test without contacting the service. Both
 `HttpClient` protocols use `post` and `get`.
-`rebrew.compiler.recompile_client` declares explicit request keywords, while
+`rebrew.compiler.recompile_client` declares explicit request keywords
+(`post(url, *, json=…, headers=…, follow_redirects=…)` and
+`get(url, *, headers=…, follow_redirects=…, timeout=…)`), while
 `rebrew.decompme` accepts `**kwargs`. A test double with `**kwargs` can implement
 both signatures.
 
@@ -107,7 +112,7 @@ from rebrew.compiler.recompile_client import compile_source
 
 
 class _Reply:
-    """Satisfies rebrew.compiler.recompile_client.HttpResponse."""
+    """Satisfies both HttpResponse protocols (including decompme's close())."""
 
     def __init__(self, status_code, *, json_body=None, content=b"", text="", headers=None):
         self.status_code = status_code
@@ -120,6 +125,9 @@ class _Reply:
         if self._json is None:
             raise ValueError("not json")
         return self._json
+
+    def close(self):
+        pass
 
 
 class FakeService:
@@ -162,22 +170,27 @@ that response too. `accepts_include_bundles()` checks the same capability.
 `GET /api/v1/compilers` and returns `None` for an unsupported listing.
 The compiler itself can still be refused with `compiler_not_installed`.
 
-`rebrew.decompme.upload_scratch` accepts a test client and a retry count.
-Build its `data` and `files` mappings with `build_scratch_payload`.
+`upload_scratch` itself needs only `post`; its protocol also declares `get`
+for `verify_compiler`.
+Build its `data` and `files` mappings with `rebrew.decompme.build_scratch_payload`.
 Invalid mappings fail validation before a request. Connect-stage errors
 and HTTP 408, 425, 429, or 503 may retry. Read timeouts and HTTP 500,
 502, or 504 are final because the first request may have created a scratch.
 
 For the ReVa MCP transport in `rebrew.ghidra`, supply an `McpHttpClient`
-with `post(url, **kwargs)` and `delete(url, **kwargs)`. These methods receive
-the JSON-RPC body, session headers, or timeout as needed. The client uses
-`delete` to end the session. Its `McpResponse` must provide `status_code`,
-`headers`, `text`, `json()`, and `raise_for_status()`.
+with `post(url, *, json=…, headers=…, timeout=…)`, `delete(url, *, headers=…,
+timeout=…)`, and `stream(method, url, *, json=…, headers=…, timeout=…)` for
+streamed replies. These methods receive the JSON-RPC body, session headers,
+or timeout as needed. The client uses `delete` to end the session; a stand-in
+without `stream` keeps working (the capped reader falls back to the buffered
+`post` reply). Its `McpResponse` must provide `status_code`, `headers`,
+`text`, `json()`, `raise_for_status()`, and `iter_bytes()`.
 
-To adapt the `FakeService` example above, add `delete` to the client and
-`raise_for_status()` to its reply. MCP and remote compilation
-call `close()` on replies that provide it. The decomp.me reply protocol
-requires `close()`.
+To adapt the `FakeService` example above, add `delete` (and optionally
+`stream`) to the client and `raise_for_status()` and `iter_bytes()` to its
+reply. MCP and remote compilation call `close()` only on replies that provide
+it (`close_response` probes for it). The decomp.me reply protocol requires
+`close()`.
 
 ## Retained snapshots and worker servers
 
@@ -237,11 +250,15 @@ the caller leaves). *answer* answers every `POST /<name>`: called with *config*,
 the name and the body, it returns `(status, reply bytes)`. *ops* is the names it
 serves: they bound the per-op metrics (`op="/<name>"`, any other name
 `/unknown`) and the server span names. `ops` and `answer` default to Rebrew's
-op table and dispatcher. An authenticated `GET` or `HEAD` on
-`/health` and `/metrics` returns 200; other methods on those paths return 405.
-A non-POST request to a served op returns 405 `Allow: POST`; any other path
-returns 404 `unknown-op`. This fragment uses the caller's token,
-workspace, filestore, operation table, and dispatcher.
+op table and dispatcher. Every routed request needs the bearer token first
+(after the Host allow-list): an unauthenticated `GET`/`HEAD` probe, `POST` op
+or unknown path answers 401 (429 when throttled), so no status reveals method
+or op existence before auth. Authenticated `GET` or `HEAD` on `/health`
+answers 200 (503 while draining) and on `/metrics` 200; other methods on
+those paths answer 405 `Allow: GET, HEAD`. A non-POST request to a served op
+returns 405 `Allow: POST`; any other path returns 404 `unknown-op`. This
+fragment uses the caller's token, workspace, filestore, operation table, and
+dispatcher.
 
 ```python
 import signal
@@ -249,7 +266,9 @@ import signal
 from rebrew.ops import OpsServer, WorkerConfig
 
 config = WorkerConfig(filestore=filestore, workspace=workspace)
-server = OpsServer(("127.0.0.1", 0), config, token, 4, ops=ENGINE_OPS, answer=engine_dispatcher)
+server = OpsServer(
+    ("127.0.0.1", 0), config, token, 4, ops={"engine.example"}, answer=engine_dispatcher
+)
 signal.signal(signal.SIGTERM, lambda _signum, _frame: server.request_stop())
 try:
     server.serve_forever()
@@ -269,7 +288,9 @@ An engine exports its server's spans with `rebrew.telemetry.configure(endpoint,
 service, version)`: it starts posting finished spans to the OTLP/HTTP collector at
 *endpoint* (`<endpoint>/v1/traces`) under the service name and version, raises
 `ValueError` for an endpoint that is not an `http(s)` URL with a host and without
-credentials, and returns the shutdown to call when the server stops. Without it
+credentials, or that is plain `http` to a host other than loopback while
+`REBREW_OTLP_ALLOW_HTTP` is unset (with it set to `1` such an endpoint is taken
+and one warning naming it is logged), and returns the shutdown to call when the server stops. Without it
 the server's spans still continue the caller's `traceparent`, and nothing is
 exported. These are the only telemetry names an engine uses.
 

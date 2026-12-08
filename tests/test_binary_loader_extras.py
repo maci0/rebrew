@@ -248,6 +248,12 @@ class TestLoadElf:
         )
         info = bl._load_elf(elf, Path("/tmp/x"))
         assert not [name for name in info.sections if name.startswith("SEG")]
+        # Sole negative check passes if _load_elf drops every section or
+        # invents a zero-size code region: no SEG and no .text alias may
+        # appear for a zero-physical-size segment (sibling test: non-zero
+        # exec segment yields SEG0 + .text alias with its va/size).
+        assert ".text" not in info.sections
+        assert info.text_size == 0
 
     def test_load_segment_image_base(self) -> None:
         elf = SimpleNamespace(
@@ -382,6 +388,28 @@ class TestBinaryInfoData:
         )
         monkeypatch.setattr(binary_model, "MAX_BINARY_SIZE", 4)  # 16-byte file exceeds 4
         with pytest.raises(ValueError, match="too large"):
+            _ = info.data
+
+    def test_oversized_message_ceiling_never_rounds_below_cap(self, tmp_path: Path) -> None:
+        from rebrew.formats import binary_model
+        from rebrew.utils import BYTES_PER_MIB
+
+        # A file half a MiB past the cap: ``:.0f`` round-half-even read it
+        # back as the cap itself ("512 MiB" for a >512 MiB file).
+        f = tmp_path / "big.bin"
+        payload = binary_model.MAX_BINARY_SIZE + BYTES_PER_MIB // 2
+        with f.open("wb") as fh:
+            fh.truncate(payload)  # sparse: no real writes
+        info = binary_model.BinaryInfo(
+            path=f,
+            format="raw",
+            image_base=0,
+            text_va=0,
+            text_size=0,
+            text_raw_offset=0,
+            sections={},
+        )
+        with pytest.raises(ValueError, match=r"\(513 MiB\)"):
             _ = info.data
 
 

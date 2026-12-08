@@ -74,7 +74,7 @@ class TestLoadMacho:
                 ),
             ],
         )
-        info = bl._load_macho(macho, tmp_path / "x")  # type: ignore[arg-type]
+        info = bl._load_macho(macho, tmp_path / "x")  # ty: ignore[invalid-argument-type]
         assert info.format == "macho"
         assert info.image_base == 0x1000
         assert info.text_va == 0x1000
@@ -93,7 +93,7 @@ class TestLoadMacho:
                 )
             ],
         )
-        info = bl._load_macho(macho, tmp_path / "x")  # type: ignore[arg-type]
+        info = bl._load_macho(macho, tmp_path / "x")  # ty: ignore[invalid-argument-type]
         assert info.text_size == 0
 
 
@@ -145,7 +145,10 @@ class TestDetectSourceLanguage:
         return f
 
     def _patch_lief(self, monkeypatch: pytest.MonkeyPatch, fake: object) -> None:
-        monkeypatch.setattr(bl.lief, "parse", lambda *a, **k: fake)
+        import lief
+
+        monkeypatch.setattr(lief, "parse", lambda *a, **k: fake)
+        monkeypatch.setattr(bl, "lief", lief, raising=False)
 
     def test_missing_file(self, tmp_path: Path) -> None:
         assert bl.detect_source_language(tmp_path / "nope") == ("C", ".c")
@@ -158,7 +161,10 @@ class TestDetectSourceLanguage:
         def _boom(*a: object, **k: object) -> object:
             raise OSError("bad")
 
-        monkeypatch.setattr(bl.lief, "parse", _boom)
+        import lief
+
+        monkeypatch.setattr(lief, "parse", _boom)
+        monkeypatch.setattr(bl, "lief", lief, raising=False)
         assert bl.detect_source_language(self._bin(tmp_path)) == ("C", ".c")
 
     @pytest.mark.parametrize(

@@ -15,6 +15,7 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    print_report,
     require_config,
 )
 
@@ -86,12 +87,11 @@ def check(
     from rebrew.c_syntax.type_metadata import check_types
     from rebrew.c_syntax.types import check_struct, parse_structs
     from rebrew.source.discovery import iter_sources
+    from rebrew.utils import read_source_text
 
     declared: dict[str, Any] = {}
     for src in iter_sources(cfg.reversed_dir, cfg):
         try:
-            from rebrew.utils import read_source_text
-
             text = read_source_text(src)[0]
         except OSError as exc:
             logging.getLogger(__name__).warning("skipping unreadable source %s: %s", src, exc)
@@ -379,10 +379,7 @@ def contracts_cmd(
         report = audit_contracts(cfg, name=name, use_image_headers=image_headers)
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    if json_output:
-        json_print(report)
-    else:
-        console.print(report)
+    print_report(report, json_output=json_output)
     if report["unknown"] or any(f["severity"] == "error" for f in report["findings"]):
         raise typer.Exit(code=EXIT_MISMATCH)
 
@@ -437,10 +434,7 @@ def reconcile_cmd(
         )
     except (OSError, ValueError, RenameError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    if json_output:
-        json_print(report)
-    else:
-        console.print(report)
+    print_report(report, json_output=json_output)
 
 
 if __name__ == "__main__":

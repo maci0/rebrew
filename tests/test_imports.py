@@ -99,7 +99,7 @@ class TestParseImportTable:
         # IAT slots land right after the stub code inside .text.
         assert "MessageBoxA" in table.values()
         assert "GetProcAddress" in table.values()
-        assert len(table) >= 2, "expected at least the two named imports"
+        assert len(table) == 2, table
         for va in table:
             assert va >= IMAGE_BASE
 
@@ -767,7 +767,7 @@ def _ne_with_modules(tmp_path: Path, modules: list[str]) -> Path:
     struct.pack_into("<H", raw, 0x100 + 0x04, 0)  # entry table offset
     struct.pack_into("<H", raw, 0x100 + 0x06, 0)  # entry table length
     modtab = bytearray()
-    for i, _m in enumerate(modules):
+    for i in range(len(modules)):
         off = sum(1 + len(x) for x in modules[:i])
         modtab += struct.pack("<H", off)
     p = tmp_path / "app.ne"
@@ -1140,12 +1140,14 @@ class TestParseFailureIsNotMemoized:
         old = target.stat()
         # The cache key leans on ctime_ns to catch this rewrite; on filesystems
         # with coarse ctime ticks a rewrite in the same tick is indistinguishable
-        # from no rewrite. Wait for the tick to advance, else skip explicitly.
-        for _ in range(500):
+        # from no rewrite. Sleep *between* utimes (not after an unchanged stat
+        # in the same tick, which spins 500x in one tick then skips): each
+        # iteration crosses a tick boundary before touching the file again.
+        for _ in range(50):
+            time.sleep(0.02)
             os.utime(target, None)
             if target.stat().st_ctime_ns != old.st_ctime_ns:
                 break
-            time.sleep(0.01)
         else:
             pytest.skip("filesystem ctime_ns does not advance")
         target.write_bytes(b"MZ" + b"\x01" * 64)

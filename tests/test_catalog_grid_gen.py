@@ -716,7 +716,7 @@ class TestUnannotatedBoundaries:
 
         size = 0x100
         blob = bytearray(b"\xcc" * size)
-        # fn_a (annotated, 0x0-0x40) | fcn_mid (unannotated, 0x40-0x60) | fn_b (annotated, 0x60-0x80)
+        # fn_a block (annotated, 0x0-0x40), fcn_mid block (unannotated, 0x40-0x60), fn_b block (annotated, 0x60-0x80)
         blob[0x00:0x08] = b"\x55\x8b\xec\x5d\xc3\xcc\xcc\xcc"
         blob[0x40:0x48] = b"\x55\x8b\xec\x5d\xc3\xcc\xcc\xcc"
         blob[0x60:0x68] = b"\x55\x8b\xec\x5d\xc3\xcc\xcc\xcc"

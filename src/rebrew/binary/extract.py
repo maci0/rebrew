@@ -34,7 +34,7 @@ lazy from rebrew.catalog import cached_function_list, scan_reversed_dir
 lazy from rebrew.config import ProjectConfig, inventory_path_for
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, try_parse_int
 
 log = logging.getLogger(__name__)
 
@@ -67,10 +67,17 @@ def load_functions(cfg: ProjectConfig) -> list[dict[str, int | str]]:
             f"No function inventory at {inv} — run `rebrew intake` or "
             "`rebrew binary functions` first"
         )
-    return [
-        {"va": int(fn["va"]), "size": int(fn["size"]), "name": str(fn["name"])}
-        for fn in cached_function_list(cfg)
-    ]
+    functions: list[dict[str, int | str]] = []
+    for fn in cached_function_list(cfg):
+        # try_parse_int, not bare int(): a hand-edited float size (12.9)
+        # must fail loudly instead of truncating to a 12-byte extent, and
+        # a bool is not a VA/size.
+        va = try_parse_int(fn["va"])
+        size = try_parse_int(fn["size"])
+        if va is None or size is None:
+            raise ValueError(f"malformed function inventory entry: {fn!r}")
+        functions.append({"va": va, "size": size, "name": str(fn["name"])})
+    return functions
 
 
 # ---------------------------------------------------------------------------
@@ -290,8 +297,10 @@ def _setup_candidates(
 
     candidates: list[tuple[int, int, str]] = []
     for fn in funcs:
-        va = int(fn["va"])
-        size = int(fn["size"])
+        va = try_parse_int(fn["va"])
+        size = try_parse_int(fn["size"])
+        if va is None or size is None:
+            error_exit("malformed function inventory entry", json_mode=json_output)
         name = str(fn["name"])
 
         if va in reversed_vas:
@@ -301,7 +310,7 @@ def _setup_candidates(
 
         candidates.append((va, size, name))
 
-    candidates.sort(key=lambda x: x[1])  # Sort by size
+    candidates.sort(key=lambda x: x[1])
     return cfg, candidates, exe_path
 
 

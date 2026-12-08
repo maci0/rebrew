@@ -9,6 +9,7 @@ lazy from typing import Any
 lazy from rebrew.c_syntax.parser import parse_c_source
 lazy from rebrew.source.guard_context import guard_contexts
 lazy from rebrew.source.layout import mask_for_parse, source_layout, span_extent
+lazy from rebrew.utils import file_bytes_equal, resolved_path
 
 _SIMPLE_OPEN = re.compile(r"\s*#\s*ifn?def\s+[A-Za-z_]\w*\s*")
 _SIMPLE_CLOSE = re.compile(r"\s*#\s*endif\s*")
@@ -41,7 +42,9 @@ def prepare_guarded_inputs(
     report = guard_contexts(list(readings))
     definitions_by_file: dict[Path, list[dict[str, Any]]] = {}
     for _item in report["definitions"]:
-        definitions_by_file.setdefault(Path(_item["file"]).resolve(), []).append(_item)
+        # resolved_path memoizes on lstat identity; bare resolve() re-walks
+        # every component for each guarded source.
+        definitions_by_file.setdefault(resolved_path(Path(_item["file"])), []).append(_item)
     if report["declaration_conflicts"]:
         raise ValueError("guarded interleave has incompatible or unassessed declarations")
     masks: dict[Path, str] = {}
@@ -64,7 +67,7 @@ def prepare_guarded_inputs(
     newline_styles = set()
     for path, (text, _encoding) in readings.items():
         raw = text.encode("utf-8")
-        if raw != path.read_bytes():
+        if not file_bytes_equal(path, raw):
             raise ValueError(f"{path}: guarded interleave requires exact UTF-8 source")
         if b"\r" in raw.replace(b"\r\n", b"") or (
             b"\r\n" in raw and b"\n" in raw.replace(b"\r\n", b"")
@@ -138,7 +141,7 @@ def prepare_guarded_inputs(
                     explicit_conventions[name] = modifier.group().decode("ascii")
                 continue
             pending_nodes.extend(node.named_children)
-        rows = definitions_by_file.get(path.resolve(), [])
+        rows = definitions_by_file.get(resolved_path(path), [])
         chains = {tuple(g["directive"] for g in item["guards"]) for item in rows}
         if len(chains) != 1 or len(next(iter(chains))) > 1:
             raise ValueError(f"{path}: nested or differing guard groups require manual review")
@@ -331,6 +334,7 @@ def interleave_guarded(
         raise ValueError("guarded interleave requires identical nonempty target participation")
     pieces: dict[str, Any] = {}
     guards: dict[str, tuple[str, str]] = {}
+    prior_row_sets: dict[str, set[Any]] = {}
     for layout in layouts:
         if layout.stores:
             raise ValueError("guarded interleave cannot move file-scope storage")
@@ -339,16 +343,19 @@ def interleave_guarded(
                 raise ValueError(f"{piece.name}: guarded interleave requires an active binding")
             if piece.name in pieces:
                 prior = pieces[piece.name]
+                prior_row_set = prior_row_sets[piece.name]
                 if (
                     not shared
                     or prior.norm != piece.norm
                     or guards[piece.name] != wrappers[layout.rel]
                 ):
                     raise ValueError(f"{piece.name}: duplicate or differently guarded definitions")
-                prior.rows.extend(row for row in piece.rows if row not in prior.rows)
+                prior.rows.extend(row for row in piece.rows if row not in prior_row_set)
+                prior_row_set.update(piece.rows)
             else:
                 pieces[piece.name] = piece
                 guards[piece.name] = wrappers[layout.rel]
+                prior_row_sets[piece.name] = set(piece.rows)
     graph: dict[str, set[str]] = {name: set() for name in pieces}
     modules: dict[str, list[tuple[int, str]]] = {}
     for name, piece in pieces.items():

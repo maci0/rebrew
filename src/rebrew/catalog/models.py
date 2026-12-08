@@ -20,8 +20,12 @@ _LINE_BREAK_OR_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 def function_name_problem(name: str) -> str | None:
     """Why *name* cannot be a function name, or ``None`` when it can."""
+    if not name:
+        return None
     if len(name) > MAX_FUNCTION_NAME_CHARS:
         return f"longer than {MAX_FUNCTION_NAME_CHARS} characters"
+    if name.isascii() and name.isprintable():
+        return None
     if _LINE_BREAK_OR_CONTROL_RE.search(name):
         return "with a control character or line break"
     return None
@@ -94,15 +98,19 @@ class FunctionEntry:
         size = d.get("size")
         if va is None or size is None:
             raise ValueError(f"FunctionEntry dict must contain 'va' and 'size': got {sorted(d)}")
-        va = _parse_int(va)
-        size = _parse_int(size)
+        if type(va) is not int:
+            va = _parse_int(va)
+        if type(size) is not int:
+            size = _parse_int(size)
         if va < 0 or size < 0:
             raise ValueError("FunctionEntry va and size must be non-negative")
+        raw_name = d.get("name") or d.get("ghidra_name") or d.get("tool_name", "")
+        raw_tool = d.get("tool_name") or d.get("ghidra_name", "")
         return cls(
             va=va,
             size=size,
-            name=_coerce_str(d.get("name") or d.get("ghidra_name") or d.get("tool_name", "")),
-            tool_name=_coerce_str(d.get("tool_name") or d.get("ghidra_name", "")),
+            name=raw_name if isinstance(raw_name, str) else "",
+            tool_name=raw_tool if isinstance(raw_tool, str) else "",
         )
 
 

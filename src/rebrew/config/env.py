@@ -20,6 +20,7 @@ from rebrew.config.constants import (
     DEFAULT_LLM_TIMEOUT,
     ENV_DISPLAY_RE,
     GHIDRA_MCP_ENDPOINT_ENV,
+    HOSTNAME_RE,
     KEY_CONTROL_RE,
     KUNA_SPECS_ENV,
     LLM_PROJECT_ENDPOINT_TRUST_ENV,
@@ -29,11 +30,13 @@ from rebrew.config.constants import (
     MAX_OPS_CONCURRENCY,
     MAX_OPS_DOWNLOAD_BYTES,
     MIN_LLM_TIMEOUT,
+    OTLP_ALLOW_HTTP_ENV,
     OTLP_ENDPOINT_ENV,
     REBREW_FLIRT_SIGS_DIR_ENV,
     REBREW_PROJECTS_ROOT_ENV,
     REBREW_SKILLS_DIR_ENV,
     RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV,
+    SHA256_HEX_RE,
     STRICT_REPLIES_ENV,
     TOOLCHAIN_OVERLAY_ENV,
     XVFB_DISPLAY_ENV,
@@ -72,6 +75,7 @@ def validate_http_url(value: str, field_name: str) -> str:
 
 
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+_ALLOWED_HOST_RE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?")
 _UNPINNED_MODELS = frozenset({"latest", "auto", "default"})
 
 
@@ -290,8 +294,14 @@ def warn_env_dir(name: str, raw: str) -> None:
         config_warn(str(exc))
 
 
-def _check_env_absolute_path(raw: str, *, name: str) -> None:
-    """Raise when present empty-able *raw* is not an absolute path after ``~`` expansion."""
+def check_env_absolute_path(raw: str, *, name: str) -> None:
+    """Raise when the knob *name* holds a relative path after ``~`` expansion.
+
+    Blank is valid. Nothing on disk is checked: a file the consumer creates
+    later and an executable a job spawns later both pass. A relative value
+    would resolve against whatever cwd the reader runs in, so it is refused
+    here, where ``rebrew cfg effective`` reports it, instead of at first use.
+    """
     value = raw.strip()
     if not value:
         return
@@ -307,16 +317,6 @@ def _check_env_existing_path(raw: str, *, name: str, is_dir: bool, message: str)
     path = Path(value).expanduser()
     if not path.is_absolute() or not (path.is_dir() if is_dir else path.is_file()):
         raise ConfigError(f"{name}={value!r} {message}")
-
-
-check_env_file_path = _check_env_absolute_path
-check_env_file_path.__doc__ = """Raise when present *raw* is not an absolute file path.
-
-The parent need not exist yet: the consumer writes the file at exit,
-creating it. A relative value would resolve against whatever cwd the
-child happens to run in, so it is refused here instead of failing the
-write at exit.
-"""
 
 
 def check_env_display(raw: str) -> None:
@@ -342,7 +342,7 @@ def check_env_insecure_cluster_host(raw: str) -> None:
         return
     if (
         len(value) > 253
-        or not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?", value)
+        or not HOSTNAME_RE.fullmatch(value)
         or ".." in value
         or not value.endswith((".svc", ".svc.cluster.local"))
     ):
@@ -524,20 +524,12 @@ def check_env_managed_compilers(raw: str) -> None:
         raise ConfigError(f"REBREW_MANAGED_COMPILERS={value!r} must list at least one compiler")
 
 
-check_env_absolute_executable = _check_env_absolute_path
-check_env_absolute_executable.__doc__ = """Require an absolute executable path after expanding ``~``.
-
-Blank input is valid. The Go owner's executable settings are checked here
-so ``rebrew cfg effective`` can flag a relative path before a job spawns.
-"""
-
-
 def check_env_job_docker_image(raw: str) -> None:
     """Raise when ``REBREW_JOB_DOCKER_IMAGE`` is not a sha256-pinned id."""
     value = raw.strip()
     if not value:
         return
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", value):
+    if not value.startswith("sha256:") or not SHA256_HEX_RE.fullmatch(value[7:]):
         raise ConfigError(
             f"REBREW_JOB_DOCKER_IMAGE={value!r} must be a sha256: image id "
             "(sha256: followed by 64 lowercase hex digits)"
@@ -664,7 +656,7 @@ def check_env_remote_compiles_ledger(raw: str) -> None:
     remote compile of a child command (opened without ``O_CREAT``); a relative
     value resolves against the child's cwd and fails on the first compile.
     """
-    check_env_file_path(raw, name="REBREW_REMOTE_COMPILES")
+    check_env_absolute_path(raw, name="REBREW_REMOTE_COMPILES")
 
 
 def check_env_recompile_attribution(raw: str) -> None:
@@ -708,7 +700,7 @@ def check_env_ops_allowed_hosts(raw: str) -> None:
 
     for item in raw.split(","):
         item = item.strip()
-        if item and not re.fullmatch(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?", fold_host(item)):
+        if item and not _ALLOWED_HOST_RE.fullmatch(fold_host(item)):
             raise ConfigError(
                 "REBREW_OPS_ALLOWED_HOSTS must contain exact DNS names and optional ports"
             )
@@ -799,7 +791,7 @@ def check_env_xvfb_auth(raw: str) -> None:
     silently orphaning the server it was meant to identify.  Blank is
     valid: no auth file is recorded.
     """
-    _check_env_absolute_path(raw, name="REBREW_XVFB_AUTH")
+    check_env_absolute_path(raw, name="REBREW_XVFB_AUTH")
 
 
 def check_env_wineprefix(raw: str) -> None:
@@ -809,7 +801,7 @@ def check_env_wineprefix(raw: str) -> None:
     reach ``docker -v`` as a named volume instead of a bind mount, so the
     value is only ever usable as an absolute path.
     """
-    _check_env_absolute_path(raw, name="REBREW_WINEPREFIX")
+    check_env_absolute_path(raw, name="REBREW_WINEPREFIX")
 
 
 PE_RUNNERS = ("wine", "wibo", "zine")
@@ -842,10 +834,17 @@ def pe_runner_override() -> str:
 
 
 def source_date_epoch() -> str | None:
-    """Validated UTC build epoch, or None when the caller leaves real time enabled."""
+    """Validated UTC build epoch, or None when the caller leaves real time enabled.
+
+    Returns the canonical spelling (leading-zero padding stripped): the
+    validator accepts ``printf %013d`` padding of any length, but consumers
+    call ``int()`` on the result, which rejects strings past
+    ``sys.get_int_max_str_digits()`` counting the padding.
+    """
     raw = os.environ.get("SOURCE_DATE_EPOCH")
     if raw is not None:
         check_env_source_date_epoch(raw)
+        raw = raw.lstrip("0") or "0"
     return raw
 
 
@@ -900,56 +899,39 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
     from rebrew.compiler.toolchain_paths import TOOLCHAINS_DIR_ENV
     from rebrew.utils import container_oci_runtime, container_runtime
 
-    def _wine_headless(raw: str) -> None:
-        parse_env_bool("REBREW_WINE_HEADLESS", raw, default=True)
+    def _bool_parser(name: str, *, default: bool) -> Callable[[str], None]:
+        def _parse(raw: str) -> None:
+            parse_env_bool(name, raw, default=default)
 
-    def _log_level(raw: str) -> None:
-        parse_env_log_level(raw, default=DEFAULT_LOG_LEVEL)
-
-    def _project_endpoint_trust(raw: str) -> None:
-        parse_env_bool(LLM_PROJECT_ENDPOINT_TRUST_ENV, raw, default=False)
-
-    def _recompile_project_endpoint_trust(raw: str) -> None:
-        parse_env_bool(RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV, raw, default=False)
+        return _parse
 
     def _decompme_api(raw: str) -> None:
-        if raw.strip():
-            validate_http_url(raw, DECOMPME_API_ENV)
+        validate_http_url(raw, DECOMPME_API_ENV)
 
     def _otlp_endpoint(raw: str) -> None:
-        if raw.strip():
-            validate_http_url(raw, OTLP_ENDPOINT_ENV)
-
-    def _allow_private_download(raw: str) -> None:
-        parse_env_bool(ALLOW_PRIVATE_DOWNLOAD_ENV, raw, default=False)
+        validate_http_url(raw, OTLP_ENDPOINT_ENV)
 
     def _recompile_url(raw: str) -> None:
-        if raw.strip():
-            validate_http_url(raw, "REBREW_RECOMPILE_URL")
+        validate_http_url(raw, "REBREW_RECOMPILE_URL")
 
     def _llm_endpoint(raw: str) -> None:
-        if raw.strip():
-            validate_http_url(raw, "REBREW_LLM_ENDPOINT")
+        validate_http_url(raw, "REBREW_LLM_ENDPOINT")
 
     def _llm_model(raw: str) -> None:
         if raw.strip():
             validate_llm_model(raw.strip())
 
     def _ghidra_endpoint(raw: str) -> None:
-        if raw.strip():
-            validate_http_url(raw, GHIDRA_MCP_ENDPOINT_ENV)
-
-    def _strict_replies(raw: str) -> None:
-        parse_env_bool(STRICT_REPLIES_ENV, raw, default=False)
-
-    def _worker_address_comments(raw: str) -> None:
-        parse_env_bool("REBREW_WORKER_ADDRESS_COMMENTS", raw, default=False)
+        validate_http_url(raw, GHIDRA_MCP_ENDPOINT_ENV)
 
     return (
-        (ALLOW_PRIVATE_DOWNLOAD_ENV, _allow_private_download),
+        (ALLOW_PRIVATE_DOWNLOAD_ENV, _bool_parser(ALLOW_PRIVATE_DOWNLOAD_ENV, default=False)),
         (GHIDRA_MCP_ENDPOINT_ENV, _ghidra_endpoint),
-        (STRICT_REPLIES_ENV, _strict_replies),
-        ("REBREW_WORKER_ADDRESS_COMMENTS", _worker_address_comments),
+        (STRICT_REPLIES_ENV, _bool_parser(STRICT_REPLIES_ENV, default=False)),
+        (
+            "REBREW_WORKER_ADDRESS_COMMENTS",
+            _bool_parser("REBREW_WORKER_ADDRESS_COMMENTS", default=False),
+        ),
         (
             "REBREW_WORKER_MAX_JOBS",
             partial(
@@ -974,17 +956,24 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("REBREW_RECOMPILE_ATTRIBUTION", check_env_recompile_attribution),
         (
             "REBREW_SKIPPED_RECORDS_FILE",
-            partial(check_env_file_path, name="REBREW_SKIPPED_RECORDS_FILE"),
+            partial(check_env_absolute_path, name="REBREW_SKIPPED_RECORDS_FILE"),
         ),
         (OTLP_ENDPOINT_ENV, _otlp_endpoint),
+        (OTLP_ALLOW_HTTP_ENV, _bool_parser(OTLP_ALLOW_HTTP_ENV, default=False)),
         ("REBREW_CONTAINER_RUNTIME", container_runtime),
         ("REBREW_OCI_RUNTIME", container_oci_runtime),
         (DECOMPME_API_ENV, _decompme_api),
         (REBREW_FLIRT_SIGS_DIR_ENV, partial(check_env_dir, REBREW_FLIRT_SIGS_DIR_ENV)),
         (KUNA_SPECS_ENV, partial(check_env_dir, KUNA_SPECS_ENV)),
-        (LLM_PROJECT_ENDPOINT_TRUST_ENV, _project_endpoint_trust),
-        (RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV, _recompile_project_endpoint_trust),
-        ("REBREW_LOG_LEVEL", _log_level),
+        (
+            LLM_PROJECT_ENDPOINT_TRUST_ENV,
+            _bool_parser(LLM_PROJECT_ENDPOINT_TRUST_ENV, default=False),
+        ),
+        (
+            RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV,
+            _bool_parser(RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV, default=False),
+        ),
+        ("REBREW_LOG_LEVEL", lambda raw: parse_env_log_level(raw, default=DEFAULT_LOG_LEVEL)),
         (REBREW_PROJECTS_ROOT_ENV, partial(check_env_dir, REBREW_PROJECTS_ROOT_ENV)),
         (REBREW_SKILLS_DIR_ENV, partial(check_env_dir, REBREW_SKILLS_DIR_ENV)),
         (TOOLCHAIN_OVERLAY_ENV, partial(check_env_dir, TOOLCHAIN_OVERLAY_ENV)),
@@ -993,7 +982,7 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("REBREW_RUNNER", _check_pe_runner),
         ("SOURCE_DATE_EPOCH", check_env_source_date_epoch),
         ("REBREW_TOOLCHAIN", check_env_toolchain_pin),
-        ("REBREW_WINE_HEADLESS", _wine_headless),
+        ("REBREW_WINE_HEADLESS", _bool_parser("REBREW_WINE_HEADLESS", default=True)),
         (XVFB_DISPLAY_ENV, check_env_display),
         ("REBREW_RECOMPILE_URL", _recompile_url),
         ("REBREW_LLM_ENDPOINT", _llm_endpoint),
@@ -1033,10 +1022,10 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("REBREW_MANAGED_COMPILERS", check_env_managed_compilers),
         ("REBREW_WORKSPACE", partial(check_env_ops_existing_dir, name="REBREW_WORKSPACE")),
         ("REBREW_JOB_DIR", partial(check_env_ops_existing_dir, name="REBREW_JOB_DIR")),
-        ("REBREW_BINARY", partial(check_env_absolute_executable, name="REBREW_BINARY")),
+        ("REBREW_BINARY", partial(check_env_absolute_path, name="REBREW_BINARY")),
         (
             "REBREW_DOCKER_BINARY",
-            partial(check_env_absolute_executable, name="REBREW_DOCKER_BINARY"),
+            partial(check_env_absolute_path, name="REBREW_DOCKER_BINARY"),
         ),
         ("REBREW_JOB_DOCKER_IMAGE", check_env_job_docker_image),
         ("REBREW_EXECUTABLE", check_env_rebrew_executable),

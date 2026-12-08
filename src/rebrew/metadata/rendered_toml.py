@@ -14,9 +14,13 @@ lazy import tomllib
 
 lazy import rtoml
 
+_BOM = "\ufeff"
+
 
 def loads(text: str) -> dict[str, Any]:
     """Parse TOML *text* via ``rtoml`` with ``tomllib`` error parity."""
+    if text.startswith(_BOM):
+        return tomllib.loads(text)  # rtoml skips a BOM that tomllib rejects
     try:
         return rtoml.loads(text)
     except rtoml.TomlParsingError:

@@ -21,6 +21,7 @@ JSON, oversized bodies, non-object payloads) and assert:
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from hypothesis import assume, given, settings
@@ -29,7 +30,7 @@ from hypothesis import strategies as st
 from rebrew.ghidra.client import (
     MAX_MCP_RESPONSE_BYTES,
     _parse_sse_response,
-    _response_within_limit,
+    _read_body_capped,
     is_idempotent_success,
 )
 from rebrew.ghidra.models import JsonRpcResponse, McpToolContent, McpToolResult
@@ -64,11 +65,15 @@ _GOOD_RESULT = {"content": [{"type": "text", "text": "ok"}]}
 
 
 class _FakeResponse:
-    """Minimal ``McpResponse``: headers plus a body, nothing else."""
+    """Minimal streamed ``McpResponse``: headers plus a body in 4 KiB chunks."""
 
     def __init__(self, text: str, headers: dict[str, str] | None = None) -> None:
         self.text = text
         self.headers = headers or {}
+
+    def iter_bytes(self) -> Any:
+        body = self.text.encode()
+        return (body[at : at + 4096] for at in range(0, len(body), 4096))
 
 
 class TestSseParsing:
@@ -79,7 +84,22 @@ class TestSseParsing:
     def test_no_stream_raises(self, lines: list[str]) -> None:
         body = "\n".join(lines)
         response = _parse_sse_response(body)
-        assert response is None or isinstance(response, JsonRpcResponse)
+        if response is None:
+            # None only when no data: line decodes to a JSON object (the
+            # sibling oracle below); a canned/empty response for every body
+            # passed the old isinstance-or-None assert unchecked.
+            for line in body.splitlines():
+                stripped = line.lstrip()
+                if not stripped.startswith("data:"):
+                    continue
+                try:
+                    decoded = json.loads(stripped[5:].lstrip())
+                except ValueError:
+                    continue
+                assert not isinstance(decoded, dict), (body, decoded)
+            return
+        assert isinstance(response, JsonRpcResponse)
+        assert isinstance(response.jsonrpc, str), body
 
     @given(payload=_JSON_VALUE)
     @settings(max_examples=200)
@@ -111,18 +131,65 @@ class TestSseParsing:
         assert result is not None
         assert result.result == _GOOD_RESULT
 
-    @given(lines=st.lists(_LINE, max_size=12), body=_JSON_VALUE.map(json.dumps))
+    @given(lines=st.lists(_FRAMING_LINE, max_size=12), body=_JSON_VALUE.map(json.dumps))
     @settings(max_examples=200)
     def test_a_parsed_response_is_well_typed(self, lines: list[str], body: str) -> None:
-        response = _parse_sse_response("\n".join([*lines, f"data: {body}"]))
-        if response is None:
+        """A parsed response carries its decoded fields verbatim, coerced as documented.
+
+        Type alone is vacuous here: a parser returning ``JsonRpcResponse("x")``
+        for every body passes isinstance checks while dropping a real
+        result, and a run where the drawn lines never yield a response
+        returns early on every example. Pin each field to
+        ``JsonRpcResponse.from_dict``'s coercion (``jsonrpc`` defaults to
+        ``"2.0"`` and stringifies, ``id`` keeps int/str, ``result`` keeps
+        dicts, ``error`` is present iff the key is present and non-null)
+        for the first ``data:`` line decoding to an object, and anchor
+        below with a known-good body.
+        """
+        all_lines = [*lines, f"data: {body}"]
+        response = _parse_sse_response("\n".join(all_lines))
+        payload: Any = None
+        for line in all_lines:
+            stripped = line.lstrip()
+            if not stripped.startswith("data:"):
+                continue
+            try:
+                decoded = json.loads(stripped[5:].lstrip())
+            except ValueError:
+                continue
+            if isinstance(decoded, dict):
+                payload = decoded
+                break
+        if payload is None:
+            assert response is None, all_lines
             return
-        assert isinstance(response.jsonrpc, str)
-        assert response.id is None or isinstance(response.id, (int, str))
-        assert response.result is None or isinstance(response.result, dict)
-        if response.error is not None:
+        assert response is not None, (all_lines, payload)
+        assert response.jsonrpc == str(payload.get("jsonrpc") or "2.0"), payload
+        raw_id = payload.get("id")
+        # bool is an int subclass, so `isinstance` in from_dict keeps it.
+        assert response.id == (raw_id if isinstance(raw_id, (int, str)) else None), payload
+        raw_result = payload.get("result")
+        assert response.result == (raw_result if isinstance(raw_result, dict) else None), payload
+        if payload.get("error") is not None:
+            assert response.error is not None, payload
             assert isinstance(response.error.code, int)
             assert isinstance(response.error.message, str)
+        else:
+            assert response.error is None, payload
+
+    def test_a_wellformed_body_parses_to_its_known_fields(self) -> None:
+        """Anchor: a known-good SSE body yields its exact fields (not vacuous None)."""
+        ok = _parse_sse_response('data: {"jsonrpc": "2.0", "id": 7, "result": {"content": []}}')
+        assert ok is not None
+        assert (ok.jsonrpc, ok.id, ok.result, ok.error) == ("2.0", 7, {"content": []}, None)
+        err = _parse_sse_response(
+            'data: {"error": {"code": -32000, "message": "boom", "data": {"x": 1}}}'
+        )
+        assert err is not None and err.error is not None
+        assert (err.error.code, err.error.message, err.error.data) == (-32000, "boom", {"x": 1})
+        # A non-dict `result` is dropped, not kept raw.
+        dropped = _parse_sse_response('data: {"id": "x", "result": [1, 2]}')
+        assert dropped is not None and (dropped.id, dropped.result) == ("x", None)
 
     @given(body=st.text(max_size=200))
     @settings(max_examples=100)
@@ -132,41 +199,34 @@ class TestSseParsing:
 
 
 class TestResponseSizeLimit:
-    """``_response_within_limit`` is the ceiling on what rebrew will parse."""
+    """``_read_body_capped`` is the ceiling on what rebrew will parse."""
 
     @given(
         length=st.one_of(
             st.integers(min_value=0, max_value=2 * MAX_MCP_RESPONSE_BYTES),
             st.text(max_size=12),
         ),
-        name=st.sampled_from(["content-length", "Content-Length", "X-Nope"]),
+        name=st.sampled_from(["content-length", "X-Nope"]),
     )
     @settings(max_examples=200)
     def test_an_oversized_declared_length_is_refused(self, length: Any, name: str) -> None:
-        resp = _FakeResponse("{}", {} if name == "X-Nope" else {name: str(length)})
-        try:
-            declared = int(str(length))
-        except ValueError:
-            # An unparsable declaration is not a licence to refuse; the
-            # measured body is what decides.
-            assert _response_within_limit(resp, "get-functions", 1)
-            return
-        if name == "X-Nope":
-            # Only the two spellings the parser looks for are honoured, so an
-            # unrelated header cannot be used to smuggle a length in.
-            assert _response_within_limit(resp, "get-functions", 1)
+        resp = _FakeResponse("{}", {name: str(length)})
+        read = _read_body_capped(resp, MAX_MCP_RESPONSE_BYTES)
+        text = str(length)
+        if name == "X-Nope" or not (text.isascii() and text.isdigit()):
+            # An unrelated header or an unparsable declaration is not a licence
+            # to refuse; the measured body is what decides.
+            assert read == b"{}"
         else:
-            assert _response_within_limit(resp, "get-functions", 1) == (
-                declared <= MAX_MCP_RESPONSE_BYTES
-            )
+            assert (read is None) == (int(text) > MAX_MCP_RESPONSE_BYTES)
 
     @given(size=st.integers(min_value=0, max_value=2 * MAX_MCP_RESPONSE_BYTES))
     @settings(max_examples=60)
     def test_the_measured_body_is_the_real_ceiling(self, size: int) -> None:
         # A server that declares nothing (or a chunked reply) still gets the
         # byte check, so the body cannot be grown without limit.
-        resp = _FakeResponse("a" * size)
-        assert _response_within_limit(resp, "get-functions", 1) == (size <= MAX_MCP_RESPONSE_BYTES)
+        read = _read_body_capped(_FakeResponse("a" * size), MAX_MCP_RESPONSE_BYTES)
+        assert (read is None) == (size > MAX_MCP_RESPONSE_BYTES)
 
 
 class TestIdempotentReapply:
@@ -178,8 +238,61 @@ class TestIdempotentReapply:
     )
     @settings(max_examples=300)
     def test_a_verdict_is_a_typed_bool(self, error: str, tool: str) -> None:
+        """Never raises, always a real bool -- and a marker-less error is
+        never idempotent, so this cannot pass on an always-True verdict
+        (which would swallow real Ghidra failures as no-op re-applies)."""
         op = {"tool": tool, "args": {}} if tool else None
-        assert isinstance(is_idempotent_success(op, error), bool)
+        verdict = is_idempotent_success(op, error)
+        assert isinstance(verdict, bool)
+        text = error.lower()
+        if "already exists" not in text and "duplicate" not in text and "already has" not in text:
+            assert verdict is False, (tool, error)
+
+    @given(
+        error=st.one_of(
+            st.text(max_size=60),
+            st.builds(
+                lambda stem: f"{stem} already exists",
+                st.sampled_from(["function", "label", "bookmark", ""]),
+            ),
+        ),
+        tool=st.sampled_from(
+            ["create-function", "create-label", "set-bookmark", "unknown-tool", ""]
+        ),
+        addr=st.one_of(st.none(), st.integers(min_value=0, max_value=0xFFFFF)),
+    )
+    @settings(max_examples=200)
+    def test_a_true_verdict_names_this_op_or_its_address(
+        self, error: str, tool: str, addr: int | None
+    ) -> None:
+        """A True must be earned, not the isinstance default.
+
+        ``test_a_verdict_is_a_typed_bool`` passes even if the function
+        returned True for every input, which would swallow real Ghidra
+        failures as no-op re-applies.  Pin the two-way contract: a verdict
+        is True only when the text carries an already-exists marker AND
+        names this op (its noun/slug) or the op's own address, and never
+        when it names a different address.  A bare marker with no op named
+        and no address is a failure.
+        """
+        args = {} if addr is None else {"address": f"0x{addr:x}"}
+        op = {"tool": tool, "args": args} if tool else None
+        verdict = is_idempotent_success(op, error)
+        assert isinstance(verdict, bool)
+        text = error.lower()
+        has_marker = "already exists" in text or "duplicate" in text or "already has" in text
+        if not has_marker or op is None:
+            assert verdict is False, (tool, error)
+            return
+        text_addrs = {int(a, 16) for a in re.findall(r"0x[0-9a-f]+", text)}
+        if addr is not None and text_addrs and addr not in text_addrs:
+            assert verdict is False, (tool, error, addr)
+            return
+        if verdict:
+            assert (addr is not None and addr in text_addrs) or any(
+                noun in text
+                for noun in (tool, tool.replace("-", " "), tool.rsplit("-", maxsplit=1)[-1])
+            ), (tool, error, addr)
 
     @given(error=st.text(alphabet="abcXYZ ", max_size=60))
     @settings(max_examples=200)
@@ -199,7 +312,18 @@ class TestIdempotentReapply:
         assert not is_idempotent_success(None, error)
         assert not is_idempotent_success({"tool": "", "args": {}}, error)
         assert not is_idempotent_success({"args": {}}, error)
-        assert isinstance(is_idempotent_success({"tool": tool, "args": {}}, error), bool)
+        # With an op present the marker alone still earns nothing: the text
+        # must also name this op or its address (see the sibling contract
+        # test), so a verdict here is pinned, not merely typed.
+        verdict = is_idempotent_success({"tool": tool, "args": {}}, error)
+        assert isinstance(verdict, bool)
+        if verdict:
+            text = error.lower()
+            assert any(
+                noun in text
+                for noun in (tool, tool.replace("-", " "), tool.rsplit("-", maxsplit=1)[-1])
+                if noun
+            ), (tool, error)
 
 
 class TestModelConstructors:
@@ -212,8 +336,16 @@ class TestModelConstructors:
             # Non-objects never reach the constructor; the caller filters them.
             return
         response = JsonRpcResponse.from_dict(payload)
-        assert isinstance(response.jsonrpc, str)
-        assert response.id is None or isinstance(response.id, (int, str))
+        assert response.jsonrpc == str(payload.get("jsonrpc") or "2.0"), payload
+        assert response.jsonrpc != "None"
+        raw_id = payload.get("id")
+        assert response.id == (raw_id if isinstance(raw_id, (int, str)) else None), payload
+        raw_result = payload.get("result")
+        assert response.result == (raw_result if isinstance(raw_result, dict) else None), payload
+        if payload.get("error") is not None:
+            assert response.error is not None, payload
+        else:
+            assert response.error is None, payload
 
     @given(content=st.lists(_JSON_VALUE, max_size=4))
     @settings(max_examples=200)
@@ -221,19 +353,34 @@ class TestModelConstructors:
         result = McpToolResult.from_dict({"content": content, "isError": True})
         assert result.isError is True
         # A content entry that is not an object is dropped, not a crash: the
-        # result is still a list the caller can index.
-        assert all(isinstance(item, McpToolContent) for item in result.content)
-        assert len(result.content) <= len(content)
-        for item in result.content:
-            assert isinstance(item.type, str)
-            assert isinstance(item.text, str)
+        # result is still a list the caller can index.  Pin the kept items
+        # exactly: a from_dict keeping one empty stub per dict entry would
+        # pass isinstance/length checks while losing the tool text.
+        expected = [
+            McpToolContent(type=str(d.get("type") or ""), text=str(d.get("text") or ""))
+            for d in content
+            if isinstance(d, dict)
+        ]
+        assert result.content == expected
 
-    @given(payload=st.dictionaries(st.text(max_size=8), st.text(max_size=20), max_size=4))
-    @settings(max_examples=100)
+    @given(
+        payload=st.fixed_dictionaries(
+            {},
+            optional={"type": _JSON_VALUE, "text": _JSON_VALUE},
+        )
+    )
+    @settings(max_examples=150)
     def test_content_from_dict_coerces_its_fields(self, payload: dict[str, Any]) -> None:
+        # Exact coercion, not type-only: McpToolContent("", "") for every
+        # payload passes isinstance/!= "None" while dropping real text.
         content = McpToolContent.from_dict(payload)
-        assert isinstance(content.type, str)
-        assert isinstance(content.text, str)
+        assert content.type == str(payload.get("type") or "")
+        assert content.text == str(payload.get("text") or "")
+        # A present JSON null is an absent field, not the literal text
+        # "None": a tool result whose text is null must not be decoded as
+        # the four-character payload ``null``-as-string.
+        assert content.type != "None"
+        assert content.text != "None"
 
 
 class TestJsonRpcErrorPresence:

@@ -5,6 +5,7 @@ read by :func:`rebrew.catalog.cached_function_list`) and its configured DLL expo
 The inventory is the only size source.
 """
 
+import functools
 import logging
 from typing import Any, TypedDict
 lazy import struct
@@ -14,6 +15,14 @@ lazy from pathlib import Path
 lazy from rebrew.config import ProjectConfig, arch_byte_order, arch_pointer_size
 
 logger = logging.getLogger(__name__)
+
+
+@functools.lru_cache(maxsize=16)
+def _pair_struct(order: str, ptr_size: int) -> struct.Struct:
+    """Two-pointer unpacker for one (order, width); the grid probes every
+    gap with the same pair, so rebuilding the format per call was waste."""
+    char = "H" if ptr_size == 2 else "I" if ptr_size == 4 else "Q"
+    return struct.Struct(f"{order}2{char}")
 
 
 class RegistryEntry(TypedDict, total=False):
@@ -110,7 +119,6 @@ def is_jump_table(
     is_x86 = arch.startswith("x86")
     ptr_size = arch_pointer_size(arch)
     order = arch_byte_order(arch, endian)
-    fmt = f"{order}2{'H' if ptr_size == 2 else 'I' if ptr_size == 4 else 'Q'}"
     if len(data) < 2 * ptr_size:
         return False
         # Skip the x86 NOP/INT3 prefix and optional MSVC hotpatch instruction
@@ -131,7 +139,7 @@ def is_jump_table(
         return False
     first: int
     second: int
-    first, second = struct.unpack_from(fmt, data, off)
+    first, second = _pair_struct(order, ptr_size).unpack_from(data, off)
     end = section_va + section_size
     return section_va <= first < end and section_va <= second < end
 
@@ -165,8 +173,15 @@ def build_function_registry(
     # --- Discovery inventory ---
     r2_bogus = set(getattr(cfg, "r2_bogus_vas", [])) if cfg else set()
     iat_thunks = frozenset(getattr(cfg, "iat_thunks", []) or ()) if cfg else frozenset()
+    from rebrew.utils import try_parse_int
+
     for func in funcs:
-        va = int(func["va"])
+        # try_parse_int, not int(): int(0x1000.9) truncates a float VA/size
+        # onto a real function's identity, and int(True) invents VA/size 1.
+        va = try_parse_int(func["va"])
+        list_size = try_parse_int(func["size"])
+        if va is None or list_size is None or va < 0 or list_size < 0:
+            raise ValueError(f"inventory row must carry non-negative integer va/size: {func!r}")
         if va in iat_vas:
             continue
         if str(func["name"]).startswith("case."):
@@ -176,7 +191,6 @@ def build_function_registry(
         entry = _entry_for(registry, va, cfg, iat_thunks)
         if "list" not in entry["detected_by"]:
             entry["detected_by"].append("list")
-        list_size = int(func["size"])
         if va not in r2_bogus:
             entry["size_by_tool"]["list"] = list_size
             entry["canonical_size"] = list_size

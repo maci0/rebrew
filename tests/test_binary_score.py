@@ -221,3 +221,13 @@ def test_ratio_edges() -> None:
     assert bs._ratio(0, 3) == 0.0
     assert bs._ratio(1, 3) == 0.333333
     assert bs._ratio(2, 3) == 0.666666
+
+
+def test_pct_text_floors_below_perfect() -> None:
+    """Display percent floors: ``f"{ratio:.2%}"`` read 999999/1000000 as 100.00%."""
+    import rebrew.binary.score as bs
+
+    assert bs._pct_text(999999, 1000000) == "99.99%"
+    assert bs._pct_text(99995, 100000) == "99.99%"
+    assert bs._pct_text(3, 3) == "100.00%"
+    assert bs._pct_text(0, 0) == "0.00%"

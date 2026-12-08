@@ -358,7 +358,7 @@ def prototypes_equivalent(left: str, right: str, aliases: dict[str, str]) -> boo
 
 def is_placeholder_prototype(prototype: str) -> bool:
     """True when the prototype uses Ghidra's size-only ``undefined`` types."""
-    return bool(_PLACEHOLDER_TYPE_RE.search(prototype))
+    return _PLACEHOLDER_TYPE_RE.search(prototype) is not None
 
 
 def is_safe_prototype(proto: str) -> bool:
@@ -730,7 +730,6 @@ def import_state(
         # unknown is just skipped.
         if local is None:
             if va in catalog_sizes and is_meaningful(bs_name) and bs_name.strip():
-                # Surface as proposed_missing; optionally create a stub
                 if create_missing:
                     if dry_run:
                         proposed.append(
@@ -745,9 +744,8 @@ def import_state(
                         created_vas.append(va)
                         skipped += 1
                         continue
-                    # Create a STUB file for this new function.  Keep it minimal
-                    # (the shared skeleton helper has its own CLI parsing and
-                    # metadata logic that doesn't fit this batch path).
+                    # Minimal stub: the shared skeleton helper's CLI parsing
+                    # and metadata logic don't fit this batch path.
                     try:
                         size_hint = catalog_sizes.get(va, 0)
                         out_path, stub, mod = _stub_text(cfg, va, bs_name, bs_proto)
@@ -783,7 +781,7 @@ def import_state(
                         log.warning("stub write failed for VA 0x%x", va, exc_info=True)
                         skipped += 1
                     continue
-                # Not creating — surface as proposed_missing
+                # Not creating: surface as a new_function row in proposed
                 proposed.append(
                     {
                         "va": f"0x{va:08x}",
@@ -1419,10 +1417,8 @@ def import_from_repo(
     The state repo's branches and working tree stay in place.
 
     The result has :func:`import_state`'s shape with counts summed and lists
-    concatenated, plus ``peers`` (the users imported).
-
-    Raises:
-        ValueError: the user is invalid or a git step failed.
+    concatenated, plus ``peers`` (the users imported).  An invalid user or a
+    failed git step propagates the underlying error.
     """
     from rebrew.binsync.repo import is_binsync_repo, peer_refs, peer_snapshot, resolve_user
 
@@ -1564,21 +1560,18 @@ def _local_type_names(cfg: ProjectConfig, *, files: list[Path] | None = None) ->
 
     *files* is an already-built :func:`_definition_files` list.
     """
-    from rebrew.c_syntax.struct_parser import (
-        extract_enums_from_file,
-        extract_structs_from_file,
-        extract_type_definitions,
-    )
+    from rebrew.c_syntax.struct_parser import extract_type_blocks
     from rebrew.c_syntax.types import parse_structs
 
     names: set[str] = set()
     for path in files if files is not None else _definition_files(cfg):
         try:
-            for text in extract_structs_from_file(path):
+            structs, typedefs, enums = extract_type_blocks(path)
+            for text in structs:
                 names.update(parse_structs(text))
-            for text in extract_enums_from_file(path):
+            for text in enums:
                 names.update(_declared_type_names(text))
-            for text in extract_type_definitions(path):
+            for text in typedefs:
                 names.update(_declared_type_names(text))
         except OSError as exc:
             log.warning(
@@ -1713,10 +1706,12 @@ def _definition_is_valid(definition: str, name: str, entry: dict[str, object]) -
     if name in parse_structs(definition):
         # parse_structs also reports nested tags: `struct A { struct B ... }`
         # must not pass as B's definition and land A's layout.
-        return _declares_body(node, "struct_specifier") and name in _top_level_names(node, raw)
+        return bool(
+            _declares_body(node, "struct_specifier") and name in _top_level_names(node, raw)
+        )
     kind = _definition_kind(entry)
     if kind == "enum":
-        return _declares_body(node, "enum_specifier")
+        return bool(_declares_body(node, "enum_specifier"))
     if kind == "typedef":
         return bool(node.type == "type_definition")
     return False
@@ -1747,6 +1742,7 @@ def import_type_definitions(
         from rebrew.utils import atomic_write_text, read_source_text
 
         edits: dict[Path, tuple[str, str]] = {}
+        file_texts: dict[Path, tuple[str, str]] = {}
         for name in sorted(update_names):
             definition = _definition_text(name, definitions[name])
             if not _definition_is_valid(definition, name, definitions[name]):
@@ -1754,8 +1750,19 @@ def import_type_definitions(
                 continue
             candidates: list[tuple[Path, str, str]] = []
             for path in files:
+                cached_entry = edits.get(path)
+                if cached_entry is None:
+                    cached_entry = file_texts.get(path)
+                    if cached_entry is None:
+                        try:
+                            cached_entry = read_source_text(path)
+                        except OSError:
+                            continue
+                        file_texts[path] = cached_entry
+                text, encoding = cached_entry
+                if name not in text:
+                    continue
                 try:
-                    text, encoding = edits.get(path) or read_source_text(path)
                     replacement = replace_type_definition(text, name, definition)
                 except ValueError:
                     continue
@@ -1887,6 +1894,8 @@ def print_import_result(result: dict[str, object], *, json_output: bool, dry_run
             "health": result.get("health", {}),
             "conflicts": conflicts,
             "skipped": result_count(result, "skipped"),
+            "touched_vas": [f"0x{int(va):08x}" for va in _result_items(result, "touched_vas")],
+            "created_vas": [f"0x{int(va):08x}" for va in _result_items(result, "created_vas")],
         }
         if proposed:
             payload["proposed"] = proposed

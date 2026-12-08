@@ -854,12 +854,14 @@ def load_layout(
     flags: dict[int, str] = {}
     flagsets: dict[int, tuple[str, str]] = {}
     sizes: dict[int, int] = {}
+    from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
     # Read the store once per walk. Otherwise read_source_bindings repeats
     # resolution and fingerprinting per source.
     metadata_dir = cfg.metadata_dir
     function_entries = load_metadata(metadata_dir, deepcopy=False)
+    data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     target = target_module(cfg)
     project_root = getattr(cfg, "root", None)
     for cfile in sources:
@@ -870,6 +872,7 @@ def load_layout(
             metadata_dir=metadata_dir,
             project_root=project_root,
             function_entries=function_entries,
+            data_entries=data_entries,
         ):
             if entry.is_data:
                 continue
@@ -920,7 +923,7 @@ def _collect_hygiene(
     with _lane("link-order"):
         from rebrew.buildsys.link_order import find_sources_block, normalize_listed, order_sources
         from rebrew.source.discovery import source_exts
-        from rebrew.utils import rel_display_path
+        from rebrew.utils import rel_display_path, resolved_path
 
         cmake = cfg.root / "CMakeLists.txt"
         if cmake.is_file():
@@ -928,17 +931,20 @@ def _collect_hygiene(
 
             text, _ = read_source_text(cmake)
             ordered, _ = order_sources(list(sources), target_module_name=cfg.module)
-            by_key = {
-                str(p.resolve()): rel_display_path(p, cfg.root) for p in ordered if p.is_absolute()
-            }
-            by_key.update(
-                {str((cfg.root / p.name).resolve()): p.name for p in ordered if not p.is_absolute()}
-            )
+            # resolved_path memoizes on lstat identity; Path.resolve()
+            # re-walks every component per source (thousands per project).
+            resolved_root = resolved_path(cfg.root)
+            keys: dict[int, str] = {}
+            by_key: dict[str, str] = {}
+            for i, p in enumerate(ordered):
+                key = str(resolved_path(p)) if p.is_absolute() else str(resolved_root / p.name)
+                keys[i] = key
+                by_key[key] = rel_display_path(p, cfg.root) if p.is_absolute() else p.name
             exts = {ext.lower() for ext in source_exts(cfg)}
             block = find_sources_block(text, exts)
             if block is not None:
                 current = normalize_listed(cfg.root, block.managed, by_key)
-                want = [by_key.get(str(p.resolve()), p.name) for p in ordered]
+                want = [by_key.get(keys[i], p.name) for i, p in enumerate(ordered)]
                 listed = set(block.managed) | set(current)
                 want = [w for w in want if w in listed]
                 rec = recommend_link_order(current, want)

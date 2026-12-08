@@ -300,14 +300,22 @@ class TestAnalyzeVerdict:
         EFFECTIVE — real bytes differ structurally."""
         # mov eax,ebx; ret  vs  mov eax,ecx; xor eax,eax; ret  (extra xor)
         result = nd.analyze(MOV_EAX_EBX + RET, MOV_EAX_ECX + XOR_EAX_EAX + RET, None, 0x1000)
-        assert result["verdict"].startswith("REGISTER")
-        assert not result["verdict"].startswith("EFFECTIVE")
+        assert result["verdict"] == "REGISTER (50% of delta)"
+        assert result["categories"]["register"]["bytes"] == 2
+        assert result["categories"]["structural"]["bytes"] == 2
+        assert (
+            "Control flow" in result["suggestion"] or "control flow" in result["suggestion"].lower()
+        )
 
     def test_equivalent_only_is_not_effective(self) -> None:
         """Instruction-selection swaps (lea vs mov) are equivalent, not
         register allocation — no EFFECTIVE verdict."""
         result = nd.analyze(LEA_EAX_ECX + RET, MOV_EAX_ECX + RET, None, 0x1000)
-        assert not result["verdict"].startswith("EFFECTIVE")
+        assert result["verdict"] == "EQUIVALENT (100% of delta)"
+        assert result["categories"]["equivalent"]["bytes"] == 3
+        assert result["categories"]["register"]["bytes"] == 0
+        assert result["categories"]["structural"]["bytes"] == 0
+        assert result["first_mismatch"]["category"] == "equivalent"
 
     def test_encoding_only_is_encoding_verdict(self) -> None:
         """A delta that is ENTIRELY encoding choice gets its own verdict —
@@ -433,6 +441,16 @@ class TestSecondarySuggestion:
         assert "STRUCTURAL" in label
         assert "Also:" not in suggestion
 
+    def test_share_floors_not_rounds_to_100(self) -> None:
+        # 199/200 floored is 99%; ``:.0f`` nearest read it as 100% with one
+        # byte still differing elsewhere. 101/200 (50.5%) floors to 50.
+        from rebrew.compare.near_analysis import _verdict
+
+        label, _ = _verdict({"match": 0, "structural": 199, "register": 1}, 200)
+        assert label == "STRUCTURAL (99% of delta)"
+        label, _ = _verdict({"match": 0, "structural": 101, "register": 99}, 200)
+        assert label == "STRUCTURAL (50% of delta)"
+
 
 class TestRelocVerdictHonesty:
     """A RELOC-dominant verdict must not claim "RELOC-level" when real
@@ -542,19 +560,30 @@ class TestMutationSuggestions:
         from rebrew.matcher.mutator import ALL_MUTATIONS
 
         defined = {fn.__name__ for fn in ALL_MUTATIONS}
+        # Non-vacuity: an emptied MUTATION_SUGGESTIONS (or all-empty ops)
+        # made both loops pass without checking a single operator.
+        assert defined, "ALL_MUTATIONS is empty"
+        suggested = [op for ops in MUTATION_SUGGESTIONS.values() for op in ops]
+        assert suggested, "MUTATION_SUGGESTIONS names no operators"
         for category, ops in MUTATION_SUGGESTIONS.items():
             for op in ops:
                 assert op in defined, f"{op} (for {category}) not in ALL_MUTATIONS"
 
     def test_analyze_returns_mutations(self) -> None:
-        from rebrew.compare.near_analysis import analyze
+        from rebrew.compare.near_analysis import MUTATION_SUGGESTIONS, analyze
 
         target = bytes.fromhex("55 8b ec 8b 45 08 5d c3")  # mov eax, [ebp+8]
         compiled = bytes.fromhex("55 8b ec 8b 45 0c 5d c3")  # mov eax, [ebp+0xc]
         result = analyze(target, compiled, {}, 0x401000)
         # A pair with a real delta must come back with operators to try, not
-        # an empty list whatever category it is filed under.
-        assert result["mutations"], result["verdict"]
+        # an empty list whatever category it is filed under. Pin the verdict
+        # and the exact operator set: a bare truthiness assert also passes
+        # when every category dumps its list (register ops for a structural
+        # delta send the user chasing the wrong fix).
+        assert result["verdict"] == "STRUCTURAL (100% of delta)"
+        assert result["categories"]["structural"]["bytes"] == 3
+        assert result["mutations"] == MUTATION_SUGGESTIONS["structural"]
+        assert not set(result["mutations"]) & set(MUTATION_SUGGESTIONS["register"])
 
     def test_secondary_category_adds_operators(self) -> None:
         """A structural-dominant delta with a >=15% register component must

@@ -44,7 +44,14 @@ lazy from rebrew.binsync.state import (
 lazy from rebrew.catalog import scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.bindings import SourceBinding, span_contains_factory
-lazy from rebrew.utils import is_safe_c_ident, md5_file, parse_int_literal, strip_body
+lazy from rebrew.utils import (
+    is_safe_c_ident,
+    md5_file,
+    parse_int_literal,
+    strip_body,
+    try_parse_int,
+    warnings_filters_locked,
+)
 
 app = typer.Typer(
     help="Export Rebrew symbols and types to a BinSync state directory.",
@@ -62,10 +69,6 @@ app = typer.Typer(
 
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -201,9 +204,23 @@ def _write_struct_toml(
         offset = field.get("offset")
         if offset is None:
             offset = next_offset
-        member_size = int(size) if size is not None else (type_size(member_type) or 0)
-        members[int(offset)] = (member_name, member_type, member_size)
-        next_offset = int(offset) + member_size
+        # Remote records are untrusted: bare int() truncated 12.9 to 12,
+        # invented 1 from True, and raised OverflowError on inf. Route
+        # through _as_int like every other size/offset in this module.
+        member_offset = _as_int(offset, field=f"struct {name} member {member_name} offset")
+        if member_offset < 0:
+            raise ValueError(
+                f"struct {name}: member {member_name} has negative offset {member_offset}"
+            )
+        member_size = (
+            _as_int(size, field=f"struct {name} member {member_name} size")
+            if size is not None
+            else (type_size(member_type) or 0)
+        )
+        if member_size < 0:
+            raise ValueError(f"struct {name}: member {member_name} has negative size {member_size}")
+        members[member_offset] = (member_name, member_type, member_size)
+        next_offset = member_offset + member_size
     extent = max((off + (m[2] or 0) for off, m in members.items()), default=0)
     size_total = total_size if total_size is not None else extent
     if size_total < extent:
@@ -418,7 +435,7 @@ def export_state(
 
         from rebrew.catalog import build_function_registry, cached_function_list
 
-        with warnings.catch_warnings():
+        with warnings_filters_locked(), warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             funcs = cached_function_list(cfg)
         bin_path = cfg.target_binary
@@ -445,7 +462,8 @@ def export_state(
             # Skip IAT thunks — they are not user functions
             if reg_entry.get("is_thunk"):
                 continue
-            size = int(reg_entry.get("canonical_size", 0) or 0)
+            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+            size = try_parse_int(reg_entry.get("canonical_size", 0) or 0) or 0
             if size <= 0:
                 continue
             # Fabricate a minimal annotation-like object for export.
@@ -612,15 +630,12 @@ def export_state(
 
     existing_comments = load_binsync_comments(outdir) if outdir.exists() else {}
     emitted = {addr for addr, _owner, _text in comment_artifacts}
+    merged_func_va_suffixes = {
+        key.rsplit(".", 1)[-1] for key in merged_records if key.startswith("function.")
+    }
     for addr, comment in existing_comments.items():
         owner = comment.get("func_addr")
-        if addr in emitted or (
-            owner is not None
-            and any(
-                key.startswith("function.") and key.endswith(f".0x{owner:x}")
-                for key in merged_records
-            )
-        ):
+        if addr in emitted or (owner is not None and f"0x{owner:x}" in merged_func_va_suffixes):
             continue
         comment_artifacts.append((addr, addr if owner is None else owner, comment["comment"]))
     written_comments = ""
@@ -810,11 +825,9 @@ def _write_manifest(
 
     Idempotent: when ``content_hash`` / ``target`` / ``binary_hash`` match the
     existing manifest, the file is left untouched (``exported_at`` preserved).
-
-    Raises:
-        OSError: An artifact under *outdir* cannot be read.  The manifest is
-            left unchanged — a hash that skipped that file would report the
-            tree unchanged while it still differed on disk.
+    An unreadable artifact under *outdir* propagates unread; the manifest is
+    left unchanged — a hash that skipped that file would report the tree
+    unchanged while it still differed on disk.
     """
     from rebrew.metadata.document import FORMAT_VERSION, stamp_now
 

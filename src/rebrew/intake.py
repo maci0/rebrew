@@ -5,8 +5,9 @@ Takes a target binary and produces a working rebrew decomp project:
 1. Detect the compiler family (diec -> PDB -> PE metadata -> heuristics) and pick a matching
    ``[compiler] profile``.
 2. ``rebrew init`` with that profile.
-3. Copy the binary into ``original/`` and symlink the vendored toolchain
-   (from the rebrew repo's ``tools/`` when present).
+3. Copy the binary into ``original/`` and, when a vendored toolchain tree is
+   present, symlink it into ``tools/``; image-backed profiles run through
+   their container image instead.
 4. Enumerate functions via the discoverer plugins and
    write ``function_structure.json``.
 5. Document every function: a STUB .c + metadata blocker explaining the
@@ -315,9 +316,9 @@ def classify_all(
     documented = 0
     # Two batched metadata writes (fields + statuses) instead of per-function
     # RMWs, each of which rewrites the whole TOML.
-    existing = load_metadata(meta_base, deepcopy=False)
+    existing = load_metadata(meta_base, deepcopy=False, slim=True)
     if _repair_free_text_names(meta_base, target_module_name, existing):
-        existing = load_metadata(meta_base, deepcopy=False)
+        existing = load_metadata(meta_base, deepcopy=False, slim=True)
     # A migrated source has no ADDRESS anchor. Its VA is visible only through
     # the row whose ``file`` matches, so the duplicate check has to read the
     # store. Without that, renaming a pure-C stub looks like a delete and
@@ -444,24 +445,16 @@ def _snapshot_functions_store(meta_base: Path, project: Path | None = None) -> N
     from rebrew.metadata.sqlite import (
         DATABASE_FILENAME,
         preserve_prune_snapshot,
-        rotate_preserved_copy,
-        snapshot_metadata_database,
+        preserve_sqlite_before_prune,
     )
-    from rebrew.utils import atomic_write_bytes
 
     # No explicit root: resolve exactly as delete_entries_batch does
     # (walk up from the metadata dir), so snapshot and delete agree.
     store = metadata_store(meta_base / "rebrew-functions.toml")
     location = getattr(store, "location", None)
     if isinstance(location, Path) and location.name == DATABASE_FILENAME:
-        if not location.is_file():
-            return
-        dest = location.with_name(location.name + ".before-prune")
-        previous = dest.read_bytes() if dest.is_file() else None
-        fresh_bytes = snapshot_metadata_database(location.parent, dest).read_bytes()
-        if previous is not None and previous != fresh_bytes:
-            rotate_preserved_copy(dest, previous)
-            atomic_write_bytes(dest, fresh_bytes, mode=0o444)
+        if location.is_file():
+            preserve_sqlite_before_prune(location)
         return
     data = store.snapshot()
     if data is None:
@@ -968,7 +961,6 @@ def main(
         encoding="utf-8",
     )
 
-    # Document unmatched functions
     documented = classify_all(
         project, src_dir, target_module_name, funcs, family, hint, metadata_dir=metadata_dir
     )

@@ -128,6 +128,59 @@ class TestRawOrganizationCheck:
         assert regions[".text"]["different_or_missing"] == 0
         assert regions[".data"]["different_or_missing"] == 1
 
+    def test_region_same_bytes_matches_scalar_count_at_large_and_short_sections(
+        self, tmp_path: Path
+    ) -> None:
+        """Region ``same_bytes`` equals the scalar per-byte count exactly.
+
+        ``check_reorganization`` counts common bytes with NumPy lanes
+        (``count=min(a, b)``) for every region; the small drift case above
+        exercises that path only at 512B.  Large sections cross chunk and
+        lane boundaries, short batches (1B) and a short final section
+        (``after`` shorter than ``before``) pin the ``count`` truncation:
+        a lane drift counting past ``common`` or dropping the tail changes
+        ``different_or_missing`` and flips the raw-link verdict.
+        """
+        import random
+
+        rng = random.Random(11)
+        code = make_pe(b"\xc3" + bytes(rng.randrange(256) for _ in range(5000)))
+        # 5120B is file-aligned, so append_pe_section's raw range is
+        # exactly the bytes written (no trailing padding to account for).
+        before_data = bytes(rng.randrange(256) for _ in range(5120))
+        after_data = bytearray(before_data)
+        for off in (0, 4095, 4096, 5119):
+            after_data[off] ^= 0xFF
+        before = tmp_path / "before.exe"
+        after = tmp_path / "after.exe"
+        before.write_bytes(append_pe_section(code, ".data", before_data))
+        after.write_bytes(append_pe_section(code, ".data", bytes(after_data)))
+
+        def _scalar_same(a: bytes, b: bytes) -> int:
+            return sum(1 for x, y in zip(a, b, strict=False) if x == y)
+
+        result = check_reorganization(before, after)
+        assert not result["match"]
+        regions = {row["section"]: row for row in result["regions"] if row["section"] == ".data"}
+        assert regions
+        row = regions[".data"]
+        assert row["same_bytes"] == _scalar_same(before_data, bytes(after_data))
+        assert (
+            row["different_or_missing"]
+            == max(len(before_data), len(after_data)) - row["same_bytes"]
+        )
+
+        # Short section: a single changed byte in a 1B-equivalent window
+        # (here the first byte of a section whose tail is padding) must
+        # still move the count by one — a lanes-only final reduction
+        # would hide it.
+        short_before = append_pe_section(code, ".data", b"\x01" + bytes(511))
+        short_after = append_pe_section(code, ".data", b"\x02" + bytes(511))
+        before.write_bytes(short_before)
+        after.write_bytes(short_after)
+        row = {r["section"]: r for r in check_reorganization(before, after)["regions"]}[".data"]
+        assert row["same_bytes"] == _scalar_same(b"\x01" + bytes(511), b"\x02" + bytes(511))
+
     def test_invalid_images_cannot_pass_by_matching_errors(self, tmp_path: Path) -> None:
         before, after = tmp_path / "before.exe", tmp_path / "after.exe"
         before.write_bytes(b"garbage")

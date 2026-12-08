@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-lazy import hashlib
 lazy import json
 lazy import os
 lazy import subprocess
@@ -14,7 +13,7 @@ lazy from typing import Any
 
 from rebrew.errors import RebrewError
 lazy from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
-lazy from rebrew.utils import run_process_group, split_source_lines
+lazy from rebrew.utils import run_process_group, sha256_file, split_source_lines
 
 
 class RewriteRejected(RebrewError, ValueError):
@@ -34,7 +33,7 @@ def reviewed_link_check(root: Path, path: Path | None, verify: bool) -> tuple[Pa
         or not os.access(script, os.X_OK)
     ):
         raise ValueError("--link-check requires an executable file inside the project")
-    return script, hashlib.sha256(script.read_bytes()).hexdigest()
+    return script, sha256_file(script)
 
 
 def rewrite_diff(path: Path, root: Path, before: str, after: str) -> str:
@@ -186,7 +185,7 @@ def apply_verified_rewrite(
                     raise ValueError(f"{path}: native verification changed for {target} 0x{va:x}")
             if link_check is not None:
                 script, digest = link_check
-                if hashlib.sha256(script.read_bytes()).hexdigest() != digest:
+                if sha256_file(script) != digest:
                     raise ValueError("linked-image check changed after preview")
                 try:
                     result = run_process_group(

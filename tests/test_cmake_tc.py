@@ -183,9 +183,14 @@ class TestFileLock:
         lock_path = tmp_path / ".lock"
         with file_lock(lock_path):
             assert lock_path.exists()
+            # Held inside the context: a competing non-blocking flock on a
+            # fresh fd must fail, pinning that file_lock actually locks
+            # (existence alone passes for a no-op context manager).
+            with open(lock_path, encoding="utf-8") as probe, pytest.raises(OSError):
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
         # After the context exits the handle must be gone: a non-blocking
         # flock on a fresh fd must succeed (no leaked exclusive holder).
-        with open(lock_path) as probe:
+        with open(lock_path, encoding="utf-8") as probe:
             fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
             fcntl.flock(probe, fcntl.LOCK_UN)
         with file_lock(lock_path):
@@ -197,7 +202,7 @@ class TestFileLock:
         lock_path = tmp_path / ".lock"
         with (
             file_lock(lock_path),
-            open(lock_path) as other,
+            open(lock_path, encoding="utf-8") as other,
             pytest.raises(OSError),
         ):
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -355,7 +360,9 @@ def test_fixed_clock_rejects_wibo_and_allows_zine(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(ConfigError, match="SOURCE_DATE_EPOCH clock requires the wine runner"):
         cmake_tc._tool_command(spec, "cl", wine=False, fixed_clock=True)
     monkeypatch.setenv("REBREW_RUNNER", "zine")
-    assert toolchain.image_compile_env(spec)["SOURCE_DATE_EPOCH"] == "1071482016"
+    _env = toolchain.image_compile_env(spec)
+    assert _env["SOURCE_DATE_EPOCH"] == "1071482016"
+    assert _env["LC_ALL"] == "C"
     entrypoint, _ = cmake_tc._tool_command(spec, "cl", wine=False, fixed_clock=True)
     assert entrypoint == "/bin/sh"
 
@@ -466,6 +473,58 @@ def test_generate_toolchain_file(tmp_path: Path) -> None:
     common = (tmp_path / "toolchain-rebrew-msvc.cmake").read_text(encoding="utf-8")
     assert 'CMAKE_C_COMPILER_ID "MSVC"' in common
     assert 'CMAKE_C_OUTPUT_EXTENSION ".obj"' in common
+    # Shipped mode only: omitting CMAKE_BUILD_TYPE must not silently
+    # configure CMake's unoptimized default for a byte-compare build.
+    assert 'set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type")' in common
+    assert "CMAKE_BUILD_TYPE STREQUAL" in common
+
+
+def test_generated_toolchain_defaults_to_release(tmp_path: Path) -> None:
+    """Toolchain include sets Release when unset, keeps an explicit type."""
+    cmake = shutil.which("cmake")
+    if cmake is None:
+        pytest.skip("CMake unavailable")
+    toolchain = generate_toolchain_file(TOOLCHAINS["msvc-6.0"], tmp_path)
+    result = tmp_path / "build-type.txt"
+    script = tmp_path / "check-build-type.cmake"
+    script.write_text(
+        f'include("{toolchain}")\nfile(WRITE "{result}" "${{CMAKE_BUILD_TYPE}}")\n',
+        encoding="utf-8",
+    )
+    subprocess.run([cmake, "-P", str(script)], check=True, capture_output=True)
+    assert result.read_text(encoding="utf-8") == "Release"
+    # Script mode has no cache; set the variable before include, as a
+    # project configure with -DCMAKE_BUILD_TYPE=Debug does.
+    script.write_text(
+        "set(CMAKE_BUILD_TYPE Debug)\n"
+        f'include("{toolchain}")\nfile(WRITE "{result}" "${{CMAKE_BUILD_TYPE}}")\n',
+        encoding="utf-8",
+    )
+    subprocess.run([cmake, "-P", str(script)], check=True, capture_output=True)
+    assert result.read_text(encoding="utf-8") == "Debug"
+    # The checked-in cmake/ copy must carry the same shipped-mode default.
+    checked_in = Path(__file__).resolve().parent.parent / "cmake" / "toolchain-rebrew-msvc.cmake"
+    assert 'set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type")' in checked_in.read_text(
+        encoding="utf-8"
+    )
+
+
+def test_checked_in_cmake_toolchain_matches_generator(tmp_path: Path) -> None:
+    """The committed cmake/ files are the generator's output, byte for byte.
+
+    `cmake/` ships in the repo (and in BUILD_INPUTS, so a hand edit refreshes
+    dist/); a generator edit that does not regenerate them would leave the
+    documented `cmake -B build --toolchain cmake/...` path running the old
+    rules while every test above passes against the new text.
+    """
+    checked_in = Path(__file__).resolve().parent.parent / "cmake"
+    generate_toolchain_file(TOOLCHAINS["msvc-6.0"], tmp_path)
+    for name in (
+        "toolchain-msvc-6.0-docker.cmake",
+        "toolchain-rebrew-msvc.cmake",
+        "rules-rebrew-msvc.cmake",
+    ):
+        assert (checked_in / name).read_bytes() == (tmp_path / name).read_bytes(), name
 
 
 def test_generated_toolchain_binds_one_installation(
@@ -504,7 +563,7 @@ def test_generated_toolchain_binds_one_installation(
     )
     missing = subprocess.run([cmake, "-P", str(script)], capture_output=True, text=True)
     assert missing.returncode != 0
-    assert "rebrew not found on PATH" in missing.stderr
+    assert "REBREW_EXECUTABLE is not set and no rebrew was found on PATH" in missing.stderr
 
 
 @pytest.mark.parametrize("use_override", [False, True])
@@ -892,7 +951,9 @@ def test_unshare_bridge_keeps_paths_and_tool(
     def run(spec, args, **kwargs):
         calls.append((spec, args, kwargs))
         rewritten = Path(args[-1][3:].replace("\\", "/"))
-        assert cmake_tc._to_w(str(tmp_path / "source file.c")) in rewritten.read_text()
+        assert cmake_tc._to_w(str(tmp_path / "source file.c")) in rewritten.read_text(
+            encoding="utf-8"
+        )
         return SimpleNamespace(returncode=3, stdout="ok\r\n", stderr="")
 
     monkeypatch.setattr(toolchain, "run_toolchain", run)

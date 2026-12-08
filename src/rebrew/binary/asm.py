@@ -187,17 +187,20 @@ def disasm_bytes(code_bytes: bytes, va: int, cfg: ProjectConfig | None = None) -
         )
 
     try:
-        from capstone import CS_ARCH_X86, CS_MODE_32, Cs
+        from capstone import CS_ARCH_X86, CS_MODE_32
     except ImportError as exc:
         raise CapstoneUnavailable("capstone not installed") from exc
 
+    from rebrew.binary.analysis import capstone_handle
+
     arch = cfg.capstone_arch if cfg is not None else CS_ARCH_X86
     mode = cfg.capstone_mode if cfg is not None else CS_MODE_32
-    md = Cs(arch, mode)
+    md = capstone_handle(arch, mode, detail=False)
     lines = []
-    for insn in md.disasm(code_bytes, va):
-        hex_bytes = insn.bytes.hex()
-        lines.append(f"  {insn.address:08X}  {hex_bytes:20s}  {insn.mnemonic:6s} {insn.op_str}")
+    for addr, size, mnem, op_str in md.disasm_lite(code_bytes, va):
+        off = addr - va
+        hex_bytes = code_bytes[off : off + size].hex()
+        lines.append(f"  {addr:08X}  {hex_bytes:20s}  {mnem:6s} {op_str}")
     return "\n".join(lines)
 
 
@@ -221,9 +224,11 @@ def build_function_lookup(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
         metadata_dir = cfg.metadata_dir
         target = target_module(cfg)
         project_root = getattr(cfg, "root", None)
+        from rebrew.metadata.data import load_data_metadata
         from rebrew.metadata.functions import load_metadata
 
-        function_entries = load_metadata(metadata_dir, deepcopy=False)
+        function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
+        data_entries = load_data_metadata(metadata_dir, deepcopy=False)
         for cfile in iter_sources(src_dir, cfg):
             try:
                 entries = read_source_bindings(
@@ -232,6 +237,7 @@ def build_function_lookup(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
                     metadata_dir=metadata_dir,
                     project_root=project_root,
                     function_entries=function_entries,
+                    data_entries=data_entries,
                 )
                 for entry in entries:
                     # The C name wins. A missing name uses the symbol:
@@ -408,7 +414,9 @@ def detect_function_pattern(cfg: ProjectConfig, va: int) -> str | None:
             return None
         import capstone
 
-        md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+        from rebrew.binary.analysis import capstone_handle
+
+        md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32, detail=False)
         insns = list(md.disasm(raw, va))
         if not insns:
             return None
@@ -987,11 +995,8 @@ def hex_disassembly(cfg: ProjectConfig, va_int: int, size: int) -> str:
     ``  0xADDR:  BYTES  MNEMONIC OPERANDS`` line per instruction with the
     default call annotations, or the raw hex dump when capstone is missing.
     The header and stale-size warning the CLI writes to stderr are not part
-    of the returned text.
-
-    Raises:
-        FileNotFoundError: The target binary does not exist.
-        ValueError: No bytes are readable at *va_int*.
+    of the returned text.  A missing target binary, or no readable bytes at
+    *va_int*, propagates the underlying error.
     """
     view = _hex_view(
         cfg,
@@ -1846,10 +1851,21 @@ def verify_roundtrip(nasm_source: str, original_bytes: bytes) -> tuple[bool, str
 
 
 def _parse_annotations(
-    filepath: Path, metadata_dir: Path | None = None, target_name: str | None = None
+    filepath: Path,
+    metadata_dir: Path | None = None,
+    target_name: str | None = None,
+    *,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Read function metadata bindings for the selected target and source file."""
-    entries = read_source_bindings(filepath, target_name=target_name, metadata_dir=metadata_dir)
+    entries = read_source_bindings(
+        filepath,
+        target_name=target_name,
+        metadata_dir=metadata_dir,
+        function_entries=function_entries,
+        data_entries=data_entries,
+    )
     results: list[dict[str, Any]] = []
     for entry in entries:
         if entry.is_data:
@@ -1921,6 +1937,14 @@ def batch_extract_nasm(
     if not dry_run:
         out_dir.mkdir(parents=True, exist_ok=True)
 
+    # One read-only store snapshot for the whole tree: per-file reads without
+    # it re-resolve and fingerprint the same store once per source file.
+    from rebrew.metadata.data import load_data_metadata
+    from rebrew.metadata.functions import load_metadata
+
+    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+    data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+    batch_target = target_module(cfg)
     entries = []
     for cfile in iter_sources(reversed_dir, cfg):
         if cfile.is_absolute():
@@ -1930,7 +1954,11 @@ def batch_extract_nasm(
         if inside_output:
             continue
         for info in _parse_annotations(
-            cfile, metadata_dir=cfg.metadata_dir, target_name=target_module(cfg)
+            cfile,
+            metadata_dir=cfg.metadata_dir,
+            target_name=batch_target,
+            function_entries=function_entries,
+            data_entries=data_entries,
         ):
             if info["size"] < 6:
                 continue
@@ -1946,25 +1974,44 @@ def batch_extract_nasm(
     verify_exit = 0
     files: list[str] = []
 
+    # One binary load for the batch: per-entry extract_raw_bytes re-resolved
+    # and re-stat'd the same target (and re-hashed it while racy-fresh) once
+    # per function.  Bytes are still sliced per entry below, so only one
+    # function is in memory at a time.
+    from rebrew.formats.binary_loader import extract_bytes_at_va, extract_raw_bytes, load_binary
+
+    binary_info = None
+    try:
+        binary_info = load_binary(cfg.target_binary)
+    except OSError, KeyError, ValueError:
+        binary_info = None
+
     for i, entry in enumerate(entries, 1):
         va = entry["va"]
         size = entry["size"]
         symbol = entry["symbol"] or f"func_{va:08x}"
         stem = entry["filepath"].name
 
-        try:
-            from rebrew.formats.binary_loader import extract_raw_bytes
-
-            code = extract_raw_bytes(cfg.target_binary, va, size)
+        if binary_info is None:
+            # A patched extract_raw_bytes (tests) bypasses the load entirely.
+            try:
+                code = extract_raw_bytes(cfg.target_binary, va, size)
+            except (OSError, KeyError, ValueError) as e:
+                skipped += 1
+                console.print(
+                    f"  \\[{i}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
+                    f"(extraction error: {e})"
+                )
+                continue
             if code is None:
-                raise ValueError("VA not in any section")
-        except (OSError, KeyError, ValueError) as e:
-            skipped += 1
-            console.print(
-                f"  \\[{i}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
-                f"(extraction error: {e})"
-            )
-            continue
+                skipped += 1
+                console.print(
+                    f"  \\[{i}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
+                    f"(extraction error: VA not in any section)"
+                )
+                continue
+        else:
+            code = extract_bytes_at_va(binary_info, va, size, trim_padding=False) or b""
 
         ext = ".c" if inline_c else ".asm"
         out_file = out_dir / f"{stem}.{va:08x}{ext}"
@@ -1974,7 +2021,10 @@ def batch_extract_nasm(
             continue
 
         nasm_src, stats = disassemble_to_nasm(
-            code, va, symbol, functools.partial(extract_raw_bytes, cfg.target_binary)
+            code,
+            va,
+            symbol,
+            functools.partial(extract_raw_bytes, cfg.target_binary),
         )
         # Multi-function sources share a file stem — include the VA or the
         # second function's output would silently overwrite the first's.
@@ -2067,10 +2117,12 @@ def _list_size_for(cfg: ProjectConfig, va_int: int) -> int | None:
         return None
     if entry is None:
         return None
-    try:
-        return int(entry["size"])
-    except TypeError, ValueError, KeyError:
-        return None
+    # try_parse_int, not int(): int(12.9) truncates the extent and
+    # int(inf) raises OverflowError.
+    from rebrew.utils import try_parse_int
+
+    size = try_parse_int(entry["size"])
+    return size if size is not None and size > 0 else None
 
 
 def disassemble(
@@ -2115,7 +2167,6 @@ def disassemble(
             json_mode=json_output,
         )
 
-    # --- NASM batch modes ---
     if fmt == "nasm" and (extract_all or batch_stubs):
         if out_dir is not None and not out_dir.is_absolute():
             batch_out_dir = cfg.root / out_dir
@@ -2139,14 +2190,12 @@ def disassemble(
             raise typer.Exit(code=verify_exit)
         return
 
-    # --- Resolve VA ---
     va_str = va
     if not va_str and not bin_file:
         error_exit("Specify VA as a positional argument or --bin FILE", json_mode=json_output)
 
     va_int = parse_va(va_str, json_mode=json_output) if va_str else None
 
-    # --- CFG format ---
     if fmt == "cfg":
         if va_int is None:
             error_exit("--format cfg requires a VA as a positional argument", json_mode=json_output)
@@ -2203,7 +2252,6 @@ def disassemble(
             effective_size = disasm_extent
             stale_size = True
 
-    # --- hex format ---
     if fmt == "hex":
         if not va_str:
             error_exit("--format hex requires a VA as a positional argument", json_mode=json_output)
@@ -2224,7 +2272,6 @@ def disassemble(
         )
         return
 
-    # --- nasm format ---
     read_image: ImageReader | None = None
     if bin_file:
         code = bin_file.read_bytes()

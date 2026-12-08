@@ -56,7 +56,7 @@ const secondPage = {
 let boot = 0;
 const bootCalls = [];
 globalThis.fetch = (path) => {
-	const url = path.split("?")[0];
+	const [url] = path.split("?");
 	if (url === "/api/bootstrap") {
 		bootCalls.push(path);
 		return Promise.resolve({

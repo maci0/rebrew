@@ -177,7 +177,7 @@ def _assert_partition(code: bytes, va: int, cs_mode: int, blocks: list[Block]) -
 
 @settings(max_examples=250, deadline=None)
 @given(_CONTROL_FLOW_CODE, _modes, _bases)
-def test_build_cfg_partitions_decoded_instructions(code: bytes, cs_mode: int, va: int) -> None:
+def test_build_cfg_partitions_decoded_instructions(code: bytes, cs_mode: int, va: int) -> None:  # type: ignore[misc]
     """Fuzz: control-flow-shaped code at any base VA.  Blocks tile the decode
     exactly, and every edge names two existing blocks, once."""
     graph = build_cfg(code, va, cs_mode)
@@ -193,7 +193,7 @@ def test_build_cfg_partitions_decoded_instructions(code: bytes, cs_mode: int, va
 
 @settings(max_examples=250, deadline=None)
 @given(st.binary(min_size=0, max_size=256), _modes, _bases)
-def test_build_cfg_partitions_random_bytes(code: bytes, cs_mode: int, va: int) -> None:
+def test_build_cfg_partitions_random_bytes(code: bytes, cs_mode: int, va: int) -> None:  # type: ignore[misc]
     """Fuzz: arbitrary bytes.  Undecodable input yields no blocks; anything
     decodable still partitions the stream and dedups its edges."""
     graph = build_cfg(code, va, cs_mode)
@@ -209,7 +209,7 @@ def test_build_cfg_partitions_random_bytes(code: bytes, cs_mode: int, va: int) -
 
 @settings(max_examples=200, deadline=None)
 @given(_CONTROL_FLOW_CODE, _CONTROL_FLOW_CODE, _modes)
-def test_build_cfg_view_is_a_capped_prefix_of_build_cfg(
+def test_build_cfg_view_is_a_capped_prefix_of_build_cfg(  # type: ignore[misc]
     left: bytes, right: bytes, cs_mode: int
 ) -> None:
     """Pair assertion across the cap: the render view describes the same
@@ -272,7 +272,7 @@ def _switch_code(draw: st.DrawFn) -> tuple[bytes, int]:
 
 @settings(max_examples=250, deadline=None)
 @given(_switch_code())
-def test_every_edge_target_starts_a_block(case: tuple[bytes, int]) -> None:
+def test_every_edge_target_starts_a_block(case: tuple[bytes, int]) -> None:  # type: ignore[misc]
     """Fuzz: with jump tables resolved, every edge (``switch`` included) joins
     two blocks of the view, once per kind, and blocks never overlap."""
     code, va = case
@@ -291,7 +291,7 @@ def test_every_edge_target_starts_a_block(case: tuple[bytes, int]) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=0, max_size=128), st.binary(min_size=0, max_size=128))
-def test_cfg_similarity_is_a_bounded_score(left: bytes, right: bytes) -> None:
+def test_cfg_similarity_is_a_bounded_score(left: bytes, right: bytes) -> None:  # type: ignore[misc]
     """Fuzz: the GED score stays in 0..100 for every pair, degenerate input
     included, and never raises."""
     result = cfg_similarity(left, right, 0x401000, capstone.CS_MODE_32)
@@ -329,16 +329,21 @@ def test_self_jump_chain_segments_one_block_per_jump(count: int) -> None:
             gc.enable()
     assert len(graph["blocks"]) == count
     assert graph["edges"] == [(i, i) for i in range(count)]
-    # Process CPU, not wall clock: descheduling does not move it. The
-    # quadratic edge scan spent whole seconds on the largest count; the
-    # linear one stays under this band, with room for shared-cache pressure
-    # on a loaded runner.
-    assert cpu < 0.5, f"segmenting {count} self-jumps used {cpu:.3f} CPU-seconds"
+    # Process CPU, not wall clock: descheduling does not move it. A flat
+    # band (the old ``cpu < 0.5`` at every count) passes a quadratic
+    # segmenter at count=1 and wastes most of its headroom at 4096, where
+    # the quadratic scan spent whole seconds: bound CPU linearly in count
+    # (base + per-block), so the largest count keeps the old absolute
+    # ceiling while small counts fail a superlinear regression early.
+    cpu_limit = 0.05 + count * 0.5 / 4096
+    assert cpu < cpu_limit, (
+        f"segmenting {count} self-jumps used {cpu:.3f} CPU-seconds (limit {cpu_limit:.3f})"
+    )
 
 
 @settings(max_examples=300, deadline=None)
 @given(st.one_of(_CONTROL_FLOW_CODE, st.binary(min_size=0, max_size=512)), _modes, _bases)
-def test_the_lite_decode_answers_what_the_full_decode_answers(
+def test_the_lite_decode_answers_what_the_full_decode_answers(  # type: ignore[misc]
     code: bytes, cs_mode: int, va: int
 ) -> None:
     """``decode`` and ``disasm_insns`` read ``disasm_lite``; the twin is ``disasm``'s ``CsInsn``."""

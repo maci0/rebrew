@@ -227,6 +227,9 @@ class TestDetectWithDie:
         info = detect_with_die(Path("x.exe"))
         assert info is not None
         assert info.family == "delphi"
+        assert info.confidence == "high"
+        assert info.version_hint == "Borland Delphi 2"
+        assert info.detected_by == "die"
 
     def test_no_signature_stays_unknown(self, monkeypatch) -> None:
         dets = [
@@ -237,6 +240,9 @@ class TestDetectWithDie:
         info = detect_with_die(Path("x.exe"))
         assert info is not None
         assert info.family == "unknown"
+        assert info.confidence == "low"
+        assert info.version_hint == ""
+        assert info.detected_by == "die"
 
 
 class TestDetectWithPdb:
@@ -264,6 +270,9 @@ class TestDetectWithPdb:
         info = detect_with_pdb(tmp_path / "prog.exe")
         assert info is not None
         assert info.family == "zig"
+        assert info.confidence == "high"
+        assert info.version_hint == "Zig/LLVM 20.1.2.0"
+        assert info.detected_by == "pdb"
 
     def test_msvc_pdb_with_flags(self, monkeypatch, tmp_path: Path) -> None:
         self._mock_pdbutil(
@@ -273,8 +282,10 @@ class TestDetectWithPdb:
         info = detect_with_pdb(tmp_path / "prog.exe")
         assert info is not None
         assert info.family == "msvc"
-        assert "/O1" in info.flags
-        assert "/MT" in info.flags
+        assert info.confidence == "medium"
+        assert info.version_hint == "MSVC frontend 14.00.24210"
+        assert info.flags == ["/O1", "/MT", "/Gd"]
+        assert info.detected_by == "pdb"
 
     def test_no_pdb_returns_none(self, monkeypatch, tmp_path: Path) -> None:
         monkeypatch.setattr("shutil.which", lambda name: None)
@@ -1049,3 +1060,32 @@ class TestDiecMalformedOutput:
         assert info is not None
         assert info.family == "unknown"
         assert info.confidence == "low"
+
+
+class TestLinkerEraHint:
+    """Version-prefix boundaries of the linker fallback: ``7.1`` must win
+    over the generic ``7.`` arm (order is the bug surface), and unknown
+    majors (``12.``) must stay silent rather than guessing an era that
+    then pins the wrong profile."""
+
+    def test_prefix_table(self) -> None:
+        from rebrew.toolchain_detect.diec import linker_era_hint
+
+        assert linker_era_hint("5.10.7303") == "MSVC 5.0"
+        assert linker_era_hint("5.11") == "MSVC 5.0"
+        assert linker_era_hint("5.12.1") == "MSVC 5.0"
+        assert linker_era_hint("5.13") == ""
+        assert linker_era_hint("6.00.8447") == "MSVC 6.0"
+        assert linker_era_hint("7.10") == "MSVC 7.1"
+        assert linker_era_hint("7.0") == "MSVC 7.0"
+        assert linker_era_hint("8.00") == "MSVC 8.0"
+        assert linker_era_hint("9.00") == "MSVC 9.0"
+        assert linker_era_hint("10.00") == "MSVC 10.0"
+        assert linker_era_hint("11.00") == "MSVC 11.0"
+
+    def test_unknown_and_empty_stay_silent(self) -> None:
+        from rebrew.toolchain_detect.diec import linker_era_hint
+
+        assert linker_era_hint("12.00") == ""
+        assert linker_era_hint("2.8") == ""
+        assert linker_era_hint("") == ""

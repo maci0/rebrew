@@ -231,7 +231,7 @@ def test_stored_address_is_not_parsed_again(
         "/* ADDRESS: GAME 0x402000 */\nint only_in_source;\n", encoding="utf-8"
     )
     names = build_name_to_va(load_config(root=tmp_path), annotations=[])
-    assert calls["n"] >= 1
+    assert calls["n"] == 1
     assert names.get("only_in_source") == 0x402000
 
 
@@ -279,7 +279,7 @@ def test_stored_address_is_not_reread(tmp_path: Path, monkeypatch: pytest.Monkey
     data_toml.write_text(data_toml.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     data_scan._NAME_COVER_CACHE.clear()
     assert build_name_to_va(cfg, annotations=[]).get("shared_value") == 0x401000
-    assert reads["n"] >= 1
+    assert reads["n"] == 1
 
     reads["n"] = 0
     data_scan._NAME_COVER_CACHE.clear()
@@ -295,11 +295,11 @@ def test_stored_address_is_not_reread(tmp_path: Path, monkeypatch: pytest.Monkey
     names = build_name_to_va(cfg, annotations=[])
     assert names.get("shared_value") == 0x401000
     assert names.get("extra_value") == 0x402000
-    assert reads["n"] >= 1
+    assert reads["n"] == 1
 
     reads["n"] = 0
     data_scan.scan_globals(src, cfg)
-    assert reads["n"] >= 1
+    assert reads["n"] == 1
 
 
 def test_function_catalog_scan_is_marker_scoped(
@@ -335,7 +335,7 @@ def test_function_catalog_scan_is_marker_scoped(
     seen: list[str | None] = []
     real_parse = annotation_mod.read_source_bindings
 
-    def spy(path, target_name=None, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def spy(path: Path, target_name: str | None = None, *args: Any, **kwargs: Any) -> Any:
         seen.append(target_name)
         return real_parse(path, target_name, *args, **kwargs)
 
@@ -422,7 +422,10 @@ class TestStrictOperandProof:
             check_known_bindings=True,
             iat_region=frozenset({0x1200}),
         )
-        assert result[0]
+        # IAT policy masks the slot as a valid reloc: matched, all 4 bytes.
+        # Bare ``assert result[0]`` also passes a compare that matched by
+        # bytes alone while dropping the reloc from valid_relocs.
+        assert result == (True, 4, 4, [0], [])
 
     def test_known_binding_configuration_is_target_scoped(self, tmp_path: Path) -> None:
         text = PROJECT_TOML.replace(
@@ -558,6 +561,161 @@ class TestStrictOperandProof:
         result = smart_reloc_compare(bytes(4), bytes(4), records, {"_table": 0}, strict=True)
         assert not result[0] and result[4] == [offset]
 
+    @pytest.mark.parametrize("offset", [-2, -4])
+    def test_negative_ppc_offset_is_not_an_aligned_field(self, offset: int) -> None:
+        # Python's ``%`` reads -2/-4 as aligned, so without the guard
+        # ``_ppc_field`` returned a negative slot (-4) instead of None.
+        from rebrew.compare.coff_reloc import (
+            CoffRelocRecord,
+            _ppc_field,
+            smart_reloc_compare,
+        )
+
+        rec = CoffRelocRecord(offset, 3, "_table", format="elf-ppc")
+        assert _ppc_field(rec) is None
+        result = smart_reloc_compare(bytes(16), bytes(16), [rec], strict=True)
+        assert not result[0] and result[4] == [offset]
+
+
+def test_vectorized_tail_matches_scalar_count_and_verdict() -> None:
+    """The NumPy tail equals a lane-for-lane scalar count, widths included.
+
+    ``smart_reloc_compare`` masks valid relocs into a NumPy boolean array
+    and counts with ``count_nonzero``; a drift there (wrong default width,
+    a width leaking past the common prefix, an off-by-one ``np.all``)
+    flips EXACT/RELOC verdicts. The scalar oracle recomputes the mask
+    from the returned ``valid_relocs`` per record width (default 4),
+    clipped to the common prefix, on random bytes, short tails, unequal
+    lengths and the zero-span mode — so changing one width constant or
+    the clip fails here.
+    """
+    import random
+
+    from rebrew.compare.coff_reloc import CoffRelocRecord, smart_reloc_compare
+
+    def _scalar(
+        obj: bytes, tgt: bytes, valid: list[int], widths: dict[int, int]
+    ) -> tuple[bool, int]:
+        n = min(len(obj), len(tgt))
+        masked: set[int] = set()
+        for r in valid:
+            masked.update(range(r, min(r + widths.get(r, 4), n)))
+        count = sum(1 for i in range(n) if i in masked or obj[i] == tgt[i])
+        return count == n and len(obj) == len(tgt), count
+
+    rng = random.Random(3)
+    for _ in range(300):
+        n = rng.randint(0, 40)
+        obj0 = bytes(rng.randrange(256) for _ in range(n))
+        tgt0 = bytearray(obj0)
+        for _ in range(rng.randint(0, 6)):
+            if n:
+                tgt0[rng.randrange(n)] ^= 0xFF
+        offsets = [rng.randint(-2, n + 2) for _ in range(rng.randint(0, 4))]
+        matched, count, total, valid, _inv = smart_reloc_compare(obj0, bytes(tgt0), offsets)
+        assert (matched, count) == _scalar(obj0, bytes(tgt0), valid, {})
+        assert total == max(len(obj0), len(bytes(tgt0)))
+
+    for _ in range(300):
+        n = 32
+        obj = bytes(rng.randrange(256) for _ in range(n))
+        tgt = bytes(rng.randrange(256) for _ in range(n))
+        records = [
+            CoffRelocRecord(r, 0x06, "x", width=w)
+            for r, w in ((r, rng.choice([0, 1, 2, 4, 8])) for r in rng.sample(range(28), 4))
+        ]
+        matched, count, _total, valid, _inv = smart_reloc_compare(
+            obj, tgt, records, name_to_va={"x": 0x401000}
+        )
+        widths = {r.offset: r.width for r in records if r.width}
+        assert (matched, count) == _scalar(obj, tgt, valid, widths)
+
+    for _ in range(200):
+        n = rng.randint(0, 48)
+        obj2 = bytearray(rng.randrange(256) for _ in range(n))
+        tgt2 = bytearray(obj2)
+        for _ in range(rng.randint(0, 5)):
+            if n:
+                i = rng.randrange(n)
+                obj2[i] = 0
+                tgt2[i] = rng.randrange(1, 256)
+        matched, count, _total, valid, _inv = smart_reloc_compare(bytes(obj2), bytes(tgt2), None)
+        assert (matched, count) == _scalar(bytes(obj2), bytes(tgt2), valid, {})
+
+
+def test_zero_dword_inference_lanes_match_scalar_on_every_lane() -> None:
+    """The aligned zero-dword inference lane equals the scalar scan.
+
+    With no reloc claims, ``smart_reloc_compare`` infers masked slots at
+    aligned zero dwords in the object whose target dword is nonzero --
+    through ``<u4`` numpy lanes when ``_RELOC_ALIGNMENT == 4``, else a
+    byte loop. The oracle loops above feed random bytes, so an aligned
+    all-zero dword essentially never occurs and the lane never runs: a
+    drift (alignment, ``ou4 == 0`` vs ``tu4 != 0`` lanes swapped, a tail
+    partial dword) would invent or drop reloc slots, flipping the
+    byte verdict, while every random case stays green. Plant zero
+    dwords at aligned and unaligned offsets, zero-vs-zero, nonzero-vs-
+    zero, and a partial tail dword; compare verdict, count and the
+    inferred ``valid_relocs`` lane-for-lane against the scalar rule.
+    """
+    import random
+    import struct
+
+    from rebrew.compare.coff_reloc import smart_reloc_compare
+
+    def _scalar(obj: bytes, tgt: bytes) -> tuple[bool, int, list[int]]:
+        n = min(len(obj), len(tgt))
+        # Matches the production guard: inference only when the object
+        # holds a zero 4-byte slot somewhere in the common prefix.
+        if n < 4 or b"\x00" * 4 not in obj[:n]:
+            valid: list[int] = []
+        else:
+            valid = [
+                i
+                for i in range(0, n - 3, 4)
+                if obj[i : i + 4] == b"\x00" * 4 and tgt[i : i + 4] != b"\x00" * 4
+            ]
+        masked = {j for r in valid for j in range(r, min(r + 4, n))}
+        count = sum(1 for i in range(n) if i in masked or obj[i] == tgt[i])
+        return (count == n and len(obj) == len(tgt)), count, valid
+
+    rng = random.Random(11)
+    for n in (4, 5, 8, 12, 33, 64, 100):
+        for _ in range(25):
+            obj = bytearray(rng.randbytes(n))
+            tgt = bytearray(obj)
+            # Plant aligned zero dwords (inferred when target nonzero),
+            # an unaligned zero run (never inferred), zero-vs-zero, and
+            # nonzero-vs-zero, at offsets spanning head, middle, and the
+            # last full dword.
+            spots = {0, 4, n - (n % 4) - 4 if n >= 8 else 0}
+            for at in spots:
+                if at + 4 <= n:
+                    obj[at : at + 4] = b"\x00" * 4
+                    tgt[at : at + 4] = struct.pack("<I", rng.randrange(1, 1 << 32))
+            if n >= 9:
+                obj[5:9] = b"\x00" * 4  # unaligned zero run: not a slot
+                tgt[5:9] = b"\x01\x02\x03\x04"
+            if n >= 12:
+                obj[8:12] = b"\x00" * 4  # zero-vs-zero: no inference, no diff
+                tgt[8:12] = b"\x00" * 4
+            if n >= 16:
+                obj[12:16] = b"\x07\x00\x00\x00"  # nonzero dword, target zero
+                tgt[12:16] = b"\x00" * 4
+            # Random byte flips, so inferred slots are not the only
+            # diffs a mask drift could hide.
+            for _ in range(rng.randint(0, 3)):
+                tgt[rng.randrange(n)] ^= 0xFF
+            matched, count, _total, valid, _inv = smart_reloc_compare(bytes(obj), bytes(tgt), None)
+            want_matched, want_count, want_valid = _scalar(bytes(obj), bytes(tgt))
+            assert (matched, count, valid) == (want_matched, want_count, want_valid), (n, obj, tgt)
+    # A partial tail dword (fewer than 4 bytes left) is never a slot,
+    # and a zero run crossing it must not infer at the tail offset.
+    obj_b: bytes = b"\x00" * 6 + b"\x01\x02"
+    tgt_b: bytes = b"\x09\x00\x00\x00\x09\x09\x01\x02"
+    matched, count, _total, valid, _inv = smart_reloc_compare(obj_b, tgt_b, None)
+    assert (matched, count, valid) == _scalar(obj_b, tgt_b)
+
 
 @pytest.mark.parametrize("strict", [False, True])
 def test_ambiguous_callee_blocks_only_its_own_operand(tmp_path: Path, strict: bool) -> None:
@@ -622,10 +780,10 @@ def test_scan_anchor_error_names_project_relative_file(tmp_path: Path) -> None:
 def test_catalog_va_set_is_immutable_and_shared_safely() -> None:
     import threading
 
-    from rebrew.compare.coff_reloc import _catalog_va_set
+    from rebrew.compare.coff_reloc import catalog_va_set
 
     name_to_va = {f"_f{i}": 0x1000 + i for i in range(2000)}
-    result = _catalog_va_set(name_to_va)
+    result = catalog_va_set(name_to_va)
     assert isinstance(result, frozenset)
     with pytest.raises(AttributeError):
         result.add(0x9999)  # ty: ignore[missing-attribute]
@@ -634,7 +792,7 @@ def test_catalog_va_set_is_immutable_and_shared_safely() -> None:
     def work() -> None:
         try:
             for _ in range(50):
-                assert len(_catalog_va_set(name_to_va)) == 2000
+                assert len(catalog_va_set(name_to_va)) == 2000
         except BaseException as exc:
             errors.append(exc)
 

@@ -324,9 +324,7 @@ class TestResolveBuildParamsSymbol:
             cfg, str(f), r"wine tools\CL.EXE", None, None, "_first_fn", None, None, False, True
         )
         parts = safe_shlex_split(params.cl)
-        assert parts[0] == "wine"
-        assert Path(parts[1]).name == "CL.EXE"
-        assert chr(92) not in parts[1] or str(tmp_path) in parts[1]
+        assert parts == ["wine", str(cl_dir / "CL.EXE")]
 
     def test_va_selects_matching_annotation(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -659,6 +657,77 @@ class TestAllTargetsParallel:
         assert job_args == [1] * 8
         assert pool_sizes == [4]
 
+    def test_banded_targets_match_serial_counts_and_run_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Banded ``--all-targets`` must equal the serial aggregate, job for job.
+
+        With more targets than jobs, completion order reverses on purpose
+        (later targets finish first).  The thread pool used here is the
+        real ``interruptible_pool`` (not the capturing pool above), so a
+        band starting late, a target run twice, or a fallen-back-to-serial
+        path fails: counts must match the ``--jobs 1`` run exactly, every
+        target must run exactly once per run, and the banded run must
+        really use worker threads.
+        """
+        import threading
+        import time
+
+        from rebrew.matching.cli import app
+
+        cfg = self._cfg(tmp_path)
+        names = [f"t{i}" for i in range(5)]
+        cfg.all_targets = names
+        cfg.default_jobs = 3
+        monkeypatch.setattr("rebrew.matching.cli.require_config", lambda **kw: cfg)
+        monkeypatch.setattr(
+            "rebrew.config.load_config",
+            lambda root, target=None: SimpleNamespace(
+                metadata_dir=tmp_path,
+                reversed_dir=tmp_path / "src",
+                module="SERVER",
+                source_ext=".c",
+                ignored_symbols=[],
+                default_jobs=3,
+                root=root,
+                target_name=target or "t0",
+                all_targets=names,
+            ),
+        )
+        calls: list[str] = []
+        lock = threading.Lock()
+        worker_threads: set[int] = set()
+        main_thread = threading.get_ident()
+
+        def _fake_run_all(cfg=None, **kwargs: object) -> tuple[int, int]:
+            name = getattr(cfg, "target_name", "?")
+            with lock:
+                calls.append(name)
+                worker_threads.add(threading.get_ident())
+            # Later targets finish first: completion order != submission order.
+            idx = names.index(name) if name in names else 0
+            time.sleep(max(0, len(names) - 1 - idx) * 0.005)
+            return (idx % 2, 1 - idx % 2)
+
+        monkeypatch.setattr("rebrew.matching.cli.run_all", _fake_run_all)
+
+        worker_threads.clear()
+        calls.clear()
+        banded = CliRunner().invoke(app, ["batch", "--all-targets", "--json"])
+        banded_calls = list(calls)
+        banded_threads = set(worker_threads)
+
+        worker_threads.clear()
+        calls.clear()
+        serial = CliRunner().invoke(app, ["batch", "--all-targets", "--json", "--jobs", "1"])
+        serial_calls = list(calls)
+
+        assert banded.exit_code == serial.exit_code == 1
+        assert cli_payload(banded) == cli_payload(serial)
+        assert sorted(banded_calls) == sorted(names)
+        assert sorted(serial_calls) == sorted(names)
+        assert banded_threads - {main_thread}, "banded run used no worker threads"
+
 
 class TestMatchCliLink:
     """PRD 04: rebrew match run --link threads a linker command into the linked GA."""
@@ -799,7 +868,10 @@ class TestKunaSeed:
                 no_seed=False,
                 kuna_seed=True,
             )
-        assert seen.get("extra_seeds") == expected
+        # Presence first: four params expect None, which an unconstructed
+        # FakeGA (empty ``seen``) would also satisfy via ``.get``.
+        assert "extra_seeds" in seen, seen
+        assert seen["extra_seeds"] == expected
 
     def test_kuna_seed_dry_run_skips_ga(self, tmp_path: Path, monkeypatch) -> None:
         """--seed-kuna --dry-run prints the fixed decompilation and returns
@@ -923,7 +995,8 @@ class TestLlmSeedMisconfiguration:
         out = captured.out + captured.err
         assert "misconfigured" in out
         assert "unpinned alias" in out
-        assert seen.get("extra_seeds") is None  # the GA ran, seeded from source only
+        assert "extra_seeds" in seen, seen  # the GA ran...
+        assert seen["extra_seeds"] is None  # ...seeded from source only
 
     def test_config_value_cannot_inject_console_markup(
         self, tmp_path: Path, monkeypatch, capsys
@@ -982,7 +1055,8 @@ class TestLlmSeedMisconfiguration:
         out = captured.out + captured.err
         assert "misconfigured" in out
         assert "not-a-number" in out  # the tag is shown, not interpreted
-        assert seen.get("extra_seeds") is None
+        assert "extra_seeds" in seen, seen
+        assert seen["extra_seeds"] is None
 
     def test_dry_run_skips_the_ga(self, tmp_path: Path, monkeypatch) -> None:
         import rebrew.matching.run as match_mod

@@ -1,5 +1,7 @@
 """Unit tests for c_parser declarator walkers using synthetic AST nodes."""
 
+from typing import override
+
 from rebrew.c_syntax.parser import (
     _count_pointer_depth,
     _extract_array_suffix,
@@ -9,12 +11,15 @@ from rebrew.c_syntax.parser import (
 
 
 class Node:
-    def __init__(self, node_type: str, children=None, start: int = 0, end: int = 0) -> None:
+    def __init__(
+        self, node_type: str, children: list[Node] | None = None, start: int = 0, end: int = 0
+    ) -> None:
         self.type = node_type
         self.children = children or []
         self.start_byte = start
         self.end_byte = end
 
+    @override
     def __repr__(self) -> str:
         return f"<{self.type}>"
 

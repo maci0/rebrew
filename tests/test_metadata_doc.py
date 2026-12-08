@@ -145,6 +145,98 @@ class TestParsedDocumentCache:
         pop_metadata_doc_cache(_metadata_cache, store.resolve())
         assert not _doc_cache_file(store.resolve()).exists()
 
+    def test_another_stores_publish_during_a_reload_does_not_answer_stale_rows(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A peer publishing a different store while this read parses must not
+        make the read answer the entry cached before the file changed."""
+        import os
+
+        import rebrew.metadata.document as document
+        from rebrew.metadata.data import load_data_metadata
+        from rebrew.metadata.functions import load_metadata
+
+        store = tmp_path / "rebrew-functions.toml"
+        store.write_text('format = 3\n["GAME.0x00001000"]\nstatus = "EXACT"\n', encoding="utf-8")
+        (tmp_path / "rebrew-data.toml").write_text("format = 2\n", encoding="utf-8")
+        aged = store.stat().st_mtime_ns - 10_000_000_000
+        os.utime(store, ns=(aged, aged))
+        assert load_metadata(tmp_path)[("GAME", 0x1000)]["status"] == "EXACT"
+        # Another process rewrites the store; nothing in this process pops the cache.
+        store.write_text('format = 3\n["GAME.0x00001000"]\nstatus = "STUB"\n', encoding="utf-8")
+        os.utime(store, ns=(aged + 5_000_000_000, aged + 5_000_000_000))
+        real = document._read_doc_cache
+        peered: list[bool] = []
+
+        def peer_publishes_first(path: Path, *args: Any, **kwargs: Any) -> Any:
+            if not peered and path.name == "rebrew-functions.toml":
+                peered.append(True)
+                load_data_metadata(tmp_path)
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(document, "_read_doc_cache", peer_publishes_first)
+        assert load_metadata(tmp_path)[("GAME", 0x1000)]["status"] == "STUB"
+        assert peered
+
+
+class TestSimilarityReadersAfterSlimSidecar:
+    """Readers of stored similarity see ``verification`` in a process that finds
+    the slim sidecar another process wrote."""
+
+    @staticmethod
+    def _project(root: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+        from rebrew.config import ProjectConfig
+        from rebrew.metadata.functions import clear_metadata_cache, load_metadata
+
+        src = root / "src"
+        src.mkdir()
+        (src / "f.c").write_text("// GAME 0x00001000\nint f(void) { return 1; }\n")
+        (root / "rebrew-functions.toml").write_text(
+            'format = 3\n["GAME.0x00001000"]\nfile = "src/f.c"\nname = "f"\nsymbol = "_f"\n'
+            'kind = "FUNCTION"\nsize = 8\nstatus = "NEAR_MATCHING"\nsimilarity = 97.5\n'
+            '["GAME.0x00001000".verification]\nstatus = "NEAR_MATCHING"\nwriter = "verify"\n'
+            f'input_hash = "{"a" * 64}"\nsimilarity = 97.5\n',
+            encoding="utf-8",
+        )
+        # The receipt's input hashes are not under test: answer the stored score
+        # whenever the row the reader hands over still carries its evidence.
+        monkeypatch.setattr(
+            "rebrew.verify.hash.similarity_checker",
+            lambda _cfg: (
+                lambda row: (
+                    row.get("similarity") if isinstance(row.get("verification"), dict) else None
+                )
+            ),
+        )
+        # An earlier process's full load writes the full and slim sidecars.
+        load_metadata(root, deepcopy=False)
+        assert (root / ".rebrew" / "metadata-doc" / "rebrew-functions.toml.slim.json").is_file()
+        clear_metadata_cache()
+        return ProjectConfig(
+            root=root, reversed_dir=src, module="GAME", target_name="GAME", source_ext=".c"
+        )
+
+    def test_naming_load_data_keeps_similarity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.naming import load_data
+
+        cfg = self._project(tmp_path, monkeypatch)
+        _ghidra, existing, _covered = load_data(cfg)
+        assert existing[0x1000]["similarity"] == "97.5"
+
+    def test_coverage_import_keeps_receipt_similarity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.coverage.db import import_verify_rows
+
+        cfg = self._project(tmp_path, monkeypatch)
+        (tmp_path / "rebrew-project.toml").write_text("")
+        monkeypatch.setattr("rebrew.coverage.db.load_config", lambda root, target: cfg)
+        rows = import_verify_rows(tmp_path, "GAME", {}, "now")
+        assert rows is not None
+        assert [(row[1], row[5]) for row in rows] == [(0x1000, 0.975)]
+
 
 class TestQualifiedKey:
     def test_with_module(self) -> None:
@@ -305,6 +397,13 @@ class TestParseMetadataDocValidation:
             'format = 3\n["GAME.0x00001000"]\nname = "f"\nkind = "FUNCTION"\n',
             encoding="utf-8",
         )
+        # Age the file past the racy window so its fingerprint carries no
+        # content hash and the reader must take the digest path under test
+        # (a fresh file keys both cache layers on the fingerprint hash).
+        import os
+
+        aged = store_path.stat()
+        os.utime(store_path, ns=(aged.st_atime_ns, aged.st_mtime_ns - int(10 * 1e9)))
         real_store = metadata_store(store_path.resolve())
 
         class _FailingDigest:

@@ -7,7 +7,7 @@ import pytest
 
 from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 from rebrew.formats.binary_model import BinaryInfo
-from rebrew.formats.relocations import relocation_spans
+from rebrew.formats.relocations import pe_relocation_sites, relocation_spans, spans_in_range
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "mini_pe.exe"
 
@@ -29,9 +29,10 @@ def _image(tmp_path: Path, kind: lief.PE.RelocationEntry.BASE_TYPES) -> BinaryIn
     else:
         binary = lief.PE.parse(_FIXTURE)
         assert binary is not None
-        section = binary.get_section(".text")
-        assert section is not None
-        section.virtual_size = 16
+        found = binary.get_section(".text")
+        assert found is not None
+        found.virtual_size = 16
+        section = found
     block = lief.PE.Relocation()
     block.virtual_address = 0x1000
     block.add_entry(lief.PE.RelocationEntry(4, kind))
@@ -74,7 +75,13 @@ class TestRelocationSpans:
             lief.PE.RelocationEntry(4, kinds.HIGHLOW if unsupported_first else kinds.HIGH)
         )
         binary.write(info.path)
-        with pytest.raises(ValueError, match="conflicting PE relocation"):
+        # Exact site: a map keyed only by the first entry (or reporting
+        # the conflict at the wrong RVA) raised a similar message and
+        # passed the old substring check.
+        with pytest.raises(
+            ValueError,
+            match=rf"conflicting PE relocation types at {info.image_base + 0x1004:#x}",
+        ):
             relocation_spans(load_binary(info.path))
 
     def test_no_fixups_is_an_empty_map(self) -> None:
@@ -103,19 +110,25 @@ class TestRelocationSpans:
             relocation_spans(info)
 
     def test_rebased_pointer_masks_only_the_declared_field(self, tmp_path: Path) -> None:
+        from rebrew.matcher.scoring import normalize_with_reloc_offsets
+
         info = _image(tmp_path, lief.PE.RelocationEntry.BASE_TYPES.HIGHLOW)
         address, width = relocation_spans(info)[0]
         raw = extract_bytes_at_va(info, info.image_base + 0x1000, 16, trim_padding=False)
         assert raw is not None and len(raw) == 16
         offset = address - (info.image_base + 0x1000)
+        assert offset == 4 and width == 4
         rebased = bytearray(raw)
         rebased[offset : offset + width] = (0x12345678).to_bytes(width, "little")
-        masked = bytearray(raw)
-        masked[offset : offset + width] = bytes(width)
-        rebased[offset : offset + width] = bytes(width)
-        assert masked == rebased
+        # Production masking: a wrong width or offset in relocation_spans
+        # must surface here, not be re-implemented by the test itself.
+        masked = normalize_with_reloc_offsets(bytes(rebased), [4], reloc_widths={4: width})
+        expected = bytearray(rebased)
+        expected[offset : offset + width] = bytes(width)
+        assert masked == bytes(expected)
+        assert masked[offset : offset + width] == bytes(width)
         rebased[0] ^= 1
-        assert masked != rebased
+        assert normalize_with_reloc_offsets(bytes(rebased), [4], reloc_widths={4: width}) != masked
 
 
 class TestElfRelocationSpans:
@@ -154,15 +167,15 @@ def _elf_image(tmp_path: Path, kind: lief.ELF.Relocation.TYPE) -> BinaryInfo:
     binary.write(path)
     binary = lief.ELF.parse(path)
     assert binary is not None
-    section = binary.get_section(".dynamic")
-    assert section is not None
+    found = binary.get_section(".dynamic")
+    assert found is not None
     segment = lief.ELF.Segment()
     segment.type = lief.ELF.Segment.TYPE.DYNAMIC
     segment.flags = lief.ELF.Segment.FLAGS.R | lief.ELF.Segment.FLAGS.W
-    segment.content = list(section.content)
-    segment.virtual_address = section.virtual_address
-    segment.physical_address = section.virtual_address
-    segment.file_offset = section.offset
+    segment.content = list(found.content)
+    segment.virtual_address = found.virtual_address
+    segment.physical_address = found.virtual_address
+    segment.file_offset = found.offset
     segment.alignment = 4
     binary.add(segment)
     binary.write(path)
@@ -176,3 +189,43 @@ def _elf_image(tmp_path: Path, kind: lief.ELF.Relocation.TYPE) -> BinaryInfo:
     )
     binary.write(path)
     return load_binary(path)
+
+
+class TestSpansInRange:
+    """``spans_in_range`` is the bisection shortcut every span consumer
+    trusts: an off-by-one at either window edge, or a predecessor span
+    reaching into the window that bisection skips, silently masks or
+    invents relocated bytes in function comparisons."""
+
+    @staticmethod
+    def _query(spans: list[tuple[int, int]], va: int, size: int) -> list[int]:
+        return spans_in_range(spans, [a for a, _ in spans], va, size)
+
+    def test_window_inside_one_span(self) -> None:
+        assert self._query([(0x1000, 4)], 0x1000, 4) == [0, 1, 2, 3]
+
+    def test_span_before_window_reaches_in(self) -> None:
+        # Bisection lands on the first span start > va; the predecessor
+        # walk must still surface the span that starts before va.
+        assert self._query([(0xFF8, 16)], 0x1000, 4) == [0, 1, 2, 3]
+
+    def test_span_ending_exactly_at_window_start_is_excluded(self) -> None:
+        assert self._query([(0x1000, 4), (0x1010, 8)], 0x1004, 0xC) == []
+
+    def test_zero_size_window_is_empty(self) -> None:
+        assert self._query([(0x1000, 4)], 0x1000, 0) == []
+
+    def test_no_spans(self) -> None:
+        assert self._query([], 0x1000, 4) == []
+
+    def test_partial_overlap_at_both_edges(self) -> None:
+        spans = [(0x1000, 4), (0x1010, 8), (0x1020, 4)]
+        assert self._query(spans, 0x1002, 0x20) == [0, 1, 14, 15, 16, 17, 18, 19, 20, 21, 30, 31]
+
+    def test_overlapping_spans_dedup_offsets(self) -> None:
+        assert self._query([(0x1000, 8), (0x1002, 8)], 0x1000, 16) == list(range(10))
+
+    def test_sites_skip_absolute_and_name_type(self, tmp_path: Path) -> None:
+        info = _image(tmp_path, lief.PE.RelocationEntry.BASE_TYPES.HIGHLOW)
+        sites = pe_relocation_sites(load_binary(info.path))
+        assert sites == {info.image_base + 0x1004: "HIGHLOW"}

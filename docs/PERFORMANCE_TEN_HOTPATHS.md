@@ -12,13 +12,13 @@ The three unchanged controls (`archive_members`, `struct_extract_recover`, `bind
 
 | Workload | Input | Before CPU ms | After CPU ms | Interpretation |
 |---|---|---:|---:|---|
-| `depgraph_build` | 120 files, 480 functions, 2,874 edges | 132.06 | 118.84 | Retained: fewer AST walks |
+| `depgraph_build` | 120 files, 480 functions, 2,874 edges | 132.06 | 118.84 | Unconfirmed: fewer AST walks (inside control spread) |
 | `struct_extract_recover` | 400 structs and 300 decompilations | 56.02 | 56.41 | Unchanged control |
 | `archive_members` | 6,000 archive members | 44.92 | 40.19 | Unchanged control |
 | `omf16_relocs` | 500 functions/object, code and relocation checks | 267.59 | 133.10 | Retained: buffer and per-thread handle reuse |
 | `metadata_cold_load_validate` | 7,200 rows, four physical files | 809.35 | 781.09 | Small/unconfirmed gain; fewer copies |
 | `binding_resolution_inventory` | 500 sources, 5,000 bindings | 142.80 | 99.15 | Unchanged control |
-| `todo_rank` | 24,000 metadata rows, 19,173 todo items | 314.16 | 290.51 | Retained: one prover probe per collection |
+| `todo_rank` | 24,000 metadata rows, 19,173 todo items | 314.16 | 290.51 | Unconfirmed: one prover probe per collection (inside control spread) |
 | `data_inventory` | 12,000 globals, four sections | 185.51 | 92.96 | Retained: bounded type-size memo |
 | `binary_similarity_aggregate` | 1,400 by 1,100 signature records | 84.16 | 47.19 | Retained: fewer matrix temporaries |
 | `score_candidate_heuristic` | 30–480 instructions, 360 candidates | 840.01 | 416.09 | Retained: bounded match-run table |
@@ -34,7 +34,7 @@ The three unchanged controls (`archive_members`, `struct_extract_recover`, `bind
 
 ## Rejected changes
 
-Archive-header tweaks, binding-path reuse, struct offset caching and a bisected difflib walk did not establish reliable gains. Caching public mutable type-width tables risked stale results. Avoiding the final metadata copy changed custom-backend isolation. Unconditional match tables were much slower on disjoint or uneven inputs, and unconditional count gathering regressed matrices whose counts were mostly distinct. Those variants are not retained.
+Archive-header tweaks, binding-path reuse, struct offset caching and a bisected difflib walk did not establish reliable gains. Caching public mutable type-width tables risked stale results. Avoiding the final metadata copy changed custom-backend isolation. Unconditional match tables were much slower on disjoint or uneven inputs, and unconditional count gathering regressed matrices whose counts were mostly distinct. Those variants are not retained; the tried patches were not kept in shared history, so reopening one means re-implementing and re-measuring it against an interleaved base.
 
 ## Reproduction
 

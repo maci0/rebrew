@@ -24,17 +24,33 @@ from pathlib import Path
 lazy import argparse
 lazy import hashlib
 lazy import json
-lazy import math
 lazy import os
 lazy import platform
 lazy import random
-lazy import statistics
 lazy import struct
 lazy import sys
 lazy import tempfile
 lazy import time
 lazy from collections.abc import Callable
 lazy from typing import Any
+
+# ``from tools.bench_hotpaths import ...`` below needs the repo root on
+# sys.path when this file runs as ``python tools/<name>.py`` (the documented
+# invocation); pytest and ``python -m`` already put it there.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools.bench_hotpaths import CLOCK as CLOCK
+from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
+from tools.bench_hotpaths import HASH_SEED as HASH_SEED
+from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
+from tools.bench_hotpaths import (
+    _child_cpu_ns,
+    _GcFrozen,
+    _self_cpu_ns,
+    check_timed_medians,
+    git_provenance,
+    refuse_optimized_mode,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SEED = 20261029
@@ -66,8 +82,24 @@ _OMF_EPILOGUE = b"\x5d\xc3"  # pop bp; ret
 _OMF_FILLER_OPS = (b"\x33\xc0", b"\x40", b"\x50", b"\x58", b"\x03\xc1", b"\x8b\xd8")
 _OMF_BAD_BYTES = frozenset((0xE8, 0xE9))  # byte-scanned as rel16, so kept out of operands
 
+WORKLOAD_NAMES = ("archive_members", "omf16_relocs")
+# Absolute output pins (sha256 of the canonical seeded output; see
+# EXPECTED_DIGEST in bench_perf10_matcher). Without a pin a renamed
+# workload row passed plain runs and crashed ``--compare`` on a missing
+# baseline key instead of refusing cleanly.
+EXPECTED_DIGEST = {
+    "archive_members": "72f628f02405a7084fe6224f8bbcd70b2b5867001c30732aa94359dea7700bfc",
+    "omf16_relocs": "f2f0df8a28592f556aa5982dd36c7cc384136f261f80d5fa83ee9da1ac748e75",
+}
+
 
 # --- archive fixture ------------------------------------------------------
+
+
+def _output_sha256(value: Any) -> str:
+    """Hash a workload's pinned output (see ``tools.bench_hotpaths``)."""
+    blob = json.dumps(value, sort_keys=True, separators=(",", ":"), default=repr).encode()
+    return hashlib.sha256(blob).hexdigest()
 
 
 def _ar_header(name: bytes, size: int) -> bytes:
@@ -209,44 +241,46 @@ def _measure(
 
     *reset* runs untimed before every run, for workloads whose claim is a
     fresh decode; without it repeats time the object memo, not parsing.
+
+    Cyclic gc is frozen across the prime and timed samples (see
+    ``tools.bench_hotpaths._GcFrozen``) and restored afterwards.
     """
-    fn()
-    cpu: list[float] = []
-    wall: list[float] = []
-    for _ in range(_SAMPLES):
-        sample_cpu = 0.0
-        sample_wall = 0.0
-        for _ in range(inner):
-            if reset is not None:
-                reset()
-            w0 = time.perf_counter_ns()
-            c0 = time.process_time_ns()
-            fn()
-            sample_cpu += (time.process_time_ns() - c0) / 1e9
-            sample_wall += (time.perf_counter_ns() - w0) / 1e9
-        cpu.append(sample_cpu)
-        wall.append(sample_wall)
-    # A zero/non-finite median means the workload did no work or the clock
-    # failed; a ratio over it reads as infinite. Refuse, as bench_hotpaths does.
-    cpu_median = statistics.median(cpu)
-    wall_median = statistics.median(wall)
-    if (
-        not math.isfinite(cpu_median)
-        or cpu_median <= 0
-        or not math.isfinite(wall_median)
-        or wall_median <= 0
-        or not all(math.isfinite(s) and s > 0 for s in cpu)
-        or not all(math.isfinite(s) and s > 0 for s in wall)
-    ):
+    with _GcFrozen():
+        fn()
+        cpu: list[float] = []
+        wall: list[float] = []
+        child_cpu: list[float] = []
+        for _ in range(_SAMPLES):
+            sample_cpu = 0.0
+            sample_child = 0.0
+            sample_wall = 0.0
+            for _ in range(inner):
+                if reset is not None:
+                    reset()
+                w0 = time.perf_counter_ns()
+                c0 = _self_cpu_ns()
+                k0 = _child_cpu_ns()
+                fn()
+                sample_cpu += (_self_cpu_ns() - c0) / 1e9
+                sample_child += (_child_cpu_ns() - k0) / 1e9
+                sample_wall += (time.perf_counter_ns() - w0) / 1e9
+            cpu.append(sample_cpu)
+            child_cpu.append(sample_child)
+            wall.append(sample_wall)
+    # Child CPU beside self CPU, never summed into the window figure
+    # (see ``bench_hotpaths._child_cpu_ns``).
+    if any(s < 0 for s in child_cpu):
         raise RuntimeError(
-            f"non-positive or non-finite timed median (cpu={cpu_median!r}, wall={wall_median!r}); "
-            "refusing to report a rate"
+            f"child CPU counter decreased ({child_cpu!r}); refusing to report a rate"
+            " over a reaped-child clock that does not accumulate"
         )
+    cpu_median, wall_median = check_timed_medians(cpu, wall)
     return {
         "cpu_median_seconds": cpu_median,
         "wall_median_seconds": wall_median,
         "cpu_samples_seconds": cpu,
         "wall_samples_seconds": wall,
+        "child_cpu_samples_seconds": child_cpu,
         "runs_per_sample": inner,
     }
 
@@ -274,6 +308,7 @@ def _bench_archive(work: Path) -> dict[str, Any]:
 
     return {
         "workload": "archive_members",
+        "output_sha256": _output_sha256([(n, b.hex()) for n, b in expected]),
         "cache_state": _CACHE_STATE,
         "inputs": {
             "seed": _SEED,
@@ -328,6 +363,9 @@ def _bench_omf16(work: Path) -> dict[str, Any]:
 
     return {
         "workload": "omf16_relocs",
+        "output_sha256": _output_sha256(
+            [(c.hex() if c is not None else None, sorted(r.items())) for c, r in expected_runs]
+        ),
         "cache_state": _CACHE_STATE,
         "inputs": {
             "seed": _SEED,
@@ -348,66 +386,99 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="Machine-readable output")
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
-    if BUILD_MODE != "standard":
-        parser.error(
-            "refusing to benchmark under -O: asserts are stripped, so figures "
-            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
-        )
-    fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    saved: dict[str, Any] | None = None
-    if args.compare:
-        from tools.bench_hotpaths import validate_compare_baseline
+    refuse_optimized_mode(parser, BUILD_MODE)
+    from tools.bench_hotpaths import (
+        apply_compare_verdicts,
+        compare_exit_code,
+        load_compare_baseline,
+        runner_fingerprint,
+        validate_current,
+    )
 
-        before = json.loads(args.compare.read_text(encoding="utf-8"))
-        saved = before.get("workloads") if isinstance(before, dict) else None
-        rows = {
-            name: (
-                row.get("cpu_median_seconds"),
-                row.get("cpu_samples_seconds"),
-                row.get("wall_median_seconds"),
-                row.get("wall_samples_seconds"),
-            )
-            for name, row in (saved or {}).items()
-            if isinstance(row, dict)
-        }
-        try:
-            validate_compare_baseline(
-                before,
-                fingerprint=fingerprint,
-                workload_names=("archive_members", "omf16_relocs"),
-                rows=rows,
-            )
-        except ValueError as exc:
-            parser.error(str(exc))
+    fingerprint = runner_fingerprint(Path(__file__))
+    extract = lambda row: (  # noqa: E731
+        row.get("cpu_median_seconds"),
+        row.get("cpu_samples_seconds"),
+        row.get("wall_median_seconds"),
+        row.get("wall_samples_seconds"),
+    )
+    saved = (
+        load_compare_baseline(
+            parser,
+            args.compare,
+            fingerprint=fingerprint,
+            workload_names=WORKLOAD_NAMES,
+            extract=extract,
+            outputs=dict(EXPECTED_DIGEST),
+        )
+        if args.compare
+        else None
+    )
     scratch = _REPO_ROOT / ".scratch"
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch, prefix="bench-perf10-formats-") as tmp:
         work = Path(tmp)
-        results = {w["workload"]: w for w in (_bench_archive(work), _bench_omf16(work))}
+        _rows = (_bench_archive(work), _bench_omf16(work))
+        # A repeated workload name collapses the dict: fewer results
+        # than cases would emit a short report a gate reads as a pass.
+        # A renamed row likewise emits a short, misnamed report whose
+        # later ``--compare`` crashes on the missing baseline key.
+        _names = [w["workload"] for w in _rows]
+        if len(_rows) != len(set(_names)):
+            parser.error("duplicate workload name; refusing a short report")
+        if set(_names) != set(WORKLOAD_NAMES):
+            parser.error(
+                f"workload names {sorted(set(_names))} differ from {sorted(WORKLOAD_NAMES)};"
+                " refusing a short or misnamed report"
+            )
+        results = {w["workload"]: w for w in _rows}
+    validate_current(parser, results, extract=extract, outputs=dict(EXPECTED_DIGEST))
     if saved is not None:
-        for name, row in results.items():
-            row["speedup"] = saved[name]["cpu_median_seconds"] / row["cpu_median_seconds"]
+        apply_compare_verdicts(
+            parser,
+            saved,
+            results,
+            cpu_median=lambda row: row["cpu_median_seconds"],
+            verdict_keys=(
+                "cpu_median_seconds",
+                "cpu_samples_seconds",
+                "wall_median_seconds",
+                "wall_samples_seconds",
+            ),
+        )
     report = {
         "benchmark": "bench_perf10_formats",
         "benchmark_sha256": fingerprint,
         "python": sys.version,
         "build_mode": BUILD_MODE,
         "native_threads": 1,
+        "hash_randomization": HASH_RANDOMIZATION,
+        "hash_seed": HASH_SEED,
+        "child_cpu_counted": _child_cpu_counted(),
         "rebrew_source": str(Path(rebrew.__file__).parent),
+        **git_provenance(),
         "platform": platform.platform(),
-        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
+        "clock": CLOCK,
         "workloads": results,
     }
     if args.json:
         print(json.dumps(report, indent=2, allow_nan=False))
     else:
         for name, w in results.items():
-            suffix = f"  {w['speedup']:.2f}x" if "speedup" in w else ""
+            suffix = (
+                f"  {w['speedup']:.2f}x"
+                if "speedup" in w and w.get("verdict") == "speedup"
+                else f"  [{w['verdict']}]"
+                if w.get("verdict") == "regression"
+                else "  inconclusive"
+                if w.get("verdict") == "inconclusive"
+                else ""
+            )
             print(
                 f"{name:18s} cpu {w['cpu_median_seconds'] * 1e3:9.2f} ms/sample"
                 f"  wall {w['wall_median_seconds'] * 1e3:9.2f} ms/sample  [{BUILD_MODE}]{suffix}"
             )
-    return 0
+    return compare_exit_code(w.get("verdict") for w in results.values())
 
 
 if __name__ == "__main__":

@@ -64,10 +64,12 @@ lazy from rebrew.source.split import (
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
+    file_bytes_equal,
     preset_module_key,
     read_source_text,
     rel_display_path,
     resolved_path,
+    sha256_file,
     source_newline,
     split_source_lines,
     strip_comment_blocks,
@@ -275,9 +277,9 @@ def consolidate_declarations(text: str, *, syntax: Any = None) -> tuple[str, Ext
                 externs.append(stripped)
                 lines_to_remove.add(i)
         elif _TYPEDEF_RE.match(stripped):
-            # hoist multi-line typedefs (``typedef struct {...} X_t;``) whole:
+            # Hoist multi-line typedefs (``typedef struct {...} X_t;``) whole;
             # consume until braces balance and the closing semicolon appears,
-            # else leave them in place
+            # else leave them in place.
             chunk = [lines[i]]
             j = i
             depth = stripped.count("{") - stripped.count("}")
@@ -324,7 +326,7 @@ def consolidate_declarations(text: str, *, syntax: Any = None) -> tuple[str, Ext
         else:
             prev_blank = False
         body_lines.append(line)
-    while body_lines and body_lines[0].strip() == "":
+    while body_lines and not body_lines[0].strip():
         body_lines.pop(0)
 
     out = "".join(header) + "".join(body_lines)
@@ -395,7 +397,7 @@ def _collect_input_files(
     """
     expected_exts = set(source_exts(cfg)) or {".c"}
     lowered_exts = {fold_suffix(e) for e in expected_exts}
-    resolved_exclude = exclude.resolve() if exclude is not None else None
+    resolved_exclude = resolved_path(exclude) if exclude is not None else None
     files: list[Path] = []
     seen: set[Path] = set()
 
@@ -403,7 +405,7 @@ def _collect_input_files(
         p = Path(raw)
         if p.is_dir():
             for src in iter_sources(p, cfg):
-                if resolved_exclude is not None and src.resolve() == resolved_exclude:
+                if resolved_exclude is not None and resolved_path(src) == resolved_exclude:
                     continue
                 if src not in seen:
                     seen.add(src)
@@ -434,11 +436,13 @@ _NO_VA = 2**63
 def _norm_c(text: str) -> str:
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     lines = [line.rstrip() for line in normalized.split("\n")]
-    while lines and lines[0] == "":
-        lines.pop(0)
-    while lines and lines[-1] == "":
-        lines.pop()
-    return "\n".join(lines)
+    start = 0
+    while start < len(lines) and not lines[start]:
+        start += 1
+    end = len(lines)
+    while end > start and not lines[end - 1]:
+        end -= 1
+    return "\n".join(lines[start:end])
 
 
 @dataclass
@@ -698,7 +702,7 @@ def _read_layouts(
         syntax = address_comments_for_file(file_path)
         try:
             text, enc = (
-                readings[file_path.resolve()]
+                readings[resolved_path(file_path)]
                 if readings is not None
                 else read_source_text(file_path)
             )
@@ -721,7 +725,7 @@ def _read_layouts(
                         validation_lines[anchor.line - 1] = "\n"
             source_bindings("".join(validation_lines), file_path, None, None, meta)
             raw, spans = source_layout(
-                guarded_masks[file_path.resolve()] if guarded_masks is not None else text
+                guarded_masks[resolved_path(file_path)] if guarded_masks is not None else text
             )
         except (ImportError, ValueError) as exc:
             error_exit(
@@ -1264,7 +1268,7 @@ def _delete_inputs(
 
     failures: list[str] = []
     for file_path in input_files:
-        if file_path.resolve() == output_path.resolve():
+        if resolved_path(file_path) == resolved_path(output_path):
             continue
         try:
             file_path.unlink(missing_ok=True)
@@ -1303,62 +1307,6 @@ def _report_merge(
     console.print(
         "[dim]Rows now name the output. Re-run with --delete to remove the input copies.[/dim]"
     )
-
-
-def _already_merged_output(
-    cfg: Any, input_files: list[Path], output_path: Path
-) -> dict[str, Any] | None:
-    """Report payload when *output_path* already holds this exact merge.
-
-    A merge retargets every row onto the output and, with ``--delete``,
-    unlinks the inputs, so an exact rerun — a scripted retry or a rerun
-    after a crash past the commit — finds no inputs left and used to fail
-    with "at least two source files" even though the work landed. Converge
-    (mirroring ``source split``'s ``already_split``) only when the output
-    exists, at least two of the named inputs are gone, and every function
-    and data row naming the output still defines its symbol there: then
-    the rerun changes nothing and reports the landed state. Anything less
-    falls through to the normal checks, which refuse as before.
-    """
-    if not output_path.is_file():
-        return None
-    if sum(1 for path in input_files if not path.exists()) < 2:
-        return None
-    meta = getattr(cfg, "metadata_dir", None)
-    if meta is None:
-        return None
-    try:
-        new_file = identity_file(output_path, meta)
-        entries = load_metadata(meta, deepcopy=False)
-        data_entries = load_data_metadata(meta, deepcopy=False)
-        text, _encoding = read_source_text(output_path)
-        _raw, spans = source_layout(text)
-    except OSError, ValueError, ImportError:
-        return None
-    defined = {span.name for span in spans}
-    rows: list[tuple[str, int]] = []
-    for (module, va), entry in entries.items():
-        if not stored_file_matches(str(entry.get("file") or ""), new_file):
-            continue
-        if not row_labels(entry) & defined:
-            return None
-        rows.append((module, va))
-    if len(rows) < 2:
-        return None
-    for (module, va), entry in data_entries.items():
-        if stored_file_matches(str(entry.get("file") or ""), new_file):
-            if not row_labels(entry) & defined:
-                return None
-            rows.append((module, va))
-    return {
-        "output": str(output_path),
-        "count": len({va for _module, va in rows}),
-        "input_count": len(input_files),
-        "inputs": [rel_display_path(path, cfg.reversed_dir) for path in input_files],
-        "vas": [f"0x{va:08x}" for va in sorted({va for _module, va in rows})],
-        "retargeted": [f"{module}.0x{va:08x}" for module, va in sorted(rows)],
-        "already_merged": True,
-    }
 
 
 def _destination(cfg: Any, output_path: Path, json_output: bool) -> tuple[Any, str]:
@@ -1405,23 +1353,24 @@ def _merge_include_inputs(
     from rebrew.source.organization import organization_configs
 
     config_path = cfg.root / "rebrew-project.toml"
+    config_present = config_path.is_file()
     before = (
-        config_path.read_bytes() if config_path.is_file() else None,
+        config_path.read_bytes() if config_present else None,
         path_identity_digest(config_path),
     )
     configurations = organization_configs(cfg)
-    after_config = (
-        config_path.read_bytes() if config_path.is_file() else None,
-        path_identity_digest(config_path),
-    )
-    if after_config != before:
+    if config_path.is_file() != config_present or (
+        before[0] is not None and not file_bytes_equal(config_path, before[0])
+    ):
+        raise ValueError("project config changed while loading targets")
+    if path_identity_digest(config_path) != before[1]:
         raise ValueError("project config changed while loading targets")
     matching = [c for c in configurations if c.target_name == cfg.target_name]
     if cfg.target_name and not matching:
         raise ValueError("selected target disappeared; reload before review")
     if matching and matching[0].as_dict() != cfg.as_dict():
         raise ValueError("target configuration is stale; reload before review")
-    selected = {path.resolve() for path in input_files}
+    selected = {resolved_path(path) for path in input_files}
     watched: set[Path] = set()
     observed_inputs: dict[str, str] = {}
     shadows: list[tuple[str, str, tuple[str, ...]]] = []
@@ -1477,11 +1426,9 @@ def _merge_include_inputs(
             # path), preserving the change-detection guard.
             captured = observed.get(resolved)
             # No captured bytes for a lexical path is itself a change.
-            if (
-                resolved_path(path) != resolved
-                or captured is None
-                or path_identity_digest(path) != identity
-            ):
+            # ``resolved`` is the pair's own resolved spelling; re-resolving
+            # here only re-stats the same path the closure already resolved.
+            if captured is None or path_identity_digest(path) != identity:
                 raise ValueError(f"{path}: include changed while loading closure")
             verified.add(resolved)
             watched.add(path.absolute())
@@ -1493,7 +1440,7 @@ def _merge_include_inputs(
             # Lexical entries were verified just above against the captured
             # bytes; re-reading them here repeated the closure read per header.
             # Non-lexical entries (selected sources) keep the byte check.
-            if path not in verified and path.read_bytes() != content:
+            if path not in verified and not file_bytes_equal(path, content):
                 raise ValueError(f"{path}: include changed while loading closure")
             key = str(resolved_path(path))
             digest = hashlib.sha256(content).hexdigest()
@@ -1552,8 +1499,9 @@ def _merge_definitions(
 
         try:
             config_path = cfg.root / "rebrew-project.toml"
+            config_present = config_path.is_file()
             config_before = (
-                config_path.read_bytes() if config_path.is_file() else None,
+                config_path.read_bytes() if config_present else None,
                 path_identity_digest(config_path),
             )
             (
@@ -1570,11 +1518,15 @@ def _merge_definitions(
             if any(transaction_inputs.get(k) != v for k, v in observed_inputs.items()):
                 raise ValueError("includes changed while planning merge")
             if (
-                config_path.read_bytes() if config_path.is_file() else None,
-                path_identity_digest(config_path),
-            ) != config_before:
+                config_path.is_file() != config_present
+                or (
+                    config_before[0] is not None
+                    and not file_bytes_equal(config_path, config_before[0])
+                )
+                or path_identity_digest(config_path) != config_before[1]
+            ):
                 raise ValueError("project config changed while planning merge")
-            readings = {path.resolve(): read_source_text(path) for path in input_files}
+            readings = {resolved_path(path): read_source_text(path) for path in input_files}
             for path, (text, encoding) in readings.items():
                 if (
                     hashlib.sha256(text.encode(encoding)).hexdigest()
@@ -1582,7 +1534,7 @@ def _merge_definitions(
                 ):
                     raise ValueError(f"{path} changed or cannot round-trip; review a new preview")
             source_texts = {
-                identity_file(path, meta): readings[path.resolve()][0] for path in input_files
+                identity_file(path, meta): readings[resolved_path(path)][0] for path in input_files
             }
         except (OSError, ValueError) as exc:
             error_exit(
@@ -1615,8 +1567,8 @@ def _merge_definitions(
         try:
             review = review_organization(
                 configurations,
-                [path.resolve() for path in input_files],
-                destination=output_path.resolve(),
+                [resolved_path(path) for path in input_files],
+                destination=resolved_path(output_path),
                 shared=shared,
             )
             if review["problems"] or review["unknown"]:
@@ -1649,15 +1601,17 @@ def _merge_definitions(
         error_exit(f"{problems[0]}. Nothing was written.", json_mode=json_output, kind="usage")
     syntax = getattr(cfg, "address_comments", None)
     providers: dict[str, set[str]] | None = None
+    layout_resolved: dict[str, Path] = {}
     if getattr(cfg, "root", None) is not None:
         from rebrew.source.selection import collect_target_sources
 
         providers = {layout.rel: set() for layout in layouts}
+        layout_resolved = {layout.rel: resolved_path(Path(meta) / layout.rel) for layout in layouts}
         for context in configurations:
             selected, _foreign = collect_target_sources(context, context.module)
-            selected_paths = {path.resolve() for path in selected}
+            selected_paths = {resolved_path(path) for path in selected}
             for layout in layouts:
-                if (Path(meta) / layout.rel).resolve() in selected_paths:
+                if layout_resolved[layout.rel] in selected_paths:
                     providers[layout.rel].add(str(context.target_name or context.module))
     if guarded_interleave:
         from rebrew.source.guarded_merge import interleave_guarded, validate_guarded_flags
@@ -1666,7 +1620,7 @@ def _merge_definitions(
             assert providers is not None
             wrapped = interleave_guarded(
                 layouts,
-                {layout.rel: wrappers[(Path(meta) / layout.rel).resolve()] for layout in layouts},
+                {layout.rel: wrappers[layout_resolved[layout.rel]] for layout in layouts},
                 providers,
                 shared=shared,
             )
@@ -1772,7 +1726,7 @@ def _merge_definitions(
                 json.dumps(
                     {
                         "inputs": transaction_inputs,
-                        "output": str(output_path.resolve()),
+                        "output": str(resolved_path(output_path)),
                         "merged": hashlib.sha256(merged_text.encode(out_encoding)).hexdigest(),
                         "delete": delete,
                         "shared": shared,
@@ -1872,11 +1826,11 @@ def _merge_definitions(
                         "path-identity:" + str(absolute)
                     ):
                         raise ValueError(f"{path}: include path changed during merge")
-                    resolved = path.resolve()
+                    resolved = resolved_path(path)
                     digest = (
                         metadata_store(resolved).digest()
                         if resolved.name in managed_metadata_filenames()
-                        else hashlib.sha256(resolved.read_bytes()).hexdigest()
+                        else sha256_file(resolved)
                         if resolved.is_file()
                         else None
                     )
@@ -1994,26 +1948,6 @@ def main(
         error_exit(str(exc), json_mode=json_output is True, kind="usage")
     output_path = Path(output)
     input_files = _collect_input_files(sources, cfg, exclude=output_path)
-    # An exact rerun of a committed --delete merge finds its inputs gone.
-    # Converge on the landed output (as `source split` does) instead of
-    # failing as though nothing ran; a rerun that is not provably that
-    # merge falls through to the refusals below.
-    named_inputs = [Path(name) for name in sources]
-    already = _already_merged_output(cfg, named_inputs, output_path)
-    if already is not None:
-        if json_output is True:
-            already["dry_run"] = dry_run is True
-            already["deleted"] = delete is True and dry_run is not True
-            already["consolidated"] = consolidate is True
-            already["extern_dropped"] = []
-            already["extern_conflicts"] = {}
-            json_print(already)
-        else:
-            console.print(
-                f"[green]Already merged[/green] {already['count']} function(s) "
-                f"into {output_path.name} (no changes)"
-            )
-        return
     if len(input_files) < 2:
         error_exit("Merge requires at least two source files", json_mode=json_output, kind="usage")
 

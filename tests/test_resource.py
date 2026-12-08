@@ -73,8 +73,14 @@ def test_extract_missing_rsrc_fails(tmp_path: Path) -> None:
 
     a = tmp_path / "a.exe"
     a.write_bytes(make_pe(b"\xc3"))
-    result = runner.invoke(app, ["extract", str(a)])
+    result = runner.invoke(app, ["extract", str(a), "--json"])
     assert result.exit_code == EXIT_ERROR
+    # Exit code alone also passes for an unrelated failure (bad PE, bad
+    # output path): pin the absent-resource verdict the error exit carries.
+    payload = cli_payload(result)
+    assert payload["present"] is False
+    assert payload["output"] is None
+    assert payload["pe"] == str(a)
 
 
 def test_extract_json(tmp_path: Path) -> None:

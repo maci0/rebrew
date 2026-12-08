@@ -82,24 +82,46 @@ class TestVerifyRoundtrip:
     def test_verified_roundtrip(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import rebrew.binary.asm as asm_mod
 
+        monkeypatch.setattr(asm_mod, "_nasm_on_path", lambda: True)
         monkeypatch.setattr(asm_mod, "_run_nasm", lambda _src, tmpdir=None: b"\x55\x89\xe5")
         ok, msg = verify_roundtrip("push ebp\nmov ebp, esp\n", b"\x55\x89\xe5")
         assert ok
-        assert "pass" in msg.lower()
+        assert msg == "PASS: 3 bytes identical"
 
-    def test_mismatch_reported(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize(
+        ("nasm_bytes", "original", "message"),
+        [
+            (b"\x55\x90\x90", b"\x55\x89\xe5", "FAIL: 2 byte diffs at offsets [1, 2]"),
+            (b"\x55", b"\x55\x89\xe5", "FAIL: size mismatch (nasm=1, original=3)"),
+            (None, b"\x55", "NASM assembly failed"),
+        ],
+    )
+    def test_nasm_result_reported(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        nasm_bytes: bytes | None,
+        original: bytes,
+        message: str,
+    ) -> None:
         import rebrew.binary.asm as asm_mod
 
-        monkeypatch.setattr(asm_mod, "_run_nasm", lambda _src, tmpdir=None: b"\x55\x90\x90")
-        ok, _msg = verify_roundtrip("push ebp\n", b"\x55\x89\xe5")
+        monkeypatch.setattr(asm_mod, "_nasm_on_path", lambda: True)
+        monkeypatch.setattr(asm_mod, "_run_nasm", lambda _src, tmpdir=None: nasm_bytes)
+        ok, msg = verify_roundtrip("push ebp\n", original)
         assert not ok
+        assert msg == message
 
-    def test_nasm_unavailable(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_nasm_not_on_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import rebrew.binary.asm as asm_mod
 
-        monkeypatch.setattr(asm_mod, "_run_nasm", lambda _src, tmpdir=None: None)
-        ok, _msg = verify_roundtrip("push ebp\n", b"\x55")
+        def _explode(_src: object, tmpdir: object = None) -> None:
+            raise AssertionError("_run_nasm must not run when nasm is absent from PATH")
+
+        monkeypatch.setattr(asm_mod, "_nasm_on_path", lambda: False)
+        monkeypatch.setattr(asm_mod, "_run_nasm", _explode)
+        ok, msg = verify_roundtrip("push ebp\n", b"\x55")
         assert not ok
+        assert msg.startswith("nasm not on PATH")
 
 
 class TestListSizeFor:
@@ -368,7 +390,9 @@ class TestDetectFunctionPattern:
             lambda p, va, n: bytes.fromhex("ff 25 c8 30 41 00"),
         )
         p = detect_function_pattern(self._cfg(tmp_path), 0x1000)
-        assert p is not None and "import thunk" in p
+        # Exact string: substring "import thunk" also passes for a mislabelled
+        # switch/forwarder string that merely mentions the words.
+        assert p == "import thunk (jmp [IAT]) — linker glue, not a decomp target"
 
     def test_eh_ctor(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.binary.asm import detect_function_pattern
@@ -379,7 +403,7 @@ class TestDetectFunctionPattern:
             lambda p, va, n: bytes.fromhex("b8 1e 3d 03 01 e8 ce 74 02 00"),
         )
         p = detect_function_pattern(self._cfg(tmp_path), 0x1000)
-        assert p is not None and "EH-ctor" in p
+        assert p == "EH-ctor prolog (__eh_ctor) — not C-reproducible"
 
     def test_iat_forwarder(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.binary.asm import detect_function_pattern
@@ -388,7 +412,8 @@ class TestDetectFunctionPattern:
         code = bytes.fromhex("8b 44 24 10 50 8b 44 24 10 50 8b 44 24 10 50 ff 15 5c 12 00 01 c3")
         monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", lambda p, va, n: code)
         p = detect_function_pattern(self._cfg(tmp_path), 0x1000)
-        assert p is not None and "forwarder" in p
+        # 3 pushes: exact arg count, not substring "forwarder" (any count passes).
+        assert p == "IAT forwarder (3-arg) — stdcall callee; the forwarder is cdecl"
 
     def test_iat_forwarder_eight_args_beyond_twelve(self, tmp_path: Path, monkeypatch) -> None:
         # Eight mov+push pairs need 16 lookback slots; the 12-slot window

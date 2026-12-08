@@ -50,17 +50,18 @@ def msvc_env_from_config(cfg: ProjectConfig) -> dict[str, str]:
 
     Derives INCLUDE, LIB, PATH, and WINEPATH from the compiler configuration.
     Sets WINEDEBUG=-all when the runner is Wine/wibo/zine, and
-    REBREW_COMPILER_RUNNER to the detected/configured runner name.
+    REBREW_COMPILER_RUNNER to the detected/configured runner name. The
+    matcher ignores that env copy; the argv runner comes from the config.
     Approximates ``VCVARS32.BAT`` for invoking CL.EXE under Wine.
     """
     from rebrew.compiler.toolchain import select_host_pe_runner
     from rebrew.config.env import pe_runner_name
 
     env = {**os.environ}
-    # The runner must come from the project config.  An ambient value (a
-    # shell export, direnv, a CI job) is prepended to every compile argv by
-    # the matcher, so it would silently run a different program than the one
-    # the project configures.
+    # The runner must come from the project config. Drop any ambient
+    # REBREW_COMPILER_RUNNER (a shell export, direnv, a CI job) before
+    # writing the configured one below, so the subprocess env never carries
+    # a runner the project did not name.
     env.pop("REBREW_COMPILER_RUNNER", None)
     parts = safe_shlex_split(cfg.compiler_command)
     runner = cfg.compiler_runner

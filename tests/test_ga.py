@@ -131,13 +131,21 @@ class TestFindAllStubs:
         self._make_stub(tmp_path, 0x10001000, "_func_a", size=64)
         self._make_stub(tmp_path, 0x10002000, "_func_b", size=128)
         stubs = find_all_stubs(tmp_path)
-        assert len(stubs) == 2
+        # Identity, not just count: two wrong stubs (swapped VA/symbol/size)
+        # would pass a bare ``len == 2``.
+        assert [(s.va, s.symbol, s.size) for s in stubs] == [
+            ("0x10001000", "_func_a", 64),
+            ("0x10002000", "_func_b", 128),
+        ]
 
     def test_sorted_by_size(self, tmp_path: Path) -> None:
         self._make_stub(tmp_path, 0x10002000, "_big", size=200)
         self._make_stub(tmp_path, 0x10001000, "_small", size=32)
         stubs = find_all_stubs(tmp_path)
-        assert stubs[0].size <= stubs[1].size
+        assert [(s.va, s.symbol, s.size) for s in stubs] == [
+            ("0x10001000", "_small", 32),
+            ("0x10002000", "_big", 200),
+        ]
 
     def test_empty_dir(self, tmp_path: Path) -> None:
         stubs = find_all_stubs(tmp_path)
@@ -385,7 +393,6 @@ class TestUpdateCflagsAnnotation:
         f = self._make_source(tmp_path)
         changed = update_cflags_annotation(f, "/O1 /Gz")
         assert changed is True
-        # Verify metadata was written
         metadata_toml = tmp_path / "rebrew-functions.toml"
         assert metadata_toml.exists()
         content = metadata_toml.read_text(encoding="utf-8")
@@ -397,9 +404,7 @@ class TestUpdateCflagsAnnotation:
     def test_no_change_when_same(self, tmp_path: Path) -> None:
         """update_cflags_annotation returns False when metadata already has same value."""
         f = self._make_source(tmp_path)
-        # Write initial value
         update_cflags_annotation(f, "/O2 /Gd")
-        # Now write same value again
         changed = update_cflags_annotation(f, "/O2 /Gd")
         assert changed is False
 
@@ -766,7 +771,11 @@ class TestGAMutationScope:
             mutation_prob=1.0,
         )
         ga.run()
+        # Cardinality first: ``all(...)`` over an empty population passes
+        # vacuously, so the sibling check needs the population pinned.
+        assert len(ga.population) == 16
         assert all(src.rstrip().endswith(_SIBLING_G.rstrip()) for src in ga.population)
+        assert any("ä" in src for src in ga.population)
 
 
 class TestGAElite:
@@ -834,7 +843,7 @@ class TestRunAllParallel:
             timeout_min=1,
             dry_run=False,
             min_size=0,
-            max_size=9999,
+            max_size=None,
             filter_str="",
             near_miss=False,
             improve=False,
@@ -854,6 +863,96 @@ class TestRunAllParallel:
         # path only holds if results are collected through ``executor.map``.
         payload = json.loads(capsys.readouterr().out)
         assert [r["symbol"] for r in payload["results"]] == ["_s0", "_s1", "_s2"]
+
+    def test_banded_batch_matches_serial_and_runs_each_stub_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Banded ``run_all`` must equal the serial batch, stub for stub.
+
+        ``run_all`` fans stubs over ``interruptible_pool`` (order preserved
+        by ``executor.map``) when ``jobs > 1``.  The order test above runs
+        ``jobs=2`` over three stubs but never compares against ``jobs=1``,
+        never proves worker threads ran, and uses an even split-ish count:
+        a banded path that silently fell back to the serial loop, dropped
+        the odd tail stub, or ran one twice would stay green there.  Five
+        stubs (odd tail past ``jobs``) on two workers; completion order is
+        forced to reverse submission order; the full JSON payload, the
+        per-stub run list, and the return counts must match the serial run
+        exactly, and the banded run must really use worker threads.
+        """
+        import threading
+        import time
+
+        from rebrew.matching.batch import StubInfo
+        from rebrew.matching.cli import run_all
+
+        stubs = [
+            StubInfo(
+                filepath=tmp_path / f"s{i}.c",
+                va=f"0x2000{i}000",
+                size=64,
+                symbol=f"_t{i}",
+                cflags="/O2",
+                status="STUB",
+                module="SERVER",
+            )
+            for i in range(5)
+        ]
+        monkeypatch.setattr("rebrew.matching.run.find_all_stubs", lambda *a, **k: stubs)
+        seen: list[str] = []
+        worker_threads: set[int] = set()
+        lock = threading.Lock()
+        main_thread = threading.get_ident()
+
+        def _fake_run(stub, cfg, generations, pop, jobs, timeout, *args, **kwargs):
+            with lock:
+                seen.append(stub.symbol)
+                worker_threads.add(threading.get_ident())
+            # Later stubs finish first: completion order != submission order.
+            idx = int(stub.symbol.removeprefix("_t"))
+            time.sleep(max(0, len(stubs) - 1 - idx) * 0.005)
+            matched = idx % 2 == 0
+            return matched, f"best_score={float(idx)}", float(idx), 2, None
+
+        monkeypatch.setattr("rebrew.matching.run._run_one_stub_ga", _fake_run)
+
+        def _run(jobs: int) -> tuple[dict[str, Any], list[str]]:
+            seen.clear()
+            worker_threads.clear()
+            counts = run_all(
+                self._cfg(tmp_path),
+                jobs=jobs,
+                generations=1,
+                pop_size=1,
+                timeout_min=1,
+                dry_run=False,
+                min_size=0,
+                max_size=9999,
+                filter_str="",
+                near_miss=False,
+                improve=False,
+                threshold=10,
+                flag_sweep=False,
+                fix_cflags=False,
+                max_stubs=0,
+                seed_from_solved=False,
+                json_output=True,
+                tier="targeted",
+            )
+            payload = json.loads(capsys.readouterr().out)
+            payload["counts"] = list(counts)
+            return payload, list(seen)
+
+        banded_payload, banded_seen = _run(jobs=2)
+        assert worker_threads - {main_thread}, "banded batch used no worker threads"
+        serial_payload, serial_seen = _run(jobs=1)
+
+        expected = [f"_t{i}" for i in range(5)]
+        assert sorted(banded_seen) == expected
+        assert len(banded_seen) == len(expected)
+        assert sorted(serial_seen) == expected
+        assert banded_payload == serial_payload
+        assert [r["symbol"] for r in banded_payload["results"]] == expected
 
     def test_write_pair_dedups_across_reruns(self, tmp_path: Path) -> None:
         """Re-appending the same source/bytes/cflags/symbol must be a no-op."""
@@ -989,8 +1088,11 @@ class TestRunAllParallel:
         ga._write_pair("int f(void){return 1;}", b"\x55\x8b", float("nan"))
         ga._write_pair("int f(void){return 2;}", b"\x55\x8c", float("inf"))
         ga._write_pair("int f(void){return 3;}", b"\x55\x8d", 1.25)
+        # 0.09997 is exact (< 0.1); round() persisted 0.1, flipping it
+        # to inexact in the corpus. Floored persists 0.0999.
+        ga._write_pair("int f(void){return 4;}", b"\x55\x8e", 0.09997)
         rows = [json.loads(line) for line in pairs.read_text(encoding="utf-8").splitlines()]
-        assert [row["score"] for row in rows] == [None, None, 1.25]
+        assert [row["score"] for row in rows] == [None, None, 1.25, 0.0999]
 
     def test_write_pair_concurrent_dedup(self, tmp_path: Path) -> None:
         """Concurrent _write_pair calls must safely dedup without race or corruption."""
@@ -1153,6 +1255,158 @@ class TestRunAllParallel:
         ga.run()
         assert scored == expected
 
+    def test_threaded_run_matches_serial_trajectory(self, tmp_path: Path) -> None:
+        """A threaded GA run must follow the serial run generation for generation.
+
+        ``run()`` scores the population on ``interruptible_pool`` workers and
+        collects in submission order so one seed replays identically;
+        ``test_scoring_follows_population_order_not_completion_order`` pins
+        one generation's scoring order, but a completion-order leak in a
+        later generation would divert breeding, the checkpoint, and the
+        replay record while leaving that single-generation test green.
+        This compares the whole trajectory: the ``--collect-pairs`` append
+        order (scored order per generation, hashed so a reordering anywhere
+        in the run fails), the final population, best, RNG state, and the
+        on-disk checkpoint. The hashes are golden values for seed 7: a
+        fault shared by both runs (scoring the wrong value, breeding from
+        hashes) still diverges from them, which a serial-vs-threaded
+        comparison alone cannot catch.
+        """
+        import hashlib
+        import threading
+
+        from rebrew.matcher import BuildResult
+        from rebrew.matcher.core import EXACT_SCORE_THRESHOLD
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        floor = EXACT_SCORE_THRESHOLD + 100.0
+
+        def _run(num_jobs: int) -> tuple[Any, Any]:
+            out_dir = tmp_path / f"ga-{num_jobs}"
+            out_dir.mkdir()
+            ga = BinaryMatchingGA(
+                seed_source="int f(void){return 0;}",
+                target_bytes=b"\x55\x8b\xec\x5d\xc3",
+                cl_cmd="cl",
+                inc_dir=str(tmp_path),
+                cflags="/O2",
+                symbol="_f",
+                out_dir=out_dir,
+                pop_size=5,
+                num_generations=3,
+                num_jobs=num_jobs,
+                elitism=2,
+                stagnation_limit=40,
+                rng_seed=7,
+                verbose=0,
+                collect_pairs_path=out_dir / "pairs.jsonl",
+            )
+            worker_threads: set[int] = set()
+            lock = threading.Lock()
+
+            def _compile(src: str) -> BuildResult:
+                with lock:
+                    worker_threads.add(threading.get_ident())
+                # Delay inversely by population index so threaded completion
+                # runs off submission order; the sleep only perturbs
+                # scheduling, the assertion below is on equality.
+                time.sleep(max(0, 4 - ga.population.index(src)) * 0.003)
+                return BuildResult(
+                    ok=True, obj_bytes=b"\x55\x8b\xec\x5d\xc3" + src.encode(), reloc_offsets=None
+                )
+
+            def _fitness(res: BuildResult, src_hash: str, src: str) -> float:
+                ga._write_pair(src, res.obj_bytes or b"", 1.0)
+                assert res.obj_bytes is not None
+                return floor + float(res.obj_bytes[-1] % 13)
+
+            ga.compile_source = _compile  # type: ignore[method-assign]
+            ga._compute_fitness = _fitness  # type: ignore[method-assign]
+            result = ga.run()
+            pairs = (out_dir / "pairs.jsonl").read_text(encoding="utf-8")
+            checkpoint = json.loads(
+                (out_dir / "checkpoints" / "_f.json").read_text(encoding="utf-8")
+            )
+            pair_sources = [
+                json.loads(line)["source"] for line in pairs.splitlines() if line.strip()
+            ]
+            pairs_digest = hashlib.sha256(
+                b"\x00".join(s.encode() for s in pair_sources)
+            ).hexdigest()
+            pop_digest = hashlib.sha256(json.dumps(ga.population).encode()).hexdigest()
+            state = (
+                result,
+                list(ga.population),
+                ga.best_source,
+                ga.best_score,
+                ga.rng.getstate(),
+                checkpoint.get("population"),
+                checkpoint.get("best_source"),
+                checkpoint.get("generation"),
+                pairs_digest,
+                pop_digest,
+            )
+            return state, (worker_threads, pairs)
+
+        serial_state, serial_extra = _run(1)
+        threaded_state, threaded_extra = _run(3)
+        # The threaded run really used worker threads, so the equality
+        # below compares two paths, not the serial path with itself.
+        assert len(threaded_extra[0]) > 1, threaded_extra[0]
+        assert threaded_state == serial_state
+        assert threaded_extra[1] == serial_extra[1]
+        # Golden trajectory for seed 7 (serial run): catches a fault the
+        # serial and threaded runs share, e.g. breeding from the wrong
+        # scored value, which equality between the two runs cannot.
+        assert serial_state[8] == (
+            "3c9b7c1793ef8a392a5fc8a812340246b3828ed8e8699491eaa1733dd1f1ffb9"
+        )
+        assert serial_state[9] == (
+            "580ef0a1df7e88d49d2a29d12759831f0c7dc2531fd41ae89bfebd487879aca2"
+        )
+
+    @pytest.mark.parametrize("jobs", [0, -3])
+    def test_non_positive_num_jobs_clamps_to_serial(self, tmp_path: Path, jobs: int) -> None:
+        """``num_jobs <= 0`` reads as one worker, not a pool crash.
+
+        ThreadPoolExecutor(max_workers=0) raises ValueError, so a ``--jobs 0``
+        reaching the GA must produce the same result as ``num_jobs=1`` (the
+        flag_sweep clamp), never an abort before any compilation runs.
+        """
+        from rebrew.matcher import BuildResult
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        def _run(n_jobs: int) -> tuple[str | None, float, list[str]]:
+            ga = BinaryMatchingGA(
+                seed_source="int f(void){return 0;}",
+                target_bytes=b"\x90\x90",
+                cl_cmd="cl",
+                inc_dir=str(tmp_path),
+                cflags="/O2",
+                symbol="_f",
+                out_dir=tmp_path / f"out{jobs}-{n_jobs}",
+                pop_size=3,
+                num_generations=1,
+                num_jobs=n_jobs,
+                rng_seed=1,
+                verbose=0,
+            )
+            seen: list[str] = []
+
+            def _compile(src: str) -> BuildResult:
+                seen.append(src)
+                return BuildResult(ok=False, error_msg="stub")
+
+            ga.compile_source = _compile  # type: ignore[method-assign]
+            ga._compute_fitness = lambda res, src_hash, src: 1.0  # type: ignore[method-assign]
+            return (*ga.run(), seen)
+
+        clamped = _run(jobs)
+        serial = _run(1)
+        assert clamped == serial
+        # Every population member compiled exactly once (3 here).
+        assert len(clamped[2]) == 3 and len(set(clamped[2])) == 3
+
     def test_collect_pairs_is_forwarded_to_each_stub_ga(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1187,7 +1441,7 @@ class TestRunAllParallel:
             timeout_min=1,
             dry_run=False,
             min_size=0,
-            max_size=9999,
+            max_size=None,
             filter_str="",
             near_miss=False,
             improve=False,
@@ -1235,7 +1489,7 @@ class TestRunAllParallel:
             timeout_min=1,
             dry_run=False,
             min_size=0,
-            max_size=9999,
+            max_size=None,
             filter_str="",
             near_miss=False,
             improve=False,
@@ -1356,6 +1610,68 @@ class TestFlagSweepIncludeDirs:
         )
         assert done == sorted(combos, reverse=True)
         assert [flags for _score, flags in results] == sorted(combos)
+
+    def test_threaded_sweep_matches_serial_and_runs_every_combo_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Banded sweep equals the one-worker sweep, combo for combo.
+
+        ``flag_sweep`` fans combos over ``interruptible_pool`` keeping at
+        most ``n_jobs`` in flight; a combo dropped, duplicated, or scored
+        under a sibling's flags would silently lose a candidate.  With
+        more combos than workers the threaded sorted results must equal
+        the serial ones exactly, every combo must run exactly once per
+        run, and the threaded run must really use worker threads (else
+        it compares the serial path with itself).
+        """
+        import threading
+
+        from rebrew.matcher.compiler import flag_sweep, generate_flag_combinations
+
+        combos = generate_flag_combinations(tier="quick")
+        assert len(combos) > 3
+        seen: list[str] = []
+        seen_lock = threading.Lock()
+        worker_threads: set[int] = set()
+        main_thread = threading.get_ident()
+
+        def _fake_build(src: str, cl: str, inc: str, flags: str, *a: Any, **k: Any) -> Any:
+            combo = flags.removeprefix("/O2 ")
+            with seen_lock:
+                seen.append(combo)
+                worker_threads.add(threading.get_ident())
+            # Vary the bytes by combo so scores differ per flags string.
+            return SimpleNamespace(
+                ok=True, obj_bytes=b"\x55\x8b\xec\x5d\xc3" + combo.encode(), reloc_offsets=None
+            )
+
+        monkeypatch.setattr("rebrew.matcher.compiler.build_candidate_obj_only", _fake_build)
+        threaded = flag_sweep(
+            "int f(void){return 0;}",
+            b"\x55\x8b\xec\x5d\xc3",
+            "cl",
+            "",
+            "/O2",
+            "_f",
+            n_jobs=3,
+            tier="quick",
+        )
+        assert sorted(seen) == sorted(combos)
+        assert len(seen) == len(combos)
+        assert worker_threads - {main_thread}
+        seen.clear()
+        serial = flag_sweep(
+            "int f(void){return 0;}",
+            b"\x55\x8b\xec\x5d\xc3",
+            "cl",
+            "",
+            "/O2",
+            "_f",
+            n_jobs=1,
+            tier="quick",
+        )
+        assert sorted(seen) == sorted(combos)
+        assert threaded == serial
 
     def test_n_jobs_zero_clamps_to_one(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1563,8 +1879,11 @@ class TestFlagSweepIncludeDirs:
         )
         run_single_flag_sweep(p, "quick", 1, False)
 
-        assert seen.get("deadline") is None
-        assert seen.get("clock") is None
+        # ``seen.get(...) is None`` alone passes on an empty dict when
+        # flag_sweep is never called; require the call happened first.
+        assert "deadline" in seen and "clock" in seen, seen
+        assert seen["deadline"] is None
+        assert seen["clock"] is None
 
 
 class TestSweepThenGa:
@@ -1657,7 +1976,7 @@ class TestSweepThenGa:
             timeout_min=1,
             dry_run=False,
             min_size=0,
-            max_size=9999,
+            max_size=None,
             filter_str="",
             near_miss=False,
             improve=False,
@@ -1671,8 +1990,12 @@ class TestSweepThenGa:
             flag_sweep_then_ga=True,
             clock=fake_clock,
         )
-        assert seen.get("override") == expected_override
-        assert seen.get("sweep_clock") is fake_clock
+        # Both keys must be present: the sweep-failure param expects
+        # override=None, which ``seen.get`` also yields when neither the
+        # sweep nor the GA ran at all.
+        assert "override" in seen and "sweep_clock" in seen, seen
+        assert seen["override"] == expected_override
+        assert seen["sweep_clock"] is fake_clock
 
     @pytest.mark.parametrize("timeout_min", [0, -5])
     def test_non_positive_timeout_min_leaves_the_sweep_unbounded(
@@ -1730,7 +2053,7 @@ class TestSweepThenGa:
             timeout_min=timeout_min,
             dry_run=False,
             min_size=0,
-            max_size=9999,
+            max_size=None,
             filter_str="",
             near_miss=False,
             improve=False,
@@ -1743,7 +2066,8 @@ class TestSweepThenGa:
             tier="targeted",
             flag_sweep_then_ga=True,
         )
-        assert seen.get("deadline") is None, timeout_min
+        assert "deadline" in seen, (timeout_min, seen)
+        assert seen["deadline"] is None, timeout_min
 
 
 class TestSkipRecent:
@@ -1786,42 +2110,6 @@ class TestSkipRecent:
         vas = [s.va for s in kept]
         assert "0x10000000" not in vas  # recent -> skipped
         assert "0x10001000" in vas  # old -> kept
-
-    def test_window_ends_at_source_date_epoch(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The --skip-recent window ends at SOURCE_DATE_EPOCH when set: a run
-        stamped at the epoch counts as recent under it (a replay skips the
-        same stubs), while a run older than the window is kept even though
-        both are ancient under the wall clock."""
-        from rebrew.matching.batch import StubInfo
-        from rebrew.matching.run import _filter_recently_run
-
-        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1546300800")  # 2019-01-01T00:00:00Z
-        cfg = SimpleNamespace(root=tmp_path, target_name="SERVER", reversed_dir=tmp_path)
-        stubs = [
-            StubInfo(
-                filepath=tmp_path / f"s{i}.c",
-                va=f"0x1000{i}000",
-                size=64,
-                symbol=f"_s{i}",
-                cflags="/O2",
-                status="STUB",
-                module="SERVER",
-            )
-            for i in range(2)
-        ]
-        runs = tmp_path / ".rebrew"
-        runs.mkdir(parents=True)
-        (runs / "ga_runs.jsonl").write_text(
-            '{"ts": "2019-01-01T00:00:00+00:00", "target": "SERVER", "va": "0x10000000", '
-            '"symbol": "_s0", "matched": false}\n'
-            '{"ts": "2018-01-01T00:00:00+00:00", "target": "SERVER", "va": "0x10001000", '
-            '"symbol": "_s1", "matched": false}\n',
-            encoding="utf-8",
-        )
-        kept = _filter_recently_run(stubs, cfg, hours=1, json_output=True)
-        assert [s.va for s in kept] == ["0x10001000"]
 
     def test_naive_timestamp_treated_as_utc(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2055,6 +2343,38 @@ class TestSkipRecent:
         )
         assert _filter_recently_run(stubs, cfg, hours=2, json_output=True) == stubs
 
+    def test_huge_window_skips_every_recorded_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A window past timedelta's range must not raise OverflowError."""
+        from datetime import UTC, datetime
+
+        from rebrew.matching.batch import StubInfo
+        from rebrew.matching.run import _filter_recently_run
+
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+        cfg = SimpleNamespace(root=tmp_path, target_name="SERVER")
+        stubs = [
+            StubInfo(
+                filepath=tmp_path / "s.c",
+                va="0x10001000",
+                size=64,
+                symbol="_s",
+                cflags="/O2",
+                status="STUB",
+                module="SERVER",
+            )
+        ]
+        runs = tmp_path / ".rebrew"
+        runs.mkdir(parents=True)
+        (runs / "ga_runs.jsonl").write_text(
+            '{"ts": "2001-01-01T00:00:00+00:00", "target": "SERVER", '
+            '"va": "0x10001000", "symbol": "_s", "matched": false}\n',
+            encoding="utf-8",
+        )
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        assert _filter_recently_run(stubs, cfg, hours=10**18, json_output=True, now=now) == []
+
 
 class TestOutDirRejection:
     """--out-dir is single-function only; batch mode must reject it, not
@@ -2255,6 +2575,87 @@ class TestGaHistory:
         assert data["avg_score"] == 1e308
         assert data["best_score"] == 1e308
 
+    def test_history_summary_opposite_extreme_scores_stay_finite(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Opposite-sign extremes overflow an incremental mean's
+        # (value - mean) delta (1e308 then -1e308 -> -inf), which then
+        # breaks json_print (allow_nan=False); the scaled fsum must
+        # stay finite and exact at scale.
+        import json
+
+        from typer.testing import CliRunner
+
+        from rebrew.matching.cli import app
+
+        self._setup(tmp_path, monkeypatch)
+        runs_dir = tmp_path / ".rebrew"
+        runs_dir.mkdir()
+        lines = [
+            {
+                "ts": "2026-08-07T10:00:00+00:00",
+                "target": "SERVER",
+                "va": "0x1",
+                "symbol": "_a",
+                "matched": False,
+                "score": 1e308,
+            },
+            {
+                "ts": "2026-08-07T10:01:00+00:00",
+                "target": "SERVER",
+                "va": "0x2",
+                "symbol": "_b",
+                "matched": False,
+                "score": -1e308,
+            },
+        ]
+        (runs_dir / "ga_runs.jsonl").write_text(
+            "".join(json.dumps(item) + "\n" for item in lines), encoding="utf-8"
+        )
+        result = CliRunner().invoke(app, ["history", "--json"])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert data["avg_score"] == 0.0
+        assert data["best_score"] == -1e308
+
+    def test_history_best_score_floors_below_exact_threshold(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A just-below-threshold score must not round up to the threshold.
+
+        ``round(0.0999999, 2) == 0.1`` reads as not-exact (``>= 0.1``)
+        even though the stored run was below ``EXACT_SCORE_THRESHOLD``;
+        flooring keeps the reported best below the gate it met.
+        """
+        import json
+
+        from typer.testing import CliRunner
+
+        from rebrew.matching.cli import app
+
+        self._setup(tmp_path, monkeypatch)
+        runs_dir = tmp_path / ".rebrew"
+        runs_dir.mkdir()
+        (runs_dir / "ga_runs.jsonl").write_text(
+            json.dumps(
+                {
+                    "ts": "2026-08-07T10:00:00+00:00",
+                    "target": "SERVER",
+                    "va": "0x1",
+                    "symbol": "_a",
+                    "matched": True,
+                    "score": 0.0999999,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        result = CliRunner().invoke(app, ["history", "--json"])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert data["best_score"] == 0.09
+        assert data["best_score"] < 0.1
+
     def test_history_console_shows_local_time(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2443,6 +2844,45 @@ class TestFlagSweepJsonShape:
         assert data["results"][1]["exact"] is False
         assert "exact" in data["results"][0]
 
+    def test_failed_compile_score_is_null_not_inf(
+        self, tmp_path: Path, monkeypatch, capsys
+    ) -> None:
+        """Failed compiles carry the inf sentinel; per-item scores must emit
+        null like ``best_score``, not crash ``json_print`` (allow_nan=False)."""
+        import json
+
+        from rebrew.matching.sweep import run_single_flag_sweep
+
+        monkeypatch.setattr(
+            "rebrew.matching.sweep.flag_sweep",
+            lambda *a, **k: [(float("inf"), "/O2")],
+        )
+        monkeypatch.setattr(
+            "rebrew.matcher.compiler.build_candidate_obj_only",
+            lambda *a, **k: SimpleNamespace(ok=False, obj_bytes=b"", reloc_offsets=None),
+        )
+        p = SimpleNamespace(
+            seed_src="int f(void){return 0;}",
+            target_bytes=b"\xc3",
+            va_int=0x401000,
+            cl="cl",
+            inc="",
+            cflags="/O2",
+            symbol="_f",
+            seed_c=tmp_path / "src" / "fn.c",
+            msvc_env={},
+            cc=None,
+            cfg=SimpleNamespace(compile_timeout=60),
+        )
+        import typer
+
+        with pytest.raises(typer.Exit):
+            run_single_flag_sweep(p, "quick", 1, True)
+        data = json.loads(capsys.readouterr().out)
+        assert data["best_score"] is None
+        assert data["results"][0]["score"] is None
+        assert data["results"][0]["exact"] is False
+
 
 class TestSweepsCheckBindings:
     """The toolchain and flag sweeps claim a match only where the comparison ``rebrew test``
@@ -2619,6 +3059,39 @@ class TestScoringArchitecture:
         for bad in (float("nan"), 10**400):
             res = BuildResult(ok=True, obj_bytes=self._CAND, reloc_offsets={}, fitness=bad)  # type: ignore[arg-type]
             assert ga._compute_fitness(res, f"h-{type(bad).__name__}", "") == sys.float_info.max
+
+    def test_compute_fitness_rechecks_fitness_after_peer_strip(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A peer scorer's stripped shared result still returns its fitness.
+
+        Duplicate sources share one memo ``BuildResult``: the first scorer
+        sets ``fitness`` then strips ``obj_bytes``. A second scorer that
+        read ``fitness is None`` just before must re-check instead of
+        reporting the good candidate as a 1e7 compile error.
+        """
+        from rebrew.matcher.core import BuildResult
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        ga = BinaryMatchingGA(
+            seed_source="int f(void) { return 0; }",
+            target_bytes=self._TARGET,
+            cl_cmd="cl",
+            inc_dir="",
+            cflags="/O2",
+            symbol="_f",
+            out_dir=tmp_path,
+            num_generations=1,
+            pop_size=2,
+            num_jobs=1,
+            cfg=self._cfg(monkeypatch),
+        )
+        stripped = BuildResult(ok=True, obj_bytes=None, reloc_offsets={}, fitness=3.5)
+        assert ga._compute_fitness(stripped, "h-peer-strip", "") == 3.5
+        assert (
+            ga._compute_fitness(BuildResult(ok=False, error_msg="boom"), "h-peer-fail", "")
+            == 10000000.0
+        )
 
     def test_flag_sweep(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.matcher.compiler import flag_sweep
@@ -2957,12 +3430,17 @@ class TestGABuildCacheKey:
         from rebrew.matching.ga import BinaryMatchingGA
 
         created: list[Any] = []
+        submitted: list[Any] = []
         _real_pool = _utils_mod.concurrent.futures.ThreadPoolExecutor
 
         class _CountingPool(_real_pool):  # type: ignore[misc]
             def __init__(self, *a: Any, **k: Any) -> None:
                 created.append(self)
                 super().__init__(*a, **k)
+
+            def submit(self, fn: Any, *a: Any, **k: Any) -> Any:
+                submitted.append(fn)
+                return super().submit(fn, *a, **k)
 
         monkeypatch.setattr(_utils_mod.concurrent.futures, "ThreadPoolExecutor", _CountingPool)
 
@@ -2984,7 +3462,11 @@ class TestGABuildCacheKey:
         )
         ga.run()
         ga.close()
+        # Exactly one pool, and the run actually submitted through it: a
+        # pool created for an unrelated task (or never used) also gives 1.
+        # pop_size=2 x 3 generations must submit (memo may skip repeats).
         assert len(created) == 1
+        assert len(submitted) >= 2, submitted
 
 
 class TestPerFunctionToolchain:
@@ -3180,7 +3662,7 @@ class TestRunOneStubGaPersistsFlags:
         validated: list[str] = []
 
         def _cmp(cfg: Any, path: Path, *a: Any, **k: Any) -> SimpleNamespace:
-            validated.append(Path(path).read_text())
+            validated.append(Path(path).read_text(encoding="utf-8"))
             return SimpleNamespace(matched=True, status="EXACT", message="")
 
         monkeypatch.setattr(M, "BinaryMatchingGA", _fake_ga(champion))
@@ -3374,7 +3856,7 @@ class TestCrossProjectSeeding:
             timeout_min=1,
             dry_run=False,
             min_size=0,
-            max_size=9999,
+            max_size=None,
             filter_str="",
             near_miss=False,
             improve=False,
@@ -3470,7 +3952,7 @@ class TestCrossProjectSeeding:
             timeout_min=1,
             dry_run=False,
             min_size=0,
-            max_size=9999,
+            max_size=None,
             filter_str="",
             near_miss=False,
             improve=False,
@@ -3662,7 +4144,9 @@ class TestPairKeysMemo:
         self._corpus(path, "f")
         match_ga._PAIR_KEYS_MEMO.clear()
         first = self._engine(path)._load_pair_keys()
-        assert first
+        # Exactly the seeded fingerprint (see `_pair_fingerprint`), not any
+        # non-empty set: a scanner returning a wrong key still passes truthy.
+        assert first == {match_ga._pair_fingerprint("int f(void){return 0;}", b"\x90", "/O2", "f")}
         assert len(match_ga._PAIR_KEYS_MEMO) == 1
 
         def _boom(_p: Path) -> set[str]:
@@ -3675,11 +4159,25 @@ class TestPairKeysMemo:
         from rebrew.matching import ga as match_ga
 
         match_ga._PAIR_KEYS_MEMO.clear()
+        paths = []
         for i in range(match_ga._PAIR_KEYS_MEMO_MAX + 3):
             path = tmp_path / f"pairs{i}.jsonl"
+            paths.append(path)
             self._corpus(path, f"f{i}")
             self._engine(path)._load_pair_keys()
-        assert len(match_ga._PAIR_KEYS_MEMO) <= match_ga._PAIR_KEYS_MEMO_MAX
+        # Bounded *and* FIFO: the three oldest paths are evicted, the
+        # newest `_PAIR_KEYS_MEMO_MAX` survive. A bound-only check passes
+        # for an evict-newest (or clear-all) memo that forgets the freshest
+        # corpus and re-parses it on the next stub.
+        assert len(match_ga._PAIR_KEYS_MEMO) == match_ga._PAIR_KEYS_MEMO_MAX
+        assert set(match_ga._PAIR_KEYS_MEMO) == {
+            str(p) for p in paths[-match_ga._PAIR_KEYS_MEMO_MAX :]
+        }
+        # Surviving entries still serve their parsed keys (not empty sets).
+        newest = paths[-1]
+        assert match_ga._PAIR_KEYS_MEMO[str(newest)][4] == frozenset(
+            match_ga._scan_pair_keys(newest)
+        )
 
     def test_refresh_does_not_publish_a_stale_key_set(self, tmp_path: Path) -> None:
         """A run must not pin its own key set to a fingerprint a sibling grew.
@@ -3797,7 +4295,7 @@ class TestSingleCompileSeam:
         )
         ga.compile_source("int f(void) { return 0; }", use_memo=False)
         ga.close()
-        assert len(built) == 1, "the GA must compile through the substituted seam"
+        assert built == ["int f(void) { return 0; }"], "GA must use the substituted seam"
         flag_sweep(
             "int f(void) { return 0; }",
             b"\xc3",
@@ -3808,7 +4306,7 @@ class TestSingleCompileSeam:
             n_jobs=1,
             tier="quick",
         )
-        assert len(built) > 1, "one substitution must serve the flag sweep too"
+        assert len(built) > 1 and built[0] == "int f(void) { return 0; }", built
 
     def test_no_module_rebinds_the_compile_seam(self) -> None:
         """Only ``matcher.compiler`` defines the edge; no other module imports
@@ -3837,3 +4335,50 @@ class TestSingleCompileSeam:
                 ):
                     offenders.append(f"{module}:{node.lineno}")
         assert offenders == [], f"second compile bindings: {offenders}"
+
+
+class TestCacheKeyMemoConcurrency:
+    """Racing ``_cache_key`` stores must not double-evict or orphan the memo."""
+
+    def _bare_engine(self) -> Any:
+        import threading
+
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        engine = BinaryMatchingGA.__new__(BinaryMatchingGA)
+        engine.compare_obj = True
+        engine.cflags = "/O2"
+        engine.symbol = "_f"
+        engine.profile = ""
+        engine.cl_cmd = "cl"
+        engine.inc_dir = ""
+        engine.extra_include_dirs = []
+        engine.cfg = SimpleNamespace(defines=[])
+        engine.lib_dir = None
+        engine.ldflags = None
+        engine.link_cmd = None
+        engine_env: Any = None
+        engine.__dict__["env"] = engine_env
+        engine._memo_lock = threading.Lock()
+        engine._memo_max = 4
+        return engine
+
+    def test_concurrent_cache_key_stays_bounded_and_consistent(self) -> None:
+        import concurrent.futures
+        import threading
+
+        ga = self._bare_engine()
+        barrier = threading.Barrier(8)
+
+        def _worker(n: int) -> None:
+            barrier.wait(timeout=10)
+            for i in range(500):
+                ga._cache_key(f"src{n}-{i % 40}")
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(_worker, range(8)))
+
+        memo = ga.__dict__["_cache_key_memo"]
+        assert len(memo) <= ga._memo_max
+        for (src, *_rest), value in list(memo.items()):
+            assert ga._cache_key(src) == value
