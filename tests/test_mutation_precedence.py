@@ -74,6 +74,16 @@ def test_split_switch_refuses_to_split_a_fallthrough() -> None:
         assert mut_split_switch(seed, _rng(rng_seed)) is None
 
 
+def test_switch_rewrites_refuse_a_condition_with_side_effects() -> None:
+    """``switch (x++)`` evaluates once; an if-chain or split would repeat it."""
+    for cond in ("x++", "next()", "x = y", "(a, b)"):
+        chain = f"switch ({cond}) {{\ncase 1: y = 7; break;\ncase 2: y = 8; break;\n}}"
+        split = f"switch ({cond}) {{\ncase 1: y = 1; break;\ncase 3: y = 3; break;\ncase 5: y = 5; break;\n}}"
+        for seed in range(8):
+            assert mut_switch_to_if_chain(chain, _rng(seed)) is None, cond
+            assert mut_split_switch(split, _rng(seed)) is None, cond
+
+
 def test_memcpy_to_loop_casts_the_whole_pointer_expression() -> None:
     seed = "void f(int *buf, int *src, int i)\n{\n    memcpy(buf + i, src, 4);\n}\n"
     out = mut_memcpy_to_loop(seed, _rng())

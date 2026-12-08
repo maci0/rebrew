@@ -496,6 +496,19 @@ def _pick_switch_caps(tree: ts.Tree, rng: random.Random) -> dict[str, Any] | Non
     return caps
 
 
+#: Expressions that may change state, so evaluating one twice is not evaluating it once.
+_SIDE_EFFECT_TYPES = frozenset(
+    {"call_expression", "assignment_expression", "update_expression", "comma_expression"}
+)
+
+
+def _may_have_side_effects(node: ts.Node) -> bool:
+    """True when *node* or any subexpression may change state (a call counts)."""
+    return node.type in _SIDE_EFFECT_TYPES or any(
+        _may_have_side_effects(child) for child in node.named_children
+    )
+
+
 def _ends_case(case_node: ts.Node) -> bool:
     """True when the ``case_statement``'s last statement leaves the switch (no fallthrough)."""
     last = case_node.named_children[-1] if case_node.named_children else None
@@ -553,7 +566,8 @@ def mut_switch_to_if_chain(s: str, rng: random.Random) -> str | None:
     MSVC6 generates fundamentally different code for if/else if vs switch:
     switch uses a comparison chain with subtraction-based dispatch;
     if/else if uses direct comparisons.  This mutation explores that
-    alternate codegen path.
+    alternate codegen path.  Returns None when the condition may have side
+    effects: the chain evaluates it once per comparison.
     """
     b_source = encode_source(s)
     tree = parse_c_ast(b_source)
@@ -565,7 +579,11 @@ def mut_switch_to_if_chain(s: str, rng: random.Random) -> str | None:
     cond_node = caps["cond"][0]
     body_node = caps["body"][0]
 
-    cond_text = grouped_bytes(b_source, cond_node.named_children[0])
+    cond = cond_node.named_children[0]
+    # The rewrite evaluates the condition once per comparison.
+    if _may_have_side_effects(cond):
+        return None
+    cond_text = grouped_bytes(b_source, cond)
 
     def _case_body(case_node: ts.Node) -> bytes:
         body_parts = []
@@ -632,7 +650,7 @@ def mut_split_switch(s: str, rng: random.Random) -> str | None:
     split the comparison tree at a different pivot.  The default goes into
     both halves.  Returns None unless the case values are integer literals in
     ascending order and no case falls through across the split or into or
-    out of the default.
+    out of the default, or when the condition may have side effects.
     """
     b_source = encode_source(s)
     tree = parse_c_ast(b_source)
@@ -644,7 +662,11 @@ def mut_split_switch(s: str, rng: random.Random) -> str | None:
     cond_node = caps["cond"][0]
     body_node = caps["body"][0]
 
-    cond_text = grouped_bytes(b_source, cond_node.named_children[0])
+    cond = cond_node.named_children[0]
+    # The rewrite evaluates the condition once per comparison.
+    if _may_have_side_effects(cond):
+        return None
+    cond_text = grouped_bytes(b_source, cond)
     switch_head = b"switch " + b_source[cond_node.start_byte : cond_node.end_byte]
 
     case_nodes: list[ts.Node] = []
