@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** `rebrew skills list` prints its text table on stdout again, so `rebrew skills list | grep ...` reads it. 6.118.0 moved the table to the stderr console; the truncation note stays on stderr.
 - **Fixed:** `rebrew metadata backup --keep 0` refuses before it writes. The value was checked after the bundle was published, so the command exited 2 ("--keep must be at least 1", a JSON error with no `file`) while a full backup sat on disk unpruned.
 - **Breaking:** the `alpha` arch preset sizes pointers 4 bytes wide (`ARCH_PRESETS` entry `alpha`: `pointer_size` is 4, was 8). `IMAGE_FILE_MACHINE_ALPHA` images are PE32 (NT on Alpha AXP used 32-bit pointers) and the loader reports 4 for them, but the preset added in 6.118.0 said 8, so `ProjectConfig.pointer_size` disagreed with the image and the catalog, discovery, verify and analysis readers stepped pointer slots 8 bytes wide. `alpha64` (PE32+) keeps 8.
 - **Fixed:** a `--no-input` passed after a command name no longer sticks to later commands in the same process. `run_cli` reset the record in a local variable, so once one in-process run passed the flag, every later run read `no_input_requested()` as true (the `rebrew init` wizard was skipped and prompts refused). `capture_invocation_args` wrote its value-option record to a local the same way.

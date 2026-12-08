@@ -7582,7 +7582,8 @@ there are no `install`/`remove` subcommands.
 
 List all available agent skills with a short description. JSON output is
 `{"items":[{"name","description","origin"}],"total":N}`.
-`total` counts all available skills before paging.
+`total` counts all available skills before paging. The text table is
+command output on stdout; the note that a page was truncated goes to stderr.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

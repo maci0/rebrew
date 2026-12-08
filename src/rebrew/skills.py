@@ -275,7 +275,7 @@ def list_skills(
     for s in page:
         name = f"{s['name']} [dim](user)[/dim]" if s["origin"] == "user" else s["name"]
         table.add_row(name, s["first_line"] or truncate_text(s["description"], 80))
-    console.print(table)
+    _stdout_console.print(table)
 
 
 @app.command(

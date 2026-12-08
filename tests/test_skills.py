@@ -107,6 +107,16 @@ class TestCLISkillsList:
         assert "rebrew-workflow" in result.output
         assert "rebrew-intake" in result.output
 
+    def test_list_table_is_stdout_data(self) -> None:
+        """`rebrew skills list | grep` reads the table; the truncation note stays on stderr."""
+        result = runner.invoke(skills_app, ["list", "--limit", "1", "--offset", "0"])
+        assert result.exit_code == 0, result.output
+        first = _list_skills()[0]["name"]
+        assert first in result.stdout
+        assert "showing 1 of" not in result.stdout
+        assert "showing 1 of" in result.stderr
+        assert first not in result.stderr
+
     def test_list_shows_known_skills(self) -> None:
         result = runner.invoke(skills_app, ["list"])
         assert result.exit_code == 0, result.output

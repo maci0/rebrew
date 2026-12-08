@@ -457,10 +457,9 @@ def test_fields_hint_respects_explicit_text(
 def test_explicit_text_is_not_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = _invoke(["-o", "text", "skills", "list"], tmp_path, monkeypatch)
     assert result.exit_code == 0, result.output
-    # Text mode renders the table on stderr and leaves stdout empty; an
+    # Text mode renders the table on stdout as command data; an
     # empty-stdout regression must not pass via the JSONDecodeError alone.
-    assert result.stdout.strip() == ""
-    assert "rebrew-data-analysis" in result.output
+    assert "rebrew-data-analysis" in result.stdout
     with pytest.raises(json.JSONDecodeError):
         cli_payload(result)
 
