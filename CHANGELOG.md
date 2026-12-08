@@ -135,6 +135,7 @@
 - **Fixed:** `test_cli_run_collects_young_objects_less_often` passes again: its `run_cli` stand-in accepts the `skip_metadata` keyword `rebrew.app.main.main` now passes.
 - **Fixed:** `make check` passes shellcheck again: `tools/ci_install_rust.sh` reads `rustup toolchain list` into a variable before `grep -q`, clearing SC2337 (a `grep -q` exit under `pipefail` races its writer).
 - **Fixed:** `tests/test_op_budget.py` lists 92 SQL statements and 85 opened files for the retained `coverage_report` call instead of 89 and 84: the SQLite reader's `cache_size`, `temp_store` and `mmap_size` PRAGMAs (6dfcd380f), the `revision, content_sha256` probe before a `SqliteStore.read` parse-cache hit (ed0cf0a81), and one doc-sidecar read (a4cbbde5f) each raised the counts.
+- **Fixed:** an unchanged reference binary keeps one verify identity as it ages. Since 6.117.0 its id carried the content hash only while the file was under 2 s old, so a verify run right after a checkout or extraction saved a `--compare` baseline that the next run skipped ("earned against a different binary"), and status writes bound to that run's snapshots were refused as stale until a full passing run saved again. The id now always includes the SHA-256, re-hashed inside the racy window and memoized by stat after it. Ids stored by earlier releases no longer match once, by design: the mismatch fails closed (nothing is served against the old id), so the first run after upgrading recompiles and skips one `--compare` diff.
 
 ## [6.118.0] - 2026-12-08
 

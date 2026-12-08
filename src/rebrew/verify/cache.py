@@ -735,8 +735,16 @@ class VerifyCache:
         }
 
 
+#: Reference-binary digests by (path, mtime_ns, size, inode, ctime_ns), reused
+#: only once that stat is past the racy window. Bounded like the verify-cache memo.
+_BINARY_DIGEST_MEMO: LRUCache[tuple[str, int, int, int, int], str] = LRUCache(
+    maxsize=_VERIFY_CACHE_MEMO_MAX
+)
+_BINARY_DIGEST_MEMO_LOCK = threading.Lock()
+
+
 def binary_id(cfg: ProjectConfig) -> str:
-    """Stable id for the target binary (mtime_ns + size + inode + ctime), "" when unreadable.
+    """Stable id for the target binary (stat + content digest), "" when unreadable.
 
     Guards the verify cache: a rebuilt binary of the same target name must
     invalidate cached results, which the target-name check alone misses.
@@ -746,15 +754,24 @@ def binary_id(cfg: ProjectConfig) -> str:
     be served for the new one.  Change time covers the other in-place case:
     a same-size rewrite that restores the old mtime keeps the inode, but not
     the bytes, so the cached verdicts no longer describe the image.
+
+    The content digest is always part of the id, so an unchanged image keeps
+    its id once it ages past the racy window (a baseline saved right after a
+    checkout still gates ``--compare``). It is hashed again while the stat is
+    racy and memoized per stat after that.
     """
     try:
         st = Path(cfg.target_binary).stat()
     except OSError, TypeError, AttributeError:
         return ""
     token = f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
-    if is_racy_stat(st.st_mtime_ns):
+    key = (str(cfg.target_binary), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    racy = is_racy_stat(st.st_mtime_ns)
+    with _BINARY_DIGEST_MEMO_LOCK:
+        digest = None if racy else _BINARY_DIGEST_MEMO.get(key)
+    if digest is None:
         try:
-            token += ":" + sha256_file(Path(cfg.target_binary))
+            digest = sha256_file(Path(cfg.target_binary))
         except OSError:
             # Fail closed: an empty-string hash here made two different
             # images with the same stat collide on one id, so verdicts
@@ -762,8 +779,13 @@ def binary_id(cfg: ProjectConfig) -> str:
             # A fresh token never matches a stored id, forcing a re-verify.
             import secrets
 
-            token += ":unreadable:" + secrets.token_hex(16)
-    return hashlib.sha256(token.encode()).hexdigest()
+            return hashlib.sha256(
+                f"{token}:unreadable:{secrets.token_hex(16)}".encode()
+            ).hexdigest()
+        if not racy:
+            with _BINARY_DIGEST_MEMO_LOCK:
+                _BINARY_DIGEST_MEMO[key] = digest
+    return hashlib.sha256(f"{token}:{digest}".encode()).hexdigest()
 
 
 def catalog_hash(name_to_va: dict[str, int]) -> str:

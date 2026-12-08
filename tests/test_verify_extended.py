@@ -1831,6 +1831,40 @@ class TestLoadBaseline:
         assert prev is not None and prev["summary"] == {"total": 5}
         assert warning is None
 
+    def test_baseline_saved_against_a_fresh_reference_still_loads_once_it_ages(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The reference's bytes did not change, so the gate must still compare:
+        ageing past the racy-stat window is not a different binary."""
+        import rebrew.verify.cache as verify_cache
+
+        cfg = _cfg(tmp_path)
+        cfg.target_binary.write_bytes(b"MZ" + bytes(62))
+        monkeypatch.setattr(verify_cache, "is_racy_stat", lambda mtime_ns: True)
+        verify_cache.save_baseline(cfg, {"target": "SERVER", "summary": {}, "results": []})
+        monkeypatch.setattr(verify_cache, "is_racy_stat", lambda mtime_ns: False)
+        prev, warning = verify_cache.load_baseline(cfg)
+        assert warning is None
+        assert prev is not None
+
+    def test_a_same_stat_rewrite_is_a_different_binary(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import os
+
+        import rebrew.verify.cache as verify_cache
+
+        cfg = _cfg(tmp_path)
+        cfg.target_binary.write_bytes(b"MZ" + bytes(62))
+        stat = cfg.target_binary.stat()
+        monkeypatch.setattr(verify_cache, "is_racy_stat", lambda mtime_ns: True)
+        verify_cache.save_baseline(cfg, {"target": "SERVER", "summary": {}, "results": []})
+        with cfg.target_binary.open("r+b") as handle:
+            handle.write(b"ZM")
+        os.utime(cfg.target_binary, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        _, warning = verify_cache.load_baseline(cfg)
+        assert "different binary" in (warning or "")
+
     def test_wrong_target_rejected(self, tmp_path: Path) -> None:
         from rebrew.verify.cache import baseline_path, load_baseline, toml_document
 
