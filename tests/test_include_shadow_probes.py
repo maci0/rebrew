@@ -269,3 +269,36 @@ with patch.object(cache, "scan_include_closure", wraps=cache.scan_include_closur
         assert after != before
         assert run() == (after, 2)
         assert run() == (after, 0)
+
+    def test_concurrent_persist_keeps_disjoint_keys(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Threads persisting disjoint fresh keys must not drop each other."""
+        import hashlib
+        import threading
+
+        monkeypatch.setattr(cache, "_include_closure_disk_version", lambda: b"test-version")
+        path = tmp_path / "closures.json"
+        barrier = threading.Barrier(5)
+
+        def worker(index: int) -> None:
+            barrier.wait(timeout=10)
+            with cache.include_closure_cache(path):
+                disk = cache._INCLUDE_CLOSURE_DISK.get()
+                assert disk is not None
+                _entries, used = disk
+                used[f"key{index}"] = ((f"/header{index}.h",), False, (), (), ())
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+        for thread in threads:
+            thread.start()
+        barrier.wait(timeout=10)
+        for thread in threads:
+            thread.join(timeout=10)
+        assert all(not thread.is_alive() for thread in threads)
+        stamp, checksum, body = path.read_bytes().split(b"\n", 2)
+        assert stamp == b"test-version"
+        assert checksum == hashlib.sha256(body).hexdigest().encode()
+        import msgspec
+
+        assert sorted(msgspec.json.decode(body)) == ["key0", "key1", "key2", "key3"]

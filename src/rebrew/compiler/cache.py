@@ -77,6 +77,7 @@ from rebrew.utils import (
     BYTES_PER_MIB,
     BoundedLRU,
     atomic_write_bytes,
+    file_lock,
     is_racy_stat,
     path_identity,
     path_is_relative_to,
@@ -1202,6 +1203,10 @@ _INCLUDE_CLOSURE_LOCK = threading.Lock()
 _INCLUDE_CLOSURE_DISK: ContextVar[tuple[dict[str, Any], dict[str, _Closure]] | None] = ContextVar(
     "_INCLUDE_CLOSURE_DISK", default=None
 )
+#: Serializes the read-merge-write at persist: concurrent ``status`` runs
+#: (threads or processes) each snapshot the sidecar at entry, so an
+#: unlocked whole-file rewrite keeps only the last finisher's keys.
+_INCLUDE_CLOSURE_PERSIST_LOCK = threading.Lock()
 
 
 def clear_include_closure_memo() -> None:
@@ -1247,23 +1252,26 @@ def include_closure_cache(path: Path) -> Generator[None]:
         # Unreadable resolver source leaves nothing to version entries by: scan as before.
         yield
         return
-    entries: dict[str, Any] = {}
-    try:
-        with path.open("rb") as stream:
-            raw = stream.read(_INCLUDE_CLOSURE_MEMO_MAX_BYTES + 1)
-        if len(raw) <= _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
-            stamp, checksum, body = raw.split(b"\n", 2)
-            if stamp == version and checksum == hashlib.sha256(body).hexdigest().encode():
-                decoded = msgspec.json.decode(body)
-                if isinstance(decoded, dict):
-                    entries = decoded
-    except FileNotFoundError:
-        pass
-    except (OSError, ValueError, RecursionError) as exc:
-        # A present-but-unreadable memo must not look like a cold cache on
-        # every run (the same discipline as the metadata doc sidecar).
-        logger.warning("ignoring unreadable include-closure cache %s: %s", path, exc)
-        entries = {}
+
+    def _read_entries() -> dict[str, Any]:
+        try:
+            with path.open("rb") as stream:
+                raw = stream.read(_INCLUDE_CLOSURE_MEMO_MAX_BYTES + 1)
+            if len(raw) <= _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
+                stamp, checksum, body = raw.split(b"\n", 2)
+                if stamp == version and checksum == hashlib.sha256(body).hexdigest().encode():
+                    decoded = msgspec.json.decode(body)
+                    if isinstance(decoded, dict):
+                        return decoded
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, RecursionError) as exc:
+            # A present-but-unreadable memo must not look like a cold cache on
+            # every run (the same discipline as the metadata doc sidecar).
+            logger.warning("ignoring unreadable include-closure cache %s: %s", path, exc)
+        return {}
+
+    entries: dict[str, Any] = _read_entries()
 
     used: dict[str, _Closure] = {}
     token = _INCLUDE_CLOSURE_DISK.set((entries, used))
@@ -1277,20 +1285,26 @@ def include_closure_cache(path: Path) -> Generator[None]:
         for key, entry in used.items()
     ):
         return
-    entries.update(used)
-    try:
-        body = msgspec.json.encode(entries)
-        if len(body) > _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
-            body = msgspec.json.encode(used)
-    except UnicodeEncodeError:
-        # A non-UTF-8 disk path (surrogateescape) in a closure cannot
-        # round-trip through JSON; skip the memo instead of failing the
-        # command that just computed the answer.
-        return
-    raw = b"\n".join((version, hashlib.sha256(body).hexdigest().encode(), body))
-    if len(raw) <= _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
-        with contextlib.suppress(OSError):
-            atomic_write_bytes(path, raw, mode=0o600, durable=False)
+    # Re-read and merge under lock: a peer that persisted since our entry
+    # snapshot holds keys we never saw, and a whole-file rewrite from our
+    # stale snapshot would drop them (lost update).  Our fresh keys win on
+    # conflict; disjoint peer keys survive.
+    with _INCLUDE_CLOSURE_PERSIST_LOCK, file_lock(Path(str(path) + ".lock")):
+        merged = _read_entries()
+        merged.update(used)
+        try:
+            body = msgspec.json.encode(merged)
+            if len(body) > _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
+                body = msgspec.json.encode(used)
+        except UnicodeEncodeError:
+            # A non-UTF-8 disk path (surrogateescape) in a closure cannot
+            # round-trip through JSON; skip the memo instead of failing the
+            # command that just computed the answer.
+            return
+        raw = b"\n".join((version, hashlib.sha256(body).hexdigest().encode(), body))
+        if len(raw) <= _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
+            with contextlib.suppress(OSError):
+                atomic_write_bytes(path, raw, mode=0o600, durable=False)
 
 
 def _decode_include_closure(value: Any) -> _Closure | None:
