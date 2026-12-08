@@ -19,7 +19,6 @@ import logging
 import re
 from pathlib import Path
 lazy import contextlib
-lazy import json
 lazy import shutil
 lazy import subprocess
 lazy import threading
@@ -179,7 +178,9 @@ def _codegen_flags(tokens: Iterable[str]) -> list[str]:
 
 def _load_json_file(path: Path) -> Any:
     """Read and parse one UTF-8 JSON file, raising ``OSError`` or ``ValueError`` on failure."""
-    return json.loads(read_json_text(path))
+    import msgspec
+
+    return msgspec.json.decode(read_json_text(path))
 
 
 #: Parsed File API models keyed by (build dir, artifact); the reply files'
@@ -500,19 +501,23 @@ def _source_key_index(candidates: Iterable[str], root: Path | None) -> _SourceKe
     by_spelling: dict[str, tuple[int, str]] = {}
     by_resolved: dict[str, tuple[int, str]] = {}
     by_basename: dict[str, str] = {}
+    from rebrew.utils import resolved_path
+
     for index, key in enumerate(candidates):
         kp = Path(key)
         if not kp.is_absolute() and root is not None:
             kp = root / kp
         by_spelling.setdefault(str(kp), (index, key))
         with contextlib.suppress(OSError):
-            by_resolved.setdefault(str(kp.resolve()), (index, key))
+            by_resolved.setdefault(str(resolved_path(kp)), (index, key))
         by_basename.setdefault(Path(key).name, key)
     return by_spelling, by_resolved, by_basename
 
 
 def _exact_in_index(index: _SourceKeyIndex, source_path: Path) -> str | None:
     """The index candidate naming *source_path* itself (resolved, or equal as given)."""
+    from rebrew.utils import resolved_path
+
     by_spelling, by_resolved, _by_basename = index
     hits: list[tuple[int, str]] = []
     spelling = by_spelling.get(str(source_path))
@@ -520,7 +525,7 @@ def _exact_in_index(index: _SourceKeyIndex, source_path: Path) -> str | None:
         hits.append(spelling)
     if source_path.is_absolute():
         with contextlib.suppress(KeyError, OSError):
-            hits.append(by_resolved[str(source_path.resolve())])
+            hits.append(by_resolved[str(resolved_path(source_path))])
     return min(hits)[1] if hits else None
 
 

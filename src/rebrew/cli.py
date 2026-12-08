@@ -2116,20 +2116,22 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
         tm = target_module(cfg)
         from rebrew.function_providers import bind_compiled_source
         from rebrew.metadata.bindings import SourceBinding
-        from rebrew.utils import preset_module_key
+        from rebrew.utils import preset_module_key, resolved_path
 
+        tm_key = preset_module_key(tm or "")
+        src_path = Path(src_dir)
         identities = _func_entries or {}
         for (module, address), identity in identities.items():
             if (
                 address == va_int
-                and preset_module_key(module) == preset_module_key(tm or "")
+                and preset_module_key(module) == tm_key
                 and identity.get("kind") in {"FUNCTION", "LIBRARY"}
                 and identity.get("file")
             ):
                 bound = bind_compiled_source(
                     cfg, SourceBinding(va=address, module=module), identity
                 )
-                candidate = (Path(src_dir) / bound.filepath).resolve()
+                candidate = resolved_path(src_path / bound.filepath)
                 if candidate.is_file():
                     return candidate
         for src in sources:

@@ -883,12 +883,18 @@ def load_sync_baseline(cfg: ProjectConfig, state_dir: Path) -> dict[str, dict[st
     """Load acknowledged values; reject damaged sidecars and discard a foreign binary."""
     import tomllib
 
+    import rtoml
+
     path = sync_baseline_path(cfg, state_dir)
     if not path.exists():
         return {}
     # read_toml_text (utf-8-sig): tomllib.load rejects a BOM a Windows
     # editor may have added to the baseline sidecar.
-    doc = tomllib.loads(read_toml_text(path))
+    text = read_toml_text(path)
+    try:
+        doc = rtoml.loads(text)
+    except rtoml.TomlParsingError:
+        doc = tomllib.loads(text)
     if doc.get("format") != 1 or not isinstance(doc.get("records"), dict):
         raise ValueError(f"invalid sync baseline {path}")
     if doc.get("binary_hash", "") != binary_identity(cfg):

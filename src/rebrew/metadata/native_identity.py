@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-lazy import copy
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 lazy from typing import Any
@@ -70,7 +69,9 @@ def validate_native_identity(value: Any) -> dict[str, Any]:
         or any(not isinstance(v, str) for v in value["claim"].values())
     ):
         raise ValueError("invalid native identity source claim")
-    return copy.deepcopy(value)
+    from rebrew.utils import clone_plain
+
+    return clone_plain(value)
 
 
 def record_native_identity(
@@ -119,7 +120,9 @@ def record_native_identity(
             # tomlkit Integer, so the validator's ``type(...) is int``
             # rejects it): compare the stored proof in plain Python
             # instead, with the instant aside.
-            stored_proof = {k: copy.deepcopy(v) for k, v in stored.items()}
+            from rebrew.utils import clone_plain
+
+            stored_proof = stored.unwrap() if hasattr(stored, "unwrap") else clone_plain(stored)
             if {k: v for k, v in stored_proof.items() if k != "reviewed_at"} == {
                 k: v for k, v in evidence.items() if k != "reviewed_at"
             }:

@@ -51,7 +51,9 @@ class TrustedCoverage:
         resolved_root = self._roots.get(root)
         if resolved_root is None:
             resolved_root = self._roots.setdefault(root, root.resolve())
-        source = source.resolve()
+        from rebrew.utils import resolved_path
+
+        source = resolved_path(source)
         if not source.is_relative_to(resolved_root):
             return None
         name = source.relative_to(resolved_root).as_posix()
@@ -59,6 +61,8 @@ class TrustedCoverage:
 
     def bind(self, cfg: Any, entries: list[Any], funcs: Sequence[Mapping[str, Any]]) -> list[Any]:
         """Return *entries* with trusted statuses/sizes bound, or raise if binding is ambiguous or unbound."""
+        from rebrew.utils import resolved_path
+
         inventory = {int(item["va"]): int(item["size"]) for item in funcs}
         records = self._by_va
         counts = Counter(entry.va for entry in entries if not entry.is_data and entry.va in records)
@@ -89,17 +93,18 @@ class TrustedCoverage:
         bound: set[int] = set()
         result = []
         root = Path(cfg.root).resolve()
+        reversed_dir = Path(cfg.reversed_dir)
         for entry in entries:
             if not entry.is_data and entry.va not in inventory:
                 continue
             rec = records.get(entry.va)
-            source = (Path(cfg.reversed_dir) / entry.filepath).resolve()
-            matched = (
-                rec is not None
-                and source.is_relative_to(root)
-                and source.relative_to(root).as_posix() == rec.source
-                and not entry.is_data
-            )
+            matched = False
+            if rec is not None and not entry.is_data:
+                source = resolved_path(reversed_dir / entry.filepath)
+                matched = (
+                    source.is_relative_to(root)
+                    and source.relative_to(root).as_posix() == rec.source
+                )
             if matched:
                 if entry.va in bound:
                     raise ValueError("ambiguous trusted verification binding")

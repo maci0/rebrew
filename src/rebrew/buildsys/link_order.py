@@ -522,13 +522,16 @@ def main(
     # compiles) is kept, after the ordered sources, in its listed order.
     # Resolve each listed token once: the former per-tree resolve() inside
     # ``any(...)`` re-walked the path for every tree.
+    from rebrew.utils import resolved_path
+
     for tok in block.managed:
-        resolved = Path(_abs_key(cfg.root, tok)).resolve()
+        resolved = resolved_path(Path(_abs_key(cfg.root, tok)))
         if not any(resolved.is_relative_to(t) for t in trees):
             computed.append(tok)
     in_sync = current == computed
+    computed_set = set(computed)
     dropped = [
-        tok for tok, norm in zip(block.managed, current, strict=True) if norm not in computed
+        tok for tok, norm in zip(block.managed, current, strict=True) if norm not in computed_set
     ]
     diff = "" if in_sync else _drift_diff(current, computed)
 

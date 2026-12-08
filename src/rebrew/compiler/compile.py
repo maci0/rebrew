@@ -2461,10 +2461,12 @@ def compile_to_obj(
                 # include bundle does; the [compiler] includes dir comes last.
                 lead, tail = local_include_order(cfg, src_parent, key_flags, extra_include_dirs)
 
+                workdir_resolved = resolved_path(workdir)
+
                 def container_flags(dirs: list[str]) -> list[str]:
                     out: list[str] = []
                     for d in dirs:
-                        if Path(d).resolve() == workdir.resolve():
+                        if resolved_path(Path(d)) == workdir_resolved:
                             # /work loses the original ancestors of parent-relative includes.
                             mounts.append((d, d))
                             out.append(f"{prefix}{d}")
@@ -3052,16 +3054,18 @@ def precompile_batch(
     # Multi-function .c files share one source body: read once per path for
     # the cache-key probe instead of once per annotation.
     _text_by_path: dict[Path, str] = {}
+    roots = source_roots(cfg)
+    reversed_resolved = Path(cfg.reversed_dir).resolve()
     for e in entries:
         try:
-            cfile = contained_path(source_roots(cfg), e.filepath)
+            cfile = contained_path(roots, e.filepath)
             if cfile is None or not cfile.is_file():
                 # A ``file`` escaping the source trees is read below for the
                 # cache key and staged for the build; refuse the group.
                 continue
             # Single-file compiles pass a basename. A nested batch argv changes
             # __FILE__ and VC6 register allocation, even with identical tokens.
-            if cfile.parent != Path(cfg.reversed_dir).resolve():
+            if cfile.parent != reversed_resolved:
                 continue
             toolchain, cflags = resolve_compile_overrides(
                 cfg,
@@ -3087,7 +3091,7 @@ def precompile_batch(
                     if text is None:
                         text = cfile.read_bytes().decode("utf-8", errors="surrogateescape")
                         _text_by_path[cfile] = text
-                    src_parent = cfile.resolve().parent
+                    src_parent = resolved_path(cfile).parent
                     flags = effective_compile_flags(cfg, spec, cflags, src_parent)
                     key = _cache_key_for(
                         cfg,
