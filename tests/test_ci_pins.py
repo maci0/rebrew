@@ -4395,8 +4395,10 @@ unshare() {
         # in this test and the runners names ``-O`` without invoking it
         # as a profiling command, so match the invocation shape only.
         recipe = re.compile(
-            r"python3?\s+-O[O]?\s+(?:-m\s+cProfile|.*(?:bench_|cProfile|\.venv/bin/rebrew))"
-            r"|PYTHONOPTIMIZE\s*=\s*[12]\s+python3?\s+.*(?:cProfile|bench_|\.venv/bin/rebrew)"
+            r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*"
+            r"\s+(?:-m\s+cProfile|.*(?:bench_|cProfile|\.venv/bin/rebrew))"
+            r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?python3?(?:\.\d+)*\s+"
+            r".*(?:cProfile|bench_|\.venv/bin/rebrew)"
         )
         # Silent-mix recipes: a timed/profiled command whose figure a
         # gate or record takes, with no fail-closed runner in between.
@@ -4412,7 +4414,7 @@ unshare() {
         timed = re.compile(
             r"perf\s+(?:stat|record)\b[^`]*?"
             r"(?:--\s*|(?<=\s)(?:-\S+\s+)*?(?:taskset\s+(?:-\S+\s+)*\S+\s+)?"
-            r"(?:\S*/(?:python3?|pytest|rebrew)\b|rebrew\b|python3?\b))"
+            r"(?:\S*/(?:python3?(?:\.\d+)*|pytest|rebrew)\b|rebrew\b|python3?(?:\.\d+)*\b|uv\b))"
             r"|`?perf\s+(?:stat|record)\b[^\n]*?\bon\s+`?rebrew\b"
             r"|`?perf\s+(?:stat|record)\s+-[A-Za-z]*r\s+\d+`?[^\n]*,\s*same\s+host:"
             r"|\bhyperfine\b[^`]*?(?:rebrew|python)"
@@ -4421,10 +4423,14 @@ unshare() {
             # ``python -m timeit``: same figure, same silent mix. The
             # ``time`` keyword only counts at command position (line
             # start, after a backtick, ``;``, ``|`` or ``$(``) so prose
-            # about holding time stays exempt.
-            r"|(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:time\s+(?:-p\s+)?)(?:\S*/)?"
-            r"(?:python3?|pytest|rebrew)\b"
-            r"|\bpython3?\s+-m\s+timeit\b"
+            # about holding time stays exempt. Wrappers (``uv run``,
+            # ``env``, ``taskset``) between ``time`` and the timed
+            # command count too, as does a versioned interpreter.
+            r"|(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:time\s+(?:-p\s+)?)"
+            r"(?:(?:\S*/)?(?:python3?(?:\.\d+)*|pytest|rebrew)\b"
+            r"|(?:uv\s+run\b|env\b|taskset\b|nice\b|command\b)[^|;&]*?"
+            r"\b(?:python3?(?:\.\d+)*|pytest|rebrew)\b)"
+            r"|\b(?:python3?(?:\.\d+)*\s+-m\s+timeit|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*\s+-m\s+timeit)\b"
             r"|\btimeit\b[^`\n]*?(?:rebrew|python)"
         )
         # A pin in any ``env`` chain slot (``env -u FOO -u PYTHONOPTIMIZE``,
@@ -5780,13 +5786,18 @@ class TestBenchBuildModeGate:
     # (non-optimized) is the shipped mode here: every Makefile recipe pins
     # it by unsetting PYTHONOPTIMIZE, so -O is the mixing direction.
     _FIGURE = re.compile(
-        r"(bench_(?:hotpaths|perf10_\w+|source_scans)\b|perf\s+(?:stat|record)\b|hyperfine\b|cProfile\b)"
+        r"(bench_(?:hotpaths|perf10_\w+|source_scans)\b|perf\s+(?:stat|record)\b|hyperfine\b|cProfile\b"
+        r"|\bpython3?(?:\.\d+)*\s+-m\s+timeit\b|\btimeit\b[^`\n;|&]*?(?:rebrew|python))"
     )
     # Explicit ``-O``/``-OO`` (also bundled, e.g. ``-iO``): a ``-[OO]\b``
     # shape never matches ``-OO`` (no boundary between the two O's), so
     # match any short-flag token carrying a capital O. Lowercase ``-o``
-    # (output path) is not the optimize flag and stays unmatched.
-    _EXPLICIT_OPT = re.compile(r"python3?\s+-\S*O\S*(?:\s|$)")
+    # (output path) is not the optimize flag and stays unmatched. A
+    # versioned interpreter (``python3.15``) and a ``uv run`` prefix
+    # count: both spellings run the same optimized interpreter.
+    _EXPLICIT_OPT = re.compile(
+        r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*(?:\s|$)"
+    )
     _OPT_ASSIGN = re.compile(r"PYTHONOPTIMIZE\s*=\s*['\"]?[1-9]")
     # Standard-mode pins: unsetting or zeroing PYTHONOPTIMIZE. A pin
     # excuses an ambient assignment only when it comes after it on the
@@ -5847,6 +5858,31 @@ class TestBenchBuildModeGate:
             encoding="utf-8",
         )
         offenders = self._offenders(probe)
+        assert len(offenders) == 4, offenders
+
+    def test_offenders_catch_versioned_uv_and_timeit_spellings(self, tmp_path: Path) -> None:
+        # A versioned interpreter, a ``uv run`` prefix, and ``-m timeit``
+        # run the same optimized code as ``python -O`` bench: each must
+        # fail closed. A standard ``uv run`` bench stays clean (uv run
+        # alone selects no mode; the runner refuses -O itself).
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "python3.15 -O tools/bench_hotpaths.py --json\n"
+            ".venv/bin/python3.15 -O -m cProfile x .venv/bin/rebrew status\n"
+            "uv run python -O tools/bench_hotpaths.py --json\n"
+            "python -m timeit -s 'import rebrew.status' 'rebrew.status()'\n"
+            "PYTHONOPTIMIZE=1 python -m timeit -s x rebrew\n"
+            "uv run --frozen python tools/bench_hotpaths.py --json\n"
+            "PYTHONOPTIMIZE=0 python -m timeit -s x rebrew\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        # Four offend: explicit -O (x3) and PYTHONOPTIMIZE=1 timeit.
+        # A bare ``-m timeit`` with no -O and no optimized assignment
+        # inherits the ambient mode like any recipe (the profiling
+        # recipes gate pins it to standard); the
+        # uv-run standard bench and the PYTHONOPTIMIZE=0 timeit stay
+        # clean here too.
         assert len(offenders) == 4, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
