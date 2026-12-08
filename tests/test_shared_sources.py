@@ -461,6 +461,9 @@ class TestDefinesCompile:
             cfg=SimpleNamespace(defines=[], root=tmp_path),
         )
         assert "-I" not in captured["cmd"] or not any(f in {"-I", "/I"} for f in captured["cmd"])
+        # The or-form passes if the fake compiler never ran (captured stays
+        # empty) or the build failed before invoking it: pin invocation.
+        assert captured.get("cmd"), "raw-path compile never invoked the compiler"
 
     def test_flag_sweep_refused_for_posix(self) -> None:
         """The flag sweep needs a registered flag database for the profile —

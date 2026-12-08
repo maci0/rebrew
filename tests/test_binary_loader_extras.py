@@ -248,6 +248,12 @@ class TestLoadElf:
         )
         info = bl._load_elf(elf, Path("/tmp/x"))
         assert not [name for name in info.sections if name.startswith("SEG")]
+        # Sole negative check passes if _load_elf drops every section or
+        # invents a zero-size code region: no SEG and no .text alias may
+        # appear for a zero-physical-size segment (sibling test: non-zero
+        # exec segment yields SEG0 + .text alias with its va/size).
+        assert ".text" not in info.sections
+        assert info.text_size == 0
 
     def test_load_segment_image_base(self) -> None:
         elf = SimpleNamespace(

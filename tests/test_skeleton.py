@@ -1538,7 +1538,14 @@ class TestAppendCrlfSource:
             False,
         )
 
-        assert b"\r" not in target.read_bytes()
+        raw = target.read_bytes()
+        assert b"\r" not in raw
+        # Sole negative check passes if append wrote nothing (or truncated
+        # the file): pin that the original line survives and a bare-LF
+        # skeleton block was actually appended.
+        assert raw.startswith(b"int keep(void) { return 1; }\n")
+        assert b"fcn.10001000" in raw
+        assert len(raw) > len(b"int keep(void) { return 1; }\n")
 
 
 class TestInertDecompilerFallback:

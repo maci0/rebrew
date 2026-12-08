@@ -378,6 +378,10 @@ class TestSetDataType:
         _set(cfg, "type", ["0x1000="])
         text = self._meta(cfg).read_text(encoding="utf-8")
         assert 'type = "int"' not in text
+        # Sole negative check passes if the entry was deleted/truncated:
+        # the row must survive with its other fields, type cleared.
+        assert 'name = "g_x"' in text
+        assert "SERVER.0x1000" in text
 
 
 class TestSetDataName:
@@ -1599,7 +1603,12 @@ class TestSetDataSection:
             'format = 2\n["SERVER.0x1000"]\ntype = "int"\n', encoding="utf-8"
         )
         _set(cfg, "section", ["0x1000=.data"], dry_run=True)
-        assert "section" not in self._meta(cfg).read_text(encoding="utf-8")
+        text = self._meta(cfg).read_text(encoding="utf-8")
+        assert "section" not in text
+        # Sole negative check passes if the store was truncated/emptied:
+        # the original row must survive a dry run byte-for-intact fields.
+        assert 'type = "int"' in text
+        assert "SERVER.0x1000" in text
 
     def test_rejects_an_unknown_section(self, tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="--section"):

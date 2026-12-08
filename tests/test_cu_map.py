@@ -412,6 +412,9 @@ class TestClusterFunctions:
         clusters = cluster_functions(registry, info, None)  # type: ignore[arg-type]
         all_vas = [va for c in clusters for va in c.functions]
         assert 0x1004 not in all_vas
+        # Sole negative check passes if clustering drops everything:
+        # the non-zero sibling must still cluster.
+        assert 0x1000 in all_vas
 
     def test_outside_text_excluded(self) -> None:
         """Functions outside .text should be excluded."""

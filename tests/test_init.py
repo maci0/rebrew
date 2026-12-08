@@ -602,6 +602,10 @@ class TestInit:
             write_completion_scripts=False,
         )
         assert not (tmp_path / "src" / "t" / "functions.txt").exists()
+        # Sole negative check passes if main() created nothing at all:
+        # pin the scaffold init is supposed to create.
+        assert (tmp_path / "rebrew-project.toml").exists()
+        assert (tmp_path / "src" / "t").is_dir()
 
     def test_binary_original_prefix_stripped(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -848,19 +852,21 @@ class TestFamilyMismatchWarning:
 
         warn_profile_family_mismatch("mingw-16.2.0", self._tc("mingw"))
         warn_profile_family_mismatch("msvc-6.0", self._tc("msvc"))
-        assert "looks like" not in capsys.readouterr().err
+        # Exact silence: "looks like" not in err passes if a wrong warning
+        # (e.g. a different phrasing) is emitted for a matching family.
+        assert capsys.readouterr().err == ""
 
     def test_low_confidence_silent(self, capsys: pytest.CaptureFixture[str]) -> None:
         from rebrew.init import warn_profile_family_mismatch
 
         warn_profile_family_mismatch("msvc-6.0", self._tc("zig", confidence="low"))
-        assert "looks like" not in capsys.readouterr().err
+        assert capsys.readouterr().err == ""
 
     def test_unknown_family_silent(self, capsys: pytest.CaptureFixture[str]) -> None:
         from rebrew.init import warn_profile_family_mismatch
 
         warn_profile_family_mismatch("msvc-6.0", self._tc("unknown"))
-        assert "looks like" not in capsys.readouterr().err
+        assert capsys.readouterr().err == ""
 
 
 class TestInitTemplate:
@@ -1453,7 +1459,7 @@ class TestProfileMismatchWarning:
         from rebrew.init import warn_profile_mismatch
 
         warn_profile_mismatch("msvc-1.52", "ne", "x86_16")
-        assert "warning" not in capsys.readouterr().err
+        assert capsys.readouterr().err == ""
 
     def test_32bit_pe_warns_on_msvc152(self, capsys) -> None:
         from rebrew.init import warn_profile_mismatch
@@ -1466,7 +1472,7 @@ class TestProfileMismatchWarning:
         from rebrew.init import warn_profile_mismatch
 
         warn_profile_mismatch("msvc-6.0", "pe", "x86_32")
-        assert "warning" not in capsys.readouterr().err
+        assert capsys.readouterr().err == ""
 
     def test_init_emits_warning_stderr_not_stdout(
         self, tmp_path: Path, monkeypatch, capsys

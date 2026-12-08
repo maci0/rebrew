@@ -301,6 +301,9 @@ class TestTimestampIso:
         pe = _fake_pe(header=SimpleNamespace(time_date_stamps=float("inf"), characteristics=0))
         payload = _pe_payload(pe, MINI_PE, 1000, "x86")
         assert "timestamp" not in payload
+        assert "timestamp_iso" not in payload
+        # Payload must still be built (not empty/truncated on the bad stamp).
+        assert payload
 
 
 class TestResourceCount:
@@ -524,6 +527,10 @@ class TestNonPe:
             "presence",
         ):
             assert key not in info
+        # info() returning {} passes every omission check above: pin that
+        # the ELF payload carries its real keys.
+        assert info["format"] == "elf"
+        assert info["sections"]
 
 
 class TestRichHeader:
