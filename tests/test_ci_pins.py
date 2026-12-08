@@ -6118,6 +6118,14 @@ class TestBenchBuildModeGate:
     # it by unsetting PYTHONOPTIMIZE, so -O is the mixing direction.
     _FIGURE = re.compile(
         r"(bench_\w+\b|perf\s+(?:stat|record)\b|hyperfine\b|cProfile\b"
+        # A shell-``time``/``perf``/``hyperfine`` figure over the shipped
+        # C helper names no Python token: ``time cc -O0 …unshare_runner.c``
+        # (or ``make c-unoptimized-check``) read as shipped-mode compile
+        # cost would stand in for the ``-O2``+fortify build in
+        # ``compiler/unshare.py`` / ``c-optimized-check``. Count the
+        # helper source and its gate targets as figure tokens; the
+        # ``-O[01]`` scan below then fails them closed.
+        r"|unshare_runner\b|(?:c-unoptimized-check|c-sanitizer-check)\b"
         r"|slipcover\b|coverage_shards\b"
         # Any ``bench_*.py`` runner, not only the three names on disk
         # when the gate was written: a new runner spelling slipped the
@@ -6133,6 +6141,17 @@ class TestBenchBuildModeGate:
         # old ``python -m timeit``-only shape never matched them.
         r"|\btimeit\b)"
     )
+    # Wrong-mode C compile spellings for a figure: the shipped helper
+    # builds at ``-O2`` (``compiler/unshare.py``, ``c-optimized-check``),
+    # so a timed ``cc -O0``, ``cc`` with no ``-O`` (defaults to ``-O0``),
+    # ``-Os``, or a ``-O1`` sanitizer compile carrying a compile-cost
+    # figure is not the shipped mode. Only a figure-token line counts
+    # (see ``_FIGURE``): plain ``c-unoptimized-check`` gate recipes and
+    # prose naming the modes stay clean. A later ``-O2`` on the same
+    # command wins (compiler flags apply left to right), so the scan
+    # takes the last ``-O`` token before the figure (or after ``gcc``).
+    _C_WRONG_MODE = re.compile(r"(?:^|[\s'\"])(?:-O(?:0|1|s|z)?)(?=[\s'\"]|$)")
+    _C_SHIPPED_MODE = re.compile(r"(?:^|[\s'\"])-O2(?=[\s'\"]|$)")
     # Explicit ``-O``/``-OO`` (also bundled, e.g. ``-iO``): a ``-[OO]\b``
     # shape never matches ``-OO`` (no boundary between the two O's), so
     # match any short-flag token carrying a capital O. Lowercase ``-o``
@@ -6186,6 +6205,44 @@ class TestBenchBuildModeGate:
                 continue
             figure = self._FIGURE.search(line)
             if figure is None:
+                continue
+            # Wrong-mode C compile carrying a figure: a timed
+            # ``cc -O0``/``-Os``/``-O1`` (or bare ``cc``, which defaults
+            # to ``-O0``) over ``unshare_runner`` / the unoptimized gates
+            # measures a different compile than the shipped ``-O2``.
+            # The last ``-O`` token wins, so ``-O0 … -O2`` stays clean.
+            # Only a timed line counts (shell ``time``, ``perf``,
+            # ``hyperfine``, ``-ftime-*``): the plain gate recipes,
+            # ``make help`` text and prose naming the modes take no
+            # figure and stay clean. A timed gate target
+            # (``time make c-unoptimized-check``) is wrong-mode by
+            # target name alone. C lines are never Python figures, so
+            # the Python ``-O`` scans below must not re-read a shipped
+            # ``-O2`` as ``python -O``.
+            _cfig = figure.group(0)
+            _is_c_line = _cfig.startswith(("unshare_runner", "c-")) or (
+                re.search(r"\bunshare_runner\b", line) is not None
+                and re.search(r"\b(?:cc|gcc|clang)\b", line) is not None
+            )
+            if _is_c_line:
+                if re.search(
+                    r"(?:^|[\s`;(]|command\s+|\\time\s+)(?:time\s+(?:-p\s+)?|/usr/bin/time\b)"
+                    r"|\bperf\s+(?:stat|record)\b|\bhyperfine\b|-ftime-(?:report|trace)",
+                    line,
+                ):
+                    _cc = re.search(r"\b(?:cc|gcc|clang)\b", line)
+                    if _cc is None:
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                        continue
+                    _seg = line[_cc.start() :]
+                    _wrong = list(self._C_WRONG_MODE.finditer(_seg))
+                    _shipped = list(self._C_SHIPPED_MODE.finditer(_seg))
+                    if _wrong and (not _shipped or _wrong[-1].start() > _shipped[-1].start()):
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                        continue
+                    if not _wrong and not _shipped:
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                        continue
                 continue
             # Explicit ``-O`` counts only in the command prefix before
             # the figure token: docs lines append explanatory prose
@@ -6404,6 +6461,39 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 6, offenders
+
+    def test_offenders_catch_wrong_mode_c_compile_times(self, tmp_path: Path) -> None:
+        # A timed compile of the shipped C helper at other than its
+        # shipped ``-O2`` (``compiler/unshare.py``) records a compile
+        # cost nobody ships: ``time cc -O0``/bare ``cc`` (``-O0`` by
+        # default)/``-Os``/``-O1`` sanitizer, ``hyperfine``/``perf``
+        # wrappers, ``-ftime-report``, and ``time make
+        # c-unoptimized-check`` all slipped the Python-only figure scan
+        # (no ``bench_``/``cProfile`` token). The plain gate recipes,
+        # ``make help`` text and shipped ``-O2`` timings stay clean; a
+        # later ``-O2`` wins over an earlier ``-O0`` (last flag applies).
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time cc src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+            "time cc -Os src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+            "time gcc -O1 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+            "time make c-unoptimized-check\n"
+            "hyperfine 'cc -O0 src/rebrew/compiler/unshare_runner.c'\n"
+            "perf stat -- cc -O0 src/rebrew/compiler/unshare_runner.c\n"
+            "cc -O0 -ftime-report -c src/rebrew/compiler/unshare_runner.c\n"
+            "time cc -O2 -O0 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+            "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time make c-optimized-check\n"
+            "hyperfine 'cc -O2 src/rebrew/compiler/unshare_runner.c'\n"
+            "cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "make c-unoptimized-check\n"
+            "cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time cc -O0 -O2 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 9, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
