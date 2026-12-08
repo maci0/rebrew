@@ -1819,9 +1819,10 @@ class TestFunctionOps:
         self, world: tuple[WorkerConfig, Path], form: str
     ) -> None:
         """A project's ``flirt_sigs/index.json`` lists files of that directory only.  A key
-        that leaves it is the caller's to fix: 400 naming the index and the key as written,
-        and the answer is the same whether the file it names exists, so nothing outside the
-        project is revealed (D-engines10-2002)."""
+        that leaves it is the caller's to fix: 400 naming the index and the key, an
+        absolute key cut to its file name at the refusal egress, and the answer is the
+        same whether the file it names exists, so nothing outside the project is revealed
+        (D-engines10-2002)."""
         from rebrew.config import load_config
         from rebrew.formats.binary_loader import load_binary
         from rebrew.library.gen_flirt_pat import bytes_to_pat_line
@@ -1855,9 +1856,13 @@ class TestFunctionOps:
             answers.append(_refusal(config, "rebrew.identify_library", body))
         refusal = answers[0]
         assert (refusal["status"], refusal["error"]) == (400, "invalid-request"), refusal
+        # The absolute-key form is cut to its file name by ``error_body`` (the
+        # refusal egress cuts every absolute host path); relative keys name
+        # themselves as written.
+        shown_key = "private.pat" if form == "absolute" else key
         assert (
             refusal["detail"]
-            == f"flirt_sigs/index.json: key {key!r} is not a path inside its directory"
+            == f"flirt_sigs/index.json: key {shown_key!r} is not a path inside its directory"
         )
         assert answers[0] == answers[1]
 
@@ -7516,6 +7521,22 @@ class TestSurrogatePaths:
             assert "secret123" not in shown, shown
             assert "alice" not in shown, shown
 
+    def test_error_body_cuts_worker_paths_to_file_names(self) -> None:
+        """A refusal naming the staged database or config by its worker path
+        leaves only the file name; relative paths a caller can act on stay."""
+        import json
+
+        from rebrew.ops.core import error_body
+
+        staged = "/srv/worker/.scratch/call-7/staged/rebrew-data.sqlite: invalid isolated metadata"
+        shown = json.loads(error_body("invalid_request", staged, 400))["detail"]
+        assert shown == "rebrew-data.sqlite: invalid isolated metadata", shown
+        windows = r"C:\srv\rebrew\projects\abc\rebrew-project.toml: bad"
+        shown = json.loads(error_body("invalid_request", windows, 400))["detail"]
+        assert shown == "rebrew-project.toml: bad", shown
+        relative = "src/foo.c:12: bad token"
+        assert json.loads(error_body("invalid_request", relative, 400))["detail"] == relative
+
     def test_call_scans_answers_uncacheable_answer_without_crashing(self) -> None:
         """An answer carrying surrogateescape text is served, just not kept."""
         from rebrew.ops.core import CallScans
@@ -7836,7 +7857,7 @@ class TestImportArchive:
         ("member", "why"),
         [
             (("../escape.txt", b"x", "file"), "../escape.txt"),
-            (("/etc/evil", b"x", "file"), "/etc/evil"),
+            (("/etc/evil", b"x", "file"), "evil"),
             (("link", b"/etc/passwd", "symlink"), "link"),
             (("hard", b"rebrew-project.toml", "hardlink"), "hard"),
             (("pipe", None, "fifo"), "pipe"),

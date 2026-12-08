@@ -1217,6 +1217,15 @@ def error_body(
 
     if has_lone_surrogate(detail):
         detail = "".join("\ufffd" if 0xD800 <= ord(char) <= 0xDFFF else char for char in detail)
+    # Every refusal leaves the worker here, so this is the one egress every
+    # detail crosses: cut absolute host paths to their file names (relative
+    # paths pass through untouched). ``bounded`` and its callers scrub the
+    # personal-data redaction, but several exception texts name the staged
+    # database or config by its worker path; without this the workspace
+    # layout and scratch ids ride the refusal to any bearer caller.
+    detail = _ABSOLUTE_PATH_TEXT.sub(
+        lambda match: re.split(r"[/\\]+", match.group(0))[-1], detail
+    )
     if remote_compile is None and op in COMPILING_OPS:
         remote_compile = dict.fromkeys(("count", "billed_undelivered", "unsettled", "wait_ms"), 0)
     return msgspec.json.encode(

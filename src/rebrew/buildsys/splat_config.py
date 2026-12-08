@@ -626,6 +626,16 @@ def _parse_segment(entry: Any, path: Path, ignored: list[Ignored]) -> Segment | 
     )
 
 
+#: Largest splat config ``parse_splat_config`` reads, in bytes.  The ops
+#: surface enforces the same bound on request text
+#: (``rebrew.ops.core.SPLAT_MAX_CONFIG_BYTES``); a local file gets the same
+#: refusal before the YAML parser sees it, so a multi-gigabyte "config"
+#: cannot spend the importer's memory and minutes on its way to a parse
+#: error.  Checked on the stat size and again on the decoded text, so a
+#: file grown between the two still fails.
+SPLAT_MAX_CONFIG_BYTES = 256 << 10
+
+
 def parse_splat_config(path: Path) -> SplatConfig:
     """Parse *path* as a splat config.
 
@@ -641,10 +651,18 @@ def parse_splat_config(path: Path) -> SplatConfig:
     # files) is derived from the config's own directory, and callers compare
     # them against the project root.
     path = path.resolve()
+    if path.stat().st_size > SPLAT_MAX_CONFIG_BYTES:
+        raise ValueError(
+            f"{path}: splat config exceeds {SPLAT_MAX_CONFIG_BYTES} bytes"
+        )
     try:
         text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as exc:
         raise ValueError(f"{path}: not readable as UTF-8: {exc}") from exc
+    if len(text.encode("utf-8", errors="surrogatepass")) > SPLAT_MAX_CONFIG_BYTES:
+        raise ValueError(
+            f"{path}: splat config exceeds {SPLAT_MAX_CONFIG_BYTES} bytes"
+        )
     return parse_splat_text(text, path)
 
 

@@ -528,6 +528,14 @@ class TestParseSplatConfig:
             parse_splat_config(yaml_path)
         assert "compiler" in str(exc.value)
 
+    def test_refuses_an_oversized_config_before_parsing(self, tmp_path: Path) -> None:
+        yaml_path = _write_minimal_config(tmp_path)
+        pad = "# " + "x" * (splat_config.SPLAT_MAX_CONFIG_BYTES + 1) + "\n"
+        yaml_path.write_text(pad + yaml_path.read_text(encoding="utf-8"), encoding="utf-8")
+        with pytest.raises(ValueError) as exc:
+            parse_splat_config(yaml_path)
+        assert "exceeds" in str(exc.value)
+
 
 class TestSymbols:
     def test_reads_defined_and_undefined_rows(self, tmp_path: Path) -> None:
