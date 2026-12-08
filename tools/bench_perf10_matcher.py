@@ -422,8 +422,12 @@ def main(argv: list[str] | None = None) -> int:
         for name, r in results.items():
             suffix = (
                 f", speedup {r['speedup']:.2f}x"
-                if "speedup" in r
-                else (", inconclusive" if r.get("verdict") == "inconclusive" else "")
+                if "speedup" in r and r.get("verdict") == "speedup"
+                else f"  [{r['verdict']}]"
+                if r.get("verdict") == "regression"
+                else ", inconclusive"
+                if r.get("verdict") == "inconclusive"
+                else ""
             )
             print(
                 f"{name}: cpu median {r['cpu_ns']['median'] / 1e6:.1f} ms, "

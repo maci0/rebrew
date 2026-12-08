@@ -577,6 +577,26 @@ class TestCompareVerdict:
         assert bench.compare_verdict(2.0, [0.0, 2.0, 2.1], 1.0, tight) == "inconclusive"
         assert bench.compare_verdict(2.0, [float("nan"), 2.0, 2.1], 1.0, tight) == "inconclusive"
 
+    def test_unverifiable_figures_are_inconclusive(self) -> None:
+        # NaN/inf shifts compare false against every spread and read as
+        # "regression"; a zero median divides by zero; bool passes as 1s;
+        # a median its samples do not recompute verdicts on nothing.
+        tight = [1.9, 2.0, 2.1]
+        for old_median, old_samples, new_median, new_samples in (
+            (2.0, tight, float("nan"), [float("nan")] * 3),
+            (2.0, tight, float("inf"), [float("inf")] * 3),
+            (float("nan"), [float("nan")] * 3, 1.0, [0.9, 1.0, 1.1]),
+            (2.0, tight, 0.0, [0.0, 0.0, 0.0]),
+            (2.0, tight, -1.0, [-1.1, -1.0, -0.9]),
+            (2.0, [True, True, True], 1.0, [0.9, 1.0, 1.1]),
+            (2.0, tight, 1.0, [999.0, 999.0, 999.0]),
+            (9.0, tight, 1.0, [0.9, 1.0, 1.1]),
+        ):
+            assert (
+                bench.compare_verdict(old_median, old_samples, new_median, new_samples)
+                == "inconclusive"
+            )
+
     def test_validator_refuses_short_baseline(self) -> None:
         import platform as _platform
 

@@ -420,8 +420,12 @@ def main() -> int:
         for name, w in results.items():
             suffix = (
                 f"  {w['speedup']:.2f}x"
-                if "speedup" in w
-                else ("  inconclusive" if w.get("verdict") == "inconclusive" else "")
+                if "speedup" in w and w.get("verdict") == "speedup"
+                else f"  [{w['verdict']}]"
+                if w.get("verdict") == "regression"
+                else "  inconclusive"
+                if w.get("verdict") == "inconclusive"
+                else ""
             )
             print(
                 f"{name:18s} cpu {w['cpu_median_seconds'] * 1e3:9.2f} ms/sample"

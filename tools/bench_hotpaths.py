@@ -73,24 +73,29 @@ def compare_verdict(
     """
     if len(old_samples) < MIN_COMPARE_SAMPLES or len(new_samples) < MIN_COMPARE_SAMPLES:
         return "inconclusive"
-    if (
-        isinstance(old_median, bool)
-        or isinstance(new_median, bool)
-        or not isinstance(old_median, int | float)
-        or not isinstance(new_median, int | float)
-        or not math.isfinite(old_median)
-        or not math.isfinite(new_median)
-        or old_median <= 0
-        or new_median <= 0
-        or not all(
-            isinstance(s, int | float) and not isinstance(s, bool) and math.isfinite(s) and s > 0
-            for s in old_samples
+    # Non-finite, non-positive, or bool figures decide nothing: NaN shifts
+    # compare false against every spread (reading as "regression"),
+    # ``True`` passes as a 1-second sample, and a zero median divides by
+    # zero below. ``measure``/``validate_compare_baseline`` refuse these
+    # in stored reports; this guards the verdict itself for direct callers.
+
+    def _clean(median: float, samples: list[float]) -> bool:
+        return (
+            isinstance(median, int | float)
+            and not isinstance(median, bool)
+            and math.isfinite(median)
+            and median > 0
+            and all(
+                isinstance(s, int | float)
+                and not isinstance(s, bool)
+                and math.isfinite(s)
+                and s > 0
+                for s in samples
+            )
+            and median == statistics.median(samples)
         )
-        or not all(
-            isinstance(s, int | float) and not isinstance(s, bool) and math.isfinite(s) and s > 0
-            for s in new_samples
-        )
-    ):
+
+    if not _clean(old_median, old_samples) or not _clean(new_median, new_samples):
         return "inconclusive"
     if new_median == old_median:
         return "inconclusive"
@@ -1355,8 +1360,16 @@ def main() -> int:
         results[name] = row
         if not args.json:
             speedup = row.get("speedup")
-            verdict_suffix = "  inconclusive" if row.get("verdict") == "inconclusive" else ""
-            suffix = f"  {speedup:.2f}x" if speedup is not None else verdict_suffix
+            row_verdict = row.get("verdict")
+            suffix = (
+                f"  {speedup:.2f}x"
+                if speedup is not None and row_verdict == "speedup"
+                else f"  [{row_verdict}]"
+                if row_verdict == "regression"
+                else "  inconclusive"
+                if row_verdict == "inconclusive"
+                else ""
+            )
             print(
                 f"{name:24} CPU {cpu:.6f}s  wall {row['wall_seconds']:.6f}s{suffix}  [{BUILD_MODE}]"
             )

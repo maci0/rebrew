@@ -461,8 +461,12 @@ def main() -> int:
         for name, row in report["workloads"].items():
             suffix = (
                 f"  {row['speedup']:.2f}x"
-                if "speedup" in row
-                else ("  inconclusive" if row.get("verdict") == "inconclusive" else "")
+                if "speedup" in row and row.get("verdict") == "speedup"
+                else f"  [{row['verdict']}]"
+                if row.get("verdict") == "regression"
+                else "  inconclusive"
+                if row.get("verdict") == "inconclusive"
+                else ""
             )
             print(
                 f"{name:34s} cpu {row['cpu_seconds_median'] * 1000:9.2f} ms"
