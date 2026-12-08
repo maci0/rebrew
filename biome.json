@@ -19,7 +19,14 @@
 				"noEmptyPattern": "error",
 				"useValidForDirection": "error",
 				"noInvalidConstructorSuper": "error",
-				"useImportExtensions": "error"
+				"useImportExtensions": "error",
+				"noInvalidUseBeforeDeclaration": "error",
+				"noUnsafeOptionalChaining": "error",
+				"useIsNan": "error",
+				"noPrecisionLoss": "error",
+				"noNonoctalDecimalEscape": "error",
+				"noVoidElementsWithChildren": "error",
+				"noSelfAssign": "error"
 			},
 			"complexity": {
 				"useOptionalChain": "error",
@@ -50,7 +57,8 @@
 				"noUselessThisAlias": "error",
 				"useDateNow": "error",
 				"useArrayFind": "error",
-				"useWhile": "error"
+				"useWhile": "error",
+				"useIndexOf": "error"
 			},
 			"style": {
 				"useTemplate": "error",
@@ -76,7 +84,9 @@
 				"noYodaExpression": "error",
 				"useThrowNewError": "error",
 				"useTrimStartEnd": "error",
-				"noParameterAssign": "error"
+				"noParameterAssign": "error",
+				"useArrayLiterals": "error",
+				"useExponentiationOperator": "error"
 			},
 			"suspicious": {
 				"noVar": "error",
@@ -91,7 +101,22 @@
 				"noExplicitAny": "error",
 				"noSparseArray": "error",
 				"noLoopFunc": "error",
-				"noConstantBinaryExpressions": "error"
+				"noConstantBinaryExpressions": "error",
+				"noFallthroughSwitchClause": "error",
+				"noGlobalIsNan": "error",
+				"noGlobalIsFinite": "error",
+				"noRedeclare": "error",
+				"noThenProperty": "error",
+				"noUselessEscapeInString": "error",
+				"noDuplicateObjectKeys": "error",
+				"noDuplicateParameters": "error",
+				"noTemplateCurlyInString": "error",
+				"noIrregularWhitespace": "error",
+				"noSelfCompare": "error"
+			},
+			"security": {
+				"noGlobalEval": "error",
+				"noScriptUrl": "error"
 			},
 			"performance": {
 				"noDelete": "error",

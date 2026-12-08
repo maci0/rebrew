@@ -39,6 +39,10 @@
 # - clang-analyzer-security.insecureAPI.*: snprintf/memcpy/fprintf are the
 #   bounded idiom here (sizes are sizeof buffers / checked returns);
 #   the analyzer's C11 _s replacements do not exist on glibc/Linux.
+# readability-function-size, hicpp-vararg/-no-malloc, google-runtime-int,
+# linuxkernel-must-check-errs, llvm-else-after-return and
+# clang-analyzer-security.insecureAPI.UncheckedReturn verified
+# zero-finding on this file (2026-12) and stay enabled.
 Checks: >
   clang-analyzer-*,-clang-analyzer-security.insecureAPI.*,
   bugprone-*,
@@ -128,7 +132,14 @@ Checks: >
   google-build-using-namespace,
   google-readability-braces-around-statements,
   google-readability-casting,
-  google-readability-todo
+  google-readability-todo,
+  readability-function-size,
+  hicpp-vararg,
+  hicpp-no-malloc,
+  google-runtime-int,
+  linuxkernel-must-check-errs,
+  llvm-else-after-return,
+  clang-analyzer-security.insecureAPI.UncheckedReturn
 WarningsAsErrors: '*'
 # The gate derives its file set from `find src -name '*.c'` (Makefile), so a
 # second shipped .c must be analysed too: filter on the src/ tree, not on
