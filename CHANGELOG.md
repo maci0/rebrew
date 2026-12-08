@@ -347,6 +347,10 @@
   claiming they ride in the bundle. `rebrew metadata backup` also warns
   when the destination is inside the project tree.
 
+- A failed download in the CI test job's "Restore previous per-test timings"
+  step no longer fails the job: the restored records only balance the
+  coverage shards. Run 47844839323 failed there on a connect timeout to the
+  artifact storage before any test ran.
 - `rebrew.config.schema` no longer defines a second, unread
   `_PE_HEADER_READ` and an unused `_as_bool` alias; the loader's own copies
   in `rebrew.config.project` are the ones read. (D-engines10-2007; its

@@ -866,6 +866,9 @@ class TestCiPins:
         assert "bash tools/ci_apt_install.sh jq" in jq_install["run"]
         assert "jq --version" in jq_install["run"]
         assert job["permissions"]["actions"] == "read"
+        # A failed download (run 47844839323: blob storage connect timeout) only
+        # loses the balance, so it must not fail the job before the tests run.
+        assert restore["continue-on-error"] is True
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
         assert upload["with"]["name"] == "coverage-timings"
         coverage = next(step for step in steps if step.get("run") == "make coverage")
