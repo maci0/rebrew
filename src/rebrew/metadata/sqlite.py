@@ -40,6 +40,7 @@ __all__ = [
     "metadata_paths",
     "preserve_displaced",
     "preserve_prune_snapshot",
+    "prune_backup_generations",
     "read_metadata_database_documents",
     "reading",
     "restore_metadata_database",
@@ -1447,30 +1448,46 @@ def _validate_extra(source: Path) -> None:
         # torn-tail lines (``matching.ga._scan_pair_keys``), and a crash can
         # leave one, so the bundle carries the bytes opaque instead of
         # refusing a backup over the tail the reader already tolerates.
-        # The GA log keeps the strict per-line check below.
+        # The GA log's reader tolerates the same way (the branch below).
         try:
             source.read_bytes()
         except OSError as exc:
             raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
         return
     if source == _GA_RUNS_REL or source.name == _GA_RUNS_REL.name:
-        # The GA log is JSONL; validate every non-blank line parses as a
-        # JSON object so a corrupt log cannot be installed.
+        # The GA log is JSONL, append-only under a lock with one fsynced
+        # write per record — so a power loss can tear only the tail, and
+        # the next append seals the fragment as a permanent bad line.
+        # The log's own reader (``matcher.solutions._iter_run_records``)
+        # skips malformed lines with a warning, and pruning keeps them
+        # byte-for-byte, so the bundle carries the bytes the same way
+        # instead of refusing the backup — a refusal here would block
+        # every later backup until hand surgery, leaving the stores the
+        # log rides beside unprotected after exactly the crash that
+        # tore it.  Unreadable still raises; malformed lines warn.
         import json as _json
 
         try:
             raw = source.read_bytes()
         except OSError as exc:
             raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
-        for lineno, line in enumerate(raw.decode("utf-8", errors="replace").splitlines(), 1):
+        bad_lines = 0
+        for line in raw.decode("utf-8", errors="replace").splitlines():
             if not line.strip():
                 continue
             try:
                 parsed = _json.loads(line)
-            except _json.JSONDecodeError as exc:
-                raise MetadataStorageError(f"{source}: corrupt backup line {lineno}") from exc
+            except _json.JSONDecodeError:
+                bad_lines += 1
+                continue
             if not isinstance(parsed, dict):
-                raise MetadataStorageError(f"{source}: corrupt backup line {lineno}")
+                bad_lines += 1
+        if bad_lines:
+            logger.warning(
+                "%s: %d malformed GA log line(s) carried as-is; the GA reader skips them",
+                source,
+                bad_lines,
+            )
     elif (
         source.suffix.casefold() == ".orig"
         or source.suffix.casefold() in (".sig", ".pat")
@@ -3231,6 +3248,76 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
     assert published is not None
     _record_backup_receipt(root, backend="sqlite", files=len(written))
     return published / METADATA_BACKUP_FILENAME
+
+
+def prune_backup_generations(
+    dest_dir: Path, backend: str, keep: int, *, exclude: Path | None = None
+) -> list[Path]:
+    """Delete all but the newest *keep* backup generations in *dest_dir*.
+
+    Generations accumulate one per changed backup (TOML:
+    ``<TOML_BACKUP_DIRNAME>-<hex>`` siblings; SQLite: ``.rebrew-backup-<hex>``
+    children) and nothing removed them, so a scheduled backup eventually
+    fills its target disk and starts failing.  The canonical bundle is
+    never a candidate.  *exclude* (the generation a just-published or
+    byte-identical-reused backup resolved to) is never deleted and does
+    not count toward *keep*.  A generation that cannot be removed is
+    logged and left in place — pruning is housekeeping after a backup
+    that already succeeded.  Returns the removed paths, oldest first.
+    """
+    if keep < 0:
+        raise ValueError(f"keep must be non-negative, got {keep}")
+    import shutil
+    import stat
+
+    dest_dir = dest_dir.resolve()
+    if backend == "sqlite":
+        prefix = ".rebrew-backup-"
+    elif backend == "toml":
+        prefix = TOML_BACKUP_DIRNAME + "-"
+    else:
+        raise ValueError(f"unknown backup backend {backend!r}")
+    try:
+        children = list(dest_dir.iterdir())
+    except OSError:
+        return []
+    generations: list[Path] = []
+    for child in children:
+        if (
+            child.name.startswith(prefix)
+            and child.is_dir()
+            and not child.is_symlink()
+            and exclude != child.resolve()
+        ):
+            generations.append(child)
+
+    def newest_first(path: Path) -> tuple[int, str]:
+        try:
+            mtime = path.stat().st_mtime_ns
+        except OSError:
+            mtime = 0
+        return (mtime, path.name)
+
+    generations.sort(key=newest_first, reverse=True)
+    removed: list[Path] = []
+    for stale in reversed(generations[keep:]):
+
+        def _retry(func: Any, path: str, _exc: BaseException) -> None:
+            with contextlib.suppress(OSError):
+                Path(path).chmod(
+                    stat.S_IREAD | stat.S_IWRITE | stat.S_IEXEC
+                    if Path(path).is_dir()
+                    else stat.S_IREAD | stat.S_IWRITE
+                )
+                func(path)
+
+        try:
+            shutil.rmtree(stale, onexc=_retry)
+        except OSError as exc:
+            logger.warning("could not prune backup generation %s: %s", stale, exc)
+            continue
+        removed.append(stale)
+    return removed
 
 
 def restore_metadata_database(backup: Path, root: Path) -> Path:

@@ -1164,17 +1164,22 @@ class TestJsonParserLimits:
         solutions_module._prune_loss_records(path)
         assert path.read_bytes() == raw
 
-    def test_restore_reports_parser_limits_without_touching_current_log(
+    def test_restore_tolerates_unparseable_line_and_preserves_current_log(
         self, project_root: Path
     ) -> None:
+        # A line past the parser's limits is unreadable to every reader,
+        # which skips it; the restore installs the backup as-is and the
+        # displaced current log survives as the ``.before-restore`` copy.
         path = record_ga_run(project_root, target="SERVER", va=0x1000, symbol="_win", matched=True)
         before = path.read_bytes()
         backup = project_root / "backup.jsonl"
         backup.write_bytes(self._BAD_LINE + b"\n")
-        with pytest.raises(ValueError, match="corrupt GA run log backup .* line 1"):
-            solutions_module.restore_ga_runs(backup, project_root)
-        assert path.read_bytes() == before
-        assert not path.with_name(path.name + ".before-restore").exists()
+        dest = solutions_module.restore_ga_runs(backup, project_root)
+        assert dest.read_bytes() == self._BAD_LINE + b"\n"
+        sidecar = path.with_name(path.name + ".before-restore")
+        assert sidecar.exists()
+        assert sidecar.read_bytes() == before
+        assert list(solutions_module._iter_run_records(dest)) == []
 
 
 class TestUnrepresentableSolutionScore:

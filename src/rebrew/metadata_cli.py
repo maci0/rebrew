@@ -173,13 +173,18 @@ def reconcile_cmd(
 
 @app.command(
     "backup",
-    epilog="[bold]Examples:[/bold]\n\n  rebrew metadata backup --dir /off-tree/backups\n\n  rebrew metadata backup --dir /off-tree/backups --json",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew metadata backup --dir /off-tree/backups\n\n  rebrew metadata backup --dir /off-tree/backups --keep 7 --json",
 )
 def backup_cmd(
     dest_dir: Path = typer.Option(
         ...,
         "--dir",
         help="Destination for a TOML or SQLite backup bundle",
+    ),
+    keep: int | None = typer.Option(
+        None,
+        "--keep",
+        help="Retain only the newest N backup generations beside the canonical bundle",
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
@@ -200,16 +205,30 @@ def backup_cmd(
                 "it shares the tree's failure domain — copy the bundle off-tree "
                 "for a real backup[/yellow]"
             )
-        if getattr(cfg, "metadata_backend", "toml") == "sqlite":
+        backend = getattr(cfg, "metadata_backend", "toml")
+        if backend == "sqlite":
             dest = backup_metadata_database(Path(cfg.root), dest_dir)
         else:
             dest = backup_metadata_toml(Path(cfg.root), dest_dir)
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
+    pruned: list[Path] = []
+    if keep is not None:
+        if keep < 1:
+            error_exit("--keep must be at least 1", json_mode=json_output)
+        from rebrew.metadata.sqlite import prune_backup_generations
+
+        published_dir = dest if backend != "sqlite" else dest.parent
+        pruned = prune_backup_generations(dest_dir, backend, keep, exclude=published_dir)
     if json_output:
-        json_print({"ok": True, "file": str(dest), "action": "backup"})
+        report = {"ok": True, "file": str(dest), "action": "backup"}
+        if keep is not None:
+            report["pruned"] = [str(path) for path in pruned]
+        json_print(report)
     else:
         console.print(f"[green]backed up metadata to {dest}[/green]")
+        if pruned:
+            console.print(f"pruned {len(pruned)} older backup generation(s)")
 
 
 @app.command(

@@ -365,7 +365,10 @@ bundle without it (named in a warning); `rebrew metadata verify-backup`
 then refuses that bundle naming the binary, and restore installs the
 stores with a warning naming the gap — back the binary up separately
 and restore it alongside the bundle. A carried durable extra that
-no longer parses fails the backup before anything is published.
+no longer parses fails the backup before anything is published — except
+the GA log and `--collect-pairs` corpora, whose append-only readers skip
+malformed lines: a crash-torn tail rides along with a warning instead
+of blocking the backup.
 
 Back up source trees separately: the metadata backup command does not walk C or
 Pascal source directories. Both TOML and SQLite bundles include
@@ -408,7 +411,8 @@ refused, as for `rebrew metadata backup`; repeat backups to the same
 directory rotate the previous copy aside to a `ga_runs.backup.jsonl.1`
 sibling instead of overwriting the only earlier generation), and
 `restore_ga_runs`
-validates every line and preserves the displaced log as
+carries malformed lines as-is with a warning (a crash mid-append tears
+the tail; the readers skip such lines) and preserves the displaced log as
 `.before-restore`, rotating an older sidecar to a numbered sibling
 (`.before-restore.1`, …) when a later restore displaces different bytes.
 GA records are fsynced before `rebrew match run` reports a win. The GA
@@ -445,7 +449,10 @@ anything and refuses a bundle with a missing or corrupted listed file.
 Each run stages and verifies a complete bundle before publishing it. Reusing
 a destination creates a separate generation and leaves earlier backups
 available. Pass the path printed by the backup command to restore that
-generation. A TOML restore replaces each included collection. It preserves
+generation. Generations accumulate one per changed backup, so a scheduled
+backup should pass `--keep N` to retain only the newest N generations beside
+the canonical bundle (the just-published generation is always kept); without
+it the destination grows until the backup target fills. A TOML restore replaces each included collection. It preserves
 destination-only drop-ins as `.before-restore` files and removes them from the
 active collection. A TOML backup copies while holding the project-config lock
 and every collection lock, so it never captures half of a collection write. A

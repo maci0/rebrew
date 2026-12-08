@@ -24,6 +24,7 @@ from rebrew.metadata.sqlite import (
     backup_metadata_database,
     backup_metadata_toml,
     backup_receipt_age,
+    prune_backup_generations,
     read_metadata_database_documents,
     restore_metadata_database,
     restore_metadata_toml,
@@ -134,14 +135,17 @@ class TestGaRunsBackup:
         )
         assert log.read_bytes() == second.read_bytes()
 
-    def test_corrupt_backup_leaves_log_alone(self, tmp_path: Path) -> None:
+    def test_corrupt_backup_line_rides_along_and_preserves_log(self, tmp_path: Path) -> None:
+        # A crash-torn backup line no longer blocks the restore: the
+        # readers skip malformed lines, so the bytes install as-is and
+        # the displaced log survives as ``.before-restore``.
         log = _seed_log(tmp_path)
         bad = tmp_path / "bad.jsonl"
         bad.write_text("not json\n", encoding="utf-8")
         before = log.read_bytes()
-        with pytest.raises(ValueError, match="corrupt"):
-            restore_ga_runs(bad, tmp_path)
-        assert log.read_bytes() == before
+        dest = restore_ga_runs(bad, tmp_path)
+        assert dest.read_bytes() == b"not json\n"
+        assert log.with_name(log.name + ".before-restore").read_bytes() == before
 
     def test_cli_backup_and_restore(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _seed_log(tmp_path)
@@ -1178,6 +1182,81 @@ def test_backup_and_restore_accept_relative_paths(
     assert restored.exit_code == 0, restored.output
 
 
+def test_prune_backup_generations_keeps_newest_and_canonical(tmp_path: Path) -> None:
+    # Changed backups accumulate generations beside the canonical bundle;
+    # pruning keeps the canonical bundle and the newest generation.  The
+    # excluded (just published) generation survives even though it is not
+    # among the kept set.
+    dest = _off_tree(tmp_path, "backups")
+    published = []
+    for version in range(4):
+        (tmp_path / "rebrew-functions.toml").write_text(
+            f"format=3\n# v{version}\n", encoding="utf-8"
+        )
+        published.append(backup_metadata_toml(tmp_path, dest))
+    canonical, older, newer, newest = published
+    for index, generation in enumerate(published):
+        # Publication order, independent of filesystem timestamp granularity.
+        os.utime(generation, (1_700_000_000 + index * 10, 1_700_000_000 + index * 10))
+    removed = prune_backup_generations(dest, "toml", 1, exclude=newest)
+    assert removed == [older]
+    assert not older.exists()
+    assert newer.is_dir()
+    assert canonical.is_dir()
+    assert newest.is_dir()
+    # The surviving generation still verifies as a bundle.
+    verify_backup_manifest(newest)
+
+
+def test_prune_backup_generations_sqlite(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    _project(project, "sqlite")
+    dest = _off_tree(tmp_path, "backups")
+    store = metadata_store(project / "rebrew-functions.toml", backend="sqlite", root=project)
+    published = []
+    for value in range(4):
+        store.write({"format": 2, "GAME.0x1000": {"size": value}}, "test")
+        published.append(backup_metadata_database(project, dest).parent)
+    for index, generation in enumerate(published):
+        os.utime(generation, (1_700_000_000 + index * 10, 1_700_000_000 + index * 10))
+    removed = prune_backup_generations(dest, "sqlite", 1, exclude=published[-1])
+    assert removed == [published[1]]
+    assert not published[1].exists()
+    assert published[2].is_dir()
+    assert published[-1].is_dir()
+    assert published[0] == dest
+    assert list(dest.glob("*.sqlite3"))
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "toml"])
+def test_backup_keep_prunes_older_generations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    config = _project(project, backend)
+    store = metadata_store(project / "rebrew-functions.toml", backend=backend, root=project)
+    monkeypatch.setattr("rebrew.metadata_cli.require_config", lambda **kwargs: config)
+    dest = _off_tree(tmp_path, "backups")
+    runner = CliRunner()
+    args = ["metadata", "backup", "--dir", str(dest), "--json"]
+    for size in (1, 2, 3):
+        store.write({"format": 3, "GAME.0x1000": {"size": size}}, "test")
+        assert runner.invoke(app, args).exit_code == 0
+    store.write({"format": 3, "GAME.0x1000": {"size": 4}}, "test")
+    kept = runner.invoke(app, ["metadata", "backup", "--dir", str(dest), "--keep", "1", "--json"])
+    assert kept.exit_code == 0, kept.output
+    report = json.loads(kept.output)
+    assert len(report["pruned"]) == 1
+    assert not Path(report["pruned"][0]).exists()
+    # --keep 0 is refused rather than deleting every generation.
+    refused = runner.invoke(
+        app, ["metadata", "backup", "--dir", str(dest), "--keep", "0", "--json"]
+    )
+    assert refused.exit_code != 0
+
+
 class TestBackupManifest:
     """The bundle manifest proves a backup is complete before restore."""
 
@@ -1845,7 +1924,10 @@ class TestTomlBackup:
             restore_metadata_toml(bundle, tmp_path)
         assert (tmp_path / "rebrew-functions.toml").read_text(encoding="utf-8") == "format=3\n"
 
-    def test_restore_rejects_corrupt_ga_log_and_leaves_stores_alone(self, tmp_path: Path) -> None:
+    def test_restore_tolerates_corrupt_ga_log_line(self, tmp_path: Path) -> None:
+        # A crash mid-append tears the GA log's tail; the log's reader
+        # skips malformed lines, so the bundle carries the bytes instead
+        # of refusing a restore (and backup) over the fragment.
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         _write_extra_durable(tmp_path)
         bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
@@ -1853,11 +1935,26 @@ class TestTomlBackup:
         ga.chmod(0o644)
         ga.write_text("not json\n", encoding="utf-8")
         _reseal_manifest(bundle)
-        with pytest.raises(MetadataStorageError, match="corrupt backup line 1"):
-            restore_metadata_toml(bundle, tmp_path)
-        assert (tmp_path / ".rebrew" / "ga_runs.jsonl").read_text() == (
-            '{"ts":"r","matched":true}\n'
-        )
+        restore_metadata_toml(bundle, tmp_path)
+        assert (tmp_path / ".rebrew" / "ga_runs.jsonl").read_text() == "not json\n"
+
+    def test_torn_ga_tail_backs_up_and_restores(self, tmp_path: Path) -> None:
+        # The crash shape: one fsynced record, then a partial line with
+        # no newline.  Backup must publish (the stores need protection
+        # after the crash), the drill must pass, and the roundtrip must
+        # hand the reader a log whose good records still parse.
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        (tmp_path / ".rebrew").mkdir(exist_ok=True)
+        log = tmp_path / ".rebrew" / "ga_runs.jsonl"
+        log.write_bytes(b'{"ts":"r","matched":true}\n{"ts":"2026","matched":tr')
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        assert (bundle / ".rebrew" / "ga_runs.jsonl").read_bytes() == log.read_bytes()
+        verify_backup_bundle(bundle)
+        log.unlink()
+        restore_metadata_toml(bundle, tmp_path)
+        from rebrew.matcher.solutions import _iter_run_records
+
+        assert list(_iter_run_records(log)) == [{"ts": "r", "matched": True}]
 
     def test_restore_rejects_corrupt_uploads_and_leaves_stores_alone(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")

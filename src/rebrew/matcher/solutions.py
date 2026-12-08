@@ -1067,10 +1067,12 @@ def restore_ga_runs(backup: Path, project_root: Path) -> Path:
 
     The current log, if any, is first preserved as
     ``ga_runs.jsonl.before-restore`` beside it, so a restore pointed at the
-    wrong backup is itself reversible.  The backup is validated line by
-    line (every non-empty line must parse as a JSON object) before anything
-    is written; a corrupt backup raises and leaves the current log alone.
-    The preserve-and-replace runs under the append lock, so a concurrent
+    wrong backup is itself reversible.  Malformed lines are carried as-is
+    with a warning instead of refusing the restore: a crash mid-append
+    tears the tail, the next append seals the fragment permanently, and
+    the readers here already skip such lines — refusing would strand the
+    log (and, through the bundle path, the stores beside it) unbacked
+    after exactly that crash.  The preserve-and-replace runs under the append lock, so a concurrent
     :func:`record_ga_run` cannot append to the old inode after the sidecar
     was taken (losing its win) or land between the replace and the
     verification read (failing it).
@@ -1078,15 +1080,24 @@ def restore_ga_runs(backup: Path, project_root: Path) -> Path:
     if not backup.is_file():
         raise FileNotFoundError(f"no GA run log backup at {backup}")
     raw = backup.read_bytes()
-    for lineno, line in enumerate(raw.decode("utf-8", errors="replace").splitlines(), 1):
+    bad_lines = 0
+    for line in raw.decode("utf-8", errors="replace").splitlines():
         if not line.strip():
             continue
         try:
             parsed = msgspec.json.decode(line)
-        except ValueError as exc:
-            raise ValueError(f"corrupt GA run log backup {backup} line {lineno}") from exc
+        except ValueError:
+            bad_lines += 1
+            continue
         if not isinstance(parsed, dict):
-            raise ValueError(f"corrupt GA run log backup {backup} line {lineno}")
+            bad_lines += 1
+    if bad_lines:
+        log.warning(
+            "GA run log backup %s carries %d malformed line(s); installed as-is "
+            "(readers skip them)",
+            backup,
+            bad_lines,
+        )
     dest = _runs_path(project_root)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with _ga_runs_append_lock(dest):
