@@ -1998,6 +1998,7 @@ def decomp_dev_report(
             metadata_dir=cfg.metadata_dir,
             project_root=getattr(cfg, "root", None),
             inventory_only=True,
+            skip_contradicted=True,
             include_evidence=False,
         )
     annos_by_file: list[tuple[str, list[Any]]] = []

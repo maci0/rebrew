@@ -187,6 +187,7 @@
 - **Fixed:** opening a `pgsql` metadata store works again. The settings cache passed a whole `os.stat_result` to the racy-mtime check, which raised `TypeError` whenever `rebrew-project.toml` existed.
 - **Breaking:** the precompressed dashboard asset accessors `index_html_zstd`, `index_html_gzip`, `app_js_zstd`, `app_js_gzip`, `views_js_zstd`, `views_js_gzip`, `favicon_zstd`, `favicon_gzip`, `social_zstd` and `social_gzip` in `rebrew.coverage.dashboard_assets` (re-exported by `rebrew.coverage.dashboard`) are now `Callable[[], bytes]` module attributes instead of `lru_cache`-wrapped functions. Calls are unchanged; `cache_clear()` and `cache_info()` are gone, and `__name__` is `<lambda>`.
 - **Fixed:** the decomp.dev report tests' `iter_source_bindings` fakes accept the `inventory_only` and `include_evidence` arguments the report now passes.
+- **Fixed:** the decomp.dev coverage report skips and names a function record whose address anchor names another function again, instead of counting the contradicted record (`skipped_records`). The inventory-only binding read it switched to left `skip_contradicted` off.
 
 ## [6.118.0] - 2026-12-08
 
