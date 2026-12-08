@@ -93,9 +93,11 @@ class TestAnchorCache:
             parse_address_anchors(source.replace("int cache_identity;", "int a, b;"))
 
     def test_cache_retention_is_bounded(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from collections import OrderedDict
+
         from rebrew.metadata import anchors
 
-        monkeypatch.setattr(anchors, "_ANCHOR_CACHE", anchors.OrderedDict())
+        monkeypatch.setattr(anchors, "_ANCHOR_CACHE", OrderedDict())
         monkeypatch.setattr(anchors, "_ANCHOR_CACHE_CHARS", 0)
         monkeypatch.setattr(anchors, "_ANCHOR_CACHE_MAX_CHARS", 100)
         monkeypatch.setattr(anchors, "_ANCHOR_CACHE_MAX_ENTRIES", 2)
@@ -105,7 +107,7 @@ class TestAnchorCache:
             assert anchors._ANCHOR_CACHE_CHARS <= 100
         oversized = "// ADDRESS: CACHE 0x1000\nint value;\n" + " " * 101
         assert parse_address_anchors(oversized)[0].name == "value"
-        assert oversized not in anchors._ANCHOR_CACHE
+        assert all(key[0] != oversized for key in anchors._ANCHOR_CACHE)
 
 
 class TestNativeCommentQueries:
@@ -125,9 +127,10 @@ class TestNativeCommentQueries:
     ) -> None:
         """A repeated check of the same text reuses its result; callers own their lists."""
         import rebrew.metadata.anchors as anchors
+        from rebrew.c_syntax.parser import comment_nodes
 
         source = "/* NAME: memo_once */\nint memo_once;\n"
-        original = anchors.comment_nodes
+        original = comment_nodes
         calls = []
 
         def counted(tree: object) -> list[object]:

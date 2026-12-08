@@ -3,6 +3,8 @@
 import ast
 lazy from pathlib import Path
 
+import pytest
+
 from tools import detect_cycles as dc
 
 
@@ -16,11 +18,11 @@ class TestModuleLevelImports:
             "import os\ndef f():\n    import json\n    from rebrew.x import y\nimport sys\n"
         )
         found = dc._module_level_imports(stmts)
-        names = []
+        names: list[str] = []
         for node in found:
             if isinstance(node, ast.Import):
                 names.extend(a.name for a in node.names)
-            else:
+            elif node.module is not None:
                 names.append(node.module)
         assert "os" in names
         assert "sys" in names
@@ -64,7 +66,7 @@ class TestDetectCycles:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
 
-    def test_detects_cycle(self, tmp_path: Path, monkeypatch) -> None:
+    def test_detects_cycle(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.chdir(tmp_path)
         pkg = tmp_path / "src" / "rebrew" / "x"
         self._write(pkg, "a.py", "import rebrew.x.b\n")
@@ -87,7 +89,9 @@ class TestDetectCycles:
         cycles = dc.detect_cycles(str(pkg))
         assert [set(c) for c in cycles] == [{"rebrew", "rebrew.child", "rebrew.child.module"}]
 
-    def test_detects_cycle_with_non_src_relative_root(self, tmp_path: Path, monkeypatch) -> None:
+    def test_detects_cycle_with_non_src_relative_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         monkeypatch.chdir(tmp_path)
         pkg = tmp_path / "packages" / "rebrew"
         self._write(pkg, "a.py", "import rebrew.b\n")
@@ -95,7 +99,9 @@ class TestDetectCycles:
         cycles = dc.detect_cycles("packages/rebrew")
         assert [set(c) for c in cycles] == [{"rebrew.a", "rebrew.b"}]
 
-    def test_detects_relative_import_cycle(self, tmp_path: Path, monkeypatch) -> None:
+    def test_detects_relative_import_cycle(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         monkeypatch.chdir(tmp_path)
         pkg = tmp_path / "src" / "rebrew" / "x"
         self._write(pkg, "a.py", "from .b import thing\n")
@@ -103,7 +109,7 @@ class TestDetectCycles:
         cycles = dc.detect_cycles("src/rebrew")
         assert [set(c) for c in cycles] == [{"rebrew.x.a", "rebrew.x.b"}]
 
-    def test_clean_package_no_cycles(self, tmp_path: Path, monkeypatch) -> None:
+    def test_clean_package_no_cycles(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.chdir(tmp_path)
         pkg = tmp_path / "src" / "rebrew" / "x"
         self._write(pkg, "a.py", "import rebrew.x.b\n")

@@ -10,7 +10,7 @@ back edge), driven through the real CLI surface.
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 lazy from pathlib import Path
 
 import capstone
@@ -22,6 +22,7 @@ from typer.testing import CliRunner, Result
 import rebrew.binary.asm as asm
 import rebrew.binary.cfg_ged as cfg_ged
 import rebrew.formats.binary_loader as binary_loader
+lazy from rebrew.config import ProjectConfig
 
 runner = CliRunner()
 
@@ -111,7 +112,7 @@ def _run(
 
 def _payload(result: Result) -> dict[str, Any]:
     assert result.exit_code == 0, result.output
-    return cli_payload(result)
+    return cast("dict[str, Any]", cli_payload(result))
 
 
 class TestCfgJsonPayload:
@@ -339,7 +340,7 @@ class TestBuildCfgPayload:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         cfg = _patch(monkeypatch, tmp_path, IFELSE)
-        payload = asm.build_cfg_payload(cfg, BASE_VA, len(IFELSE))
+        payload = asm.build_cfg_payload(cast("ProjectConfig", cfg), BASE_VA, len(IFELSE))
         cli = _payload(_run(monkeypatch, tmp_path, IFELSE, "--size", "18", "--json"))
         assert payload == cli
         assert payload["block_total"] == 4
@@ -348,7 +349,7 @@ class TestBuildCfgPayload:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         cfg = _patch(monkeypatch, tmp_path, IFELSE, declared=len(IFELSE))
-        payload = asm.build_cfg_payload(cfg, BASE_VA)
+        payload = asm.build_cfg_payload(cast("ProjectConfig", cfg), BASE_VA)
         assert payload["size"] == len(IFELSE)
         assert payload["block_total"] == 4
 
@@ -356,7 +357,7 @@ class TestBuildCfgPayload:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         cfg = _patch(monkeypatch, tmp_path, IFELSE)
-        payload = asm.build_cfg_payload(cfg, BASE_VA)
+        payload = asm.build_cfg_payload(cast("ProjectConfig", cfg), BASE_VA)
         assert payload["blocks"] == []
         assert "extent unresolved" in payload["note"]
 
