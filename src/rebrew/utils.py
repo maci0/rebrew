@@ -512,9 +512,9 @@ class _TargetSafeConsole(Console):
 
 
 #: Every module's user-facing stderr output goes through this one console, so
-#: the guard covers the whole CLI rather than the commands that remembered
-#: :func:`untrusted_text`.  Import it instead of constructing a bare
-#: ``Console(stderr=True)``.
+#: the guard covers the whole CLI rather than only commands that remembered
+#: :func:`untrusted_text`. Import it instead of constructing a bare
+#: ``_TargetSafeConsole(stderr=True)``.
 console = _TargetSafeConsole(stderr=True, highlight=False)
 
 

@@ -388,7 +388,7 @@ UV_OFFLINE=1 make build verify-dist sdist-check smoke-wheel build-repro sbom
   assertions. There is insufficient phase evidence to retire another case.
 - Keep independent source-tree and sdist wheel builds, provenance and
   reproducibility checks. Keep coverage and the hosted lint, pre-commit,
-  Python test, Go, package, CLI contract and scheduled toolchain-sync jobs.
+  Python test, package, CLI contract and scheduled toolchain-sync jobs.
   Their distinct gates give a way to validate future cache or schedule
   changes. The local review used historical hosted data.
 - Discarded root-mapped namespace runs because permission tests and
@@ -1033,9 +1033,9 @@ Chromium, 0–7 for pytest and 12–15 for Go and the four coverage shards.
 | Python worker | The exec and HTTP transports in `rebrew ops` share 47 operations. They stage local or remote inputs, dispatch analysis or child commands and validate bounded replies. | Local `call_references` dispatch on the 129,350-byte checked-in PE fixture. Exec and HTTP boundary coverage also ran in pytest. |
 | Go jobs service | `rebrew-jobs` startup and workspace digest, job admission, lifecycle and output routes, SSE, metrics and the job-scoped compiler mediator. | In-process health, receipt and capped output handler replay. Race suite exercises Unix sockets, the Docker double, cancellation and durable recovery. Windows is a build target. |
 | Compiler and external integrations | CMake and objdiff drivers, native unshare helper, compiler object and verdict caches, Docker and remote compile, Ghidra and BinSync, similarity and optional model seeding. | Local parser, scorer, cache and integration tests. Model request caps, usage accounting, coalescing and retries have local doubles. Earlier local compiler traces and Guild observations are recorded below. Live compiler queues, model latency and Ghidra startup were outside this replay. |
-| Developer and publication | `make test-one`, `make test`, `make coverage`, `make pr-check`, `make jobs-check`, wheel/sdist and provenance, the CLI contract, and the CI lint, pre-commit, Python, Go, package and toolchain-sync jobs. | Local collection, full suite, coverage shards, race suite and builds. Hosted step timings below come from previously recorded runs. |
+| Developer and publication | `make test-one`, `make test`, `make coverage`, `make pr-check`, `make jobs-check` (baseline only; the Go jobs service moved out in 6.98.0), wheel/sdist and provenance, the CLI contract, and the CI lint, pre-commit, Python, package and toolchain-sync jobs. | Local collection, full suite, coverage shards, race suite and builds. Hosted step timings below come from previously recorded runs. |
 
-The repository ships a web dashboard, static reports, CLI and services. There
+The repository ships a web dashboard, static reports and a CLI. There
 is no native graphical app or client-side bundle pipeline. The sample scales
 are fixture sizes or historical observations. Production concurrency, device
 and network distributions, cache hit rates and hosted queue times are unknown.
