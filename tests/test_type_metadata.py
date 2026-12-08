@@ -503,3 +503,29 @@ class TestTypeContextPortability:
         _store_legacy_context(tmp_path, _legacy_context_hash(_located_project(tmp_path)))
         stale = runner.invoke(app, ["migrate-context", "--json"])
         assert cli_payload(stale)["migrated"] == []
+
+    def test_migrate_context_reads_target_binary_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.c_syntax.type_metadata import bind_type, migrate_context_hashes
+
+        cfg = _located_project(tmp_path)
+        monkeypatch.setattr("rebrew.c_syntax.type_metadata.compile_type", lambda *args: None)
+        (tmp_path / "types.h").write_text(
+            "typedef struct ITEM { int value; } ITEM;\n"
+            "typedef struct PAIR { int a; int b; } PAIR;\n"
+        )
+        bind_type(cfg, "engine.item", Path("types.h"), "ITEM", 4, 4, "allocation", "native", {})
+        bind_type(cfg, "engine.pair", Path("types.h"), "PAIR", 8, 8, "allocation", "native", {})
+        reads = 0
+        original = Path.open
+
+        def counting(self: Path, *args: Any, **kwargs: Any) -> Any:
+            nonlocal reads
+            if self == cfg.target_binary:
+                reads += 1
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", counting)
+        assert migrate_context_hashes(cfg, dry_run=True) == []
+        assert reads == 1

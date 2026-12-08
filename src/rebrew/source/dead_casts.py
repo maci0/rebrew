@@ -38,6 +38,7 @@ lazy from rebrew.utils import (
     atomic_write_bytes,
     detect_source_encoding,
     is_safe_c_ident,
+    resolved_path,
     run_process_group,
 )
 lazy from rebrew.workspace import read_config, targets_table
@@ -795,7 +796,7 @@ def _plan(
         files, _ = collect_target_sources(cfg, module, sources=selected)
         # Membership against the returned list (usually 0/1 files here) via
         # any() avoids resolving every file to build a set discarded at once.
-        if not any(resolved_source == file.resolve() for file in files):
+        if not any(resolved_source == resolved_path(file) for file in files):
             continue
         rel = identity_file(source, cfg.metadata_dir)
         rows = [

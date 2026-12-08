@@ -43,6 +43,7 @@ lazy from rebrew.utils import (
     detect_source_encoding,
     read_source_bytes_text,
     read_source_text,
+    resolved_path,
     source_newline,
 )
 
@@ -171,7 +172,7 @@ def contract_contexts(
     metadata_dir = cfg.metadata_dir
     sources, _foreign = collect_target_sources(cfg, module_name)
     if selected_sources is not None:
-        sources = [source for source in sources if source.resolve() in selected_sources]
+        sources = [source for source in sources if resolved_path(source) in selected_sources]
     contexts: dict[Path, set[Path]] = {}
     unknown = []
     backend = getattr(cfg, "execution_backend", "")

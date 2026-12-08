@@ -450,12 +450,16 @@ def migrate_context_hashes(cfg: ProjectConfig, *, dry_run: bool = False) -> list
         doc = store.read("type metadata", validate=validate_type_document, roundtrip=True)
         migrated: list[str] = []
         resolved_directory = directory.resolve()
+        # Every row measures the same target binary; hash once, as in check_types.
+        binary_hash: str | None = None
         for record in validate_type_document(doc):
             if record["module"] != module or record.get("path_revalidation_required"):
                 continue
             file = (directory / record["file"]).resolve()
             file.relative_to(resolved_directory)
-            inputs = _inputs(cfg, file, record["symbol"], record["cflags"])
+            if binary_hash is None:
+                binary_hash = sha256_file(cfg.target_binary)
+            inputs = _inputs(cfg, file, record["symbol"], record["cflags"], binary_hash=binary_hash)
             legacy = _context_digest(cfg, record["cflags"], portable=False)
             if record["context_hash"] == legacy != inputs["context_hash"] and all(
                 record[key] == inputs[key] for key in _HASH_FIELDS if key != "context_hash"

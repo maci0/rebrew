@@ -31,6 +31,7 @@ lazy from rebrew.utils import (
     console,
     git_text,
     read_source_text,
+    resolved_path,
     run_process_group,
     safe_shlex_split,
     split_source_lines,
@@ -360,8 +361,8 @@ def main(
                     for index, target_name in enumerate(targets):
                         cfg = load_config(root, target=target_name)
                         own, _ = collect_target_sources(cfg, target_module(cfg) or "")
-                        owned = {path.resolve() for path in own}
-                        selected = [path for path in paths if (root / path).resolve() in owned]
+                        owned = {resolved_path(path) for path in own}
+                        selected = [path for path in paths if resolved_path(root / path) in owned]
                         if not selected:
                             continue
                         seen.update(selected)
