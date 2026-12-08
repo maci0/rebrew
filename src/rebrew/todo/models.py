@@ -396,14 +396,22 @@ def extern_entry(raw: object) -> dict[str, Any] | None:
     stamp = raw.get("stamp")
     names = raw.get("names")
     if (
-        not isinstance(stamp, list)
+        type(stamp) is not list
         or len(stamp) != 4
-        or any(type(part) is not int for part in stamp)
-        or not isinstance(names, list)
-        or any(not isinstance(name, str) for name in names)
+        or type(stamp[0]) is not int
+        or type(stamp[1]) is not int
+        or type(stamp[2]) is not int
+        or type(stamp[3]) is not int
+        or type(names) is not list
     ):
         return None
+    for name in names:
+        if type(name) is not str:
+            return None
     return {"stamp": stamp, "names": names}
+
+
+_STDLIB_JSON_LOADS = json.loads
 
 
 def begin_extern_cache(directory: Path) -> dict[str, Any]:
@@ -416,7 +424,15 @@ def begin_extern_cache(directory: Path) -> dict[str, Any]:
     files: dict[str, dict[str, Any]] = {}
     cache_path = directory / ".rebrew" / "extern-names.json"
     try:
-        payload = json.loads(read_json_text(cache_path))
+        if json.loads is _STDLIB_JSON_LOADS:
+            import msgspec
+
+            raw_bytes = cache_path.read_bytes()
+            if raw_bytes.startswith(b"\xef\xbb\xbf"):
+                raw_bytes = raw_bytes[3:]
+            payload = msgspec.json.decode(raw_bytes)
+        else:
+            payload = json.loads(read_json_text(cache_path))
     except (OSError, ValueError, TypeError) as exc:
         if cache_path.exists():
             logging.getLogger(__name__).warning(

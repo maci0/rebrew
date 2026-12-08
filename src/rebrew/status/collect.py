@@ -1306,6 +1306,7 @@ def collect_status(
     metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     trusted: Any = None,
     bound_inventory: list[dict[str, Any]] | None = None,
+    source_bindings: Any = None,
 ) -> StatusReport:
     """Collect all project health data into a StatusReport.
 
@@ -1341,9 +1342,14 @@ def collect_status(
         tree = scan_files(cfg.reversed_dir)
 
     try:
-        ghidra_funcs, existing, _covered_vas = (
-            data if data is not None else load_data(cfg, tree=tree, metadata=metadata)
-        )
+        if data is not None:
+            ghidra_funcs, existing, _covered_vas = data
+        elif source_bindings is not None:
+            ghidra_funcs, existing, _covered_vas = load_data(
+                cfg, tree=tree, metadata=metadata, source_bindings=source_bindings
+            )
+        else:
+            ghidra_funcs, existing, _covered_vas = load_data(cfg, tree=tree, metadata=metadata)
         from rebrew.naming import external_vas, inside_annotated_vas, scope_to_target
 
         # Before scoping: external .lib rows carry library modules

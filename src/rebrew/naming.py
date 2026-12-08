@@ -281,6 +281,7 @@ def load_data(
     *,
     tree: Sequence[Path] | None = None,
     metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
+    source_bindings: Sequence[tuple[Path, Sequence[Any]]] | None = None,
 ) -> tuple[list[FunctionEntry], dict[int, dict[str, str]], dict[int, str]]:
     """Load the active target's function inventory, existing rows, and covered addresses.
 
@@ -315,15 +316,20 @@ def load_data(
     source_vas: set[int] = set()
     target_key = preset_module_key(module_name) if module_name else ""
     floor = min_valid_va_for(cfg)
-    for cfile, entries in iter_source_bindings(
-        iter_sources(src_dir, cfg, scanned=tree),
-        target=module_name,
-        metadata_dir=metadata_root,
-        project_root=getattr(cfg, "root", None),
-        inventory_only=True,
-        function_entries=metadata,
-        include_evidence=False,
-    ):
+    bound_iter = (
+        source_bindings
+        if source_bindings is not None
+        else iter_source_bindings(
+            iter_sources(src_dir, cfg, scanned=tree),
+            target=module_name,
+            metadata_dir=metadata_root,
+            project_root=getattr(cfg, "root", None),
+            inventory_only=True,
+            function_entries=metadata,
+            include_evidence=False,
+        )
+    )
+    for cfile, entries in bound_iter:
         rel_name = rel_display_path(cfile, src_dir)
         for entry in entries:
             if entry.is_data:

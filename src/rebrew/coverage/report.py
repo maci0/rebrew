@@ -854,6 +854,7 @@ def _collect_functions(
     trusted: Any = None,
     scanned: list[Path] | None = None,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    bound_sources: Any = None,
 ) -> list[dict[str, Any]]:
     """Return per-function rows (name, va, file, status, size, cflags, blocker) sorted by VA.
 
@@ -901,18 +902,22 @@ def _collect_functions(
             entries = {}
     # One traversal feeds both halves below: the source scan and the library
     # header scan used to walk the same tree separately.
-    sources = iter_sources(reversed_path, cfg, scanned=tree)
     min_va = min_valid_va_for(cfg)
-    for src, annos in iter_source_bindings(
-        sources,
-        target=target_module(cfg),
-        metadata_dir=metadata_dir,
-        project_root=getattr(cfg, "root", None),
-        inventory_only=True,
-        skip_contradicted=True,
-        function_entries=entries or None,
-        include_evidence=False,
-    ):
+    bound_iter = (
+        bound_sources
+        if bound_sources is not None
+        else iter_source_bindings(
+            iter_sources(reversed_path, cfg, scanned=tree),
+            target=target_module(cfg),
+            metadata_dir=metadata_dir,
+            project_root=getattr(cfg, "root", None),
+            inventory_only=True,
+            skip_contradicted=True,
+            function_entries=entries or None,
+            include_evidence=False,
+        )
+    )
+    for src, annos in bound_iter:
         for ann in annos:
             if ann.is_data:
                 continue
@@ -1816,9 +1821,33 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
             function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
         except OSError, ValueError, KeyError:
             function_entries = None
-    report = collect_status(cfg, tree=scanned, metadata=function_entries, trusted=trusted)
+    bound_sources: list[tuple[Path, list[Any]]] | None = None
+    if scanned is not None and reversed_dir is not None:
+        bound_sources = list(
+            iter_source_bindings(
+                iter_sources(Path(reversed_dir), cfg, scanned=scanned),
+                target=target_module(cfg),
+                metadata_dir=metadata_dir,
+                project_root=getattr(cfg, "root", None),
+                inventory_only=True,
+                skip_contradicted=True,
+                function_entries=function_entries or None,
+                include_evidence=False,
+            )
+        )
+    report = collect_status(
+        cfg,
+        tree=scanned,
+        metadata=function_entries,
+        trusted=trusted,
+        source_bindings=bound_sources,
+    )
     functions = _collect_functions(
-        cfg, trusted=trusted, scanned=scanned, function_entries=function_entries
+        cfg,
+        trusted=trusted,
+        scanned=scanned,
+        function_entries=function_entries,
+        bound_sources=bound_sources,
     )
     target = _target_name(cfg)
 

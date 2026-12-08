@@ -112,17 +112,36 @@ def collect(
 
     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     target_key = preset_module_key(target_module_name)
+
+    # Resolve each parent directory once instead of running Path.resolve()
+    # ancestor walks on every leaf file; fall back to resolved_path(src) when
+    # the leaf itself is a symlink.
+    dir_cache: dict[Path, Path] = {}
+
+    def _fast_resolve(src: Path) -> Path:
+        if src.is_symlink():
+            return resolved_path(src)
+        parent = src.parent
+        res_parent = dir_cache.get(parent)
+        if res_parent is None:
+            res_parent = resolved_path(parent)
+            dir_cache[parent] = res_parent
+        return res_parent / src.name
+
     # iter_sources (not a bare reversed_dir rglob): shared sources serve every
     # target and need CMake flags too, and the glob honours source_ext
     # (a bare "*.c" drops every .cpp source).
     candidates: list[tuple[Path, Path]] = []
     for src in iter_sources(cfg.reversed_dir, cfg):
-        resolved_src = resolved_path(src)
+        resolved_src = _fast_resolve(src)
         if source_paths is not None and resolved_src not in source_paths:
             continue
         candidates.append((src, resolved_src))
     resolved_by_src = dict(candidates)
     from rebrew.compiler.overrides import batch_override_scope
+
+    override_cache: dict[tuple[Path, str | None, str | None, str], str] = {}
+    flag_strip_cache: dict[str, tuple[set[str], str]] = {}
 
     with batch_override_scope():
         for src, parsed in iter_source_bindings(
@@ -143,34 +162,52 @@ def collect(
             ]
             if not entries:
                 continue
+            parent = src.parent
             seen: list[tuple[str, str]] = []
             for entry in entries:
-                tc, flags = resolve_compile_overrides_cached(
-                    cfg, src.parent, entry.toolchain or None, entry.cflags or None, entry.module
-                )
-                # A per-function `toolchain` pin rides in COMPILE_FLAGS as the
-                # pseudo-flag `rebrew build driver` selects the compiler from (and
-                # `rebrew test` reads back from the build tree).
-                if tc:
-                    flags = f"/REBREW_TOOLCHAIN:{tc} {flags}".strip()
+                okey = (parent, entry.toolchain or None, entry.cflags or None, entry.module)
+                flags = override_cache.get(okey)
+                if flags is None:
+                    tc, flags = resolve_compile_overrides_cached(
+                        cfg, parent, okey[1], okey[2], okey[3]
+                    )
+                    # A per-function `toolchain` pin rides in COMPILE_FLAGS as the
+                    # pseudo-flag `rebrew build driver` selects the compiler from (and
+                    # `rebrew test` reads back from the build tree).
+                    if tc:
+                        flags = f"/REBREW_TOOLCHAIN:{tc} {flags}".strip()
+                    override_cache[okey] = flags
                 seen.append((entry.symbol or f"0x{entry.va:08x}", flags))
-            distinct = {codegen_cflags_key(f) for _, f in seen}
-            if len(distinct) > 1:
-                detail = "; ".join(f"{n} = '{f}'" for n, f in seen)
-                problems.append(f"{src.relative_to(cfg.root)}: {detail}")
-                continue
+            if len(seen) > 1:
+                distinct = {codegen_cflags_key(f) for _, f in seen}
+                if len(distinct) > 1:
+                    detail = "; ".join(f"{n} = '{f}'" for n, f in seen)
+                    problems.append(f"{src.relative_to(cfg.root)}: {detail}")
+                    continue
             # Drop and report per-function flag defines. The selected target's
             # configured defines are emitted separately as COMPILE_DEFINITIONS.
-            dropped = set().union(*(_defines(f) for _, f in seen))
+            first_flags = seen[0][1]
+            cached_strip = flag_strip_cache.get(first_flags)
+            if cached_strip is None:
+                cached_strip = (
+                    _defines(first_flags),
+                    " ".join(t for t in first_flags.split() if not t.startswith(("/D", "-D"))),
+                )
+                flag_strip_cache[first_flags] = cached_strip
+            if len(seen) == 1:
+                dropped = cached_strip[0]
+            else:
+                dropped = set(cached_strip[0])
+                for _, f in seen[1:]:
+                    if f != first_flags:
+                        dropped.update(_defines(f))
             if dropped:
                 notes.append(
                     f"{src.relative_to(cfg.root)}: define(s) "
                     f"{' '.join(sorted(dropped))} not emitted (the shipped "
                     f"build does not define them)"
                 )
-            files[resolved_src] = " ".join(
-                t for t in seen[0][1].split() if not t.startswith(("/D", "-D"))
-            )
+            files[resolved_src] = cached_strip[1]
     return files, problems, notes
 
 
