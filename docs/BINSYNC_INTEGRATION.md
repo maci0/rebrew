@@ -582,11 +582,11 @@ This table covers `rebrew binsync export`, `import`, `diff`, and `overlay`.
 | `--json` | Machine-readable output |
 | `--git` (export only) | Stage + `git commit` the state directory after writing |
 | `--clean` (export only) | Delete orphan `functions/<hex>.toml` no longer in the catalog/annotations |
-| `--user NAME` (export only) | Set the BinSync state user |
+| `--user NAME` | Set the BinSync state user (export, init, push, pull) |
 | `--from`, `--fields` (overlay only) | Select the source target and field categories |
-| `--min-score`, `--min-gap` (overlay only) | Require a minimum structural score and lead over the runner-up (defaults 95 and 5) |
-| `--create-missing` (import only) | Create STUB files for catalog-known BinSync functions with no local annotation |
-| `--accept-binsync`, `--accept-local` (import, overlay) | Resolve field conflicts using BinSync or local values |
+| `--min-score`, `--min-gap` (overlay only) | Require a minimum structural score and lead over the runner-up (defaults 95.0 and 5.0) |
+| `--create-missing` | Create STUB files for catalog-known BinSync functions with no local annotation (import, pull) |
+| `--accept-binsync`, `--accept-local` | Resolve field conflicts using BinSync or local values (import, pull, overlay) |
 
 ---
 

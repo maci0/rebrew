@@ -2287,7 +2287,7 @@ missing relocation sites and active compiler declarations. They preview
 function pointer and IAT call rewrites with `--dry-run`. The command
 leaves shadowed names and incompatible source expressions for review.
 
-Rewrite raw absolute addresses in a C source to the globals the original code named. A cast such as `*(int *) 0x10034618` can match the instruction bytes while the image lacks the base relocation the reference has at that operand. For each function whose row names the file and whose symbol the link map places in the file's object (`net.c.obj` or `net.obj`), the reference's base relocations are compared with the raw link's at the same offsets from the function start, so a build whose layout drifted still compares. A fixup the build lacks becomes a rewrite when its target lies inside a named `rebrew-data.toml` row whose native symbol (`link_symbol`, else `_` + `name`) the map defines: `&name` at the row's start, `((char *) &name + 0xOFF)` inside it. Layout spans (`storage_kind = "span"`) and import slots are never targets. Only `(T *) <integer>` casts inside that function's own body change.
+Rewrite raw absolute addresses in a C source to the symbols the original code named (`--kind data` by default; `--kind code` and `--kind imports` rewrite code addresses and import calls). A cast such as `*(int *) 0x10034618` can match the instruction bytes while the image lacks the base relocation the reference has at that operand. For each function whose row names the file and whose symbol the link map places in the file's object (`net.c.obj` or `net.obj`), the reference's base relocations are compared with the raw link's at the same offsets from the function start, so a build whose layout drifted still compares. A fixup the build lacks becomes a rewrite when its target lies inside a named `rebrew-data.toml` row whose native symbol (`link_symbol`, else `_` + `name`) the map defines: `&name` at the row's start, `((char *) &name + 0xOFF)` inside it. Layout spans (`storage_kind = "span"`) and import slots are never targets for `--kind data`. Only `(T *) <integer>` casts inside that function's own body change.
 
 Reads the target's `raw_link` and the `.map` beside it, so build first. Function sites whose target has no defined row are listed as unresolved; functions the map links from another object are listed as unlinked.
 
@@ -2296,9 +2296,9 @@ Re-test the file afterwards (`rebrew test <file>`). A symbol can change register
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SOURCE` | path | required | C source to rewrite |
-| `--kind` | str | `data` | Rewrite data addresses, code addresses or import calls |
+| `--kind` | str | `data` | Operand kind: data, code, or imports (`--declare` applies only to `data`) |
 | `--skip` | str (repeatable) | `[]` | Leave this function's body unchanged (repeatable) |
-| `--declare` | str (repeatable) | `[]` | Append 'extern char NAME[];' to the first top-level extern line (repeatable) |
+| `--declare` | str (repeatable) | `[]` | Declare NAME on an existing extern line or a blank line before the first function (repeatable; `data` only) |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source document-assembly`
