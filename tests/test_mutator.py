@@ -1214,21 +1214,23 @@ class TestFlattenNestedIf:
 
 
 class TestExtractElseBody:
+    # The if is the function's last statement: the added return only replaces
+    # falling off the end (see test_code_after_the_if_still_runs_after_the_else_body).
     def test_extracts_else_body_when_condition_false(self) -> None:
-        src = "if (cond) {\n    a = 1;\n} else {\n    b = 2;\n}"
+        src = "int f(int cond) {\nif (cond) {\n    a = 1;\n} else {\n    b = 2;\n}\n}"
         result = mut_extract_else_body(src, _rng())
         assert result is not None
         assert "if (!(cond))" in result, result
         assert "return 0;" in result
 
     def test_negated_cond_simplifies(self) -> None:
-        src = "if (!flag) {\n    a = 1;\n} else {\n    b = 2;\n}"
+        src = "int f(int flag) {\nif (!flag) {\n    a = 1;\n} else {\n    b = 2;\n}\n}"
         result = mut_extract_else_body(src, _rng())
         assert result is not None
         # Negation cancels: !(!flag) -> flag. Require the cancelled form,
         # not a bare identifier that also occurs in (unmutated) src.
         assert "if (flag)" in result, result
-        assert "!flag" not in result.split("\n")[0], result
+        assert "!flag" not in result.split("\n")[1], result
 
     def test_no_else(self) -> None:
         # No else clause — should return None
@@ -1239,6 +1241,25 @@ class TestExtractElseBody:
         # else-if should not be extracted
         src = "if (a) { x = 1; } else if (b) { x = 2; }"
         assert mut_extract_else_body(src, _rng()) is None
+
+    def test_code_after_the_if_still_runs_after_the_else_body(self) -> None:
+        """An early return after B would skip ``a += 3``: refuse."""
+        src = (
+            "int f(int c) {\n    if (c) {\n        a = 1;\n    } else {\n        b = 2;\n"
+            "    }\n    a += 3;\n    return a;\n}"
+        )
+        assert mut_extract_else_body(src, _rng()) is None
+
+    def test_returning_else_body_needs_no_added_return(self) -> None:
+        src = (
+            "int f(int c) {\n    if (c) {\n        a = 1;\n    } else {\n        return b;\n"
+            "    }\n    a += 3;\n    return a;\n}"
+        )
+        result = mut_extract_else_body(src, _rng())
+        assert result == (
+            "int f(int c) {\n    if (!(c)) {\n        return b;\n    \n    }\n        a = 1;\n"
+            "    \n    a += 3;\n    return a;\n}"
+        ), result
 
     def test_void_function_uses_bare_return(self) -> None:
         """A void function cannot compile `return 0;` — the early exit must
@@ -1251,7 +1272,7 @@ class TestExtractElseBody:
         assert quick_validate(result)
 
     def test_pointer_function_returns_null(self) -> None:
-        src = "int * f(int c) { if (c) { a = 1; } else { b = 2; } return p; }"
+        src = "int * f(int c) { if (c) { a = 1; } else { b = 2; } }"
         result = mut_extract_else_body(src, _rng())
         assert result is not None
         assert "return NULL;" in result

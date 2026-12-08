@@ -1355,6 +1355,17 @@ def compute_population_diversity(pop: list[str]) -> float:
     return len(set(pop)) / len(pop)
 
 
+def _is_last_statement_of_function(node: ts.Node) -> bool:
+    """True when *node* is the last statement of its function's body (comments aside)."""
+    body = node.parent
+    if body is None or body.type != "compound_statement":
+        return False
+    if body.parent is None or body.parent.type != "function_definition":
+        return False
+    statements = [c for c in body.named_children if c.type != "comment"]
+    return statements[-1].start_byte == node.start_byte
+
+
 def _early_exit_return(b_source: bytes, ref_byte: int) -> bytes:
     """Early-exit return statement matching the enclosing function's return type.
 
@@ -1448,7 +1459,10 @@ def mut_extract_else_body(s: str, rng: random.Random) -> str | None:
 
     Changes:  if (c) { A } else { B }  ->  if (!(c)) { B; <early return>; } A
     where <early return> matches the function type (``return;`` for void,
-    ``return NULL;`` for pointers, ``return 0;`` otherwise).
+    ``return NULL;`` for pointers, ``return 0;`` otherwise).  A B that ends
+    in ``return`` needs no added return.  Otherwise the added return skips
+    whatever follows the ``if``, so the rewrite applies only when the ``if``
+    is the last statement of the function body.
     """
     b_source = encode_source(s)
     caps = pick_match(b_source, QUERY_IF_BODY_RETURN, rng)
@@ -1467,16 +1481,15 @@ def mut_extract_else_body(s: str, rng: random.Random) -> str | None:
     else:
         neg_cond = b"!(" + b_source[cond.start_byte : cond.end_byte] + b")"
 
-    replacement = (
-        b"if ("
-        + neg_cond
-        + b") {"
-        + else_body
-        + b"\n        "
-        + _early_exit_return(b_source, caps["expr"].start_byte)
-        + b"\n    }"
-        + if_body
-    )
+    else_statements = caps["else_body"].named_children
+    if else_statements and else_statements[-1].type == "return_statement":
+        early_exit = b""
+    elif _is_last_statement_of_function(caps["expr"]):
+        early_exit = b"\n        " + _early_exit_return(b_source, caps["expr"].start_byte)
+    else:
+        return None
+
+    replacement = b"if (" + neg_cond + b") {" + else_body + early_exit + b"\n    }" + if_body
     parent = caps["expr"].parent
     if parent is not None and parent.type != "compound_statement":
         # An ``else if`` arm or a bare loop body: unbraced, A would leave it.

@@ -94,11 +94,11 @@ def test_extract_else_body_negates_the_whole_condition() -> None:
 def test_extract_else_body_braces_an_else_if_arm() -> None:
     seed = (
         "int f(int a, int b)\n{\n    if (a) return 0;\n    else if (b) {\n        a = 1;\n"
-        "    } else {\n        a = 2;\n    }\n    return a;\n}\n"
+        "    } else {\n        return 2;\n    }\n    return a;\n}\n"
     )
     out = mut_extract_else_body(seed, _rng())
     assert out is not None
-    assert re.search(r"else \{ if \(!\(b\)\) \{.*?\}\s+a = 1;\s+\}", out, re.S)
+    assert re.search(r"else \{ if \(!\(b\)\) \{\s+return 2;\s+\}\s+a = 1;\s+\}", out)
 
 
 def test_guard_clause_negates_the_whole_condition() -> None:
