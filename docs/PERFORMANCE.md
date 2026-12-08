@@ -2624,8 +2624,10 @@ Profiled the actual timed callbacks in the eighteen-workload runner, then measur
 another twenty candidates in before/after/after/before order on CPU 0. Each
 process records nine warmed CPU/wall samples; setup, output hashing and profiling
 stay outside the timed region. Fifteen changes remain and five were rejected.
-Raw profiles, reports, edge probes and candidate patches stay in the ignored
-`docs/benchmarks/2026-10-14-twenty-rounds/` directory.
+Raw profiles, reports, edge probes and candidate patches were kept only in the
+gitignored `docs/benchmarks/2026-10-14-twenty-rounds/` directory, so they are not
+in shared history and no later reader can open the tried code; the table below
+is the record, and the ratios must be re-measured to reopen any rejection.
 
 These are individual experiment ratios, before subsequent combined checks:
 
@@ -2689,8 +2691,9 @@ check; other command-level gains are not established by these microbenchmarks.
 
 Committed the preceding work at `81a9ecbf`, then ran ten additional, interleaved
 CPU-time experiments. Nine changes remain; lazy prototype-line splitting was
-reverted. Raw measurements, candidate patches and the round ledger remain local
-under `docs/benchmarks/`, which Git ignores. Reusable benchmark runners and
+reverted. Raw measurements, candidate patches and the round ledger were kept
+only under gitignored `docs/benchmarks/`, so they are not in shared history;
+re-measure to reopen any rejection. Reusable benchmark runners and
 deterministic regression tests stay in the repository.
 
 The largest targeted changes are 9.81× for large variable inventories, 4.23× for

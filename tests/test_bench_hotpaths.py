@@ -1080,6 +1080,42 @@ class TestCompareVerdict:
         assert bench.compare_verdict(2.0, [1.9, 2.0, 2.1], 1.0, [0.9, 1.0, 1.1]) == "speedup"
         assert bench.compare_verdict(1.0, [0.9, 1.0, 1.1], 2.0, [1.9, 2.0, 2.1]) == "regression"
 
+    def test_shift_at_spread_boundary_is_inconclusive(self) -> None:
+        # Shift exactly equals the old spread (0.20): medians sit on each
+        # other's extremes, so neither side clears its own span.
+        assert (
+            bench.compare_verdict(0.10, [0.09, 0.10, 0.11], 0.12, [0.117, 0.12, 0.123])
+            == "inconclusive"
+        )
+        # Wall shift exactly at both wall spreads (0.4) vetoes nothing,
+        # as the CPU boundary does; just above both spreads it vetoes.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                [0.99, 1.0, 1.01],
+                0.5,
+                [0.495, 0.5, 0.505],
+                old_wall_median=1.25,
+                old_wall_samples=[1.0, 1.25, 1.5],
+                new_wall_median=1.75,
+                new_wall_samples=[1.4, 1.75, 2.1],
+            )
+            == "speedup"
+        )
+        assert (
+            bench.compare_verdict(
+                1.0,
+                [0.99, 1.0, 1.01],
+                0.5,
+                [0.495, 0.5, 0.505],
+                old_wall_median=1.25,
+                old_wall_samples=[1.0, 1.25, 1.5],
+                new_wall_median=1.76,
+                new_wall_samples=[1.408, 1.76, 2.112],
+            )
+            == "regression"
+        )
+
     def test_equal_medians_are_inconclusive(self) -> None:
         assert bench.compare_verdict(2.0, [1.9, 2.0, 2.1], 2.0, [1.9, 2.0, 2.1]) == "inconclusive"
 

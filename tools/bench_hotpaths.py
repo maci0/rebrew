@@ -160,7 +160,10 @@ def compare_verdict(
         shift = abs(old_median - new_median) / old_median
         old_spread = (max(old_samples) - min(old_samples)) / old_median
         new_spread = (max(new_samples) - min(new_samples)) / new_median
-        if shift < old_spread or shift < new_spread:
+        # ``<=``: a shift exactly at either spread clears nothing — the
+        # medians sit on each other's sample extremes, so either side's
+        # own run-to-run span covers the whole claimed change.
+        if shift <= old_spread or shift <= new_spread:
             cpu_verdict = "inconclusive"
         else:
             cpu_verdict = "speedup" if new_median < old_median else "regression"
@@ -189,7 +192,10 @@ def compare_verdict(
     wall_shift = (new_wall_median - old_wall_median) / old_wall_median
     wall_old_spread = (max(old_wall_samples) - min(old_wall_samples)) / old_wall_median
     wall_new_spread = (max(new_wall_samples) - min(new_wall_samples)) / new_wall_median
-    if wall_shift > 0 and wall_shift >= wall_old_spread and wall_shift >= wall_new_spread:
+    # ``>``, not ``>=``: a wall shift exactly at either spread is inside
+    # that side's own run-to-run span (the CPU rule above), so it vetoes
+    # nothing — matching the CPU boundary it mirrors.
+    if wall_shift > 0 and wall_shift > wall_old_spread and wall_shift > wall_new_spread:
         return "regression"
     return cpu_verdict
 

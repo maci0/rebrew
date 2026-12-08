@@ -34,7 +34,7 @@ The three unchanged controls (`archive_members`, `struct_extract_recover`, `bind
 
 ## Rejected changes
 
-Archive-header tweaks, binding-path reuse, struct offset caching and a bisected difflib walk did not establish reliable gains. Caching public mutable type-width tables risked stale results. Avoiding the final metadata copy changed custom-backend isolation. Unconditional match tables were much slower on disjoint or uneven inputs, and unconditional count gathering regressed matrices whose counts were mostly distinct. Those variants are not retained.
+Archive-header tweaks, binding-path reuse, struct offset caching and a bisected difflib walk did not establish reliable gains. Caching public mutable type-width tables risked stale results. Avoiding the final metadata copy changed custom-backend isolation. Unconditional match tables were much slower on disjoint or uneven inputs, and unconditional count gathering regressed matrices whose counts were mostly distinct. Those variants are not retained; the tried patches were not kept in shared history, so reopening one means re-implementing and re-measuring it against an interleaved base.
 
 ## Reproduction
 
