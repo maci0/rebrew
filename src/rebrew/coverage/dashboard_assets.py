@@ -1392,11 +1392,17 @@ def script_for_wire(source: str) -> str:
             kept.append(_squeeze_script_spaces(dedented))
     if chr(96) in "\n".join(kept):
         raise ValueError("script_for_wire: template literal would make dedenting unsafe")
-    wire = kept[0] if kept else ""
-    for line in kept[1:]:
-        if not wire.endswith((";", "{", ",")):
-            wire += "\n"
-        wire += line
+    if not kept:
+        wire = ""
+    else:
+        parts: list[str] = [kept[0]]
+        prev = kept[0]
+        for line in kept[1:]:
+            if not prev.endswith((";", "{", ",")):
+                parts.append("\n")
+            parts.append(line)
+            prev = line
+        wire = "".join(parts)
     if source.endswith("\n"):
         return wire + "\n"
     return wire

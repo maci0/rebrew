@@ -243,13 +243,11 @@ def rich_header_bytes_from_parts(key: int, entries: Iterable[tuple[int, int]]) -
     as a little-endian uint32.  The 12 padding bytes are canonical zeros;
     the on-disk form stores them XORed with the key and they carry no data.
     """
-    body = bytearray(b"DanS")
-    body += b"\x00" * _RICH_PADDING
-    for comp_id, count in entries:
-        body += struct.pack("<II", comp_id ^ key, count ^ key)
-    body += b"Rich"
-    body += struct.pack("<I", key)
-    return bytes(body)
+    chunks: list[bytes] = [b"DanS", b"\x00" * _RICH_PADDING]
+    chunks.extend(struct.pack("<II", comp_id ^ key, count ^ key) for comp_id, count in entries)
+    chunks.append(b"Rich")
+    chunks.append(struct.pack("<I", key))
+    return b"".join(chunks)
 
 
 def rich_header_hash_from_parts(key: int, entries: Iterable[tuple[int, int]]) -> str:

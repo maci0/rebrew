@@ -50,7 +50,8 @@ def main(
         error_exit(f"source not found: {source}", json_mode=json_output)
     output = output if output is not None else cfg.bin_dir / f"{source.stem.upper()}.EXE"
     destinations = [output, *([map_output] if map_output is not None else [])]
-    if any(path.resolve() == cfg.target_binary.resolve() for path in destinations):
+    target_binary = cfg.target_binary.resolve()
+    if any(path.resolve() == target_binary for path in destinations):
         error_exit(
             "build outputs must not replace the configured reference binary", json_mode=json_output
         )

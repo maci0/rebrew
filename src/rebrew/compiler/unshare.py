@@ -42,6 +42,7 @@ lazy from rebrew.utils import (
     file_lock,
     kill_process_group,
     run_process_group,
+    sha256_file,
 )
 
 __all__ = [
@@ -227,7 +228,7 @@ def _helper(root: Path) -> Path:
     pkg_flags = (flags.stdout or "").strip()
     if helper.is_file() and manifest.is_file():
         recorded = manifest.read_text(encoding="utf-8").strip().splitlines()
-        if recorded and hashlib.sha256(helper.read_bytes()).hexdigest() == recorded[0]:
+        if recorded and sha256_file(helper) == recorded[0]:
             # A manifest written before the cc-version line existed has no
             # provenance; rebuild once to record it.  A manifest whose cc,
             # epoch or pkg flags no longer match the current toolchain is
@@ -320,7 +321,7 @@ def _helper(root: Path) -> Path:
         )
         _require_success(build, "could not build experimental namespace helper")
         partial.chmod(0o700)
-        digest = hashlib.sha256(partial.read_bytes()).hexdigest()
+        digest = sha256_file(partial)
         partial.replace(helper)
         # newline="": LF manifest bytes must stay LF on every platform; the
         # reader at line ~217 strips, but a Windows CRLF write would still

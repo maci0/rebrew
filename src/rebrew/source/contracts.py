@@ -919,9 +919,9 @@ def _reconcile_contract(
     ambiguous sites are refused; caller expressions are reported for verification.
     No byte-match status is manufactured by this source-only operation.
     """
-    if not cfgs or any(cfg.root.resolve() != cfgs[0].root.resolve() for cfg in cfgs):
+    root = cfgs[0].root.resolve() if cfgs else None
+    if root is None or any(cfg.root.resolve() != root for cfg in cfgs):
         raise ValueError("contract reconciliation requires one project")
-    root = cfgs[0].root.resolve()
     linked = reviewed_link_check(root, link_check, verify)
     header = (root / header).resolve()
     if not header.is_relative_to(root) or not header.is_file() or header.suffix.lower() != ".h":

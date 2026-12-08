@@ -937,9 +937,12 @@ def _merge_status_history(old: Any, new: list[dict[str, str]]) -> list[dict[str,
         key = tuple(sorted(row.items()))
         if key not in unique:
             unique[key] = row
-    deduped = sorted(
-        unique.values(), key=lambda row: (row["changed_at"], tuple(sorted(row.items())))
-    )
+    # Reuse the dedup keys as the tiebreak instead of recomputing
+    # tuple(sorted(row.items())) per comparison.
+    deduped = [
+        row
+        for _key, row in sorted(unique.items(), key=lambda item: (item[1]["changed_at"], item[0]))
+    ]
     merged: list[dict[str, str]] = []
     last_seen: dict[tuple[str, str, str], datetime] = {}
     for row in deduped:

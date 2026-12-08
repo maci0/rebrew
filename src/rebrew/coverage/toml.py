@@ -547,13 +547,17 @@ def _merge_history(
     carried_unique: dict[tuple[tuple[str, Any], ...], dict[str, Any]] = {}
     for history_row in carried:
         carried_unique.setdefault(tuple(sorted(history_row.items())), history_row)
-    carried_sorted = sorted(carried_unique.values(), key=_changed_at_instant)
+    # Parse each carried stamp once and reuse it for both the sort and the
+    # replay index below (previously parsed twice per row).
+    carried_indexed = [
+        (_changed_at_instant(history_row), history_row) for history_row in carried_unique.values()
+    ]
+    carried_indexed.sort(key=lambda item: item[0])
     # Index carried rows by triple with their instants parsed once: the
     # replay scan below was O(fresh x carried) datetime parses, re-parsing
     # every carried stamp per fresh delta.
     carried_by_triple: dict[tuple[Any, Any, Any, Any], list[Any]] = {}
-    for history_row in carried_sorted:
-        sort_key = _changed_at_instant(history_row)
+    for sort_key, history_row in carried_indexed:
         if sort_key[0] == 1:
             continue
         key = (
