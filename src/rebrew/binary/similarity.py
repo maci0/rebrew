@@ -212,7 +212,14 @@ def _score_block(
             block += _count_agreement_precomputed(left[rows], right, ub_opt, ib_opt)
         else:
             block += _count_agreement(left[rows], right)
-    np.round(block, _SCORE_NOISE_DECIMALS, out=block)
+    # Floored, not rounded to nearest (mirrors compare.similar._floor_score):
+    # rounding a just-below-95 score up to 95.0 crosses the ``--min-score``
+    # gate it did not meet. The inner round absorbs float noise (a true
+    # 57.3 scales to 57299999.999...) without crossing a real sixth decimal.
+    block *= 10**_SCORE_NOISE_DECIMALS
+    np.round(block, 6, out=block)
+    np.floor(block, out=block)
+    block /= 10**_SCORE_NOISE_DECIMALS
 
 
 def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> np.ndarray:

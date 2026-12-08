@@ -83,6 +83,16 @@ class TestSimilarityScore:
         assert short["size"] == len(_CALL_RET)
         assert similar_mod.similarity_score(short, long_sig) < 95.0
 
+    def test_just_below_gate_stays_below_after_six_decimal_floor(self) -> None:
+        """60 (histogram) + 40 * 0.874999999 (calls/branches) = 94.99999996
+        exactly: nearest rounding at six decimals read it as 95.0, across
+        the ``>= 95.0`` gate. Floored, it stays below."""
+        sig_a = {"histogram": {"mov": 500}, "calls": 4374999995, "branches": 4374999995}
+        sig_b = {"histogram": {"mov": 500}, "calls": 5000000000, "branches": 5000000000}
+        score = similar_mod.similarity_score(sig_a, sig_b)
+        assert score == 94.999999
+        assert score < 95.0
+
     def test_none_returns_zero(self) -> None:
         sig = similar_mod.disasm_signature(_CALL_RET, 0, "CS_ARCH_X86", "CS_MODE_32")
         assert similar_mod.similarity_score(sig, None) == 0.0

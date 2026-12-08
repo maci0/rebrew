@@ -198,9 +198,10 @@ def similarity_score(
     no size to hand. If either resolved size is unavailable or zero, use
     60% histogram, 20% call count, and 20% branch count.
 
-    The score keeps six decimals: callers gate on it (``--min-score``,
-    ``rebrew source import-related``'s 95.0 default), and rounding to one
-    decimal let a 94.96 through as 95.0.  Display rounds it, not this value.
+    The score keeps six decimals, floored: callers gate on it
+    (``--min-score``, ``rebrew source import-related``'s 95.0 default),
+    and rounding to nearest — at one decimal, or at six — let a
+    just-below-95 score through as 95.0.  Display rounds it, not this value.
     """
     if sig_a is None or sig_b is None:
         return 0.0
@@ -255,8 +256,19 @@ def _weighted_score(
     branches = _ratio(sig_a["branches"], sig_b["branches"]) * 100.0
     if size_a and size_b:
         size = _ratio(size_a, size_b) * 100.0
-        return round(0.5 * hist + 0.15 * calls + 0.15 * branches + 0.2 * size, 6)
-    return round(0.6 * hist + 0.2 * calls + 0.2 * branches, 6)
+        return _floor_score(0.5 * hist + 0.15 * calls + 0.15 * branches + 0.2 * size)
+    return _floor_score(0.6 * hist + 0.2 * calls + 0.2 * branches)
+
+
+def _floor_score(score: float) -> float:
+    """*score* floored to six decimals, like every gated percent in rebrew.
+
+    Rounding to nearest let a 94.99999996 through a ``>= 95.0`` gate as
+    95.0. The inner ``round(..., 6)`` absorbs float noise (a true 57.3
+    computes as 57299999.999... scaled) without crossing a real sixth
+    decimal, mirroring ``utils.floor_pct``.
+    """
+    return math.floor(round(score * 1_000_000, 6)) / 1_000_000
 
 
 def similarity_scores(query: dict[str, Any], candidates: list[dict[str, Any]]) -> Iterator[float]:

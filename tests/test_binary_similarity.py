@@ -369,12 +369,12 @@ class TestAggregateSimilarity:
             nb = math.sqrt(sum(v * v for v in hb.values()))
             cos = dot / (na * nb) if na > 0 and nb > 0 else 0.0
             cos = min(1.0, max(0.0, cos))
-            return round(
+            raw = (
                 0.6 * cos * 100.0
                 + 0.2 * _ratio(sa["calls"], sb["calls"]) * 100.0
-                + 0.2 * _ratio(sa["branches"], sb["branches"]) * 100.0,
-                6,
+                + 0.2 * _ratio(sa["branches"], sb["branches"]) * 100.0
             )
+            return math.floor(round(raw * 1_000_000, 6)) / 1_000_000
 
         for _ in range(30):
             a = [sig() for _ in range(rng.randint(1, 9))]
@@ -419,12 +419,12 @@ class TestAggregateSimilarity:
             nb = math.sqrt(sum(v * v for v in hb.values()))
             cos = dot / (na * nb) if na > 0 and nb > 0 else 0.0
             cos = min(1.0, max(0.0, cos))
-            return round(
+            raw = (
                 0.6 * cos * 100.0
                 + 0.2 * _ratio(_clean_count(sa["calls"]), _clean_count(sb["calls"])) * 100.0
-                + 0.2 * _ratio(_clean_count(sa["branches"]), _clean_count(sb["branches"])) * 100.0,
-                6,
+                + 0.2 * _ratio(_clean_count(sa["branches"]), _clean_count(sb["branches"])) * 100.0
             )
+            return math.floor(round(raw * 1_000_000, 6)) / 1_000_000
 
         vals = [0, 1, 2, 5]
         pool = [

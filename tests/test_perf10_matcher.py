@@ -141,10 +141,8 @@ def _old_score_matrix(sigs_a: list[_Sig], sigs_b: list[_Sig]) -> np.ndarray:
     cb = np.array([s["calls"] for s in sigs_b], dtype=float)[None, :]
     ba = np.array([s["branches"] for s in sigs_a], dtype=float)[:, None]
     bb = np.array([s["branches"] for s in sigs_b], dtype=float)[None, :]
-    scores: np.ndarray = np.round(
-        0.6 * cos * 100.0 + 0.2 * _pair_ratio(ca, cb) * 100.0 + 0.2 * _pair_ratio(ba, bb) * 100.0,
-        6,
-    )
+    raw = 0.6 * cos * 100.0 + 0.2 * _pair_ratio(ca, cb) * 100.0 + 0.2 * _pair_ratio(ba, bb) * 100.0
+    scores: np.ndarray = np.floor(np.round(raw * 10**6, 6)) / 10**6
     return scores
 
 
