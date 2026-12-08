@@ -625,6 +625,82 @@ def test_vectorized_tail_matches_scalar_count_and_verdict() -> None:
         assert (matched, count) == _scalar(bytes(obj2), bytes(tgt2), valid, {})
 
 
+def test_zero_dword_inference_lanes_match_scalar_on_every_lane() -> None:
+    """The aligned zero-dword inference lane equals the scalar scan.
+
+    With no reloc claims, ``smart_reloc_compare`` infers masked slots at
+    aligned zero dwords in the object whose target dword is nonzero --
+    through ``<u4`` numpy lanes when ``_RELOC_ALIGNMENT == 4``, else a
+    byte loop. The oracle loops above feed random bytes, so an aligned
+    all-zero dword essentially never occurs and the lane never runs: a
+    drift (alignment, ``ou4 == 0`` vs ``tu4 != 0`` lanes swapped, a tail
+    partial dword) would invent or drop reloc slots, flipping the
+    byte verdict, while every random case stays green. Plant zero
+    dwords at aligned and unaligned offsets, zero-vs-zero, nonzero-vs-
+    zero, and a partial tail dword; compare verdict, count and the
+    inferred ``valid_relocs`` lane-for-lane against the scalar rule.
+    """
+    import random
+    import struct
+
+    from rebrew.compare.coff_reloc import smart_reloc_compare
+
+    def _scalar(obj: bytes, tgt: bytes) -> tuple[bool, int, list[int]]:
+        n = min(len(obj), len(tgt))
+        # Matches the production guard: inference only when the object
+        # holds a zero 4-byte slot somewhere in the common prefix.
+        if n < 4 or b"\x00" * 4 not in obj[:n]:
+            valid: list[int] = []
+        else:
+            valid = [
+                i
+                for i in range(0, n - 3, 4)
+                if obj[i : i + 4] == b"\x00" * 4 and tgt[i : i + 4] != b"\x00" * 4
+            ]
+        masked = {j for r in valid for j in range(r, min(r + 4, n))}
+        count = sum(1 for i in range(n) if i in masked or obj[i] == tgt[i])
+        return (count == n and len(obj) == len(tgt)), count, valid
+
+    rng = random.Random(11)
+    for n in (4, 5, 8, 12, 33, 64, 100):
+        for _ in range(25):
+            obj = bytearray(rng.randbytes(n))
+            tgt = bytearray(obj)
+            # Plant aligned zero dwords (inferred when target nonzero),
+            # an unaligned zero run (never inferred), zero-vs-zero, and
+            # nonzero-vs-zero, at offsets spanning head, middle, and the
+            # last full dword.
+            spots = {0, 4, n - (n % 4) - 4 if n >= 8 else 0}
+            for at in spots:
+                if at + 4 <= n:
+                    obj[at : at + 4] = b"\x00" * 4
+                    tgt[at : at + 4] = struct.pack("<I", rng.randrange(1, 1 << 32))
+            if n >= 9:
+                obj[5:9] = b"\x00" * 4  # unaligned zero run: not a slot
+                tgt[5:9] = b"\x01\x02\x03\x04"
+            if n >= 12:
+                obj[8:12] = b"\x00" * 4  # zero-vs-zero: no inference, no diff
+                tgt[8:12] = b"\x00" * 4
+            if n >= 16:
+                obj[12:16] = b"\x07\x00\x00\x00"  # nonzero dword, target zero
+                tgt[12:16] = b"\x00" * 4
+            # Random byte flips, so inferred slots are not the only
+            # diffs a mask drift could hide.
+            for _ in range(rng.randint(0, 3)):
+                tgt[rng.randrange(n)] ^= 0xFF
+            matched, count, _total, valid, _inv = smart_reloc_compare(
+                bytes(obj), bytes(tgt), None
+            )
+            want_matched, want_count, want_valid = _scalar(bytes(obj), bytes(tgt))
+            assert (matched, count, valid) == (want_matched, want_count, want_valid), (n, obj, tgt)
+    # A partial tail dword (fewer than 4 bytes left) is never a slot,
+    # and a zero run crossing it must not infer at the tail offset.
+    obj = b"\x00" * 6 + b"\x01\x02"
+    tgt = b"\x09\x00\x00\x00\x09\x09\x01\x02"
+    matched, count, _total, valid, _inv = smart_reloc_compare(obj, tgt, None)
+    assert (matched, count, valid) == _scalar(obj, tgt)
+
+
 @pytest.mark.parametrize("strict", [False, True])
 def test_ambiguous_callee_blocks_only_its_own_operand(tmp_path: Path, strict: bool) -> None:
     """Independent same-symbol providers must not disable unrelated comparisons."""
