@@ -521,7 +521,10 @@ class OpsServer(ThreadingHTTPServer):
         # long-lived server drifts (each add rounds), so the reported
         # total/mean slowly walk away from the sum of the samples. Integer
         # ns sums exactly; the snapshot converts back to float ms once.
-        elapsed_ns = int(elapsed_ms * 1_000_000)
+        # Round to nearest, not truncate: ``int(1.005 * 1e6)`` is 1004999
+        # (the float product lands a hair below 1005000), silently
+        # shaving 1ns off every such sample.
+        elapsed_ns = round(elapsed_ms * 1_000_000)
         with self._metrics_lock:
             self._request_count += 1
             entry = self._per_op.setdefault(

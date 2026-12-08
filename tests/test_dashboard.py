@@ -4790,6 +4790,22 @@ class TestSlowRequestLine:
         assert "server_dll" not in message
         assert "\x1b" not in message
 
+    def test_latency_ns_total_rounds_to_nearest(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """int(ms * 1e6) shaved 1ns off 1.005ms samples (float product a
+        hair below 1005000ns); the integer-ns accumulation must round."""
+        import rebrew.coverage.dashboard as dashboard
+        from rebrew.coverage.dashboard import _Handler
+
+        _Handler.reset_served_totals()
+        try:
+            handler = self._handler(0.0)
+            started = handler._request_started
+            monkeypatch.setattr(dashboard.time, "perf_counter", lambda: started + 0.001005)
+            handler.log_request(200, 1024)
+            assert _Handler._latency_ns_total == 1_005_000
+        finally:
+            _Handler.reset_served_totals()
+
     def test_an_ordinary_request_is_not_reported(
         self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:

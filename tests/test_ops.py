@@ -9416,6 +9416,23 @@ def test_record_request_latency_sum_is_exact_over_many_samples(tmp_path: Path) -
         server.server_close()
 
 
+def test_record_request_latency_ns_rounds_to_nearest(tmp_path: Path) -> None:
+    """int(ms * 1e6) shaves 1ns off samples whose float product lands
+    just below the integer (1.005ms -> 1004999ns); rounding keeps them."""
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    try:
+        server.record_request(200, 1.005, "/ping")
+        metrics, _buckets, per_op = server.metrics_snapshot()
+        assert metrics["latency_ms_total"] == 1.005
+        assert per_op["/ping"]["latency_ms"] == 1.005
+    finally:
+        server.server_close()
+
+
 def test_metrics_snapshot_uptime_is_finite_nonnegative(tmp_path: Path) -> None:
     """A backwards or non-finite clock step reads uptime as unmeasured 0.0.
 

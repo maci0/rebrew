@@ -2417,7 +2417,9 @@ class _Handler(BaseHTTPRequestHandler):
             elapsed_ms = 0.0
         # Integer-ns accumulation, converted once at snapshot: a float
         # running sum over a long-lived server drifts with every add.
-        elapsed_ns = int(elapsed_ms * 1_000_000)
+        # Round to nearest, not truncate: ``int(1.005 * 1e6)`` is 1004999
+        # (the float product lands a hair below 1005000).
+        elapsed_ns = round(elapsed_ms * 1_000_000)
         status_text = str(code).lstrip("-")
         status = (
             int(status_text)
