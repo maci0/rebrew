@@ -32,6 +32,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "html_validate.py",
         "pytest_ansi_env.py",
         "test_annotation_roundtrip.py",
+        "test_analysis_capture_inventory.py",
         "test_apply_relocations.py",
         "test_asm.py",
         "test_ast_engine.py",

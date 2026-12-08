@@ -268,7 +268,7 @@ select = [
     "S501", "S502", "S503", "S504", "S505", "S506", "S507", "S508", "S509",
     "S601", "S602", "S604", "S605", "S606", "S608", "S609", "S610", "S611", "S612",
     "S701", "S702", "S704", "S401", "S402", "S403", "S406", "S407", "S408", "S409",
-    "S411", "S412", "S413", "S415", "S405", "B043", "B909", "B017", "B018", "B905", "TC008", "PT029", "SIM113", "RUF043", "RUF065",
+    "S411", "S412", "S413", "S415", "S405", "S324", "B043", "B909", "B017", "B018", "B905", "TC008", "PT029", "PT030", "SIM113", "RUF043", "RUF065", "RUF027", "RUF066",
     "TRY002", "TRY201", "TRY203", "TRY400", "TRY401",
     "FURB105", "FURB148", "FURB152", "FURB116", "FURB122", "FURB129", "FURB132",
     "FURB136", "FURB157", "FURB103", "FURB131", "FURB145", "FURB180",
@@ -346,7 +346,7 @@ ignore = ["E501", "B008", "B901"]
 # drop an entry as tests/ comes clean, mirroring the mypy allowlist ratchet.
 "tests/**" = [
     "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG001", "ARG005", "ASYNC401", "B903", "D415",
-    "FURB148", "FURB152", "PLW1510", "PLW1514", "PTH108", "PYI036", "RUF043", "RUF029", "RUF059", "TC002",
+    "FURB148", "FURB152", "PLW1510", "PLW1514", "PTH108", "PT030", "PYI036", "RUF043", "RUF066", "RUF027", "RUF029", "RUF059", "S324", "TC002",
 ]
 # archives.py matches raw NUL bytes (`b"\0|/\n"`); `rb"\0|/\n"` would match a
 # literal backslash-zero instead, so the unraw form is the correct one there.
@@ -468,6 +468,7 @@ files = [
     "tests/thread_util.py",
     "tests/memory_cap.py",
     "tests/test_annotation_roundtrip.py",
+    "tests/test_analysis_capture_inventory.py",
     "tests/test_apply_relocations.py",
     "tests/test_address_comment_formats.py",
     "tests/test_apply_candidate.py",
