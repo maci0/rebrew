@@ -79,6 +79,13 @@ def type_size(
     struct names via *known_structs*.  Struct/union/enum spellings without a
     definition, bitfields, and function pointers are unknown.
     """
+    # A loader that never filled in its pointer size reports 0
+    # (``BinaryInfo.pointer_size``); a negative width is nonsense. Either
+    # sized pointer fields at 0/negative bytes, overlapping the next field
+    # at the same offset and reading as a complete layout. An invalid
+    # width makes every size unknown so the layout truncates instead.
+    if pointer_width <= 0:
+        return None
     text = " ".join(spelling.strip().split())
     if not text:
         return None

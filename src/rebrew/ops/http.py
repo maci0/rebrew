@@ -658,6 +658,13 @@ class OpsServer(ThreadingHTTPServer):
             with _lock:
                 connections = self._connections
         with self._metrics_lock:
+            # Guarded like every other elapsed read in this module: a
+            # non-finite or backwards clock step would otherwise serve
+            # inf/NaN uptime to /health (msgspec nulls it) and /metrics
+            # (bare ``inf``/``nan`` gauges), reading as unmeasured 0.0.
+            uptime = ops_binding("time", time).monotonic() - self._started_at
+            if not math.isfinite(uptime) or uptime < 0:
+                uptime = 0.0
             return (
                 {
                     "request_count": self._request_count,
@@ -676,7 +683,7 @@ class OpsServer(ThreadingHTTPServer):
                     "slow_requests": getattr(self, "_slow_requests", 0),
                     "unhandled_errors": self._unhandled_errors,
                     "timeouts": self._timeouts,
-                    "uptime_seconds": ops_binding("time", time).monotonic() - self._started_at,
+                    "uptime_seconds": uptime,
                 },
                 list(self._latency_ms_buckets),
                 {op: dict(entry) for op, entry in self._per_op.items()},

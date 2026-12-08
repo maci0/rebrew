@@ -9390,6 +9390,28 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
         server.server_close()
 
 
+def test_metrics_snapshot_uptime_is_finite_nonnegative(tmp_path: Path) -> None:
+    """A backwards or non-finite clock step reads uptime as unmeasured 0.0.
+
+    ``/health`` rounds the snapshot uptime and ``/metrics`` formats it:
+    both served bare ``inf``/``nan`` (or a negative gauge) when the
+    monotonic difference was unguarded, unlike every elapsed read beside it.
+    """
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    try:
+        assert server.metrics_snapshot()[0]["uptime_seconds"] >= 0.0
+        server._started_at = float("inf")
+        assert server.metrics_snapshot()[0]["uptime_seconds"] == 0.0
+        server._started_at = float("nan")
+        assert server.metrics_snapshot()[0]["uptime_seconds"] == 0.0
+    finally:
+        server.server_close()
+
+
 def test_record_request_counts_slow_requests_per_op(tmp_path: Path) -> None:
     """Slow calls move a counter, not only ``latency_ms_max``.
 

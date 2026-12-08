@@ -302,6 +302,20 @@ class TestStructSizes:
         assert type_size("void") is None
         assert type_size("void *") == 4  # pointers still size
 
+    def test_nonpositive_pointer_width_is_unknown(self) -> None:
+        # A loader that never filled in its pointer size reports 0
+        # (BinaryInfo.pointer_size); sizing pointers at 0 bytes overlapped
+        # the next field at offset 0 in a layout marked complete.
+        from rebrew.c_syntax.types import type_size
+
+        assert type_size("int *", pointer_width=0) is None
+        assert type_size("int *", pointer_width=-4) is None
+        assert type_size("int[3]", pointer_width=0) is None
+        assert type_size("int *", pointer_width=8) == 8
+        s = parse_structs("typedef struct { int *p; int x; } S;", pointer_width=0)["S"]
+        assert s.complete is False
+        assert s.fields == []
+
     def test_negative_array_does_not_overlap_next_field(self) -> None:
         structs = parse_structs("typedef struct { char pad[-2]; int x; } Bad;")
         bad = structs["Bad"]
