@@ -167,17 +167,20 @@ def build_function_index(
     starts: set[int] = set()
     spans: list[tuple[int, int, str]] = []
     for f in funcs:
-        raw_va = f.get("va")
-        if raw_va is None:
+        # try_parse_int: bare int() truncates a hand-edited float VA/size
+        # (12.9 -> 12) and raises on inf/NaN/str/None; corrupt rows skip.
+        va = try_parse_int(f.get("va"))
+        if va is None:
             continue
-        va = int(raw_va)
         # 16-bit DOS targets address code from segment 0, so VA 0 is legitimate
         # there (min_valid_va_for returns 0); dropping it fired a false W028 on
         # a legitimate function at VA 0.
         if va < min_valid_va_for(cfg):
             continue
         starts.add(va)
-        spans.append((va, va + max(int(f.get("size", 0) or 0), 1), str(f.get("name", ""))))
+        spans.append(
+            (va, va + max(try_parse_int(f.get("size", 0) or 0) or 0, 1), str(f.get("name", "")))
+        )
     spans.sort()
     return starts, spans
 

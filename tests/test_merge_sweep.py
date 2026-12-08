@@ -23,6 +23,7 @@ from rebrew.metadata.bindings import SourceBinding
 from rebrew.source.merge_sweep import (
     _apply_merge,
     _apply_split,
+    _gap_classes,
     _member_symbol,
     _merge_candidates,
     _partition_key,
@@ -98,6 +99,22 @@ def _score_of(values: dict[tuple[tuple[int, ...], ...], int], cost: int = 1) -> 
         return values[_partition_key(partition)], cost
 
     return score
+
+
+class TestGapClassesCorruptSize:
+    def test_corrupt_sizes_read_as_unknown_not_truncated_or_crashing(self) -> None:
+        # int(12.9) truncated to 12 (gap off by one); int(inf/nan/str/None)
+        # raised. try_parse_int reads them as 0 -> gap spans to next VA,
+        # extract fails on the stub info -> unknown. Integral float 16.0
+        # stays a valid size (padding gap).
+        info = SimpleNamespace(
+            arch="x86_32", endian="little", text_va=0x1000, text_size=0x2000, sections={}
+        )
+        for bad in (12.9, "bogus", float("inf"), float("nan"), None, True):
+            reg = {0x1000: {"canonical_size": bad}, 0x1010: {"canonical_size": 4}}
+            assert _gap_classes([0x1000, 0x1010], reg, info, None) == {(0x1000, 0x1010): "unknown"}
+        reg = {0x1000: {"canonical_size": 16.0}, 0x1010: {"canonical_size": 4}}
+        assert _gap_classes([0x1000, 0x1010], reg, info, None) == {(0x1000, 0x1010): "padding"}
 
 
 class TestPartitionKey:

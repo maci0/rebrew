@@ -49,6 +49,7 @@ lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import extract_raw_bytes, load_binary
 lazy from rebrew.metadata.bindings import derive_c_symbol, read_source_bindings
 lazy from rebrew.source.discovery import contained_path, iter_sources, source_roots
+lazy from rebrew.utils import try_parse_int
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -370,7 +371,10 @@ def _gap_classes(
     for prev_va, curr_va in pairwise(vas):
         # pairwise drops the trailing element, which is the one with no
         # successor.
-        size = int(registry.get(prev_va, {}).get("canonical_size", 0))
+        # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12,
+        # shifting the gap by one byte) and raises on inf/NaN/str/None; a
+        # corrupt size reads as unknown (0), matching cu_map._canonical_size.
+        size = try_parse_int(registry.get(prev_va, {}).get("canonical_size", 0)) or 0
         gap_start = prev_va + size
         gap_len = curr_va - gap_start
         if gap_len <= 0:

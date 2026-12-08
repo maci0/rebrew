@@ -2343,6 +2343,34 @@ class TestBuildFunctionIndexVaFloor:
         assert [s[2] for s in spans] == ["seg_start", "other"]
 
 
+class TestBuildFunctionIndexCorruptRows:
+    def test_corrupt_va_size_rows_skip_integral_floats_kept(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        # cached_function_list normally validates via FunctionEntry, but
+        # build_function_index must not truncate/crash if a corrupt row
+        # reaches it (other cached-list writers, future loaders).
+        from rebrew.lint import build_function_index
+
+        cfg = _make_cfg(reversed_dir=tmp_path, root=tmp_path)
+        rows = (
+            {"va": 12.9, "size": 8, "name": "trunc"},
+            {"va": "bogus", "size": 8, "name": "badva"},
+            {"va": 0x3000, "size": 12.9, "name": "truncsize"},
+            {"va": 0x4000, "size": float("inf"), "name": "infsize"},
+            {"va": 0x5000, "size": 16.0, "name": "good"},
+        )
+        monkeypatch.setattr("rebrew.catalog.cached_function_list", lambda _cfg: rows)
+        index = build_function_index(cfg)
+        assert index is not None
+        starts, spans = index
+        assert starts == {0x3000, 0x4000, 0x5000}
+        by_name = {name: (start, end) for start, end, name in spans}
+        assert by_name["truncsize"] == (0x3000, 0x3001)
+        assert by_name["infsize"] == (0x4000, 0x4001)
+        assert by_name["good"] == (0x5000, 0x5010)
+
+
 class TestW029RedundantCflags:
     """W029: flag settings that only repeat the fallback chain (now in lint)."""
 
