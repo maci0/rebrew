@@ -393,6 +393,30 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
     if include_local:
         bindings.add(lief.ELF.Symbol.BINDING.LOCAL)
 
+    from bisect import bisect_left
+
+    def _sec_key(sec: Any) -> Any:
+        name = getattr(sec, "name", None)
+        if name is not None:
+            return (str(name), int(getattr(sec, "offset", 0)), int(getattr(sec, "size", 0)))
+        return id(sec)
+
+    section_bytes: dict[Any, bytes] = {}
+    relocs_raw: dict[Any, list[tuple[int, int]]] = {}
+    for reloc in elf.relocations:
+        if not reloc.has_section:
+            continue
+        rsec = reloc.section
+        if rsec is None:
+            continue
+        sec_key = _sec_key(rsec)
+        width = 0 if is_mips else _elf_fixup_width(reloc)
+        relocs_raw.setdefault(sec_key, []).append((int(reloc.address), width))
+    relocs_by_sec: dict[Any, tuple[list[int], list[int]]] = {}
+    for sec_key, pairs in relocs_raw.items():
+        pairs.sort(key=lambda pair: pair[0])
+        relocs_by_sec[sec_key] = ([a for a, _ in pairs], [w for _, w in pairs])
+
     for sym in elf.symbols:
         if sym.type != lief.ELF.Symbol.TYPE.FUNC:
             continue
@@ -404,7 +428,11 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
         if not (section.flags & 0x4):  # SHF_EXECINSTR
             continue
 
-        content = bytes(section.content)
+        sec_key = _sec_key(section)
+        content = section_bytes.get(sec_key)
+        if content is None:
+            content = bytes(section.content)
+            section_bytes[sec_key] = content
         func_start = int(sym.value)
         if is_arm:
             # An ARM ELF marks a Thumb function by setting bit 0 of st_value.
@@ -415,32 +443,37 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
         if func_start >= func_end or func_end > len(content):
             continue
         code = content[func_start:func_end]
-        if len(code) < 4:
+        code_len = len(code)
+        if code_len < 4:
             continue
 
         # Only relocations whose owning section is this function's section —
         # in ET_REL, reloc addresses are section-relative, so a raw .rela.text
         # offset could collide with an .eh_frame address.
         reloc_offsets: set[int] = set()
-        for reloc in elf.relocations:
-            if not reloc.has_section or reloc.section is not section:
-                continue
-            rva = reloc.address
-            if not (func_start <= rva < func_end):
-                continue
-            func_rel = rva - func_start
-            if is_mips:
-                # Mask the whole 4-byte instruction word containing the fixup.
-                word_start = func_rel - (func_rel % 4)
-                for k in range(word_start, min(word_start + 4, len(code))):
-                    reloc_offsets.add(k)
-            else:
-                # 4 bytes is the instruction word on every target reached here,
-                # and is the right fallback when the width is unknown.
-                width = _elf_fixup_width(reloc)
-                for k in range(width):
-                    if func_rel + k < len(code):
-                        reloc_offsets.add(func_rel + k)
+        sec_relocs = relocs_by_sec.get(sec_key)
+        if sec_relocs is not None:
+            addrs, widths = sec_relocs
+            idx = bisect_left(addrs, func_start)
+            n_addrs = len(addrs)
+            while idx < n_addrs:
+                rva = addrs[idx]
+                if rva >= func_end:
+                    break
+                func_rel = rva - func_start
+                if is_mips:
+                    # Mask the whole 4-byte instruction word containing the fixup.
+                    word_start = func_rel - (func_rel % 4)
+                    for k in range(word_start, min(word_start + 4, code_len)):
+                        reloc_offsets.add(k)
+                else:
+                    # 4 bytes is the instruction word on every target reached here,
+                    # and is the right fallback when the width is unknown.
+                    width = widths[idx]
+                    for k in range(width):
+                        if func_rel + k < code_len:
+                            reloc_offsets.add(func_rel + k)
+                idx += 1
 
         yield ObjectFunction(str(sym.name), code, reloc_offsets, {}, {})
 

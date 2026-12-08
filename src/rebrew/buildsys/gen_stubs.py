@@ -2028,17 +2028,19 @@ def main(
                     raise ValueError("selected data symbols must be distinct")
                 if set(update_data_symbol) & set(update_symbol or []):
                     raise ValueError("selected symbols must be distinct across options")
+                wanted_data = set(update_data_symbol)
+                target_resolved = target.resolve()
                 rows_by_name: dict[str, list[tuple[tuple[str, int], dict[str, typing.Any]]]] = {}
                 for key, row in load_data_metadata(metadata_dir, deepcopy=False).items():
                     row_name = row.get("name")
-                    if not isinstance(row_name, str):
+                    if not isinstance(row_name, str) or row_name not in wanted_data:
                         continue
                     stored_file = row.get("file")
                     if isinstance(stored_file, str) and stored_file:
                         row_path = Path(stored_file)
                         if not row_path.is_absolute():
                             row_path = metadata_dir / row_path
-                        if row_path.resolve() != target.resolve():
+                        if row_path.resolve() != target_resolved:
                             continue
                     rows_by_name.setdefault(row_name, []).append((key, row))
                 defined = _defined_symbols(content)

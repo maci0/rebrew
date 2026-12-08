@@ -383,6 +383,8 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
         # and to the segment's decode budget).
         budget = min(SWEEP_DECODE_BUDGET, SWEEP_DECODE_PER_BYTE * len(raw))
         warned = False
+        mv = memoryview(raw)
+        raw_len = len(raw)
         # Seeded entries are known function starts: they are decoded first and charged like the
         # guessed prologs, since the file sets how many there are.
         for start in sorted(candidates, key=lambda off: (seg.base_va + off not in seeded_vas, off)):
@@ -396,17 +398,29 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                     )
                     warned = True
                 continue
-            body = raw[start : start + budget]
             va = seg.base_va + start
+            limit = min(raw_len, start + budget)
+            pos = start
             size = 0
             insn_count = 0
             found_epilog = False
-            for insn in md.disasm(body, va):
-                insn_count += 1
-                size = insn.address - va + insn.size
-                if _is_epilog(insn.mnemonic):
-                    found_epilog = True
+            chunk = 128
+            while pos < limit:
+                end = min(limit, pos + chunk)
+                chunk_va = seg.base_va + pos
+                advanced = 0
+                for addr, insn_size, mnemonic, _op_str in md.disasm_lite(mv[pos:end], chunk_va):
+                    insn_count += 1
+                    size = addr - va + insn_size
+                    advanced = addr + insn_size - chunk_va
+                    if _is_epilog(mnemonic):
+                        found_epilog = True
+                        break
+                if found_epilog or advanced == 0 or end >= limit:
                     break
+                pos += advanced
+                if chunk < 4096:
+                    chunk *= 4
             budget -= size
             # Keep the function only when the body is credible: a real epilog
             # (ret/retf) or a long decoded run.  A lone `enter`/`push bp` in

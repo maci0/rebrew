@@ -941,13 +941,16 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
                 if valid:
                     assert isinstance(measured, dict)
                     try:
+                        from rebrew.utils import resolved_path
                         from rebrew.verify.hash import comparison_inputs_current
 
                         fspath = cfg.reversed_dir / entry.get("filepath", "")
                         valid = (
                             isinstance(entry.get("filepath"), str)
                             and bool(entry["filepath"])
-                            and fspath.resolve().is_relative_to(cfg.reversed_dir.resolve())
+                            and resolved_path(fspath).is_relative_to(
+                                resolved_path(cfg.reversed_dir)
+                            )
                             and int(str(measured.get("va")), 16) == p["va"]
                             and comparison_inputs_current(cfg, fspath, measured)
                         )
