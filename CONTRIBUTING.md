@@ -14,7 +14,9 @@ uv selects Python from `.python-version`. The bootstrap below is a Linux
 x86_64 host (or WSL2 on Windows); the Makefile, bash helpers, and
 apt/pacman/dnf hints assume it. Native Windows/macOS contributors run only
 the CI `platforms` probe — the `make platforms` invocation without make
-(`SOURCE_DATE_EPOCH` from the commit, `TZ=UTC LC_ALL=C PYTHONHASHSEED=0
+(`SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct 2>/dev/null || echo 0)` on
+POSIX, `$env:SOURCE_DATE_EPOCH = git log -1 --pretty=%ct` in PowerShell,
+then `TZ=UTC LC_ALL=C PYTHONHASHSEED=0
 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 BUILD_PATH_PREFIX_MAP=<checkout>=.
 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1
 uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev python -m pytest tests/test_platforms.py -v -rP -rs
@@ -100,6 +102,7 @@ make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k single_value"  # na
 make test-one T=tests/test_dashboard.py::TestSummaryRequests              # one class
 make test-one T='tests/test_annotation_roundtrip.py::test_roundtrip_single_value[STATUS-EXACT]'  # one parametrized case (quote the brackets)
 make test-failed              # rerun only the failures from the last make test/test-one run
+make lint                     # ruff check . + ruff format --check (CI lint job); make fix applies auto-fixable findings and formatting
 make test                     # full suite, a few minutes
 make all                      # local contributor gates; make pr-check adds hook and package checks
 ```
