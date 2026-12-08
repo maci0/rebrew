@@ -508,6 +508,8 @@ _register_mask_plans: OrderedDict[tuple[bytes, int, int], tuple[tuple[int, int, 
 )
 _register_mask_plans_bytes = 0
 _register_mask_plans_lock = threading.Lock()
+_REG_MASK_INSN_MAX = 4096
+_register_mask_insns: OrderedDict[tuple[bytes, int, int], tuple[int, int]] = OrderedDict()
 
 
 def clear_register_mask_plans() -> None:
@@ -516,6 +518,46 @@ def clear_register_mask_plans() -> None:
     with _register_mask_plans_lock:
         _register_mask_plans.clear()
         _register_mask_plans_bytes = 0
+        _register_mask_insns.clear()
+
+
+def _register_mask_insn(raw: bytes, norm: bytes, cs_arch: int, cs_mode: int) -> bytes:
+    """Mask register bits in one normalized instruction using its raw bytes."""
+    key = (raw, cs_arch, cs_mode)
+    with _register_mask_plans_lock:
+        hit = _register_mask_insns.get(key)
+        if hit is not None:
+            _register_mask_insns.move_to_end(key)
+    if hit is None:
+        md = get_cs(cs_arch, cs_mode, detail=True)
+        insn = next(md.disasm(raw, 0, count=1), None)
+        if insn is None or insn.size != len(raw):
+            hit = (0, 0)
+        else:
+            op0 = insn.opcode[0] if insn.opcode else 0
+            if not (
+                (0x40 <= op0 <= 0x5F)  # inc/dec/push/pop reg
+                or (0x90 <= op0 <= 0x97)  # xchg eax, reg
+                or (0xB8 <= op0 <= 0xBF)  # mov reg, imm32
+            ):
+                op0 = 0
+            hit = (insn.modrm_offset, op0)
+        with _register_mask_plans_lock:
+            _register_mask_insns[key] = hit
+            if len(_register_mask_insns) > _REG_MASK_INSN_MAX:
+                _register_mask_insns.popitem(last=False)
+    modrm_offset, op0 = hit
+    if not modrm_offset and not op0:
+        return norm
+    buf = bytearray(norm)
+    if modrm_offset > 0 and modrm_offset < len(buf):
+        buf[modrm_offset] &= _MODRM_OFFSET_MASK
+    if op0:
+        for i, byte in enumerate(buf):
+            if byte == op0:
+                buf[i] &= _OPCODE_MASK
+                break
+    return bytes(buf)
 
 
 def _register_mask_plan(
@@ -923,18 +965,7 @@ def diff_functions(
                 mnem, op = "db", raw.hex(" ")
             cand_insns.append((addr, size, mnem, op, raw))
 
-    if register_aware and norm_target and cs_arch == _DEFAULT_CS_ARCH:
-        _t_buf = bytearray(norm_target)
-        _apply_register_mask(target_bytes, _t_buf, cs_arch, cs_mode)
-        reg_norm_target = bytes(_t_buf)
-    else:
-        reg_norm_target = None
-    if register_aware and norm_cand and cs_arch == _DEFAULT_CS_ARCH:
-        _c_buf = bytearray(norm_cand)
-        _apply_register_mask(candidate_bytes, _c_buf, cs_arch, cs_mode)
-        reg_norm_cand = bytes(_c_buf)
-    else:
-        reg_norm_cand = None
+    use_reg_mask = register_aware and cs_arch == _DEFAULT_CS_ARCH
 
     # Precompute a boolean "invalid reloc" byte mask once instead of scanning
     # invalid_relocs per instruction (O(insns × invalid_relocs) → O(bytes)).
@@ -984,12 +1015,10 @@ def diff_functions(
                         # O(1) via the precomputed invalid-reloc mask.
                         is_invalid = bool(invalid_mask) and any(invalid_mask[t_a : t_a + t_s])
                         match_char = "XX" if is_invalid else "~~"
-                    elif (
-                        register_aware and reg_norm_target is not None and reg_norm_cand is not None
-                    ):
-                        t_reg = reg_norm_target[t_a : t_a + t_s]
-                        c_reg = reg_norm_cand[c_a : c_a + c_s]
-                        match_char = "RR" if (t_reg == c_reg and t_reg) else "**"
+                    elif use_reg_mask and t_s == c_s and t_norm and c_norm:
+                        t_reg = _register_mask_insn(t_b, t_norm, cs_arch, cs_mode)
+                        c_reg = _register_mask_insn(c_b, c_norm, cs_arch, cs_mode)
+                        match_char = "RR" if t_reg == c_reg else "**"
                     else:
                         match_char = "**"
 

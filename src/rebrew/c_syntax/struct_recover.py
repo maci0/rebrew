@@ -72,7 +72,13 @@ from rebrew.cli import (
 )
 from rebrew.decompiler import BACKEND_HELP_CHOICES, complete_backends
 from rebrew.errors import RebrewError
-lazy from rebrew.c_syntax.parser import unwrap_parens
+lazy from rebrew.c_syntax.parser import (
+    mask_msvc_syntax,
+    node_text,
+    parse_c_source,
+    unwrap_parens,
+)
+lazy from rebrew.c_syntax.types import type_size
 lazy from rebrew.utils import atomic_write_text, fold_ident, parse_int_literal, read_source_text
 
 # ---------------------------------------------------------------------------
@@ -213,6 +219,7 @@ def _declared_width(type_name: str) -> int | None:
     return None
 
 
+@lru_cache(maxsize=512)
 def type_width(cast_type: str) -> int | None:
     """Width of *cast_type* when it is a primitive (None for named structs).
 
@@ -220,15 +227,11 @@ def type_width(cast_type: str) -> int | None:
     pointers, arrays); the decompiler-alias table below covers spellings
     the model does not know (``uint32_t``, ``undefined4``, Windows types).
     """
-    from rebrew.c_syntax.types import type_size
-
-    shared = type_size(cast_type.strip())
+    t = cast_type.strip()
+    shared = type_size(t)
     if shared is not None:
         return shared
-    t = cast_type.strip()
-    if t in TYPE_WIDTHS:
-        return TYPE_WIDTHS[t]
-    return None
+    return TYPE_WIDTHS.get(t)
 
 
 #: Compiler temporaries — never evidence of a struct base (Kuna ``v1``,
@@ -291,18 +294,35 @@ def _member_offset_cap(cfg: Any) -> int:
 
 def _specifier_type_text(node: Any, data: bytes) -> str:
     """Normalized base type text from a declaration / parameter / type_descriptor."""
-    from rebrew.c_syntax.parser import node_text
-
-    parts: list[str] = []
+    parts: list[str] | None = None
+    first: str | None = None
     for child in node.named_children:
         kind = child.type
-        if kind in ("primitive_type", "sized_type_specifier", "type_identifier"):
-            parts.append(" ".join(node_text(child, data).split()))
+        if kind in {"primitive_type", "type_identifier"}:
+            raw = data[child.start_byte : child.end_byte].decode("utf-8", errors="replace")
+            piece = (
+                raw
+                if " " not in raw and "\t" not in raw and "\n" not in raw
+                else " ".join(raw.split())
+            )
+        elif kind == "sized_type_specifier":
+            piece = " ".join(node_text(child, data).split())
         elif kind in ("struct_specifier", "union_specifier", "enum_specifier"):
             tag = child.child_by_field_name("name")
-            if tag is not None:
-                parts.append(node_text(tag, data))
-    return " ".join(parts)
+            if tag is None:
+                continue
+            piece = node_text(tag, data)
+        else:
+            continue
+        if first is None:
+            first = piece
+        elif parts is None:
+            parts = [first, piece]
+        else:
+            parts.append(piece)
+    if parts is not None:
+        return " ".join(parts)
+    return first or ""
 
 
 def _pointer_cast_pointee(type_desc: Any, data: bytes) -> tuple[str, int] | None:
@@ -324,8 +344,6 @@ def _pointer_cast_pointee(type_desc: Any, data: bytes) -> tuple[str, int] | None
 
 def _single_pointer_decl_vars(node: Any, data: bytes) -> list[tuple[str, str]]:
     """Return ``[(base_type, var_name), ...]`` for plain ``T *var`` declarators."""
-    from rebrew.c_syntax.parser import node_text
-
     base = _specifier_type_text(node, data)
     if not base:
         return []
@@ -362,8 +380,6 @@ def pointer_element_widths(text: str) -> dict[str, int]:
     ``a0 + N`` is N elements, not N bytes.  ``rebrew.c_syntax.name_decomp``
     uses this to rewrite array-index accesses and pointer arithmetic.
     """
-    from rebrew.c_syntax.parser import mask_msvc_syntax, parse_c_source
-
     tree, data = parse_c_source(mask_msvc_syntax(text))
     out: dict[str, int] = {}
     stack = [tree.root_node]
@@ -469,7 +485,7 @@ def parse_decomp_for_structs(
     *cast_index* reads ``((T *)p)[N]`` accesses; :func:`rebrew.c_syntax.name_decomp.apply_known_names`
     turns it off because it applies its own pointer-width gate to that form.
     """
-    from rebrew.c_syntax.parser import mask_msvc_syntax, node_operator, node_text, parse_c_source
+    from rebrew.c_syntax.parser import node_operator
 
     tree, data = parse_c_source(mask_msvc_syntax(text))
     named: dict[str, StructEvidence] = {}
@@ -688,8 +704,13 @@ def parse_decomp_for_structs(
 # ---------------------------------------------------------------------------
 
 
+_FIELD_TYPE_FOR: dict[int, str] = {1: "char", 2: "short", 4: "int", 8: "double"}
+
+
 def majority_width(slots: dict[int, int]) -> int:
     """The most-observed width at an offset (ties → largest)."""
+    if len(slots) == 1:
+        return int(next(iter(slots)))
     best = max(slots, key=lambda w: (slots[w], int(w)))
     return int(best)
 
@@ -703,7 +724,8 @@ def synthesize_struct(name: str, offsets: dict[int, dict[int, int]]) -> str:
     is materialized from offset 0 via a gap when no evidence anchors it —
     never an invented field, which could overlap real evidence.
     """
-    offsets = {int(k): v for k, v in offsets.items()}
+    if not all(type(k) is int for k in offsets):
+        offsets = {int(k): v for k, v in offsets.items()}
     fields: list[str] = []
     prev_end = 0
     for offset, slots in sorted(offsets.items()):
@@ -722,8 +744,7 @@ def synthesize_struct(name: str, offsets: dict[int, dict[int, int]]) -> str:
 def _field_line(offset: int, width: int) -> str:
     """Render one field line.  Known widths get typed fields; everything
     else stays an opaque byte array (safe for C89)."""
-    type_for = {1: "char", 2: "short", 4: "int", 8: "double"}
-    t = type_for.get(width) if offset % width == 0 else None
+    t = _FIELD_TYPE_FOR.get(width) if offset % width == 0 else None
     if t is None:
         return f"\tchar field_{offset:X}[0x{width:x}];"
     return f"\t{t} field_{offset:X};"
@@ -731,7 +752,6 @@ def _field_line(offset: int, width: int) -> str:
 
 def existing_structs(sources: list[Path]) -> dict[str, str]:
     """Map existing struct name → raw definition text across *sources*."""
-    from rebrew.c_syntax.parser import node_text, parse_c_source
     from rebrew.c_syntax.struct_parser import extract_structs_from_file
 
     out: dict[str, str] = {}
