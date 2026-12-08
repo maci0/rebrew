@@ -2752,6 +2752,31 @@ class TestFileSimilarity:
                 max(ref_len, built_len),
             ), (ref_len, built_len)
 
+    def test_vector_lanes_match_scalar_across_chunk_seams(self) -> None:
+        """Chunked lanes agree with the scalar count at every 4 MiB seam.
+
+        ``compare_file_bytes`` counts in 4 MiB chunks at/above 64 KiB;
+        the threshold test above stays under one chunk. Flips sit on the
+        seam lanes themselves (and on unequal lengths), so an off-by-one
+        chunk bound drops or double-counts a lane the exact count exposes.
+        """
+        import random
+
+        chunk = 4 * 1024 * 1024
+        rng = random.Random(3)
+        for size in (chunk - 1, chunk, chunk + 1, 2 * chunk + 7):
+            reference = bytearray(rng.randrange(256) for _ in range(size))
+            built = bytearray(reference)
+            for i in (0, chunk - 1, chunk, size - 1):
+                if 0 <= i < size:
+                    built[i] ^= 0xFF
+            scalar = sum(a == b for a, b in zip(reference, built, strict=False))
+            assert compare_file_bytes(bytes(reference), bytes(built)) == (scalar, size), size
+            # Shorter built side: the tail past the shared prefix is unmatched.
+            short = bytes(built[: size - 3])
+            want = sum(a == b for a, b in zip(reference, short, strict=False))
+            assert compare_file_bytes(bytes(reference), short) == (want, size), size
+
     @given(st.binary(max_size=512), st.binary(max_size=512), st.integers(0, 512))
     def test_equal_byte_count_matches_the_byte_by_byte_count(
         self, reference: bytes, built: bytes, shared: int
