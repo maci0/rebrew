@@ -1,11 +1,33 @@
-"""Compile-cost gate verdicts: medians decide, unverifiable baselines refuse."""
+"""c_compile_cost: compile-cost gate verdicts — medians decide, growth blocks.
+
+Unverifiable baselines (duplicate rows, non-positive figures, stored
+medians that do not recompute from kept samples) refuse instead of
+passing; the checked-in baseline is the gate CI checks and never
+rewrites.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
 
 import pytest
 
+from tools import c_compile_cost
 from tools.c_compile_cost import growth_report
 
+ROOT = Path(__file__).resolve().parents[1]
+BASELINE = ROOT / "tests" / "fixtures" / "c-compile-baseline.json"
+CI_YML = ROOT / ".github" / "workflows" / "ci.yml"
+MAKEFILE = ROOT / "Makefile"
 
-def _row(cpu: float, samples: list[float] | None = None) -> dict[str, object]:
+
+def _row(source: str, mode: str, cpu: float) -> dict[str, object]:
+    return {"source": source, "mode": mode, "cpu_seconds": cpu}
+
+
+def _sampled_row(cpu: float, samples: list[float] | None = None) -> dict[str, object]:
     row: dict[str, object] = {"source": "s.c", "mode": "-O2", "cpu_seconds": cpu}
     if samples is not None:
         row["cpu_samples_seconds"] = samples
@@ -15,31 +37,116 @@ def _row(cpu: float, samples: list[float] | None = None) -> dict[str, object]:
 def test_median_of_samples_decides_not_the_outlier() -> None:
     # One quantized/preempted compile in five samples must not move the
     # verdict: the median is the figure, samples recompute it.
-    current = _row(0.237, [0.29, 0.236, 0.237, 0.238, 0.234])
-    assert growth_report([current], [_row(0.237)]) == []
+    current = _sampled_row(0.237, [0.29, 0.236, 0.237, 0.238, 0.234])
+    assert growth_report([current], [_sampled_row(0.237)]) == []
 
 
 def test_planted_median_growth_fails_the_gate() -> None:
-    current = _row(0.31, [0.31, 0.31, 0.31, 0.31, 0.31])
-    problems = growth_report([current], [_row(0.237)])
+    current = _sampled_row(0.31, [0.31, 0.31, 0.31, 0.31, 0.31])
+    problems = growth_report([current], [_sampled_row(0.237)])
     assert len(problems) == 1 and problems[0].startswith("growth:")
 
 
 def test_max_growth_widens_the_budget() -> None:
-    current = _row(0.35)
-    assert growth_report([current], [_row(0.237)], max_growth=0.5) == []
+    current = _sampled_row(0.35)
+    assert growth_report([current], [_sampled_row(0.237)], max_growth=0.5) == []
 
 
 def test_zero_baseline_figure_refuses_instead_of_passing() -> None:
     with pytest.raises(ValueError, match="not positive"):
-        growth_report([_row(0.3)], [_row(0.0)])
+        growth_report([_sampled_row(0.3)], [_sampled_row(0.0)])
 
 
 def test_duplicate_baseline_row_refuses() -> None:
     with pytest.raises(ValueError, match="duplicate"):
-        growth_report([_row(0.3)], [_row(0.237), _row(0.237)])
+        growth_report([_sampled_row(0.3)], [_sampled_row(0.237), _sampled_row(0.237)])
 
 
 def test_tampered_median_refuses() -> None:
     with pytest.raises(ValueError, match="do not recompute"):
-        growth_report([_row(0.3)], [_row(0.1, [0.237, 0.237, 0.237])])
+        growth_report([_sampled_row(0.3)], [_sampled_row(0.1, [0.237, 0.237, 0.237])])
+
+
+class TestGrowthReport:
+    def test_blocks_growth_over_budget(self) -> None:
+        rows = [_row("src/x.c", "-O2", 10.0)]
+        baseline = [_row("src/x.c", "-O2", 1.0)]
+        problems = c_compile_cost.growth_report(rows, baseline)
+        assert problems == ["growth: src/x.c @ -O2 cpu 1.000s -> 10.000s (+900.0%)"]
+
+    def test_allows_growth_within_budget(self) -> None:
+        rows = [_row("src/x.c", "-O2", 1.2)]
+        baseline = [_row("src/x.c", "-O2", 1.0)]
+        assert c_compile_cost.growth_report(rows, baseline) == []
+
+    def test_custom_budget_is_honored(self) -> None:
+        rows = [_row("src/x.c", "-O2", 1.3)]
+        baseline = [_row("src/x.c", "-O2", 1.0)]
+        blocked = c_compile_cost.growth_report(rows, baseline)
+        allowed = c_compile_cost.growth_report(rows, baseline, max_growth=0.5)
+        assert [p.split(":", 1)[0] for p in blocked] == ["growth"]
+        assert allowed == []
+
+    def test_new_and_removed_are_listed_not_blocked(self) -> None:
+        rows = [_row("src/new.c", "-O0", 1.0)]
+        baseline = [_row("src/old.c", "-O0", 1.0)]
+        problems = c_compile_cost.growth_report(rows, baseline)
+        assert problems == [
+            "new: src/new.c @ -O0 (listed, not blocked)",
+            "removed: src/old.c @ -O0 (listed, not blocked)",
+        ]
+
+    def test_self_baseline_never_blocks_informative_only(self) -> None:
+        # A baseline written from the same run compares code to itself:
+        # no growth line can appear. The gate therefore checks against
+        # the checked-in fixture, never a same-run write (see CI pin).
+        rows = [_row("src/x.c", "-O2", 10.0)]
+        assert c_compile_cost.growth_report(rows, list(rows)) == []
+
+
+class TestCheckedInBaseline:
+    def test_baseline_covers_every_shipped_source_and_mode(self) -> None:
+        rows = json.loads(BASELINE.read_text(encoding="utf-8"))
+        shipped = {
+            (p.relative_to(ROOT).as_posix(), mode)
+            for p in c_compile_cost.shipped_sources()
+            for mode in ("-O0", "-O2")
+        }
+        recorded = {(row["source"], row["mode"]) for row in rows}
+        assert recorded == shipped
+        for row in rows:
+            assert row["cpu_seconds"] > 0
+            assert isinstance(row["object_bytes"], int)
+
+    def test_main_check_blocks_on_growth(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        baseline = tmp_path / "baseline.json"
+        baseline.write_text(json.dumps([_row("src/x.c", "-O2", 1.0)]), encoding="utf-8")
+        monkeypatch.setattr(c_compile_cost, "collect", lambda: [_row("src/x.c", "-O2", 10.0)])
+        monkeypatch.setattr(sys, "argv", ["c_compile_cost", "--check", str(baseline)])
+        assert c_compile_cost.main() == 1
+
+
+class TestCiWiring:
+    def test_ci_checks_checked_in_baseline_without_rewriting_it(self) -> None:
+        """CI must not write the baseline it then checks.
+
+        Writing ``build/c-compile-baseline.json`` from the PR's own code
+        and checking against it in the same run compares the code to
+        itself, so no growth can ever block. The lint job runs the
+        Makefile default, which checks the checked-in fixture.
+        """
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
+        step = next(s for s in job["steps"] if s["name"] == "C compile cost check")
+        run = step["run"]
+        assert run.count("make c-compile-cost") == 1
+        assert "--output" not in run
+        assert "C_COMPILE_BASELINE" not in run
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "C_COMPILE_BASELINE ?= tests/fixtures/c-compile-baseline.json" in text
+        recipe = text.split("\nc-compile-cost:", 1)[1].split("\nc-unoptimized-check:", 1)[0]
+        assert "--check" in recipe
+        assert "tests/fixtures/c-compile-baseline.json" in text

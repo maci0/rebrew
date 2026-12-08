@@ -271,7 +271,7 @@ help:
 		'  make c-optimized-check    # cc -O2 shipped-mode compile of every shipped C source, link+usage run of the unshare helper (warns and skips without cc/json-c)' \
 		'  make c-sanitizer-check  # ASan/UBSan compile of every shipped C source, usage run of the unshare helper (warns and skips without gcc/pkg-config/json-c)' \
 		'  make c-fast             # edit loop: -O0 compile (C_SRC=<file>|all) + link/usage smoke when the file is the shipped binary, then one test (default tests/test_unshare.py -k compiler_exit_125_preserved); installs nothing' \
-		'  make c-compile-cost      # per-source C compile CPU/wall at -O0/-O2 to a temp dir (JSON; prints growth vs build/c-compile-baseline.json)' \
+		'  make c-compile-cost      # per-source C compile CPU/wall at -O0/-O2 to a temp dir (JSON; gate vs tests/fixtures/c-compile-baseline.json; C_COMPILE_BASELINE= refreshes build/c-compile-baseline.json)' \
 		'  make mypy               # mypy (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
@@ -1495,20 +1495,27 @@ c-fast:
 
 # Per-source compile cost: median CPU (child rusage) + wall over 5
 # compiles at -O0 and -O2 to a temp dir (tools/c_compile_cost.py
-# installs nothing). Without a baseline it prints the table and
-# refreshes build/c-compile-baseline.json; with
-# C_COMPILE_BASELINE=<file> it fails on >25% median CPU growth per
-# source (new/removed sources listed only). Warns and skips without
+# installs nothing). The checked-in baseline
+# (tests/fixtures/c-compile-baseline.json, measured with the CI
+# runner's gcc) is the gate: CI checks against it and never rewrites
+# it, so a PR that grows compile cost cannot launder its own baseline
+# (writing then checking the same run compared the code to itself).
+# It fails on >25% median CPU growth per source; with
+# C_COMPILE_BASELINE= (empty) it instead refreshes
+# build/c-compile-baseline.json — commit that file into the fixture
+# for a reviewable baseline update. C_COMPILE_BASELINE=<file>
+# overrides the checked-in baseline. New/removed sources are listed
+# only. Warns and skips without
 # cc/pkg-config/json-c, like the other native gates.
-C_COMPILE_BASELINE ?=
+C_COMPILE_BASELINE ?= tests/fixtures/c-compile-baseline.json
 c-compile-cost: warn-resembl ensure-uv
 	@set -eu; \
 	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
 	    && pkg-config --exists json-c; then \
-	  mkdir -p build; \
 	  if [ -n "$(C_COMPILE_BASELINE)" ]; then \
 	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --check "$(C_COMPILE_BASELINE)"; \
 	  else \
+	    mkdir -p build; \
 	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --output build/c-compile-baseline.json; \
 	  fi; \
 	else \

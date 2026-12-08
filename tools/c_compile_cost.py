@@ -231,14 +231,14 @@ def main() -> int:
         return 2
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="emit one JSON document")
-    parser.add_argument("--check", type=Path, default=None, help="baseline JSON to compare against")
-    parser.add_argument("--output", type=Path, default=None, help="write rows JSON here")
     parser.add_argument(
         "--max-growth",
         type=float,
         default=0.25,
-        help="fail on median CPU growth over the baseline by more than this fraction (default 0.25)",
+        help="fractional CPU growth over the baseline that blocks (default 0.25)",
     )
+    parser.add_argument("--check", type=Path, default=None, help="baseline JSON to compare against")
+    parser.add_argument("--output", type=Path, default=None, help="write rows JSON here")
     args = parser.parse_args()
     if not math.isfinite(args.max_growth) or args.max_growth < 0:
         parser.error("--max-growth must be a finite non-negative fraction")

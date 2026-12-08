@@ -139,7 +139,6 @@ jobs:
         run: |
           set -euo pipefail
           make c-compile-cost
-          make c-compile-cost C_COMPILE_BASELINE=build/c-compile-baseline.json
       - name: Mypy type check
         shell: bash
         run: |
