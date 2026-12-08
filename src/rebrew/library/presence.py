@@ -123,10 +123,13 @@ def classify(
         # Exact integer cross-multiplication against the decimal threshold
         # the caller typed (0.85 -> 17/20): a float ``a / b >= 0.85`` can
         # round a just-below share up to the threshold at large counts.
-        gate = Fraction(min_ratio).limit_denominator(1_000_000)
+        # Cross-multiply in integers against the threshold's exact decimal
+        # value: float division can round a just-below share up to
+        # float(0.85) at huge denominators.
+        ratio = Fraction(str(min_ratio))
         present = (
             fixed_matched >= min_fixed
-            and fixed_matched * gate.denominator >= fixed_total * gate.numerator
+            and fixed_matched * ratio.denominator >= ratio.numerator * fixed_total
         )
         clearly_absent = fixed_matched * 2 < fixed_total
     else:

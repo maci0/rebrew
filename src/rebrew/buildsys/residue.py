@@ -305,11 +305,12 @@ def layout_map_gate_note(cover: tuple[int, int, int, int]) -> str | None:
             "WARNING: layout package has no .text layout-map entries; "
             "position alignment was not measured"
         )
-    frac = (op_ok + call_ok) / map_total
-    if (op_ok + call_ok) * MIN_LAYOUT_MAP_COVERAGE.denominator >= (
-        map_total * MIN_LAYOUT_MAP_COVERAGE.numerator
-    ):
+    ok = op_ok + call_ok
+    # Exact integer gate, matching postlink.check_text_alignment: a float
+    # share a hair below the floor must not round up to passing.
+    if ok * MIN_LAYOUT_MAP_COVERAGE.denominator >= MIN_LAYOUT_MAP_COVERAGE.numerator * map_total:
         return None
+    frac = ok / map_total
     return (
         f"WARNING: layout-map coverage {100 * frac:.2f}% below gate; "
         "fixers rewrite by fixed offset — output is intermediate, not runnable."

@@ -38,6 +38,7 @@ the defaults do not add empty keys to a serialized error.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, override
@@ -138,6 +139,11 @@ def _json_safe(value: Any, _seen: frozenset[int] = frozenset()) -> Any:
     fields are caller-constructed, so a self-referential one must still
     serialize.
     """
+    # JSON cannot represent inf/nan, and every dumps here forbids them
+    # (allow_nan=False): a non-finite field reads as absent (None), like
+    # the unmeasured values the rest of the codebase maps to None/0.0.
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     if isinstance(value, PurePath):
         return str(value)
     if isinstance(value, Mapping):

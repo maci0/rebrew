@@ -734,6 +734,8 @@ FIXER_ORDER: tuple[str, ...] = ("imports", "data", "pe-metadata")
 #: Exact decimal gate (9/10), not the float ``0.9``: callers cross-multiply
 #: ``ok * denominator >= total * numerator`` in integers, so a coverage one
 #: entry below the floor can never round up to it in binary floating point.
+# Exact fraction, not the float 0.9: gate compares cross-multiply in
+# integers, so a share a hair below 9/10 can never round up to the floor.
 MIN_LAYOUT_MAP_COVERAGE = Fraction(9, 10)
 
 
@@ -803,9 +805,11 @@ def check_text_alignment(built: bytes, meta: LayoutMetadata, info_b: BinaryInfo)
     if total == 0:
         return
     ok = op_ok + call_ok
-    coverage = ok / total
-    if ok * MIN_LAYOUT_MAP_COVERAGE.denominator >= total * MIN_LAYOUT_MAP_COVERAGE.numerator:
+    # Exact integer cross-multiplication: ok/total in float can round a
+    # just-below-9/10 share up to the floor at huge map sizes.
+    if ok * MIN_LAYOUT_MAP_COVERAGE.denominator >= MIN_LAYOUT_MAP_COVERAGE.numerator * total:
         return
+    coverage = ok / total
 
     text_b = _built_section(info_b, ".text")
     text_m = _meta_section(meta, ".text")

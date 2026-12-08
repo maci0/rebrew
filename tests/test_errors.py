@@ -311,6 +311,19 @@ class TestSerializationRoundTrip:
         # describes the raised one). Both name the same sources.
         assert [str(f) for f in rebuilt.files] == ["src/a.c", "src/b.c"]
 
+    def test_a_nonfinite_float_field_serializes_as_absent(self) -> None:
+        """``to_dict`` is JSON-safe: inf/nan (unrepresentable in JSON) read
+        as ``None`` so a strict ``allow_nan=False`` dumps cannot raise."""
+        from rebrew.compiler.recompile_client import RecompileError
+
+        original = RecompileError(
+            "throttled", kind="http", retry_after=float("inf"), error_code="slow_down"
+        )
+        payload = original.to_dict()
+
+        assert payload["retry_after"] is None
+        assert json.dumps(payload, allow_nan=False)
+
     def test_a_registry_conflict_keeps_its_origin(self) -> None:
         from rebrew.registry import RegistryError
 
