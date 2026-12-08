@@ -58,7 +58,7 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 DATABASE_FILENAME = "rebrew-metadata.sqlite3"
-_SCHEMA_VERSION = 7
+_SCHEMA_VERSION = 8
 #: Canonical-key CHECK on ``path``: exactly the shape the writer emits
 #: (``Path.relative_to(root).as_posix()``) and the isolated-database reader
 #: already enforces — nonempty, relative, no empty/``.``/``..`` segment.
@@ -95,21 +95,35 @@ _PATH_CHECK = _V4_PATH_CHECK + " AND substr(path, -2) <> '/.' AND substr(path, -
 _PATH_TYPE_CHECK = f"typeof(path) = 'text' AND instr(path, char(0)) = 0 AND ({_PATH_CHECK})"
 _REVISION_TYPE_CHECK = "typeof(revision) = 'integer' AND revision > 0"
 _CONTENT_TYPE_CHECK = "typeof(content) = 'text'"
-#: The one DDL this store creates.  ``_check_schema`` compares the stored
-#: ``CREATE TABLE`` against it so a database whose table was hand-altered to
-#: drop the primary key or the revision check is rejected instead of being
-#: trusted — ``user_version`` alone cannot tell those apart.  The integer
-#: primary key makes SQLite pick a rowid alias (the ``UNIQUE`` on ``path``
-#: still gets ``sqlite_autoindex_metadata_documents_1``), so the
-#: no-extra-indexes clause of ``_check_schema`` can stay narrowly pinned to
-#: that autoindex plus the path-tail indexes below; ``path`` keeps a UNIQUE
-#: constraint and every column keeps its NOT NULL/CHECK, so the store's own
-#: access by ``path`` still resolves on an index.
+_SHA256_TYPE_CHECK = (
+    "content_sha256 IS NULL OR (typeof(content_sha256) = 'text' AND length(content_sha256) = 64)"
+)
+#: The one DDL this store creates (schema v8).  ``content_sha256`` sits BEFORE
+#: ``content`` so SQLite stores the 64-byte hash inline in the B-tree leaf page
+#: instead of walking overflow pages of multi-megabyte TOML payloads during
+#: ``digest()``, ``_read_named_digests()``, and no-op ``write_text()`` checks.
 _EXPECTED_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
     f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
+    f"content_sha256 TEXT DEFAULT NULL CHECK ({_SHA256_TYPE_CHECK}), "
     f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
+)
+#: DDL of schema v6/v7 (before inline ``content_sha256``).
+_V6_DDL = (
+    "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
+    f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
+    f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
+    f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
+)
+#: Invalidate cached ``content_sha256`` when external SQL updates ``content``
+#: without updating ``content_sha256``.
+_SHA256_TRIGGER_NAME = "metadata_documents_invalidate_sha256"
+_SHA256_TRIGGER_DDL = (
+    "CREATE TRIGGER metadata_documents_invalidate_sha256 "
+    "AFTER UPDATE OF content ON metadata_documents "
+    "WHEN NEW.content_sha256 IS OLD.content_sha256 "
+    "BEGIN UPDATE metadata_documents SET content_sha256 = NULL WHERE id = NEW.id; END"
 )
 #: DDL of schema v5 (the canonical-key CHECK without the type guards).  A
 #: v5 database whose rows all carry the declared types — every row this
@@ -182,15 +196,15 @@ _ROOT_INDEX_DDL = (
 _ROOT_INDEX_NAME = "metadata_documents_path_root"
 _NAMED_DIGESTS_SQL = {
     17: (
-        "SELECT path, content FROM metadata_documents "
+        "SELECT path, content_sha256 FROM metadata_documents "
         "WHERE path = ? OR substr(path, -17) = ? ORDER BY path"
     ),
     18: (
-        "SELECT path, content FROM metadata_documents "
+        "SELECT path, content_sha256 FROM metadata_documents "
         "WHERE path = ? OR substr(path, -18) = ? ORDER BY path"
     ),
     22: (
-        "SELECT path, content FROM metadata_documents "
+        "SELECT path, content_sha256 FROM metadata_documents "
         "WHERE path = ? OR substr(path, -22) = ? ORDER BY path"
     ),
 }
@@ -207,7 +221,12 @@ _CONNECTIONS = threading.local()
 
 
 _BACKUP_TABLES = frozenset(
-    {"metadata_documents_v3", "metadata_documents_v4", "metadata_documents_v5"}
+    {
+        "metadata_documents_v3",
+        "metadata_documents_v4",
+        "metadata_documents_v5",
+        "metadata_documents_v7",
+    }
 )
 
 
@@ -217,6 +236,7 @@ def _allowed_schema_objects() -> set[tuple[str, str]]:
         *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
         ("index", _ROOT_INDEX_NAME),
         ("index", "sqlite_autoindex_metadata_documents_1"),
+        ("trigger", _SHA256_TRIGGER_NAME),
     }
 
 
@@ -266,7 +286,28 @@ def _check_database_schema(
     expected[_ROOT_INDEX_NAME] = _ROOT_INDEX_DDL
     if any(indexes.get(name) != ddl for name, ddl in expected.items()):
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
+    trigger = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
+        (_SHA256_TRIGGER_NAME,),
+    ).fetchone()
+    if trigger is None or " ".join(str(trigger[0]).split()) != _SHA256_TRIGGER_DDL:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     return True
+
+
+def _backfill_content_sha256(connection: sqlite3.Connection) -> None:
+    """Populate inline ``content_sha256`` for rows migrated from older schemas."""
+    updates = [
+        (hashlib.sha256(str(content).encode("utf-8")).hexdigest(), int(row_id))
+        for row_id, content in connection.execute(
+            "SELECT id, content FROM metadata_documents WHERE content_sha256 IS NULL"
+        ).fetchall()
+    ]
+    if updates:
+        connection.executemany(
+            "UPDATE metadata_documents SET content_sha256 = ? WHERE id = ?",
+            updates,
+        )
 
 
 def _migrate_legacy_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -301,9 +342,11 @@ def _migrate_legacy_schema(connection: sqlite3.Connection, location: Path) -> No
     if drifted is not None:
         raise MetadataStorageError(f"{location}: legacy metadata migration dropped {drifted[0]!r}")
     connection.execute("DROP TABLE metadata_documents_legacy")
+    _backfill_content_sha256(connection)
     for ddl in _INDEX_DDLS:
         connection.execute(ddl)
     connection.execute(_ROOT_INDEX_DDL)
+    connection.execute(_SHA256_TRIGGER_DDL)
     connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
     # A legacy database may carry stray indexes from the old UNIQUE/PK; the
     # rebuild above drops them with the old table, so only the new
@@ -456,7 +499,7 @@ def _upgrade_v5_schema(connection: sqlite3.Connection, location: Path) -> None:
         location,
         from_version=5,
         from_ddl=_V5_DDL,
-        to_ddl=_EXPECTED_DDL,
+        to_ddl=_V6_DDL,
         backup_table="metadata_documents_v5",
         stamp_version_first=True,
     )
@@ -464,19 +507,11 @@ def _upgrade_v5_schema(connection: sqlite3.Connection, location: Path) -> None:
 
 
 def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Add the root-level partial index to a schema-v6 database.
-
-    Runs inside the caller's ``BEGIN IMMEDIATE`` transaction.  The v6 table
-    DDL is the current DDL (v7 changes only the index set), so eligibility
-    is the exact current table DDL, the exact tail indexes, and no other
-    object; anything else is rejected rather than trusted.  The partial
-    index is created last, then the version is stamped and the object set
-    re-checked, so a v6 database lands directly on v7.
-    """
+    """Add the root-level partial index to a schema-v6 database, then upgrade to v8."""
     row = connection.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
     ).fetchone()
-    if row is None or " ".join(str(row[0]).split()) != _EXPECTED_DDL:
+    if row is None or " ".join(str(row[0]).split()) != _V6_DDL:
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
     objects = connection.execute(
         "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
@@ -498,8 +533,51 @@ def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
     if any(indexes.get(name) != ddl for name, ddl in expected.items()):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
     connection.execute(_ROOT_INDEX_DDL)
+    connection.execute("PRAGMA user_version = 7")
+    _upgrade_v7_schema(connection, location)
+
+
+def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Rebuild a schema-v7 database under schema v8 with inline ``content_sha256``."""
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
+    ).fetchone()
+    if row is None or " ".join(str(row[0]).split()) != _V6_DDL:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 7")
+    objects = connection.execute(
+        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
+    ).fetchall()
+    allowed_v7 = {
+        ("table", "metadata_documents"),
+        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
+        ("index", _ROOT_INDEX_NAME),
+        ("index", "sqlite_autoindex_metadata_documents_1"),
+    }
+    if [obj for obj in objects if obj not in allowed_v7]:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 7")
+    indexes = {
+        str(name): " ".join(str(sql).split())
+        for name, sql in connection.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type='index'"
+        ).fetchall()
+    }
+    expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
+    expected[_ROOT_INDEX_NAME] = _ROOT_INDEX_DDL
+    if any(indexes.get(name) != ddl for name, ddl in expected.items()):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 7")
+    _rebuild_metadata_schema(
+        connection,
+        location,
+        from_version=7,
+        from_ddl=_V6_DDL,
+        to_ddl=_EXPECTED_DDL,
+        backup_table="metadata_documents_v7",
+    )
+    _backfill_content_sha256(connection)
+    connection.execute(_ROOT_INDEX_DDL)
+    connection.execute(_SHA256_TRIGGER_DDL)
     connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-    _reject_extra_schema_objects(connection, location, 6)
+    _reject_extra_schema_objects(connection, location, 7)
 
 
 def _has_upgradable_schema(location: Path, version: int, ddl: str) -> bool:
@@ -532,13 +610,7 @@ def _is_upgradable_v5(location: Path) -> bool:
 
 
 def _is_upgradable_v6(location: Path) -> bool:
-    """Whether *location* is a schema-v6 database eligible for the v7 index.
-
-    The v6 object set is the current set minus the root partial index, so
-    ``_has_upgradable_schema`` (which allows the current set) cannot be
-    reused: a v6 database already carrying ``metadata_documents_path_root``
-    with a drifted definition must be rejected, not silently stamped v7.
-    """
+    """Whether *location* is a schema-v6 database eligible for the v7->v8 upgrade."""
     try:
         with contextlib.closing(
             sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
@@ -548,7 +620,7 @@ def _is_upgradable_v6(location: Path) -> bool:
             row = connection.execute(
                 "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
             ).fetchone()
-            if row is None or " ".join(str(row[0]).split()) != _EXPECTED_DDL:
+            if row is None or " ".join(str(row[0]).split()) != _V6_DDL:
                 return False
             objects = connection.execute(
                 "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
@@ -570,6 +642,44 @@ def _is_upgradable_v6(location: Path) -> bool:
             return all(indexes.get(name) == ddl for name, ddl in expected.items())
     except sqlite3.Error as exc:
         logger.warning("metadata schema probe failed for %s (v6): %s", location, exc)
+        return False
+
+
+def _is_upgradable_v7(location: Path) -> bool:
+    """Whether *location* is a schema-v7 database eligible for the v8 rebuild."""
+    try:
+        with contextlib.closing(
+            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
+        ) as connection:
+            if connection.execute("PRAGMA user_version").fetchone()[0] != 7:
+                return False
+            row = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
+            ).fetchone()
+            if row is None or " ".join(str(row[0]).split()) != _V6_DDL:
+                return False
+            objects = connection.execute(
+                "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
+            ).fetchall()
+            allowed_v7 = {
+                ("table", "metadata_documents"),
+                *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
+                ("index", _ROOT_INDEX_NAME),
+                ("index", "sqlite_autoindex_metadata_documents_1"),
+            }
+            if [obj for obj in objects if obj not in allowed_v7]:
+                return False
+            indexes = {
+                str(name): " ".join(str(sql).split())
+                for name, sql in connection.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type='index'"
+                ).fetchall()
+            }
+            expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
+            expected[_ROOT_INDEX_NAME] = _ROOT_INDEX_DDL
+            return all(indexes.get(name) == ddl for name, ddl in expected.items())
+    except sqlite3.Error as exc:
+        logger.warning("metadata schema probe failed for %s (v7): %s", location, exc)
         return False
 
 
@@ -799,6 +909,7 @@ class SqliteStore:
                     or _is_upgradable_v4(self.location)
                     or _is_upgradable_v5(self.location)
                     or _is_upgradable_v6(self.location)
+                    or _is_upgradable_v7(self.location)
                 ):
                     raise
                 with self.transaction():
@@ -922,26 +1033,28 @@ class SqliteStore:
             rows = connection.execute(
                 _NAMED_DIGESTS_SQL[len(name) + 1],
                 (name, "/" + name),
-            )
+            ).fetchall()
         else:
-            # No tail index for this length, but keep the exact suffix
-            # predicate: ``LIKE '%/' || name`` is ASCII case-insensitive and
-            # treats ``%``/``_`` in *name* as wildcards, leaking decoy
-            # documents (``weirdXname.toml``, ``WEIRD_NAME.TOML``) into the
-            # digest token.  Length and suffix are both bound parameters
-            # (``substr`` takes the length as an ordinary expression), so
-            # no SQL text is built from the name.
             rows = connection.execute(
-                "SELECT path, content FROM metadata_documents "
+                "SELECT path, content_sha256 FROM metadata_documents "
                 "WHERE path = ? OR substr(path, -(length(?)+1)) = ? ORDER BY path",
                 (name, name, "/" + name),
-            )
-        # Stream: hash each row as it arrives instead of fetchall() holding
-        # every matching document body in memory at once.  Same digests/order.
-        return tuple(
-            (str(path), hashlib.sha256(str(content).encode("utf-8")).hexdigest())
-            for path, content in rows
-        )
+            ).fetchall()
+        result: list[tuple[str, str]] = []
+        for path, sha in rows:
+            path_str = str(path)
+            if isinstance(sha, str) and len(sha) == 64:
+                result.append((path_str, sha))
+            else:
+                content_row = connection.execute(
+                    "SELECT content FROM metadata_documents WHERE path = ?",
+                    (path_str,),
+                ).fetchone()
+                if content_row is not None:
+                    result.append(
+                        (path_str, hashlib.sha256(str(content_row[0]).encode("utf-8")).hexdigest())
+                    )
+        return tuple(result)
 
     def text(self) -> str | None:
         """The stored document text; None when absent."""
@@ -950,13 +1063,24 @@ class SqliteStore:
 
     def write_text(self, content: str) -> None:
         """Replace a document with rendered text, advancing its revision only on change."""
+        sha = hashlib.sha256(content.encode("utf-8")).hexdigest()
         with self.transaction():
             connection = _connections()[self.location]
+            existing = connection.execute(
+                "SELECT content_sha256 FROM metadata_documents WHERE path = ?",
+                (self.key,),
+            ).fetchone()
+            if existing is not None and existing[0] == sha:
+                return
             connection.execute(
-                "INSERT INTO metadata_documents(path, content, revision) VALUES (?, ?, 1) "
-                "ON CONFLICT(path) DO UPDATE SET content=excluded.content, revision=revision+1 "
-                "WHERE metadata_documents.content != excluded.content",
-                (self.key, content),
+                "INSERT INTO metadata_documents(path, revision, content_sha256, content) "
+                "VALUES (?, 1, ?, ?) "
+                "ON CONFLICT(path) DO UPDATE SET "
+                "content_sha256=excluded.content_sha256, "
+                "content=excluded.content, "
+                "revision=CASE WHEN metadata_documents.content != excluded.content "
+                "THEN revision+1 ELSE revision END",
+                (self.key, sha, content),
             )
 
     def exists(self) -> bool:
@@ -1031,6 +1155,23 @@ class SqliteStore:
         row = self._row()
         return row[0].encode("utf-8") if row else None
 
+    def _read_digest_from(self, connection: sqlite3.Connection) -> str | None:
+        row = connection.execute(
+            "SELECT content_sha256 FROM metadata_documents WHERE path = ?", (self.key,)
+        ).fetchone()
+        if row is None:
+            return None
+        if isinstance(row[0], str) and len(row[0]) == 64:
+            return row[0]
+        content_row = connection.execute(
+            "SELECT content FROM metadata_documents WHERE path = ?", (self.key,)
+        ).fetchone()
+        if content_row is None:
+            return None
+        if not isinstance(content_row[0], str):
+            raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
+        return hashlib.sha256(content_row[0].encode("utf-8")).hexdigest()
+
     def digest(self) -> str | None:
         """Hash the logical document used by reviewed edits."""
         with self._reader() as (connection, stat, cache):
@@ -1048,25 +1189,10 @@ class SqliteStore:
                 cached = cache_map.get(cache_key)
                 if cached is not None and cached[0] == version:
                     return cast("str | None", cached[1])
-                row = connection.execute(
-                    "SELECT content FROM metadata_documents WHERE path = ?", (self.key,)
-                ).fetchone()
-                if row is None:
-                    result: str | None = None
-                elif not isinstance(row[0], str):
-                    raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
-                else:
-                    result = hashlib.sha256(row[0].encode("utf-8")).hexdigest()
+                result = self._read_digest_from(connection)
                 cache_map[cache_key] = (version, result)
                 return result
-            row = connection.execute(
-                "SELECT content FROM metadata_documents WHERE path = ?", (self.key,)
-            ).fetchone()
-            if row is None:
-                return None
-            if not isinstance(row[0], str):
-                raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
-            return hashlib.sha256(row[0].encode("utf-8")).hexdigest()
+            return self._read_digest_from(connection)
 
     @contextlib.contextmanager
     def transaction(self) -> Generator[None]:
@@ -1110,6 +1236,7 @@ class SqliteStore:
                         for ddl in _INDEX_DDLS:
                             connection.execute(ddl)
                         connection.execute(_ROOT_INDEX_DDL)
+                        connection.execute(_SHA256_TRIGGER_DDL)
                         connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
                     elif version == 1:
                         row = connection.execute(
@@ -1131,6 +1258,8 @@ class SqliteStore:
                         _upgrade_v5_schema(connection, self.location)
                     elif version == 6:
                         _upgrade_v6_schema(connection, self.location)
+                    elif version == 7:
+                        _upgrade_v7_schema(connection, self.location)
                     self._check_schema(connection)
                     connections[self.location] = connection
                     try:

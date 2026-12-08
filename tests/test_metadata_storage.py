@@ -228,7 +228,7 @@ class TestBackendContract:
             # The v2 upgrade chains through v3/v4/v5 to the current (v6) DDL,
             # which only stores ``user_version`` and the table DDL — the
             # path tail indexes are present either way.
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
             indexes = {
                 name
                 for (name,) in connection.execute(
@@ -271,7 +271,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
 
     def test_v3_schema_with_noncanonical_key_is_rejected_not_rebuilt(self, tmp_path: Path) -> None:
         # A v3 database already holding a row the current CHECK forbids
@@ -326,7 +326,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
 
     def test_v4_schema_with_trailing_segment_key_is_rejected_not_rebuilt(
         self, tmp_path: Path
@@ -386,7 +386,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
             ddl = " ".join(
                 connection.execute(
                     "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
@@ -398,11 +398,7 @@ class TestBackendContract:
         assert "typeof(revision) = 'integer'" in ddl
 
     def test_v6_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
-        # Schema v7 adds only the root-level partial index over the v6
-        # table DDL, so a v6 database upgrades by CREATE INDEX (no copy),
-        # keeps every row, and the root listing is served by the partial
-        # index instead of scanning every nested row.
-        from rebrew.metadata.sqlite import _EXPECTED_DDL, _INDEX_DDLS, _is_upgradable_v6
+        from rebrew.metadata.sqlite import _INDEX_DDLS, _V6_DDL, _is_upgradable_v6
 
         path = tmp_path / DATABASE_FILENAME
         rows = (
@@ -411,7 +407,7 @@ class TestBackendContract:
         )
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA user_version = 6")
-            connection.execute(_EXPECTED_DDL)
+            connection.execute(_V6_DDL)
             for ddl in _INDEX_DDLS:
                 connection.execute(ddl)
             connection.executemany(
@@ -426,7 +422,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
             plan = " ".join(
                 row[-1]
                 for row in connection.execute(
@@ -435,6 +431,57 @@ class TestBackendContract:
                 )
             )
         assert "metadata_documents_path_root" in plan
+
+    def test_v7_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
+        import hashlib
+
+        from rebrew.metadata.sqlite import (
+            _INDEX_DDLS,
+            _ROOT_INDEX_DDL,
+            _V6_DDL,
+            _is_upgradable_v7,
+        )
+
+        path = tmp_path / DATABASE_FILENAME
+        rows = (
+            ("rebrew-functions.toml", 3, "format = 3\n"),
+            ("src/rebrew-data.toml", 1, "format = 2\n"),
+        )
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 7")
+            connection.execute(_V6_DDL)
+            for ddl in _INDEX_DDLS:
+                connection.execute(ddl)
+            connection.execute(_ROOT_INDEX_DDL)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                rows,
+            )
+        assert _is_upgradable_v7(path)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        assert store.digest() == hashlib.sha256(b"format = 3\n").hexdigest()
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            kept = connection.execute(
+                "SELECT path, revision, content FROM metadata_documents ORDER BY path"
+            ).fetchall()
+            assert kept == sorted(rows)
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+            shas = dict(
+                connection.execute("SELECT path, content_sha256 FROM metadata_documents").fetchall()
+            )
+        assert shas["rebrew-functions.toml"] == hashlib.sha256(b"format = 3\n").hexdigest()
+        # External raw UPDATE must invalidate content_sha256 via trigger so digest() stays fresh.
+        path.chmod(0o644)
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "UPDATE metadata_documents SET content = 'format = 3\n# edited\n' "
+                "WHERE path = 'rebrew-functions.toml'"
+            )
+            invalidated = connection.execute(
+                "SELECT content_sha256 FROM metadata_documents WHERE path = 'rebrew-functions.toml'"
+            ).fetchone()[0]
+        assert invalidated is None
+        assert store.digest() == hashlib.sha256(b"format = 3\n# edited\n").hexdigest()
 
     @pytest.mark.parametrize(
         "row",
@@ -883,7 +930,7 @@ class TestReadingSession:
             assert connection is not None
 
             def trace(sql: str) -> None:
-                if sql.startswith("SELECT path, content FROM metadata_documents"):
+                if sql.startswith("SELECT path, content_sha256 FROM metadata_documents"):
                     scans.append(sql)
 
             connection.set_trace_callback(trace)
