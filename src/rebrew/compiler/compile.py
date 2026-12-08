@@ -1652,8 +1652,8 @@ def remote_installed_compilers(cfg: ProjectConfig) -> frozenset[str] | None:
     )
     if isinstance(client, tuple):
         return None  # the compile reports the misconfigured job transport
-    concurrency = int(getattr(cfg, "recompile_concurrency", DEFAULT_RECOMPILE_CONCURRENCY))
     try:
+        concurrency = int(getattr(cfg, "recompile_concurrency", DEFAULT_RECOMPILE_CONCURRENCY))
         with _service_gate_scope(url, concurrency) as gate, gate.attempt(deadline, time.sleep):
             return installed_compilers(url, client=client)
     except RecompileError as exc:
@@ -1804,13 +1804,23 @@ def _compile_via_recompile(
         client = job
     else:
         client = _shared_recompile_client(timeout)
-    # An attempt may start only while a whole request still fits before the call's deadline.
-    called_by = call_deadline()
-    remote = current_remote_compiles()
     waited_from = time.monotonic()
     outcome: RemoteOutcome = "free"
-    call = None if remote is None else remote.begin()
+    call = None
+    remote = None
+    called_by = None
     try:
+        # Deadline/ledger resolution belongs inside the guarded body: each
+        # raises on a poisoned environment or a full/closed ledger, and the
+        # ``finally`` below must still release the client hold (a job client
+        # close, a shared client's in-flight slot) instead of stranding it
+        # per failure in a long-lived worker.
+        # An attempt may start only while a whole request still fits before
+        # the call's deadline.
+        called_by = call_deadline()
+        remote = current_remote_compiles()
+        if remote is not None:
+            call = remote.begin()
         concurrency = int(getattr(cfg, "recompile_concurrency", DEFAULT_RECOMPILE_CONCURRENCY))
         with _service_gate_scope(url, concurrency) as gate:
             res = compile_source(
