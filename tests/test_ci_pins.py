@@ -3959,6 +3959,24 @@ unshare() {
             "ruff-config must run both commands the lint job runs, on the config itself"
         )
 
+    def test_ruff_hooks_cover_pyi_stubs(self) -> None:
+        """A stub-only edit must reach ruff locally, not only in CI.
+
+        identify tags ``.pyi`` files ``pyi``, not ``python``, so
+        ``types: [python]`` never passed one to either ruff hook;
+        ``ruff check .`` in CI's ``make lint`` reads stubs, so a broken
+        stub passed every local hook and failed only after push.
+        ``types_or`` is required: ``types: [python, pyi]`` would demand
+        both tags on one file (no file qualifies) and skip everything.
+        """
+        import yaml
+
+        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        hooks = {h["id"]: h for r in config["repos"] for h in r["hooks"]}
+        for hook_id in ("ruff-check", "ruff-format"):
+            assert hooks[hook_id].get("types_or") == ["python", "pyi"], hook_id
+            assert "types" not in hooks[hook_id], hook_id
+
     def test_shellcheck_hook_is_installed_before_it_runs(self) -> None:
         """The hook exits 0 without shellcheck, so CI must install it or the gate is silent."""
         text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
@@ -4310,12 +4328,14 @@ unshare() {
         hook = hooks["clang-config"]
         assert "make --no-print-directory clang-format-check" in hook["entry"]
         assert "make --no-print-directory clang-tidy-check" in hook["entry"]
-        # Shipped .c edits trigger the hook too: the shipped C sources
-        # are in the files list, and both gates derive their set from
-        # `find src -name '*.c'`, so a C edit reformatting or breaking
-        # its own file must not pass every local hook while only CI's
-        # lint job catches it after push.
-        assert hook["files"] == r"^(\.(clang-format|clang-tidy)|src/.*\.c)$", hook["files"]
+        # Shipped .c/.h edits trigger the hook too: the shipped C
+        # sources are in the files list, and both gates derive their
+        # set from `find src -name '*.c'`, so a C edit reformatting or
+        # breaking its own file must not pass every local hook while
+        # only CI's lint job catches it after push. Headers match too:
+        # clang-tidy reads the headers a shipped source includes, so a
+        # header-only edit must re-judge the includers.
+        assert hook["files"] == r"^(\.(clang-format|clang-tidy)|src/.*\.(c|h))$", hook["files"]
         assert hook["pass_filenames"] is False
 
     def test_profiling_recipes_use_shipped_standard_mode(self) -> None:

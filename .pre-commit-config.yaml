@@ -100,7 +100,11 @@ repos:
           -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev ruff check
         language: system
-        types: [python]
+        # `types_or` (not `types`, which requires every listed tag on
+        # one file): identify tags stubs `pyi`, not `python`, but
+        # `ruff check .` (CI lint) reads them, so a stub-only edit must
+        # reach this hook instead of passing locally untouched.
+        types_or: [python, pyi]
 
       - id: ruff-format
         name: Ruff Format
@@ -122,7 +126,7 @@ repos:
           -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev ruff format
         language: system
-        types: [python]
+        types_or: [python, pyi]
 
       # pyproject.toml carries the [tool.ruff] and [tool.ruff.format]
       # config both hooks above read, but it is not a python file, so a
@@ -355,15 +359,17 @@ repos:
       # shipped C sources themselves, and the gates derive their set from
       # `find src -name '*.c'`, so a C edit that only reformatted its own
       # file (or broke tidy) passed every local hook while CI's lint job
-      # caught it after push. pass_filenames stays false: both targets
-      # re-derive the whole shipped set themselves.
+      # caught it after push. Headers match too: clang-tidy reads the
+      # headers a shipped source includes, so a header-only edit must
+      # re-judge the includers instead of triggering nothing. pass_filenames
+      # stays false: both targets re-derive the whole shipped set themselves.
       - id: clang-config
         name: Clang config (.clang-format/.clang-tidy) and shipped C
         entry: >-
           bash -c 'make --no-print-directory clang-format-check && make --no-print-directory clang-tidy-check' --
         language: system
         pass_filenames: false
-        files: ^(\.(clang-format|clang-tidy)|src/.*\.c)$
+        files: ^(\.(clang-format|clang-tidy)|src/.*\.(c|h))$
 
       - id: validate-skill-commands
         name: Validate SKILL.md command lines
