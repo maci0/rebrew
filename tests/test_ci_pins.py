@@ -6519,6 +6519,19 @@ class TestBenchBuildModeGate:
     # though an earlier ``-O2`` stands on the line.
     _C_ANY_MODE = re.compile(r"(?:^|[\s'\"])-O(?:0|1|2|3|s|z|fast|g)?(?=[\s'\"]|$)")
     _C_SHIPPED_MODE = re.compile(r"(?:^|[\s'\"])-O2(?=[\s'\"]|$)")
+    # A command taking a figure: shell ``time``, ``perf``, ``hyperfine``
+    # or the compiler's own ``-ftime-*`` report. Shared by the unix-C
+    # scan below and the MSVC/CMake timed-compile scan.
+    _TIMED = re.compile(
+        r"(?:^|[\s`;(]|command\s+)(?:\\?time(?:\s+-p)?\s+|/usr/bin/time(?:\s+-p)?\s+)"
+        r"|\bperf\s+(?:stat|record)\b|\bhyperfine\b|-ftime-(?:report|trace)"
+    )
+    # MSVC optimization tokens: the last one on the command wins, and
+    # whole-program optimization (``/GL``) or embedded debug info
+    # (``/Zi``/``/Z7``) changes the generated code like a wrong ``-O``.
+    _MSVC_OPT = re.compile(r"/(?:Od|Ox|O1|O2)(?=[\s\"']|$)")
+    _MSVC_SHIPPED_OPT = re.compile(r"/O2(?=[\s\"']|$)")
+    _MSVC_EXTRA_MODE = re.compile(r"/(?:GL|Zi|Z7)(?=[\s\"']|$)")
     # Explicit ``-O``/``-OO`` (also bundled, e.g. ``-iO``): a ``-[OO]\b``
     # shape never matches ``-OO`` (no boundary between the two O's), so
     # match any short-flag token carrying a capital O. Lowercase ``-o``
@@ -6570,6 +6583,46 @@ class TestBenchBuildModeGate:
         for lineno, line in joined:
             if line.lstrip().startswith("#"):
                 continue
+            # Timed MSVC/CMake compile: shipped mode is ``/O2`` /
+            # CMAKE_BUILD_TYPE=Release (``buildsys/cmake_tc`` defaults
+            # an omitted build type to Release). A timed ``cl /Od``,
+            # ``cmake --build … --config Debug`` or a
+            # ``REBREW_DEBUG_INFO=ON`` configure prices a build nobody
+            # ships, so such a figure cannot stand in for shipped-mode
+            # compile cost. Only a timed line counts, so the plain
+            # untimed recipes and prose stay clean.
+            if self._TIMED.search(line):
+                _cl = re.search(r"(?:\bcl(?:\.exe)?\b|build\s+driver\s+cl\b)", line)
+                _cmake = re.search(r"\bcmake\b[^|;&]*--build\b", line)
+                _msvc_line = False
+                if _cl is not None and re.search(r"\.c(?:pp)?\b", line[_cl.start() :]):
+                    _msvc_line = True
+                    _seg = line[_cl.start() :]
+                    _opts = list(self._MSVC_OPT.finditer(_seg))
+                    _shipped = list(self._MSVC_SHIPPED_OPT.finditer(_seg))
+                    if (
+                        not _opts
+                        or not _shipped
+                        or _opts[-1].start() != _shipped[-1].start()
+                        or self._MSVC_EXTRA_MODE.search(_seg)
+                    ):
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                        continue
+                if _cmake is not None:
+                    _msvc_line = True
+                    _config = re.search(r"--config(?:=|\s+)([A-Za-z]+)", line)
+                    _debug_info = re.search(r"REBREW_DEBUG_INFO\s*=\s*(ON|OFF)\b", line)
+                    if (_config is not None and _config.group(1) != "Release") or (
+                        _debug_info is not None and _debug_info.group(1) == "ON"
+                    ):
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                        continue
+                if _msvc_line:
+                    # A shipped-mode MSVC/CMake timed compile is a C
+                    # figure, never a unix-cc one: skip the cc scan
+                    # below instead of re-failing it for naming no
+                    # ``cc``/``gcc``/``clang`` driver.
+                    continue
             figure = self._FIGURE.search(line)
             if figure is None:
                 continue
@@ -6602,11 +6655,7 @@ class TestBenchBuildModeGate:
                 or re.search(r"\b(?:c-unoptimized-check|c-sanitizer-check)\b", line) is not None
             )
             if _is_c_line:
-                if re.search(
-                    r"(?:^|[\s`;(]|command\s+)(?:\\?time(?:\s+-p)?\s+|/usr/bin/time(?:\s+-p)?\s+)"
-                    r"|\bperf\s+(?:stat|record)\b|\bhyperfine\b|-ftime-(?:report|trace)",
-                    line,
-                ):
+                if self._TIMED.search(line):
                     # ``$(CC)``/``${CC}`` spell the compiler without a
                     # literal driver name: anchor the flag scan there
                     # too, so a timed wrong-mode ``$(CC) -O0`` fails
@@ -7027,6 +7076,37 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 4, offenders
+
+    def test_offenders_catch_timed_msvc_and_cmake_wrong_mode(self, tmp_path: Path) -> None:
+        # Shipped MSVC mode is /O2 / CMAKE_BUILD_TYPE=Release
+        # (buildsys/cmake_tc defaults an omitted type to Release): a
+        # timed cl /Od, a trailing /Od after /O2, /GL or /Zi, a
+        # --config Debug build, or a REBREW_DEBUG_INFO=ON configure
+        # prices a build nobody ships. The shipped spellings, an
+        # untimed Debug build, and prose stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time cl /Od src/rebrew/compiler/unshare_runner.c\n"
+            "time cl src/rebrew/compiler/unshare_runner.c\n"
+            "time cl /O2 /Od src/rebrew/compiler/unshare_runner.c\n"
+            "time cl /O2 /GL src/rebrew/compiler/unshare_runner.c\n"
+            "hyperfine 'cl /O2 /Zi src/rebrew/compiler/unshare_runner.c'\n"
+            "time rebrew build driver cl -- /Od x.c\n"
+            "time cmake --build build --config Debug\n"
+            "time cmake --build build --config RelWithDebInfo\n"
+            "time cmake -B build -DREBREW_DEBUG_INFO=ON && cmake --build build\n"
+            "time cl /Od /O2 src/rebrew/compiler/unshare_runner.c\n"
+            "time cl /O2 src/rebrew/compiler/unshare_runner.c\n"
+            "time rebrew build driver cl -- /O2 x.c\n"
+            "time cmake --build build --config Release\n"
+            "time cmake --build build\n"
+            "time cmake -B build -DREBREW_DEBUG_INFO=OFF && cmake --build build\n"
+            "cmake --build build --config Debug\n"
+            "the compile ran unoptimized at /Od (prose, no figure)\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 9, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
