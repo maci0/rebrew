@@ -393,7 +393,8 @@ def test_omf16_failure_falls_through_to_objconv(monkeypatch) -> None:
         assert code == bytes.fromhex("9a 00 00 00 00 03 06 00 00 cb")
         assert relocs is not None
         assert sorted(relocs) == [1, 3, 7]
-        assert [r.offset for r in records] == [1, 3, 7], records
+        # objconv builds differ in relocation table order.
+        assert sorted(r.offset for r in records) == [1, 3, 7], records
 
 
 def test_omf_to_coff_failed_conversion_raises(monkeypatch, tmp_path: Path) -> None:

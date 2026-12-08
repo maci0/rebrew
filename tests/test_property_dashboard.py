@@ -321,14 +321,14 @@ class TestContentNegotiation:
     def test_parsed_weights_are_bounded(self, header: str) -> None:  # type: ignore[misc]
         accepted = _parse_accept_encoding(header)
         for coding, weight in accepted.items():
-            assert coding in ("gzip", "zstd", "*")
+            assert coding in ("gzip", "br", "zstd", "*")
             assert 0.0 <= weight <= 1.0
 
     @given(header=_HEADER_TEXT)
     @settings(max_examples=300)
     def test_negotiate_returns_a_supported_coding(self, header: str) -> None:  # type: ignore[misc]
         encoding = _negotiate_encoding(header)
-        assert encoding in (None, "zstd", "gzip")
+        assert encoding in (None, "zstd", "br", "gzip")
         if encoding is not None:
             # A coding the client refused (q=0) must never be chosen.
             assert _encoding_q(_parse_accept_encoding(header), encoding) > 0
