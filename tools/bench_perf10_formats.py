@@ -418,7 +418,11 @@ def main() -> int:
         print(json.dumps(report, indent=2, allow_nan=False))
     else:
         for name, w in results.items():
-            suffix = f"  {w['speedup']:.2f}x" if "speedup" in w else ""
+            suffix = (
+                f"  {w['speedup']:.2f}x"
+                if "speedup" in w
+                else ("  inconclusive" if w.get("verdict") == "inconclusive" else "")
+            )
             print(
                 f"{name:18s} cpu {w['cpu_median_seconds'] * 1e3:9.2f} ms/sample"
                 f"  wall {w['wall_median_seconds'] * 1e3:9.2f} ms/sample  [{BUILD_MODE}]{suffix}"

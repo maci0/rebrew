@@ -459,7 +459,11 @@ def main() -> int:
         sys.stdout.write("\n")
     else:
         for name, row in report["workloads"].items():
-            suffix = f"  {row['speedup']:.2f}x" if "speedup" in row else ""
+            suffix = (
+                f"  {row['speedup']:.2f}x"
+                if "speedup" in row
+                else ("  inconclusive" if row.get("verdict") == "inconclusive" else "")
+            )
             print(
                 f"{name:34s} cpu {row['cpu_seconds_median'] * 1000:9.2f} ms"
                 f"  wall {row['wall_seconds_median'] * 1000:9.2f} ms  [{BUILD_MODE}]{suffix}"

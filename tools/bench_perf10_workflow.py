@@ -592,7 +592,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(document, indent=2, allow_nan=False))
     else:
         for name, r in results.items():
-            suffix = f"  {r['speedup']:.2f}x" if "speedup" in r else ""
+            suffix = (
+                f"  {r['speedup']:.2f}x"
+                if "speedup" in r
+                else ("  inconclusive" if r.get("verdict") == "inconclusive" else "")
+            )
             print(
                 f"{name:16} cpu {r['cpu_median_seconds'] * 1000:9.2f} ms   "
                 f"wall {r['wall_median_seconds'] * 1000:9.2f} ms   [{BUILD_MODE}]{suffix} [{r['cache_state']}]"

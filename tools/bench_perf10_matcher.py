@@ -420,7 +420,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(doc, indent=2, allow_nan=False))
     else:
         for name, r in results.items():
-            suffix = f", speedup {r['speedup']:.2f}x" if "speedup" in r else ""
+            suffix = (
+                f", speedup {r['speedup']:.2f}x"
+                if "speedup" in r
+                else (", inconclusive" if r.get("verdict") == "inconclusive" else "")
+            )
             print(
                 f"{name}: cpu median {r['cpu_ns']['median'] / 1e6:.1f} ms, "
                 f"wall median {r['wall_ns']['median'] / 1e6:.1f} ms  [{BUILD_MODE}]{suffix}"

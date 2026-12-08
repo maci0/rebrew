@@ -561,6 +561,22 @@ class TestCompareVerdict:
     def test_short_samples_are_inconclusive(self) -> None:
         assert bench.compare_verdict(2.0, [2.0], 1.0, [1.0]) == "inconclusive"
 
+    def test_unverifiable_figures_are_inconclusive_not_verdicts(self) -> None:
+        # Zero/negative/NaN/inf/bool medians or samples must never crash
+        # (division by a zero median) or read as speedup/regression:
+        # ``measure`` refuses them, but a hand-edited or truncated saved
+        # report reaching the verdict directly would otherwise do both.
+        tight = [0.9, 1.0, 1.1]
+        assert bench.compare_verdict(0.0, [0.0, 0.0, 0.0], 1.0, tight) == "inconclusive"
+        assert bench.compare_verdict(1.0, tight, 0.0, [0.0, 0.0, 0.0]) == "inconclusive"
+        assert bench.compare_verdict(-1.0, [-1.1, -1.0, -0.9], 1.0, tight) == "inconclusive"
+        assert bench.compare_verdict(float("nan"), [1.0, 2.0, 3.0], 1.0, tight) == "inconclusive"
+        assert bench.compare_verdict(float("inf"), [1.0, 2.0, 3.0], 1.0, tight) == "inconclusive"
+        assert bench.compare_verdict(1.0, tight, float("nan"), tight) == "inconclusive"
+        assert bench.compare_verdict(True, [True, True, True], 1.0, tight) == "inconclusive"
+        assert bench.compare_verdict(2.0, [0.0, 2.0, 2.1], 1.0, tight) == "inconclusive"
+        assert bench.compare_verdict(2.0, [float("nan"), 2.0, 2.1], 1.0, tight) == "inconclusive"
+
     def test_validator_refuses_short_baseline(self) -> None:
         import platform as _platform
 

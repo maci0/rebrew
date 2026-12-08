@@ -73,6 +73,25 @@ def compare_verdict(
     """
     if len(old_samples) < MIN_COMPARE_SAMPLES or len(new_samples) < MIN_COMPARE_SAMPLES:
         return "inconclusive"
+    if (
+        isinstance(old_median, bool)
+        or isinstance(new_median, bool)
+        or not isinstance(old_median, int | float)
+        or not isinstance(new_median, int | float)
+        or not math.isfinite(old_median)
+        or not math.isfinite(new_median)
+        or old_median <= 0
+        or new_median <= 0
+        or not all(
+            isinstance(s, int | float) and not isinstance(s, bool) and math.isfinite(s) and s > 0
+            for s in old_samples
+        )
+        or not all(
+            isinstance(s, int | float) and not isinstance(s, bool) and math.isfinite(s) and s > 0
+            for s in new_samples
+        )
+    ):
+        return "inconclusive"
     if new_median == old_median:
         return "inconclusive"
     shift = abs(old_median - new_median) / old_median
