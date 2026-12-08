@@ -507,6 +507,7 @@ def gen_globals_header(
                 metadata_dir=metadata_dir,
                 project_root=getattr(cfg, "root", None),
                 function_entries=function_entries,
+                data_entries=metadata,
             )
         except Exception:  # one bad file must not abort the scan
             log.warning("Skipping %s: annotation parse failed", src, exc_info=True)

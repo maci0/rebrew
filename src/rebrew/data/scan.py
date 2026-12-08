@@ -1329,6 +1329,7 @@ def scan_data_annotations(
             # conventions are a function-verify concern.
             with_prototypes=False,
             function_entries=function_entries,
+            data_entries=data_entries,
         ):
             if ann.is_data:
                 # Metadata root is cfg.metadata_dir; cfile.parent would
@@ -1368,6 +1369,7 @@ def build_source_known_functions(cfg: ProjectConfig, src_dir: Path) -> dict[int,
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import read_source_bindings
+    from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import iter_sources
     from rebrew.utils import rel_display_path
@@ -1380,6 +1382,9 @@ def build_source_known_functions(cfg: ProjectConfig, src_dir: Path) -> dict[int,
     function_entries = (
         load_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
     )
+    data_entries = (
+        load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
+    )
     for cfile in iter_sources(src_dir, cfg):
         for entry in read_source_bindings(
             cfile,
@@ -1387,6 +1392,7 @@ def build_source_known_functions(cfg: ProjectConfig, src_dir: Path) -> dict[int,
             metadata_dir=metadata_dir,
             project_root=project_root,
             function_entries=function_entries,
+            data_entries=data_entries,
         ):
             known_functions[entry.va] = {
                 "name": entry.name or rel_display_path(cfile, src_dir),

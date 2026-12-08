@@ -583,9 +583,11 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
     # Load once read-only. Otherwise read_source_bindings and library_bindings_for_file
     # fingerprint the same store per source and library header.
     from rebrew.metadata.bindings import binding_conflicts
+    from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
     function_entries = load_metadata(metadata_dir, deepcopy=False) if metadata_dir else None
+    data_entries = load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir else None
     for cfile in iter_sources(src_path, cfg):
         rel_name = rel_display_path(cfile, src_path)
         with binding_conflicts() as skipped:
@@ -595,6 +597,7 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
                 metadata_dir=metadata_dir,
                 project_root=getattr(cfg, "root", None),
                 function_entries=function_entries,
+                data_entries=data_entries,
             )
         # A record whose source names another function is skipped by the read, but its
         # address stays covered: nothing may generate or identify a second function there.

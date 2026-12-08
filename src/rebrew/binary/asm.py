@@ -224,9 +224,11 @@ def build_function_lookup(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
         metadata_dir = cfg.metadata_dir
         target = target_module(cfg)
         project_root = getattr(cfg, "root", None)
+        from rebrew.metadata.data import load_data_metadata
         from rebrew.metadata.functions import load_metadata
 
         function_entries = load_metadata(metadata_dir, deepcopy=False)
+        data_entries = load_data_metadata(metadata_dir, deepcopy=False)
         for cfile in iter_sources(src_dir, cfg):
             try:
                 entries = read_source_bindings(
@@ -235,6 +237,7 @@ def build_function_lookup(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
                     metadata_dir=metadata_dir,
                     project_root=project_root,
                     function_entries=function_entries,
+                    data_entries=data_entries,
                 )
                 for entry in entries:
                     # The C name wins. A missing name uses the symbol:
@@ -1854,6 +1857,7 @@ def _parse_annotations(
     target_name: str | None = None,
     *,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Read function metadata bindings for the selected target and source file."""
     entries = read_source_bindings(
@@ -1861,6 +1865,7 @@ def _parse_annotations(
         target_name=target_name,
         metadata_dir=metadata_dir,
         function_entries=function_entries,
+        data_entries=data_entries,
     )
     results: list[dict[str, Any]] = []
     for entry in entries:
@@ -1935,9 +1940,11 @@ def batch_extract_nasm(
 
     # One read-only store snapshot for the whole tree: per-file reads without
     # it re-resolve and fingerprint the same store once per source file.
+    from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
+    data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     batch_target = target_module(cfg)
     entries = []
     for cfile in iter_sources(reversed_dir, cfg):
@@ -1952,6 +1959,7 @@ def batch_extract_nasm(
             metadata_dir=cfg.metadata_dir,
             target_name=batch_target,
             function_entries=function_entries,
+            data_entries=data_entries,
         ):
             if info["size"] < 6:
                 continue

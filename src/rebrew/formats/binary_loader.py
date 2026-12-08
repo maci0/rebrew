@@ -1666,6 +1666,16 @@ def _elf_endian(identity_data: Any) -> str:
     return "big" if identity_data == msb else "little"
 
 
+def pe_arch_name(machine: Any) -> str | None:
+    """Arch name for a LIEF PE ``Header.MACHINE_TYPES`` value, or ``None``.
+
+    Public wrapper over the private arch maps so a caller holding an
+    already-parsed PE (``load_binary``, fingerprinting) recovers the arch
+    without re-parsing the file through :func:`detect_format_and_arch`.
+    """
+    return _arch_maps()[0].get(machine)
+
+
 def _elf_is_64(identity_class: Any) -> bool:
     """True when the ident EI_CLASS byte says ``ELFCLASS64``.
 

@@ -854,12 +854,14 @@ def load_layout(
     flags: dict[int, str] = {}
     flagsets: dict[int, tuple[str, str]] = {}
     sizes: dict[int, int] = {}
+    from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
     # Read the store once per walk. Otherwise read_source_bindings repeats
     # resolution and fingerprinting per source.
     metadata_dir = cfg.metadata_dir
     function_entries = load_metadata(metadata_dir, deepcopy=False)
+    data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     target = target_module(cfg)
     project_root = getattr(cfg, "root", None)
     for cfile in sources:
@@ -870,6 +872,7 @@ def load_layout(
             metadata_dir=metadata_dir,
             project_root=project_root,
             function_entries=function_entries,
+            data_entries=data_entries,
         ):
             if entry.is_data:
                 continue

@@ -501,6 +501,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "formats.import_table",
             "metadata.binding_history",
             "metadata.bindings",
+            "metadata.data",
             "metadata.functions",
             "metadata.storage",
             "naming",

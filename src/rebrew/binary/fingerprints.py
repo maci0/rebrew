@@ -496,15 +496,23 @@ def fingerprint_bundle(path: str | Path) -> dict[str, object]:
     if not p.exists():
         raise FileNotFoundError(f"Binary not found: {p}")
 
-    from rebrew.formats.binary_loader import detect_format_and_arch
-
-    try:
-        fmt, arch = detect_format_and_arch(p)
-    except OSError, ValueError:
-        fmt, arch = None, None
-
-    # Parse the PE once for imphash + export_hash + rich_header + section_entropies.
+    # Parse the PE once for format/arch + imphash + export_hash + rich_header
+    # + section_entropies. A separate detect_format_and_arch call re-parsed
+    # the same file with LIEF only to recover ("pe", arch) from the header
+    # this parse already holds; detect stays for the non-PE formats.
     pe = _parse_pe_or_raise(p)
+    if pe is not None:
+        from rebrew.formats.binary_loader import pe_arch_name
+
+        fmt, arch = "pe", pe_arch_name(pe.header.machine)
+    else:
+        from rebrew.formats.binary_loader import detect_format_and_arch
+
+        try:
+            fmt, arch = detect_format_and_arch(p)
+        except OSError, ValueError:
+            fmt, arch = None, None
+
     rich_hash: str | None
     if pe is not None:
         rh = getattr(pe, "rich_header", None)

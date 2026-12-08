@@ -364,6 +364,7 @@ def collect_library_annotations(
     """
     annotations: list[tuple[Path, SourceBinding]] = []
     library_modules = {preset_module_key(m) for m in getattr(cfg, "library_modules", [])}
+    from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
     # Read the store once per walk. Otherwise read_source_bindings repeats
@@ -371,6 +372,9 @@ def collect_library_annotations(
     metadata_dir = getattr(cfg, "metadata_dir", None)
     function_entries = (
         load_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
+    )
+    data_entries = (
+        load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
     )
     project_root = getattr(cfg, "root", None)
 
@@ -386,6 +390,7 @@ def collect_library_annotations(
             metadata_dir=metadata_dir,
             project_root=project_root,
             function_entries=function_entries,
+            data_entries=data_entries,
         ):
             module_key = preset_module_key(ann.module or "")
             if ann.kind not in ("FUNCTION", "LIBRARY"):

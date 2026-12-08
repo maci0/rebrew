@@ -69,6 +69,7 @@ def _parse_annotations(
     min_size: int = 0,
     target_name: str | None = None,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[StubInfo]:
     """Parse annotations with configurable status and delta filters.
 
@@ -95,6 +96,7 @@ def _parse_annotations(
         target_name=target_name,
         metadata_dir=meta_dir,
         function_entries=function_entries,
+        data_entries=data_entries,
     )
     if not entries:
         return []
@@ -211,10 +213,13 @@ def _find_by_status(
     # One read-only store snapshot shared by every file in the tree, instead
     # of re-resolving/fingerprinting it per source.
     function_entries = None
+    data_entries = None
     if md is not None:
+        from rebrew.metadata.data import load_data_metadata
         from rebrew.metadata.functions import load_metadata
 
         function_entries = load_metadata(md, deepcopy=False)
+        data_entries = load_data_metadata(md, deepcopy=False)
 
     def parse(cfile: Path) -> list[StubInfo]:
         return _parse_annotations(
@@ -227,6 +232,7 @@ def _find_by_status(
             min_size=min_size,
             target_name=module,
             function_entries=function_entries,
+            data_entries=data_entries,
         )
 
     return _collect_with_dedup(

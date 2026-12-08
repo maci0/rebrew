@@ -960,9 +960,11 @@ def _collect_functions(
     out = []
     metadata_dir = cfg.metadata_dir
     project_root = getattr(cfg, "root", None)
+    from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
     function_entries = load_metadata(metadata_dir, deepcopy=False)
+    data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     # Fold the filter once, not per annotation: the loop below runs over
     # every source binding in the project.
     folded_filter = fold_ident(filter_substr) if filter_substr else ""
@@ -973,6 +975,7 @@ def _collect_functions(
             metadata_dir=metadata_dir,
             project_root=project_root,
             function_entries=function_entries,
+            data_entries=data_entries,
         )
         for a in annos:
             if a.kind not in ("FUNCTION", "STUB", "LIBRARY"):

@@ -2082,12 +2082,15 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     # Snapshot both stores once for the whole scan: passing no snapshot made
     # each read_source_bindings below re-resolve and re-fingerprint them.
     _func_entries: dict[tuple[str, int], dict[str, Any]] | None = None
+    _data_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     _needed = va_int is not None
     metadata_root = getattr(cfg, "metadata_dir", None)
     if _needed and metadata_root:
+        from rebrew.metadata.data import load_data_metadata as _ld
         from rebrew.metadata.functions import load_metadata as _lm
 
         _func_entries = _lm(metadata_root, deepcopy=False)
+        _data_entries = _ld(metadata_root, deepcopy=False)
 
     if va_int is not None:
         tm = target_module(cfg)
@@ -2117,6 +2120,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                     metadata_dir=cfg.metadata_dir,
                     project_root=getattr(cfg, "root", None),
                     function_entries=_func_entries,
+                    data_entries=_data_entries,
                 )
             except Exception:  # per-file parse noise in a scan
                 # WARNING, not DEBUG: a skipped file is invisible at the
@@ -2192,9 +2196,12 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
         want = fold_ident(arg_norm.strip())
         tm = target_module(cfg)
         if _func_entries is None and metadata_root:
+            from rebrew.metadata.data import load_data_metadata as _ld2
             from rebrew.metadata.functions import load_metadata as _lm2
 
             _func_entries = _lm2(metadata_root, deepcopy=False)
+            if _data_entries is None:
+                _data_entries = _ld2(metadata_root, deepcopy=False)
         for src in sources:
             try:
                 annos = read_source_bindings(
@@ -2203,6 +2210,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                     metadata_dir=getattr(cfg, "metadata_dir", None),
                     project_root=getattr(cfg, "root", None),
                     function_entries=_func_entries,
+                    data_entries=_data_entries,
                 )
             except OSError, ValueError:
                 # WARNING, not DEBUG, matching the VA branch above: a skipped
