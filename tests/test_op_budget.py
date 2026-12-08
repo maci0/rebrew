@@ -54,8 +54,10 @@ FLOOR = {
 OVER_FLOOR: dict[tuple[str, str], int] = {
     # The retained snapshot's SQLite store: its validation (schema, integrity
     # check, every document), one reader's schema check, the document reads, and
-    # each load's store digest (cache keys carry it since 08ea10ab).
-    ("coverage_report retained", "sql"): 89,
+    # each load's store digest (cache keys carry it since 08ea10ab), the
+    # reader's cache_size/temp_store/mmap_size PRAGMAs (since 6dfcd380f), and
+    # the revision/content_sha256 probe before a parse-cache hit (ed0cf0a81).
+    ("coverage_report retained", "sql"): 92,
 }
 
 #: SQLite connections per call: the retained snapshot's validation and one reader.
@@ -85,7 +87,7 @@ AGED_MTIME_NS = 1_700_000_000_000_000_000
 #: metadata loads hash the store (08ea10ab), and the retained snapshot, staged
 #: fresh each call, is hashed on every racily-clean cache hit.
 OPENS = {
-    "coverage_report retained": 84,
+    "coverage_report retained": 85,  # +1 doc-sidecar read since a4cbbde5f
     "coverage_report project": 11,
     "instruction_listing": 10,
     "pe_info": 8,
