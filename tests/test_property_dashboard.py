@@ -36,12 +36,12 @@ from hypothesis import assume, example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.coverage.dashboard import (
-    _APP_JS_VERSION,
-    _CACHE_IMMUTABLE,
-    _CACHE_REVALIDATE,
     _DEFAULT_LIMIT,
     _MAX_LIMIT,
     _UNCACHEABLE_ROUTES,
+    APP_JS_VERSION,
+    CACHE_IMMUTABLE,
+    CACHE_REVALIDATE,
     Dashboard,
     _encoding_q,
     _files_display,
@@ -499,14 +499,14 @@ class TestResponseTagging:
     @settings(max_examples=50)
     def test_cache_control_is_one_of_three_values(self, path: str) -> None:
         value = _success_cache_control(path, {})
-        assert value in (_CACHE_IMMUTABLE, _CACHE_REVALIDATE, "no-store")
+        assert value in (CACHE_IMMUTABLE, CACHE_REVALIDATE, "no-store")
 
     @given(value=st.text(alphabet=_CHARS, max_size=40))
     @settings(max_examples=200)
     def test_immutable_needs_the_content_hashed_url(self, value: str) -> None:
         query = {"v": [value]}
-        assume(value != _APP_JS_VERSION)
-        assert _success_cache_control("/app.js", query) == _CACHE_REVALIDATE
+        assume(value != APP_JS_VERSION)
+        assert _success_cache_control("/app.js", query) == CACHE_REVALIDATE
 
     @given(value=st.text(alphabet=_CHARS, min_size=1, max_size=40))
     @settings(max_examples=50)
