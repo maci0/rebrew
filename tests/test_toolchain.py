@@ -1745,6 +1745,22 @@ class TestDockerOnlyGuard:
 class TestToolchainSources:
     """Packaged toolchain sources stay pinned to a reproducible archive."""
 
+    def test_every_manifest_source_is_sha256_pinned(self) -> None:
+        """Every vendored profile's source URL is https with a full sha256 pin.
+
+        ``pinned_sources()`` covers only the host-vendored subset; the image
+        profiles' downloads are gated by the pin in this manifest alone, so a
+        re-vendored release that dropped or truncated one would ship an
+        unverifiable toolchain download with no test noticing.
+        """
+        from rebrew.compiler.toolchain_data import toolchains_manifest
+
+        for entry in toolchains_manifest()["toolchains"]:
+            pin = entry["source"]
+            assert pin["url"].startswith("https://"), entry["id"]
+            assert len(pin["sha256"]) == 64, entry["id"]
+            assert all(char in "0123456789abcdef" for char in pin["sha256"]), entry["id"]
+
     def test_sources_are_the_image_pins_of_the_vendored_release(self) -> None:
         """Every pin comes from the vendored recompile-toolchains ``toolchains.json``.
 
@@ -2636,13 +2652,13 @@ class TestTrustedToolchainDownload:
         """
         from urllib.parse import urlparse
 
-        from rebrew.compiler.toolchain_data import pinned_sources
+        from rebrew.compiler.toolchain_data import toolchains_manifest
         from rebrew.toolchain_cli.vendor import trusted_toolchain_download_url
 
-        for name, src in sorted(pinned_sources().items()):
-            if src.url:
-                trusted_toolchain_download_url(src.url)  # raises when off-list
-                assert urlparse(src.url).scheme == "https", name
+        for entry in toolchains_manifest()["toolchains"]:
+            url = entry["source"]["url"]
+            trusted_toolchain_download_url(url)  # raises when off-list
+            assert urlparse(url).scheme == "https", entry["id"]
 
     def test_host_folding_accepts_trailing_dot_and_case_variants(self) -> None:
         """``fold_host`` (NFC + casefold + IDNA), not ``lower()``: a trailing-dot
