@@ -47,6 +47,7 @@ lazy from rebrew.utils import (
     is_safe_c_ident,
     preset_module_key,
     read_source_text,
+    resolved_path,
 )
 
 __all__ = [
@@ -382,11 +383,15 @@ def rename_source_provenance(
         edit_paths = {
             resolved.relative_to(directory).as_posix()
             for file in edits
-            if (resolved := file.resolve()).is_relative_to(directory)
+            if (resolved := resolved_path(file)).is_relative_to(directory)
         }
-        move_path = move[0].resolve().relative_to(directory).as_posix() if move else None
-        if move:
-            move[1].resolve().relative_to(directory)
+        # Resolve the move pair once: it is re-read for the early-exit check,
+        # the files remap, each edit's destination test, and the pure-move
+        # definitions remap below.
+        resolved_move = (resolved_path(move[0]), resolved_path(move[1])) if move else None
+        move_path = resolved_move[0].relative_to(directory).as_posix() if resolved_move else None
+        if resolved_move:
+            resolved_move[1].relative_to(directory)
         if not (
             edit_paths.intersection(definition_paths)
             or (move_path and move_path in file_paths)
@@ -398,8 +403,8 @@ def rename_source_provenance(
         definitions = doc["definitions"]
         changed = False
         if move:
-            old_relative = move[0].resolve().relative_to(directory).as_posix()
-            new_relative = move[1].resolve().relative_to(directory).as_posix()
+            old_relative = resolved_move[0].relative_to(directory).as_posix()
+            new_relative = resolved_move[1].relative_to(directory).as_posix()
             files = doc["files"]
             if old_relative != new_relative and old_relative in files:
                 if new_relative in files:
@@ -407,14 +412,14 @@ def rename_source_provenance(
                 files[new_relative] = files.pop(old_relative)
                 changed = True
         for file, (before, after) in edits.items():
-            file = file.resolve()
+            file = resolved_path(file)
             if not file.is_relative_to(directory):
                 continue
             relative = file.relative_to(directory).as_posix()
             records = definitions.get(relative)
             if not records:
                 continue
-            destination = move[1].resolve() if move and file == move[0].resolve() else file
+            destination = resolved_move[1] if resolved_move and file == resolved_move[0] else file
             new_relative = destination.relative_to(directory).as_posix()
             if new_relative != relative and new_relative in definitions:
                 raise ValueError(f"source provenance already exists for {new_relative}")
@@ -448,8 +453,8 @@ def rename_source_provenance(
             # A pure move keeps the definitions and their hashes; only the
             # path key changes.  Without this the documented evidence stays
             # filed under a path nobody reads any more.
-            old_relative = move[0].resolve().relative_to(directory).as_posix()
-            new_relative = move[1].resolve().relative_to(directory).as_posix()
+            old_relative = resolved_move[0].relative_to(directory).as_posix()
+            new_relative = resolved_move[1].relative_to(directory).as_posix()
             if old_relative != new_relative and old_relative in definitions:
                 if new_relative in definitions:
                     raise ValueError(f"source provenance already exists for {new_relative}")
@@ -494,7 +499,7 @@ def _move_source_provenance(
         return
     relative: list[tuple[str, str | None, tuple[str, str] | None]] = []
     for move in moves:
-        old_path, new_path = move[0].resolve(), move[1].resolve()
+        old_path, new_path = resolved_path(move[0]), resolved_path(move[1])
         if not old_path.is_relative_to(directory):
             continue  # no record can be filed under it
         relative.append(

@@ -16,7 +16,13 @@ lazy from rebrew.metadata.storage import (
     pin_metadata_stores,
     toml_fragment_paths,
 )
-lazy from rebrew.utils import atomic_write_bytes, path_identity, sha256_file, unlink_readonly
+lazy from rebrew.utils import (
+    atomic_write_bytes,
+    path_identity,
+    resolved_path,
+    sha256_file,
+    unlink_readonly,
+)
 
 
 def _unlink_one_name(
@@ -85,7 +91,9 @@ def coordinated_inputs(
     result: dict[str, str | None] = {}
     for path in sorted({p.absolute() for p in [*sources, *(watched or [])]}):
         result["path-identity:" + str(path)] = path_identity_digest(path)
-    for path in sorted({p.resolve() for p in [*sources, *(watched or [])]}):
+    # One resolve per path: sources recur across the digest and mode loops.
+    resolved_sources = sorted({resolved_path(p) for p in sources})
+    for path in sorted({*resolved_sources, *(resolved_path(p) for p in watched or [])}):
         result[str(path)] = (
             metadata_store(path).digest()
             if path.name in managed_metadata_filenames()
@@ -93,11 +101,11 @@ def coordinated_inputs(
             if path.is_file()
             else None
         )
-    for path in sorted({p.resolve() for p in sources}):
+    for path in resolved_sources:
         result["source-mode:" + str(path)] = (
             oct(path.stat().st_mode & 0o777) if path.is_file() else None
         )
-    for root in sorted({p.resolve() for p in discovery_roots or []}):
+    for root in sorted({resolved_path(p) for p in discovery_roots or []}):
         if not root.is_dir():
             raise ValueError(f"source discovery root is missing: {root}")
         names = sorted(

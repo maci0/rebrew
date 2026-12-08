@@ -1124,7 +1124,11 @@ def identity_file(filepath: Path | str, metadata_dir: Path | str) -> str:
     """
     rel = Path(os.path.relpath(filepath, metadata_dir))
     if rel.parts[:1] == ("..",):
-        resolved = Path(os.path.relpath(Path(filepath).resolve(), Path(metadata_dir).resolve()))
+        # resolved_path memoizes the per-row resolves a batch listing pays
+        # for every source outside the metadata root.
+        resolved = Path(
+            os.path.relpath(resolved_path(Path(filepath)), resolved_path(Path(metadata_dir)))
+        )
         if resolved.parts[:1] != ("..",):
             return unicodedata.normalize("NFC", resolved.as_posix())
     # NFC: an NFD filename from a decomposing volume must equal the NFC
@@ -2183,7 +2187,7 @@ def parse_library_metadata(path: Path) -> dict[str, Any]:
     the input fields, including an explicit unknown ``toolchain``. Parsed
     documents are cached by the selected backend's fingerprint.
     """
-    key = str(path.resolve())
+    key = str(resolved_path(path))
     store = metadata_store(path)
     try:
         fp = store.fingerprint()
