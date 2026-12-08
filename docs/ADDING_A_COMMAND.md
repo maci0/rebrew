@@ -108,12 +108,15 @@ make test-one T="tests/test_<name>.py tests/test_docs_hygiene.py tests/test_cli_
 make cli-contract
 make lint  # ruff check over the tree
 make format-check  # reached by CI's lint job, not by `make lint`
-uv run --frozen mypy <module-path>  # focused; run `make mypy` for the full gate
+uv run --frozen --no-default-groups --group dev mypy <module-path>  # focused; run `make mypy` for the full gate
 ```
 
 Keep `--frozen` in the uv commands to preserve `uv.lock`. `make test-one`
 accepts one or more test paths or node IDs. Bare `uv run --frozen pytest`
 syncs only the default groups (no `prove`/`similarity` extras, no sibling
-preflight), so prefer `make test-one`; full `make mypy` needs `make setup`
-first (sibling checkout + extras), while a focused `uv run --frozen mypy
-<path>` runs on the default sync.
+preflight), so prefer `make test-one`; `make test-one` itself spells
+`--no-default-groups --group dev`, so it also runs before `make setup`.
+Full `make mypy` needs `make setup` first (sibling checkout + extras),
+while the focused command above adds `--group dev` for the `mypy` binary
+and `--no-default-groups` so it runs without the sibling checkout on a
+default-groups sync.

@@ -247,17 +247,16 @@ help:
 		'  make release-check      # version/changelog/tag preflight before tagging' \
 		'' \
 		'Bootstrap (clean clone):' \
-		'  0. make doctor          # reports which of the steps below this host is missing' \
+		'  0. make doctor          # read-only: reports this host vs the steps below; exits zero when only step 2/3 outputs are missing' \
 		'  1. Linux x86_64 host (or WSL2 on Windows); native Windows/macOS use the CI platforms pytest only (no make).' \
 		'     Install uv $(UV_VERSION) exactly (CI pin; warn-uv-version rejects drift), Python per .python-version ($(PYTHON_PIN)), nasm + bun on PATH,' \
-		'     Rust toolchain (cargo + rustc; python-flirt sdist build for make setup on non-wheel hosts — glibc 2.28+ Linux x86_64/aarch64 uses a prebuilt wheel),' \
 		'     Bash, GNU patch (vendor tests), cc, pkg-config, json-c headers (native runner tests), and clang (multi-arch fixtures).' \
-		'     Local shellcheck, yamllint, clang-format, clang-tidy, Biome, and Nu checks skip without those tools.' \
-		'     Run make rust, make biome and make vnu for the pinned Rust toolchain and validators and follow their PATH instructions.' \
-		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl' \
+		'     Rust (cargo + rustc, make rust) only where python-flirt builds from its sdist: non-wheel hosts. glibc 2.28+ Linux x86_64/aarch64 installs the prebuilt wheel.' \
+		'     Optional, install only for the gate that needs them: shellcheck/yamllint (pre-commit hooks), clang-format/clang-tidy/gcc (make check, shipped-C gates in make all), Biome (make biome), Nu/vnu (make vnu) — each prints its export PATH= line.' \
+		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl (or make clone-resembl; another layout: make setup RESEMBL_DIR=<path>)' \
 		'     git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git ../resembl' \
 		'     setup fails unless that checkout HEAD is $(RESEMBL_SHA) (CI resembl-sha)' \
-		'  3. make setup && make test-one T=tests/test_annotation_roundtrip.py' \
+		'  3. make setup && make test-one T=tests/test_annotation_roundtrip.py  # day-to-day loop; bare uv sync resolves ../resembl even without the similarity group — use make setup' \
 		'  Before a PR: make pr-check  # full local CI mirror (all + check + platforms + package gates)'
 
 # Every recipe below shells out to ``uv run``; without this preflight a
