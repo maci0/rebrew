@@ -1041,10 +1041,12 @@ class TestEstimateTypeSize:
         assert estimate_type_size("int (*[n])") == 0
         assert estimate_type_size("int (*[0])") == 4
 
-    def test_unknown_defaults_int(self) -> None:
-        from rebrew.data.layout import estimate_type_size
+    def test_unknown_type_is_unknown_size(self) -> None:
+        """An unknown typedef or struct is unknown (0), as in ``data_symbol_size``, not 4."""
+        from rebrew.data.layout import data_symbol_size, estimate_type_size
 
-        assert estimate_type_size("my_custom_t") == 4
+        for text in ("my_custom_t", "struct Big", "struct Big[8]", "Matrix"):
+            assert estimate_type_size(text) == data_symbol_size({"type": text}) == 0
 
 
 class TestVerifyBssLayoutGaps:

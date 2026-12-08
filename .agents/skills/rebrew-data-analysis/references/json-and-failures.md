@@ -11,7 +11,8 @@ conflicting names and recounts `summary`. `--summary` replaces `summary` with
 "section_size", "coverage_pct"}], "conflicts"}` (`annotated_bytes` is the union
 of estimated annotated spans, clipped when the section bounds are known.
 `coverage_pct` uses that union. `declared_bytes` sums the annotated type size
-estimates and uses four bytes for an absent type). Without `--json`, both flags
+estimates and uses four bytes for an absent type and zero for one it cannot
+size, such as a struct or unknown typedef). Without `--json`, both flags
 select terminal views.
 
 ```json
