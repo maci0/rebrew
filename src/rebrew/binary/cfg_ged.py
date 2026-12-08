@@ -370,7 +370,7 @@ def _segment_blocks(
 
 def _flows_into(insn: Any, nxt: Any) -> bool:
     """True when *nxt* starts where *insn* ends (no skipped table between)."""
-    return bool(insn.address + insn.size == nxt.address)
+    return insn.address + insn.size == nxt.address
 
 
 @dataclass(frozen=True)

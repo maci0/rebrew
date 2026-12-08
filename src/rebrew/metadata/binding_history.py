@@ -109,7 +109,7 @@ def retired_binding(entry: dict[str, Any], validated: list[dict[str, Any]] | Non
     it instead of re-validating the same events.
     """
     history = validated if validated is not None else validated_history(entry)
-    return bool(history and history[-1]["action"] == "retire")
+    return bool(history) and history[-1]["action"] == "retire"
 
 
 def historical_source_files(

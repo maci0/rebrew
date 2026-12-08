@@ -75,7 +75,6 @@ class CheckResult:
     fix: str = ""
 
     def to_dict(self) -> dict[str, str]:
-        """Serialize to a plain dict for JSON output."""
         d: dict[str, str] = {
             "name": self.name,
             "status": self.status,
@@ -119,7 +118,6 @@ class DoctorReport:
         return sum(1 for c in self.checks if c.status == SKIP)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize to a plain dict for JSON output."""
         return {
             "target": self.target,
             "passed": self.passed,

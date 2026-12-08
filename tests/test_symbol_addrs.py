@@ -223,10 +223,20 @@ class TestPeSymbolsFlag:
         assert "MyEntry = 0x00401000" in text
         assert "entrypoint = 0x00401000" not in text
 
-    def test_missing_binary_errors(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize(
+        ("extra_args", "out_name"),
+        [(["--pe-symbols"], "symbol_addrs.csv"), (["--references"], "s.csv")],
+    )
+    def test_missing_binary_errors(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        extra_args: list[str],
+        out_name: str,
+    ) -> None:
         _patch(monkeypatch, tmp_path, [_fake_ann(0x10001000, "GameMain")])
-        out = tmp_path / "symbol_addrs.csv"
-        r = runner.invoke(symbol_addrs.app, ["--output", str(out), "--pe-symbols"])
+        out = tmp_path / out_name
+        r = runner.invoke(symbol_addrs.app, ["--output", str(out), *extra_args])
         assert r.exit_code == 2, r.output
         assert "target binary missing" in r.output
         assert not out.exists()
@@ -291,14 +301,6 @@ class TestReferences:
         assert resolve(0x1200) == "outer"
         assert resolve(0x1110) == "inner"
         assert resolve(0x1000) == "outer"
-
-    def test_missing_binary_errors(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        _patch(monkeypatch, tmp_path, [_fake_ann(0x10001000, "GameMain")])
-        out = tmp_path / "s.csv"
-        r = runner.invoke(symbol_addrs.app, ["--output", str(out), "--references"])
-        assert r.exit_code == 2, r.output
-        assert "target binary missing" in r.output
-        assert not out.exists()
 
 
 class TestRichFormat:

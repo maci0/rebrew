@@ -395,9 +395,7 @@ def __getattr__(name: str) -> object:
 
 
 def __dir__() -> list[str]:
-    return sorted(
-        list(globals().keys()) + list(_LAZY_ERRORS.keys()) + list(_LAZY_ERROR_KINDS.keys())
-    )
+    return sorted(globals().keys() | _LAZY_ERRORS.keys() | _LAZY_ERROR_KINDS.keys())
 
 
 __all__ = [

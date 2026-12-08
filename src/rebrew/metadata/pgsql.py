@@ -132,7 +132,7 @@ def _index_row_ok(row: Any, want_predicate: str | None, want_expr: str | None) -
             and row[1] == "project,"
             and row[2] == "text_ops,"
         )
-    return bool(row[1] == "project,path" and row[2] == "text_ops,text_pattern_ops")
+    return row[1] == "project,path" and row[2] == "text_ops,text_pattern_ops"
 
 
 def _ensure_prefix_index(connection: Any) -> None:

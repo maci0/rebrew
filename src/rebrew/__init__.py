@@ -82,7 +82,7 @@ def __getattr__(name: str) -> object:
 
 
 def __dir__() -> list[str]:
-    return sorted(list(globals().keys()) + list(_LAZY_EXPORTS.keys()))
+    return sorted(globals().keys() | _LAZY_EXPORTS.keys())
 
 
 # Keep the lazy package aliases visible to star imports. Ruff requires literal
