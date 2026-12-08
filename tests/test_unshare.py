@@ -324,12 +324,24 @@ class TestUnshareArchive:
 
 
 class TestHelperCacheProvenance:
-    """`_helper` records cc/epoch/json-c flags; a mismatch in any rebuilds."""
+    """`_helper` records cc/epoch/json-c flags; a mismatch in any rebuilds.
+
+    The manifest also records the resolved compiler binary's digest: an
+    in-place compiler rebuild keeping the same `--version` first line
+    changes the helper bytes, so path+version alone would reuse them.
+    """
 
     def _fake_toolchain(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, flags: list[str]
     ) -> list[list[str]]:
         builds: list[list[str]] = []
+        # A real file at the fake gcc path: `_helper` hashes the resolved
+        # compiler binary into its manifest, so the digest must be readable.
+        fake_bin = tmp_path / "fake-bin"
+        fake_bin.mkdir(exist_ok=True)
+        (fake_bin / "gcc").write_bytes(b"fake-gcc-v1")
+        (fake_bin / "cc").write_bytes(b"fake-gcc-v1")
+        (fake_bin / "pkg-config").write_bytes(b"fake-pkg-config")
 
         def command(args: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
             if args[1:2] == ["--version"]:
@@ -341,7 +353,7 @@ class TestHelperCacheProvenance:
             out.write_bytes(b"runner-bytes")
             return subprocess.CompletedProcess(args, 0, "", "")
 
-        monkeypatch.setattr(shutil, "which", lambda name: f"/fake/{name}")
+        monkeypatch.setattr(shutil, "which", lambda name: str(fake_bin / name))
         monkeypatch.setattr(unshare, "_command", command)
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
         monkeypatch.setattr(unshare, "backend_identity", lambda: "test-identity")
@@ -357,8 +369,10 @@ class TestHelperCacheProvenance:
         helper = unshare._helper(tmp_path)
         manifest = helper.parent / "sha256"
         digest = hashlib.sha256(b"runner-bytes").hexdigest()
+        gcc_path = tmp_path / "fake-bin" / "gcc"
+        cc_digest = hashlib.sha256(gcc_path.read_bytes()).hexdigest()
         assert manifest.read_text(encoding="utf-8") == (
-            f"{digest}\ncc=cc 1.0\nepoch=0\npkg={flags[0]}\npath=/fake/gcc\n"
+            f"{digest}\ncc=cc 1.0\nepoch=0\npkg={flags[0]}\npath={gcc_path}\nccsha256={cc_digest}\n"
         )
         # Same provenance: cache hit, no rebuild.
         assert unshare._helper(tmp_path) == helper
@@ -367,13 +381,25 @@ class TestHelperCacheProvenance:
         flags[0] = "-I/other/json-c -ljson-c"
         assert unshare._helper(tmp_path) == helper
         assert len(builds) == 2
-        assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\npath=/fake/gcc\n")
+        assert manifest.read_text(encoding="utf-8").endswith(
+            f"path={gcc_path}\nccsha256={cc_digest}\n"
+        )
+        # Compiler binary replaced in place (same path, same --version
+        # line): the digest mismatch alone must rebuild.
+        gcc_path.write_bytes(b"fake-gcc-v2")
+        assert unshare._helper(tmp_path) == helper
+        assert len(builds) == 3
+        cc_digest = hashlib.sha256(b"fake-gcc-v2").hexdigest()
+        assert manifest.read_text(encoding="utf-8").endswith(f"ccsha256={cc_digest}\n")
 
     @pytest.mark.parametrize(
         "legacy_manifest",
         [
             "{digest}\ncc=cc 1.0\nepoch=0\n",
             "{digest}\nlegacy\n",  # pre-provenance form: must not short-circuit
+            # Full pre-digest provenance: path+version match, but with no
+            # ccsha256 line the hit check must still rebuild once.
+            "{digest}\ncc=cc 1.0\nepoch=0\npkg={flags}\npath={gcc_path}\n",
         ],
     )
     def test_legacy_manifest_without_pkg_rebuilds(
@@ -386,10 +412,17 @@ class TestHelperCacheProvenance:
         helper = unshare._helper(tmp_path)
         manifest = helper.parent / "sha256"
         digest = hashlib.sha256(b"runner-bytes").hexdigest()
-        manifest.write_text(legacy_manifest.format(digest=digest), encoding="utf-8")
+        gcc_path = tmp_path / "fake-bin" / "gcc"
+        manifest.write_text(
+            legacy_manifest.format(digest=digest, flags=flags[0], gcc_path=gcc_path),
+            encoding="utf-8",
+        )
         assert unshare._helper(tmp_path) == helper
         assert len(builds) == 2
-        assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\npath=/fake/gcc\n")
+        cc_digest = hashlib.sha256(gcc_path.read_bytes()).hexdigest()
+        assert manifest.read_text(encoding="utf-8").endswith(
+            f"path={gcc_path}\nccsha256={cc_digest}\n"
+        )
 
 
 class TestUnshareCacheIdentity:

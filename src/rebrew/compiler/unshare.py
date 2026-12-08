@@ -219,6 +219,16 @@ def _helper(root: Path) -> Path:
         if cc_ver.returncode == 0 and cc_ver.stdout
         else "unknown"
     )
+    # The resolved binary's digest, not just its path and --version line: an
+    # in-place compiler upgrade that keeps the same first --version line
+    # (a distro rebuild of the same release) changes the helper bytes while
+    # both recorded lines stay put, so the hit check below would reuse a
+    # stale helper.  An unreadable binary records no digest, which never
+    # matches on the hit path and so always rebuilds (and fails there).
+    try:
+        cc_digest = sha256_file(Path(cc).resolve())
+    except OSError:
+        cc_digest = ""
     # The json-c flags are build inputs on par with cc/epoch: a PKG_CONFIG_PATH
     # switch (or a json-c upgrade changing --cflags) changes the helper bytes
     # without changing either recorded line, so recompute them before the
@@ -240,6 +250,9 @@ def _helper(root: Path) -> Path:
                 and recorded[3] == f"pkg={pkg_flags}"
                 and len(recorded) >= 5
                 and recorded[4] == f"path={cc}"
+                and len(recorded) >= 6
+                and recorded[5] == f"ccsha256={cc_digest}"
+                and bool(cc_digest)
             ):
                 return helper
             # A 2-line manifest predates the provenance lines: it proves
@@ -388,7 +401,8 @@ def _helper(root: Path) -> Path:
         # reader at line ~217 strips, but a Windows CRLF write would still
         # make the on-disk digest record platform-dependent.
         manifest.write_text(
-            f"{digest}\ncc={cc_version}\nepoch={epoch}\npkg={pkg_flags}\npath={cc}\n",
+            f"{digest}\ncc={cc_version}\nepoch={epoch}\npkg={pkg_flags}\npath={cc}\n"
+            f"ccsha256={cc_digest}\n",
             encoding="utf-8",
             newline="",
         )
