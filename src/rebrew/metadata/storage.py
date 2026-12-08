@@ -357,7 +357,7 @@ def metadata_store(
 
 def read_metadata_readonly(store: MetadataStore, description: str) -> dict[str, Any]:
     """Read *store* without cloning cached TOML tables; callers must not mutate."""
-    if isinstance(store, (TomlStore, RoutedStore)):
+    if isinstance(store, (TomlStore, SqliteStore, RoutedStore)):
         return store.read(description, clone=False)
     return store.read(description)
 

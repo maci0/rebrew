@@ -1812,9 +1812,10 @@ def plan_type_rename(
         if change is not None:
             plan.files.append(change)
 
+    word_re = name_regex(old_name)
     for (module, va), row in sorted(project.data_rows().items()):
         type_text = str(row.get("type") or "")
-        if type_text and name_regex(old_name).search(type_text.encode("utf-8")):
+        if type_text and old_name in type_text and word_re.search(type_text.encode("utf-8")):
             plan.rows.append(
                 RowChange(
                     "data",
@@ -1826,7 +1827,10 @@ def plan_type_rename(
             )
     for (module, va), row in sorted(project.function_rows().items()):
         local_vars = row.get("locals")
-        if not isinstance(local_vars, dict):
+        if not isinstance(local_vars, dict) or not any(
+            isinstance(v, dict) and isinstance(v.get("type"), str) and old_name in v["type"]
+            for v in local_vars.values()
+        ):
             continue
         updated = copy.deepcopy(dict(local_vars))
         changed = False

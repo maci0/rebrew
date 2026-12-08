@@ -903,7 +903,7 @@ class RoutedStore:
     ) -> dict[str, Any]:
         direct = self._untracked_store()
         if direct is not None:
-            if isinstance(direct, TomlStore):
+            if isinstance(direct, (TomlStore, SqliteStore)):
                 return direct.read(
                     _description, validate=validate, roundtrip=roundtrip, clone=clone
                 )

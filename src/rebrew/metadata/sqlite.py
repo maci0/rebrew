@@ -3,6 +3,7 @@
 import contextlib
 import logging
 import threading
+from collections import OrderedDict
 lazy import hashlib
 lazy import os
 lazy import sqlite3
@@ -20,7 +21,11 @@ from rebrew.errors import RebrewError
 lazy from rebrew.metadata import lazydoc, rendered_toml
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import file_transaction, project_transaction
-lazy from rebrew.utils import resolved_path
+lazy from rebrew.utils import clone_plain, resolved_path
+
+_SQLITE_PARSED_DOCS: OrderedDict[tuple[str, str, int, str], dict[str, Any]] = OrderedDict()
+_SQLITE_PARSED_DOCS_MAX = 8
+_SQLITE_PARSED_LOCK = threading.Lock()
 
 __all__ = [
     "BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S",
@@ -945,22 +950,71 @@ class SqliteStore:
         *,
         validate: Callable[[Any], Any] | None = None,
         roundtrip: bool = False,
+        clone: bool = True,
     ) -> dict[str, Any]:
         """Read a committed document without creating a missing database."""
+        if not roundtrip:
+            cache_key: tuple[str, str, int, str] | None = None
+            with self._reader() as (connection, _stat, reader_cache):
+                if connection is None:
+                    return {}
+                if reader_cache is not None:
+                    try:
+                        meta = connection.execute(
+                            "SELECT revision, content_sha256 FROM metadata_documents WHERE path = ?",
+                            (self.key,),
+                        ).fetchone()
+                    except sqlite3.OperationalError:
+                        meta = None
+                    else:
+                        if meta is None:
+                            return {}
+                        rev, sha = meta
+                        if isinstance(rev, int) and isinstance(sha, str) and sha:
+                            cache_key = (str(self.location), self.key, rev, sha)
+                            with _SQLITE_PARSED_LOCK:
+                                hit = _SQLITE_PARSED_DOCS.get(cache_key)
+                                if hit is not None:
+                                    _SQLITE_PARSED_DOCS.move_to_end(cache_key)
+                            if hit is not None:
+                                doc = clone_plain(hit) if clone else hit
+                                if validate is not None:
+                                    validate(doc)
+                                return doc
+                row = connection.execute(
+                    "SELECT content, revision FROM metadata_documents WHERE path = ?",
+                    (self.key,),
+                ).fetchone()
+                if row is None:
+                    return {}
+                if not isinstance(row[0], str) or not isinstance(row[1], int):
+                    raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
+                content = row[0]
+            try:
+                parsed = lazydoc.loads(content)
+            except (tomllib.TOMLDecodeError, ParseError) as exc:
+                raise MetadataStorageError(
+                    f"{self.location}: invalid {description} for {self.key}: {exc}"
+                ) from exc
+            if cache_key is not None:
+                with _SQLITE_PARSED_LOCK:
+                    _SQLITE_PARSED_DOCS[cache_key] = parsed
+                    _SQLITE_PARSED_DOCS.move_to_end(cache_key)
+                    while len(_SQLITE_PARSED_DOCS) > _SQLITE_PARSED_DOCS_MAX:
+                        _SQLITE_PARSED_DOCS.popitem(last=False)
+            doc = clone_plain(parsed) if (clone and cache_key is not None) else parsed
+            if validate is not None:
+                validate(doc)
+            return doc
         row = self._row()
         if row is None:
             return {}
         try:
-            if roundtrip:
-                return parse_roundtrip(row[0], validate)
-            doc = lazydoc.loads(row[0])
+            return parse_roundtrip(row[0], validate)
         except (tomllib.TOMLDecodeError, ParseError) as exc:
             raise MetadataStorageError(
                 f"{self.location}: invalid {description} for {self.key}: {exc}"
             ) from exc
-        if validate is not None:
-            validate(doc)
-        return doc
 
     def write(self, doc: dict[str, Any], _description: str) -> None:
         """Replace a document atomically, advancing its revision only on change."""
