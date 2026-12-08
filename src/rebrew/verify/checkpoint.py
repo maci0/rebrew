@@ -9,6 +9,8 @@ lazy import tomllib
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy import rtoml
+
 lazy from rebrew.config import METADATA_FILENAME, ProjectConfig
 lazy from rebrew.metadata.document import (
     FUNCTION_FORMAT_VERSION,
@@ -71,8 +73,13 @@ def _base_rows(root: Path, directory: Path, revision: str) -> Rows:
             raise ValueError(f"{path}: expected a regular metadata file at {revision}")
         # git_text decodes utf-8 (not utf-8-sig), so a committed BOM survives
         # as U+FEFF and tomllib rejects it; the file readers strip it.
+        blob_text = _git(root, "cat-file", "blob", sha).lstrip("\ufeff")
+        try:
+            raw_doc = rtoml.loads(blob_text)
+        except rtoml.TomlParsingError:
+            raw_doc = tomllib.loads(blob_text)
         parsed = parse_metadata_doc(
-            tomllib.loads(_git(root, "cat-file", "blob", sha).lstrip("\ufeff")),
+            raw_doc,
             source=path,
             version=FUNCTION_FORMAT_VERSION,
         )
@@ -188,7 +195,7 @@ def check_checkpoint(
     git_root = Path(_git(root, "rev-parse", "--show-toplevel").strip()).resolve()
     reviewed = _exceptions(exceptions)
     old = _base_rows(git_root, Path(cfg.metadata_dir).resolve(), revision)
-    current = load_metadata(cfg.metadata_dir)
+    current = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     measured = _measure(cfg, jobs)
     items = _findings(old, current, measured, reviewed)
     return {

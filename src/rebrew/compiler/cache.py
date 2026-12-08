@@ -799,8 +799,12 @@ def mask_preprocessor_comments(text: str) -> str:
     ``#include <...>`` literals are kept verbatim, including comment markers
     inside them. The text is copied in runs between significant characters.
     """
-    text = _TRIGRAPH_RE_CACHE.sub(lambda m: _TRIGRAPHS[m.group(1)], text)
-    text = text.replace("\\\r\n", "").replace("\\\n", "")
+    if "??" in text:
+        text = _TRIGRAPH_RE_CACHE.sub(lambda m: _TRIGRAPHS[m.group(1)], text)
+    if "\\" in text:
+        text = text.replace("\\\r\n", "").replace("\\\n", "")
+    if "/*" not in text and "//" not in text:
+        return text
     out: list[str] = []
     line: list[str] = []  # output of the current line, for the include-angle check
 
@@ -1164,7 +1168,7 @@ def _walk_include_path_checked(
 
 def _include_spelling_parent(spelling: str) -> str:
     """Resolve an alias's parent, which can change without changing the header target."""
-    return os.path.realpath(str(Path(spelling).parent))
+    return os.path.realpath(os.path.dirname(spelling))  # noqa: PTH120 -- include-walk hot path
 
 
 # Shadow probe for the include-closure memo.  ``_find_in_dirs`` resolves one
@@ -1617,7 +1621,7 @@ def _resolve_include_paths_with_stats(
     fallback = fallback or msvc_fallback
     consistent = consistent and msvc_consistent
     closure = (paths, fallback, observed, tuple(misses), tuple(shadows))
-    if not consistent or not _include_closure_valid(closure):
+    if not consistent:
         return paths, True, None
     with _INCLUDE_CLOSURE_LOCK:
         existing = _INCLUDE_CLOSURE_MEMO.get(key)
@@ -1804,10 +1808,12 @@ def scan_include_closure(
             # Quote includes search the including file's directory first,
             # then the /I dirs; angle includes search the /I dirs only.
             if kind == "quote" and base_dir is not None:
-                dirs = (
-                    [base_dir, *parents, *include_paths]
-                    if msvc_include_parents
-                    else [base_dir, *search_dirs]
+                dirs = list(
+                    dict.fromkeys(
+                        (base_dir, *parents, *include_paths)
+                        if msvc_include_parents
+                        else (base_dir, *search_dirs)
+                    )
                 )
             else:
                 dirs = include_paths
