@@ -1,6 +1,7 @@
 """Discovery and ownership-preserving edits for metadata TOML drop-in directories."""
 
 import contextlib
+import logging
 lazy import hashlib
 lazy import os
 lazy import tomllib
@@ -27,6 +28,8 @@ lazy from rebrew.utils import (
     read_toml_text,
     unlink_readonly,
 )
+
+logger = logging.getLogger(__name__)
 
 #: The four managed metadata collections, one main TOML plus its ``.d`` drop-ins.
 METADATA_FILENAMES = frozenset(
@@ -80,7 +83,8 @@ def metadata_fingerprint(
         if is_racy_stat(stat.st_mtime_ns):
             try:
                 main_entry = (*main_entry, hashlib.sha256(path.read_bytes()).hexdigest())
-            except OSError:
+            except OSError as exc:
+                logger.debug("metadata fingerprint: cannot hash %s: %s", path, exc)
                 main_entry = (*main_entry, "unreadable")
         result.append(main_entry)
     try:
@@ -111,7 +115,10 @@ def metadata_fingerprint(
                             *member,
                             hashlib.sha256(Path(entry.path).read_bytes()).hexdigest(),
                         )
-                    except OSError:
+                    except OSError as exc:
+                        logger.debug(
+                            "metadata fingerprint: cannot hash %s: %s", entry.path, exc
+                        )
                         member = (*member, "unreadable")
                 result.append(member)
     except FileNotFoundError, NotADirectoryError:

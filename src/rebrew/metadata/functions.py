@@ -2231,7 +2231,10 @@ def _library_stat_id(path: str, *, follow: bool) -> _LibraryStat | None:
     """
     try:
         st = os.stat(path, follow_symlinks=follow)  # noqa: PTH116
-    except OSError:
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        logger.debug("library metadata stat failed for %s: %s", path, exc)
         return None
     return (st.st_mtime_ns, st.st_ctime_ns, st.st_ino, st.st_dev)
 

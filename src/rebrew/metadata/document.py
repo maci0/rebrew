@@ -225,7 +225,10 @@ _WRITTEN_DOC_CACHES: OrderedDict[Path, tuple[tuple[int, int, int, int], list[Any
 def _sidecar_identity(path: Path) -> tuple[int, int, int, int] | None:
     try:
         stat = path.stat()
-    except OSError:
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        logger.debug("metadata doc sidecar stat failed for %s: %s", path, exc)
         return None
     return (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
 
