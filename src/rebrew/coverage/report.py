@@ -627,7 +627,7 @@ _NO_WITHHELD: tuple[SiteDataKind, ...] = ("none",)
 def _write_sidecar(path: Path, blob: bytes | None) -> None:
     """Write *blob* or remove a sidecar that would no longer match *path*."""
     if blob is not None:
-        atomic_write_bytes(path, blob)
+        atomic_write_bytes(path, blob, durable=False)
         return
     try:
         path.unlink()
@@ -653,10 +653,10 @@ def _write_static(
     across rebuilds.
     """
     if isinstance(content, str):
-        atomic_write_text(path, content, encoding="utf-8")
+        atomic_write_text(path, content, encoding="utf-8", durable=False)
         raw = content.encode("utf-8")
     else:
-        atomic_write_bytes(path, content)
+        atomic_write_bytes(path, content, durable=False)
         raw = content
     if not kinds or ("none" in kinds and len(kinds) > 1):
         raise ValueError(f"{path.name}: kinds must be 'none' alone or withheld kinds")
@@ -1838,9 +1838,12 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
             _write_static(out / item_name, item_content, item_kinds, local_declared)
             return local_declared
 
-        workers = min(len(written), _available_cpus(), 8)
+        # Start compressing the largest pages first so they don't form a serial
+        # tail behind smaller pages on the ThreadPoolExecutor.
+        ordered = sorted(written, key=lambda item: len(item[1]), reverse=True)
+        workers = min(len(ordered), _available_cpus(), 8)
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            for part in pool.map(_write_one, written):
+            for part in pool.map(_write_one, ordered):
                 declared.update(part)
     else:
         for name, content, kinds in written:

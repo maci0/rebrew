@@ -12,7 +12,7 @@ Usage:
     rebrew todo --json              Machine-readable output
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 lazy import json
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
@@ -145,6 +145,7 @@ def collect_all(
     exclude_vas: set[int] | None = None,
     *,
     scanned: Sequence[Path] | None = None,
+    metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[TodoItem]:
     """Collect and rank actions by affected bytes, using effort to break ties."""
     from rebrew.library.identify import infer_module
@@ -164,6 +165,7 @@ def collect_all(
         covered_vas,
         exclude_vas,
         scanned=scanned,
+        metadata=metadata,
         effective_status_fn=effective_status,
         prover_available_fn=angr_available,
         infer_module_fn=infer_module,
@@ -296,11 +298,13 @@ def main(
     ):
         return
     cfg = require_config(target=target, json_mode=json_output)
+    from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import scan_files
 
     tree = scan_files(cfg.reversed_dir)
+    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
     try:
-        loaded = load_data(cfg, tree=tree)
+        loaded = load_data(cfg, tree=tree, metadata=function_entries)
         ghidra_funcs, existing, covered_vas = loaded
         # Before scoping: external .lib rows carry library modules
         # (D3DX8, MSVCRT, …) and leave the denominator as identified
@@ -323,6 +327,7 @@ def main(
         covered_vas,
         exclude_vas=library_vas | pseudo_vas,
         scanned=tree,
+        metadata=function_entries,
     )
 
     # Coverage stats (always computed for JSON, optional for terminal)

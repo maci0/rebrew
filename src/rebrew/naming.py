@@ -9,7 +9,7 @@ Shared by ``rebrew.skeleton`` and ``rebrew.todo`` to avoid circular imports.
 
 import functools
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 lazy import bisect
 lazy import unicodedata
 lazy from collections.abc import Iterable, Mapping, Sequence
@@ -277,6 +277,7 @@ def load_data(
     cfg: ProjectConfig,
     *,
     tree: Sequence[Path] | None = None,
+    metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> tuple[list[FunctionEntry], dict[int, dict[str, str]], dict[int, str]]:
     """Load the active target's function inventory, existing rows, and covered addresses.
 
@@ -304,9 +305,10 @@ def load_data(
     # answer with a filesystem probe per ancestor on every access.
     metadata_root = cfg.metadata_dir
     module_name = target_module(cfg)
-    from rebrew.metadata.functions import load_metadata
+    if metadata is None:
+        from rebrew.metadata.functions import load_metadata
 
-    metadata = load_metadata(metadata_root, deepcopy=False)
+        metadata = load_metadata(metadata_root, deepcopy=False)
     for cfile, entries in iter_source_bindings(
         iter_sources(src_dir, cfg, scanned=tree),
         target=module_name,

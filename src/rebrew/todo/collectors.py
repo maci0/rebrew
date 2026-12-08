@@ -1146,7 +1146,10 @@ def collect_postlink_rewritten(
 
 
 def collect_missing_bindings(
-    cfg: ProjectConfig, existing: dict[int, dict[str, str]]
+    cfg: ProjectConfig,
+    existing: dict[int, dict[str, str]],
+    *,
+    metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[TodoItem]:
     """Keep missing managed definitions visible without claiming source coverage."""
     from rebrew.c_syntax.parser import function_signatures
@@ -1159,7 +1162,8 @@ def collect_missing_bindings(
     items: list[TodoItem] = []
     # Derived symbols for one existing file stay fixed for this collect.
     symbols_by_path: dict[Path, set[str]] = {}
-    for (module, va), row in load_metadata(cfg.metadata_dir, deepcopy=False).items():
+    entries = metadata if metadata is not None else load_metadata(cfg.metadata_dir, deepcopy=False)
+    for (module, va), row in entries.items():
         stored = str(row.get("file") or "")
         if (
             va in existing
@@ -1205,6 +1209,7 @@ def collect_all(
     exclude_vas: set[int] | None = None,
     *,
     scanned: Sequence[Path] | None = None,
+    metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     effective_status_fn: Callable[[str, str | None], str] | None = None,
     prover_available_fn: Callable[[], bool] | None = None,
     infer_module_fn: Callable[[str, str], str] | None = None,
@@ -1222,7 +1227,7 @@ def collect_all(
 
     # Setup steps for fresh/incomplete projects (scored highest)
     items.extend(collect_setup_steps(cfg, ghidra_funcs, existing))
-    items.extend(collect_missing_bindings(cfg, existing))
+    items.extend(collect_missing_bindings(cfg, existing, metadata=metadata))
 
     size_by_va: dict[int, int] = {f.va: f.size for f in ghidra_funcs}
     name_by_va: dict[int, str] = {f.va: f.name or "" for f in ghidra_funcs}
