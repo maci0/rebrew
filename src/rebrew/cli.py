@@ -1963,7 +1963,7 @@ def no_input_requested() -> bool:
         if _invocation_no_input:
             return True
     ctx = typer_click_globals.get_current_context(silent=True)
-    return bool(ctx is not None and ctx.find_root().params.get("no_input"))
+    return ctx is not None and bool(ctx.find_root().params.get("no_input"))
 
 
 def ensure_watch_terminal(*, json_mode: bool = False) -> None:

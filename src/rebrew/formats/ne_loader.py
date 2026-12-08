@@ -79,7 +79,7 @@ class NeSegment:
 
     @property
     def is_iterated(self) -> bool:
-        return bool(self.flags & SEG_ITERATED)
+        return self.flags & SEG_ITERATED != 0
 
     @property
     def base_va(self) -> int:

@@ -195,7 +195,7 @@ class WindowIndex:
         if count < 1:
             return b""
         found = np.zeros(count, dtype=np.uint8)
-        if len(self._ranked) == 0:
+        if self._ranked.size == 0:
             return found.tobytes()
         raw = np.frombuffer(data, dtype=np.uint8)
         # changes[k]: how many of raw[1..k] differ from the byte before; a window with
