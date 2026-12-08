@@ -153,7 +153,7 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
     if case == "include_scan":
         from rebrew.source.paths import rebase_includes
 
-        (root / "local.h").write_text("int provider;\n")
+        (root / "local.h").write_text("int provider;\n", encoding="utf-8")
         source = '#include "local.h"\nint table[] = {' + ",".join(map(str, range(5000))) + "};\n"
         variants = [f"/* {i} */\n" + source for i in range(5)]
         return lambda: [rebase_includes(s, root, root / "out") for s in variants]
@@ -181,13 +181,15 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
             "".join(f'char {name}[] = "value";\n' for name in names)
             + "int f(void) { return "
             + "+".join(name + "[0]" for name in names)
-            + "; }\n"
+            + "; }\n",
+            encoding="utf-8",
         )
         other.write_text(
             "/* "
             + " ".join(names)
             + " */\n"
-            + "".join(f"int f{i}(void) {{ return {i}; }}\n" for i in range(200))
+            + "".join(f"int f{i}(void) {{ return {i}; }}\n" for i in range(200)),
+            encoding="utf-8",
         )
 
         def run() -> Any:

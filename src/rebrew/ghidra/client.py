@@ -23,6 +23,7 @@ lazy from rebrew.utils import (
     close_response,
     console,
     declared_length_over_limit,
+    decode_http_body,
     redact_log_personal_data,
     truncate_text,
     try_parse_int,
@@ -396,7 +397,7 @@ def _post_mcp_tool_streamed(
                 )
                 return "MCP response exceeded the size limit", "", "", lambda: None
             content_type = str(resp.headers.get("content-type", ""))
-            body_text = raw.decode("utf-8", errors="replace")
+            body_text = decode_http_body(raw, resp.headers)
             return None, body_text, content_type, lambda: _json.loads(body_text)
     resp = client.post(endpoint, json=payload, headers=headers, timeout=timeout)
     try:

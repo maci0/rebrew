@@ -86,6 +86,16 @@ class TestSectionInfo:
         )
         assert flagged.is_code_section is True
 
+    def test_unstated_flag_folds_case_and_normalization(self) -> None:
+        """An unstated `.TEXT`/`code` spelling resolves as code; flags still win."""
+        for name in (".TEXT", "TEXT", "code", "CODE", "__TEXT"):
+            section = SectionInfo(name=name, va=0x1000, size=0x10, file_offset=0, raw_size=0x10)
+            assert section.is_code_section is True, name
+        flagged_off = SectionInfo(
+            name=".TEXT", va=0x1000, size=0x10, file_offset=0, raw_size=0x10, is_code=False
+        )
+        assert flagged_off.is_code_section is False
+
 
 # -------------------------------------------------------------------------
 # BinaryInfo

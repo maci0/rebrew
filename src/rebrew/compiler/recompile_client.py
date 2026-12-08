@@ -39,6 +39,7 @@ from rebrew.errors import RebrewError
 from rebrew.utils import (
     RETRYABLE_HTTP_STATUS,
     close_response,
+    decode_http_body,
     read_capped_body,
     retry_backoff_delay,
     retry_log_detail,
@@ -672,7 +673,7 @@ class _CappedReply:
     def text(self) -> str:
         if self.text_override is not None:
             return self.text_override
-        return "" if self.body is None else self.body.decode("utf-8", errors="replace")
+        return "" if self.body is None else decode_http_body(self.body, self.headers)
 
     def parsed_json(self) -> Any:
         """The decoded JSON body; raises ``ValueError`` when it is not JSON."""

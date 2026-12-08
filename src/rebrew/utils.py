@@ -34,7 +34,7 @@ groups its commonly used helpers by purpose.
 - **Presentation helpers**: ``TerminalTable`` (width-aware reports), ``console`` (the stderr sink every module imports,
   so target strings are scrubbed once and for all), ``BYTES_PER_MIB``,
   ``clip_span``,
-  ``merged_span_bytes``, ``floor_pct``, ``close_response``,
+  ``merged_span_bytes``, ``floor_pct``, ``close_response``, ``decode_http_body``,
   ``retry_backoff_delay``, ``retry_log_detail``
   (plus ``RETRYABLE_HTTP_STATUS``, ``RETRY_LOG_MESSAGE_CHARS``)
 
@@ -3264,6 +3264,35 @@ def declared_length_over_limit(declared: str, limit: int) -> bool:
         return False
     digits = declared.lstrip("0")
     return bool(digits) and (len(digits) > len(str(limit)) or int(digits) > limit)
+
+
+def decode_http_body(body: bytes, headers: Any) -> str:
+    """Decode *body* per its declared ``charset``, else UTF-8, replacing errors.
+
+    Streamed capped reads collect raw bytes, so the ``Content-Type``
+    charset the buffered ``resp.text`` would honour is lost unless it is
+    read back here: a ``windows-1252`` reply containing ``café``
+    (``b"caf\\xe9"``) decoded as UTF-8 with replacement yields ``caf�``
+    and fails JSON parsing, where ``resp.text`` yields ``café``. An
+    unknown or unusable charset name falls back to UTF-8 rather than
+    raising into callers that pinned replacement semantics.
+    """
+    charset: str | None = None
+    get = getattr(headers, "get", None)
+    if callable(get):
+        content_type = get("content-type") or get("Content-Type") or ""
+        if isinstance(content_type, str) and content_type:
+            for part in content_type.split(";")[1:]:
+                key, sep, value = part.partition("=")
+                if sep and key.strip().lower() == "charset":
+                    charset = value.strip().strip('"').strip() or None
+                    break
+    if charset:
+        try:
+            codecs.lookup(charset)
+        except LookupError, ValueError:
+            charset = None
+    return body.decode(charset or "utf-8", errors="replace")
 
 
 def read_capped_body(resp: httpx.Response, limit: int) -> bytes | None:

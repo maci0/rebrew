@@ -711,6 +711,28 @@ class TestDeclaredLengthOverLimit:
         assert declared_length_over_limit("", 10) is False
 
 
+class TestDecodeHttpBody:
+    def test_declared_charset_is_honoured(self) -> None:
+        from rebrew.utils import decode_http_body
+
+        body = "café £".encode("cp1252")
+        headers = {"content-type": "text/plain; charset=windows-1252"}
+        assert decode_http_body(body, headers) == "café £"
+
+    def test_undeclared_defaults_to_utf8(self) -> None:
+        from rebrew.utils import decode_http_body
+
+        assert decode_http_body("café".encode(), {"content-type": "application/json"}) == "café"
+        assert decode_http_body(b"hi", {}) == "hi"
+        assert decode_http_body(b"hi", None) == "hi"
+
+    def test_unknown_charset_falls_back_to_utf8(self) -> None:
+        from rebrew.utils import decode_http_body
+
+        headers = {"content-type": "text/plain; charset=bogus-xyz"}
+        assert decode_http_body(b"caf\xc3\xa9", headers) == "café"
+
+
 class TestAsciiSlug:
     def test_accents_keep_their_base_letter(self) -> None:
         from rebrew.utils import ascii_slug

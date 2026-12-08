@@ -832,7 +832,8 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
                 prefix
                 + f"int f{i}(int x) {{ return x + {i}; }}\n"
                 + global_prefix
-                + f"int g{i} = {i};\n"
+                + f"int g{i} = {i};\n",
+                encoding="utf-8",
             )
             paths.append(path)
             functions["SERVER", 0x10001000 + i * 64] = {
@@ -1068,7 +1069,7 @@ def main() -> int:
     fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     before = None
     if args.compare:
-        before = json.loads(args.compare.read_text())
+        before = json.loads(args.compare.read_text(encoding="utf-8"))
         if (
             before.get("schema") != 1
             or before.get("clock") != "process_time_ns"
@@ -1280,7 +1281,7 @@ def main() -> int:
     }
     rendered = json.dumps(report, indent=2, allow_nan=False) + "\n"
     if args.output:
-        args.output.write_text(rendered)
+        args.output.write_text(rendered, encoding="utf-8")
     if args.json:
         print(rendered, end="")
     return 0

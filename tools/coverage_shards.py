@@ -393,7 +393,9 @@ def main() -> int:
             sys.stdout.write(
                 f"--- shard {index} ({len(shards[index])} files, {elapsed:.1f}s) ---\n"
             )
-            sys.stdout.write((out_dir / f"shard-{index}.log").read_text(errors="replace"))
+            sys.stdout.write(
+                (out_dir / f"shard-{index}.log").read_text(encoding="utf-8", errors="replace")
+            )
     except BaseException:
         # Ctrl+C: terminate siblings still running, close every log handle.
         for _index, log, proc in runs:

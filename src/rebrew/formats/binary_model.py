@@ -18,6 +18,7 @@ Usage:
 from __future__ import annotations
 
 import threading
+import unicodedata
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 lazy import os
@@ -46,7 +47,10 @@ def _stat_identity(stat: os.stat_result) -> tuple[int, int, int, int]:
 
 #: Conventional code names used only when the loader supplies no explicit flag.
 #: Every reader of :attr:`SectionInfo.is_code` resolves that unknown case here.
-CODE_SECTION_NAMES = frozenset({".text", "text", "__text", "CODE"})
+#: Stored casefolded; the fallback compares casefolded NFC so a ``.TEXT``
+#: or NFD-spelled section a loader left unstated still resolves as code
+#: (a stated flag always wins, so this never reclassifies flagged sections).
+CODE_SECTION_NAMES = frozenset({".text", "text", "__text", "code"})
 
 
 @dataclass
@@ -70,7 +74,7 @@ class SectionInfo:
         flag wins either way, and an absent one falls back to the name.
         """
         if self.is_code is None:
-            return self.name in CODE_SECTION_NAMES
+            return unicodedata.normalize("NFC", self.name).casefold() in CODE_SECTION_NAMES
         return self.is_code
 
 
