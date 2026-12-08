@@ -3605,6 +3605,31 @@ unshare() {
             "bare SKIPPED token names no reason; the skip must say why"
         )
         assert "types: [shell]" in hook
+        # .shellcheckrc is the rule set (enable=all) but carries no
+        # pre-commit shell type, so types:[shell] never passes it to the
+        # shellcheck hook and an rc-only edit triggers nothing locally.
+        # The shellcheckrc hook names it and fails closed, and this pin
+        # fails if a typo'd directive (shellcheck silently ignores
+        # unknown rc keys, dropping enable=all so style-class findings
+        # vanish) or a dropped enable reaches the tree: the gate must
+        # say it weakened, not pass quietly.
+        rc_hook = text.split("- id: shellcheckrc\n", 1)[1].split("- id:", 1)[0]
+        assert r"files: ^\.shellcheckrc$" in rc_hook, (
+            "shellcheckrc hook files must name .shellcheckrc (enable=all lives there)"
+        )
+        assert 'grep -qx "enable=all"' in rc_hook, (
+            "shellcheckrc hook must fail closed unless enable=all is present"
+        )
+        rc_directives = [
+            line.strip()
+            for line in (ROOT / ".shellcheckrc").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        assert rc_directives == ["enable=all"], (
+            ".shellcheckrc must carry exactly enable=all: shellcheck silently"
+            " ignores a typo'd directive key, so any other content weakens"
+            " the gate with no red step"
+        )
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = next(
             block
