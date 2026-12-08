@@ -48,28 +48,44 @@ def _size_within_band(size: int, reference: int) -> bool:
 def _decode(decoder: Any, content: bytes, va: int, image: Any) -> Instructions | None:
     from capstone.x86 import X86_OP_IMM, X86_OP_MEM
 
-    mnemonics, masked, references = [], [], []
+    text_lo = image.text_va
+    text_hi = text_lo + image.text_size
+    section_spans = tuple((s.va, s.va + s.size) for s in image.sections.values() if s.size > 0)
+    min_va = min((lo for lo, _ in section_spans), default=0)
+    max_va = max((hi for _, hi in section_spans), default=0)
+    mnemonics: list[str] = []
+    masked: list[bytes] = []
+    references: list[tuple[tuple[int, int], ...]] = []
+    total_len = 0
     for insn in decoder.disasm(content, va):
-        raw = bytearray(insn.bytes)
-        code_refs = []
+        raw: bytearray | None = None
+        code_refs: list[tuple[int, int]] = []
         for index, operand in enumerate(insn.operands):
-            if operand.type == X86_OP_IMM:
-                value = operand.imm
+            op_type = operand.type
+            if op_type == X86_OP_IMM:
+                value = operand.imm & 0xFFFFFFFF
                 offset, width = insn.imm_offset, insn.imm_size
-            elif operand.type == X86_OP_MEM and operand.mem.base == 0 and operand.mem.index == 0:
-                value = operand.mem.disp
+            elif op_type == X86_OP_MEM and operand.mem.base == 0 and operand.mem.index == 0:
+                value = operand.mem.disp & 0xFFFFFFFF
                 offset, width = insn.disp_offset, insn.disp_size
             else:
                 continue
-            value &= 0xFFFFFFFF
-            if image.text_va <= value < image.text_va + image.text_size:
+            if text_lo <= value < text_hi:
                 code_refs.append((index, value))
-            if width == 4 and any(s.va <= value < s.va + s.size for s in image.sections.values()):
-                raw[offset : offset + width] = b"\0" * width
+            if (
+                width == 4
+                and min_va <= value < max_va
+                and any(lo <= value < hi for lo, hi in section_spans)
+            ):
+                if raw is None:
+                    raw = bytearray(insn.bytes)
+                raw[offset : offset + 4] = b"\0\0\0\0"
+        insn_bytes = bytes(raw) if raw is not None else bytes(insn.bytes)
+        total_len += len(insn_bytes)
         mnemonics.append(insn.mnemonic)
-        masked.append(bytes(raw))
+        masked.append(insn_bytes)
         references.append(tuple(code_refs))
-    if not masked or sum(map(len, masked)) != len(content):
+    if not masked or total_len != len(content):
         return None
     return Instructions(tuple(mnemonics), tuple(masked), tuple(references), len(content))
 
@@ -324,7 +340,9 @@ def collect_pairing_evidence(
     def shared_rows(cfg: ProjectConfig) -> dict[tuple[str, str], tuple[int, int]]:
         module = target_module(cfg)
         candidates: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
-        for (row_module, va), row in load_metadata(cfg.metadata_dir, deepcopy=False).items():
+        for (row_module, va), row in load_metadata(
+            cfg.metadata_dir, deepcopy=False, slim=True
+        ).items():
             file, name, size = row.get("file"), row.get("name"), row.get("size")
             if (
                 row_module == module

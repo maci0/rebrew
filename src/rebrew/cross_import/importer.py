@@ -196,7 +196,7 @@ def _retire_shared_stub(cfg: ProjectConfig, path: Path, claim: tuple[str, int]) 
     text, encoding = read_source_text(path)
     rel = identity_file(path, cfg.metadata_dir)
     owners = [
-        *load_metadata(cfg.metadata_dir, deepcopy=False).values(),
+        *load_metadata(cfg.metadata_dir, deepcopy=False, slim=True).values(),
         *load_data_metadata(cfg.metadata_dir, deepcopy=False).values(),
     ]
     syntax = getattr(cfg, "address_comments", None)

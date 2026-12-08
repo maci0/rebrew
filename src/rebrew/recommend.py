@@ -860,7 +860,7 @@ def load_layout(
     # Read the store once per walk. Otherwise read_source_bindings repeats
     # resolution and fingerprinting per source.
     metadata_dir = cfg.metadata_dir
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     target = target_module(cfg)
     project_root = getattr(cfg, "root", None)
@@ -966,16 +966,21 @@ def _collect_hygiene(
     with _lane("lint"):
         from rebrew.lint import build_function_index, lint_file
         from rebrew.metadata.binding_history import historical_source_files
-        from rebrew.metadata.data import load_data_metadata
+        from rebrew.metadata.data import data_file_index, load_data_metadata
         from rebrew.metadata.functions import load_metadata
-        from rebrew.metadata.source_provenance import load_source_files
+        from rebrew.metadata.source_provenance import load_source_files, load_source_provenance
+        from rebrew.utils import resolved_path
 
         # The batch form of this lane reads both stores once. Done per file it
         # deep-copies the whole data table and re-resolves every retirement
         # path for each source, which is O(files × store size).
         metadata_dir = cfg.metadata_dir
+        resolved_meta = resolved_path(metadata_dir)
         preloaded_metadata = load_metadata(metadata_dir, deepcopy=False)
         preloaded_data_metadata = load_data_metadata(metadata_dir, deepcopy=False)
+        preloaded_data_index = data_file_index(
+            metadata_dir, copy=False, data_entries=preloaded_data_metadata
+        )
         historical_sources = {
             path
             for row in preloaded_metadata.values()
@@ -984,6 +989,13 @@ def _collect_hygiene(
         }
         function_index = build_function_index(cfg)
         source_files = frozenset(record.file for record in load_source_files(metadata_dir))
+        preloaded_provenance: dict[str, list[Any]] = {}
+        try:
+            for prov in load_source_provenance(metadata_dir):
+                preloaded_provenance.setdefault(prov.file, []).append(prov)
+        except OSError, ValueError:
+            preloaded_provenance = {}
+        address_syntax_cache: dict[Path, Any] = {}
         warnings: list[tuple[str, str]] = []
         lint_errors: list[tuple[str, str, str]] = []
         dup_globals: list[tuple[str, str]] = []
@@ -998,9 +1010,13 @@ def _collect_hygiene(
                 seen_globals=seen_globals,
                 preloaded_metadata=preloaded_metadata,
                 preloaded_data_metadata=preloaded_data_metadata,
+                preloaded_data_index=preloaded_data_index,
                 preloaded_historical_sources=historical_sources,
                 preloaded_source_files=source_files,
+                preloaded_provenance=preloaded_provenance,
                 metadata_directory=metadata_dir,
+                resolved_metadata_dir=resolved_meta,
+                address_syntax_cache=address_syntax_cache,
                 function_index=function_index,
             )
             for _, code, msg in res.warnings:

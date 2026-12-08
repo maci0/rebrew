@@ -187,7 +187,7 @@ def annotations_by_va(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
     metadata_dir = cfg.metadata_dir
     module_name = target_module(cfg)
     project_root = getattr(cfg, "root", None)
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     for _path, annos in iter_source_bindings(
         list(iter_sources(cfg.reversed_dir, cfg)),
         target=module_name,
@@ -305,7 +305,9 @@ def matched_source_bytes(cfg_src: ProjectConfig, only_va: int | None = None) -> 
             return {}
         entries = {only_va: entries[only_va]}
     metadata_dir = getattr(cfg_src, "metadata_dir", None)
-    metadata = load_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else {}
+    metadata = (
+        load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir is not None else {}
+    )
     module = (target_module(cfg_src) or "") if metadata else ""
     # try_parse_int per source: a corrupt stored float size falls back to
     # the registry size instead of truncating (12.9 -> 12) or shadowing it.

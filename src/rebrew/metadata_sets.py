@@ -355,9 +355,10 @@ def carry_metadata(capture: Path, target: Path, into: Path) -> None:
     config.pop("metadata", None)
     atomic_write_text(into / "rebrew-project.toml", tomlkit.dumps(config), encoding="utf-8")
     written = []
+    resolved_into = into.resolve()
     for relative, text in documents.items():
         destination = into / relative
-        if not destination.resolve().is_relative_to(into.resolve()):
+        if not destination.resolve().is_relative_to(resolved_into):
             raise MetadataSetError(f"{relative} leaves the carried project")
         destination.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_bytes(destination, text)

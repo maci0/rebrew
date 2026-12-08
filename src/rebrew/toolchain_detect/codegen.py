@@ -221,16 +221,16 @@ def mz_codegen_scan(data: bytes) -> dict[str, int]:
     try:
         import capstone
 
-        md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
-        md.skipdata = True
+        from rebrew.formats.binary_loader import capstone_handle
+
+        md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16, detail=False, skipdata=True)
     except Exception:
         logger.debug("capstone 16-bit disassembler unavailable", exc_info=True)
         return {}
     counts = {"leave": 0, "loop": 0, "retf": 0, "fp_prologue": 0}
     prev_m: str | None = None
     prev_op: str = ""
-    for insn in md.disasm(data[entry : entry + 4096], entry):
-        m = insn.mnemonic
+    for _addr, _size, m, op_str in md.disasm_lite(data[entry : entry + 4096], entry):
         if m == "leave":
             counts["leave"] += 1
         elif m in ("loop", "loope", "loopne", "jcxz", "jecxz"):
@@ -240,7 +240,7 @@ def mz_codegen_scan(data: bytes) -> dict[str, int]:
         if prev_m == "push" and prev_op == "bp":
             counts["fp_prologue"] += 1
         prev_m = m
-        prev_op = insn.op_str
+        prev_op = op_str
     return counts
 
 
