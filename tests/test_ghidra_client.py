@@ -523,45 +523,25 @@ class TestFetchMcpTool:
         )
         return SimpleNamespace(post=lambda *a, **k: resp), resp
 
-    def test_single_text_list(self) -> None:
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            ([{"type": "text", "text": '[{"a": 1}]'}], [{"a": 1}]),
+            ([{"type": "text", "text": '{"a": 1}'}], [{"a": 1}]),
+            (
+                [{"type": "text", "text": '{"a": 1}'}, {"type": "text", "text": '{"b": 2}'}],
+                [{"a": 1}, {"b": 2}],
+            ),
+            ([{"type": "text", "text": "oops"}, {"type": "text", "text": "nope"}], []),
+            ([{"type": "text", "text": "not json"}], []),
+            ([{"type": "image", "text": "x"}], []),
+        ],
+    )
+    def test_text_items_shape(self, content: list[dict], expected: list) -> None:
         from rebrew.ghidra.client import fetch_mcp_tool
 
-        client, _ = self._client([{"type": "text", "text": '[{"a": 1}]'}])
-        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == [{"a": 1}]
-
-    def test_single_text_dict_wrapped(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool
-
-        client, _ = self._client([{"type": "text", "text": '{"a": 1}'}])
-        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == [{"a": 1}]
-
-    def test_multiple_text_items(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool
-
-        client, _ = self._client(
-            [{"type": "text", "text": '{"a": 1}'}, {"type": "text", "text": '{"b": 2}'}]
-        )
-        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == [{"a": 1}, {"b": 2}]
-
-    def test_multiple_text_all_invalid(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool
-
-        client, _ = self._client(
-            [{"type": "text", "text": "oops"}, {"type": "text", "text": "nope"}]
-        )
-        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == []
-
-    def test_invalid_single_json_returns_empty(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool
-
-        client, _ = self._client([{"type": "text", "text": "not json"}])
-        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == []
-
-    def test_no_text_items(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool
-
-        client, _ = self._client([{"type": "image", "text": "x"}])
-        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == []
+        client, _ = self._client(content)
+        assert fetch_mcp_tool(client, "http://x", "t", {}, 1) == expected
 
     def test_call_failure_returns_empty(self) -> None:
         from rebrew.ghidra.client import fetch_mcp_tool
@@ -583,35 +563,25 @@ class TestFetchMcpToolRaw:
         )
         return SimpleNamespace(post=lambda *a, **k: resp)
 
-    def test_single_dict_returned_directly(self) -> None:
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            ([{"type": "text", "text": '{"x": 1}'}], {"x": 1}),
+            ([{"type": "text", "text": "plain text"}], "plain text"),
+            (
+                [{"type": "text", "text": '{"a": 1}'}, {"type": "text", "text": "2"}],
+                [{"a": 1}, 2],
+            ),
+            ([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}], None),
+            ([{"type": "image", "text": "x"}], None),
+        ],
+    )
+    def test_text_items_shape(self, content: list[dict], expected: Any) -> None:
         from rebrew.ghidra.client import fetch_mcp_tool_raw
 
-        client = self._client([{"type": "text", "text": '{"x": 1}'}])
-        assert fetch_mcp_tool_raw(client, "http://x", "t", {}, 1) == {"x": 1}
-
-    def test_invalid_json_returns_raw_string(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool_raw
-
-        client = self._client([{"type": "text", "text": "plain text"}])
-        assert fetch_mcp_tool_raw(client, "http://x", "t", {}, 1) == "plain text"
-
-    def test_multiple_items_list(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool_raw
-
-        client = self._client([{"type": "text", "text": '{"a": 1}'}, {"type": "text", "text": "2"}])
-        assert fetch_mcp_tool_raw(client, "http://x", "t", {}, 1) == [{"a": 1}, 2]
-
-    def test_multiple_items_all_invalid_none(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool_raw
-
-        client = self._client([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}])
-        assert fetch_mcp_tool_raw(client, "http://x", "t", {}, 1) is None
-
-    def test_no_text_items_none(self) -> None:
-        from rebrew.ghidra.client import fetch_mcp_tool_raw
-
-        client = self._client([{"type": "image", "text": "x"}])
-        assert fetch_mcp_tool_raw(client, "http://x", "t", {}, 1) is None
+        client = self._client(content)
+        result = fetch_mcp_tool_raw(client, "http://x", "t", {}, 1)
+        assert result is expected if expected is None else result == expected
 
     def test_call_failure_none(self) -> None:
         from rebrew.ghidra.client import fetch_mcp_tool_raw

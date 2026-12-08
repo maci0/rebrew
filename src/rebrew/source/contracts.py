@@ -1026,7 +1026,7 @@ def _reconcile_contract(
     proposed_declaration = parsed_prototype.tree.root_node.named_children[0]
     return_type = proposed_declaration.child_by_field_name("type")
     declarator = proposed_declaration.child_by_field_name("declarator")
-    returns_void = bool(
+    returns_void = (
         return_type is not None
         and parsed_prototype.node_text(return_type) == "void"
         and declarator is not None

@@ -938,7 +938,7 @@ def zero_fill_tail_checker(cfg: ProjectConfig) -> Callable[[dict[str, Any]], boo
         offset = int(address) - int(sec.va)
         if offset < 0 or offset >= int(sec.size or sec.raw_size):
             return False
-        return bool(offset + size > int(sec.raw_size))
+        return offset + size > int(sec.raw_size)
 
     return in_tail
 
@@ -1081,9 +1081,7 @@ def postlink_rewritten_checker(
         # spans agree; otherwise the conservative answer is "not rewritten".
         if text_layout_differs(raw_info, built_info):
             return False
-        return bool(
-            raw_bytes[raw_off : raw_off + size] != built_bytes[built_off : built_off + size]
-        )
+        return raw_bytes[raw_off : raw_off + size] != built_bytes[built_off : built_off + size]
 
     return rewritten
 

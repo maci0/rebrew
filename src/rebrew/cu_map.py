@@ -89,7 +89,7 @@ def classify_gap(
     :func:`rebrew.catalog.is_jump_table`. A 64-bit or big-endian pointer
     table is not a table when those stay at the x86-32 default.
     """
-    if len(data) == 0:
+    if not data:
         return "padding"
 
     if is_all_padding(data, padding_bytes):

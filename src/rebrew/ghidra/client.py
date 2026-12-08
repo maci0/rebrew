@@ -877,7 +877,7 @@ def _paginate_mcp_list(
         items.extend(page)
         pages += 1
 
-        if metadata is None or len(page) == 0:
+        if metadata is None or not page:
             # ``fetch_mcp_tool`` returns an empty list for logged transport,
             # HTTP, size, or parse failures and for a final page. Metadata
             # distinguishes success: a short or empty page with metadata

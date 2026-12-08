@@ -126,13 +126,13 @@ def _index_row_ok(row: Any, want_predicate: str | None, want_expr: str | None) -
         # plain indexes below require.  The parenthesised length keeps
         # N=1 from matching N=17/18 substrings.
         definition = str(row[4]) if len(row) > 4 and row[4] is not None else ""
-        return bool(
+        return (
             want_expr in definition
             and f"(project, ({want_expr}))" in definition
             and row[1] == "project,"
             and row[2] == "text_ops,"
         )
-    return bool(row[1] == "project,path" and row[2] == "text_ops,text_pattern_ops")
+    return row[1] == "project,path" and row[2] == "text_ops,text_pattern_ops"
 
 
 def _ensure_prefix_index(connection: Any) -> None:

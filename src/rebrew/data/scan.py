@@ -531,7 +531,7 @@ def _name_cover_hit(cover: dict[str, Any], cfile: Path) -> bool:
     if stamp is None or is_racy_stat(stamp[0]):
         return False
     with cover["lock"]:
-        return bool(cover["files"].get(_path_key(cfile)) == stamp)
+        return cover["files"].get(_path_key(cfile)) == stamp
 
 
 def _name_cover_remember(cover: dict[str, Any], cfile: Path, stamp: list[int] | None) -> None:

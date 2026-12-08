@@ -129,7 +129,7 @@ class LintResult:
     @property
     def passed(self) -> bool:
         """True if no errors were recorded."""
-        return len(self.errors) == 0
+        return not self.errors
 
     def display_lines(self, quiet: bool = False) -> list[str]:
         """Formatted error/warning lines; callers batch them into one print."""

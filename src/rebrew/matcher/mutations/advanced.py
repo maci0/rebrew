@@ -678,7 +678,7 @@ def mut_if_else_call_to_ternary_arg(s: str, rng: random.Random) -> str | None:
         args2_node = caps["args2"]
         a1_children = [c for c in args1_node.children if c.type not in ("(", ")", ",")]
         a2_children = [c for c in args2_node.children if c.type not in ("(", ")", ",")]
-        if len(a1_children) != len(a2_children) or len(a1_children) == 0:
+        if len(a1_children) != len(a2_children) or not a1_children:
             continue
 
         diff_indices = []

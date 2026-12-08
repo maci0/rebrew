@@ -234,7 +234,7 @@ def _is_zip(archive: Path) -> bool:
         if found < 0 or found + _END_RECORD.size > len(tail):
             return False
         comment_size = _END_RECORD.unpack_from(tail, found)[-1]
-        return bool(tail_start + found + _END_RECORD.size + comment_size == file_size)
+        return tail_start + found + _END_RECORD.size + comment_size == file_size
 
 
 def _refuse_too_many_zip_records(archive: Path) -> None:

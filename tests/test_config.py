@@ -1996,23 +1996,19 @@ class TestParseVaRanges:
             (1000, 2000),
         ]
 
-    def test_missing_dash_raises(self) -> None:
+    @pytest.mark.parametrize(
+        ("values", "match"),
+        [
+            (["0x5e0000"], "expected '0xLO-0xHI'"),
+            (["nope-0x20"], "invalid range"),
+            (["0x200-0x100"], "end before start"),
+        ],
+    )
+    def test_malformed_range_raises(self, values: list[str], match: str) -> None:
         from rebrew.config import parse_va_ranges
 
-        with pytest.raises(ConfigError, match="expected '0xLO-0xHI'"):
-            parse_va_ranges(["0x5e0000"], "targets.g.external_ranges")
-
-    def test_non_numeric_raises(self) -> None:
-        from rebrew.config import parse_va_ranges
-
-        with pytest.raises(ConfigError, match="invalid range"):
-            parse_va_ranges(["nope-0x20"], "targets.g.external_ranges")
-
-    def test_end_before_start_raises(self) -> None:
-        from rebrew.config import parse_va_ranges
-
-        with pytest.raises(ConfigError, match="end before start"):
-            parse_va_ranges(["0x200-0x100"], "targets.g.external_ranges")
+        with pytest.raises(ConfigError, match=match):
+            parse_va_ranges(values, "targets.g.external_ranges")
 
     def test_non_list_raises(self) -> None:
         from rebrew.config import parse_va_ranges
