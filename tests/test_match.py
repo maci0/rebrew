@@ -1226,13 +1226,12 @@ class TestRunAllBatch:
         kept = _filter_recently_run(stubs, self._cfg(tmp_path), 24, True)
         assert [s.symbol for s in kept] == ["b.c"]
 
-    def test_single_ga_elapsed_honors_source_date_epoch(
+    def test_single_ga_elapsed_is_measured_under_source_date_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """Seed+epoch replay: the JSON payload's ``elapsed_sec`` is wall-clock
-        under the default clock, so two replays of one seed differed in that
-        field alone (stamps/checkpoint already pin). Under an epoch with no
-        injected clock it reports 0.0; without an epoch it reports the run."""
+        """``elapsed_sec`` is a duration, which the wall-clock epoch does not
+        fix: under ``SOURCE_DATE_EPOCH`` with no injected clock it is still the
+        measured run, never a 0.0 a reader cannot tell from an instant run."""
         from rebrew.matching.run import run_single_ga
 
         class FakeGA:
@@ -1297,7 +1296,7 @@ class TestRunAllBatch:
             return json.loads(out.strip().splitlines()[-1])
 
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
-        assert _payload()["elapsed_sec"] == 0.0
+        assert _payload()["elapsed_sec"] == 12.34
         monkeypatch.delenv("SOURCE_DATE_EPOCH")
         assert _payload()["elapsed_sec"] == 12.34
 
