@@ -219,7 +219,7 @@ def _compare_fields(old: dict[str, Any], timing: dict[str, Any]) -> dict[str, An
     return fields
 
 
-def main() -> None:
+def main() -> int:
     """Emit one report with medians, raw samples, output identity and profiled work."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=CASES)
@@ -359,7 +359,12 @@ def main() -> None:
                 allow_nan=False,
             )
         )
+    if not saved:
+        return 0
+    from tools.bench_hotpaths import compare_exit_code
+
+    return compare_exit_code([_compare_fields(saved[args.case], timing)["verdict"]])
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

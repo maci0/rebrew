@@ -2715,6 +2715,8 @@ comparisons consume a saved report from the same benchmark harness instead.
 mkdir -p docs/benchmarks
 uv run --frozen python tools/bench_hotpaths.py --output docs/benchmarks/before.json
 # Change the implementation, keeping benchmark workloads unchanged.
+# A ``regression`` verdict exits 1; ``inconclusive`` (shift inside either
+# side's sample spread) and ``speedup`` exit 0.
 uv run --frozen python tools/bench_hotpaths.py --compare docs/benchmarks/before.json --output docs/benchmarks/after.json
 ```
 

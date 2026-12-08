@@ -319,7 +319,7 @@ def _compare_verdict(old: dict[str, Any], new: dict[str, Any]) -> str:
     )
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
@@ -376,7 +376,9 @@ def main() -> None:
     }
     if args.json:
         print(json.dumps(doc, indent=2, allow_nan=False))
-        return
+        from tools.bench_hotpaths import compare_exit_code
+
+        return compare_exit_code(r.get("verdict") for r in results.values())
     for name, r in results.items():
         suffix = (
             f"  {r['speedup']:.2f}x"
@@ -391,7 +393,10 @@ def main() -> None:
             f"{name:26} cpu {r['cpu_median_seconds'] * 1000:9.2f} ms  "
             f"wall {r['wall_median_seconds'] * 1000:9.2f} ms  [{BUILD_MODE}]{suffix} {r['dimensions']}"
         )
+    from tools.bench_hotpaths import compare_exit_code
+
+    return compare_exit_code(r.get("verdict") for r in results.values())
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

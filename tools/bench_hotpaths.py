@@ -107,6 +107,19 @@ def compare_verdict(
     return "speedup" if new_median < old_median else "regression"
 
 
+def compare_exit_code(verdicts: Any) -> int:
+    """Exit code for a ``--compare`` run: 1 iff any verdict is a regression.
+
+    A gate that exits 0 on a regression passes it: every runner here
+    printed ``[regression]`` beside a 0 status, so a script or CI step
+    checking ``$?`` accepted a slower build. ``inconclusive`` stays 0:
+    it is not a pass, but the spread rule already refuses to credit a
+    gain, and failing unchanged builds on noise would just train
+    callers to retry until green.
+    """
+    return 1 if any(v == "regression" for v in verdicts) else 0
+
+
 def measure(
     fn: Callable[[], Any],
     repeat: int = 7,
@@ -370,13 +383,22 @@ def bench_verify_cache() -> dict[str, Any]:
 def bench_near_diag() -> dict[str, Any]:
     """near_analysis.analyze() over 200 synthetic byte pairs.
 
-    Fixed byte pairs exercise the register-mismatch classifier.
+    Vary the register pair per operation: repeating one identical pair
+    ``(1 + repeat)`` times times only the memo warm-up (first call ~80 ms
+    vs ~0.2 ms warm on this machine), so a regression in the cold
+    disassembly/classify path reads as flat while every sample repeats
+    the identical memoized work. A list of distinct pairs keeps each
+    timed operation on fresh inputs.
     """
     from rebrew.compare.near_analysis import analyze
 
-    mov_ebx = bytes.fromhex("89 d8 c3")
-    mov_ecx = bytes.fromhex("89 c8 c3")
-    pairs = [(mov_ebx, mov_ecx)] * 200
+    pairs = [
+        (
+            bytes([0x89, 0xC0 + (i % 6) * 8, 0xC3]),
+            bytes([0x89, 0xC8 + (i % 6) * 8, 0xC3]),
+        )
+        for i in range(200)
+    ]
 
     sink: list[Any] = []
 
@@ -392,19 +414,39 @@ def bench_near_diag() -> dict[str, Any]:
 
 
 def bench_cfg_blocks() -> dict[str, Any]:
-    """Compare two 512-block graphs with repeated tied candidates."""
+    """Compare two 512-block graphs with repeated tied candidates.
+
+    One timed sample repeats the comparison 200 times over byte-varying
+    pairs: a single pair repeated whole-run (measured ~118 ms first call
+    vs ~7 ms warm) times a memoized relative only for identical bytes, so
+    fresh inputs keep every operation on the cold path actually claimed.
+    """
     from rebrew.binary.cfg_ged import cfg_similarity
 
-    target = bytes.fromhex("85 c0 74 02 40 48") * 256 + b"\xc3"
-    candidate = bytes.fromhex("85 c9 75 02 41 49") * 256 + b"\xc3"
+    base_target = bytes.fromhex("85 c0 74 02 40 48") * 256 + b"\xc3"
+    base_candidate = bytes.fromhex("85 c9 75 02 41 49") * 256 + b"\xc3"
+    rng = random.Random(4242)
+    pairs: list[tuple[bytes, bytes]] = []
+    for _ in range(200):
+        t = bytearray(base_target)
+        c = bytearray(base_candidate)
+        t[rng.randrange(len(t) - 1)] ^= 1
+        c[rng.randrange(len(c) - 1)] ^= 1
+        pairs.append((bytes(t), bytes(c)))
+
     sink: list[Any] = []
-    row = measure(lambda: sink.append(cfg_similarity(target, candidate)), repeat=31)
-    # Every timed run (warm-up + 31 samples), not only the last: a shortcut
+
+    def run() -> None:
+        for t, c in pairs:
+            sink.append(cfg_similarity(t, c))
+
+    row = measure(run, repeat=5)
+    # Every timed run (warm-up + 5 samples), not only the last: a shortcut
     # serving the first result and returning early later would still pass a
     # last-only check while timing nothing.
-    assert len(sink) == 32, "every timed run must repeat the comparison"
-    assert all(entry["matched_blocks"] == 512 for entry in sink), sink[:1]
-    return {"ops": 1, **row}
+    assert len(sink) == 200 * 6, "every timed run must repeat the comparison"
+    assert all(entry["matched_blocks"] >= 500 for entry in sink), sink[:1]
+    return {"ops": len(pairs), **row}
 
 
 def bench_signature_search() -> dict[str, Any]:
@@ -776,6 +818,12 @@ def bench_compile_cache() -> dict[str, Any]:
             blobs = [f"obj{i}".encode() * 32 for i in range(1000)]
             for k, b in zip(keys, blobs, strict=True):
                 cc.put(k, b)
+            # A disabled store (``_cache is None``) makes every ``get``
+            # a miss returning ``None``; the exact-bytes check below
+            # already fails that, but name the cause: what ran was an
+            # empty dict lookup, not a cache read, and the figure would
+            # have read as a cache speedup.
+            assert cc.hits == 0 and cc.misses == 0, (cc.hits, cc.misses)
 
             sink: list[Any] = []
 
@@ -785,8 +833,16 @@ def bench_compile_cache() -> dict[str, Any]:
             row = measure(run, repeat=5)
             # Exact bytes, not only presence: a ``get`` returning a
             # constant/truncated blob would pass ``is not None`` while
-            # timing no cache read.
+            # timing no cache read. Every timed ``get`` must be a hit:
+            # a store that silently disabled itself returns ``None``
+            # per miss and the bytes check fails; a store serving from
+            # an in-process memo instead of disk would also pass bytes,
+            # so require the disk hit counter to account for all gets.
             assert sink == blobs * 6, "compile cache returned wrong bytes"
+            assert cc.hits == 1000 * 6 and cc.misses == 0, (
+                f"compile cache hits={cc.hits} misses={cc.misses}; "
+                "timed gets must all read the disk store"
+            )
             return {"ops": len(keys), **row}
         finally:
             cc.close()
@@ -1420,7 +1476,9 @@ def main() -> int:
         args.output.write_text(rendered, encoding="utf-8")
     if args.json:
         print(rendered, end="")
-    return 0
+    # A regression verdict must fail the gate that reads ``$?``; printing
+    # ``[regression]`` with exit 0 passed it unseen.
+    return compare_exit_code(row.get("verdict") for row in results.values())
 
 
 if __name__ == "__main__":

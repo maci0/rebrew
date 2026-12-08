@@ -365,6 +365,8 @@ def main() -> int:
             "refusing to benchmark under -O: asserts are stripped, so figures "
             "cannot stand in for the shipped (standard) interpreter; re-run without -O"
         )
+    from tools.bench_hotpaths import compare_exit_code
+
     fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     saved: dict[str, Any] | None = None
     if args.compare:
@@ -431,7 +433,7 @@ def main() -> int:
                 f"{name:18s} cpu {w['cpu_median_seconds'] * 1e3:9.2f} ms/sample"
                 f"  wall {w['wall_median_seconds'] * 1e3:9.2f} ms/sample  [{BUILD_MODE}]{suffix}"
             )
-    return 0
+    return compare_exit_code(w.get("verdict") for w in results.values())
 
 
 if __name__ == "__main__":

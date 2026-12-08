@@ -689,3 +689,89 @@ class TestSinkCountPins:
         monkeypatch.setattr(hash_mod, "source_hash", lambda p: f"hash-{p.name}")
         with pytest.raises(AssertionError, match="hashed wrong source bytes"):
             bench.bench_verify_cached()
+
+
+class TestCompareExitCode:
+    def test_regression_fails_the_gate(self) -> None:
+        # Printing "[regression]" with exit 0 passed every script/CI
+        # gate reading ``$?``; a doubled median must exit 1.
+        assert bench.compare_exit_code(["regression"]) == 1
+        assert bench.compare_exit_code(["speedup", "regression", "inconclusive"]) == 1
+
+    def test_non_regression_passes(self) -> None:
+        assert bench.compare_exit_code([]) == 0
+        assert bench.compare_exit_code(["speedup"]) == 0
+        assert bench.compare_exit_code(["inconclusive"]) == 0
+        assert bench.compare_exit_code([None]) == 0
+
+    def test_planted_slowdown_exits_nonzero_through_main(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # End-to-end planted slowdown: baseline samples tight at 1s,
+        # the timed side stubbed to 2s tight. ``--compare`` against a
+        # fabricated saved report must exit 1, not print-and-pass.
+        import hashlib
+        import platform as _platform
+
+        tight_old = [0.9, 1.0, 1.1]
+        tight_new = [1.9, 2.0, 2.1]
+
+        def fake_measure(fn: Any, repeat: int = 7, **kwargs: Any) -> dict[str, Any]:
+            fn()
+            for _ in range(repeat):
+                reset = kwargs.get("reset")
+                if reset is not None:
+                    reset()
+                fn()
+            n = repeat
+            cpu_samples = [tight_new[i % 3] for i in range(n)]
+            import statistics as _st
+
+            return {
+                "cpu_seconds": _st.median(cpu_samples),
+                "wall_seconds": _st.median(cpu_samples),
+                "cpu_samples": cpu_samples,
+                "wall_samples": cpu_samples,
+            }
+
+        monkeypatch.setattr(bench, "measure", fake_measure)
+        # Every workload row must carry tight old-shaped samples so the
+        # validator accepts the baseline; ops read back from the row.
+        workloads = {}
+        for name, fn in bench._BENCHES.items():
+            # Run once through the fake measure to learn its ``ops``.
+            # Every workload must produce a row under the fake measure;
+            # a workload that cannot run here would leave the fabricated
+            # baseline short and the planted-slowdown check below would
+            # refuse the baseline instead of the regression.
+            row = fn()
+            workloads[name] = {
+                "ops": row["ops"],
+                "cpu_seconds": 1.0,
+                "wall_seconds": 1.0,
+                "cpu_samples": tight_old,
+                "wall_samples": tight_old,
+            }
+        assert workloads, "no workload produced a row to fabricate a baseline from"
+        before = {
+            "schema": 1,
+            "clock": "process_time_ns",
+            "benchmark_sha256": hashlib.sha256(Path(bench.__file__).read_bytes()).hexdigest(),
+            "environment": {
+                "python": sys.version,
+                "build_mode": bench.BUILD_MODE,
+                "platform": _platform.platform(),
+                "revision": "test",
+                "diff_sha256": "0" * 64,
+                "native_threads": 1,
+            },
+            "benchmarks": workloads,
+        }
+        baseline = tmp_path / "baseline.json"
+        baseline.write_text(json.dumps(before), encoding="utf-8")
+        monkeypatch.setattr(
+            "sys.argv", ["bench_hotpaths.py", "--compare", str(baseline)]
+        )
+        # ``main`` returns the exit code (``__main__`` raises
+        # ``SystemExit(main())``); a regression verdict must make it 1.
+        assert bench.main() == 1
