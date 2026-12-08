@@ -42,6 +42,21 @@ lazy from typing import Any
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _FIXTURE = _REPO_ROOT / "tests" / "fixtures" / "mini_pe.exe"
+_FIXTURE_COVERAGE = _FIXTURE.parent / "coverage" / "reloc-worker-reference.exe"
+
+
+def _runner_fingerprint() -> str:
+    """Hash runner bytes plus every checked-in fixture binary it times.
+
+    A baseline timed on a different fixture binary is a different
+    workload under the same runner hash, so its speedup compares the
+    input change as a code change; bind the bytes that decide the work.
+    """
+    fp = hashlib.sha256(Path(__file__).read_bytes())
+    for fixture in (_FIXTURE, _FIXTURE_COVERAGE):
+        fp.update(fixture.read_bytes())
+    return fp.hexdigest()
+
 
 #: Interpreter build mode beside every timing figure: ``-O`` strips asserts
 #: and ``__debug__`` branches, so its numbers must never stand in for the
@@ -331,6 +346,12 @@ def bench_catalog_grid() -> dict[str, Any]:
             # timing no catalog work. Pin the fields the fixture decides:
             # 2 inventory functions, nonempty .text.
             assert len(payload_sink) == 1 + 1 + 5, "every timed run must invoke catalog"
+            # Byte-identical payloads, not only the two pinned fields: a
+            # timed run emitting a plausible registry/text_size while
+            # skipping the grid build passed the field checks above.
+            assert all(stdout == payload_sink[1] for stdout in payload_sink), (
+                "catalog_grid timed run returned a different catalog"
+            )
             for stdout in payload_sink:
                 doc = _json.loads(stdout)
                 assert doc["registry"] == 2 and doc["text_size"] > 0, (
@@ -1309,7 +1330,7 @@ def main() -> int:
         )
     for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[variable] = "1"
-    fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    fingerprint = _runner_fingerprint()
     before = None
     if args.compare:
         before = json.loads(args.compare.read_text(encoding="utf-8"))
@@ -1462,6 +1483,27 @@ def main() -> int:
         capture_output=True,
         check=True,
     ).stdout
+    # ``git diff HEAD`` omits untracked files, so a new ``src/`` module the
+    # timed code imports would change behavior while ``diff_sha256`` still
+    # read clean. Hash untracked ``src``/``tools`` bytes (paths sorted)
+    # beside the tracked diff; ``--exclude-standard`` honors ``.gitignore``.
+    untracked = subprocess.run(
+        [
+            "git",
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "src",
+            "tools",
+        ],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    for relpath in sorted(untracked):
+        diff += relpath.encode() + b"\0" + (_REPO_ROOT / relpath).read_bytes() + b"\0"
     results: dict[str, Any] = {}
     for name in args.bench or list(_BENCHES):
         row = _BENCHES[name]()

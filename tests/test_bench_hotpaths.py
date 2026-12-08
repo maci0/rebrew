@@ -339,8 +339,45 @@ class TestMeasurement:
             )
 
         monkeypatch.setattr(typer.testing.CliRunner, "invoke", fake)
-        with pytest.raises(AssertionError, match="did no fixture work"):
+        with pytest.raises(AssertionError, match="did no fixture work|different catalog"):
             bench.bench_catalog_grid()
+
+    def test_catalog_grid_rejects_changed_payload_on_timed_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Plausible registry/text_size passed the field checks while
+        # skipping grid work; timed payloads must match the warm-up.
+        import typer.testing
+
+        orig_invoke = typer.testing.CliRunner.invoke
+        calls = {"n": 0}
+
+        def fake(self: Any, *args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig_invoke(self, *args, **kwargs)
+            if calls["n"] <= 1:
+                return result
+            changed = result.stdout.replace('"registry": 2', '"registry":  2')
+            if changed == result.stdout:
+                changed = result.stdout + " "
+            encoded = changed.encode()
+            return type(result)(
+                self, encoded, b"", encoded, None, result.exit_code, result.exception
+            )
+
+        monkeypatch.setattr(typer.testing.CliRunner, "invoke", fake)
+        with pytest.raises(AssertionError, match="different catalog"):
+            bench.bench_catalog_grid()
+
+    def test_runner_fingerprint_binds_fixture_bytes(self) -> None:
+        # Same runner hash over a changed fixture binary compared
+        # different work as a speedup; fixture bytes decide the workload.
+        import hashlib
+
+        expected = hashlib.sha256(Path(bench.__file__).read_bytes())
+        for fixture in (bench._FIXTURE, bench._FIXTURE_COVERAGE):
+            expected.update(fixture.read_bytes())
+        assert bench._runner_fingerprint() == expected.hexdigest()
 
     def test_metadata_load_rejects_wrong_rows_on_timed_runs(
         self, monkeypatch: pytest.MonkeyPatch
@@ -757,7 +794,6 @@ class TestCompareExitCode:
         # End-to-end planted slowdown: baseline samples tight at 1s,
         # the timed side stubbed to 2s tight. ``--compare`` against a
         # fabricated saved report must exit 1, not print-and-pass.
-        import hashlib
         import platform as _platform
 
         tight_old = [0.9, 1.0, 1.1]
@@ -803,7 +839,7 @@ class TestCompareExitCode:
         before = {
             "schema": 1,
             "clock": "process_time_ns",
-            "benchmark_sha256": hashlib.sha256(Path(bench.__file__).read_bytes()).hexdigest(),
+            "benchmark_sha256": bench._runner_fingerprint(),
             "environment": {
                 "python": sys.version,
                 "build_mode": bench.BUILD_MODE,

@@ -286,7 +286,8 @@ def _workload_score_candidate() -> dict[str, Any]:
         },
         "cache_state": (
             "warm: per-thread capstone handles built by the untimed warm-up and the targets "
-            "precomputed; score_candidate memoizes nothing per candidate"
+            "precomputed; register-mask plans memoize per instruction bytes (bounded), "
+            "which warm-up fills"
         ),
         "run": run,
         "verify": verify,
