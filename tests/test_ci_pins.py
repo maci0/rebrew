@@ -3270,6 +3270,12 @@ class TestCiPins:
         line = next(ln for ln in text.splitlines() if ln.startswith("SOURCE_DATE_EPOCH ?="))
         assert "env -u GIT_DIR -u GIT_WORK_TREE" in line
         assert "git log -1 --pretty=%ct" in line
+        # A tree with no .git (git-archive extract) falls back to the
+        # tree stamp an archive carries on every file, GNU stat first
+        # (Linux), BSD stat second (macOS); epoch 0 would normalize a
+        # tarball rebuild to 1980 instead of the shipped epoch.
+        assert "stat -c %Y pyproject.toml" in line
+        assert "stat -f %m pyproject.toml" in line
 
     def test_sbom_written_with_a_pinned_umask(self) -> None:
         """The BOM ships beside the wheel, so its mode is not the caller's.

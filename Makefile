@@ -192,7 +192,13 @@ endif
 # or at nothing, yielding epoch 0 -- while the recipe shells correctly
 # build *this* tree, and `verify-dist`'s SOURCE_DATE_EPOCH check then
 # passes against a stamp the artifacts were not normalized with.
-SOURCE_DATE_EPOCH ?= $(shell env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE git log -1 --pretty=%ct 2>/dev/null)
+# A tree with no `.git` (a `git archive` / release-tarball extract, as
+# `build-repro` builds) has no commit to read: fall back to the tree's
+# own stamp, which an archive extract carries on every file (the commit
+# epoch), so the rebuild normalizes to the shipped epoch instead of 0.
+# Ceiling: a hand-copied tree stamps its copy time; the value is still
+# recorded in buildinfo and still reproducible for identical extracts.
+SOURCE_DATE_EPOCH ?= $(shell env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE git log -1 --pretty=%ct 2>/dev/null || stat -c %Y pyproject.toml 2>/dev/null || stat -f %m pyproject.toml 2>/dev/null)
 override SOURCE_DATE_EPOCH := $(or $(SOURCE_DATE_EPOCH),0)
 
 # The tools/ helpers run on the pinned interpreter, never an ambient one.
