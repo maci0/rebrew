@@ -2111,42 +2111,6 @@ class TestSkipRecent:
         assert "0x10000000" not in vas  # recent -> skipped
         assert "0x10001000" in vas  # old -> kept
 
-    def test_window_ends_at_source_date_epoch(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The --skip-recent window ends at SOURCE_DATE_EPOCH when set: a run
-        stamped at the epoch counts as recent under it (a replay skips the
-        same stubs), while a run older than the window is kept even though
-        both are ancient under the wall clock."""
-        from rebrew.matching.batch import StubInfo
-        from rebrew.matching.run import _filter_recently_run
-
-        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1546300800")  # 2019-01-01T00:00:00Z
-        cfg = SimpleNamespace(root=tmp_path, target_name="SERVER", reversed_dir=tmp_path)
-        stubs = [
-            StubInfo(
-                filepath=tmp_path / f"s{i}.c",
-                va=f"0x1000{i}000",
-                size=64,
-                symbol=f"_s{i}",
-                cflags="/O2",
-                status="STUB",
-                module="SERVER",
-            )
-            for i in range(2)
-        ]
-        runs = tmp_path / ".rebrew"
-        runs.mkdir(parents=True)
-        (runs / "ga_runs.jsonl").write_text(
-            '{"ts": "2019-01-01T00:00:00+00:00", "target": "SERVER", "va": "0x10000000", '
-            '"symbol": "_s0", "matched": false}\n'
-            '{"ts": "2018-01-01T00:00:00+00:00", "target": "SERVER", "va": "0x10001000", '
-            '"symbol": "_s1", "matched": false}\n',
-            encoding="utf-8",
-        )
-        kept = _filter_recently_run(stubs, cfg, hours=1, json_output=True)
-        assert [s.va for s in kept] == ["0x10001000"]
-
     def test_naive_timestamp_treated_as_utc(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

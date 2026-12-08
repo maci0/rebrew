@@ -1206,13 +1206,12 @@ class TestRunAllBatch:
         self._run(self._cfg(tmp_path), json_output=True)
         assert [r["ts"] for r in recorded] == ["1970-01-01T00:00:00+00:00"]
 
-    def test_skip_recent_window_honors_source_date_epoch(
+    def test_skip_recent_window_ends_at_the_wall_clock_under_source_date_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The ``--skip-recent`` window must end at the same epoch the stamps
-        honor, or a replay under one seed plus ``SOURCE_DATE_EPOCH`` keeps a
-        different stub set than the first run: the record stamped at the
-        epoch is 'now' under the epoch, not ancient under the wall clock."""
+        """``SOURCE_DATE_EPOCH`` pins build outputs, not a runtime window: with
+        it set and no *now*, the ``--skip-recent`` window still ends at the
+        wall clock, so a record stamped at 1970 is not recent."""
         from rebrew.matching.run import _filter_recently_run
 
         runs = tmp_path / ".rebrew" / "ga_runs.jsonl"
@@ -1224,7 +1223,7 @@ class TestRunAllBatch:
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
         stubs = [self._stub("a.c"), self._stub("b.c", "0x10001010")]
         kept = _filter_recently_run(stubs, self._cfg(tmp_path), 24, True)
-        assert [s.symbol for s in kept] == ["b.c"]
+        assert [s.symbol for s in kept] == ["a.c", "b.c"]
 
     def test_single_ga_elapsed_is_measured_under_source_date_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
