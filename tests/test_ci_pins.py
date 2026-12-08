@@ -2056,7 +2056,7 @@ class TestCiPins:
         for doc in (CI_YML, ROOT / ".github/workflows/toolchain-sync.yml", UV_ENV_ACTION):
             parsed = yaml.safe_load(doc.read_text(encoding="utf-8"))
             jobs = parsed.get("jobs") or {}
-            steps = []
+            steps: list[dict[str, str]] = []
             for job in jobs.values():
                 steps.extend(job.get("steps") or [])
             if "runs" in parsed:  # composite action
@@ -4115,8 +4115,8 @@ unshare() {
         text = MAKEFILE.read_text(encoding="utf-8")
         for target, binary in (
             ("lint:", "ruff check ."),
-            ("format:", "ruff format . --exclude docs"),
-            ("format-check:", "ruff format --check . --exclude docs"),
+            ("format:", "ruff format ."),
+            ("format-check:", "ruff format --check ."),
             ("check:", "pre-commit run --all-files"),
             ("cli-contract:", "pytest -q -rs"),
             ("platforms:", "python -m pytest tests/test_platforms.py"),

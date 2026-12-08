@@ -191,8 +191,11 @@ line-length = 100
 # `ruff-check` hook resolves filenames against) so a top-level script cannot
 # fall outside the gate.  These gitignored trees hold scratch scripts and
 # hypothesis databases; ruff already excludes .mypy_cache/.pytest_cache/
-# .ruff_cache.
-extend-exclude = [".hypothesis", ".scratch"]
+# .ruff_cache.  `docs` carries Python snippets inside Markdown that neither
+# the ruff-check hook (types: [python]) nor `make format` should rewrite;
+# excluding it here keeps a bare `ruff format .` in step with the make
+# targets instead of relying on their `--exclude docs` flag.
+extend-exclude = [".hypothesis", ".scratch", "docs"]
 # Preview rules verified zero-finding on this tree: the bandit
 # subprocess/import checks (S401-S415 subset), B043/B909, TC008, PT029, and
 # the single-finding fixes for SIM113/PERF102/RUF065/SIM118 (in-tree fixes
