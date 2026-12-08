@@ -3946,6 +3946,24 @@ unshare() {
         # Single-file loop stays soft, like nasm and bun: the HTML tests skip
         # on their own, so unrelated work does not need the jar.
         assert "warn-vnu" not in _makefile_prereqs("test-one")
+        # The BinSync files skipif on git whole-module; every suite gate
+        # names that skip up front instead of leaving only the -rs line.
+        assert "warn-git" in _makefile_prereqs("test")
+        assert "warn-git" in _makefile_prereqs("coverage")
+        assert "warn-git" in _makefile_prereqs("test-one")
+        warn_git = text.split("\nwarn-git:\n", 1)[1].split("\n\n", 1)[0]
+        assert "tests/test_binsync_cli.py" in warn_git
+        assert "tests/test_binsync_init.py" in warn_git
+        # Doctor names it too, beside the hard ensure-git failure.
+        assert "warn-git" in text.split("\ndoctor:\n", 1)[1].split("\n\n", 1)[0]
+        # The drift-gate case skips without jq (CI installs it); name it
+        # in every suite gate and in doctor the same way.
+        assert "warn-jq" in _makefile_prereqs("test")
+        assert "warn-jq" in _makefile_prereqs("coverage")
+        assert "warn-jq" in _makefile_prereqs("test-one")
+        warn_jq = text.split("\nwarn-jq:\n", 1)[1].split("\n\n", 1)[0]
+        assert "tests/test_ci_pins.py" in warn_jq
+        assert "warn-jq" in text.split("\ndoctor:\n", 1)[1].split("\n\n", 1)[0]
         # The warning has to end in something runnable, and the pins live in
         # the CI helper, so the local target wraps it rather than restating
         # the URL and sha256 the helper already asserts.
