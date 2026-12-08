@@ -1970,6 +1970,52 @@ class TestSizeMismatchMatchPercentNone:
         assert "SIZE_MISMATCH" in out
         assert "all common bytes match; the SIZE annotation is off" not in out
 
+    def test_large_diff_listing_matches_scalar_scan(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """At >=4096 bytes with no invalid relocs, the NumPy diff listing
+        (first 20 non-reloc mismatches) equals the scalar scan lane-for-lane.
+
+        ``_print_compare_result`` switches to ``np.flatnonzero`` lanes at
+        4096; a lane drift (off-by-one index, reloc filter dropped) would
+        list wrong offsets. Compare the printed listing against an
+        independent scalar recomputation, with mismatches inside and
+        outside a reloc span and past the 20-line cap.
+        """
+        from rebrew.compiler.compile import CompareResult
+        from rebrew.verify.test import _expand_reloc_offsets, _print_compare_result
+
+        n = 5000
+        target = bytearray(b"\x90" * n)
+        obj = bytearray(target)
+        for i in (0, 1, 5, 100, 4095, 4096, 4999):
+            obj[i] = 0x00
+        for i in range(200, 230):
+            obj[i] = 0x01
+        relocs = [5, 200]  # spans [5,9) and [200,204) are masked out
+        cmp = CompareResult(
+            matched=False,
+            status="SIZE_MISMATCH",
+            match_percent=0.0,
+            delta=0,
+            obj_bytes=bytes(obj),
+            reloc_offsets=list(relocs),
+            full_obj_size=n,
+        )
+        _print_compare_result(cmp, bytes(target))
+        out = capsys.readouterr().err
+        reloc_set = _expand_reloc_offsets(list(relocs), n)
+        want = [
+            f"  [{i:3d}] target={target[i]:02x} got={obj[i]:02x}"
+            for i in range(n)
+            if target[i] != obj[i] and i not in reloc_set
+        ][:20]
+        assert len(want) == 20
+        for line in want:
+            assert line in out
+        assert "[  5]" not in out
+        assert "[200]" not in out
+
     def test_size_mismatch_with_approximate_100_percent_shows_hint(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:

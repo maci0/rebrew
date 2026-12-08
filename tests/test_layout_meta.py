@@ -256,6 +256,64 @@ class TestSparseMapBounds:
         meta = extract_layout(bytes(pe), "t.dll")
         assert 506 in meta.calls
 
+    def test_vector_lane_matches_scalar_at_threshold(self) -> None:
+        """At ``tb_len >= 4096`` the NumPy operands/calls lanes equal scalar.
+
+        ``extract_layout`` switches at 4096 ``.text`` bytes from the scalar
+        dword/call scan to aligned ``<u4`` lanes plus a vector ``E8/E9``
+        search; a lane drift (an alignment, an inclusive/exclusive range
+        edge, or a short tail) silently drops rewrite sites that postlink
+        would otherwise fix. Pin both maps lane-for-lane against an
+        independent scalar recomputation over random bytes, with dwords at
+        every section edge and every alignment, an odd tail, and call/jump
+        opcodes at the first and last scannable positions.
+        """
+        # _make_pe lays out sections in caller order, VA 0x1000*(3+i),
+        # raw 0x200 at _HEADERS + 0x200*i. Enlarge .text raw past the lane
+        # threshold; the watched ranges stay the fixture's .data/.rdata.
+        sections = [b".text\x00\x00\x00", b".data\x00\x00\x00", b".rdata\x00\x00\x00"]
+        text_raw = 4099  # threshold + 3: odd tail, exercises the last alignment
+        base = bytearray(_make_pe(sections))
+        e = struct.unpack_from("<I", base, 0x3C)[0]
+        sec0 = e + 24 + 0xE0
+        struct.pack_into("<I", base, sec0 + 16, text_raw)  # SizeOfRawData (.text)
+        need = _HEADERS + 0x200 * len(sections)
+        if len(base) < need:
+            base.extend(b"\x00" * (need - len(base)))
+        rng = random.Random(3)
+        text = bytearray(rng.randrange(256) for _ in range(text_raw))
+        lo_r, hi_r = 0x5000, 0x6000  # .rdata VA .. +vs (sections[2]: 0x1000*(3+2))
+        lo_d, hi_d = 0x4000, 0x5000  # .data  VA .. +vs (sections[1])
+        edges = (lo_r, hi_r - 1, lo_r - 1, hi_r, lo_d, hi_d - 1, lo_d - 1, hi_d)
+        for off in (0, 1, 2, 3, 17, text_raw - 7, text_raw - 4):
+            struct.pack_into("<I", text, off, _IMAGE_BASE + edges[off % len(edges)])
+        for idx, value in enumerate(edges):
+            struct.pack_into("<I", text, (idx * 37) % (text_raw - 4), _IMAGE_BASE + value)
+        for at in (2, 3, text_raw - 8, text_raw - 7):
+            text[at - 1] = 0xE8 if at % 2 else 0xE9
+        base[_HEADERS : _HEADERS + text_raw] = text
+        meta = extract_layout(bytes(base), "t.dll")
+
+        def scalar_maps(tb: bytes) -> tuple[dict[int, int], dict[int, tuple[int, int, int, int]]]:
+            operands: dict[int, int] = {}
+            for i in range(len(tb) - 3):
+                v = struct.unpack_from("<I", tb, i)[0]
+                rva = v - _IMAGE_BASE
+                if (lo_r <= rva < hi_r) or (lo_d <= rva < hi_d):
+                    operands[i] = v
+            calls: dict[int, tuple[int, int, int, int]] = {}
+            for i in range(3, len(tb) - 5):
+                if tb[i - 1] in (0xE8, 0xE9):
+                    rel32 = struct.unpack_from("<I", tb, i)[0]
+                    pre = int.from_bytes(tb[i - 3 : i - 1], "big")
+                    suf = int.from_bytes(tb[i + 4 : i + 6], "big")
+                    calls[i] = (rel32, pre, suf, tb[i - 1])
+            return operands, calls
+
+        want_operands, want_calls = scalar_maps(bytes(text))
+        assert meta.operands == want_operands
+        assert meta.calls == want_calls
+
 
 class TestExportNameOffsets:
     """Export name strings and forwarder entries."""
