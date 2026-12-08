@@ -21,6 +21,7 @@ JSON, oversized bodies, non-object payloads) and assert:
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from hypothesis import assume, given, settings
@@ -181,6 +182,52 @@ class TestIdempotentReapply:
         op = {"tool": tool, "args": {}} if tool else None
         assert isinstance(is_idempotent_success(op, error), bool)
 
+    @given(
+        error=st.one_of(
+            st.text(max_size=60),
+            st.builds(
+                lambda stem: f"{stem} already exists",
+                st.sampled_from(["function", "label", "bookmark", ""]),
+            ),
+        ),
+        tool=st.sampled_from(
+            ["create-function", "create-label", "set-bookmark", "unknown-tool", ""]
+        ),
+        addr=st.one_of(st.none(), st.integers(min_value=0, max_value=0xFFFFF)),
+    )
+    @settings(max_examples=200)
+    def test_a_true_verdict_names_this_op_or_its_address(
+        self, error: str, tool: str, addr: int | None
+    ) -> None:
+        """A True must be earned, not the isinstance default.
+
+        ``test_a_verdict_is_a_typed_bool`` passes even if the function
+        returned True for every input, which would swallow real Ghidra
+        failures as no-op re-applies.  Pin the two-way contract: a verdict
+        is True only when the text carries an already-exists marker AND
+        names this op (its noun/slug) or the op's own address, and never
+        when it names a different address.  A bare marker with no op named
+        and no address is a failure.
+        """
+        args = {} if addr is None else {"address": f"0x{addr:x}"}
+        op = {"tool": tool, "args": args} if tool else None
+        verdict = is_idempotent_success(op, error)
+        assert isinstance(verdict, bool)
+        text = error.lower()
+        has_marker = "already exists" in text or "duplicate" in text or "already has" in text
+        if not has_marker or op is None:
+            assert verdict is False, (tool, error)
+            return
+        text_addrs = {int(a, 16) for a in re.findall(r"0x[0-9a-f]+", text)}
+        if addr is not None and text_addrs and addr not in text_addrs:
+            assert verdict is False, (tool, error, addr)
+            return
+        if verdict:
+            assert (addr is not None and addr in text_addrs) or any(
+                noun in text
+                for noun in (tool, tool.replace("-", " "), tool.rsplit("-", maxsplit=1)[-1])
+            ), (tool, error, addr)
+
     @given(error=st.text(alphabet="abcXYZ ", max_size=60))
     @settings(max_examples=200)
     def test_a_missing_op_or_tool_is_never_idempotent(self, error: str) -> None:
@@ -213,6 +260,7 @@ class TestModelConstructors:
             return
         response = JsonRpcResponse.from_dict(payload)
         assert isinstance(response.jsonrpc, str)
+        assert response.jsonrpc != "None"
         assert response.id is None or isinstance(response.id, (int, str))
 
     @given(content=st.lists(_JSON_VALUE, max_size=4))
@@ -228,12 +276,22 @@ class TestModelConstructors:
             assert isinstance(item.type, str)
             assert isinstance(item.text, str)
 
-    @given(payload=st.dictionaries(st.text(max_size=8), st.text(max_size=20), max_size=4))
-    @settings(max_examples=100)
+    @given(
+        payload=st.fixed_dictionaries(
+            {},
+            optional={"type": _JSON_VALUE, "text": _JSON_VALUE},
+        )
+    )
+    @settings(max_examples=150)
     def test_content_from_dict_coerces_its_fields(self, payload: dict[str, Any]) -> None:
         content = McpToolContent.from_dict(payload)
         assert isinstance(content.type, str)
         assert isinstance(content.text, str)
+        # A present JSON null is an absent field, not the literal text
+        # "None": a tool result whose text is null must not be decoded as
+        # the four-character payload ``null``-as-string.
+        assert content.type != "None"
+        assert content.text != "None"
 
 
 class TestJsonRpcErrorPresence:

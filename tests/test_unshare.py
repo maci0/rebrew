@@ -2129,7 +2129,7 @@ class TestAnswerReceiveTimeout:
         with pytest.raises(unshare.UnshareError, match="did not accept"):
             unshare._run_in_session("/tmp/fake.sock", request)
         # settimeout ran before connect, so the connect itself is bounded.
-        assert calls and calls[0] is not None and calls[0] > 7
+        assert calls == [7 + unshare._SESSION_ANSWER_GRACE_S]
 
 
 class TestMemfdFile:
