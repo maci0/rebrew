@@ -155,11 +155,23 @@ class TestObjectArchFuzz:
     @_SETTINGS
     @given(st.binary(max_size=256, min_size=1))
     def test_mutated_seed_never_crashes(self, noise: bytes) -> None:  # type: ignore[misc]
+        from rebrew.formats.binary_loader import _arch_maps
+
         seed = bytearray(_MINI_OBJ.read_bytes())
         for i, byte in enumerate(noise[: min(len(noise), 8)]):
             seed[(byte * 31 + i) % len(seed)] ^= 0xFF
+        known_arches = set()
+        for arch_map in _arch_maps():
+            known_arches |= set(arch_map.values())
         result = object_arch(bytes(seed))
-        assert result is None or result[1] in ("little", "big")
+        # COFF always little-endian and machine-mapped (object_arch docstring);
+        # endian-only let a mis-mapped machine (x86_64 labelled arm32) through.
+        assert result is None or (
+            isinstance(result, tuple)
+            and len(result) == 2
+            and result[0] in known_arches
+            and result[1] == "little"
+        ), result
 
 
 class TestLoadCoffPair:

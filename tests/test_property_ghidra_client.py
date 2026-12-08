@@ -80,7 +80,22 @@ class TestSseParsing:
     def test_no_stream_raises(self, lines: list[str]) -> None:
         body = "\n".join(lines)
         response = _parse_sse_response(body)
-        assert response is None or isinstance(response, JsonRpcResponse)
+        if response is None:
+            # None only when no data: line decodes to a JSON object (the
+            # sibling oracle below); a canned/empty response for every body
+            # passed the old isinstance-or-None assert unchecked.
+            for line in body.splitlines():
+                stripped = line.lstrip()
+                if not stripped.startswith("data:"):
+                    continue
+                try:
+                    decoded = json.loads(stripped[5:].lstrip())
+                except ValueError:
+                    continue
+                assert not isinstance(decoded, dict), (body, decoded)
+            return
+        assert isinstance(response, JsonRpcResponse)
+        assert isinstance(response.jsonrpc, str), body
 
     @given(payload=_JSON_VALUE)
     @settings(max_examples=200)
