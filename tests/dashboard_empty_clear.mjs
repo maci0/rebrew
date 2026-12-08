@@ -25,7 +25,7 @@ installDom((id) => {
 			},
 			set(value) {
 				html = value;
-				if (kids.includes(document.activeElement.id)) {
+				if (document.activeElement && kids.includes(document.activeElement.id)) {
 					document.activeElement = document.body;
 				}
 			},
@@ -33,6 +33,9 @@ installDom((id) => {
 	}
 	return el;
 });
+// installDom starts with no active element (the stub focus model only sets
+// one on el.focus()); a real document always has <body> focused.
+document.activeElement = document.body;
 globalThis.location = { hash: "#target=a" };
 globalThis.history = { replaceState() {}, pushState() {} };
 const summary = {
@@ -80,7 +83,9 @@ assert.match(el("empty-fn-action").innerHTML, /Clear filters/);
 const clear = el("empty-clear-fn");
 assert.ok(clear.onclick, "the message offers a Clear control");
 clear.focus();
-clear.onclick();
+// The Clear handler reloads asynchronously (the append render yields a
+// frame per slice), so await its completion before checking focus.
+await clear.onclick();
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(el("q").value, "", "the click cleared the search");
 assert.equal(

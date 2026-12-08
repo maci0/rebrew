@@ -2984,7 +2984,7 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 9723 bytes br-11 against 11206 gzip-9. HTML shell and `/app.js` are
+measures 9939 bytes br-11 against 11420 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
@@ -3000,7 +3000,7 @@ shell's inline stylesheet is squeezed to one line (dead space around
 readable in source; the bun harness runs the commented copy). The served
 body markup likewise drops the template's inter-tag line breaks (only
 whitespace between `>` and the next `<`, never inside text). At this
-checkpoint, both entry assets totaled 10909 bytes zstd / 9723 br / 11206 gzip (the Sections/Globals/History loaders, their panel shells, table skeletons, Globals/History search handlers, their hint/empty/show-more CSS rules, the status meanings and the legend's open-contents rules ride a lazy `/views.js` chunk, 4077 bytes zstd / 3576 br, fetched on first intent only: a lazy-tab hover/focus, opening the Status reference, switching views, or a hash that names a lazy view (its import starts alongside the summary fetch, not after it), which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
+checkpoint, both entry assets totaled 11118 bytes zstd / 9939 br / 11420 gzip (the Sections/Globals/History loaders, their panel shells, table skeletons, Globals/History search handlers, their hint/empty/show-more CSS rules, the status meanings and the legend's open-contents rules ride a lazy `/views.js` chunk, 4077 bytes zstd / 3576 br, fetched on first intent only: a lazy-tab hover/focus, opening the Status reference, switching views, or a hash that names a lazy view (its import starts alongside the summary fetch, not after it), which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
 the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
@@ -3010,10 +3010,10 @@ the RFC 6928
 Gzip size also depends on the host's zlib version. These byte counts are a
 measurement checkpoint; tests enforce the 13600-byte budget on every host.
 
-At the current checkpoint, gzip uses 11206 of 13600 budgeted body
-bytes, leaving 2394
-(zstd has 2691, br has 3877). With the measured response headers (617 shell, 649 `/app.js`)
-the two entry responses total 12472 bytes, 2128 under the 14600-byte window,
+At the current checkpoint, gzip uses 11420 of 13600 budgeted body
+bytes, leaving 2180
+(zstd has 2482, br has 3661). With the measured response headers (617 shell, 649 `/app.js`)
+the two entry responses total 12686 bytes, 1914 under the 14600-byte window,
 the preloaded bootstrap rides past it, as below. Any shell or client growth
 has to come out of that remaining space, so trim copy before adding an asset.
 `test_cold_flight_fits_the_window_against_measured_headers` is the check that
@@ -3094,8 +3094,21 @@ the cold flight is left to absorb a growing first page. Gates:
 `test_bootstrap_stays_inside_its_wire_budget`,
 `test_bootstrap_paginates_past_its_first_page`.
 
-Remaining: 100-row HTML join. Table virtualization, splitting the non-Functions
-views out of `/app.js`, and cross-request pooling were not measured. The
+Remaining: 100-row HTML join. Table virtualization and cross-request pooling
+were not measured.
+
+Show-more appends insert in 50-row slices with a frame between them
+(`appendRows`, Functions/Globals/History share it; each slice re-reads the
+caller's seq/abort probe, so a superseded append stops instead of landing
+rows in the reset table, and counts advance only for slices inserted).
+Measured in Chromium (390 px, 4x CPU throttle, 40-row first paint then one
+500-row append, longtask observer): the single-task insert ran 148-155 ms;
+50-row slices ran no long task over 50 ms in either run (one 50 ms task in
+the pair), painted the first new rows at 47-83 ms against 42-92 ms, and
+finished at 393-415 ms against 211-262 ms. The split trades total time for
+responsiveness: the click's feedback and scrolling stay live while the
+append completes. Gates: the dashboard JS harness scripts (bun/node stub
+DOM, microtask fallback when `requestAnimationFrame` is absent). The
 initial-window budget does not count the preloaded bootstrap among the
 entry assets. The measured-header replay left 1106 B, more than
 the bootstrap’s 776 B body at that checkpoint.

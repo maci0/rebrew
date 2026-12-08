@@ -403,12 +403,41 @@ const rowHtml = (r) => {
     + "</td>" + statusCell(r[4] || "") + "<td>" + esc(r[5] || "")
     + "</td><td>" + esc(r[6] || "") + "</td></tr>";
 };
-function renderFunctions(data, options) {
+// One Show-more page is 500 rows: inserting and laying out all of them in a
+// single task measured 148-155 ms at 4x CPU / 390 px (Chromium longtask; see
+// docs/PERFORMANCE.md), blocking the click's own feedback. Slices of 50 rows
+// with a frame between them kept every task under the longtask threshold and
+// painted the first new rows sooner, at a modest total-time cost. The stale
+// probe is the caller's seq/abort check, re-read per slice: a target or
+// filter change mid-append supersedes this render, and its remaining slices
+// must not land in the reset table. Counts advance per slice actually
+// inserted, so an abandoned append never claims rows it did not add.
+// requestAnimationFrame is absent only in the bun/node test DOM, where the
+// microtask fallback keeps the same completion semantics.
+const APPEND_CHUNK = 50;
+async function appendRows(body, rows, rowFn, stale, onSlice) {
+  for (let i = 0; i < rows.length; i += APPEND_CHUNK) {
+    if (stale && stale()) return false;
+    const slice = rows.slice(i, i + APPEND_CHUNK);
+    body.insertAdjacentHTML("beforeend", slice.map(rowFn).join(""));
+    onSlice(slice.length);
+    if (i + APPEND_CHUNK < rows.length) {
+      if (globalThis.requestAnimationFrame) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      } else {
+        await Promise.resolve();
+      }
+    }
+  }
+  return !(stale && stale());
+}
+async function renderFunctions(data, options) {
   const append = !!(options && options.append);
   const body = $("rows").querySelector("tbody");
   if (append) {
-    body.insertAdjacentHTML("beforeend", data.functions.map(rowHtml).join(""));
-    loadedCount += data.functions.length;
+    const done = await appendRows(body, data.functions, rowHtml,
+      options.stale, (n) => { loadedCount += n; });
+    if (!done) return;
   } else {
     loadedCount = data.functions.length;
     body.innerHTML = data.functions.map(rowHtml).join("");
@@ -467,7 +496,10 @@ async function loadFunctions(options) {
     // chatter (WCAG 4.1.3).
     const data = await whileBusy("results", () => get("/api/functions?" + params, signal));
     if (seq !== functionsSeq || signal.aborted) return;
-    renderFunctions(data, { append: grow });
+    await renderFunctions(data, {
+      append: grow,
+      stale: () => seq !== functionsSeq || signal.aborted,
+    });
   } catch (error) {
     if (seq !== functionsSeq || signal.aborted) return;
     retryAppend = grow;
@@ -1666,14 +1698,15 @@ function setGlobalsEmptyMessage() {
     action.innerHTML = "<button type='button' id='empty-r-gq' class='link-button'>Reload</button>.";
   }
 }
-function renderGlobals(data, options) {
+async function renderGlobals(data, options) {
   ensureLazyPanels(); ensureLazyTable("globals-results");
   const append = !!(options && options.append);
   const body = $("globals-rows").querySelector("tbody");
   const rows = data.globals || [];
   if (append) {
-    body.insertAdjacentHTML("beforeend", rows.map(globalRowHtml).join(""));
-    loadedGlobalsCount += rows.length;
+    const done = await appendRows(body, rows, globalRowHtml,
+      options.stale, (n) => { loadedGlobalsCount += n; });
+    if (!done) return;
   } else {
     loadedGlobalsCount = rows.length;
     body.innerHTML = rows.map(globalRowHtml).join("");
@@ -1705,14 +1738,15 @@ const historyRowHtml = (r) => {
     + "</td>" + statusCell(r[2] || "(first change)") + statusCell(r[3] || "")
     + "<td>" + esc(formatWhen(r[4])) + "</td></tr>";
 };
-function renderHistory(data, options) {
+async function renderHistory(data, options) {
   ensureLazyPanels(); ensureLazyTable("history-results");
   const append = !!(options && options.append);
   const body = $("history-rows").querySelector("tbody");
   const rows = data.history || [];
   if (append) {
-    body.insertAdjacentHTML("beforeend", rows.map(historyRowHtml).join(""));
-    loadedHistoryCount += rows.length;
+    const done = await appendRows(body, rows, historyRowHtml,
+      options.stale, (n) => { loadedHistoryCount += n; });
+    if (!done) return;
   } else {
     loadedHistoryCount = rows.length;
     body.innerHTML = rows.map(historyRowHtml).join("");
@@ -1793,7 +1827,10 @@ async function loadGlobals(options) {
     const data = await whileBusy("globals-results", () =>
       get("/api/globals?" + params, signal));
     if (seq !== viewSeq || signal.aborted) return;
-    renderGlobals(data, { append: grow });
+    await renderGlobals(data, {
+      append: grow,
+      stale: () => seq !== viewSeq || signal.aborted,
+    });
   } catch (error) {
     if (seq !== viewSeq || signal.aborted) return;
     retryGlobalsAppend = grow;
@@ -1841,8 +1878,10 @@ async function loadHistory(options) {
     const data = await whileBusy("history-results", () =>
       get("/api/history?" + params, signal));
     if (seq !== viewSeq || signal.aborted) return;
-    viewLoaded.history = true;
-    renderHistory(data, { append: grow });
+    await renderHistory(data, {
+      append: grow,
+      stale: () => seq !== viewSeq || signal.aborted,
+    });
   } catch (error) {
     if (seq !== viewSeq || signal.aborted) return;
     retryHistoryAppend = grow;
