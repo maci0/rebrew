@@ -3510,6 +3510,47 @@ class TestHostValidation:
             display = f"[{ip}]" if ":" in ip else ip
             assert _host_allowed(f"{display}:8000", allowed), ip
 
+    def test_local_interface_ips_threaded_resolver_paths(self) -> None:
+        """Success yields the resolved addresses; failure yields no loopback
+        widening — the threaded and direct resolver results must agree.
+
+        ``_local_interface_ips`` runs ``getaddrinfo`` on a helper thread
+        with a bounded join (a hung resolver must not pin startup), so a
+        fault that swapped the threaded result for the fallback — or
+        widened the allow-list on error — would pass the live-hostname
+        test above on this machine while breaking the fallback contract.
+        Slot exhaustion (every resolver slot held by a hung lookup) also
+        falls back without starting a new thread.
+        """
+        import socket as _socket
+        from unittest import mock
+
+        import rebrew.coverage.dashboard as dashboard
+        from rebrew.coverage.dashboard import _local_interface_ips
+
+        def _up(*_args: Any, **_kwargs: Any) -> Any:
+            return [
+                (_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("192.0.2.7", 0)),
+                (_socket.AF_INET6, _socket.SOCK_STREAM, 6, "", ("2001:db8::7", 0, 0, 0)),
+            ]
+
+        def _down(*_args: Any, **_kwargs: Any) -> Any:
+            raise _socket.gaierror("down")
+
+        with mock.patch.object(_socket, "getaddrinfo", _up):
+            assert _local_interface_ips() == {"192.0.2.7", "2001:db8::7"}
+        with mock.patch.object(_socket, "getaddrinfo", _down):
+            assert _local_interface_ips() == set()
+        # Every slot held: no new resolver thread, empty fallback.
+        held = dashboard._DNS_SLOTS
+        exhausted = threading.BoundedSemaphore(0)
+        try:
+            dashboard._DNS_SLOTS = exhausted  # type: ignore[attr-defined]
+            with mock.patch.object(_socket, "getaddrinfo", _up):
+                assert _local_interface_ips() == set()
+        finally:
+            dashboard._DNS_SLOTS = held  # type: ignore[attr-defined]
+
     def test_handler_rejects_foreign_host(self) -> None:
         """A request whose Host is not the bound host gets 403 before reading coverage data."""
         from rebrew.coverage.dashboard import Dashboard, _Handler, allowed_hosts_for

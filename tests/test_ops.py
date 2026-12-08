@@ -2548,6 +2548,32 @@ class TestUrlBinaries:
             "url host cannot be resolved",
         )
 
+    def test_wildcard_allow_list_uses_threaded_resolver_result(self) -> None:
+        """The wildcard allow-list widens by the helper thread's addresses.
+
+        ``allowed_hosts_for`` resolves the local hostname on a helper
+        thread with a bounded join; a success must add the resolved
+        address, and a failure must leave exactly the loopback aliases
+        (no widening, no crash).  A live-hostname-only check cannot tell
+        those apart on a machine whose hostname resolves.
+        """
+        from unittest import mock
+
+        from rebrew.ops.http import allowed_hosts_for
+
+        def _up(*_args: Any, **_kwargs: Any) -> Any:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.7", 0))]
+
+        def _down(*_args: Any, **_kwargs: Any) -> Any:
+            raise socket.gaierror("down")
+
+        with mock.patch.object(socket, "getaddrinfo", _up):
+            assert "192.0.2.7:8000" in allowed_hosts_for("0.0.0.0", 8000)
+        with mock.patch.object(socket, "getaddrinfo", _down):
+            hosts = allowed_hosts_for("0.0.0.0", 8000)
+            assert "192.0.2.7:8000" not in hosts
+            assert {"127.0.0.1:8000", "localhost:8000", "[::1]:8000"} <= set(hosts)
+
 
 class TestRefusals:
     @pytest.mark.parametrize(
