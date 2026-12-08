@@ -444,14 +444,13 @@ def _section_document(target_name: str, sec_name: str, sec: dict[str, Any]) -> d
 
 
 def _utc_now(now: datetime | None) -> datetime:
-    """*now* normalized to UTC, or the current instant under ``SOURCE_DATE_EPOCH``."""
+    """*now* normalized to UTC, else :func:`rebrew.utils.wall_clock` (never the build epoch)."""
     if now is not None:
         chosen = now
     else:
-        from rebrew.config import source_date_epoch
+        from rebrew.utils import wall_clock
 
-        epoch = source_date_epoch()
-        chosen = datetime.fromtimestamp(int(epoch), UTC) if epoch is not None else datetime.now(UTC)
+        chosen = wall_clock()
     return chosen.replace(tzinfo=UTC) if chosen.tzinfo is None else chosen.astimezone(UTC)
 
 

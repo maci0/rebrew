@@ -179,17 +179,18 @@ class TestStampTimezone:
         aware = datetime(2026, 1, 2, 5, 4, 5, tzinfo=timezone(timedelta(hours=2)))
         assert stamp_now(aware) == "2026-01-02T03:04:05+00:00"
 
-    def test_source_date_epoch_pins_the_default_stamp(
+    def test_the_default_stamp_ignores_the_build_epoch(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # The metadata seam must honor the same reproducible-builds epoch as
-        # utc_now_iso, or a replayed write lands a fresh wall-clock updated_at.
+        # updated_at records when the write happened; the build epoch pins
+        # build outputs only.
+        from datetime import UTC, datetime
+
         from rebrew.metadata.document import stamp_now
 
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
-        assert stamp_now(None, timespec="seconds") == "1970-01-01T00:00:00+00:00"
-        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1767225600")
-        assert stamp_now(None, timespec="seconds") == "2026-01-01T00:00:00+00:00"
+        before = datetime.now(UTC).replace(microsecond=0)
+        assert datetime.fromisoformat(stamp_now(None, timespec="seconds")) >= before
 
 
 class TestUtcFromEpochNs:

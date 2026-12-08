@@ -1308,13 +1308,7 @@ class TestCheckBinsyncState:
         # state-dir behaviour tests below only pin their expected WARN/OK
         # when declib is actually installed.
         pytest.importorskip("declib")
-        # These tests commit at the wall clock, so judge staleness from it,
-        # not from the SOURCE_DATE_EPOCH the test plugin pins to 1980.
-        import datetime as dt
-
-        return check_binsync_state(
-            _make_cfg(tmp_path, **cfg_overrides), now=dt.datetime.now(dt.UTC)
-        )
+        return check_binsync_state(_make_cfg(tmp_path, **cfg_overrides))
 
     def test_no_config_warns(self, tmp_path: Path) -> None:
         r = self._check(tmp_path)
@@ -1462,8 +1456,8 @@ class TestCheckBinsyncState:
         """The staleness verdict is a function of its *now*, not the wall clock.
 
         The same last commit is fresh one day on and stale thirty days on;
-        an explicit *now* (and, by default, ``SOURCE_DATE_EPOCH``) must
-        decide that, so a replayed run judges the commit as the first run did.
+        an explicit *now* must decide that, so a replayed run judges the
+        commit as the first run did.
         """
         import datetime as dt
         import subprocess
@@ -1515,10 +1509,9 @@ class TestCheckBinsyncState:
         assert "30.0 days" in stale.message
         nearly = check_binsync_state(cfg, now=last + dt.timedelta(days=30, hours=23))
         assert "31.0 days" in nearly.message
-        # The epoch pins the default the same way the other stamp writers do.
+        # The build epoch never pins the default: the age is from the wall clock.
         monkeypatch.setenv("SOURCE_DATE_EPOCH", str(int(last.timestamp())))
-        pinned = check_binsync_state(cfg)
-        assert pinned.status == OK
+        assert check_binsync_state(cfg).status == WARN
 
     def test_git_no_commits_warns_never_pass(self, tmp_path: Path) -> None:
         """A git state dir with no commits has an unchecked relay state —

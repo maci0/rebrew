@@ -203,10 +203,13 @@ class TestLoadSave:
             save_solutions(root, entries)
             roots.append(root)
         logs = [(r / ".rebrew" / "ga_runs.jsonl").read_text(encoding="utf-8") for r in roots]
-        # "ts" is a wall-clock stamp on every line, so compare the record
-        # bodies; the order of the two lines is what this pins.
+        # "ts" and "solved_at" are wall-clock stamps on every line, so compare
+        # the record bodies; the order of the two lines is what this pins.
         bodies = [
-            [{k: v for k, v in json.loads(line).items() if k != "ts"} for line in log.splitlines()]
+            [
+                {k: v for k, v in json.loads(line).items() if k not in ("ts", "solved_at")}
+                for line in log.splitlines()
+            ]
             for log in logs
         ]
         assert bodies[0] == bodies[1]

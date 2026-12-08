@@ -522,6 +522,33 @@ class TestHistory:
         assert len(doc["history"]) == 2
         assert doc["history"][1]["changed_at"] == "2026-01-01T01:00:00+00:00"
 
+    def test_a_build_epoch_never_holds_the_replay_window_open(
+        self, data: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """History records when a transition happened. Under a pinned clock
+        every repeat of a transition stamped at the epoch fell inside the
+        replay window and was dropped, so a real regression went unrecorded."""
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "315532800")
+        previous = {
+            "version": _TOML_VERSION,
+            "functions": [{"va": 0x10001000, "status": "STUB"}],
+            "history": [
+                {
+                    "va": 0x10001000,
+                    "old_status": "STUB",
+                    "new_status": "EXACT",
+                    "changed_at": "1980-01-01T00:00:00+00:00",
+                    "updated_by": "tester",
+                }
+            ],
+        }
+        before = datetime.now(UTC)
+        doc = tomllib.loads(render_coverage_toml(TARGET, copy.deepcopy(data), previous=previous))
+        assert len(doc["history"]) == 2
+        assert datetime.fromisoformat(doc["history"][1]["changed_at"]) >= before.replace(
+            microsecond=0
+        )
+
     def test_older_version_file_starts_history_empty(self, data: dict[str, Any]) -> None:
         previous = {
             "version": _TOML_VERSION - 1,

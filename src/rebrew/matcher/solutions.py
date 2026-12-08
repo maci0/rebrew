@@ -79,19 +79,13 @@ def utc_now_iso(now: datetime | None = None) -> str:
     A zone-less *now* is read as UTC, the same rule readers of the field
     apply, so a naive stamp never leaks into the log without an offset.
 
-    When no instant is supplied, ``SOURCE_DATE_EPOCH`` (the reproducible-
-    builds epoch already honored by the compiler/compile-cache paths) pins
-    the stamp, so a single seed plus that epoch replays a run byte-for-byte
-    without threading a ``now=`` through every batch driver.
+    With no instant the stamp is :func:`rebrew.utils.wall_clock`, never
+    ``SOURCE_DATE_EPOCH``.
     """
     if now is None:
-        from rebrew.config import source_date_epoch
+        from rebrew.utils import wall_clock
 
-        epoch = source_date_epoch()
-        if epoch is not None:
-            moment = datetime.fromtimestamp(int(epoch), UTC)
-            return moment.astimezone(UTC).isoformat()
-        moment = datetime.now(UTC)
+        moment = wall_clock()
     else:
         moment = now
     if moment.tzinfo is None:
@@ -445,7 +439,7 @@ def save_solution(project_root: Path, entry: SolutionEntry) -> None:
     the source moves on.
 
     An entry with no ``solved_at`` is stamped here — at the persist seam,
-    not at construction — so the wall clock (or ``SOURCE_DATE_EPOCH``) is
+    not at construction — so the wall clock (never ``SOURCE_DATE_EPOCH``) is
     read once per write and a built-but-unsaved entry never carries a
     timestamp its replay twin would not share.
     """

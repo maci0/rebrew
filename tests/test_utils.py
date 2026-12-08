@@ -2076,9 +2076,6 @@ class TestPreserveCorrupt:
             return 100
 
         monkeypatch.setattr("rebrew.utils.time.time_ns", fake_time_ns)
-        # No pinned epoch: the suffix is the (faked) wall clock, not the
-        # harness SOURCE_DATE_EPOCH.
-        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
         path = tmp_path / "meta.toml"
         path.write_text("newest", encoding="utf-8")
         backup = preserve_corrupt(path)
@@ -2086,19 +2083,20 @@ class TestPreserveCorrupt:
         assert taken.read_text(encoding="utf-8") == "earlier"
         assert backup is not None and backup.read_text(encoding="utf-8") == "newest"
 
-    def test_corrupt_suffix_honors_source_date_epoch(
+    def test_corrupt_suffix_is_the_wall_clock_under_a_build_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Seed + SOURCE_DATE_EPOCH names the salvage deterministically."""
+        """A salvage name records when the file was set aside, never the build epoch."""
         from rebrew.utils import preserve_corrupt
 
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "1700000000")
+        monkeypatch.setattr("rebrew.utils.time.time_ns", lambda: 100)
         plain = tmp_path / "meta.toml.corrupt"
         plain.write_text("kept", encoding="utf-8")
         path = tmp_path / "meta.toml"
         path.write_text("newest", encoding="utf-8")
         backup = preserve_corrupt(path)
-        assert backup == tmp_path / "meta.toml.1700000000000000000.corrupt"
+        assert backup == tmp_path / "meta.toml.100.corrupt"
 
     def test_exhausted_corrupt_slots_raises(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

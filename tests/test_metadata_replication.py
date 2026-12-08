@@ -216,21 +216,18 @@ class TestMetadataReplication:
         store.write({"format": 3}, "test")
         assert store.fingerprint() == before
 
-    def test_pinned_epoch_replays_journal_byte_for_byte(
+    def test_a_build_epoch_pins_neither_the_node_nor_the_journal_stamp(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Seed + SOURCE_DATE_EPOCH replays a replicated write byte-for-byte.
-
-        The journal node and updated_at_ns were the last unpinned stamps
-        in a replicated write (random uuid, wall time_ns) while every
-        document stamp already honored the epoch, so a replayed match
-        differed in the journal alone.  Same root path both runs: the node
-        scope binds host and root, by design, so byte identity is claimed
-        only where the scope itself is stable.
-        """
+        """Two writers on one replica must never share a node id, and the
+        journal stamp is when the write happened: ``SOURCE_DATE_EPOCH``
+        (nix shells export it) pins build outputs, not these."""
         import shutil
+        import time
+        import tomllib
 
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+        start = time.time_ns()
         _project(tmp_path)
         update_field(tmp_path, 0x1000, "NOTE", "shared", "GAME")
         first = (tmp_path / JOURNAL_PATH).read_bytes()
@@ -246,7 +243,10 @@ class TestMetadataReplication:
         replication._VIEWS.clear()
         _project(tmp_path)
         update_field(tmp_path, 0x1000, "NOTE", "shared", "GAME")
-        assert (tmp_path / JOURNAL_PATH).read_bytes() == first
+        second = (tmp_path / JOURNAL_PATH).read_bytes()
+        first_doc, second_doc = tomllib.loads(first.decode()), tomllib.loads(second.decode())
+        assert first_doc["node"] != second_doc["node"]
+        assert max(r["updated_at_ns"] for r in first_doc["records"].values()) >= start
 
     def test_commit_failure_is_recovered_without_losing_the_committed_operation(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

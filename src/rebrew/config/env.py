@@ -848,26 +848,6 @@ def source_date_epoch() -> str | None:
     return raw
 
 
-def pinned_now_ns() -> int:
-    """Wall-clock nanoseconds, pinned when ``SOURCE_DATE_EPOCH`` is set.
-
-    Replication stamps and backup receipts share this clock so a seeded
-    replay writes identical bytes. Callers fence with
-    ``max(pinned_now_ns(), prior + 1)`` for per-record monotonicity under a
-    pinned epoch. The receipt-age reader stays on the real wall clock.
-    """
-    import time
-
-    epoch = source_date_epoch()
-    if epoch is not None:
-        # Cap at int64 max: the epoch validator admits up to year 9999
-        # (253402300799 s), whose ns value overflows SQLite INTEGER and
-        # the float age conversion in backup_receipt_age. Saturating
-        # keeps the stamp ordered without inventing a new instant.
-        return min(int(epoch) * 1_000_000_000, 2**63 - 1)
-    return time.time_ns()
-
-
 def check_env_source_date_epoch(raw: str) -> None:
     """Require nonnegative decimal seconds representable as a UTC datetime."""
     # Leading zeros are insignificant (``printf %013d`` padding is a valid

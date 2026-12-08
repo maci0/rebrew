@@ -142,9 +142,8 @@ def native_identity_receipt(
 ) -> dict[str, Any]:
     """Construct a validated receipt after strict full-extent proof succeeds.
 
-    *now* fixes ``reviewed_at`` (default: :func:`stamp_now`, which honors
-    ``SOURCE_DATE_EPOCH``), so a replayed review publishes the same receipt
-    bytes instead of a fresh wall-clock instant.
+    *now* fixes ``reviewed_at`` (default: :func:`stamp_now`, the wall clock),
+    so a replayed review that passes its instant publishes the same receipt.
     """
     return validate_native_identity(
         {

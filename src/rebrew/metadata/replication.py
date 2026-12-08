@@ -3,6 +3,7 @@
 import contextlib
 import logging
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 lazy import hashlib
@@ -31,7 +32,6 @@ __all__ = [
     "STATE_PATH",
     "MetadataConflictError",
     "RoutedStore",
-    "now_ns",
 ]
 
 STATE_PATH = ".rebrew/metadata-replication.toml"
@@ -356,39 +356,13 @@ def _save(
             _LOADED[(str(store.location), str(store.path), fingerprint)] = (dict(records), node)
 
 
-def now_ns() -> int:
-    """Wall-clock nanoseconds, pinned when ``SOURCE_DATE_EPOCH`` is set.
-
-    The journal's ``updated_at_ns`` is the one stamp in a replicated write
-    that the reproducible-builds epoch did not already pin: the document
-    stamps go through ``stamp_now`` (which honors the epoch) while this
-    integer went straight to ``time.time_ns()``, so a seeded replay under
-    one epoch still differed in every journal record.  Callers fence with
-    ``max(now_ns(), prior + 1)``, so a pinned epoch keeps per-record
-    monotonicity without inventing a new clock.  Backup receipts in
-    ``sqlite`` use it too; the receipt-age reader stays on the real wall
-    clock, so a pinned receipt honestly reads old rather than fresh.
-    """
-    from rebrew.config import pinned_now_ns
-
-    return pinned_now_ns()
-
-
 def _new_node(scope: str) -> str:
-    """A fresh writer identity, deterministic under a pinned epoch.
+    """A fresh random writer identity.
 
-    Production keeps the random ``uuid4`` identity: two checkouts copied
-    from one another must not share a node, or their independent writes
-    merge as one writer's.  Under ``SOURCE_DATE_EPOCH`` the identity is
-    derived from the scope instead, so a replayed write lands the same
-    journal bytes; the scope already binds host and root, and the epoch
-    opt-in is the operator asserting this run is a replay, not a second
-    live writer.
+    Two checkouts copied from one another must not share a node, or their
+    independent writes merge as one writer's; ``SOURCE_DATE_EPOCH`` never
+    makes it deterministic.
     """
-    from rebrew.config import source_date_epoch
-
-    if source_date_epoch() is not None:
-        return hashlib.sha256(f"rebrew-node:{scope}".encode()).hexdigest() + ":" + scope
     return uuid.uuid4().hex + ":" + scope
 
 
@@ -412,7 +386,7 @@ def _observed(store: MetadataStore, recorded: _Record | None) -> _Record | None:
     clock[node] = clock.get(node, 0) + 1
     return _Record(
         clock,
-        max(now_ns(), recorded.updated_at_ns + 1),
+        max(time.time_ns(), recorded.updated_at_ns + 1),
         content,
         not exists,
     )
@@ -552,7 +526,7 @@ class _Session:
         clock[self.node] = clock.get(self.node, 0) + 1
         self.records[key] = _Record(
             clock,
-            max(now_ns(), prior.updated_at_ns + 1) if prior else now_ns(),
+            max(time.time_ns(), prior.updated_at_ns + 1) if prior else time.time_ns(),
             content or "",
             deleted,
         )
@@ -608,7 +582,9 @@ class _Session:
             self.node = self.node or _new_node(self.scope)
             clock[self.node] = clock.get(self.node, 0) + 1
             newest = max((c.updated_at_ns for c in candidates), default=0)
-            self.records[key] = _Record(clock, max(now_ns(), newest + 1), text or "", text is None)
+            self.records[key] = _Record(
+                clock, max(time.time_ns(), newest + 1), text or "", text is None
+            )
             self.changed.add(key)
 
     def diverged(self) -> dict[str, list[str]]:

@@ -1428,18 +1428,6 @@ BACKUP_RECEIPT_REL = Path(".rebrew") / "backup-receipt.json"
 BACKUP_RECEIPT_STALE_SECONDS = 7 * 24 * 60 * 60
 
 
-def _now_ns() -> int:
-    """The shared pinned clock (``replication.now_ns``), imported lazily;
-    see :func:`rebrew.config.pinned_now_ns`.
-
-    Writer-only: :func:`backup_receipt_age` stays on the real wall clock,
-    so a pinned-epoch receipt reads as old rather than fresh.
-    """
-    from rebrew.metadata.replication import now_ns as _shared_now_ns
-
-    return _shared_now_ns()
-
-
 def _record_backup_receipt(root: Path, *, backend: str, files: int) -> None:
     """Leave the in-tree backup receipt after a bundle publishes.
 
@@ -1448,8 +1436,7 @@ def _record_backup_receipt(root: Path, *, backend: str, files: int) -> None:
     full) must not fail the backup — doctor then simply reports no
     recorded backup, which is the honest state. The receipt is written
     through the shared atomic/fsynced replace, never a bare write.
-    ``SOURCE_DATE_EPOCH`` pins ``recorded_at_ns`` (via :func:`_now_ns`), so
-    a seeded replay writes byte-identical receipt bytes.
+    ``recorded_at_ns`` is when the backup ran, never ``SOURCE_DATE_EPOCH``.
     """
     import json as _json
 
@@ -1457,7 +1444,7 @@ def _record_backup_receipt(root: Path, *, backend: str, files: int) -> None:
 
     receipt = root / BACKUP_RECEIPT_REL
     payload = _json.dumps(
-        {"backend": backend, "files": files, "recorded_at_ns": _now_ns()},
+        {"backend": backend, "files": files, "recorded_at_ns": time.time_ns()},
         separators=(",", ":"),
         sort_keys=True,
     ).encode("utf-8")

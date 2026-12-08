@@ -54,7 +54,8 @@ Packaged `mut_*` ops under `mutations/` → `ALL_MUTATIONS` in `mutator.py`. New
   captures it at import time and bypasses the replay seam.
 - **Budget and timestamps.** An injected `run(clock=)` determines the number of
   generations without consulting the wall clock. `solutions.utc_now_iso()`
-  owns timestamps for `SolutionEntry.solved_at` and the `ts` written by
+  (the wall clock, never `SOURCE_DATE_EPOCH`) owns timestamps for
+  `SolutionEntry.solved_at` and the `ts` written by
   `record_ga_run`. Batch drivers accept `now=` so replay can produce the same
   `.rebrew/ga_runs.jsonl`, which contains both run outcomes and winning
   fingerprints. `solutions.py` and `matching.ga` own dedupe, pruning

@@ -2789,6 +2789,17 @@ def strip_body(prototype: str) -> str:
 _CORRUPT_SLOT_ATTEMPTS = 10_000
 
 
+def wall_clock() -> dt.datetime:
+    """The current aware UTC instant, for runtime stamps.
+
+    Status and binding history, backup receipts, coverage history, solution
+    and run-log stamps and health ages record when something happened, so this
+    never reads ``SOURCE_DATE_EPOCH``: that epoch pins build outputs only
+    (:func:`rebrew.config.source_date_epoch`). A replay passes its own instant.
+    """
+    return dt.datetime.now(dt.UTC)
+
+
 def preserve_corrupt(path: Path) -> Path:
     """Move an unparseable file aside to ``<name>.corrupt`` and return the new path.
 
@@ -2804,15 +2815,9 @@ def preserve_corrupt(path: Path) -> Path:
         # Second-granularity wall-clock suffixes collide within the same
         # second and again after an NTP step-back; os.replace would then
         # overwrite the earlier salvage.  Nanoseconds plus a free-slot
-        # bump stay unique across both events.  Under
-        # ``SOURCE_DATE_EPOCH`` the suffix is the pinned epoch in ns (via
-        # :func:`rebrew.config.source_date_epoch`), so a replayed salvage
-        # names the same file; the free-slot bump below still guarantees
-        # uniqueness when that name is taken.
-        from rebrew.config.env import source_date_epoch
-
-        epoch = source_date_epoch()
-        suffix = int(epoch) * 1_000_000_000 if epoch is not None else time.time_ns()
+        # bump stay unique across both events.  A runtime stamp: never
+        # ``SOURCE_DATE_EPOCH`` (see :func:`wall_clock`).
+        suffix = time.time_ns()
         # Bound the free-slot search: an unbounded ``exists()`` loop would
         # hang if every candidate is somehow occupied (full directory /
         # adversarial stubs).  A few thousand bumps past the ns stamp is

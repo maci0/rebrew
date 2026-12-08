@@ -437,12 +437,9 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
         # Absolute elapsed time between UTC instants: DST on the host cannot
         # shrink or stretch the threshold.
         if now is None:
-            from rebrew.config import source_date_epoch
+            from rebrew.utils import wall_clock
 
-            epoch = source_date_epoch()
-            present = (
-                datetime.fromtimestamp(int(epoch), UTC) if epoch is not None else datetime.now(UTC)
-            )
+            present = wall_clock()
         else:
             present = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
         age = present - last
