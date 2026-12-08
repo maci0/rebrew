@@ -407,7 +407,7 @@ class TestReturnCoverage:
         def missing(va: int, size: int) -> None:
             from angr.errors import SimMemoryMissingError
 
-            raise SimMemoryMissingError(va, size)
+            raise SimMemoryMissingError(va, size)  # type: ignore[no-untyped-call]
 
         state = SimpleNamespace(solver=claripy.Solver(), memory=SimpleNamespace(load=missing))
         proven, reason = prove_mod._compare_state_pairs(

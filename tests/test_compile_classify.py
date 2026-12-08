@@ -90,9 +90,7 @@ class TestMatchedByteCount:
         assert floored_match_percent(3, 0) == 0.0
 
     def test_huge_int_and_bool_percent_do_not_overflow(self) -> None:
-        assert (
-            matched_byte_count(10**400, matched=False, compared_len=10, total=10) == 10
-        )
+        assert matched_byte_count(10**400, matched=False, compared_len=10, total=10) == 10
         assert matched_byte_count(True, matched=False, compared_len=100, total=100) == 0
 
     def test_epsilon_never_credits_phantom_byte_at_huge_length(self) -> None:

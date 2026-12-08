@@ -112,7 +112,9 @@ class TestSyncDate:
             raise AssertionError("sync_date with a non-numeric epoch must raise")
 
     @pytest.mark.parametrize("epoch", ["253402300800", "999999999999"])
-    def test_epoch_past_9999_is_rejected(self, monkeypatch: Any, epoch: str) -> None:
+    def test_epoch_past_9999_is_rejected(  # type: ignore[misc]
+        self, monkeypatch: Any, epoch: str
+    ) -> None:
         monkeypatch.setenv("SOURCE_DATE_EPOCH", epoch)
         with pytest.raises(ValueError, match="SOURCE_DATE_EPOCH"):
             sdf.sync_date()
