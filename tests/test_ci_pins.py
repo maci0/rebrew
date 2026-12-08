@@ -2061,7 +2061,11 @@ class TestCiPins:
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
         step = next(step for step in job["steps"] if step["name"] == "C sanitizer check")
         assert "make c-sanitizer-check" in step["run"]
-        assert "pkg-config libjson-c-dev" in step["run"]
+        install = next(
+            step for step in job["steps"] if step["name"] == "Install C gate host tools"
+        )
+        assert "pkg-config libjson-c-dev" in install["run"]
+        assert job["steps"].index(install) < job["steps"].index(step)
         assert "c-sanitizer-check" in _makefile_prereqs("all")
         # `check` owns hooks only; `all` is the sole owner of the compile
         # modes, so a push compiles the shipped .c once per mode, not
@@ -4150,8 +4154,8 @@ unshare() {
         assert "ci_apt_install.sh clang-format" not in pre_commit_job
         assert "ci_apt_install.sh clang-tidy" not in pre_commit_job
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
-        assert "bash tools/ci_apt_install.sh clang-format" in lint_job
-        assert "bash tools/ci_apt_install.sh clang-tidy" in lint_job
+        # One consolidated install names both tools on its line.
+        assert "bash tools/ci_apt_install.sh clang-format clang-tidy" in lint_job
         assert "make clang-format-check" in lint_job
         assert "make clang-tidy-check" in lint_job
         config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
@@ -4425,8 +4429,8 @@ unshare() {
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         assert "make c-unoptimized-check" in lint_job
         assert lint_job.index(
-            "bash tools/ci_apt_install.sh pkg-config libjson-c-dev"
-        ) < lint_job.index("          make c-unoptimized-check")
+            "bash tools/ci_apt_install.sh clang-format clang-tidy pkg-config libjson-c-dev"
+        ) < lint_job.index("        run: make c-unoptimized-check")
 
     def test_shipped_c_compiles_optimized_in_a_gate(self) -> None:
         """Every shipped C source must compile at -O2 in a gate, from the graph.
@@ -4462,7 +4466,11 @@ unshare() {
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
         step = next(step for step in job["steps"] if step["name"] == "C optimized check")
         assert "make c-optimized-check" in step["run"]
-        assert "pkg-config libjson-c-dev" in step["run"]
+        install = next(
+            step for step in job["steps"] if step["name"] == "Install C gate host tools"
+        )
+        assert "pkg-config libjson-c-dev" in install["run"]
+        assert job["steps"].index(install) < job["steps"].index(step)
         if not (
             shutil.which("cc")
             and shutil.which("pkg-config")
@@ -4485,15 +4493,17 @@ unshare() {
         """clang-tidy parses `unshare_runner.c`, which includes `<json-c/json.h>`.
 
         Without libjson-c-dev the header is missing and `clang-tidy-check`
-        fails with a compiler error (run 47753778610). The lint job runs the
-        gate as its own step with the headers installed. The pre-commit
-        job no longer runs the gate at all (clang-config is SKIPPED
-        there), so it installs neither clang-tidy nor the headers.
+        fails with a compiler error (run 47753778610). The lint job installs
+        the headers in its one consolidated C-gate install step before the
+        gate. The pre-commit job no longer runs the gate at all
+        (clang-config is SKIPPED there), so it installs neither clang-tidy
+        nor the headers.
         """
         ci = CI_YML.read_text(encoding="utf-8")
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
-        tidy = lint_job.index("          make clang-tidy-check")
-        assert "libjson-c-dev" in lint_job[:tidy].rsplit("- name:", 1)[1]
+        tidy = lint_job.index("        run: make clang-tidy-check")
+        install = lint_job[:tidy].index("Install C gate host tools")
+        assert "libjson-c-dev" in lint_job[install:tidy]
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
         assert "libjson-c-dev" not in pre_commit_job
         assert "clang-tidy" not in pre_commit_job.split("make check")[0].rsplit("- name:", 1)[-1]
@@ -4691,6 +4701,11 @@ class TestCiAptInstall:
         assert "--no-install-recommends" in text
         # Success is proven by the required capability, not apt's exit code alone.
         assert "is still unavailable" in text
+        # A job installing in several steps reuses lists fresher than an
+        # hour instead of refreshing before every step; the reuse prints
+        # itself, and lists at or past that age still refresh.
+        assert "apt lists fresh (<60 min): reusing without update" in text
+        assert "-mmin -60" in text
 
     def test_helper_names_a_missing_privilege_or_package_manager(self) -> None:
         """A host without apt-get (or sudo, when not root) fails every retry
@@ -4774,17 +4789,21 @@ class TestCiAptInstall:
                 f"{path.name}: call tools/ci_apt_install.sh instead"
             )
         ci = CI_YML.read_text(encoding="utf-8")
-        assert ci.count("bash tools/ci_apt_install.sh") == 11, ci
+        assert ci.count("bash tools/ci_apt_install.sh") == 7, ci
         for pkg in (
             "nasm",
             "shellcheck",
             "yamllint",
             "clang-format",
-            "clang-tidy",
             "build-essential",
             "default-jdk",
         ):
             assert f"bash tools/ci_apt_install.sh {pkg}" in ci, pkg
+        # The lint C gates install in one consolidated call, so
+        # clang-tidy and the compile-mode prerequisites ride mid-line.
+        for pkg in ("clang-tidy", "pkg-config", "libjson-c-dev"):
+            assert "bash tools/ci_apt_install.sh clang-format clang-tidy" in ci, pkg
+            assert pkg in ci.split("bash tools/ci_apt_install.sh clang-format", 1)[1].splitlines()[0]
         sync = SYNC_YML.read_text(encoding="utf-8")
         assert "bash tools/ci_apt_install.sh jq" in sync
 

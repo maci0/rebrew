@@ -32,7 +32,7 @@ hashes reject wrong bytes on every attempt.
 
 [`tools/ci_apt_install.sh`](../tools/ci_apt_install.sh) checks for existing
 tools and retries apt failures. Lint and test install `build-essential`
-for the python-flirt sdist build; lint also installs `clang-format` and `clang-tidy`. The test job adds `default-jdk` for vnu and
+for the python-flirt sdist build; lint's one consolidated C-gate install adds `clang-format`, `clang-tidy`, `pkg-config`, and `libjson-c-dev`. The test job adds `default-jdk` for vnu and
 `nasm`, `patch`, `pkg-config`, and `libjson-c-dev` for assembly, vendor, and
 native runner tests. Its disposable runner enables unprivileged user
 namespaces and probes them before testing. It also installs `jq` and `gh` for the

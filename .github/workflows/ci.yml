@@ -74,43 +74,28 @@ jobs:
         run: make lint
       - name: Ruff format check
         run: make format-check
+      - name: Install C gate host tools
+        # One apt round trip for every C gate below: the helper refreshes
+        # the package lists before each install, so a call per step paid
+        # a list refresh per step for one job's tools. clang-tidy parses
+        # unshare_runner.c, which includes <json-c/json.h>; without
+        # libjson-c-dev it stops at a missing-header compiler error.
+        # The three compile modes warn and skip without cc/pkg-config/
+        # json-c, so this install (with build-essential above providing
+        # cc/gcc) is what keeps every mode running in CI.
+        run: |
+          set -euo pipefail
+          bash tools/ci_apt_install.sh clang-format clang-tidy pkg-config libjson-c-dev
       - name: C format check
-        run: |
-          set -euo pipefail
-          bash tools/ci_apt_install.sh clang-format
-          make clang-format-check
+        run: make clang-format-check
       - name: C analysis check
-        # unshare_runner.c includes <json-c/json.h>; without libjson-c-dev
-        # clang-tidy stops at a missing-header compiler error.
-        run: |
-          set -euo pipefail
-          bash tools/ci_apt_install.sh clang-tidy libjson-c-dev
-          make clang-tidy-check
+        run: make clang-tidy-check
       - name: C unoptimized check
-        # `make c-unoptimized-check` warns and skips without cc/pkg-config/
-        # json-c, so this step installs the latter two (build-essential
-        # above already provides cc) or the gate never runs in CI.
-        run: |
-          set -euo pipefail
-          bash tools/ci_apt_install.sh pkg-config libjson-c-dev
-          make c-unoptimized-check
+        run: make c-unoptimized-check
       - name: C optimized check
-        # `make c-optimized-check` warns and skips without cc/pkg-config/
-        # json-c, so this step installs the latter two (build-essential
-        # above already provides cc) or the shipped -O2 mode never
-        # compiles in CI.
-        run: |
-          set -euo pipefail
-          bash tools/ci_apt_install.sh pkg-config libjson-c-dev
-          make c-optimized-check
+        run: make c-optimized-check
       - name: C sanitizer check
-        # `make c-sanitizer-check` warns and skips without gcc/pkg-config/
-        # json-c, so install them (build-essential above provides gcc) or
-        # the ASan/UBSan build of the shipped helper never runs in CI.
-        run: |
-          set -euo pipefail
-          bash tools/ci_apt_install.sh pkg-config libjson-c-dev
-          make c-sanitizer-check
+        run: make c-sanitizer-check
       - name: Mypy type check
         run: make mypy
       - name: Dependency vulnerability audit

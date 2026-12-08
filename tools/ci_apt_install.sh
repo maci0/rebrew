@@ -133,7 +133,24 @@ snapshot="$(
 if [[ -n "${snapshot}" ]]; then
   echo "apt snapshot: ${snapshot} (floating; package versions may drift between runs)"
 fi
-retry "apt-get update" run_root apt-get update -qq
+# A job that installs in several steps refreshes the lists once per step,
+# while the pinned versions it resolves do not move mid-job: lists younger
+# than an hour are still the lists the last install in this job used, so
+# reuse them. Lists at or past that age, or a runner whose lists cannot be
+# checked, refresh as before. The marker names its own reuse: pinning is
+# by exact version at install, so a refresh cannot move a pin.
+apt_lists_fresh=0
+if [[ -d /var/lib/apt/lists ]]; then
+  newest="$(find /var/lib/apt/lists -maxdepth 1 -name '*.lz4' -mmin -60 -print -quit 2>/dev/null || true)"
+  if [[ -n "${newest}" ]]; then
+    apt_lists_fresh=1
+  fi
+fi
+if ((apt_lists_fresh)); then
+  echo "apt lists fresh (<60 min): reusing without update"
+else
+  retry "apt-get update" run_root apt-get update -qq
+fi
 # LC_ALL=C so the dpkg-query report below sorts identically on every runner
 # locale; package selection itself is by exact name, so nothing else moves.
 retry "apt-get install ${missing[*]}" run_root env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
