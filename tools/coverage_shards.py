@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fnmatch
 import math
 import os
 import statistics
@@ -105,10 +106,26 @@ def shard_wait_timeout(deadline: float, now: float) -> float:
     return max(0.0, deadline - now) if now < deadline else 1.0
 
 
-#: Directories pytest skips while recursing from a testpath (its default
-#: ``norecursedirs``).  ``.*`` covers dot-directories; the rest are build
-#: and cache trees a test file must never be collected from.
-_NO_RECURSE = frozenset({"build", "dist", "__pycache__", ".tox", ".venv", "node_modules"})
+#: Directory patterns pytest skips while recursing from a testpath: its
+#: default ``norecursedirs`` (pyproject sets no override) plus the
+#: unconditional ``__pycache__`` ignore in ``pytest_ignore_collect``,
+#: verified in ``test_discovery_mirrors_pytest_norecursedirs`` against a
+#: real ``--collect-only`` run.  ``.*`` covers dot-directories
+#: (``.tox``, ``.venv``); the rest are build and cache trees pytest
+#: never collects from, so listing a file there as a shard would prove
+#: a run that never happens.
+_NO_RECURSE = (
+    "__pycache__",
+    "*.egg",
+    ".*",
+    "_darcs",
+    "build",
+    "CVS",
+    "dist",
+    "node_modules",
+    "venv",
+    "{arch}",
+)
 
 
 def discover_test_files(tests_dir: Path) -> list[Path]:
@@ -125,8 +142,9 @@ def discover_test_files(tests_dir: Path) -> list[Path]:
         for path in tests_dir.rglob("*.py")
         if (path.name.startswith("test_") or path.name.endswith("_test.py"))
         and not any(
-            part in _NO_RECURSE or (part.startswith(".") and part not in {".", ".."})
+            fnmatch.fnmatch(part, pattern)
             for part in path.relative_to(tests_dir).parts[:-1]
+            for pattern in _NO_RECURSE
         )
     ]
     return sorted(found)

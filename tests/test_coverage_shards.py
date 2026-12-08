@@ -60,6 +60,76 @@ def test_discovery_mirrors_pytest_collection(tmp_path: Path) -> None:
     ]
 
 
+def test_discovery_mirrors_pytest_norecursedirs(tmp_path: Path) -> None:
+    # ``discover_test_files`` claims to mirror pytest's collection, but
+    # its hand-kept skip set named ``build``/``dist``/``.tox``/``.venv``
+    # and missed pytest's defaults ``venv``, ``*.egg``, ``_darcs``,
+    # ``CVS`` and ``{arch}`` (and treated ``__pycache__`` as a
+    # norecursedirs pattern rather than the unconditional ignore).
+    # A test file under ``venv/`` or ``x.egg/`` thus landed in a
+    # coverage shard pytest never collects: the shard's junit record
+    # would show no testcase for it and ``junit_problems`` would fail
+    # a green suite, or worse, a reader would count the file as run.
+    # Pin the mirror against a real ``--collect-only`` run so a
+    # pytest-defaults change fails here instead of drifting silently.
+    tests = tmp_path / "tests"
+    tests.mkdir(parents=True)
+    body = "def test_x():\n    pass\n"
+    (tests / "test_top.py").write_text(body, encoding="utf-8")
+    skipped_dirs = [
+        "build",
+        "dist",
+        "venv",
+        "_darcs",
+        "CVS",
+        "{arch}",
+        "__pycache__",
+        ".tox",
+        ".venv",
+    ]
+    for index, dirname in enumerate(skipped_dirs):
+        nested = tests / dirname
+        nested.mkdir(parents=True, exist_ok=True)
+        (nested / f"test_skipped_{index}.py").write_text(body, encoding="utf-8")
+    egg = tests / "pkg.egg"
+    egg.mkdir()
+    (egg / "test_egg.py").write_text(body, encoding="utf-8")
+    sub = tests / "sub"
+    sub.mkdir()
+    (sub / "test_nested.py").write_text(body, encoding="utf-8")
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(tests),
+            "--collect-only",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "no:xdist",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        cwd=tmp_path,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+    collected = {
+        line.split("::", 1)[0]
+        for line in result.stdout.splitlines()
+        if "::" in line and line.strip().startswith("tests/")
+    }
+    assert collected == {"tests/test_top.py", "tests/sub/test_nested.py"}, collected
+    found = {path.relative_to(tmp_path).as_posix() for path in discover_test_files(tests)}
+    assert found == collected
+
+
 def _is_test_def(node: ast.AST) -> bool:
     return isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith(
         "test_"

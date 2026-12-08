@@ -755,9 +755,11 @@ class TestGatedTestImports:
     def test_every_gated_name_is_declared(self) -> None:
         stdlib = set(sys.stdlib_module_names)
         declared = TestDevTreeDependencies._declared_everywhere()
+        from tools.coverage_shards import discover_test_files
+
         undeclared: set[str] = set()
         gated: set[str] = set()
-        for path in sorted((ROOT / "tests").glob("test_*.py")):
+        for path in discover_test_files(ROOT / "tests"):
             for name in _gated_module_names(path):
                 gated.add(name)
                 if name in stdlib or name in _GATED_TEST_IMPORTS:

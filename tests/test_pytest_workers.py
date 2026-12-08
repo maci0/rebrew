@@ -292,8 +292,10 @@ class TestMissingExtrasWarning:
             module: re.compile(rf'(?:importorskip|find_spec)\(\s*["\']{re.escape(module)}["\']')
             for module in modules
         }
+        from tools.coverage_shards import discover_test_files
+
         expected: dict[str, set[str]] = {module: set() for module in modules}
-        for path in sorted((_ROOT / "tests").glob("test_*.py")):
+        for path in discover_test_files(_ROOT / "tests"):
             if path.name == Path(__file__).name:
                 continue
             text = path.read_text(encoding="utf-8")
@@ -325,7 +327,7 @@ class TestMissingExtrasWarning:
 
         unlisted: set[str] = set()
         listed = set(modules)
-        for path in sorted((_ROOT / "tests").glob("test_*.py")):
+        for path in discover_test_files(_ROOT / "tests"):
             if path.name == Path(__file__).name:
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

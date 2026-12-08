@@ -196,8 +196,10 @@ def test_every_fuzz_harness_has_a_collected_driver() -> None:
         for path in here.glob("fuzz_*.py")
         if path.stem not in {"fuzz_harness", "fuzz_seeds"}
     }
+    from tools.coverage_shards import discover_test_files
+
     driven: set[str] = set()
-    for path in here.glob("test_*.py"):
+    for path in discover_test_files(here):
         text = path.read_text(encoding="utf-8")
         driven.update(
             stem for stem in harnesses if f'"{stem}"' in text or f"from {stem} import" in text
