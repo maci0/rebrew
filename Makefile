@@ -589,7 +589,7 @@ warn-objconv:
 	@set -eu; \
 	if ! command -v objconv >/dev/null 2>&1 && [ ! -x tools/objconv/objconv ]; then \
 	  echo "WARNING: objconv not on PATH and no vendored tools/objconv/objconv; OMF-to-COFF tests (tests/test_parsers_relocs_full.py) skip."; \
-	  echo "Build it: clone github.com/gitGNU/objconv, then mkdir -p tools/objconv && g++ -O2 <objconv-checkout>/src/objconv.cpp -o tools/objconv/objconv"; \
+	  echo "Build it: clone github.com/gitGNU/objconv, then mkdir -p tools/objconv && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=\$$(git log -1 --pretty=%ct 2>/dev/null || echo 0) g++ -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection -ffile-prefix-map=\$$(pwd)=. -fdebug-prefix-map=\$$(pwd)=. -fno-ident -Wdate-time -Wl,--build-id=none <objconv-checkout>/src/objconv.cpp -o tools/objconv/objconv"; \
 	  echo "Or install objconv on PATH. See CONTRIBUTING.md prerequisites."; \
 	fi
 

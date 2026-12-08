@@ -182,9 +182,21 @@ class TestCiPins:
         uv-version has this guard; python-version did not, so the action's
         default could drift from .python-version (and the Makefile's
         PYTHON_PIN, read from the same file) with every gate green.
+
+        The pre-commit hooks spell `--python <pin>` eight times (YAML has
+        no variable to share), so a `.python-version` bump that missed
+        them ran local `make check` on the old interpreter while CI
+        built and tested on the new one — green locally, red after push.
         """
         pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
         assert _uv_env_defaults()["python-version"] == pin
+        hooks = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        spelled = re.findall(r"--python (\S+)", hooks)
+        assert spelled, "pre-commit hooks lost their --python pin"
+        assert set(spelled) == {pin}, (
+            f".pre-commit-config.yaml pins --python {sorted(set(spelled))}, "
+            f".python-version pins {pin}"
+        )
 
     def test_resembl_ref_aligned(self) -> None:
         make_ref = _makefile_resembl_ref()
