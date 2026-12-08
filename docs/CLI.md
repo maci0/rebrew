@@ -1970,7 +1970,7 @@ wants the hoisted, conflict-resolving merge instead.
 | `--consolidate` | flag | `False` | Hoist unique includes/externs/typedefs/intrinsics to the top of the merged TU. Without it, a conflicting extern/prototype pair is reported in extern_conflicts and a non-dry-run apply is refused, since the plain output would not compile |
 | `--shared` | flag | `False` | Combine identical bodies across targets into one definition with stacked ADDRESS anchors; retarget all input metadata rows. Different bodies are refused |
 | `--guarded-interleave` | flag | `False` | Interleave the supported bounded guarded functions after all-target review; requires `--delete` and an expected digest to apply |
-| `--accept-include` | str (repeatable) | none | Accept a reviewed unresolved include header name reported by the include closure check; bare header names or relative include paths only, no absolute paths and no `..`; accepted names are sorted into the reviewed input digest and reported as `accepted_unresolved_includes` plus `tolerated_unresolved_includes` in the JSON payload; without this option unresolved includes still refuse |
+| `--accept-include` | str (repeatable) | `[]` | Accept a reviewed unresolved include header name reported by the include closure check; bare header names or relative include paths only, no absolute paths and no `..`; accepted names are sorted into the reviewed input digest and reported as `accepted_unresolved_includes` plus `tolerated_unresolved_includes` in the JSON payload; without this option unresolved includes still refuse |
 | `--expected-digest` | sha256 | none | Require the digest from the reviewed preview |
 | `--output` / `-o` | path | required | Output merged source file |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
@@ -3815,23 +3815,23 @@ resized, and a retired row cannot also be resized or merged. Neither option
 touches source bindings or earned verdicts; retire those through their own
 reviewed writers.
 
-Preview with `--dry-run --json`, then repeat the same operation with
-`--expected-digest HASH` to guard its updates, reason, admission policy and complete
-inventory/binary inputs under the inventory lock. `--target` selects
-the inventory and binary; `--json` emits one result document. Native inventory
-regeneration and selected repairs share the output-file lock. Regeneration refuses
-to replace reviewed extent history; reconcile the inventory or choose a new output.
+Preview with `--dry-run --json`, then repeat with `--expected-digest HASH` to
+guard updates, reason, admission policy, and complete inventory/binary inputs
+under the inventory lock. `--target` selects the inventory and binary; `--json`
+emits one result document. Regeneration and selected repairs share the
+output-file lock; regeneration refuses to replace reviewed extent history
+(reconcile the inventory or choose a new output).
 
 ```bash
 rebrew binary repair-extents 0x401000=16 --reason proof --dry-run
 rebrew binary repair-extents 0x401010=3 --add-missing --reason proof --dry-run
+rebrew binary repair-extents --retire 0xVA --reason TEXT --dry-run --json
 ```
-`binary repair-extents --retire 0xVA --reason TEXT --dry-run --json` previews
-erroneous inventory-row retirement. Save its receipt: `retirements` contains
-complete original rows and their history. Applying requires `--expected-digest`
-from that preview. Combine retirement with `0xNEW=SIZE --add-missing` to replace
-an interior discovery artifact in one locked write. Metadata source identities
-and verdicts are unchanged.
+
+Save the retire preview's receipt: `retirements` holds complete original rows
+and their history, and applying requires its `--expected-digest`. Combine
+retirement with `0xNEW=SIZE --add-missing` to replace an interior discovery
+artifact in one locked write. Metadata source identities and verdicts are unchanged.
 
 
 | Argument or option | Type | Default | Meaning |
@@ -3840,8 +3840,8 @@ and verdicts are unchanged.
 | `--reason` | str | required | Reviewed native boundary evidence |
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
 | `--add-missing` | flag | `False` | Explicitly admit reviewed functions absent from the inventory |
-| `--merge` | str (repeatable) | none | Absorb a following inventory row: --merge 0xHEAD=0xTAIL (repeatable, in order) |
-| `--retire` | str (repeatable) | none | Retire a reviewed erroneous inventory row (repeatable; requires preview digest) |
+| `--merge` | str (repeatable) | `[]` | Absorb a following inventory row: --merge 0xHEAD=0xTAIL (repeatable, in order) |
+| `--retire` | str (repeatable) | `[]` | Retire a reviewed erroneous inventory row (repeatable; requires preview digest) |
 | `--sync-rows` | flag | `False` | Also set the matching function row SIZE to the reviewed extent |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
@@ -3913,7 +3913,7 @@ stay in place. Repeat with `--expected-digest HASH` to apply under the TOML lock
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--module` | str (repeatable) | none | Modules to separate explicitly |
+| `--module` | str (repeatable) | `[]` | Modules to separate explicitly |
 | `--expected-digest` | str | none | Apply a reviewed preview |
 | `--target` / `-t` | str | none | Select the project target |
 | `--dry-run`, `--json` | | | [Shared options](#shared-options) |
