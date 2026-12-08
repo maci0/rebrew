@@ -180,6 +180,48 @@ class TestFindSimilar:
         results = run(top=1)
         assert [r["va"] for r in results] == ["0x00002000"]
 
+    def test_vector_scores_match_scalar_oracle_within_quantum(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``find_similar`` lanes stay within the scalar quantum, lane for lane.
+
+        ``find_similar`` computes cosines through ``score_matrix`` (floored
+        to six decimals), rescales via ``_unscale_cosine``, then re-weights
+        with ``_weighted_score`` — a reassociation the scalar
+        ``similarity_score`` lane never takes. ``similarity_scores`` has
+        this oracle test; this path did not: a dropped size term or a
+        misindexed lane would move a gated score without failing. Tolerance
+        is the same 3e-6 bound (two six-decimal floors), far below any
+        weight/term drift.
+        """
+        import random
+
+        from rebrew.binary.similarity import score_matrix
+        from rebrew.compare.similar import _unscale_cosine, _weighted_score, similarity_score
+
+        rng = random.Random(20261208)
+        vocab = [f"op{i}" for i in range(24)]
+
+        def _rand_sig() -> dict[str, Any]:
+            return {
+                "histogram": {m: rng.randint(0, 20) for m in rng.sample(vocab, rng.randint(0, 12))},
+                "calls": rng.randint(0, 8),
+                "branches": rng.randint(0, 8),
+                "size": rng.choice([0, 10, 100, 1000]),
+            }
+
+        for _ in range(80):
+            query = _rand_sig()
+            candidates = [_rand_sig() for _ in range(25)]
+            scaled = score_matrix(
+                [{"histogram": query["histogram"], "calls": 0, "branches": 0}],
+                [{"histogram": sig["histogram"], "calls": 1, "branches": 1} for sig in candidates],
+            )[0]
+            for sig, value in zip(candidates, scaled, strict=True):
+                got = _weighted_score(query, sig, _unscale_cosine(float(value)))
+                want = similarity_score(query, sig)
+                assert abs(got - want) <= 3e-6, (want, got)
+
 
 class TestFindSimilarEdgeCases:
     def test_negative_query_size_precedes_binary_load(
