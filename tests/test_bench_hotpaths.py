@@ -1081,6 +1081,25 @@ class TestSharedCompareValidator:
                 before, fingerprint="other", workload_names=("unit",), rows=rows
             )
 
+    def test_refuses_unstated_workload_labels(self) -> None:
+        # A baseline whose cache claim was edited, emptied, or retyped
+        # (or whose dimensions were gutted) still verdicted against the
+        # current run's claim: different timed work, same workload name.
+        before, rows = self._baseline()
+        for label, value in (
+            ("cache_state", "unit"),
+            ("cache_state", ""),
+            ("cache_state", 123),
+            ("dimensions", {}),
+            ("inputs", {}),
+        ):
+            before["workloads"]["unit"][label] = value
+            with pytest.raises(ValueError, match="refusing"):
+                bench.validate_compare_baseline(
+                    before, fingerprint="fp", workload_names=("unit",), rows=rows
+                )
+            del before["workloads"]["unit"][label]
+
     def test_refuses_missing_workload(self) -> None:
         before, rows = self._baseline()
         with pytest.raises(ValueError, match="missing workloads"):
@@ -1261,6 +1280,12 @@ class TestValidateCurrentRows:
         # runners (validated with ``outputs=None``).
         with pytest.raises(ValueError, match="no workloads"):
             bench.validate_current_rows({}, rows={})
+        for label, value in (("cache_state", "unit"), ("dimensions", {}), ("inputs", {})):
+            bad = {"output_sha256": "x", label: value}
+            with pytest.raises(ValueError, match="refusing"):
+                bench.validate_current_rows(
+                    {"w": bad}, rows={"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])}
+                )
         with pytest.raises(ValueError, match="no output_sha256 proof"):
             bench.validate_current_rows(
                 {"w": {}}, rows={"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])}
@@ -2136,8 +2161,8 @@ class TestDelegatedRunnerFingerprints:
             bench_perf10_matcher,
             "_measure",
             lambda wl: {
-                "dimensions": {},
-                "cache_state": "unit",
+                "dimensions": {"unit": 1},
+                "cache_state": "warm: unit",
                 "result_sha256": _digest,
                 "output_sha256": _digest,
                 "cpu_ns": {"median": 1000, "samples": [1000, 1000, 1000]},
@@ -2206,8 +2231,8 @@ class TestDelegatedRunnerFingerprints:
                 "wall_median_seconds": 0.001,
                 "cpu_samples": [0.001, 0.001, 0.001],
                 "wall_samples": [0.001, 0.001, 0.001],
-                "dimensions": {},
-                "cache_state": "unit",
+                "dimensions": {"unit": 1},
+                "cache_state": "warm: unit",
             }
             try:
                 monkeypatch.setattr(sys, "argv", ["bench", "--json"])

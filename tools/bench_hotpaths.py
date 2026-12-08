@@ -1809,6 +1809,32 @@ _BENCHES: dict[str, Callable[[], dict[str, Any]]] = {
 }
 
 
+def _check_workload_labels(name: str, row: dict[str, Any]) -> None:
+    """Refuse a row whose cache/workload labels no runner emits.
+
+    ``cache_state`` is the stored claim of which work a sample did
+    (cold memo-miss vs warm repeat); a baseline carrying it edited,
+    emptied, or retyped still verdicted against the current run's
+    claim, comparing different work as the same workload. Runners
+    that label it always emit ``cold:``/``warm:``-prefixed text, and
+    ``dimensions``/``inputs`` always a non-empty mapping; rows
+    carrying neither field (bench_hotpaths) are untouched.
+    """
+    if "cache_state" in row:
+        state = row["cache_state"]
+        if not isinstance(state, str) or not state.startswith(("cold:", "warm:")):
+            raise ValueError(
+                f"{name}: cache_state {state!r} is not a cold:/warm: claim;"
+                " refusing to verdict a row whose timed work is unstated"
+            )
+    for label in ("dimensions", "inputs"):
+        if label in row and (not isinstance(row[label], dict) or not row[label]):
+            raise ValueError(
+                f"{name}: {label} {row[label]!r} is not a non-empty mapping;"
+                " refusing a workload that states no work"
+            )
+
+
 def validate_current_rows(
     results: dict[str, Any],
     *,
@@ -1867,6 +1893,7 @@ def validate_current_rows(
         # Timing-free fingerprint doubles carry no timing figures but do
         # carry the field in this repo's tests; require it regardless,
         # as ``validate_compare_baseline`` does of saved rows.
+        _check_workload_labels(name, row)
         if not row.get("output_sha256"):
             raise ValueError(f"{name}: workload carries no output_sha256 proof")
         if outputs is not None and row.get("output_sha256") != outputs.get(name):
@@ -2079,6 +2106,9 @@ def validate_compare_baseline(
                 " re-measure the baseline with this runner"
             )
     for name, row_tuple in rows.items():
+        saved_row = saved.get(name)
+        if isinstance(saved_row, dict):
+            _check_workload_labels(name, saved_row)
         try:
             cpu_median, cpu_samples, wall_median, wall_samples = row_tuple
         except (TypeError, ValueError) as exc:
