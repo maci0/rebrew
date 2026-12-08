@@ -542,7 +542,8 @@ class TestCLIShow:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(cfg_app, ["show", "nonexistent.key"])
-        assert result.exit_code == 2
+        assert result.exit_code == 2, result.output
+        assert "Key 'nonexistent.key' not found" in result.output
 
 
 class TestCLIAddRemoveTarget:

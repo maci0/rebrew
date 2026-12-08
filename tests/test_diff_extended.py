@@ -588,11 +588,17 @@ class TestRunDiff:
         assert "Would update BLOCKER" in captured.out + captured.err
         assert "register allocation" in captured.out + captured.err
 
-    def test_structural_diffs_exit_mismatch(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_structural_diffs_exit_mismatch(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         summary = _summary(summary={"structural": 2, "total": 4, "exact": 2})
         with pytest.raises(typer.Exit) as exc:
             _call_run_diff(monkeypatch, summary=summary)
         assert exc.value.exit_code == EXIT_MISMATCH
+        # The exit must come from the structural count, not an early error:
+        # the human summary line naming 2 structural diffs is printed first.
+        captured = capsys.readouterr()
+        assert "2 structural diff(s)" in captured.out + captured.err
 
     def test_clean_diff_no_exit(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

@@ -109,6 +109,7 @@ class TestCLISkillsList:
 
     def test_list_shows_known_skills(self) -> None:
         result = runner.invoke(skills_app, ["list"])
+        assert result.exit_code == 0, result.output
         assert "rebrew-workflow" in result.output
 
     def test_list_fields_require_json(self) -> None:

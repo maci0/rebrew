@@ -68,10 +68,15 @@ class TestHexMode:
         from rebrew.binary.asm import _run_hex_mode
 
         cfg = _cfg(tmp_path)
+        # _hex_view checks the binary exists before extracting; without this
+        # file the test passes on "Binary not found", never reaching the
+        # empty-extract branch it names.
+        cfg.target_binary.write_bytes(b"MZ")
         monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", lambda *a, **k: b"")
         with pytest.raises(typer.Exit) as exc:
             _run_hex_mode(0x99999999, 16, cfg, False, False)
         assert exc.value.exit_code == 2
+        assert "No code at VA 0x99999999" in exc.value.message  # type: ignore[attr-defined]
 
 
 @requires_nasm
@@ -80,6 +85,9 @@ class TestDisassembleToNasm:
         src, stats = disassemble_to_nasm(_CODE, 0x1000, "my_func")
         assert stats["total_instructions"] == 6
         assert stats["nasm_ok"] >= 5  # most instructions survive NASM
+        # Every instruction is accounted for as NASM or a db fallback —
+        # a dropped instruction (neither emitted) passes the >= check.
+        assert stats["nasm_ok"] + stats["db_fallbacks"] == stats["total_instructions"]
         assert "bits 32" in src
         assert "org 0x00001000" in src
 

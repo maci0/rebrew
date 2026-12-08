@@ -41,10 +41,17 @@ class TestDiffFunctionsAsDict:
         assert result["summary"]["structural"] == 0
         assert result["summary"]["reloc"] == 0
         assert result["summary"]["exact"] == result["summary"]["total"]
-        assert result["summary"]["total"] > 0
+        assert result["summary"] == {
+            "exact": 5,
+            "reloc": 0,
+            "reg": 0,
+            "structural": 0,
+            "invalid": 0,
+            "total": 5,
+        }
         assert all(insn["match"] == "==" for insn in result["instructions"])
         assert isinstance(result["instructions"], list)
-        assert len(result["instructions"]) > 0
+        assert len(result["instructions"]) == result["summary"]["total"]
 
     def test_different_bytes(self) -> None:
         """Different bytes should produce structural diffs."""
@@ -52,7 +59,14 @@ class TestDiffFunctionsAsDict:
         candidate = b"\x55\x8b\xec\x83\xec\x20\x5d\xc3"
         result = diff_functions(target, candidate, as_dict=True)
         assert result is not None
-        assert result["summary"]["structural"] >= 1
+        assert result["summary"] == {
+            "exact": 4,
+            "reloc": 0,
+            "reg": 0,
+            "structural": 1,
+            "invalid": 0,
+            "total": 5,
+        }
         assert "**" in {insn["match"] for insn in result["instructions"]}
 
     def test_instruction_structure(self) -> None:

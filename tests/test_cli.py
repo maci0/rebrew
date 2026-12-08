@@ -209,6 +209,10 @@ class TestErrorExit:
         with pytest.raises(typer.Exit) as exc_info:
             error_exit("fatal", code=2)
         assert exc_info.value.exit_code == 2
+        assert exc_info.value.message == "fatal"  # type: ignore[attr-defined]
+        captured = capsys.readouterr()
+        assert "fatal" in captured.err
+        assert captured.out == ""
 
     def test_json_mode_stdout(self, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(typer.Exit):

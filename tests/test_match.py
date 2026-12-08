@@ -2056,6 +2056,7 @@ class TestResolveBuildParamsVATargeting:
                 False,
             )
         assert exc.value.exit_code == 2
+        assert "No annotation for VA 0x1000a010" in exc.value.message  # type: ignore[attr-defined]
 
     def test_va_no_match_allowed_with_symbol(self, tmp_path: Path, monkeypatch: Any) -> None:
         """An explicit --symbol is a deliberate override — VA mismatch is allowed."""
