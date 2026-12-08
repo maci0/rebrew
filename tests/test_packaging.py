@@ -492,6 +492,10 @@ class TestPackagingMetadata:
         for version in headings:
             tagged = tagged_sections.get(version)
             current = current_sections.get(version)
+            # A section the changelog declares never tagged is not a release,
+            # even where a local-only tag still names its cut.
+            if current is not None and "\n> Never tagged" in "\n" + current.lstrip():
+                continue
             assert tagged is not None and current is not None
             tag_lines = [
                 expanded

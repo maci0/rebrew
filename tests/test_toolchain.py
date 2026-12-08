@@ -267,14 +267,19 @@ class TestRegistry:
         assert TOOLCHAINS["watcom-2.0-win16"].bits == 16
 
     def test_canonical_catalog_is_available_with_matching_images(self) -> None:
+        import hashlib
         import json
 
+        from rebrew.compiler.toolchain_data import TOOLCHAINS_MANIFEST_SHA256, TOOLCHAINS_RELEASE
         from rebrew.compiler.toolchain_paths import toolchains_repo
         from rebrew.toolchain_cli import _SMOKE_GOLDEN
 
         manifest = toolchains_repo() / "sources.json"
         if not manifest.exists():
             pytest.skip("recompile-toolchains checkout not present")
+        generated = (toolchains_repo() / "toolchains.json").read_bytes()
+        if hashlib.sha256(generated).hexdigest() != TOOLCHAINS_MANIFEST_SHA256:
+            pytest.skip(f"checkout is not at the vendored release {TOOLCHAINS_RELEASE}")
         for name, entry in json.loads(manifest.read_text()).items():
             spec = TOOLCHAINS[name]
             assert spec.image == "rebrew/" + entry["host_dir"].replace("/", ":", 1), name
