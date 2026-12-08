@@ -518,7 +518,9 @@ class TestCfgSimilarity:
                 rnorm = math.sqrt(sum(v * v for v in rcounts.values()))
                 if lnorm == 0.0 or rnorm == 0.0:
                     return 0.0
-                return min(1.0, max(0.0, dot / (lnorm * rnorm)))
+                cosine = min(1.0, max(0.0, dot / (lnorm * rnorm)))
+                # Mirror the production few-ulp snap to 1.0.
+                return 1.0 if cosine > 1.0 - 1e-12 else cosine
 
             sizes = [s for _, s, _ in tblocks]
             used: set[int] = set()

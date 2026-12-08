@@ -893,6 +893,12 @@ def cfg_similarity(
                             dot += v * tv
                 if dot:
                     sc = min(dot / (tn * cn), 1.0)
+                    # Snap a cosine a few ulp below 1.0 (identical
+                    # histograms whose sqrt norms do not multiply back
+                    # exactly) to 1.0: floor_pct floors exact values
+                    # now, so 0.9999999999999999 read 99.9.
+                    if sc > 1.0 - 1e-12:
+                        sc = 1.0
                     if sc > best_score:
                         best_score = sc
                         best_c = ci
@@ -952,6 +958,8 @@ def cfg_similarity(
             np.divide(sim_mat, denom, out=sim_mat, where=denom > 0)
             sim_mat[~(denom > 0)] = 0.0
             np.clip(sim_mat, 0.0, 1.0, out=sim_mat)
+            # Same few-ulp snap to 1.0 as the scalar lane.
+            sim_mat[sim_mat > 1.0 - 1e-12] = 1.0
 
         # 1D contiguous mask avoids strided sim_mat[:, best_c] = 0.0 column writes.
         avail = np.ones(n_c, dtype=np.float64)

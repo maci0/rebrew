@@ -2249,6 +2249,13 @@ class TestFloorPct:
         assert floor_pct(3000, 3000001) == 0.0
         assert floor_pct(1334002, 2000003) == 66.6
 
+    def test_float_share_below_a_tenth_floors_exactly(self) -> None:
+        # 0.009 / 0.011 as floats sit one ulp below 0.9% / 1.1% exactly;
+        # rounding the float product lifted them to the boundary.
+        assert floor_pct(0.009, 1.0) == 0.8
+        assert floor_pct(0.011, 1.0) == 1.0
+        assert floor_pct(0.57, 1.0) == 56.9
+
     def test_zero_whole(self) -> None:
         assert floor_pct(5, 0) == 0.0
 

@@ -955,23 +955,30 @@ def floor_pct(part: float, whole: float, decimals: int = 1) -> float:
             # float-overflow path below instead of raising.
             return float(10**6)
     scale = float(10**decimals)
-    # Divide first: 100 * part overflows near float max. The inner round
-    # absorbs float error (57.3 * 10 = 572.99...).
+    # Floor the exact binary values, not a float product: the old
+    # ``floor(round(100 * ratio * scale, 6))`` rounded a share one ulp
+    # below the next tenth up to it (0.009 as a float reads 0.9%, exact
+    # 0.8%). ``Fraction(float)`` is exact, so the integer floor below
+    # never crosses a boundary the inputs did not cross. Huge ints take
+    # the same path (Fraction(int) is exact); a quotient past float range
+    # saturates, like the float-overflow path it replaces.
+    from fractions import Fraction
+
     try:
-        ratio = part / whole
-    except OverflowError:
-        # int/int of huge ints whose quotient exceeds float range
-        # (10**500 / 10**100): the share is far above 100%, so saturate
-        # like the finite-overflow path below instead of crashing a report.
+        scaled = Fraction(part) * 100 * (10**decimals) / Fraction(whole)
+    except OverflowError, ZeroDivisionError, ValueError:
         return float(10**6) if part > 0 else 0.0
-    result = 100.0 * ratio * scale if math.isfinite(ratio) else ratio
+    units = scaled.numerator // scaled.denominator
+    try:
+        result: float = units / scale
+    except OverflowError:
+        return float(10**6)
     if not math.isfinite(result):
         # The percent overflowed float (ratio > ~1e306, e.g. 1e308/1):
-        # floor(inf) would raise OverflowError. The share is far above
-        # 100%; return the largest finite percent at this precision
-        # instead of crashing a status report.
+        # the share is far above 100%; saturate instead of crashing a
+        # status report on floor(inf).
         return float(10**6) if result > 0 else 0.0
-    return math.floor(round(result, 6)) / scale
+    return result
 
 
 def is_safe_c_ident(name: str) -> bool:
