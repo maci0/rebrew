@@ -788,6 +788,14 @@ class ProgressStream:
 
 
 class OpsHandler(BaseHTTPRequestHandler):
+    """One HTTP connection's ops dispatch: admission, auth, idempotency, routing.
+
+    ``OpsServer`` owns the admission slots and metrics; this handler stamps
+    the per-request correlation id, claims an idempotency entry where the
+    client sent one, and answers through :meth:`_route`'s bounded label so
+    the access line never retains a raw request path.
+    """
+
     timeout: typing.ClassVar[float | None] = SOCKET_TIMEOUT_SECONDS
     #: Correlation id of the request in flight; stamped per request in
     #: ``handle_one_request`` so a keep-alive connection never reuses one.

@@ -15,15 +15,19 @@ Entry points in order of abstraction:
     ``compiler_command`` string.  Returns ``[]`` for docker-only configs
     (empty host command; the image is the compiler).
 
-``compile_to_obj(cfg, source_path, cflags, workdir)``
+``compile_to_obj(cfg, source_path, cflags, workdir, *, cache=None, ...)``
     Compile a source file through the configured backend and return
-    ``(obj_path, error_msg)``.
+    ``(obj_path, error_msg)``.  Keyword-only options (cache, toolchain
+    override, extra include dirs, context, error sinks) are listed on the
+    function itself.
 
-``compile_and_compare(cfg, source_path, symbol, target_bytes, cflags)``
+``compile_and_compare(cfg, source_path, symbol, target_bytes, cflags, *, cache=None, ...)``
     High-level - compile, extract symbol bytes, compare to *target_bytes*,
-    and return a :class:`CompareResult`.
+    and return a :class:`CompareResult`.  Keyword-only options (cache,
+    ``name_to_va``/``section_va`` for relocation validation, toolchain
+    override, context) are listed on the function itself.
 
-``classify_compare_result(matched, msg, target_bytes, obj_bytes, reloc_offsets, inv_reloc_offsets=None)``
+``classify_compare_result(matched, msg, target_bytes, obj_bytes, reloc_offsets, inv_reloc_offsets=None, *, size_mismatch=False, size_delta=0, full_obj_size=None, full_obj_bytes=None, full_target_size=None, error=None)``
     Pure helper - classifies raw comparison outputs into a :class:`CompareResult`
     (status string, match %, delta).  Used internally by ``compile_and_compare``.
 

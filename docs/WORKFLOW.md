@@ -52,13 +52,10 @@ Rebrew records the binding and prints the source path and test command. See
 
 ### 3. Get the decompilation
 
-With Ghidra + ReVa MCP:
-
-```text
-get-decompilation programPath="/target.dll" functionNameOrAddress="0x00401000"
-```
-
-Without Ghidra, use the built-in disassembler.
+With Ghidra + ReVa MCP, rebrew calls the `get-decompilation` tool with
+`programPath="/target.dll"` and `functionNameOrAddress="0x00401000"` (the
+same fetch as `rebrew skeleton --decomp --decompiler ghidra`). Without
+Ghidra, use the built-in disassembler.
 
 ```bash
 rebrew binary asm show 0x00401000
