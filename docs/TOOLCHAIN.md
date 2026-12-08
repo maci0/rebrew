@@ -1460,6 +1460,8 @@ layout equality. Remote recompile services do not inherit this local clock.
 
 `rebrew build cmake-toolchain` resolves Rebrew again on each configure, discarding
 an old `_REBREW_EXECUTABLE` cache entry. Set the `REBREW_EXECUTABLE` environment
-variable to an existing absolute executable path to select a specific install.
-Regenerate older toolchain files and reconfigure after moving a uv environment;
-already-generated build recipes retain their configured executable until then.
+variable to an existing absolute executable path to select a specific install;
+without it the toolchain takes the first `rebrew` on `PATH` and refuses a
+resolution that is not an existing absolute file. Regenerate older toolchain
+files and reconfigure after moving a uv environment; already-generated build
+recipes retain their configured executable until then.

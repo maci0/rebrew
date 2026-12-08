@@ -245,6 +245,14 @@ export UV_NO_CONFIG := 1
 export RUSTFLAGS := --remap-path-prefix=$(CURDIR)=.
 export RUSTC_WRAPPER :=
 export RUSTC_WORKSPACE_WRAPPER :=
+# Rustup honors an ambient RUSTUP_TOOLCHAIN over rust-toolchain.toml and
+# `rustup default`, and auto-installs a missing channel it names. Pin the
+# selection to RUST_VERSION and forbid the fetch here, so every recipe
+# (not only tools/ci_uv_sync.sh, which already pins both) builds the
+# python-flirt sdist with the recorded compiler or fails fast. A distro
+# cargo ignoring both variables is unaffected.
+export RUSTUP_TOOLCHAIN := $(RUST_VERSION)
+export RUSTUP_AUTO_INSTALL := 0
 
 help:
 	@printf '%s\n' \

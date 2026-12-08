@@ -563,7 +563,7 @@ def test_generated_toolchain_binds_one_installation(
     )
     missing = subprocess.run([cmake, "-P", str(script)], capture_output=True, text=True)
     assert missing.returncode != 0
-    assert "rebrew not found on PATH" in missing.stderr
+    assert "REBREW_EXECUTABLE is not set and no rebrew was found on PATH" in missing.stderr
 
 
 @pytest.mark.parametrize("use_override", [False, True])

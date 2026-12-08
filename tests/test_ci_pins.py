@@ -205,6 +205,31 @@ class TestCiPins:
                 f"{path.name}: uv is pinned in {UV_ENV_ACTION.name}; a workflow copy drifts"
             )
 
+    def test_readme_names_the_exact_uv_release(self) -> None:
+        """README must not send a clean clone to the floating latest installer.
+
+        The Quick Start said "Install uv" via the latest-installer docs;
+        following it installs whatever uv is current, which `warn-uv-version`
+        then rejects, so the documented bootstrap failed on first `make setup`.
+        The README names the exact release the Makefile pin enforces.
+        """
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        assert "docs.astral.sh/uv/getting-started/installation" not in readme
+        assert f"releases/tag/{_makefile_uv_version()}" in readme
+
+    def test_makefile_pins_rustup_selection_for_every_recipe(self) -> None:
+        """Ambient RUSTUP_TOOLCHAIN must not reach `make check` hook children.
+
+        `tools/ci_uv_sync.sh` pins the channel for `make setup`'s sync, but
+        `make check` runs `pre-commit run` directly: an exported
+        RUSTUP_TOOLCHAIN=1.83.0 outranked rust-toolchain.toml there, and
+        rustup auto-installed a missing channel mid-gate. The Makefile
+        export pins the selection beside the RUSTFLAGS pin it already owns.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "export RUSTUP_TOOLCHAIN := $(RUST_VERSION)" in text
+        assert "export RUSTUP_AUTO_INSTALL := 0" in text
+
     def test_uv_cache_key_covers_the_rust_pin(self) -> None:
         """``python-flirt`` compiles from its sdist with cargo during sync.
 
@@ -3957,6 +3982,21 @@ class TestCiPins:
         assert m_up is not None, "RUSTUP_VERSION missing from Makefile"
         assert f"RUSTUP_VERSION={m_up.group(1)}" in helper
         assert "WARNING: rustup" in helper
+
+    def test_generated_cmake_toolchain_refuses_an_unmanaged_rebrew(self) -> None:
+        """The generated toolchain refuses a PATH `rebrew` that is not a file.
+
+        `find_program` returns the first `rebrew` on PATH (a shim, a
+        deleted venv's dangling symlink, a directory named rebrew); the
+        env-selected path was already validated absolute+existing, so
+        the fallback must meet the same bar, or a stale environment
+        compiles through a wrapper the buildinfo never records.
+        """
+        text = (ROOT / "src" / "rebrew" / "buildsys" / "cmake_tc.py").read_text(encoding="utf-8")
+        assert "is not an existing absolute executable file" in text
+        shipped = (ROOT / "cmake" / "toolchain-rebrew-msvc.cmake").read_text(encoding="utf-8")
+        assert "is not an existing absolute executable file" in shipped
+        assert "REBREW_EXECUTABLE is not set and no rebrew was found on PATH" in shipped
 
     def test_makefile_toolchain_pins_ignore_ambient_environment(self) -> None:
         """Pins use plain ``=``, never ``?=`` fed by the environment.

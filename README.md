@@ -13,9 +13,11 @@ symbol exports. See the
 
 ## Quick Start
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and use
-Python 3.15+. The standard local setup uses Linux x86_64 with Docker. To use
-Podman, set `REBREW_CONTAINER_RUNTIME=podman` in the environment that runs Rebrew. See
+Install [uv](https://github.com/astral-sh/uv/releases/tag/0.13.10) (exactly
+`0.13.10`; the floating latest installer drifts from the CI pin and fails
+`warn-uv-version`) and use Python 3.15+. The standard local setup uses Linux
+x86_64 with Docker. To use Podman, set `REBREW_CONTAINER_RUNTIME=podman` in
+the environment that runs Rebrew. See
 [toolchain support](https://github.com/maci0/rebrew/blob/main/docs/TOOLCHAIN.md).
 
 `python-flirt` has no PyPI release; Rebrew pins the
