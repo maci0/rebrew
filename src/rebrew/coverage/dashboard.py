@@ -2940,10 +2940,13 @@ def main(
     # has nothing to wait on and returns while an idle keep-alive client is
     # still up; block_on_close is deliberately not set either.
     server.daemon_threads = True
-    # Warm the entry blobs' max-effort precompression (measured ~52 ms for
-    # shell + client across zstd/br/gzip) here, off the first visitor's cold
-    # flight: lazy-on-first-request otherwise makes that visitor pay the
-    # brotli passes (~40 ms) before the shell and client can paint/boot.
+    # Warm the blobs' max-effort precompression (measured ~52 ms for shell +
+    # client across zstd/br/gzip, ~22 ms for the lazy routes) here, off the
+    # first visitor's cold flight: lazy-on-first-request otherwise makes that
+    # visitor pay the brotli passes (~40 ms) before the shell and client can
+    # paint/boot, and the first lazy-tab switch pay its chunk's (~15 ms br)
+    # before the view can paint.  Favicon and share card ride along so their
+    # first (and only, immutable) fetch is never the cold one either.
     for warm in (
         _index_html_zstd,
         _index_html_br,
@@ -2951,6 +2954,15 @@ def main(
         _app_js_zstd,
         _app_js_br,
         _app_js_gzip,
+        _views_js_zstd,
+        _views_js_br,
+        _views_js_gzip,
+        _favicon_zstd,
+        _favicon_br,
+        _favicon_gzip,
+        _social_zstd,
+        _social_br,
+        _social_gzip,
     ):
         warm()
     _Handler.dashboard = Dashboard(
