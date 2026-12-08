@@ -15,7 +15,7 @@ as a framework default.
 The chrome keeps its warm neutrals. Status marks follow the approved
 Relumea palette in ``LIGHT``; terminal roles use
 ``TERMINAL``. Related green shades retain explicit status labels,
-and links stay underlined. ``tests/test_theme`` holds every text pair to 4.5:1
+and links stay underlined. ``tests/test_theme.py`` holds every text pair to 4.5:1
 and every border and focus pair to 3:1 against the resting, hover and pressed
 backgrounds. It also checks the shared palette and neutral ladder.
 

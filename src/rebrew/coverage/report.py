@@ -814,7 +814,8 @@ def _collect_functions(cfg: ProjectConfig, *, trusted: Any = None) -> list[dict[
 
     Mirrors the aggregation done by :func:`rebrew.status.collect_status` so
     the table stays consistent with the summary cards: same annotation source,
-    same GLOBAL/DATA skip, same ``MIN_VALID_VA`` floor.  The blocker text
+    same data-kind skip, same arch-aware VA floor (``min_valid_va_for``).
+    The blocker text
     (written by ``rebrew diagnose near --fix-blocker`` / ``diff --fix-blocker``) comes
     from ``rebrew-functions.toml`` metadata.
     """
