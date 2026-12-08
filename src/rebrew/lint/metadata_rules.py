@@ -292,7 +292,9 @@ def check_E015_kind_consistency(
     # (status lives in rebrew-functions.toml per the metadata convention), so
     # both are allowed. Explicit LIBRARY bindings may use the target module
     # for vendored source.
-    lib_modules = cfg.library_modules if cfg and cfg.library_modules is not None else set()
+    lib_modules = getattr(cfg, "library_modules", None) if cfg is not None else None
+    if lib_modules is None:
+        lib_modules = set()
     if module in lib_modules or kind == "LIBRARY":
         expected_kind = "LIBRARY"
         allowed = {"LIBRARY"}
@@ -379,7 +381,9 @@ def check_W006_source(
     result: LintResult, module: str, found_keys: dict[str, str], cfg: ProjectConfig | None = None
 ) -> None:
     """Warn when a library module entry lacks SOURCE reference metadata (W006)."""
-    lib_modules = cfg.library_modules if cfg and cfg.library_modules is not None else set()
+    lib_modules = getattr(cfg, "library_modules", None) if cfg is not None else None
+    if lib_modules is None:
+        lib_modules = set()
     if module in lib_modules and "SOURCE" not in found_keys:
         result.warning(
             result.binding_line,

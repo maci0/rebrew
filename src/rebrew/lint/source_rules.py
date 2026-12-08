@@ -1123,6 +1123,8 @@ def lint_file(
                 None,
                 directory,
                 project_root=getattr(cfg, "root", None),
+                function_entries=preloaded_metadata,
+                data_entries=preloaded_data_metadata,
             )
         definition_lines: dict[str, int] = {}
         if any(a.is_function for a in bindings):
@@ -1146,7 +1148,11 @@ def lint_file(
     except ValueError as exc:
         # A leftover of a move can still carry an anchor whose VA now belongs to
         # another claim; that is history, not a conflicting new definition.
-        entries = lazy_metadata_entries(cfg, filepath)
+        entries = (
+            preloaded_metadata
+            if preloaded_metadata is not None
+            else lazy_metadata_entries(cfg, filepath)
+        )
         if entries is not None:
             from rebrew.metadata.functions import resolve_metadata_dir
             from rebrew.workspace.config import walk_up_to_root
