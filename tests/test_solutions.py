@@ -152,6 +152,7 @@ class TestLoadSave:
             )
         loaded = load_solutions(project_root)
         assert len(loaded) == 3
+        assert {e.symbol for e in loaded} == {"_a", "_b", "_c"}
 
     def test_batch_save_single_write(self, project_root: Path) -> None:
         """save_solutions merges into existing entries with one write."""
@@ -503,6 +504,13 @@ class TestFindSimilar:
         self._seed_db(project_root)
         results = find_similar(project_root, 100, top_k=100)
         assert len(results) == 5  # all 5 seeded entries
+        assert {e.symbol for e in results} == {
+            "_small",
+            "_medium",
+            "_large",
+            "_crt_func",
+            "_game_o1",
+        }
 
     def test_tie_break_independent_of_caller_order(self, project_root: Path) -> None:
         """Equal-similarity entries rank by content, not list order: the

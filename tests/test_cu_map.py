@@ -594,6 +594,7 @@ class TestClusterFunctionsEdge:
         }
         clusters = cluster_functions(registry, info, None)  # type: ignore[arg-type]
         assert len(clusters) == 1
+        assert clusters[0].functions == [0x1000, 0x1004]
 
     def test_extract_failure_gap_is_unknown_no_boundary(
         self, monkeypatch: pytest.MonkeyPatch

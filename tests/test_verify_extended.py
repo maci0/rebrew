@@ -544,6 +544,13 @@ class TestDiffReports:
             {"results": [{"va": "0x1000", "name": "a", "status": "SKIP"}]},
         )
         assert len(d["regressions"]) == 1
+        reg = d["regressions"][0]
+        assert (reg["va"], reg["name"], reg["previous_status"], reg["current_status"]) == (
+            "0x00001000",
+            "a",
+            "EXACT",
+            "SKIP",
+        )
 
     def test_unknown_status_ranks_as_fail(self) -> None:
         from rebrew.verify.cli import diff_reports
@@ -553,6 +560,14 @@ class TestDiffReports:
         d = diff_reports(previous, current)
         # WEIRD ranks as FAIL (5) → EXACT (0) is an improvement.
         assert len(d["improvements"]) == 1
+        imp = d["improvements"][0]
+        assert (imp["va"], imp["name"], imp["previous_status"], imp["current_status"]) == (
+            "0x00001000",
+            "a",
+            "WEIRD",
+            "EXACT",
+        )
+        assert d["regressions"] == []
 
 
 class TestVerifyCli:

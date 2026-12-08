@@ -258,7 +258,7 @@ class TestFindAllStubsNested:
         _make_c(tmp_path, "big/func.c", 0x10002000, size=200)
         _make_c(tmp_path, "small/func.c", 0x10001000, size=32)
         stubs = find_all_stubs(tmp_path)
-        assert stubs[0].size <= stubs[1].size
+        assert [s.size for s in stubs] == [32, 200]
 
 
 # ---------------------------------------------------------------------------

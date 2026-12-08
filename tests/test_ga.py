@@ -137,7 +137,7 @@ class TestFindAllStubs:
         self._make_stub(tmp_path, 0x10002000, "_big", size=200)
         self._make_stub(tmp_path, 0x10001000, "_small", size=32)
         stubs = find_all_stubs(tmp_path)
-        assert stubs[0].size <= stubs[1].size
+        assert [s.size for s in stubs] == [32, 200]
 
     def test_empty_dir(self, tmp_path: Path) -> None:
         stubs = find_all_stubs(tmp_path)

@@ -1918,13 +1918,17 @@ class TestCollectNewFunctionsExtended:
         assert "--append" in items[0].command
 
     def test_fifty_item_cap(self, tmp_path: Path) -> None:
-
         cfg = self._cfg_with_binary(tmp_path)
         ghidra_funcs = [
             FunctionEntry(va=0x1000 + i * 0x20, size=50, name=f"f{i}") for i in range(60)
         ]
         items = _collect_new_functions(ghidra_funcs, {}, {}, cfg)
-        assert len(items) <= 50
+        # Exact cap, not just an upper bound: a collector returning 0..49
+        # items (or dropping the cap) must fail here.
+        assert len(items) == 50
+        # All sizes tie, so the tie-break is address order: the first 50
+        # candidates by VA survive, the last 10 are cut.
+        assert {item.va for item in items} == {0x1000 + i * 0x20 for i in range(50)}
 
     def test_library_existing_skipped(self, tmp_path: Path) -> None:
 
