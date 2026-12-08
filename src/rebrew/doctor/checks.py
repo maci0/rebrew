@@ -1037,6 +1037,9 @@ def check_function_bindings(cfg: ProjectConfig) -> CheckResult:
             iter_sources(cfg.reversed_dir, cfg),
             target=target_module(cfg),
             metadata_dir=cfg.metadata_dir,
+            inventory_only=True,
+            include_evidence=False,
+            skip_contradicted=True,
         )
     if not conflicts:
         return CheckResult(

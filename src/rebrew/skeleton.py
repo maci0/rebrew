@@ -817,6 +817,19 @@ def _looks_like_fragment(cfg: ProjectConfig, va: int) -> bool:
     return raw[0] not in _POSSIBLE_FUNCTION_STARTS
 
 
+def _is_thunk_bytes(raw: bytes, va: int, md: Any) -> bool:
+    """True when *raw* starts with a single ``jmp`` or ``call X; jmp Y`` thunk."""
+    if len(raw) < 2:
+        return False
+    insns = list(md.disasm_lite(raw, va, count=3))
+    if not insns:
+        return False
+    mnem0 = insns[0][2]
+    if mnem0 == "jmp":
+        return True  # import thunk / jump thunk
+    return mnem0 == "call" and len(insns) > 1 and insns[1][2] == "jmp"
+
+
 def _is_thunk(cfg: ProjectConfig, va: int) -> bool:
     """True when the function at *va* is a jump/import/call thunk — a single
     ``jmp`` (IAT or relative) or ``call X; jmp Y`` stub — rather than real
@@ -825,27 +838,19 @@ def _is_thunk(cfg: ProjectConfig, va: int) -> bool:
     if getattr(cfg, "arch", "") != "x86_32":
         return False
     try:
+        from capstone import CS_ARCH_X86, CS_MODE_32
+
         from rebrew.binary.analysis import capstone_handle
         from rebrew.formats.binary_loader import extract_raw_bytes
 
         raw = extract_raw_bytes(cfg.target_binary, va, 16)
         if len(raw) < 2:
             return False
-        from capstone import CS_ARCH_X86, CS_MODE_32
-
         md = capstone_handle(CS_ARCH_X86, CS_MODE_32)
-        insns = list(md.disasm(raw, va, count=3))
-        if not insns:
-            return False
-        i0 = insns[0]
-        if i0.mnemonic == "jmp":
-            return True  # import thunk / jump thunk
-        if i0.mnemonic == "call" and len(insns) > 1 and insns[1].mnemonic == "jmp":
-            return True  # call thunk (hotpatch / chained stub)
+        return _is_thunk_bytes(raw, va, md)
     except Exception:  # best-effort filter
         logger.debug("thunk probe failed at 0x%08x", va, exc_info=True)
         return False
-    return False
 
 
 def list_uncovered(
@@ -897,6 +902,33 @@ def list_uncovered(
             exc_info=True,
         )
 
+    is_x86_32 = getattr(cfg, "arch", "") == "x86_32"
+    target_binary = getattr(cfg, "target_binary", None) if is_x86_32 else None
+    binary_exists = bool(target_binary is not None and target_binary.exists())
+    md: Any = None
+    binary_info: Any = None
+    extract_bytes_at_va_fn: Any = None
+    extract_raw_bytes_fn: Any = None
+    if is_x86_32:
+        try:
+            from capstone import CS_ARCH_X86, CS_MODE_32
+
+            import rebrew.formats.binary_loader as bl
+            from rebrew.binary.analysis import capstone_handle
+
+            md = capstone_handle(CS_ARCH_X86, CS_MODE_32)
+            extract_raw_bytes_fn = bl.extract_raw_bytes
+            is_unpatched = (
+                getattr(extract_raw_bytes_fn, "__module__", "") == "rebrew.formats.binary_loader"
+                and getattr(extract_raw_bytes_fn, "__name__", "") == "extract_raw_bytes"
+            )
+            if is_unpatched and binary_exists:
+                binary_info = bl.load_binary(target_binary)
+                extract_bytes_at_va_fn = bl.extract_bytes_at_va
+        except Exception:  # best-effort filter
+            logger.debug("binary probe setup failed", exc_info=True)
+            md = None
+
     uncovered: list[tuple[int, int, str]] = []
     for va, (size, name) in funcs_by_va.items():
         if va in existing_vas:
@@ -905,10 +937,25 @@ def list_uncovered(
             continue
         if name in ignored_syms:
             continue
-        if _is_thunk(cfg, va):
-            continue  # no decompilable body — don't waste a skeleton slot
-        if skip_fragments and _looks_like_fragment(cfg, va):
-            continue  # data region / misaligned entry — not real code
+        if is_x86_32 and md is not None:
+            raw: bytes = b""
+            try:
+                if binary_info is not None and extract_bytes_at_va_fn is not None:
+                    raw = extract_bytes_at_va_fn(binary_info, va, 16, trim_padding=False) or b""
+                elif extract_raw_bytes_fn is not None and target_binary is not None:
+                    raw = extract_raw_bytes_fn(target_binary, va, 16)
+            except Exception:  # best-effort filter
+                logger.debug("byte probe failed at 0x%08x", va, exc_info=True)
+                raw = b""
+            if _is_thunk_bytes(raw, va, md):
+                continue  # no decompilable body — don't waste a skeleton slot
+            if (
+                skip_fragments
+                and binary_exists
+                and len(raw) >= 2
+                and raw[0] not in _POSSIBLE_FUNCTION_STARTS
+            ):
+                continue  # data region / misaligned entry — not real code
 
         uncovered.append((va, size, name))
 
