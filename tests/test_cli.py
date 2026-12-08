@@ -292,6 +292,33 @@ def _report_then_fail_app(*, use_error_exit: bool = False) -> typer.Typer:
     return app
 
 
+class TestRunCliResetsNoInput:
+    def test_leaf_no_input_does_not_leak_into_the_next_run(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """An in-process host runs `show --no-input`, then `show`: the second may prompt."""
+        from rebrew.cli import no_input_requested
+
+        app = typer.Typer()
+
+        @app.command()
+        def show() -> None:
+            print(f"no_input={no_input_requested()}")
+
+        @app.command()
+        def other() -> None:
+            """Second command so Typer builds a group."""
+
+        seen = []
+        for argv in (["show", "--no-input"], ["show"]):
+            monkeypatch.setattr(sys, "argv", ["rebrew", *argv])
+            with pytest.raises(SystemExit) as exc_info:
+                run_cli(app)
+            assert exc_info.value.code in (0, None)
+            seen.append(capsys.readouterr().out.strip())
+        assert seen == ["no_input=True", "no_input=False"]
+
+
 class TestRunCliFailureEnvelope:
     def _run(
         self,

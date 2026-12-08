@@ -672,7 +672,8 @@ def capture_invocation_args(ctx: TyperContext, args: list[str]) -> None:
         _invocation_args_json, \
         _invocation_root_choice, \
         _invocation_root_ctx, \
-        _invocation_root_seen
+        _invocation_root_seen, \
+        _invocation_value_options
     is_root = ctx.parent is None
     with _invocation_lock:
         # Click re-parses a group with the same context after stripping a
@@ -1779,6 +1780,7 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
         _error_written, \
         _invocation_args_json, \
         _invocation_json_mode, \
+        _invocation_no_input, \
         _invocation_root_choice, \
         _invocation_root_ctx, \
         _invocation_root_seen, \
