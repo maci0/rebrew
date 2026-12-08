@@ -3044,6 +3044,87 @@ class TestVendorRetryAfterPartialFailure:
         assert result2.exit_code == 0, result2.output
         assert cli_payload(result2)["already_present"] is True
 
+    def test_vendor_runs_serialize(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A concurrent vendor run waits, then sees the finished tree.
+
+        Without the install lock the second run wipes the first run's
+        partial tree mid-extract and both extract into the same host dir.
+        """
+        import hashlib
+        import io
+        import tarfile
+        import threading
+        from dataclasses import replace as dc_replace
+
+        import rebrew.toolchain_cli as tc_mod
+        from rebrew.compiler.toolchain import get_toolchain
+        from rebrew.compiler.toolchain_spec import ToolchainSource
+
+        host = tmp_path / "fake" / "1.0-win32"
+        (host / "source").mkdir(parents=True)
+        (host / "Dockerfile").write_text("# meta\n", encoding="utf-8")
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tf:
+            info = tarfile.TarInfo(name="Bin/CL.EXE")
+            info.size = 2
+            tf.addfile(info, io.BytesIO(b"MZ"))
+        archive = buf.getvalue()
+
+        extracting = threading.Event()
+        release = threading.Event()
+        real_extract = tc_mod._safe_extract_tar
+
+        def slow_extract(archive_path: Path, dest: Path, **_k: object) -> None:
+            extracting.set()
+            assert release.wait(timeout=30)
+            real_extract(archive_path, dest)
+
+        monkeypatch.setattr(
+            "rebrew.toolchain_cli._download_pinned_url",
+            lambda url, dest, **_k: Path(dest).write_bytes(archive),
+        )
+        monkeypatch.setattr("rebrew.toolchain_cli._safe_extract_tar", slow_extract)
+        src = ToolchainSource(
+            url="https://example.invalid/fake.tar",
+            sha256=hashlib.sha256(archive).hexdigest(),
+            host_dir="fake/1.0-win32",
+        )
+        base = get_toolchain("msvc-6.0")
+        fake_spec = dc_replace(base, name="fake-1.0")
+        orig_gt = get_toolchain
+        monkeypatch.setattr("rebrew.compiler.toolchain.require_toolchains_repo", lambda: tmp_path)
+        monkeypatch.setattr(
+            "rebrew.compiler.toolchain_data.pinned_sources", lambda: {"fake-1.0": src}
+        )
+        monkeypatch.setattr(
+            "rebrew.compiler.toolchain.get_toolchain",
+            lambda name: fake_spec if name == "fake-1.0" else orig_gt(name),
+        )
+
+        outcomes: dict[str, int] = {}
+
+        def run(tag: str) -> None:
+            try:
+                tc_mod.vendor_cmd("fake-1.0", json_output=True)
+                outcomes[tag] = 0
+            except SystemExit as exc:
+                outcomes[tag] = int(exc.code or 0)
+
+        first = threading.Thread(target=run, args=("first",))
+        second = threading.Thread(target=run, args=("second",))
+        first.start()
+        assert extracting.wait(timeout=10)
+        second.start()
+        second.join(timeout=2)
+        assert second.is_alive(), "second vendor run overlapped the first extract"
+        release.set()
+        first.join(timeout=10)
+        second.join(timeout=10)
+        assert outcomes == {"first": 0, "second": 0}
+        assert (host / "source" / "Bin" / "CL.EXE").is_file()
+
 
 class TestDockerAvailableCache:
     def test_miss_is_not_frozen(self, monkeypatch: pytest.MonkeyPatch) -> None:

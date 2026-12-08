@@ -13,6 +13,7 @@ from typing import Any
 lazy import logging
 lazy import shutil
 lazy import subprocess
+lazy import threading
 lazy import time as time
 lazy from pathlib import Path
 lazy from string import Template
@@ -113,12 +114,17 @@ lazy from rebrew.toolchain_cli.vendor import (
 lazy from rebrew.utils import (
     TerminalTable,
     container_runtime,
+    file_lock,
     remove_tree,
     run_process_group,
     sha256_file,
     untrusted_ident,
     untrusted_text,
 )
+
+#: Serializes ``toolchain vendor`` installs in-process; paired with the
+#: per-host ``file_lock`` in :func:`vendor_cmd` for cross-process runs.
+_VENDOR_INSTALL_LOCK = threading.Lock()
 
 
 def _docker_build(tag: str, context: Path, *, stream: bool) -> tuple[int, str]:
@@ -528,8 +534,6 @@ def vendor_cmd(
 
     Downloads the pinned archive, checks its sha256 and extracts it into <family>/<version>-<arch>/source under the recompile-toolchains checkout.  The pin is the image's own, from the vendored recompile-toolchains release manifest, so host trees and containers are byte-identical.  A complete tree is an idempotent success (already_present), matching pull.  An incomplete source/ from a failed prior run is removed so retry converges; unexpected non-meta content still refuses to clobber.
     """
-    import tempfile
-
     from rebrew.compiler.toolchain import get_toolchain, require_toolchains_repo
     from rebrew.compiler.toolchain_data import pinned_sources
 
@@ -544,6 +548,21 @@ def vendor_cmd(
         error_exit(msg, json_mode=json_output)
 
     host = repo / src.host_dir
+    # Serialize the completeness check, wipe, extract, and probe as one
+    # unit: two concurrent vendor runs (threads or processes) otherwise
+    # delete each other's partial tree mid-extract and publish over the
+    # same host dir.  The lock sidecar sits beside the host dir, never in
+    # it, so the tree-completeness probe and clobber scan stay unaffected.
+    with _VENDOR_INSTALL_LOCK, file_lock(host.parent / f"{host.name}.vendor.lock"):
+        _vendor_install(name, json_output, host, src)
+
+
+def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
+    """Install one vendored tree under the vendor lock; see :func:`vendor_cmd`."""
+    import tempfile
+
+    from rebrew.compiler.toolchain import get_toolchain
+
     extract_dir = host / "source"
     # Canonical layout: every vendored tree nests the actual toolchain one
     # level under ``source/`` (<family>/<ver>-<arch>/source/...), so all
