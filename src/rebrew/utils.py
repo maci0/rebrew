@@ -2625,6 +2625,12 @@ def is_library_header_name(name: str) -> bool:
     header's annotations across the scan that saw it and the scan that
     did not.
     """
+    # Only the two protocol tokens matter, and both are ASCII: fold just
+    # those slices instead of casefolding the whole name per file in a
+    # tree scan. Non-ASCII names keep the full fold (a compatibility
+    # spelling can expand a character into a token).
+    if name.isascii():
+        return name[:8].casefold() == "library_" and name[-2:].casefold() == ".h"
     folded = fold_ident(name)
     return folded.startswith("library_") and folded.endswith(".h")
 
