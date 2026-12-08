@@ -498,7 +498,9 @@ def test_supervised_child_exports_its_span_under_the_calls_trace(
     proved on this host) is test_ops' subject, not telemetry's.  It runs in
     a child process because it sets RLIMIT_CPU/RLIMIT_AS and clears
     os.environ in the calling process: in the pytest worker that kills a
-    worker past 30 CPU seconds and leaks into later tests.
+    worker past 30 CPU seconds and leaks into later tests. Spawn, not
+    forkserver: starting the shared fork server here, without the supervised
+    ops preload, fails every later supervised op on this worker.
     """
     import multiprocessing
 
@@ -518,7 +520,7 @@ def test_supervised_child_exports_its_span_under_the_calls_trace(
         server_span_id = telemetry.current().span_id  # type: ignore[union-attr]
     stop()
 
-    context = multiprocessing.get_context("forkserver")
+    context = multiprocessing.get_context("spawn")
     receiver, sender = context.Pipe(duplex=False)
     ceilings = supervise.Ceilings(cpu_seconds=30, address_space_bytes=536870912)
     environment = {"REBREW_OTLP_ENDPOINT": collector.url, **handed}
