@@ -1031,7 +1031,7 @@ doctor:
 	    warn-clang-format) label='clang-format on PATH (C format check, CI lint job; make check)' ;; \
 	    warn-clang-tidy) label='clang-tidy on PATH (C analysis check, CI lint job; make check)' ;; \
 	    warn-gcc) label='gcc on PATH (C sanitizer check, CI lint job; make check)' ;; \
-	    ensure-local-gates) label='all CI gate tools (clang-format/tidy, gcc, biome, cc+pkg-config/json-c; required by make all/pr-check)' ;; \
+	    ensure-local-gates) label='all CI gate tools (clang-format/tidy, gcc, biome, shellcheck, yamllint, cc+pkg-config/json-c; required by make all/pr-check)' ;; \
 	    warn-vnu) label='vnu on PATH (W3C validation of the HTML surfaces)' ;; \
 	    warn-java) label='java on PATH (JDK for make vnu)' ;; \
 	    warn-curl) label='curl on PATH (make biome, make vnu downloads)' ;; \
@@ -2072,7 +2072,7 @@ all: ensure-local-gates warn-clang-format warn-clang-tidy warn-gcc warn-unshare-
 ensure-local-gates:
 	@set -eu; \
 	missing=""; \
-	for tool in clang-format clang-tidy gcc biome; do \
+	for tool in clang-format clang-tidy gcc biome shellcheck yamllint; do \
 	  if ! command -v $$tool >/dev/null 2>&1; then \
 	    if [ "$$missing" ]; then missing="$$missing,$$tool"; else missing="$$tool"; fi; \
 	  fi; \
@@ -2084,7 +2084,7 @@ ensure-local-gates:
 	  if [ "$$missing" ]; then missing="$$missing,pkg-config/json-c"; else missing="pkg-config/json-c"; fi; \
 	fi; \
 	if [ "$$missing" ]; then \
-	  echo "ERROR: 'make all'/'make pr-check' need the CI gate tools ($$missing) on PATH; without them the C/biome gates skip locally and fail in CI after push." >&2; \
+	  echo "ERROR: 'make all'/'make pr-check' need the CI gate tools ($$missing) on PATH; without them the C/biome/shell/YAML gates skip locally and fail in CI after push." >&2; \
 	  echo "Install: apt install clang-format clang-tidy build-essential pkg-config libjson-c-dev / pacman -S clang gcc pkgconf json-c / dnf install clang-tools-extra gcc pkgconfig json-c-devel, and 'make biome' for biome; then re-run." >&2; \
 	  echo "For a partial loop without the C gates use 'make lint' / 'make test-one T=<node>'." >&2; \
 	  exit 1; \

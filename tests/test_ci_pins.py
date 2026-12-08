@@ -3984,7 +3984,15 @@ class TestCiPins:
         phony = text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
         assert "ensure-local-gates" in phony
         recipe = text.split("\nensure-local-gates:\n", 1)[1].split("\n\n", 1)[0]
-        for tool in ("clang-format", "clang-tidy", "gcc", "biome", "pkg-config"):
+        for tool in (
+            "clang-format",
+            "clang-tidy",
+            "gcc",
+            "biome",
+            "shellcheck",
+            "yamllint",
+            "pkg-config",
+        ):
             assert tool in recipe, tool
         assert "command -v $$tool" in recipe
         assert "pkg-config --exists json-c" in recipe
