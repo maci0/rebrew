@@ -75,6 +75,12 @@ _OMF_BAD_BYTES = frozenset((0xE8, 0xE9))  # byte-scanned as rel16, so kept out o
 # --- archive fixture ------------------------------------------------------
 
 
+def _output_sha256(value: Any) -> str:
+    """Hash a workload's pinned output (see ``tools.bench_hotpaths``)."""
+    blob = json.dumps(value, sort_keys=True, separators=(",", ":"), default=repr).encode()
+    return hashlib.sha256(blob).hexdigest()
+
+
 def _ar_header(name: bytes, size: int) -> bytes:
     field = name.ljust(16, b" ")
     return (
@@ -279,6 +285,7 @@ def _bench_archive(work: Path) -> dict[str, Any]:
 
     return {
         "workload": "archive_members",
+        "output_sha256": _output_sha256([(n, b.hex()) for n, b in expected]),
         "cache_state": _CACHE_STATE,
         "inputs": {
             "seed": _SEED,
@@ -333,6 +340,9 @@ def _bench_omf16(work: Path) -> dict[str, Any]:
 
     return {
         "workload": "omf16_relocs",
+        "output_sha256": _output_sha256(
+            [(c.hex() if c is not None else None, sorted(r.items())) for c, r in expected_runs]
+        ),
         "cache_state": _CACHE_STATE,
         "inputs": {
             "seed": _SEED,
@@ -401,7 +411,7 @@ def main() -> int:
                 fingerprint=fingerprint,
                 workload_names=("archive_members", "omf16_relocs"),
                 rows=rows,
-            )
+            )  # outputs checked after timing (fixtures built there)
         except ValueError as exc:
             parser.error(str(exc))
     scratch = _REPO_ROOT / ".scratch"
@@ -411,6 +421,12 @@ def main() -> int:
         results = {w["workload"]: w for w in (_bench_archive(work), _bench_omf16(work))}
     if saved is not None:
         for name, row in results.items():
+            if saved[name].get("output_sha256") != row.get("output_sha256"):
+                parser.error(
+                    f"{name}: baseline output_sha256 differs from this run"
+                    f" ({saved[name].get('output_sha256')!r} != {row.get('output_sha256')!r});"
+                    " refusing to compare timings of different work"
+                )
             row["speedup"] = saved[name]["cpu_median_seconds"] / row["cpu_median_seconds"]
             _verdict = _compare_verdict(saved[name], row)
             row["verdict"] = _verdict

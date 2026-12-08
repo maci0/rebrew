@@ -305,6 +305,7 @@ def bench_cold_load_validate() -> dict[str, Any]:
                 "loaded rows differ from the generated store"
             )
         return {
+            "output_sha256": fixture.expected["digest"],
             "cache_state": "cold: in-memory document cache, parsed-TOML-member memo, and persisted "
             "parsed-document cache cleared before each sample; every sample parses and validates the TOML",
             "dimensions": fixture.dims,
@@ -373,6 +374,7 @@ def bench_binding_resolution() -> dict[str, Any]:
                 "bindings differ from the store"
             )
         return {
+            "output_sha256": fixture.expected["digest"],
             "cache_state": "warm document caches (function and data stores already loaded); "
             "per-store file index and parse caches cleared before each sample, so each "
             "sample rebuilds the index and re-resolves every source",
@@ -445,7 +447,7 @@ def main() -> int:
                 fingerprint=fingerprint,
                 workload_names=_BENCHES,
                 rows=rows,
-            )
+            )  # outputs checked after timing (fixture digests built there)
         except ValueError as exc:
             parser.error(str(exc))
     report: dict[str, Any] = {
@@ -462,6 +464,12 @@ def main() -> int:
     }
     if saved is not None:
         for name, row in report["workloads"].items():
+            if saved[name].get("output_sha256") != row.get("output_sha256"):
+                parser.error(
+                    f"{name}: baseline output_sha256 differs from this run"
+                    f" ({saved[name].get('output_sha256')!r} != {row.get('output_sha256')!r});"
+                    " refusing to compare timings of different work"
+                )
             row["speedup"] = saved[name]["cpu_seconds_median"] / row["cpu_seconds_median"]
             _verdict = _compare_verdict(saved[name], row)
             row["verdict"] = _verdict

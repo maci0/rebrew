@@ -55,6 +55,12 @@ DECOMP_ACCESSES = 24
 DECOMP_TYPES = 12
 
 
+def _output_sha256(value: Any) -> str:
+    """Hash a workload's pinned output (see ``tools.bench_hotpaths``)."""
+    blob = json.dumps(value, sort_keys=True, separators=(",", ":"), default=repr).encode()
+    return hashlib.sha256(blob).hexdigest()
+
+
 def measure(
     fn: Callable[[], Any],
     *,
@@ -178,6 +184,7 @@ def bench_depgraph_build() -> dict[str, Any]:
         # after a memo shortcut.
         assert len(sink) == REPEAT + 2, "every timed run must reach build_graph"
         assert all(g == tuple(expected) for g in sink)
+        out["output_sha256"] = _output_sha256(tuple(expected))
         out["dimensions"] = {
             "files": DEP_FILES,
             "functions": funcs,
@@ -291,6 +298,7 @@ def bench_struct_extract_recover() -> dict[str, Any]:
         # One pre-check run + one warm-up + REPEAT timed runs (see above).
         assert len(sink) == REPEAT + 2, "every timed run must reach the extractors"
         assert all(g == tuple(expected) for g in sink)
+        out["output_sha256"] = _output_sha256(tuple(expected))
         out["dimensions"] = {
             "header_structs": STRUCT_COUNT,
             "decompilations": DECOMP_FUNCS,
@@ -363,12 +371,19 @@ def main() -> int:
                 fingerprint=fingerprint,
                 workload_names=WORKLOADS,
                 rows=rows,
+                outputs={name: _output_sha256(tuple(exp)) for name, exp in EXPECTED.items()},
             )
         except ValueError as exc:
             parser.error(str(exc))
     results = {name: fn() for name, fn in WORKLOADS.items()}
     if saved is not None:
         for name, row in results.items():
+            if saved[name].get("output_sha256") != row.get("output_sha256"):
+                parser.error(
+                    f"{name}: baseline output_sha256 differs from this run"
+                    f" ({saved[name].get('output_sha256')!r} != {row.get('output_sha256')!r});"
+                    " refusing to compare timings of different work"
+                )
             row["speedup"] = saved[name]["cpu_median_seconds"] / row["cpu_median_seconds"]
             _verdict = _compare_verdict(saved[name], row)
             row["verdict"] = _verdict

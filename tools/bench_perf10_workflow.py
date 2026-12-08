@@ -335,6 +335,7 @@ def bench_todo_rank() -> dict[str, Any]:
     assert all(summarize(ranked) == (items, categories, digest) for ranked in sink), (
         "timed repeat ranking differs"
     )
+    out["output_sha256"] = expected["digest"]
     out["dimensions"] = {
         "metadata_rows": len(existing),
         "verify_entries": len(verify),
@@ -506,6 +507,7 @@ def bench_data_inventory() -> dict[str, Any]:
     assert all(summarize(entry) == got for entry in sink), (
         "timed run inventory differs from pinned result"
     )
+    out["output_sha256"] = expected["digest"]
     out["dimensions"] = {
         "globals": DATA_GLOBALS,
         "sections": len(sections),
@@ -579,12 +581,19 @@ def main(argv: list[str] | None = None) -> int:
                 fingerprint=fingerprint,
                 workload_names=WORKLOADS,
                 rows=rows,
+                outputs={name: exp["digest"] for name, exp in EXPECTED.items()},
             )
         except ValueError as exc:
             parser.error(str(exc))
     results = {name: fn() for name, fn in WORKLOADS.items()}
     if saved is not None:
         for name, row in results.items():
+            if saved[name].get("output_sha256") != row.get("output_sha256"):
+                parser.error(
+                    f"{name}: baseline output_sha256 differs from this run"
+                    f" ({saved[name].get('output_sha256')!r} != {row.get('output_sha256')!r});"
+                    " refusing to compare timings of different work"
+                )
             row["speedup"] = saved[name]["cpu_median_seconds"] / row["cpu_median_seconds"]
             _verdict = _compare_verdict(saved[name], row)
             row["verdict"] = _verdict

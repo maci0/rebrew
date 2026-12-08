@@ -358,6 +358,7 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
         "dimensions": wl["dimensions"],
         "cache_state": wl["cache_state"],
         "result_sha256": digest,
+        "output_sha256": digest,
         "cpu_ns": {"median": cpu_median, "samples": cpu},
         "wall_ns": {"median": wall_median, "samples": wall},
     }
@@ -419,6 +420,7 @@ def main(argv: list[str] | None = None) -> int:
                 fingerprint=fingerprint,
                 workload_names=WORKLOAD_NAMES,
                 rows=rows,
+                outputs=dict(EXPECTED_DIGEST),
             )
         except ValueError as exc:
             parser.error(str(exc))
@@ -429,6 +431,12 @@ def main(argv: list[str] | None = None) -> int:
         results[wl["name"]] = _measure(wl)
     if saved is not None:
         for name, row in results.items():
+            if saved[name].get("output_sha256") != row.get("output_sha256"):
+                parser.error(
+                    f"{name}: baseline output_sha256 differs from this run"
+                    f" ({saved[name].get('output_sha256')!r} != {row.get('output_sha256')!r});"
+                    " refusing to compare timings of different work"
+                )
             row["speedup"] = saved[name]["cpu_ns"]["median"] / row["cpu_ns"]["median"]
             _verdict = _compare_verdict(saved[name], row)
             row["verdict"] = _verdict

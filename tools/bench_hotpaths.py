@@ -69,6 +69,21 @@ BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 MIN_COMPARE_SAMPLES = 3
 
 
+def _output_sha256(value: Any) -> str:
+    """Hash one workload's pinned output, beside its timing row.
+
+    A ``--compare`` verdict must refuse a baseline whose timed output
+    differs from this run's: without the hash a fast path that returns
+    wrong/placeholder results on both sides (changed semantics, or the
+    same shortcut rebuilt) reads as a speedup over work neither side
+    did. The hash is over the canonical JSON of the exact object the
+    workload already asserts on every timed run, so the proof it certifies
+    is the one the run itself checked, timelessly stored.
+    """
+    blob = json.dumps(value, sort_keys=True, separators=(",", ":"), default=repr).encode()
+    return hashlib.sha256(blob).hexdigest()
+
+
 def compare_verdict(
     old_median: float,
     old_samples: list[float] | list[bool],
@@ -215,6 +230,35 @@ def _clear_parse_caches() -> None:
     clear_parsed_members()
 
 
+def _verify_entries_canonical(entries: Any) -> list[Any]:
+    """JSON-stable form of verify-cache entries (dataclasses have no stable repr)."""
+    import dataclasses
+
+    return [[key, dataclasses.asdict(entries[key])] for key in sorted(entries)]
+
+
+def _binary_similarity_cells(m: Any) -> list[float]:
+    """Pinned cells plus aggregates of one score matrix, as stored output proof."""
+    return [
+        float(m[0, 0]),
+        float(m[0, 1]),
+        float(m[123, 456]),
+        float(m[599, 599]),
+        float(m.max()),
+        float(m.mean()),
+    ]
+
+
+def _diff_structural_canonical(sink: list[Any]) -> list[Any]:
+    """First run's diff totals + structural ratios (the objects timed runs assert on)."""
+    diffs = sink[0::2][:200]
+    structs = sink[1::2][:200]
+    return [
+        [d["summary"]["total"] for d in diffs],
+        [round(float(s.structural_ratio), 9) for s in structs],
+    ]
+
+
 def bench_annotation_parsing() -> dict[str, Any]:
     """read_source_bindings over a synthetic 200-function .c."""
     from rebrew.metadata.bindings import read_source_bindings
@@ -243,7 +287,7 @@ def bench_annotation_parsing() -> dict[str, Any]:
         expected = [(f"func_{i}", 0x10001000 + i * 0x100) for i in range(200)]
         assert len(sink) == 11, "every timed run must parse the annotations"
         assert all(seen == expected for seen in sink), "annotation parsing returned wrong bindings"
-        return {"ops": 200, **row}
+        return {"ops": 200, "output_sha256": _output_sha256(expected), **row}
 
 
 def bench_metadata_load() -> dict[str, Any]:
@@ -278,7 +322,7 @@ def bench_metadata_load() -> dict[str, Any]:
         # placeholder rows would pass ``len == 500`` while timing nothing.
         assert len(sink) == 11, "every timed run must load the full store"
         assert all(entries == rows for entries in sink), "metadata load returned wrong rows"
-        return {"ops": 500, **row}
+        return {"ops": 500, "output_sha256": _output_sha256(sorted(rows.items())), **row}
 
 
 def bench_catalog_grid() -> dict[str, Any]:
@@ -357,7 +401,7 @@ def bench_catalog_grid() -> dict[str, Any]:
                 assert doc["registry"] == 2 and doc["text_size"] > 0, (
                     f"catalog_grid timed run did no fixture work: {doc!r}"
                 )
-            return {"ops": 1, **row}
+            return {"ops": 1, "output_sha256": _output_sha256(payload_sink[1]), **row}
         finally:
             # Restore on every path: a failed assert would leave the process
             # standing in a directory the enclosing TemporaryDirectory removes.
@@ -398,7 +442,7 @@ def bench_verify_cache() -> dict[str, Any]:
     assert all(restored.entries == entries for restored in sink), (
         "verify cache round-trip lost entries"
     )
-    return {"ops": 500, **row}
+    return {"ops": 500, "output_sha256": _output_sha256(_verify_entries_canonical(entries)), **row}
 
 
 def bench_near_diag() -> dict[str, Any]:
@@ -458,7 +502,7 @@ def bench_near_diag() -> dict[str, Any]:
     assert all(_near_ok(r) for r in sink), (
         "near_diag timed runs returned wrong classification fields"
     )
-    return {"ops": len(pairs), **row}
+    return {"ops": len(pairs), "output_sha256": _output_sha256([r["verdict"] for r in sink]), **row}
 
 
 def bench_cfg_blocks() -> dict[str, Any]:
@@ -512,7 +556,7 @@ def bench_cfg_blocks() -> dict[str, Any]:
         assert _digest(chunk) == _expected_cfg, (
             f"cfg_blocks timed run {run_index} returned wrong scores"
         )
-    return {"ops": len(pairs), **row}
+    return {"ops": len(pairs), "output_sha256": _expected_cfg, **row}
 
 
 def bench_signature_search() -> dict[str, Any]:
@@ -573,7 +617,7 @@ def bench_signature_search() -> dict[str, Any]:
         for result in sink:
             ranking = [(r["va"], r["name"], r["size"], round(r["score"], 6)) for r in result]
             assert ranking == expected_ranking, "find_similar returned a wrong ranking"
-        return {"ops": len(rows), **row}
+        return {"ops": len(rows), "output_sha256": _output_sha256(expected_ranking), **row}
 
 
 def bench_binary_similarity() -> dict[str, Any]:
@@ -624,7 +668,11 @@ def bench_binary_similarity() -> dict[str, Any]:
             (float(m.mean()), 24.654556),
         ):
             assert abs(_cell - _want) < 1e-6, f"score_matrix cell {_cell} != {_want}"
-    return {"ops": 600 * 600, **row}
+    return {
+        "ops": 600 * 600,
+        "output_sha256": _output_sha256(_binary_similarity_cells(sink[0])),
+        **row,
+    }
 
 
 def bench_ga_scoring() -> dict[str, Any]:
@@ -698,7 +746,7 @@ def bench_ga_scoring() -> dict[str, Any]:
         assert _ga_digest(chunk) == _expected_ga, (
             f"ga_scoring timed run {run_index} returned wrong scores"
         )
-    return {"ops": len(candidates), **row}
+    return {"ops": len(candidates), "output_sha256": _expected_ga, **row}
 
 
 # ---------------------------------------------------------------------------
@@ -750,7 +798,7 @@ def bench_parse_tree() -> dict[str, Any]:
         expected = [(f"f_{i}", 0x10001000 + i * 0x100) for i in range(1000)]
         assert len(sink) == 6, "every timed run must parse the tree"
         assert all(seen == expected for seen in sink), "parse tree returned wrong bindings"
-        return {"ops": 1000, **row}
+        return {"ops": 1000, "output_sha256": _output_sha256(expected), **row}
 
 
 def bench_diff_structural() -> dict[str, Any]:
@@ -795,7 +843,11 @@ def bench_diff_structural() -> dict[str, Any]:
         assert len({s.structural_ratio for s in chunk}) >= 3, (
             f"structural_similarity is constant in run {run_index}"
         )
-    return {"ops": len(candidates), **row}
+    return {
+        "ops": len(candidates),
+        "output_sha256": _output_sha256(_diff_structural_canonical(sink)),
+        **row,
+    }
 
 
 def bench_registry_build() -> dict[str, Any]:
@@ -833,7 +885,7 @@ def bench_registry_build() -> dict[str, Any]:
                 and reg[entry["va"]]["canonical_size"] == entry["size"]
                 for entry in rows
             ), "registry entries lost names or sizes on a timed run"
-        return {"ops": 2000, **row}
+        return {"ops": 2000, "output_sha256": _output_sha256(rows), **row}
 
 
 def bench_status_aggregation() -> dict[str, Any]:
@@ -899,7 +951,7 @@ def bench_status_aggregation() -> dict[str, Any]:
             and report.status_counts == {"STUB": 500}
             for report in sink
         ), "status aggregation returned wrong content on a timed run"
-        return {"ops": 500, **row}
+        return {"ops": 500, "output_sha256": _output_sha256([500, 500, 500, {"STUB": 500}]), **row}
 
 
 def bench_compile_cache() -> dict[str, Any]:
@@ -938,7 +990,11 @@ def bench_compile_cache() -> dict[str, Any]:
                 f"compile cache hits={cc.hits} misses={cc.misses}; "
                 "timed gets must all read the disk store"
             )
-            return {"ops": len(keys), **row}
+            return {
+                "ops": len(keys),
+                "output_sha256": _output_sha256([b.hex() for b in blobs]),
+                **row,
+            }
         finally:
             cc.close()
 
@@ -1004,7 +1060,7 @@ def bench_verify_cached() -> dict[str, Any]:
             assert run_hashes == expected_hashes, (
                 f"verify_cached timed run {run_index} hashed wrong source bytes"
             )
-        return {"ops": len(paths), **row}
+        return {"ops": len(paths), "output_sha256": _output_sha256(expected_hashes), **row}
 
 
 def bench_mutation_apply() -> dict[str, Any]:
@@ -1056,7 +1112,7 @@ def bench_mutation_apply() -> dict[str, Any]:
         assert hashlib.sha256("\n".join(chunk).encode()).hexdigest() == _expected_mut, (
             f"mutation_apply timed run {run_index} returned wrong outputs"
         )
-    return {"ops": 200, **row}
+    return {"ops": 200, "output_sha256": _expected_mut, **row}
 
 
 def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
@@ -1121,7 +1177,7 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
                 first, second = sink[base], sink[base + 1]
                 assert first[1] == path.stem and first[2] == frozenset({"FUNCTION"}), sink[base]
                 assert second[2] == frozenset({"DATA"}), sink[base + 1]
-        return {"ops": len(paths), **row}
+        return {"ops": len(paths), "output_sha256": _output_sha256(sink[: len(paths) * 2]), **row}
 
 
 def bench_bindings_small() -> dict[str, Any]:
@@ -1175,7 +1231,7 @@ def bench_source_purposes() -> dict[str, Any]:
         assert all([(p.file, p.module, p.purpose) for p in got] == expected for got in sink), (
             "source purposes returned wrong rows on a timed run"
         )
-        return {"ops": 100, **row}
+        return {"ops": 100, "output_sha256": _output_sha256(expected), **row}
 
 
 _BENCHES: dict[str, Callable[[], dict[str, Any]]] = {
@@ -1209,6 +1265,7 @@ def validate_compare_baseline(
     fingerprint: str,
     workload_names: Any,
     rows: dict[str, Any],
+    outputs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Refuse a saved report that cannot verdict against this runner.
 
@@ -1270,6 +1327,24 @@ def validate_compare_baseline(
             raise ValueError(
                 f"{name}: baseline row is not a workload object; "
                 "refusing to compare against an unverifiable baseline"
+            )
+    # Output equality beside sample equality: a baseline whose timed
+    # output differs from this run's did different work, so its timing
+    # cannot verdict this run. ``outputs`` carries each workload's pinned
+    # output hash as stored by the calling runner (``None`` where a runner
+    # stores none); a runner that stores one must refuse a baseline
+    # carrying a different one (including none).
+    for name in sorted(current_names):
+        if outputs is None or outputs.get(name) is None:
+            continue
+        saved_row = saved.get(name) if isinstance(saved, dict) else None
+        saved_output = saved_row.get("output_sha256") if isinstance(saved_row, dict) else None
+        if saved_output != outputs[name]:
+            raise ValueError(
+                f"{name}: baseline output_sha256 differs from this run"
+                f" ({saved_output!r} != {outputs[name]!r});"
+                " refusing to compare timings of different work;"
+                " re-measure the baseline with this runner"
             )
     for name, (cpu_median, cpu_samples, wall_median, wall_samples) in rows.items():
         if (
@@ -1519,6 +1594,20 @@ def main() -> int:
         ops = row.get("ops")
         if not isinstance(ops, int) or isinstance(ops, bool) or ops <= 0:
             parser.error(f"{name}: operation count is not positive ({ops!r})")
+        output_sha = row.get("output_sha256")
+        if not isinstance(output_sha, str) or not output_sha:
+            parser.error(
+                f"{name}: workload carries no output_sha256; refusing to report"
+                " timing without its pinned-output proof"
+            )
+        if before is not None:
+            saved_output = before["benchmarks"][name].get("output_sha256")
+            if saved_output != output_sha:
+                parser.error(
+                    f"{name}: baseline output_sha256 differs from this run"
+                    f" ({saved_output!r} != {output_sha!r}); refusing to compare"
+                    " timings of different work; re-measure the baseline"
+                )
         for clock, samples_key in (
             ("cpu_seconds", "cpu_samples"),
             ("wall_seconds", "wall_samples"),

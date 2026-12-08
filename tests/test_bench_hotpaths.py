@@ -39,6 +39,7 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
                 "cpu_samples": [1.9, 2.0, 2.1],
@@ -70,6 +71,7 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
                 "cpu_samples": [2.0],
@@ -91,6 +93,84 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "same build mode" in capsys.readouterr().err
 
+    def test_compare_rejects_baseline_with_different_output(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A baseline whose timed output differs did different work: its
+        # timing must not verdict this run as a speedup, however tight
+        # its samples. Refuse whole, before any verdict prints.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "output_sha256": "unit-output",
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        tampered = json.loads(report.read_text())
+        tampered["benchmarks"]["unit"]["output_sha256"] = "other-output"
+        report.write_text(json.dumps(tampered))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "output_sha256 differs" in capsys.readouterr().err
+
+    def test_compare_rejects_baseline_without_output_proof(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A pre-proof report carries no output_sha256: accepting it compared
+        # timings whose outputs were never shown equal.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "output_sha256": "unit-output",
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        tampered = json.loads(report.read_text())
+        del tampered["benchmarks"]["unit"]["output_sha256"]
+        report.write_text(json.dumps(tampered))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "output_sha256 differs" in capsys.readouterr().err
+
+    def test_refuses_current_row_without_output_proof(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A workload with no pinned-output hash must not print a rate that
+        # a later --compare would trust as proof of equal work.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "carries no output_sha256" in capsys.readouterr().err
+
     def test_compare_rejects_zero_cpu_baseline(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -98,6 +178,7 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
                 "cpu_samples": [2.0],
@@ -125,6 +206,7 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
                 "cpu_samples": [2.0],
@@ -153,6 +235,7 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
                 "cpu_samples": [1.9, 2.0, 2.1],
@@ -181,6 +264,7 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
                 "cpu_samples": [2.0],
@@ -209,6 +293,7 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
                 "cpu_samples": [2.0, 3.0],
@@ -230,6 +315,7 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
                 "cpu_samples": [2.0],
@@ -481,6 +567,7 @@ class TestMeasurement:
         def workload() -> dict[str, Any]:
             return {
                 "ops": 10,
+                "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
                 "cpu_samples": [2.0],
@@ -570,6 +657,29 @@ class TestSharedCompareValidator:
         with pytest.raises(ValueError, match="not a workload object"):
             bench.validate_compare_baseline(
                 before, fingerprint="fp", workload_names=("unit",), rows=rows
+            )
+
+    def test_refuses_baseline_with_different_output(self) -> None:
+        before, rows = self._baseline()
+        before["workloads"]["unit"]["output_sha256"] = "other"
+        with pytest.raises(ValueError, match="output_sha256 differs"):
+            bench.validate_compare_baseline(
+                before,
+                fingerprint="fp",
+                workload_names=("unit",),
+                rows=rows,
+                outputs={"unit": "unit-output"},
+            )
+
+    def test_refuses_baseline_without_output_when_expected(self) -> None:
+        before, rows = self._baseline()
+        with pytest.raises(ValueError, match="output_sha256 differs"):
+            bench.validate_compare_baseline(
+                before,
+                fingerprint="fp",
+                workload_names=("unit",),
+                rows=rows,
+                outputs={"unit": "unit-output"},
             )
 
     def test_refuses_samples_not_recomputing_median(self) -> None:
@@ -830,6 +940,7 @@ class TestCompareExitCode:
             row = fn()
             workloads[name] = {
                 "ops": row["ops"],
+                "output_sha256": row["output_sha256"],
                 "cpu_seconds": 1.0,
                 "wall_seconds": 1.0,
                 "cpu_samples": tight_old,
