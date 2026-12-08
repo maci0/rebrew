@@ -1851,46 +1851,55 @@ def index_html_zstd() -> bytes:
 
 @lru_cache(maxsize=1)
 def index_html_gzip() -> bytes:
+    """Gzip-compressed dashboard index, built lazily on first request."""
     return precompress(INDEX_HTML_BYTES, "gzip") or INDEX_HTML_BYTES
 
 
 @lru_cache(maxsize=1)
 def app_js_zstd() -> bytes:
+    """Zstd-compressed dashboard client, built lazily on first request."""
     return precompress(APP_JS_BYTES, "zstd") or APP_JS_BYTES
 
 
 @lru_cache(maxsize=1)
 def app_js_gzip() -> bytes:
+    """Gzip-compressed dashboard client, built lazily on first request."""
     return precompress(APP_JS_BYTES, "gzip") or APP_JS_BYTES
 
 
 @lru_cache(maxsize=1)
 def views_js_zstd() -> bytes:
+    """Zstd-compressed dashboard views script, built lazily on first request."""
     return precompress(VIEWS_JS_BYTES, "zstd") or VIEWS_JS_BYTES
 
 
 @lru_cache(maxsize=1)
 def views_js_gzip() -> bytes:
+    """Gzip-compressed dashboard views script, built lazily on first request."""
     return precompress(VIEWS_JS_BYTES, "gzip") or VIEWS_JS_BYTES
 
 
 @lru_cache(maxsize=1)
 def favicon_zstd() -> bytes:
+    """Zstd-compressed favicon, built lazily on first request."""
     return precompress(FAVICON_SVG_BYTES, "zstd") or FAVICON_SVG_BYTES
 
 
 @lru_cache(maxsize=1)
 def favicon_gzip() -> bytes:
+    """Gzip-compressed favicon, built lazily on first request."""
     return precompress(FAVICON_SVG_BYTES, "gzip") or FAVICON_SVG_BYTES
 
 
 @lru_cache(maxsize=1)
 def social_zstd() -> bytes:
+    """Zstd-compressed social card image, built lazily on first request."""
     return precompress(SOCIAL_SVG_BYTES, "zstd") or SOCIAL_SVG_BYTES
 
 
 @lru_cache(maxsize=1)
 def social_gzip() -> bytes:
+    """Gzip-compressed social card image, built lazily on first request."""
     return precompress(SOCIAL_SVG_BYTES, "gzip") or SOCIAL_SVG_BYTES
 
 
