@@ -145,6 +145,39 @@ class TestParsedDocumentCache:
         pop_metadata_doc_cache(_metadata_cache, store.resolve())
         assert not _doc_cache_file(store.resolve()).exists()
 
+    def test_another_stores_publish_during_a_reload_does_not_answer_stale_rows(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A peer publishing a different store while this read parses must not
+        make the read answer the entry cached before the file changed."""
+        import os
+
+        import rebrew.metadata.document as document
+        from rebrew.metadata.data import load_data_metadata
+        from rebrew.metadata.functions import load_metadata
+
+        store = tmp_path / "rebrew-functions.toml"
+        store.write_text('format = 3\n["GAME.0x00001000"]\nstatus = "EXACT"\n', encoding="utf-8")
+        (tmp_path / "rebrew-data.toml").write_text("format = 2\n", encoding="utf-8")
+        aged = store.stat().st_mtime_ns - 10_000_000_000
+        os.utime(store, ns=(aged, aged))
+        assert load_metadata(tmp_path)[("GAME", 0x1000)]["status"] == "EXACT"
+        # Another process rewrites the store; nothing in this process pops the cache.
+        store.write_text('format = 3\n["GAME.0x00001000"]\nstatus = "STUB"\n', encoding="utf-8")
+        os.utime(store, ns=(aged + 5_000_000_000, aged + 5_000_000_000))
+        real = document._read_doc_cache
+        peered: list[bool] = []
+
+        def peer_publishes_first(path: Path, *args: Any, **kwargs: Any) -> Any:
+            if not peered and path.name == "rebrew-functions.toml":
+                peered.append(True)
+                load_data_metadata(tmp_path)
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(document, "_read_doc_cache", peer_publishes_first)
+        assert load_metadata(tmp_path)[("GAME", 0x1000)]["status"] == "STUB"
+        assert peered
+
 
 class TestQualifiedKey:
     def test_with_module(self) -> None:

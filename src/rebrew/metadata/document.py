@@ -449,14 +449,19 @@ def _publish_doc_cache(
     publish_seq: int,
     result: dict[tuple[str, int], dict[str, Any]],
 ) -> dict[tuple[str, int], dict[str, Any]]:
-    """Publish *result* into *target_cache* unless a fresher entry already landed."""
+    """Publish *result* into *target_cache* and return it, or return an equal-key cached entry.
+
+    When the cache changed since this read began, an entry under another key
+    may be fresher than this parse: it is kept, and the read still answers its
+    own rows.
+    """
     global _METADATA_DOC_PUBLISH_SEQ
     with _METADATA_DOC_CACHE_LOCK:
         cached = target_cache.get(path)
         if cached is not None and cached[0] == cache_key and digest is not None:
             return cached[1]
         if cached is not None and publish_seq != _METADATA_DOC_PUBLISH_SEQ:
-            return cached[1]
+            return result
         if len(target_cache) >= _METADATA_DOC_CACHE_MAX and path not in target_cache:
             oldest = next(iter(target_cache))
             target_cache.pop(oldest, None)
