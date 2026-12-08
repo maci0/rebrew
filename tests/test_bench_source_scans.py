@@ -116,6 +116,7 @@ def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "case",
     [
+        "parse_cache",
         "signature_walk",
         "mask_conventions",
         "variable_text",

@@ -67,13 +67,20 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
     functions = "".join(f"int f{i}(int x) {{ return x + {i}; }}\n" for i in range(500))
     if case == "parse_cache":
         # Distinct source per iteration (index in a comment) so the
-        # per-thread parse memo never hits: this workload measures parsing.
-        # The original repeated one source 200x and timed the memo, passing a
-        # parsing regression unseen.  Output is a sink list of child counts.
+        # per-thread parse memo never hits within one run: this workload
+        # measures parsing.  The original repeated one source 200x and
+        # timed the memo, passing a parsing regression unseen.  Clear
+        # before each run so a repeat (warm-up, timed sample, profile)
+        # does not time the memo filled by the previous run; without it
+        # the second run reads ~0.0001s against ~0.5s cold.  Output is a
+        # sink list of child counts.
         sources = [(f"/* {i} */\n" + functions).encode() for i in range(200)]
-        return lambda: [
-            c_parser.parse_c_source(src)[0].root_node.named_child_count for src in sources
-        ]
+
+        def run_parse() -> Any:
+            c_parser.clear_parse_caches()
+            return [c_parser.parse_c_source(src)[0].root_node.named_child_count for src in sources]
+
+        return run_parse
     if case == "signature_walk":
         source = "".join(f"int g{i}[4] = {{1, 2, 3, 4}};\n" for i in range(1000)) + functions
         # Distinct source per call: function_signatures memoizes per source,
