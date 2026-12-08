@@ -308,35 +308,61 @@ class TestExportHash:
 
 
 class TestShannonEntropy:
-    def test_numpy_branch_matches_scalar_reference(self) -> None:
-        # >=512B takes the bincount lanes; compare to scalar form (rounded
-        # as section_entropies reports it) on edge alphabets.
+    @staticmethod
+    def _canonical_entropy(data: bytes) -> float:
+        """The one reduction every lane must reproduce bit-for-bit.
+
+        Counts are exact integers on every lane; the terms are plain
+        Python floats and ``math.fsum`` is the exact, correctly rounded
+        sum, so lanes that count identically reduce identically. Comparing
+        ``hex()`` (sign of zero included) catches a lane that reassociates
+        the sum -- a NumPy pairwise ``np.sum`` drifted ~1 ulp from the
+        sequential scalar sum, invisible at the 4-decimal reporting
+        rounding except at a floor boundary.
+        """
         import math
-        import random
         from collections import Counter
+
+        total = len(data)
+        if not total:
+            return 0.0
+        terms = []
+        for count in Counter(data).values():
+            p = count / total
+            terms.append(p * math.log2(p))
+        entropy = -math.fsum(terms)
+        return min(8.0, max(0.0, entropy)) + 0.0 if entropy else 0.0
+
+    def test_all_lanes_match_canonical_bits(self) -> None:
+        """Small, bincount, chunked, and no-numpy lanes agree on every bit."""
+        import random
 
         from rebrew.binary.fingerprints import _shannon_entropy
 
         rng = random.Random(7)
+        skewed = bytes(
+            rng.choices(range(256), weights=[1.0 / (i % 17 + 1) for i in range(256)], k=5000)
+        )
         cases = [
-            bytes(rng.randrange(256) for _ in range(512)),
+            b"",
+            b"A",
+            bytes(rng.randrange(256) for _ in range(511)),  # last scalar-lane size
+            bytes(rng.randrange(256) for _ in range(512)),  # first bincount-lane size
             bytes(rng.randrange(256) for _ in range(5000)),
+            skewed,
             bytes(600),
             bytes(range(256)) * 3,
         ]
         for data in cases:
-            total = len(data)
-            counts = Counter(data)
-            want = round(-sum((c / total) * math.log2(c / total) for c in counts.values()), 4)
-            assert round(_shannon_entropy(data), 4) == want, total
+            got = _shannon_entropy(data)
+            want = self._canonical_entropy(data)
+            assert got.hex() == want.hex(), (len(data), got, want)
 
-    def test_no_numpy_fallback_matches_scalar_reference(
+    def test_no_numpy_fallback_matches_canonical_bits(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # >=512B with numpy unavailable takes the Counter lane.
-        import math
         import random
-        from collections import Counter
 
         import rebrew.binary.fingerprints as fingerprints
         from rebrew.binary.fingerprints import _shannon_entropy
@@ -345,25 +371,21 @@ class TestShannonEntropy:
         monkeypatch.setattr(fingerprints, "_NP_MOD", None)
         rng = random.Random(99)
         for data in (
+            bytes(rng.randrange(256) for _ in range(512)),
             bytes(rng.randrange(256) for _ in range(4096)),
             bytes(600),
             bytes(range(256)) * 4,
         ):
-            total = len(data)
-            want = round(
-                -sum((c / total) * math.log2(c / total) for c in Counter(data).values()), 4
-            )
-            assert round(_shannon_entropy(data), 4) == want, total
+            got = _shannon_entropy(data)
+            want = self._canonical_entropy(data)
+            assert got.hex() == want.hex(), (len(data), got, want)
 
-    def test_chunked_numpy_branch_matches_scalar_reference(self) -> None:
-        # > _CHUNK_SIZE (1 MiB) takes the per-chunk bincount lanes; compare to
-        # the scalar form lane-for-lane. The tail past the last full chunk
-        # carries a distinct alphabet, so dropping or double-counting the
-        # partial chunk moves the entropy far past the reporting rounding
-        # (the cases above stay under one chunk).
-        import math
+    def test_chunked_numpy_branch_matches_canonical_bits(self) -> None:
+        # > _CHUNK_SIZE (1 MiB) takes the per-chunk bincount lanes. The tail
+        # past the last full chunk carries a distinct alphabet, so dropping
+        # or double-counting the partial chunk moves the entropy far past
+        # any rounding; the bit comparison also pins the reduction.
         import random
-        from collections import Counter
 
         import rebrew.binary.fingerprints as fingerprints
         from rebrew.binary.fingerprints import _shannon_entropy
@@ -372,9 +394,9 @@ class TestShannonEntropy:
         chunk = fingerprints._CHUNK_SIZE
         data = (b"AB" * (chunk // 2 + 100_000)) + bytes(rng.randrange(256) for _ in range(100_000))
         assert len(data) > chunk
-        total = len(data)
-        want = round(-sum((c / total) * math.log2(c / total) for c in Counter(data).values()), 4)
-        assert round(_shannon_entropy(data), 4) == want
+        got = _shannon_entropy(data)
+        want = self._canonical_entropy(data)
+        assert got.hex() == want.hex(), (got, want)
 
 
 class TestSectionEntropies:

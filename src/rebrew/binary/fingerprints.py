@@ -322,15 +322,38 @@ _NP_MOD: Any = None
 _NP_PROBE_LOCK = threading.Lock()
 
 
+def _entropy_from_counts(counts: Iterable[int], total: int) -> float:
+    """Entropy from byte counts via one canonical reduction for every lane.
+
+    At most 256 counts reach here, so this reduction is never the hot part;
+    the lanes differ only in how they count. Summing here with ``math.fsum``
+    (the exact, correctly rounded sum of the term floats) keeps the
+    bincount lanes bit-identical to the scalar/Counter lane: a NumPy
+    reduction reassociates pairwise and drifted ~1 ulp from the sequential
+    scalar sum, which could flip the floored 4-decimal reading at a
+    boundary. Term values themselves are plain Python floats on both sides.
+    """
+    terms: list[float] = []
+    for count in counts:
+        if count:
+            p = int(count) / total
+            terms.append(p * math.log2(p))
+    entropy = -math.fsum(terms)
+    # Constant data sums to -0.0 (``-1.0 * log2(1.0)`` negated); normalise
+    # so JSON/text output reads 0.0, and clamp float dust past the [0, 8]
+    # domain (uniform data can sum to 8.000000000001).
+    return min(8.0, max(0.0, entropy)) + 0.0 if entropy else 0.0
+
+
 def _shannon_entropy(data: bytes) -> float:
     """Shannon entropy of *data* in bits per byte (0.0 for empty input)."""
     total = len(data)
     if not total:
         return 0.0
     if total < 512:
-        counts: Any = [0] * 256
+        lane_counts: list[int] = [0] * 256
         for byte in data:
-            counts[byte] += 1
+            lane_counts[byte] += 1
     else:
         global _NP_BINCOUNT_CHECKED, _NP_MOD
         with _NP_PROBE_LOCK:
@@ -345,32 +368,24 @@ def _shannon_entropy(data: bytes) -> float:
         if _NP_MOD is not None:
             np = _NP_MOD
             if total <= _CHUNK_SIZE:
-                counts = np.bincount(np.frombuffer(data, dtype=np.uint8), minlength=256)
+                lane_counts = np.bincount(
+                    np.frombuffer(data, dtype=np.uint8), minlength=256
+                ).tolist()
             else:
                 # Chunk to 1 MiB: np.bincount casts uint8 -> intp (8x size),
                 # so chunking stays in L2 cache and keeps temp RAM O(1).
-                counts = np.zeros(256, dtype=np.int64)
+                chunked = np.zeros(256, dtype=np.int64)
                 for off in range(0, total, _CHUNK_SIZE):
                     n = min(_CHUNK_SIZE, total - off)
-                    counts += np.bincount(
+                    chunked += np.bincount(
                         np.frombuffer(data, dtype=np.uint8, count=n, offset=off), minlength=256
                     )
-            nonzero = counts[counts > 0]
-            probs = nonzero / float(total)
-            value = float(-np.sum(probs * np.log2(probs)))
-            return min(8.0, max(0.0, value)) + 0.0 if value else 0.0
-        # No numpy: one ``Counter`` pass (C-accelerated counting) instead of
-        # rescanning the section 256 times, once per byte value.
-        counts = Counter(data).values()
-    entropy = 0.0
-    for count in counts:
-        if count:
-            p = count / total
-            entropy -= p * math.log2(p)
-    # Constant data sums to -0.0 (``-1.0 * log2(1.0)`` negated); normalise
-    # so JSON/text output reads 0.0, and clamp float dust past the [0, 8]
-    # domain (uniform data can sum to 8.000000000001).
-    return min(8.0, max(0.0, entropy)) + 0.0 if entropy else 0.0
+                lane_counts = chunked.tolist()
+        else:
+            # No numpy: one ``Counter`` pass (C-accelerated counting) instead of
+            # rescanning the section 256 times, once per byte value.
+            lane_counts = list(Counter(data).values())
+    return _entropy_from_counts(lane_counts, total)
 
 
 def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
