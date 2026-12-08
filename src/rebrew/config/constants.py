@@ -157,6 +157,11 @@ ENV_DISPLAY_RE = re.compile(r":\d+(?:\.\d+)?")
 
 KEY_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 
+#: Host label validators shared by env/ops entry points; compiled once here
+#: rather than via ``re.fullmatch`` string patterns at each call site.
+HOSTNAME_RE = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?")
+SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+
 # ---------------------------------------------------------------------------
 # Canonical filename for the function structure cache
 # ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@ import logging
 import re
 import threading
 from dataclasses import dataclass, field
+from functools import lru_cache
 lazy from collections import OrderedDict
 lazy from collections.abc import Callable, Generator, Iterator, Sequence
 lazy from itertools import pairwise
@@ -1431,7 +1432,7 @@ def _plain_header_macro(root: Any, name: bytes) -> bool:
         raw is not None
         and b"\\\n" not in raw
         and b"\\\r\n" not in raw
-        and re.search(rb"#[ \t]*define[ \t]+" + re.escape(name) + rb"\b", raw) is None
+        and _define_name_pattern(name).search(raw) is None
     ):
         return True
     pending = [root]
@@ -1456,6 +1457,12 @@ def _plain_header_macro(root: Any, name: bytes) -> bool:
             continue
         pending.extend(current.children)
     return True
+
+
+@lru_cache(maxsize=256)
+def _define_name_pattern(name: bytes) -> Any:
+    """Cached ``#define <name>`` search pattern; _plain_header_macro runs per type token."""
+    return re.compile(rb"#[ \t]*define[ \t]+" + re.escape(name) + rb"\b")
 
 
 def function_definition_bounded(node: Any) -> bool:

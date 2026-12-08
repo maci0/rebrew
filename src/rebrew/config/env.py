@@ -20,6 +20,7 @@ from rebrew.config.constants import (
     DEFAULT_LLM_TIMEOUT,
     ENV_DISPLAY_RE,
     GHIDRA_MCP_ENDPOINT_ENV,
+    HOSTNAME_RE,
     KEY_CONTROL_RE,
     KUNA_SPECS_ENV,
     LLM_PROJECT_ENDPOINT_TRUST_ENV,
@@ -34,6 +35,7 @@ from rebrew.config.constants import (
     REBREW_PROJECTS_ROOT_ENV,
     REBREW_SKILLS_DIR_ENV,
     RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV,
+    SHA256_HEX_RE,
     STRICT_REPLIES_ENV,
     TOOLCHAIN_OVERLAY_ENV,
     XVFB_DISPLAY_ENV,
@@ -342,7 +344,7 @@ def check_env_insecure_cluster_host(raw: str) -> None:
         return
     if (
         len(value) > 253
-        or not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?", value)
+        or not HOSTNAME_RE.fullmatch(value)
         or ".." in value
         or not value.endswith((".svc", ".svc.cluster.local"))
     ):
@@ -537,7 +539,7 @@ def check_env_job_docker_image(raw: str) -> None:
     value = raw.strip()
     if not value:
         return
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", value):
+    if not value.startswith("sha256:") or not SHA256_HEX_RE.fullmatch(value[7:]):
         raise ConfigError(
             f"REBREW_JOB_DOCKER_IMAGE={value!r} must be a sha256: image id "
             "(sha256: followed by 64 lowercase hex digits)"

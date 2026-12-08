@@ -47,6 +47,7 @@ from rebrew.utils import (
     truncate_text,
 )
 lazy from rebrew import telemetry
+lazy from rebrew.config.constants import HOSTNAME_RE
 
 log = logging.getLogger(__name__)
 
@@ -930,7 +931,7 @@ def insecure_cluster_host() -> str:
         return ""
     if (
         len(raw) > _MAX_HOST_CHARS
-        or not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?", raw)
+        or not HOSTNAME_RE.fullmatch(raw)
         or ".." in raw
         or not raw.endswith(_CLUSTER_HOST_SUFFIXES)
     ):

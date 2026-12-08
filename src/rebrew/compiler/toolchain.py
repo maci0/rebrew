@@ -57,6 +57,7 @@ lazy from rebrew.compiler.toolchain_spec import (
 )
 lazy from rebrew.config import (
     PE_RUNNERS,
+    SHA256_HEX_RE,
     TOOLCHAIN_OVERLAY_ENV,
     ConfigError,
     env_dir_path,
@@ -1737,7 +1738,7 @@ def _compile_container_id(cidfile: Path) -> str:
         value = cidfile.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         return ""
-    return value if re.fullmatch(r"[0-9a-f]{64}", value) else ""
+    return value if SHA256_HEX_RE.fullmatch(value) else ""
 
 
 def _nerdctl_task_exited(runtime: str, container_id: str, exit_code: int) -> bool:

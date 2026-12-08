@@ -18,6 +18,7 @@ section is null and ``unread`` names it.
 
 from __future__ import annotations
 
+import heapq
 import logging
 import math
 import struct
@@ -117,7 +118,13 @@ def _collect_strings(
         return {"count": 0, "top": []}
     refs = string_refs(info, strings, all_refs)
     ref_counts = {s.va: len(refs.get(s.va, [])) for s in strings}
-    top = sorted(strings, key=lambda s: (ref_counts.get(s.va, 0), s.size), reverse=True)[:top_n]
+    # Only top_n survive; heapq.nlargest avoids sorting every string in a
+    # large binary (O(n log k) vs O(n log n)). Ties keep sorted() order.
+    top = (
+        sorted(strings, key=lambda s: (ref_counts.get(s.va, 0), s.size), reverse=True)[:top_n]
+        if top_n <= 0 or top_n >= len(strings)
+        else heapq.nlargest(top_n, strings, key=lambda s: (ref_counts.get(s.va, 0), s.size))
+    )
     return {
         "count": len(strings),
         "top": [

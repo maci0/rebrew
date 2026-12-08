@@ -92,6 +92,9 @@ from rebrew.config.constants import (
     GHIDRA_MCP_ENDPOINT_ENV as GHIDRA_MCP_ENDPOINT_ENV,
 )
 from rebrew.config.constants import (
+    HOSTNAME_RE as HOSTNAME_RE,
+)
+from rebrew.config.constants import (
     KEY_CONTROL_RE as KEY_CONTROL_RE,
 )
 from rebrew.config.constants import (
@@ -174,6 +177,9 @@ from rebrew.config.constants import (
 )
 from rebrew.config.constants import (
     RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV as RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV,
+)
+from rebrew.config.constants import (
+    SHA256_HEX_RE as SHA256_HEX_RE,
 )
 from rebrew.config.constants import (
     STRICT_REPLIES_ENV as STRICT_REPLIES_ENV,
