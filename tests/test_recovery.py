@@ -1257,6 +1257,62 @@ def test_backup_and_restore_accept_relative_paths(
     assert restored.exit_code == 0, restored.output
 
 
+def _downgrade_to_v7(database: Path) -> None:
+    """Rewrite *database* in the schema-v7 layout an earlier release's backup carries."""
+    from rebrew.metadata.sqlite import _INDEX_DDLS, _ROOT_INDEX_DDL, _V6_DDL
+
+    database.chmod(0o644)
+    with closing(sqlite3.connect(database, isolation_level=None)) as connection:
+        connection.execute("ALTER TABLE metadata_documents RENAME TO v8")
+        connection.execute(_V6_DDL)
+        connection.execute(
+            "INSERT INTO metadata_documents(id, path, revision, content) "
+            "SELECT id, path, revision, content FROM v8"
+        )
+        connection.execute("DROP TABLE v8")
+        for ddl in (*_INDEX_DDLS, _ROOT_INDEX_DDL):
+            connection.execute(ddl)
+        connection.execute("PRAGMA user_version = 7")
+    database.chmod(0o444)
+
+
+def test_schema_v7_backup_verifies_and_restores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    config = _project(project, "sqlite")
+    (project / "game.exe").write_bytes(b"MZ")
+    metadata_store(project / "rebrew-functions.toml", backend="sqlite", root=project).write(
+        {"format": 3, "GAME.0x1000": {"size": 4}}, "test"
+    )
+    monkeypatch.setattr("rebrew.metadata_cli.require_config", lambda **kwargs: config)
+    runner = CliRunner()
+    made = runner.invoke(app, ["metadata", "backup", "--dir", str(tmp_path / "bk"), "--json"])
+    assert made.exit_code == 0, made.output
+    backup = Path(json.loads(made.output)["file"])
+    _downgrade_to_v7(backup)
+    _reseal_manifest(backup.parent)
+
+    verified = runner.invoke(app, ["metadata", "verify-backup", "--file", str(backup), "--json"])
+    assert verified.exit_code == 0, verified.output
+    assert json.loads(verified.output)["documents"] == 1
+    documents = read_metadata_database_documents(backup)
+    assert documents["rebrew-functions.toml"]["GAME.0x1000"]["size"] == 4
+    with closing(sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+
+    restored = tmp_path / "restored"
+    config = SimpleNamespace(root=restored, metadata_backend="sqlite")
+    result = runner.invoke(app, ["metadata", "restore", "--file", str(backup), "--json"])
+    assert result.exit_code == 0, result.output
+    database = restored / DATABASE_FILENAME
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+    store = metadata_store(restored / "rebrew-functions.toml", backend="sqlite", root=restored)
+    assert store.read("test")["GAME.0x1000"]["size"] == 4
+
+
 def test_prune_backup_generations_keeps_newest_and_canonical(tmp_path: Path) -> None:
     # Changed backups accumulate generations beside the canonical bundle;
     # pruning keeps the canonical bundle and the newest generation.  The

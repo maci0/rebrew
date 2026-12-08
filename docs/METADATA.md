@@ -470,7 +470,10 @@ backup never restored is a hypothesis, not a backup: run
 `rebrew metadata verify-backup --file <backup>` on a schedule against
 the newest bundle (manifest + every pre-write restore check, installs
 nothing and leaves no backup receipt; nonzero exit / JSON error is
-the alertable signal). The drill
+the alertable signal). A SQLite bundle an earlier release wrote
+(schema 1 to 7) verifies and restores: the checks run on an in-memory
+copy upgraded to the current schema, and restore installs the database
+at schema 8, which 6.118.0 and earlier refuse. The drill
 needs only the bundle path — run it from any directory, including a
 fresh host with no project config (a bundle whose config selects
 PostgreSQL is refused, never verified: it never held the documents) —

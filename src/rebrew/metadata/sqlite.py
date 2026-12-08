@@ -585,6 +585,47 @@ def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
     _reject_extra_schema_objects(connection, location, 7)
 
 
+def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int) -> None:
+    """Upgrade a schema-v1..v7 database to the current schema; other versions are left as found."""
+    if version == 1:
+        if not _table_ddl_matches(connection, _LEGACY_DDL):
+            raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
+        _migrate_legacy_schema(connection, location)
+    elif version == 2:
+        _upgrade_v2_schema(connection, location)
+    elif version == 3:
+        _upgrade_v3_schema(connection, location)
+    elif version == 4:
+        _upgrade_v4_schema(connection, location)
+    elif version == 5:
+        _upgrade_v5_schema(connection, location)
+    elif version == 6:
+        _upgrade_v6_schema(connection, location)
+    elif version == 7:
+        _upgrade_v7_schema(connection, location)
+
+
+def _check_isolated_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Validate a backup or snapshot database, accepting a schema an earlier release wrote.
+
+    The file is not changed: an older schema is upgraded in an in-memory copy
+    through the chain a live database runs on first open, and the result is
+    validated as current.
+    """
+    try:
+        _check_database_schema(connection, location)
+    except MetadataStorageError:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if not 1 <= version < _SCHEMA_VERSION:
+            raise
+    else:
+        return
+    with contextlib.closing(sqlite3.connect(":memory:", isolation_level=None)) as copy:
+        connection.backup(copy)
+        _upgrade_schema(copy, location, version)
+        _check_database_schema(copy, location)
+
+
 def _has_upgradable_schema(
     location: Path,
     version: int,
@@ -1261,24 +1302,8 @@ class SqliteStore:
                         connection.execute(_ROOT_INDEX_DDL)
                         connection.execute(_SHA256_TRIGGER_DDL)
                         connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-                    elif version == 1:
-                        if not _table_ddl_matches(connection, _LEGACY_DDL):
-                            raise MetadataStorageError(
-                                f"{self.location}: unsupported metadata schema {version}"
-                            )
-                        _migrate_legacy_schema(connection, self.location)
-                    elif version == 2:
-                        _upgrade_v2_schema(connection, self.location)
-                    elif version == 3:
-                        _upgrade_v3_schema(connection, self.location)
-                    elif version == 4:
-                        _upgrade_v4_schema(connection, self.location)
-                    elif version == 5:
-                        _upgrade_v5_schema(connection, self.location)
-                    elif version == 6:
-                        _upgrade_v6_schema(connection, self.location)
-                    elif version == 7:
-                        _upgrade_v7_schema(connection, self.location)
+                    else:
+                        _upgrade_schema(connection, self.location, version)
                     self._check_schema(connection)
                     connections[self.location] = connection
                     try:
@@ -1731,7 +1756,7 @@ def _validate_extra(source: Path) -> None:
             return
         check = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
-            _check_database_schema(check, source)
+            _check_isolated_schema(check, source)
             if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise MetadataStorageError(f"{source}: corrupt backup: integrity check failed")
         except sqlite3.Error as exc:
@@ -2079,7 +2104,7 @@ def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
         database = root_dir / database_rel
         check = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
-            _check_database_schema(check, database)
+            _check_isolated_schema(check, database)
             if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise MetadataStorageError(f"{database}: corrupt backup: integrity check failed")
             documents = check.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0]
@@ -3459,7 +3484,7 @@ def _read_metadata_database(database: Path, convert: Callable[[str], Any]) -> di
             sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=30)
         ) as connection:
             connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, database.stat().st_size)
-            _check_database_schema(connection, database)
+            _check_isolated_schema(connection, database)
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise MetadataStorageError(f"{database}: metadata integrity check failed")
             documents: dict[str, Any] = {}
@@ -3663,7 +3688,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         raise MetadataStorageError(f"{backup}: database is absent from the backup manifest")
     check = sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True, timeout=30)
     try:
-        _check_database_schema(check, backup)
+        _check_isolated_schema(check, backup)
         integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
         try:
             count = check.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0]
@@ -3876,8 +3901,15 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         try:
             db_source = sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True, timeout=30)
             try:
-                with contextlib.closing(sqlite3.connect(tmp, timeout=30)) as target:
+                with contextlib.closing(
+                    sqlite3.connect(tmp, timeout=30, isolation_level=None)
+                ) as target:
                     db_source.backup(target)
+                    # A backup an earlier release wrote is installed under the current schema.
+                    target.execute("BEGIN IMMEDIATE")
+                    version = target.execute("PRAGMA user_version").fetchone()[0]
+                    _upgrade_schema(target, backup, version)
+                    target.execute("COMMIT")
             finally:
                 db_source.close()
             # Verify the staged copy before it becomes the live database.
