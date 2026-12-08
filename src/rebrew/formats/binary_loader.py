@@ -1299,7 +1299,9 @@ def function_extent_from_bytes(
 
     Uses the same terminator and forward-target rules as
     :func:`function_extent_from_disasm`, without reading beyond *data*.
-    A real return has kind ``"ret"``; an int3 terminator has kind ``"padding"``.
+    With ``with_kind=True`` the kind is ``"ret"``, ``"jmp"``, ``"padding"``
+    (int3), or ``"ud2"`` (ud2/hlt) — the same set as
+    :func:`function_extent_from_disasm`.
     """
     import capstone
 

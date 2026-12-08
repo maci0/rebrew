@@ -97,7 +97,10 @@ case for cross-source symbol matching (see `library/crt_match.py`).
 
 ### Implications
 
-- **`rebrew sync pull`**: skips generic names such as `func_XXXXXXXX` when applying incoming name changes.
+- **`rebrew sync pull`** (and `rebrew binsync` import/diff/overlay, via
+  `rebrew.binsync.importer.is_meaningful`, which is `not
+  is_placeholder_name`): skips placeholder names such as `func_10001000`
+  when applying incoming name changes.
 
 ---
 

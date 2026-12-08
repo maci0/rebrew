@@ -325,12 +325,16 @@ workflow failures without an additional authority or storage system.
   Pain: `git add -A` swept unmeasured edits once. Feature: `rebrew commit
   --measured` staging only link-tested files. Evidence: workflow-traps §1.
 
-- [ ] **`test`/`verify` must honour the CMake per-file toolchain pin.**
-  Current: `rebrew test` reads the build-tree pin from `flags.make`
-  (`_cmake_pin_for` in `src/rebrew/verify/test.py`). It uses the pinned
-  toolchain when no override supplies one, and the pinned flags when no
-  explicit or metadata flags are supplied. `rebrew verify` resolves its
-  compiler inputs without the CMake pin.
+- [ ] **`rebrew verify` must honour the CMake per-file toolchain pin.**
+  Current: `rebrew test` reads the build-tree pin via
+  `target_file_pin` (`_cmake_pin_for` in `src/rebrew/verify/test.py`, from
+  the CMake File API, `compile_commands.json`, or legacy `flags.make`).
+  It uses the pinned toolchain when no override supplies one, and the
+  pinned flags when no explicit or metadata flags are supplied.
+  `rebrew verify` (`verify_entry` in `src/rebrew/verify/cli.py`) resolves
+  toolchain/flags via `resolve_compile_overrides_cached` only and never
+  reads the pin, so its numbers for a pinned file still describe the
+  default compile.
   Original Guild report: `CMakeLists.txt` pins three files to `/REBREW_TOOLCHAIN:msvc-6.0-sp5-pp`
   and the real link applies it (confirmed in `build.make`), but `rebrew test`
   and `rebrew verify` compile those files with the project default (sp6) and
@@ -367,7 +371,7 @@ workflow failures without an additional authority or storage system.
   line and only one works. That is a trap for anyone following the documented rule
   that the metadata is the source of truth for flags.
   Remaining request: read CMake per-file options during `verify`. Evidence: guild-rebrew `docs/measure-traps.md` §6e,
-  `docs/TODO.md` rounds 842 / 877.
+  guild-rebrew `docs/TODO.md` rounds 842 / 877.
 
 ## Build hygiene
 
@@ -448,6 +452,12 @@ workflow failures without an additional authority or storage system.
 
 - [ ] **`function_extent_from_disasm` stops at the first `jmp`, so it cannot
   bound a function that branches internally.**
+  Current behaviour: the x86 walk continues past a return whose address is
+  below an already-observed forward conditional-branch target (an early exit,
+  not the end), but it still stops at the first unconditional `jmp` and
+  reports kind `"jmp"` with no tail-vs-inner distinction. The reverted
+  round-1085 follow-the-jump walk (below) is still the evidence that simply
+  continuing past `jmp` breaks the callers.
   Pain: the walk is conservative by design -- it stops at `ret`/`jmp`/`int3` --
   and that is correct for a thunk, but a large `switch`-heavy function ends on
   an inner `jmp` long before its real epilogue. On guild-rebrew,

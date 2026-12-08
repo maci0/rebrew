@@ -29,8 +29,10 @@ for name, spec in sorted(TOOLCHAINS.items()):
 ```
 
 `TOOLCHAINS` maps profile names to `ToolchainSpec` objects. A nonempty
-`spec.withdrawn` explains why compiling with that profile raises
-`CompilerNotOffered` with `error_code="compiler_withdrawn"`.
+`spec.withdrawn` explains why a compile with that profile is refused
+before anything is sent: `compile_and_compare` returns it as
+`CompilerNotOffered` with `error_code="compiler_withdrawn"`, and the
+direct container runner raises it wrapped as a `ToolchainError`.
 
 `list_toolchains()` returns one dictionary per profile, including `origin`
 and `withdrawn` (`None` when offered, else the reason string).
@@ -93,7 +95,9 @@ and a serialized error leaves it out.
 
 Pass an HTTP client to test without contacting the service. Both
 `HttpClient` protocols use `post` and `get`.
-`rebrew.compiler.recompile_client` declares explicit request keywords, while
+`rebrew.compiler.recompile_client` declares explicit request keywords
+(`post(url, *, json=…, headers=…, follow_redirects=…)` and
+`get(url, *, headers=…, follow_redirects=…, timeout=…)`), while
 `rebrew.decompme` accepts `**kwargs`. A test double with `**kwargs` can implement
 both signatures.
 
@@ -166,7 +170,8 @@ that response too. `accepts_include_bundles()` checks the same capability.
 `GET /api/v1/compilers` and returns `None` for an unsupported listing.
 The compiler itself can still be refused with `compiler_not_installed`.
 
-`rebrew.decompme.upload_scratch` accepts a test client and a retry count.
+`upload_scratch` itself needs only `post`; its protocol also declares `get`
+for `verify_compiler`.
 Build its `data` and `files` mappings with `build_scratch_payload`.
 Invalid mappings fail validation before a request. Connect-stage errors
 and HTTP 408, 425, 429, or 503 may retry. Read timeouts and HTTP 500,

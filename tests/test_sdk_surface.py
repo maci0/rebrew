@@ -1159,6 +1159,13 @@ class TestDocumentedTransportInjection:
     ``get`` accepting ``**kwargs``. ReVa uses ``post`` and ``delete``.
     """
 
+    def test_api_guide_names_the_introduced_stand_in_shape(self) -> None:
+        readme = (ROOT / "docs" / "PYTHON_API.md").read_text(encoding="utf-8")
+        assert "class FakeService:" in readme
+        assert "def post(self, url, **kwargs)" in readme
+        assert "def get(self, url, **kwargs)" in readme
+        assert "`upload_scratch` itself needs only `post`" in readme
+
     def test_kwargs_fake_satisfies_both_client_protocols(self) -> None:
         from rebrew.compiler.recompile_client import HttpClient
         from rebrew.decompme import HttpClient as DecompmeHttpClient
