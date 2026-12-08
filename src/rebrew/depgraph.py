@@ -283,7 +283,7 @@ def build_graph(
     # Single pass: collect all reversed functions and cache file text.
     # Uses iter_source_bindings(inventory_only=True) first so files belonging to
     # other targets in a multi-target tree are skipped without disk reads or AST parses.
-    from rebrew.c_syntax.parser import find_c_function_definitions, find_variable_roles
+    from rebrew.c_syntax.parser import find_variable_roles
     from rebrew.metadata.bindings import (
         iter_source_bindings,
         library_bindings_for_file,
@@ -328,8 +328,12 @@ def build_graph(
         function_uses: dict[int, set[str]] = {}
         global_uses: set[str] = set()
         if externs:
-            lines_by_name = dict(find_c_function_definitions(text))
-            find_variable_roles(text, function_uses=function_uses, global_uses=global_uses)
+            find_variable_roles(
+                text,
+                function_uses=function_uses,
+                global_uses=global_uses,
+                function_lines=lines_by_name,
+            )
 
         for entry in fn_annos:
             key = _func_key(entry, cfile.stem)

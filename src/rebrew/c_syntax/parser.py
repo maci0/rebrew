@@ -173,6 +173,7 @@ def clear_parse_caches() -> None:
         "extern_definition_memo",
         "extern_variable_memo",
         "msvc_mask_memo",
+        "msvc_asm_spans_memo",
         "function_signatures_memo",
         "function_signatures_by_line_memo",
         "metadata_comment_memo",
@@ -1622,14 +1623,29 @@ def find_declarator_identifier(declarator: Any, source_bytes: bytes) -> str | No
     return walk_tree(declarator, step)
 
 
+_FUNC_DECL_SKIP: frozenset[str] = frozenset(
+    {
+        "initializer_list",
+        "argument_list",
+        "comment",
+        "string_literal",
+        "number_literal",
+        "char_literal",
+    }
+)
+
+
 def _has_function_declarator(node: Any) -> bool:
     """Return True if *node* or any descendant is a function_declarator."""
     pending = [node]
     while pending:
         current = pending.pop()
-        if current.type == "function_declarator":
+        ctype = current.type
+        if ctype == "function_declarator":
             return True
-        pending.extend(current.children)
+        if ctype in _FUNC_DECL_SKIP:
+            continue
+        pending.extend(current.named_children)
     return False
 
 
@@ -1968,7 +1984,8 @@ def find_c_function_definitions(source: str) -> list[tuple[str, int]]:
         pending = [tree.root_node]
         while pending:
             node = pending.pop()
-            if node.type == "function_definition":
+            ntype = node.type
+            if ntype == "function_definition":
                 # The declarator field only: an unknown macro before the name
                 # (``int ZEXPORT deflate(...)``) is an ERROR identifier child.
                 declarator = node.child_by_field_name("declarator")
@@ -1979,7 +1996,7 @@ def find_c_function_definitions(source: str) -> list[tuple[str, int]]:
                     prev = starts.get(key)
                     if prev is None or start_byte < prev:
                         starts[key] = start_byte
-            else:
+            elif ntype in _FN_CONTAINER_TYPES:
                 pending.extend(reversed(node.named_children))
     found = sorted(starts, key=lambda key: (key[1], starts[key], key[0]))
     store_source_value("function_definitions_memo", source, tuple(found))
@@ -2243,6 +2260,14 @@ def _variable_tree(source: str) -> tuple[Any, bytes]:
         _store_variable_tree(source, parsed)
         return parsed
     if "_asm" not in source:
+        if "__declspec" not in source:
+            cached_masked = recall_source_value("msvc_mask_memo", source)
+            if cached_masked is not None:
+                raw = source.encode("utf-8", errors="surrogateescape")
+                tree, _ = parse_c_source(cached_masked)
+                parsed = (tree, raw)
+                _store_variable_tree(source, parsed)
+                return parsed
         # Only calling conventions to mask: when no match sits on a preprocessor
         # directive or continuation line, blanking conventions directly in
         # parser_bytes keeps comments/strings same-length (raw stays untouched)
@@ -2377,6 +2402,37 @@ def _mask_variable_tree(
     return parsed
 
 
+_EXTERN_WALK_SKIP_TYPES: frozenset[str] = frozenset(
+    {
+        "comment",
+        "preproc_include",
+        "preproc_def",
+        "preproc_function_def",
+        "preproc_call",
+        "preproc_params",
+        "type_definition",
+        "struct_specifier",
+        "enum_specifier",
+        "union_specifier",
+        "expression_statement",
+        "return_statement",
+        "break_statement",
+        "continue_statement",
+        "goto_statement",
+        "call_expression",
+        "assignment_expression",
+        "binary_expression",
+        "unary_expression",
+        "string_literal",
+        "number_literal",
+        "char_literal",
+        "identifier",
+        "primitive_type",
+        "type_identifier",
+    }
+)
+
+
 def find_extern_variables(
     source: str,
     *,
@@ -2412,44 +2468,26 @@ def find_extern_variables(
 
     results: list[ExternVar] = []
 
-    def walk(node: Any) -> Generator[Any]:
-        # Read once: each access is a call into the binding, on every node.
-        kind = node.type
-        if (
-            kind == "function_definition"
-            and (
-                (function_filter is not None and not function_filter(node.start_point[0] + 1))
-                # Nothing under a definition is at file scope, so only an extern
-                # declaration there is reported, and its keyword is in this span.
-                or b"extern" not in src_bytes[node.start_byte : node.end_byte]
-            )
-        ):
-            return
-        if kind == "declaration" and node.has_error:
+    def _handle_declaration(node: Any) -> None:
+        if node.has_error:
             # Error recovery splices tokens from neighbouring lines into the
             # declaration (`a];` became a type with an unmatched `]`), so
             # neither its name nor its type can be trusted.
             return
-        if kind == "declaration":
+        if True:
             has_extern = False
             has_dllimport = False
             for child in node.children:
-                if (
-                    child.type == "storage_class_specifier"
-                    and node_text(child, src_bytes) == "extern"
-                ):
+                ctype = child.type
+                if ctype == "storage_class_specifier" and node_text(child, src_bytes) == "extern":
                     has_extern = True
-                if child.type == "ms_declspec_modifier" and "dllimport" in node_text(
-                    child, src_bytes
-                ):
+                elif ctype == "ms_declspec_modifier" and "dllimport" in node_text(child, src_bytes):
                     has_dllimport = True
 
             # A definition qualifies only at file scope: a local `int i = 0;`
             # inside a function body is not a global and must not be reported.
             at_file_scope = _file_scope(node)
             if not (has_extern or (include_definitions and at_file_scope)) or has_dllimport:
-                for child in node.children:
-                    yield child
                 return
 
             type_parts: list[str] = [
@@ -2624,15 +2662,27 @@ def find_extern_variables(
                 variable.line = node.start_point[0] + 1
                 variable.end_line = node.end_point[0] + 1
                 variable.declaration = node_text(node, src_bytes)
-        else:
-            for child in node.children:
-                yield child
 
+    _skip_ext = _EXTERN_WALK_SKIP_TYPES
     _variant_index = 0
     for _variant_index, (variant_tree, _raw, _regions) in enumerate(
         _conditional_trees(tree, src_bytes)
     ):
-        walk_tree(variant_tree.root_node, walk)
+        pending = [variant_tree.root_node]
+        while pending:
+            cur = pending.pop()
+            kind = cur.type
+            if kind in _skip_ext:
+                continue
+            if kind == "declaration":
+                _handle_declaration(cur)
+                continue
+            if kind == "function_definition" and (
+                (function_filter is not None and not function_filter(cur.start_point[0] + 1))
+                or b"extern" not in src_bytes[cur.start_byte : cur.end_byte]
+            ):
+                continue
+            pending.extend(reversed(cur.named_children))
     if _variant_index:
         unique: dict[tuple[str, str, int, int, str], ExternVar] = {}
         for variable in results:
@@ -2688,6 +2738,7 @@ def find_variable_roles(
     variable_filter: Callable[[str, bool], bool] | None = None,
     function_uses: dict[int, set[str]] | None = None,
     global_uses: set[str] | None = None,
+    function_lines: dict[str, int] | None = None,
 ) -> tuple[set[str], set[str], set[str]]:
     """Return file definitions, extern declarations, and syntactic variable uses.
 
@@ -2752,6 +2803,10 @@ def find_variable_roles(
                 local = set(shadows)
                 declarator = node.child_by_field_name("declarator")
                 if declarator is not None:
+                    if function_lines is not None:
+                        fn_name = find_function_name_in_node(declarator, src)
+                        if fn_name:
+                            function_lines[fn_name] = line
                     parts = [declarator]
                     while parts:
                         part = parts.pop()
@@ -3002,7 +3057,12 @@ def msvc_asm_spans(source: str) -> list[tuple[int, int]]:
     """
     if not any(keyword in source for keyword in _ASM_KEYWORDS):
         return []
-    return [(group[0][1], group[-1][2]) for group in _msvc_asm_token_groups(_mask_cc(source))]
+    cached: tuple[tuple[int, int], ...] | None = recall_source_value("msvc_asm_spans_memo", source)
+    if cached is not None:
+        return list(cached)
+    spans = tuple((group[0][1], group[-1][2]) for group in _msvc_asm_token_groups(_mask_cc(source)))
+    store_source_value("msvc_asm_spans_memo", source, spans)
+    return list(spans)
 
 
 def mask_msvc_syntax(source: str) -> str:
@@ -3020,9 +3080,15 @@ def mask_msvc_syntax(source: str) -> str:
         return cached
     masked = _mask_cc(source)
     if any(keyword in masked for keyword in _ASM_KEYWORDS):
+        groups = list(_msvc_asm_token_groups(masked))
+        store_source_value(
+            "msvc_asm_spans_memo",
+            source,
+            tuple((group[0][1], group[-1][2]) for group in groups),
+        )
         data: bytes | None = None
         out: bytearray | None = None
-        for group in _msvc_asm_token_groups(masked):
+        for group in groups:
             for node_kind, node_start, node_end, _row in group:
                 if node_kind != "comment":
                     if out is None:

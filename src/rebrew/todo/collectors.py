@@ -871,7 +871,11 @@ def collect_data_drift(
     collects start-data loads it once for both lanes.
     """
     from rebrew.data.layout import data_symbol_size
-    from rebrew.metadata.data import load_data_metadata, module_visible_to_target
+    from rebrew.metadata.data import (
+        load_data_metadata,
+        module_visible_in_scope,
+        target_scope,
+    )
 
     items: list[TodoItem] = []
     copied = copied_ranges_fn(cfg) if copied_ranges_fn is not None else []
@@ -879,8 +883,9 @@ def collect_data_drift(
     is_copied = span_is_copied_fn or (lambda va, size, _copied: copied_contains(va, size))
     if data_entries is None:
         data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+    scope = target_scope(cfg)
     for (module, va), fields in data_entries.items():
-        if not module_visible_to_target(module, cfg):
+        if not module_visible_in_scope(module, scope):
             continue
         verdict = str(fields.get("status") or "").upper()
         if verdict not in ("DRIFT", "DISPLACED"):
@@ -986,16 +991,18 @@ def collect_start_data(
     from rebrew.metadata.data import (
         data_status_bucket,
         load_data_metadata,
-        module_visible_to_target,
+        module_visible_in_scope,
+        target_scope,
     )
 
     in_zero_fill_tail = zero_fill_tail_checker(cfg)
     items: list[TodoItem] = []
     if data_entries is None:
         data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+    scope = target_scope(cfg)
     for (module, va), fields in data_entries.items():
         # Scope the shared store to modules visible to the selected target.
-        if not module_visible_to_target(module, cfg):
+        if not module_visible_in_scope(module, scope):
             continue
         # Same unchecked bucket as ``rebrew status``, including a hand-edited
         # spelling the writer would have rejected.
