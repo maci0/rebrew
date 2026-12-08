@@ -98,7 +98,13 @@ def check(
             continue
         for name, struct in parse_structs(text).items():
             declared.setdefault(name, struct)
-    dec_files = [p for p in cfg.reversed_dir.rglob("*.dec.c") if p.is_file() and not p.is_symlink()]
+    # Fold suffix case/NFD (discovery contract) so X.DEC.C is not missed on
+    # case-sensitive filesystems; files_with_ext already skips symlinks.
+    from rebrew.source.discovery import files_with_ext
+
+    dec_files = [
+        p for p in files_with_ext(cfg.reversed_dir, {".c"}) if p.name.casefold().endswith(".dec.c")
+    ]
     evidence = collect_evidence(dec_files)
     findings: list[dict[str, Any]] = []
     for name, struct in sorted(declared.items()):

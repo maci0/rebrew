@@ -34,7 +34,7 @@ lazy from rebrew.catalog import cached_function_list
 lazy from rebrew.config import target_module
 lazy from rebrew.intake import classify_all
 lazy from rebrew.metadata.bindings import iter_source_bindings
-lazy from rebrew.source.discovery import iter_sources
+lazy from rebrew.source.discovery import files_with_ext, iter_sources
 lazy from rebrew.utils import try_parse_int
 
 app = typer.Typer(
@@ -49,8 +49,9 @@ app = typer.Typer(
     ),
 )
 
-#: Trailing ``fcn_<8 hex>`` in a stub file stem.
-_FCN_STEM_RE = re.compile(r"fcn_([0-9a-fA-F]{8})$")
+#: Trailing ``fcn_<8 hex>`` in a stub file stem. Case-insensitive: a
+#: ``FCN_*.C`` file from a case-insensitive volume is the same stub.
+_FCN_STEM_RE = re.compile(r"fcn_([0-9a-fA-F]{8})$", re.IGNORECASE)
 
 #: compiler profile -> blocker family ("" = generic application code).
 _PROFILE_FAMILY: dict[str, str] = {
@@ -74,7 +75,11 @@ def _documented_vas(src_dir: Path, cfg: Any) -> set[int]:
     # could not read (e.g. a stale/corrupt source) so we never double-write.
     # A tree that names its files per target (``GOLDTL.fcn_0040e920.c``) must
     # count too, so match the trailing ``fcn_<8 hex>`` in either shape.
-    for stub in (*src_dir.glob("fcn_*.c"), *src_dir.glob("*.fcn_*.c")):
+    # files_with_ext folds suffix case/NFD; glob("fcn_*.c") misses FCN_*.C
+    # on case-sensitive filesystems.
+    for stub in files_with_ext(src_dir, {".c"}):
+        if "fcn_" not in stub.name.casefold():
+            continue
         m = _FCN_STEM_RE.search(stub.stem)
         if m:
             documented.add(int(m.group(1), 16))

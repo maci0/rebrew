@@ -68,7 +68,7 @@ lazy from rebrew.source.c_rename import (
     occurrences,
     rewrite,
 )
-lazy from rebrew.source.discovery import iter_sources_and_headers
+lazy from rebrew.source.discovery import files_with_ext, iter_sources_and_headers
 lazy from rebrew.utils import (
     atomic_write_text,
     fold_ident,
@@ -644,7 +644,7 @@ def _linker_reference_changes(
         if not mapping:
             continue
         directory = root / "layout" / (target.target_name or target.target_binary.name)
-        for path in sorted(directory.rglob("*.rsp")):
+        for path in files_with_ext(directory, {".rsp"}):
             if not resolved_path(path).is_relative_to(root_resolved):
                 raise RenameError("linker response file escapes the project", files=[path])
             try:
@@ -1445,7 +1445,7 @@ def _rename_context_inputs(
     if root is not None and (root / "rebrew-project.toml").exists():
         paths.add(root / "rebrew-project.toml")
     if root is not None:
-        paths.update((root / "layout").rglob("*.rsp"))
+        paths.update(files_with_ext(root / "layout", {".rsp"}))
     targets = [load_config(root, target=name) for name in getattr(cfg, "all_targets", [])] or [cfg]
     for target in targets:
         binary = getattr(target, "target_binary", None)
@@ -1993,7 +1993,7 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
     # re-walk when the snapshot would be stale — the snapshot itself is one
     # rglob, not three.
     response_files = (
-        {p.resolve() for p in (root / "layout").rglob("*.rsp")}
+        {p.resolve() for p in files_with_ext(root / "layout", {".rsp"})}
         if plan.input_hashes and root is not None
         else set()
     )
@@ -2039,7 +2039,8 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
                 raise ValueError("rename source discovery changed; review a new preview")
             if (
                 root is not None
-                and {p.resolve() for p in (root / "layout").rglob("*.rsp")} != response_files
+                and {p.resolve() for p in files_with_ext(root / "layout", {".rsp"})}
+                != response_files
             ):
                 raise ValueError("rename linker response discovery changed; review a new preview")
 
@@ -2065,7 +2066,8 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
                 raise ValueError("rename source discovery changed during publication")
             if (
                 root is not None
-                and {p.resolve() for p in (root / "layout").rglob("*.rsp")} != response_files
+                and {p.resolve() for p in files_with_ext(root / "layout", {".rsp"})}
+                != response_files
             ):
                 raise ValueError("rename linker response discovery changed during publication")
 

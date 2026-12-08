@@ -28,6 +28,7 @@ from rebrew.utils import (
     sha256_file,
 )
 lazy from rebrew.config import ProjectConfig, compiler_dir, source_date_epoch
+lazy from rebrew.source.discovery import files_with_ext
 
 
 def _is_racy(mtime_ns: int) -> bool:
@@ -685,7 +686,9 @@ def _header_entries(src_dir: Path) -> list[_HeaderEntry]:
     that changes the key must not hash as if the tree never contained it.
     """
     entries: list[_HeaderEntry] = []
-    for hfile in src_dir.rglob("*.h"):
+    # files_with_ext folds suffix case/NFD: rglob("*.h") misses HEADER.H on
+    # case-sensitive filesystems, so a header edit would not bust the key.
+    for hfile in files_with_ext(src_dir, {".h"}):
         try:
             rel = hfile.relative_to(src_dir).as_posix()
         except ValueError:

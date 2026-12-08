@@ -60,6 +60,7 @@ lazy from rebrew.metadata.data import (
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
+    fold_ident,
     join_source_lines,
     read_source_text,
     replace_lone_surrogates,
@@ -300,6 +301,14 @@ def inline_g_literal_uses(
 
     resolved: dict[str, tuple[int, str] | str] = {}
     rel = _rel_of(metadata_dir, path)
+    # Fold the stored spelling (separator + case): a row recorded as GAME.C
+    # on a case-insensitive volume is the same file as rel on POSIX.
+    rel_folded = fold_ident(rel)
+
+    def _same_file(row: dict[str, Any]) -> bool:
+        stored = row.get("file")
+        return not stored or fold_ident(str(stored).replace("\\", "/")) == rel_folded
+
     active = target_module(cfg) if cfg is not None else ""
     for name in externs:
         candidates = by_name.get(name, [])
@@ -308,17 +317,9 @@ def inline_g_literal_uses(
             (mod, va, row) for mod, va, row in candidates if module_visible_to_target(mod, cfg)
         ]
         if visible:
-            scoped = [
-                (mod, va, row)
-                for mod, va, row in visible
-                if not row.get("file") or str(row["file"]).replace("\\", "/") == rel
-            ]
+            scoped = [(mod, va, row) for mod, va, row in visible if _same_file(row)]
         elif not active:
-            scoped = [
-                (mod, va, row)
-                for mod, va, row in candidates
-                if not row.get("file") or str(row["file"]).replace("\\", "/") == rel
-            ]
+            scoped = [(mod, va, row) for mod, va, row in candidates if _same_file(row)]
         else:
             scoped = []
         if not scoped:
@@ -1111,7 +1112,9 @@ def main(
         scanned = scan_files(src_dir, shared_dir)
     else:
         shared_dir = None
-        scanned = sorted(src_dir.rglob("*.c"))
+        # files_with_ext folds suffix case/NFD; rglob("*.c") misses GAME.C
+        # on case-sensitive filesystems.
+        scanned = files_with_ext(src_dir, {".c"})
     targets = scanned
     if files:
         # By path, as --raw-addresses selects: a base name also matches the

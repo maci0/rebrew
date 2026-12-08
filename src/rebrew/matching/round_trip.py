@@ -62,7 +62,7 @@ lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.bindings import iter_source_bindings, resolve_symbol
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.source.discovery import iter_sources
+lazy from rebrew.source.discovery import files_with_ext, iter_sources
 lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import (
     TerminalTable,
@@ -1038,7 +1038,9 @@ def _load_catalogs(cfg: ProjectConfig) -> tuple[dict[int, str], dict[str, int]]:
     # Scan source files plus any sibling headers (e.g. library_msvc.h) for
     # LIBRARY/FUNCTION annotations.  Headers carry CRT and Win32 symbol VAs.
     sources = list(iter_sources(cfg.reversed_dir, cfg))
-    sources.extend(cfg.reversed_dir.rglob("*.h"))
+    # files_with_ext folds suffix case/NFD; rglob("*.h") misses HEADER.H on
+    # case-sensitive filesystems.
+    sources.extend(files_with_ext(cfg.reversed_dir, {".h"}))
     for _path, anns in iter_source_bindings(
         sources,
         target=target_module_name,

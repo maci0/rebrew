@@ -51,6 +51,7 @@ import typer
 from rebrew.c_syntax.parser import CALLING_CONVENTION  # noqa: F401 - preserve the existing module export
 lazy from rebrew.c_syntax.types import array_declarator_brackets
 lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_print
+lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
     is_safe_c_ident,
@@ -668,7 +669,9 @@ def _stripped_source(path_str: str, mtime_ns: int, size: int, ino: int, text: st
 
 def _stripped_sources(src_dir: Path) -> Iterator[tuple[Path, str]]:
     """Yield each source in *src_dir* once, with its comment blocks removed."""
-    for src_file in sorted(src_dir.rglob("*.c")):
+    # files_with_ext folds suffix case/NFD (discovery contract): rglob("*.c")
+    # misses GAME.C on case-sensitive filesystems.
+    for src_file in files_with_ext(src_dir, {".c"}):
         text = read_source_text(src_file)[0]
         try:
             st = src_file.stat()

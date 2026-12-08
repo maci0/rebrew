@@ -54,7 +54,7 @@ lazy from rebrew.config import (
 )
 lazy from rebrew.metadata.bindings import derive_c_symbol, iter_source_bindings
 lazy from rebrew.metadata.storage import metadata_store
-lazy from rebrew.source.discovery import iter_sources
+lazy from rebrew.source.discovery import files_with_ext, iter_sources
 lazy from rebrew.source.rename_ops import is_valid_new_name
 lazy from rebrew.utils import preset_module_key, untrusted_ident, untrusted_text
 
@@ -422,7 +422,9 @@ _AUTO_STUB_BODY_RE = re.compile(
     r"\Avoid fcn_([0-9a-fA-F]{8})\(void\)\n\{\n    /\*(?:(?!\*/).)*\*/\n\}\n?\Z",
     re.DOTALL,
 )
-_AUTO_STUB_FILE_RE = re.compile(r"fcn_([0-9a-fA-F]{8})\.c")
+# Case-insensitive stem/suffix: a FCN_*.C file from a case-insensitive volume
+# is the same generated stub, and glob("fcn_*.c") misses it on POSIX.
+_AUTO_STUB_FILE_RE = re.compile(r"fcn_([0-9a-fA-F]{8})\.c", re.IGNORECASE)
 
 
 def _snapshot_functions_store(meta_base: Path, project: Path | None = None) -> None:
@@ -543,7 +545,9 @@ def prune_stale_stubs(
     metadata = load_metadata(meta_base, deepcopy=False)
     module_key = unicodedata.normalize("NFC", target_module_name)
     stale: list[tuple[Path, int]] = []
-    for path in sorted(src_dir.glob("fcn_*.c")):
+    for path in files_with_ext(src_dir, {".c"}):
+        if not path.name.casefold().startswith("fcn_"):
+            continue
         filename = _AUTO_STUB_FILE_RE.fullmatch(path.name)
         if filename is None:
             continue
