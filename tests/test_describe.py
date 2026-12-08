@@ -634,6 +634,32 @@ class TestMalformedInventoryEntry:
         # The entry before the bad one is kept, not discarded with the rest.
         assert names[0x1000] == "good"
 
+    def test_float_size_is_malformed_not_truncated(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """``int(12.9)`` invented a 12-byte range; the entry must be rejected."""
+        import logging
+
+        import rebrew.binary.describe as describe_mod
+        from rebrew.binary.describe import _build_lookup
+
+        monkeypatch.setattr(describe_mod, "_collect_annotations", lambda cfg: [])
+        monkeypatch.setattr(
+            describe_mod,
+            "cached_function_list",
+            lambda cfg: [
+                {"va": 0x1000, "size": 12.9, "name": "float_size"},
+                {"va": 0x2000, "size": 0x20, "name": "never_reached"},
+            ],
+        )
+
+        with caplog.at_level(logging.WARNING, logger="rebrew.binary.describe"):
+            names, ranges = _build_lookup(None)[1:]
+
+        assert "malformed" in caplog.text
+        assert "float_size" not in names
+        assert ranges == []
+
 
 class TestDecoratedLookupName:
     def test_decorated_symbol_uses_the_c_name(self, monkeypatch: pytest.MonkeyPatch) -> None:

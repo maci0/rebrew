@@ -75,6 +75,24 @@ class TestLoadFunctions:
         assert funcs[0]["size"] == 48
         assert funcs[0]["name"] == "func_a"
 
+    def test_float_size_rejected_not_truncated(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A hand-edited float size (12.9) must not truncate to 12 bytes."""
+        import rebrew.binary.extract as ex
+
+        cfg = _make_cfg(tmp_path)
+        src = tmp_path / "src"
+        src.mkdir(exist_ok=True)
+        (src / "function_structure.json").write_text("[]", encoding="utf-8")
+        monkeypatch.setattr(
+            ex,
+            "cached_function_list",
+            lambda cfg: [{"va": 0x1000, "size": 12.9, "name": "func_a"}],
+        )
+        with pytest.raises(ValueError, match="malformed"):
+            load_functions(cfg)  # type: ignore[arg-type]
+
     def test_no_inventory_raises(self, tmp_path: Path) -> None:
         cfg = _make_cfg(tmp_path)
         import pytest

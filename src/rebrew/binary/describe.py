@@ -60,7 +60,7 @@ lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings
 lazy from rebrew.metadata.functions import as_metadata_int, get_entry, load_metadata
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import c_name_from_symbol
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -169,8 +169,12 @@ def _build_lookup(
     inventory = cached_function_list(cfg)
     for index, f in enumerate(inventory):
         try:
-            va = int(f["va"])
-            size = int(f["size"])
+            # try_parse_int, not bare int(): a float size (12.9) must read
+            # as malformed here, not truncate to a 12-byte range.
+            va = try_parse_int(f["va"])
+            size = try_parse_int(f["size"])
+            if va is None or size is None:
+                raise ValueError(f"malformed va/size: {f!r}")
             name = str(f["name"])
         except TypeError, ValueError, KeyError:
             # ``cached_function_list`` already warns when the file cannot be
@@ -600,7 +604,9 @@ def _print_section(
 
 def _print_terminal(dossier: dict[str, Any]) -> None:
     """Render the dossier as rich panel/tables on stderr."""
-    va = int(dossier["va"])
+    va = try_parse_int(dossier["va"])
+    if va is None:
+        va = 0
     identity = [
         f"  VA:     [cyan]0x{va:08x}[/]",
         f"  Name:   [bold]{untrusted_ident(dossier['name'])}[/]",
