@@ -868,6 +868,12 @@ class TestBinsyncCatalogSync:
         assert not (outdir / "functions" / "10001050.toml").exists(), (
             "a VA inside an annotated function must not be exported"
         )
+        # Existence alone passes if foo/after_func contents are swapped or
+        # the interior VA is exported under a neighbour's file name.
+        foo = _load_func(outdir / "functions" / "10001000.toml")
+        assert (foo.addr, foo.name) == (0x10001000, "foo")
+        neighbour = _load_func(outdir / "functions" / "10001100.toml")
+        assert (neighbour.addr, neighbour.name) == (0x10001100, "after_func")
 
     def test_catalog_clean_removes_orphans(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -983,6 +989,10 @@ class TestBinsyncCatalogSync:
         # No annotations, but catalog has a function — should still export (not "No annotations found")
         assert result.exit_code == 0, result.output
         assert (outdir / "functions" / "10002000.toml").exists()
+        # The catalog-only artifact must carry the catalog VA/name, not an
+        # empty function that merely occupies the right filename.
+        bar = _load_func(outdir / "functions" / "10002000.toml")
+        assert (bar.addr, bar.name) == (0x10002000, "bar_func")
 
 
 class TestBinsyncStructNames:
@@ -1169,7 +1179,9 @@ class TestBinaryHashAndSharedTypes:
 
         point = load_artifact(outdir / "structs" / "Point.toml", "struct")
         assert point is not None and point.name == "Point"
-        member_names = {m.name for m in point.members if m.name}
+        # declib Struct.members is {offset: StructMember}; iterating it
+        # yields offsets, not members.
+        member_names = {m.name for m in point.members.values() if m.name}
         assert {"x", "y"} <= member_names, member_names
 
     def test_failing_header_does_not_drop_later_structs(
@@ -1202,7 +1214,7 @@ class TestBinaryHashAndSharedTypes:
 
         point = load_artifact(outdir / "structs" / "Point.toml", "struct")
         assert point is not None and point.name == "Point"
-        member_names = {m.name for m in point.members if m.name}
+        member_names = {m.name for m in point.members.values() if m.name}
         assert {"x", "y"} <= member_names, member_names
 
 

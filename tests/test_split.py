@@ -178,9 +178,15 @@ class TestSplitBasic:
         _write(tmp_path / "multi.c", _multi_two())
 
         result, src = _invoke(tmp_path, monkeypatch, "--force")
-        assert result.exit_code == 0
-        assert (tmp_path / "func_a.c").exists()
-        assert (tmp_path / "func_b.c").exists()
+        assert result.exit_code == 0, result.output
+        # Existence alone passes if split swaps bodies or drops the anchor:
+        # each file must carry its own VA and function, not the other's.
+        a_text = (tmp_path / "func_a.c").read_text(encoding="utf-8")
+        b_text = (tmp_path / "func_b.c").read_text(encoding="utf-8")
+        assert "0x10001000" in a_text and "int func_a(void)" in a_text
+        assert "func_b" not in a_text
+        assert "0x10002000" in b_text and "int func_b(void)" in b_text
+        assert "func_a" not in b_text
 
     def test_includes_shared_preamble_in_each_output(
         self, tmp_path: Path, monkeypatch: Any
@@ -240,10 +246,16 @@ class TestSplitBasic:
         _write(tmp_path / "multi.c", content)
 
         result, src = _invoke(tmp_path, monkeypatch, "--force")
-        assert result.exit_code == 0
-        # Name derived from C definition, not VA fallback
-        assert (tmp_path / "first.c").exists()
-        assert (tmp_path / "named.c").exists()
+        assert result.exit_code == 0, result.output
+        # Name derived from C definition, not VA fallback; the file named
+        # `first` must hold `first` at its VA (a VA-derived name swap passes
+        # existence checks).
+        first_text = (tmp_path / "first.c").read_text(encoding="utf-8")
+        named_text = (tmp_path / "named.c").read_text(encoding="utf-8")
+        assert "0x1000ABCD" in first_text and "int first(void)" in first_text
+        assert "int named(void)" not in first_text
+        assert "0x10002000" in named_text and "int named(void)" in named_text
+        assert "int first(void)" not in named_text
 
     def test_dry_run_does_not_create_files(self, tmp_path: Path, monkeypatch: Any) -> None:
         _write(tmp_path / "multi.c", _multi_two())
@@ -398,9 +410,15 @@ class TestSplitBasic:
         _write(tmp_path / "multi.c", content)
 
         result, src = _invoke(tmp_path, monkeypatch, "--force")
-        assert result.exit_code == 0
-        assert (tmp_path / "server_a.c").exists()
-        assert (tmp_path / "server_b.c").exists()
+        assert result.exit_code == 0, result.output
+        # The SERVER filter must keep each SERVER body under its own name;
+        # a crossed write passes existence but misbinds VA to body.
+        a_text = (tmp_path / "server_a.c").read_text(encoding="utf-8")
+        b_text = (tmp_path / "server_b.c").read_text(encoding="utf-8")
+        assert "0x10001000" in a_text and "int server_a(void)" in a_text
+        assert "server_b" not in a_text and "client_a" not in a_text
+        assert "0x10002000" in b_text and "int server_b(void)" in b_text
+        assert "server_a" not in b_text and "client_a" not in b_text
         assert not (tmp_path / "client_a.c").exists()
 
 
@@ -576,8 +594,11 @@ class TestSplitExtractVA:
             "--output",
             str(custom_dir),
         )
-        assert result.exit_code == 0
-        assert (custom_dir / "func_a.c").exists()
+        assert result.exit_code == 0, result.output
+        # The override dir must hold the requested VA's body, not func_b's.
+        extracted = (custom_dir / "func_a.c").read_text(encoding="utf-8")
+        assert "0x10001000" in extracted and "int func_a(void)" in extracted
+        assert "func_b" not in extracted
         assert not (tmp_path / "multi_c").exists()  # default dir not created
 
 

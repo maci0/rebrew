@@ -984,8 +984,15 @@ class TestDataCli:
         self._write_global(cfg)
         out = tmp_path / "custom.h"
         result = self._invoke(tmp_path, monkeypatch, ["header", "--output", str(out)])
-        assert result.exit_code == 0
-        assert out.exists()
+        assert result.exit_code == 0, result.output
+        # The custom path must receive the generated header (guard + body),
+        # and the default location must stay unwritten: existence at the
+        # custom path alone passes if --output is ignored and the default
+        # path is written instead under a coincidentally equal name.
+        text = out.read_text(encoding="utf-8")
+        assert "#ifndef REBREW_GLOBALS_H" in text
+        assert "#endif" in text
+        assert not (cfg.reversed_dir / "rebrew_globals.h").exists()
 
     def test_bss_json(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cfg = _cfg(tmp_path)

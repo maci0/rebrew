@@ -183,6 +183,11 @@ class TestFileLock:
         lock_path = tmp_path / ".lock"
         with file_lock(lock_path):
             assert lock_path.exists()
+            # Held inside the context: a competing non-blocking flock on a
+            # fresh fd must fail, pinning that file_lock actually locks
+            # (existence alone passes for a no-op context manager).
+            with open(lock_path) as probe, pytest.raises(OSError):
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
         # After the context exits the handle must be gone: a non-blocking
         # flock on a fresh fd must succeed (no leaked exclusive holder).
         with open(lock_path) as probe:

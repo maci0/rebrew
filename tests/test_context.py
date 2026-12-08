@@ -100,8 +100,13 @@ class TestContext:
         _patch(monkeypatch, tmp_path, [bad])
         out = tmp_path / "ctx.c"
         r = CliRunner().invoke(context.app, ["--output", str(out)])
-        assert r.exit_code == 0
-        assert out.exists()
+        assert r.exit_code == 0, r.output
+        # Existence alone passes if the broken file poisons the output or
+        # the skip drops the generated header: only the header remains.
+        text = out.read_text(encoding="utf-8")
+        assert "AUTO-GENERATED" in text
+        assert "Broken" not in text
+        assert text.count("AUTO-GENERATED") == 1
 
     def test_function_definition_signature_extracted(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
