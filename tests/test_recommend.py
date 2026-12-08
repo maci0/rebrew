@@ -616,6 +616,53 @@ class TestApplyDispatch:
         assert len(set(outputs)) == 2
         assert str(shared / "alpha_twins.c") not in outputs
 
+    def test_replayed_apply_reuses_the_twins_file_it_wrote(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A rerun converges on ``<stem>_twins.c`` instead of minting ``_twins_2.c``.
+
+        The first apply's merged file defines this group's body (plus the
+        anchors ``source merge`` adds), so the replay picks the same path
+        and ``--force`` rewrites identical bytes.  An existing twins file
+        with different bodies is never reused.
+        """
+        from typer.testing import CliRunner
+
+        from rebrew.recommend import Recommendation, _apply_safe, _new_twins_path
+
+        shared = tmp_path / "common"
+        shared.mkdir()
+        body = "int alpha(void)\n{\n    return 1;\n}\n"
+        for name in ("alpha.c", "alpha_v2.c"):
+            (tmp_path / name).write_text(body, encoding="utf-8")
+        (shared / "alpha_twins.c").write_text(
+            "/* ADDRESS: GAME 0x401000 */\n" + body, encoding="utf-8"
+        )
+        inputs = [tmp_path / "alpha.c", tmp_path / "alpha_v2.c"]
+        assert _new_twins_path(shared, "alpha", inputs) == shared / "alpha_twins.c"
+        (shared / "alpha_twins.c").write_text("int kept(void) { return 1; }\n", encoding="utf-8")
+        assert _new_twins_path(shared, "alpha", inputs) == shared / "alpha_twins_2.c"
+
+        outputs: list[str] = []
+
+        def invoke(self: Any, application: Any, args: list[str]) -> SimpleNamespace:
+            outputs.append(args[args.index("-o") + 1])
+            return SimpleNamespace(exit_code=0)
+
+        monkeypatch.setattr(CliRunner, "invoke", invoke)
+        cfg = SimpleNamespace(root=tmp_path, target_name="SERVER", shared_dir=shared)
+        rec = Recommendation(
+            kind="shared-twins",
+            cluster_id=0,
+            functions=[],
+            confidence=1.0,
+            command="rebrew source merge",
+            files=[str(p) for p in inputs],
+            applyable=True,
+        )
+        _apply_safe(cfg, [rec], json_mode=True)
+        assert outputs == [str(shared / "alpha_twins_2.c")]
+
     def test_failed_child_is_not_recorded_as_applied(
         self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

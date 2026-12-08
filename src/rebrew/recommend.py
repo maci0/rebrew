@@ -1307,14 +1307,53 @@ def _child_exit_code(result: Any) -> int:
     return code
 
 
-def _new_twins_path(shared_dir: Path, stem: str) -> Path:
-    """``<stem>_twins.c`` in *shared_dir*, numbered past any existing file of that name."""
+def _new_twins_path(shared_dir: Path, stem: str, inputs: Sequence[Path] = ()) -> Path:
+    """``<stem>_twins.c`` in *shared_dir*, numbered past any existing file of that name.
+
+    A replayed ``--apply`` (retry after a lost response, job restart) finds
+    the twins file the first apply wrote: when it already defines the same
+    bodies as *inputs* (the shared merge's normalized bodies, read through
+    the same span view the twins lane uses), reuse it — ``source merge
+    --force`` then rewrites identical bytes into the same file instead of
+    minting ``<stem>_twins_2.c`` on every rerun.  An existing file whose
+    bodies differ is an unrelated group or a hand edit: never reuse it,
+    number past it as before.  ``inputs`` empty keeps the numbering rule.
+    """
+    bodies: set[bytes] = set()
+    if inputs:
+        from rebrew.c_syntax.parser import function_definition_spans
+        from rebrew.utils import read_source_text
+
+        for path in inputs:
+            try:
+                text, _ = read_source_text(path)
+            except OSError:
+                continue
+            encoded = text.encode("utf-8", errors="surrogateescape")
+            for _name, start, end in function_definition_spans(text):
+                bodies.add(encoded[start:end].strip())
     candidate = shared_dir / f"{stem}_twins.c"
     n = 2
     while candidate.exists():
+        if bodies and _twins_file_holds(candidate, bodies):
+            return candidate
         candidate = shared_dir / f"{stem}_twins_{n}.c"
         n += 1
     return candidate
+
+
+def _twins_file_holds(path: Path, bodies: set[bytes]) -> bool:
+    """Whether *path*'s definitions are exactly the twin *bodies* sought."""
+    from rebrew.c_syntax.parser import function_definition_spans
+    from rebrew.utils import read_source_text
+
+    try:
+        text, _ = read_source_text(path)
+    except OSError:
+        return False
+    encoded = text.encode("utf-8", errors="surrogateescape")
+    found = {encoded[start:end].strip() for _name, start, end in function_definition_spans(text)}
+    return found == bodies
 
 
 def _apply_safe(cfg: ProjectConfig, recs: list[Recommendation], json_mode: bool) -> None:
@@ -1351,8 +1390,13 @@ def _apply_safe(cfg: ProjectConfig, recs: list[Recommendation], json_mode: bool)
                 failed.append("source merge (shared sources disabled: no project shared_dir)")
                 worst = max(worst, EXIT_ERROR)
                 continue
-            out = _new_twins_path(cfg.root / shared_dir, Path(rec.files[0]).stem)
-            # --force only skips the confirmation: out names no existing file.
+            out = _new_twins_path(
+                cfg.root / shared_dir,
+                Path(rec.files[0]).stem,
+                [Path(name) for name in rec.files],
+            )
+            # --force only skips the confirmation: out is new, or the twins
+            # file this same group's earlier apply wrote (replay convergence).
             args = ["source", "merge", *rec.files, "-o", str(out), "--shared", "--force"]
             label = f"rebrew {' '.join(args)}"
         else:
