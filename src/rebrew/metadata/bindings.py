@@ -1753,17 +1753,28 @@ def source_bindings(
                     anchor.name,
                     metadata_dir,
                     history_root,
+                    validated=stored_history,
                 ):
                     continue
                 if retired_source_elsewhere(
-                    stored, anchor.name, filepath, metadata_dir, history_root
+                    stored,
+                    anchor.name,
+                    filepath,
+                    metadata_dir,
+                    history_root,
+                    validated=stored_history,
                 ):
                     # The claim moved: a reorganised tree keeps the old file beside
                     # the new one, and its anchors describe history, not a conflict.
                     continue
             if retired_binding(stored, validated=stored_history):
                 if history_root is not None and retired_source_elsewhere(
-                    stored, anchor.name, filepath, metadata_dir, history_root
+                    stored,
+                    anchor.name,
+                    filepath,
+                    metadata_dir,
+                    history_root,
+                    validated=stored_history,
                 ):
                     # The claim moved on; this file is its leftover. Nothing to
                     # report on every scan of a reorganised tree.

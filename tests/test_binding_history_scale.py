@@ -98,3 +98,29 @@ def test_rebind_may_reuse_the_definition_of_a_retired_row(project: Path) -> None
     )
     row = load_metadata(project)[("S", _TARGET_VA)]
     assert (row["file"], row["name"]) == ("f1.c", "fn1")
+
+
+def test_history_predicates_reuse_prevalidated_history(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rebrew.metadata import binding_history
+
+    calls: list[int] = []
+    original = binding_history.validated_history
+
+    def counting(entry: dict[str, object]) -> list[dict[str, object]]:
+        calls.append(1)
+        return original(entry)
+
+    monkeypatch.setattr(binding_history, "validated_history", counting)
+    change_source_binding(project, "S", _OWNER_VA, reason="wrong claim", project_root=project)
+    entry = load_metadata(project)[("S", _OWNER_VA)]
+    calls.clear()
+    validated = original(entry)
+    assert binding_history.historical_source_anchor(
+        entry, project / "f1.c", "fn1", project, project, validated=validated
+    )
+    assert not binding_history.retired_source_elsewhere(
+        entry, "fn1", project / "f1.c", project, project, validated=validated
+    )
+    assert calls == []

@@ -270,32 +270,55 @@ def historical_source_anchor(
     name: str,
     metadata_dir: Path,
     project_root: Path,
+    *,
+    validated: list[dict[str, Any]] | None = None,
 ) -> bool:
-    """Whether a reviewed change explicitly retired this file/name's old address anchor."""
+    """Whether a reviewed change explicitly retired this file/name's old address anchor.
+
+    *validated* lets a caller that already validated *entry*'s history reuse
+    it instead of re-validating the same events per anchor.
+    """
     if not entry.get("binding_history"):
         return False
     path = filepath.resolve()
+    # Resolve each root once: per-event resolve() re-walks the same parents
+    # for every history event (and every anchor sharing this entry).
+    resolved_roots: dict[Path, Path] = {}
+
+    def _root_root(root: Path) -> Path:
+        hit = resolved_roots.get(root)
+        if hit is None:
+            hit = root.resolve()
+            resolved_roots[root] = hit
+        return hit
+
     current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
     if (
         entry.get("file")
-        and (current_root / entry["file"]).resolve() == path
+        and (_root_root(current_root) / entry["file"]).resolve() == path
         and entry.get("name") == name
     ):
         return False
-    for event in validated_history(entry):
+    for event in validated if validated is not None else validated_history(entry):
         previous = event["previous"]
         root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
         if (
             previous.get("file")
             and (not previous.get("name") or previous.get("name") == name)
-            and (root / previous["file"]).resolve() == path
+            and (_root_root(root) / previous["file"]).resolve() == path
         ):
             return True
     return False
 
 
 def retired_source_elsewhere(
-    entry: dict[str, Any], name: str, filepath: Path, metadata_dir: Path, project_root: Path
+    entry: dict[str, Any],
+    name: str,
+    filepath: Path,
+    metadata_dir: Path,
+    project_root: Path,
+    *,
+    validated: list[dict[str, Any]] | None = None,
 ) -> bool:
     """Whether a reviewed change retired this definition name from another file.
 
@@ -304,16 +327,30 @@ def retired_source_elsewhere(
     :func:`historical_source_anchor` only recognises the file sitting where the
     retired claim lived, so a reorganised tree reports every leftover as a
     fresh missing binding.
+
+    *validated* lets a caller that already validated *entry*'s history reuse
+    it instead of re-validating the same events per anchor.
     """
     if not entry.get("binding_history"):
         return False
+    # Resolve each root once: per-event resolve() re-walks the same parents
+    # for every history event (and every anchor sharing this entry).
+    resolved_roots: dict[Path, Path] = {}
+
+    def _root_root(root: Path) -> Path:
+        hit = resolved_roots.get(root)
+        if hit is None:
+            hit = root.resolve()
+            resolved_roots[root] = hit
+        return hit
+
     current_file = str(entry.get("file") or "")
     current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
-    current_path = (current_root / current_file).resolve() if current_file else None
+    current_path = (_root_root(current_root) / current_file).resolve() if current_file else None
     resolved_filepath = filepath.resolve()
     if current_path == resolved_filepath and entry.get("name") == name:
         return False
-    for event in validated_history(entry):
+    for event in validated if validated is not None else validated_history(entry):
         # A retirement and a rebind both end this file's claim; the second is
         # how a project body gives way to a library identity.
         previous = event["previous"]
@@ -323,7 +360,7 @@ def retired_source_elsewhere(
         if not previous_file:
             continue
         root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
-        previous_path = (root / previous_file).resolve()
+        previous_path = (_root_root(root) / previous_file).resolve()
         if previous_path == resolved_filepath:
             continue
         return True
