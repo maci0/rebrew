@@ -173,8 +173,15 @@ def build_function_registry(
     # --- Discovery inventory ---
     r2_bogus = set(getattr(cfg, "r2_bogus_vas", [])) if cfg else set()
     iat_thunks = frozenset(getattr(cfg, "iat_thunks", []) or ()) if cfg else frozenset()
+    from rebrew.utils import try_parse_int
+
     for func in funcs:
-        va = int(func["va"])
+        # try_parse_int, not int(): int(0x1000.9) truncates a float VA/size
+        # onto a real function's identity, and int(True) invents VA/size 1.
+        va = try_parse_int(func["va"])
+        list_size = try_parse_int(func["size"])
+        if va is None or list_size is None or va < 0 or list_size < 0:
+            raise ValueError(f"inventory row must carry non-negative integer va/size: {func!r}")
         if va in iat_vas:
             continue
         if str(func["name"]).startswith("case."):
@@ -184,7 +191,6 @@ def build_function_registry(
         entry = _entry_for(registry, va, cfg, iat_thunks)
         if "list" not in entry["detected_by"]:
             entry["detected_by"].append("list")
-        list_size = int(func["size"])
         if va not in r2_bogus:
             entry["size_by_tool"]["list"] = list_size
             entry["canonical_size"] = list_size

@@ -451,10 +451,12 @@ def _canonical_size(cfg: ProjectConfig, va: int) -> int:
         return 0
     if entry is None:
         return 0
-    try:
-        return int(entry["size"])
-    except TypeError, ValueError, KeyError:
-        return 0
+    # try_parse_int, not int(): int(12.9) truncates the reported extent,
+    # int(inf) raises OverflowError.
+    from rebrew.utils import try_parse_int
+
+    size = try_parse_int(entry["size"])
+    return size if size is not None and size > 0 else 0
 
 
 def match_all(cfg: ProjectConfig) -> list[CrtMatch]:

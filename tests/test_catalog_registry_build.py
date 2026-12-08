@@ -30,6 +30,18 @@ class TestBuildFunctionRegistry:
         assert registry[0x1000]["canonical_size"] == 100
         assert registry[0x1000]["size_reason"] == "list"
 
+    def test_nonintegral_va_or_size_rejected(self) -> None:
+        import pytest
+
+        for row in (
+            {"va": 4096.9, "size": 100, "name": "fn"},
+            {"va": 0x1000, "size": 12.9, "name": "fn"},
+            {"va": True, "size": 100, "name": "fn"},
+            {"va": -1, "size": 100, "name": "fn"},
+        ):
+            with pytest.raises(ValueError, match="va/size"):
+                build_function_registry([row], _cfg())
+
     def test_exports_marked(self) -> None:
         funcs = [{"va": 0x1000, "size": 100, "name": "fn_a"}]
         cfg = _cfg(dll_exports={0x2000: "ExportFn"})

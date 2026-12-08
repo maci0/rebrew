@@ -1408,17 +1408,20 @@ def _inventory_size(cfg: ProjectConfig, va_str: str, json_output: bool) -> int |
     """The function inventory's SIZE for *va_str*, or None when absent or unreadable."""
     try:
         from rebrew.catalog import cached_function_by_va, cached_function_list
+        from rebrew.utils import try_parse_int
 
         va_int = parse_va(va_str, json_mode=json_output)
         entry = cached_function_by_va(cfg).get(va_int)
         if entry is None:
             return None
-        size = int(entry["size"])
+        # try_parse_int, not int(): int(12.9) would compare against a
+        # truncated extent, int(inf) raises OverflowError.
+        size = try_parse_int(entry["size"]) or 0
         if size > 0:
             return size
         # The index keeps the first row, which can have an unknown extent.
         for candidate in cached_function_list(cfg):
-            if candidate["va"] == va_int and (size := int(candidate["size"])) > 0:
+            if candidate["va"] == va_int and (size := try_parse_int(candidate["size"]) or 0) > 0:
                 return size
     except (ValueError, OSError, KeyError, TypeError) as exc:
         # The size is the only thing that turns a missing-size error into a

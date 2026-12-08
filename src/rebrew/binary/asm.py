@@ -2098,10 +2098,12 @@ def _list_size_for(cfg: ProjectConfig, va_int: int) -> int | None:
         return None
     if entry is None:
         return None
-    try:
-        return int(entry["size"])
-    except TypeError, ValueError, KeyError:
-        return None
+    # try_parse_int, not int(): int(12.9) truncates the extent and
+    # int(inf) raises OverflowError.
+    from rebrew.utils import try_parse_int
+
+    size = try_parse_int(entry["size"])
+    return size if size is not None and size > 0 else None
 
 
 def disassemble(

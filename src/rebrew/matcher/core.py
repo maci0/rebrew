@@ -193,6 +193,19 @@ class GACheckpoint:
                 return tuple(_to_tuple(x) for x in v)
             return v
 
+        def _counter(value: Any, *, field: str) -> int:
+            # Bare int() truncates a hand-edited 12.9 to 12 and reads True
+            # as 1, resuming at a generation the run never reached;
+            # int(inf) raises OverflowError out of the reader. Raise so
+            # read_ga_checkpoint restarts from scratch, as for any corrupt
+            # checkpoint, instead of resuming on invented counters.
+            from rebrew.utils import try_parse_int
+
+            parsed = try_parse_int(value)
+            if parsed is None or parsed < 0:
+                raise ValueError(f"checkpoint {field} must be a non-negative integer")
+            return parsed
+
         raw_state = d.get("rng_state", [])
         raw_mutations = d.get("applied_mutations", [])
         seed = d.get("rng_seed")
@@ -219,7 +232,7 @@ class GACheckpoint:
         if best_score < -100.0:
             best_score = sys.float_info.max
         return cls(
-            generation=int(d["generation"]),
+            generation=_counter(d["generation"], field="generation"),
             best_score=best_score,
             best_source=d.get("best_source"),
             # A non-list population (a hand-edited string would split into
@@ -231,7 +244,7 @@ class GACheckpoint:
             applied_mutations=(
                 {str(m) for m in raw_mutations} if isinstance(raw_mutations, list) else set()
             ),
-            restarts=int(d.get("restarts", 0)),
-            stagnant_gens=int(d.get("stagnant_gens", 0)),
+            restarts=_counter(d.get("restarts", 0), field="restarts"),
+            stagnant_gens=_counter(d.get("stagnant_gens", 0), field="stagnant_gens"),
             rng_seed=seed if isinstance(seed, int) else None,
         )

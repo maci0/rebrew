@@ -260,11 +260,16 @@ def native_sizes(cfg: Any) -> dict[int, int]:
     """Return positive extents from the configured discovery inventory."""
     from rebrew.catalog.loaders import cached_function_by_va
 
-    return {
-        va: int(entry["size"])
-        for va, entry in cached_function_by_va(cfg).items()
-        if int(entry["size"]) > 0
-    }
+    # try_parse_int, not int(): int(12.9) truncates the extent onto a
+    # shorter body, int(True) invents size 1, int(inf) raises.
+    from rebrew.utils import try_parse_int
+
+    sizes: dict[int, int] = {}
+    for va, entry in cached_function_by_va(cfg).items():
+        size = try_parse_int(entry["size"])
+        if size is not None and size > 0:
+            sizes[va] = size
+    return sizes
 
 
 def match_leading_body(index: Index, data: bytes) -> list[tuple[str, str]]:

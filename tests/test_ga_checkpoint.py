@@ -78,6 +78,32 @@ class TestGACheckpointData:
         data["best_score"] = -100.0
         assert GACheckpoint.from_dict(data).best_score == -100.0
 
+    def test_from_dict_rejects_nonintegral_counters(self) -> None:
+        """int(12.9)/int(True) would resume at a generation never reached."""
+        import pytest
+
+        base = GACheckpoint(
+            generation=3,
+            best_score=1.5,
+            best_source="x",
+            population=["a"],
+            rng_state=(3, (1,), None),
+            args_hash="h",
+        ).to_dict()
+        for raw in (12.9, True, float("inf"), -1):
+            data = dict(base)
+            data["generation"] = raw
+            with pytest.raises(ValueError, match="generation"):
+                GACheckpoint.from_dict(data)
+        data = dict(base)
+        data.update(restarts=3.7, stagnant_gens=True)
+        with pytest.raises(ValueError, match="restarts"):
+            GACheckpoint.from_dict(data)
+        data = dict(base)
+        data["stagnant_gens"] = True
+        with pytest.raises(ValueError, match="stagnant_gens"):
+            GACheckpoint.from_dict(data)
+
     def test_to_dict_saturates_nonfinite_best_score(self) -> None:
         """A fresh GA (best_score=inf) must serialize as valid JSON.
 
