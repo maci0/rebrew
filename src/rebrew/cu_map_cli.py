@@ -56,7 +56,9 @@ def report_cu_map(cfg: ProjectConfig, *, json_output: bool) -> None:
         for va, entry in sorted(registry.items()):
             if va not in clustered_vas:
                 reason = "thunk" if entry.get("is_thunk") else "unknown size"
-                if (try_parse_int(entry.get("canonical_size", 0)) or 0) > 0 and not entry.get("is_thunk"):
+                if (try_parse_int(entry.get("canonical_size", 0)) or 0) > 0 and not entry.get(
+                    "is_thunk"
+                ):
                     reason = "outside .text"
                 unclustered.append({"va": f"0x{va:08X}", "reason": reason})
 

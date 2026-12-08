@@ -2486,7 +2486,9 @@ class TestFlagSweepJsonShape:
         assert data["results"][1]["exact"] is False
         assert "exact" in data["results"][0]
 
-    def test_failed_compile_score_is_null_not_inf(self, tmp_path: Path, monkeypatch, capsys) -> None:
+    def test_failed_compile_score_is_null_not_inf(
+        self, tmp_path: Path, monkeypatch, capsys
+    ) -> None:
         """Failed compiles carry the inf sentinel; per-item scores must emit
         null like ``best_score``, not crash ``json_print`` (allow_nan=False)."""
         import json

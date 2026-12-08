@@ -24,8 +24,8 @@ def _setup(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
-    registry: dict | None = None,
-    clusters: list | None = None,
+    registry: dict[int, dict[str, Any]] | None = None,
+    clusters: list[Any] | None = None,
     binary_missing: bool = False,
 ) -> SimpleNamespace:
     cfg = _cfg(tmp_path)

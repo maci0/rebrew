@@ -56,6 +56,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_compile_classify.py",
         "test_context.py",
         "test_core.py",
+        "test_cu_map_cli.py",
         "test_corpus_sweep.py",
         "test_coverage_db.py",
         "test_coverage_toml.py",

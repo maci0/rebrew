@@ -700,7 +700,7 @@ def score_candidate(
     # Explicit fixups account for every differing byte. Inline pointer tables
     # may decode as unrelated opcodes before linking; that mnemonic noise must
     # not make the GA or flag sweep reject an otherwise complete RELOC match.
-    if reloc_offsets is not None and byte_score == 0.0:
+    if reloc_offsets is not None and byte_diff_count == 0 and len_diff == 0:
         prologue_bonus = (
             _PROLOGUE_BONUS
             if min_len >= _PROLOGUE_LEN

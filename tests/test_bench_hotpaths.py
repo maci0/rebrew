@@ -769,9 +769,7 @@ class TestCompareExitCode:
         }
         baseline = tmp_path / "baseline.json"
         baseline.write_text(json.dumps(before), encoding="utf-8")
-        monkeypatch.setattr(
-            "sys.argv", ["bench_hotpaths.py", "--compare", str(baseline)]
-        )
+        monkeypatch.setattr("sys.argv", ["bench_hotpaths.py", "--compare", str(baseline)])
         # ``main`` returns the exit code (``__main__`` raises
         # ``SystemExit(main())``); a regression verdict must make it 1.
         assert bench.main() == 1
