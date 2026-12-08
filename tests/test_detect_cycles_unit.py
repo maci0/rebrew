@@ -95,6 +95,14 @@ class TestDetectCycles:
         cycles = dc.detect_cycles("packages/rebrew")
         assert [set(c) for c in cycles] == [{"rebrew.a", "rebrew.b"}]
 
+    def test_detects_relative_import_cycle(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.chdir(tmp_path)
+        pkg = tmp_path / "src" / "rebrew" / "x"
+        self._write(pkg, "a.py", "from .b import thing\n")
+        self._write(pkg, "b.py", "from .a import thing\n")
+        cycles = dc.detect_cycles("src/rebrew")
+        assert [set(c) for c in cycles] == [{"rebrew.x.a", "rebrew.x.b"}]
+
     def test_clean_package_no_cycles(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.chdir(tmp_path)
         pkg = tmp_path / "src" / "rebrew" / "x"

@@ -471,6 +471,33 @@ class TestBreakClassification:
         assert "_private" not in surface
         assert "Pair._hidden" not in surface
 
+    def test_type_alias_is_in_the_surface(self) -> None:
+        """``type X = Y`` is importable like a class, so removal/reshaping must read."""
+        source = {
+            Path("src/rebrew/utils.py"): (
+                "from typing import Literal\n"
+                "Outcome = Literal['a']\n"
+                "type RemoteOutcome = Literal['a', 'b']\n"
+                "type _Hidden = int\n"
+            )
+        }
+        surface = public_surface(Path("src/rebrew"), source=source)["utils"]
+        assert surface["RemoteOutcome"] == (
+            "type RemoteOutcome",
+            "Literal['a', 'b']",
+        )
+        assert "_Hidden" not in surface
+        old = public_surface(
+            Path("src/rebrew"),
+            source={Path("src/rebrew/utils.py"): "type RemoteOutcome = int\n"},
+        )
+        new = public_surface(
+            Path("src/rebrew"),
+            source={Path("src/rebrew/utils.py"): "type RemoteOutcome = str\n"},
+        )
+        _, changed, _ = diff_surfaces(old, new)
+        assert list(changed["utils"]) == ["RemoteOutcome"]
+
     def test_intra_package_reexport_is_in_the_surface(self) -> None:
         """A name re-exported is importable, so it is public whether or not it is local."""
         source = {

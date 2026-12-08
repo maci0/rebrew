@@ -1,7 +1,8 @@
 """detect_cycles.py — find import-time cycles within the ``rebrew`` package.
 
 Parses every ``.py`` file under a package root for **module-level**
-``import rebrew.*`` / ``from rebrew.* import ...`` references, builds a module
+``import rebrew.*`` / ``from rebrew.* import ...`` and relative
+``from .x import ...`` references, builds a module
 dependency graph, and runs Tarjan's strongly-connected-components algorithm to
 report any cycles.
 
@@ -48,7 +49,7 @@ def _module_level_imports(stmts: list[ast.stmt]) -> list[ast.Import | ast.Import
     return found
 
 
-def _get_imports(filepath: str | Path, package_prefix: str) -> list[str]:
+def _get_imports(filepath: str | Path, package_prefix: str, *, module_name: str = "") -> list[str]:
     try:
         tree = ast.parse(Path(filepath).read_bytes(), filename=str(filepath))
     except Exception:
@@ -59,12 +60,26 @@ def _get_imports(filepath: str | Path, package_prefix: str) -> list[str]:
             for alias in node.names:
                 if alias.name.startswith(package_prefix):
                     imports.append(alias.name)
-        elif (
-            isinstance(node, ast.ImportFrom)
-            and node.module
-            and node.module.startswith(package_prefix)
-        ):
-            imports.append(node.module)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                # ``from .sibling import x`` / ``from ..pkg import y``:
+                # resolve against *module_name*'s package. Without this a
+                # cycle spelled relatively is invisible to the graph.
+                if not module_name:
+                    continue
+                parts = module_name.split(".")
+                # __init__ modules are the package itself; a plain module's
+                # package drops its last segment.
+                pkg_parts = parts if Path(filepath).name == "__init__.py" else parts[:-1]
+                up = node.level - 1
+                if up > len(pkg_parts):
+                    continue
+                base = pkg_parts[: len(pkg_parts) - up] if up else pkg_parts
+                resolved = ".".join([*base, *(node.module.split(".") if node.module else [])])
+                if resolved.startswith(package_prefix):
+                    imports.append(resolved)
+            elif node.module and node.module.startswith(package_prefix):
+                imports.append(node.module)
     return imports
 
 
@@ -89,7 +104,7 @@ def detect_cycles(root: str) -> list[list[str]]:
             mod_name = rel[:-3].replace(os.sep, ".")
             if file == "__init__.py":
                 mod_name = mod_name[: -len(".__init__")]
-            for imp in _get_imports(path, "rebrew"):
+            for imp in _get_imports(path, "rebrew", module_name=mod_name):
                 edges[mod_name].append(imp)
 
     # Tarjan's strongly connected components algorithm

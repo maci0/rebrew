@@ -8,8 +8,8 @@ running package code.
 
 A name is part of the surface when it is
 
-- a module-level function, class, or constant whose name does not start with
-  ``_``,
+- a module-level function, class, type alias, or constant whose name does not
+  start with ``_``,
 - a public method or public class attribute of a public class, or
 - an intra-package re-export, in either spelling this tree uses
   (``from .x import y`` and ``from rebrew.x import y``), plus every import in an
@@ -416,6 +416,12 @@ def _class_descriptor(node: ast.ClassDef) -> tuple[str, ...]:
     return (f"class {node.name}", *(ast.unparse(b) for b in node.bases))
 
 
+def _type_alias_descriptor(node: ast.TypeAlias) -> tuple[str, ...]:
+    """``type X = Y`` — a public name consumers annotate/import by, like a class."""
+    name = node.name.id if isinstance(node.name, ast.Name) else ast.unparse(node.name)
+    return (f"type {name}", _render_expr(node.value))
+
+
 def _body_functions(body: Iterable[ast.stmt]) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
     return [
         n
@@ -463,6 +469,12 @@ def _module_names(
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _public(node.name):
             out[node.name] = _function_descriptor(node)
+        elif (
+            isinstance(node, ast.TypeAlias)
+            and isinstance(node.name, ast.Name)
+            and _public(node.name.id)
+        ):
+            out[node.name.id] = _type_alias_descriptor(node)
         elif isinstance(node, ast.ClassDef) and _public(node.name):
             out[node.name] = _class_descriptor(node)
             for member in _body_functions(node.body):
