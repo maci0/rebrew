@@ -155,5 +155,6 @@ def test_real_fixture_roundtrip(seed_name: str) -> None:
 
 
 def test_seed_corpus_present() -> None:
+    assert _SEEDS, "obj-symbol seed corpus must not be empty"
     for name in _SEEDS:
         assert (FIXTURES / name).is_file(), f"seed corpus missing tests/fixtures/{name}"

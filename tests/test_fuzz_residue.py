@@ -77,8 +77,9 @@ def test_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
 
 def test_seed_corpus_passes() -> None:
     """Every committed seed runs clean through the harness (each view)."""
+    assert _SEEDS, "residue seed corpus must not be empty"
     for seed in _SEEDS:
-        assert seed, "residue seed corpus must not be empty"
+        assert seed, "residue seed must not be empty"
     _run_one_input(b"".join(_SEEDS))
     _run_one_input(b"B" + _BASELINE)
     _run_one_input(b"S" + _SEEDS[0])

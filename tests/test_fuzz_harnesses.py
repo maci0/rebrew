@@ -163,11 +163,15 @@ _SEEDS: tuple[tuple[str, object, tuple[str, ...]], ...] = (
 
 def test_seed_corpus_passes() -> None:
     """Every committed seed runs clean through its harness."""
+    assert _SEEDS, "fuzz harness seed corpus must not be empty"
+    ran = 0
     for stem, entry, seeds in _SEEDS:
         for seed in seeds:
+            ran += 1
             path = _FIXTURES / seed
             assert path.is_file(), f"{stem} seed corpus has no file: {seed}"
             entry(path.read_bytes())  # type: ignore[operator]
+    assert ran, "fuzz harness seed corpus must contain at least one seed file"
 
 
 @settings(max_examples=25, deadline=None)

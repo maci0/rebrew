@@ -517,14 +517,37 @@ def _environment_view(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]
     return {"source": json.dumps(sorted(os.environ))}
 
 
+@contextlib.contextmanager
+def _fake_child_interpreter(executable: Path, pid_file: Path) -> Generator[None]:
+    """Point ``sys.executable``/``_CHILD_PID_ENV`` at a fake child, restoring on exit.
+
+    The helpers below run inside the worker process; leaving the mutation
+    behind would steer every later test in this xdist worker at a deleted
+    tmp workspace (and break any real subprocess spawn).
+    """
+    saved_executable = sys.executable
+    saved_env = os.environ.get(_CHILD_PID_ENV)
+    sys.executable = str(executable)
+    os.environ[_CHILD_PID_ENV] = str(pid_file)
+    try:
+        yield
+    finally:
+        sys.executable = saved_executable
+        if saved_env is None:
+            os.environ.pop(_CHILD_PID_ENV, None)
+        else:
+            os.environ[_CHILD_PID_ENV] = saved_env
+
+
 def _runs_a_sleeping_command(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
     """A supervised child whose command never finishes on its own (see :func:`_sleeping_python`)."""
     from rebrew.ops.handlers_analysis import run_rebrew
 
     assert config.workspace is not None
-    sys.executable = str(config.workspace / "sleeping-python")
-    os.environ[_CHILD_PID_ENV] = str(config.workspace / "command.pid")
-    return run_rebrew(["status", "--json"], config.workspace, WAIT_SECONDS)
+    with _fake_child_interpreter(
+        config.workspace / "sleeping-python", config.workspace / "command.pid"
+    ):
+        return run_rebrew(["status", "--json"], config.workspace, WAIT_SECONDS)
 
 
 @pytest.fixture(scope="module")
@@ -5092,15 +5115,16 @@ def _killed_while_its_command_compiles(config: WorkerConfig, _request: Any) -> M
 
     assert config.workspace is not None
     pid_file = config.workspace / "compiling.pid"
-    sys.executable = str(config.workspace / "compiling-python")
-    os.environ[_CHILD_PID_ENV] = str(pid_file)
     arguments = (["status", "--json"], config.workspace, WAIT_SECONDS)
     # The thread runs in this context, so the command gets the call's ledger as the op's own would.
-    threading.Thread(
-        target=contextvars.copy_context().run, args=(run_rebrew, *arguments), daemon=True
-    ).start()
-    _child_pid(pid_file)
-    os.kill(os.getpid(), signal.SIGKILL)
+    # The fake interpreter is set only to spawn the child; the SIGKILL below
+    # ends this (supervisor-forked) process, so no restore runs on this path.
+    with _fake_child_interpreter(config.workspace / "compiling-python", pid_file):
+        threading.Thread(
+            target=contextvars.copy_context().run, args=(run_rebrew, *arguments), daemon=True
+        ).start()
+        _child_pid(pid_file)
+        os.kill(os.getpid(), signal.SIGKILL)
     raise AssertionError("SIGKILL ends the process")
 
 
@@ -5123,9 +5147,10 @@ def _runs_a_held_command(config: WorkerConfig, _request: Any) -> Mapping[str, An
     from rebrew.ops.handlers_analysis import run_rebrew
 
     assert config.workspace is not None
-    sys.executable = str(config.workspace / "held-python")
-    os.environ[_CHILD_PID_ENV] = str(config.workspace / "held.pid")
-    return {"source": json.dumps(run_rebrew(["status", "--json"], config.workspace, WAIT_SECONDS))}
+    with _fake_child_interpreter(config.workspace / "held-python", config.workspace / "held.pid"):
+        return {
+            "source": json.dumps(run_rebrew(["status", "--json"], config.workspace, WAIT_SECONDS))
+        }
 
 
 #: The variables that hand recompile's address and credential to a compile.

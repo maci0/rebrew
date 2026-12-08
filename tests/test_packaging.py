@@ -1128,6 +1128,8 @@ class TestPackagingMetadata:
         except Exception as exc:
             assert "capstone required" in str(exc)
             core_hints.append(str(exc))
+        else:
+            pytest.fail("poisoned capstone must raise, not return")
         finally:
             if saved_capstone is None:
                 sys.modules.pop("capstone", None)
@@ -1144,6 +1146,8 @@ class TestPackagingMetadata:
         except ImportError as exc:
             assert "tree-sitter and tree-sitter-c are required" in str(exc)
             core_hints.append(str(exc))
+        else:
+            pytest.fail("poisoned tree_sitter_c must raise ImportError, not return")
         finally:
             _parser_mod._language = saved_language
             if saved_ts_c is None:
@@ -1157,11 +1161,14 @@ class TestPackagingMetadata:
         except Exception as exc:
             assert "libpq" in str(exc)
             core_hints.append(str(exc))
+        else:
+            pytest.fail("poisoned psycopg must raise, not return")
         finally:
             if saved_psycopg is None:
                 sys.modules.pop("psycopg", None)
             else:
                 sys.modules["psycopg"] = saved_psycopg
+        assert len(core_hints) == 3, core_hints
         for text in core_hints:
             assert f"uv tool install --reinstall rebrew {pinned}" in text or (
                 f"uv tool install --reinstall 'rebrew[pgsql] {pinned}'" in text
