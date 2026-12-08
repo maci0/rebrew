@@ -1138,6 +1138,10 @@ _INCLUDE_CLOSURE_MEMO: dict[
         int,
     ],
 ] = {}
+_INCLUDE_CLOSURE_BY_PREFIX: dict[
+    tuple[str, str | None, tuple[str, ...]],
+    tuple[str, str | None, tuple[str, ...], tuple[int, ...]],
+] = {}
 _INCLUDE_CLOSURE_MEMO_MAX_BYTES = 32 * BYTES_PER_MIB
 _include_closure_memo_chars = 0
 _INCLUDE_CLOSURE_LOCK = threading.Lock()
@@ -1401,13 +1405,22 @@ def _include_closure_valid(closure: _Closure) -> bool:
 def _resolve_include_paths(
     source_content: str, source_dir: str | None, include_dirs: tuple[str, ...]
 ) -> tuple[tuple[str, ...], bool]:
+    paths, fallback, _observed = _resolve_include_paths_with_stats(
+        source_content, source_dir, include_dirs
+    )
+    return paths, fallback
+
+
+def _resolve_include_paths_with_stats(
+    source_content: str, source_dir: str | None, include_dirs: tuple[str, ...]
+) -> tuple[tuple[str, ...], bool, tuple[tuple[int, int, int, int, str], ...] | None]:
     """Resolve the transitive ``#include`` closure of one translation unit.
 
-    Returns ``(sorted absolute header paths, fallback)``. *fallback* is True
-    when static resolution is incomplete, for example with a nonliteral
-    include or an unresolved absolute or parent-relative include. Callers
-    then fingerprint search directories. Ordinary host misses can refer to
-    the immutable image's own headers and are tracked for later rechecks.
+    Returns ``(sorted absolute header paths, fallback, observed_stats)``.
+    *fallback* is True when static resolution is incomplete, for example with a
+    nonliteral include or an unresolved absolute or parent-relative include.
+    Callers then fingerprint search directories. Ordinary host misses can refer
+    to the immutable image's own headers and are tracked for later rechecks.
 
     Memoized on ``(source, dirs, dir_mtimes)`` and reused only while every
     reached header keeps its metadata and content digest and every missed include
@@ -1423,6 +1436,7 @@ def _resolve_include_paths(
     A still-valid peer entry is kept instead of overwritten, so parallel
     flag-sweep workers cannot clobber a fresher closure with a slower scan.
     """
+    prefix = (source_content, source_dir, include_dirs)
     key = (source_content, source_dir, include_dirs, _search_dir_mtimes(source_dir, include_dirs))
     racy_key = any(m < 0 for m in key[3])
     with _INCLUDE_CLOSURE_LOCK:
@@ -1432,13 +1446,15 @@ def _resolve_include_paths(
             # marker.  Its stored proof (header digests, misses, shadows)
             # is tree-wide, not keyed to the marker, so any entry for this
             # (source, dirs) pair that still validates is the answer.
-            for other_key, other in _INCLUDE_CLOSURE_MEMO.items():
-                if other_key[:3] == key[:3]:
-                    cached = other
+            other_key = _INCLUDE_CLOSURE_BY_PREFIX.get(prefix)
+            if other_key is not None:
+                cached = _INCLUDE_CLOSURE_MEMO.get(other_key)
+                if cached is not None:
                     key = other_key
-                    break
+                else:
+                    _INCLUDE_CLOSURE_BY_PREFIX.pop(prefix, None)
     if cached is not None and _include_closure_valid(cached[:5]):
-        return cached[0], cached[1]
+        return cached[0], cached[1], cached[2]
     disk = _INCLUDE_CLOSURE_DISK.get()
     disk_key = ""
     if disk is not None and all(
@@ -1455,7 +1471,7 @@ def _resolve_include_paths(
                 with _INCLUDE_CLOSURE_LOCK:
                     if key not in _INCLUDE_CLOSURE_MEMO:
                         _store_include_closure_locked(key, *entry)
-                return entry[0], entry[1]
+                return entry[0], entry[1], entry[2]
     misses: list[tuple[str, tuple[str, ...]]] = []
     shadows: list[_ShadowProbe] = []
     paths, fallback, observed, consistent = scan_include_closure(
@@ -1486,22 +1502,23 @@ def _resolve_include_paths(
     consistent = consistent and msvc_consistent
     closure = (paths, fallback, observed, tuple(misses), tuple(shadows))
     if not consistent or not _include_closure_valid(closure):
-        return paths, True
+        return paths, True, None
     with _INCLUDE_CLOSURE_LOCK:
         existing = _INCLUDE_CLOSURE_MEMO.get(key)
         if existing is None and racy_key:
-            for other_key, other in _INCLUDE_CLOSURE_MEMO.items():
-                if other_key[:3] == key[:3]:
-                    existing = other
-                    break
+            other_key = _INCLUDE_CLOSURE_BY_PREFIX.get(prefix)
+            if other_key is not None:
+                existing = _INCLUDE_CLOSURE_MEMO.get(other_key)
+                if existing is None:
+                    _INCLUDE_CLOSURE_BY_PREFIX.pop(prefix, None)
         if existing is not None and _include_closure_valid(existing[:5]):
-            return existing[0], existing[1]
+            return existing[0], existing[1], existing[2]
         if not _include_closure_valid(closure):
-            return paths, True
+            return paths, True, None
         _store_include_closure_locked(key, *closure)
     if disk is not None and disk_key:
         disk[1][disk_key] = closure
-    return paths, fallback
+    return paths, fallback, observed
 
 
 def _include_closure_cost(
@@ -1535,19 +1552,23 @@ def _store_include_closure_locked(
     if stale is not None:
         _include_closure_memo_chars -= stale[5]
     _INCLUDE_CLOSURE_MEMO[key] = (paths, fallback, observed, misses, shadows, cost)
+    _INCLUDE_CLOSURE_BY_PREFIX[(key[0], key[1], key[2])] = key
     _include_closure_memo_chars += cost
     # Keep the newest entry even if its source alone exceeds the budget.
     while (
         _include_closure_memo_chars > _INCLUDE_CLOSURE_MEMO_MAX_BYTES
         and len(_INCLUDE_CLOSURE_MEMO) > 1
     ):
-        _include_closure_memo_chars -= _INCLUDE_CLOSURE_MEMO.pop(next(iter(_INCLUDE_CLOSURE_MEMO)))[
-            5
-        ]
+        evicted_key = next(iter(_INCLUDE_CLOSURE_MEMO))
+        _include_closure_memo_chars -= _INCLUDE_CLOSURE_MEMO.pop(evicted_key)[5]
+        evicted_prefix = (evicted_key[0], evicted_key[1], evicted_key[2])
+        if _INCLUDE_CLOSURE_BY_PREFIX.get(evicted_prefix) == evicted_key:
+            _INCLUDE_CLOSURE_BY_PREFIX.pop(evicted_prefix, None)
     if not _INCLUDE_CLOSURE_MEMO:
         # A caller that emptied the map directly left the running total
         # stale; over-counting only evicts early, but rebase it anyway.
         _include_closure_memo_chars = 0
+        _INCLUDE_CLOSURE_BY_PREFIX.clear()
 
 
 def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str], ...]:
@@ -2038,12 +2059,14 @@ def header_dependency_hash(
     Shared by the compile-cache key and the verify-cache per-entry guard, so
     both caches invalidate on exactly the same header dependency.
     """
-    paths, fallback = _resolve_include_paths(source_content, source_dir, tuple(include_dirs))
+    paths, fallback, observed = _resolve_include_paths_with_stats(
+        source_content, source_dir, tuple(include_dirs)
+    )
     if fallback:
         return dir_fingerprint_hash(source_dir, include_dirs)
     if not paths:
         return _NO_DEPS_HASH
-    stats = _header_stats(paths)
+    stats = observed if observed is not None else _header_stats(paths)
     ident = (
         paths,
         source_dir,
