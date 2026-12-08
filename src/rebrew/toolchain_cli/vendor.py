@@ -183,6 +183,13 @@ def safe_extract_tar(archive: Path, dest: Path, *, strip_components: int = 0) ->
                 tf.extract(member, dest, filter="data")
     except (tarfile.TarError, EOFError, KeyError, ValueError) as exc:
         raise ToolchainError(f"refusing unreadable tar archive {archive.name}: {exc}") from exc
+    except RecursionError as exc:
+        # tarfile retries a link it cannot create by extracting the member it
+        # resolves to; a symlink resolving to itself (target "") never ends.
+        raise ToolchainError(
+            f"refusing tar archive {archive.name}: a link member resolves to itself",
+            kind="validation",
+        ) from exc
 
 
 def validate_7z_listing(text: str, dest_root: Path, archive: Path | None = None) -> None:

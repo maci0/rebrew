@@ -115,6 +115,7 @@
 - **Fixed:** the frozen `## [6.117.0]` entry for `rebrew.formats.binary_loader.extract_bytes_many` again reads `rebrew similar` as tagged in v6.118.0; the caller is `rebrew similarity function` today, and the correction is recorded here rather than by editing the released notes.
 - **Fixed:** `make mypy` passes again now that `tests/fuzz_harness.py` is strictly checked: `mutated_strategy` takes `Sequence[Path | bytes]` seeds and returns `Callable[[], SearchStrategy[bytes]]` instead of `Any`, so `tests/test_fuzz_binary_strings.py` and `tests/test_fuzz_layout_meta.py` no longer return `Any` from their `bytes` strategies; `apply_mutations`'s signature is reformatted with the locked ruff.
 - **Fixed:** `make check` passes shellcheck again: `tools/ci_apt_install.sh` sets `shopt -s inherit_errexit` like the other CI install scripts, clearing SC2311 for the `pinned` calls inside command substitutions.
+- **Fixed:** `rebrew toolchain vendor` refuses a tar whose symlink resolves to itself (for example `package/` with an empty target) with `ToolchainError` instead of crashing with `RecursionError`: `tarfile` retries a link it cannot create by extracting the member it points to, which was the same member. The two crafted bzip2 tars Hypothesis found are pinned in `tests/fixtures/toolchain_tar/`.
 
 ## [6.118.0] - 2026-12-08
 
