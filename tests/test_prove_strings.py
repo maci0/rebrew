@@ -36,7 +36,9 @@ class TestStringImports:
             ("strpbrk", 0x2000, 0x1000),
         ],
     )
-    def test_concrete_import(self, state: Any, name: str, arg: int | None, expected: int) -> None:
+    def test_concrete_import(  # type: ignore[misc]
+        self, state: Any, name: str, arg: int | None, expected: int
+    ) -> None:
         state.memory.store(0x1000, b"abac\x00")
         state.memory.store(0x2000, b"ba\x00")
         args = [claripy.BVV(value, 32) for value in ([0x1000] if arg is None else [0x1000, arg])]
@@ -77,7 +79,9 @@ class TestStringImports:
         )
 
     @pytest.mark.parametrize("name", ["strrchr", "strrchr-nul", "strspn", "strcspn", "strpbrk"])
-    def test_a_byte_that_may_be_nul_ends_the_search(self, state: Any, name: str) -> None:
+    def test_a_byte_that_may_be_nul_ends_the_search(  # type: ignore[misc]
+        self, state: Any, name: str
+    ) -> None:
         """A symbolic first byte before ``"a\\0"`` ends the string when it is 0: no model may
         read the ``a`` after it then (D-engines12-003)."""
         char = claripy.BVS("first", 8)

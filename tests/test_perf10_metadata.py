@@ -389,7 +389,7 @@ class TestColdLoadCopyBudget:
         deepcopies = 0
         doc_clones = 0
         orig_deepcopy = copy.deepcopy
-        orig_doc_clone = document.clone_plain
+        orig_doc_clone = document.__dict__["clone_plain"]
 
         def count_deepcopy(x: Any, *args: Any, **kwargs: Any) -> Any:
             nonlocal deepcopies
@@ -436,8 +436,8 @@ class TestColdLoadCopyBudget:
 
         file_clones = 0
         doc_clones = 0
-        orig_file_clone = files.clone_plain
-        orig_doc_clone = document.clone_plain
+        orig_file_clone = files.__dict__["clone_plain"]
+        orig_doc_clone = document.__dict__["clone_plain"]
 
         def count_file_clone(x: Any) -> Any:
             nonlocal file_clones

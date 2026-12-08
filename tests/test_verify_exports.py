@@ -39,7 +39,7 @@ class TestParseExports:
             parse_exports(Path("x.dll"))
 
     def test_parse_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        def _boom(p):
+        def _boom(p: object) -> None:
             raise ValueError("corrupt")
 
         monkeypatch.setattr("lief.PE.parse", _boom)
@@ -82,7 +82,7 @@ class TestCli:
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
-        result: dict,
+        result: dict[str, object],
         recomp_name: str = "recomp.dll",
     ) -> Path:
         import rebrew.verify.exports as exports_mod
@@ -153,7 +153,7 @@ class TestCli:
         cfg.target_binary.write_bytes(b"MZfake")
         monkeypatch.setattr("rebrew.verify.exports.require_config", lambda **kw: cfg)
 
-        def _boom(o: Path, r: Path) -> dict:
+        def _boom(o: Path, r: Path) -> dict[str, object]:
             raise ExportParseError(f"cannot parse exports of {o}: truncated")
 
         monkeypatch.setattr(exports_mod, "compare_exports", _boom)

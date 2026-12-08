@@ -11,6 +11,7 @@ from __future__ import annotations
 import struct
 from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import pytest
 from cli_json import cli_payload
@@ -226,7 +227,9 @@ class TestReloc90:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=0, max_size=256), st.integers(min_value=0, max_value=200))
-def test_decompress_random_stream_no_crash(stream: bytes, stream_off: int) -> None:
+def test_decompress_random_stream_no_crash(  # type: ignore[misc]
+    stream: bytes, stream_off: int
+) -> None:
     """Arbitrary bitstreams into ``_decompress`` must raise ``NotLzexeError``
     or return bytes within the budget — never IndexError/struct.error."""
     with suppress(NotLzexeError):
@@ -237,7 +240,9 @@ def test_decompress_random_stream_no_crash(stream: bytes, stream_off: int) -> No
 
 @settings(max_examples=150, deadline=None)
 @given(st.binary(min_size=1, max_size=64), st.integers(min_value=1, max_value=12))
-def test_unpack_lzexe_fixture_mutation_no_crash(noise: bytes, n_flips: int) -> None:
+def test_unpack_lzexe_fixture_mutation_no_crash(  # type: ignore[misc]
+    noise: bytes, n_flips: int
+) -> None:
     """Byte-flip mutations of a real LZEXE pack must unpack cleanly or raise
     ``NotLzexeError`` — never a raw traceback.  Seed corpus = production pack."""
     import tempfile
@@ -275,7 +280,7 @@ class TestUnpackCli:
     """``rebrew binary unpack-lzexe``'s own contract: where the bytes land, and what
     the two error classes say.  The unpacker itself is covered above."""
 
-    def _run(self, *args: str):
+    def _run(self, *args: str) -> Any:
         from typer.testing import CliRunner
 
         from rebrew.binary import lzexe as lzexe_cli

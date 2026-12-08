@@ -229,7 +229,7 @@ def _run(
 
 
 @pytest.mark.parametrize("case", sorted(OPENS))
-def test_an_op_does_no_more_work_than_its_budget(
+def test_an_op_does_no_more_work_than_its_budget(  # type: ignore[misc]
     world: tuple[WorkerConfig, dict[str, Any]], counted: Counter[str], case: str
 ) -> None:
     config, cases = world
