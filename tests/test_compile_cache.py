@@ -183,7 +183,8 @@ class TestCompileCache:
         assert info["entries"] == 1
         assert info["volume_bytes"] > 0
         # Binary, not decimal: a 1 MiB footprint reports 1.0, not 0.95.
-        assert info["volume_mib"] == round(info["volume_bytes"] / (1024 * 1024), 2)
+        # Floored in integers, never rounded up to the next centi-MiB.
+        assert info["volume_mib"] == (info["volume_bytes"] * 100 // (1024 * 1024)) / 100
         assert "size_limit_mib" in info
         cache.close()
 

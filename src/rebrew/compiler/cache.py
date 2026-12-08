@@ -146,14 +146,21 @@ def mib_or_zero(byte_count: int) -> float:
     crash on the value it exists to display. A non-finite float count reads
     as 0.0 too: ``round(inf / BYTES_PER_MIB)`` is inf, which then breaks the
     stats JSON (``allow_nan=False``) the readout exists to feed.
+
+    Floored in integers (``byte_count * 100 // BYTES_PER_MIB``), never
+    rounded to nearest: round(1048575 bytes, 2dp) is 1.0 MiB — a cache
+    one byte short of the limit reads as at the limit. Flooring keeps
+    the readout at-or-below the true size, like every stored percent.
     """
     if isinstance(byte_count, float) and not math.isfinite(byte_count):
+        return 0.0
+    if isinstance(byte_count, bool) or not isinstance(byte_count, (int, float)):
         return 0.0
     if byte_count <= 0:
         return 0.0
     try:
-        return round(byte_count / BYTES_PER_MIB, 2)
-    except OverflowError:
+        return (int(byte_count) * 100 // BYTES_PER_MIB) / 100
+    except (OverflowError, ValueError):
         return 0.0
 
 

@@ -39,6 +39,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     file_lock,
     filename_component,
+    floor_places,
     interruptible_pool,
     read_json_text,
     replace_lone_surrogates,
@@ -1131,7 +1132,11 @@ class BinaryMatchingGA:
                 # persist as ``null`` via msgspec and poison every downstream
                 # training row that reads it back as a number; omit it
                 # (``None``) so readers skip the score instead of the pair.
-                "score": round(score, 4) if math.isfinite(score) else None,
+                # Floored, not round(): round(0.09997, 4) == 0.1 flips an
+                # exact (< EXACT_SCORE_THRESHOLD) candidate to inexact in
+                # the persisted corpus, and round(0.10004, 4) == 0.1 reads
+                # inexact as at-threshold.
+                "score": floor_places(score, 4) if math.isfinite(score) else None,
                 "cflags": replace_lone_surrogates(self.cflags),
                 "symbol": replace_lone_surrogates(self.symbol),
             }

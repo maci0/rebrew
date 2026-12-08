@@ -1080,8 +1080,11 @@ class TestRunAllParallel:
         ga._write_pair("int f(void){return 1;}", b"\x55\x8b", float("nan"))
         ga._write_pair("int f(void){return 2;}", b"\x55\x8c", float("inf"))
         ga._write_pair("int f(void){return 3;}", b"\x55\x8d", 1.25)
+        # 0.09997 is exact (< 0.1); round() persisted 0.1, flipping it
+        # to inexact in the corpus. Floored persists 0.0999.
+        ga._write_pair("int f(void){return 4;}", b"\x55\x8e", 0.09997)
         rows = [json.loads(line) for line in pairs.read_text(encoding="utf-8").splitlines()]
-        assert [row["score"] for row in rows] == [None, None, 1.25]
+        assert [row["score"] for row in rows] == [None, None, 1.25, 0.0999]
 
     def test_write_pair_concurrent_dedup(self, tmp_path: Path) -> None:
         """Concurrent _write_pair calls must safely dedup without race or corruption."""

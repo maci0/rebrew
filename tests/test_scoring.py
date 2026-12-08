@@ -726,12 +726,12 @@ class TestStructuralSimilarity:
         assert sim.flag_sensitive is False
 
     def test_flag_sensitive_round_trips_through_json(self) -> None:
-        """The flag rides along verbatim; stored ratios stay 4-decimal.
+        """The flag rides along verbatim; stored ratios stay floored 4-decimal.
 
-        Deciding from the rounded stored ratios let round-to-nearest
-        flip a below-cut share (9999/20000 stored as 0.5), so the flag
-        is decided on exact counts / raw ratio.  The record carries the
-        counts, so a consumer can recompute it exactly.
+        Stored ratios are floored, never rounded to nearest, so a
+        below-cut share stays below its cut in the record too.  The
+        flag is still decided on exact counts / raw ratio; the record
+        carries the counts, so a consumer can recompute it exactly.
         """
         target = b"\x90" * 7 + b"\x40\x40\x40"
         cand = b"\x90" * 7 + b"\x48\x48\x48"
@@ -740,21 +740,36 @@ class TestStructuralSimilarity:
         assert reloaded.flag_sensitive == sim.flag_sensitive
         assert reloaded.structural_ratio == sim.structural_ratio
         assert reloaded.mnemonic_match_ratio == sim.mnemonic_match_ratio
-        assert sim.structural_ratio == round(sim.structural_ratio, 4)
-        assert sim.mnemonic_match_ratio == round(sim.mnemonic_match_ratio, 4)
-        assert reloaded.structural_ratio == round(reloaded.structural_ratio, 4)
+        from rebrew.utils import floor_places
+
+        assert sim.structural_ratio == floor_places(sim.structural_ratio, 4)
+        assert sim.mnemonic_match_ratio == floor_places(sim.mnemonic_match_ratio, 4)
+        assert reloaded.structural_ratio == floor_places(reloaded.structural_ratio, 4)
 
     def test_flag_sensitive_decided_on_exact_ratio_not_rounded(self) -> None:
-        # 9999 structural of 20000 insns: raw 0.49995 < 0.5 qualifies, but
-        # round(..., 4) is 0.5, which read as at-cut and skipped the sweep.
+        # 9999 structural of 20000 insns: raw 0.49995 < 0.5 qualifies.
+        # Stored floored is 0.4999 (below cut, agreeing with the flag);
+        # round-to-nearest stored 0.5, contradicting flag_sensitive.
         # Same-mnemonic mov-immediates keep the mnemonic ratio at 1.0.
         target = b"\x90" * 10001 + b"\xb8\x01\x00\x00\x00" * 9999
         cand = b"\x90" * 10001 + b"\xb8\x02\x00\x00\x00" * 9999
         sim = structural_similarity(target, cand)
         assert sim.total_insns == 20000
         assert sim.structural == 9999
-        assert sim.structural_ratio == 0.5  # stored, rounded to nearest
+        assert sim.structural_ratio == 0.4999  # stored, floored
         assert sim.flag_sensitive is True
+
+    def test_near_perfect_mnemonic_ratio_never_rounds_to_one(self) -> None:
+        # 1 differing mnemonic of 20000: raw ~0.99995. Round-to-nearest
+        # stored 1.0, claiming identical sequences; floored is 0.9999.
+        target = b"\x90" * 19999 + b"\x40"
+        cand = b"\x90" * 19999 + b"\x48"
+        sim = structural_similarity(target, cand)
+        assert sim.total_insns == 20000
+        assert sim.structural == 1
+        # 1/20000 structural floors to 0.0 at 4dp; mnemonic must not.
+        assert sim.structural_ratio == 0.0
+        assert sim.mnemonic_match_ratio == 0.9999
 
     def test_flag_sensitive_moderate_structural(self) -> None:
         # 7 identical nops + 3 structurally different: inc eax (40) vs dec eax (48)

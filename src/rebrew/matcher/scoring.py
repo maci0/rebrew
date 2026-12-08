@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     import numpy as np
 
 from rebrew.errors import RebrewError
-from rebrew.utils import BYTES_PER_MIB
+from rebrew.utils import BYTES_PER_MIB, floor_places
 lazy from rebrew.utils import TerminalTable
 
 lazy from .core import Score, StructuralSimilarity
@@ -45,10 +45,13 @@ _DEFAULT_CS_MODE = capstone.CS_MODE_32
 #: ``flag_sensitive`` cuts: a structural ratio under this with a mnemonic
 #: agreement above :data:`_FLAG_SENSITIVE_MNEMONIC` means compiler flags alone
 #: may close the diff.  Decided on the exact counts / raw ratio, not the
-#: 4-decimal stored ratio: ``round(9999/20000, 4)`` is ``0.5``, so deciding
-#: from the stored value read a below-cut structural share as at-cut and
-#: skipped the flag sweep.  The counts are in the record, so a consumer can
-#: recompute the flag exactly; the stored ratio is display only.
+#: 4-decimal stored ratio: the stored value is floored
+#: (:func:`rebrew.utils.floor_places`), never rounded to nearest, so
+#: ``9999/20000`` reads ``0.4999`` (below the cut, matching the sweep
+#: decision) and ``19999/20000`` reads ``0.9999``, never a false ``1.0``
+#: for sequences that differ.  The counts are in the record, so a
+#: consumer can recompute the flag exactly; the stored ratio is display
+#: only and must stay on the same side of every cut as the raw ratio.
 _FLAG_SENSITIVE_STRUCTURAL = 0.5
 _FLAG_SENSITIVE_MNEMONIC = 0.8
 
@@ -1272,16 +1275,20 @@ def structural_similarity(
         mnemonic_ratio = Indel.normalized_similarity(target_mnems, cand_mnems)
     structural_ratio = structural / total if total > 0 else 0.0
 
-    mnemonic_stored = round(mnemonic_ratio, 4)
-    structural_stored = round(structural_ratio, 4)
+    # Floored, never rounded to nearest: round(9999/20000, 4) == 0.5 reads
+    # a below-cut structural share as at-cut (contradicting flag_sensitive
+    # below), and round(19999/20000, 4) == 1.0 claims identical mnemonics
+    # for sequences differing in one instruction. Flooring keeps the
+    # stored ratio on the same side of the 0.5/0.8/1.0 cuts as the raw
+    # ratio, like every other stored percent in rebrew.
+    mnemonic_stored = floor_places(mnemonic_ratio, 4)
+    structural_stored = floor_places(structural_ratio, 4)
 
-    # Decide on the exact values, not the rounded stored ratios:
-    # round(9999/20000, 4) == 0.5 reads a below-cut structural share as
-    # at-cut, and round(0.80004, 4) == 0.8 reads an above-cut mnemonic
-    # ratio as at-cut; both skipped the flag sweep for a candidate the
-    # raw ratios qualify.  Structural is exact integer counts
-    # (structural/total < 1/2  <=>  2*structural < total); the mnemonic
-    # legs use the raw ratio, matching presence.classify's exact-count rule.
+    # Decide on the exact values, not the stored ratios (defense in
+    # depth: even floored, the stored 4dp value loses the exact count):
+    # Structural is exact integer counts (structural/total < 1/2  <=>
+    # 2*structural < total); the mnemonic leg uses the raw ratio,
+    # matching presence.classify's exact-count rule.
     structural_below_cut = total > 0 and 2 * structural < total
     # Sweep only when structure is close but not identical: register-only or
     # wildly different mnemonics won't be fixed by flags alone.

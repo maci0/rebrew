@@ -50,6 +50,9 @@ class TestMibOrZero:
             assert json.dumps({"size_limit_mib": value}, allow_nan=False)
         assert mib_or_zero(1024 * 1024) == 1.0
         assert mib_or_zero(10**400) == 0.0
+        # Floored, not rounded: one byte short of 1 MiB reads 0.99, not 1.0.
+        assert mib_or_zero(1024 * 1024 - 1) == 0.99
+        assert mib_or_zero(1536 * 1024) == 1.5
 
 
 class TestStats:
