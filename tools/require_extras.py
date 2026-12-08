@@ -154,7 +154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if parsed is None:
         return 2
     context, soft, resembl_dir = parsed
-    level = "WARNING" if soft else "ERROR"
+    level = "SKIPPED-extras" if soft else "ERROR"
     rc = 0 if soft else 1
 
     # Without the sibling checkout the suggested full sync (`make setup`:

@@ -398,8 +398,17 @@ def main() -> int:
     if weights:
         covered = sum(1 for path in files if path in weights)
         print(f"coverage_shards.py: balancing by recorded times for {covered}/{len(files)} files")
+        if covered < len(files):
+            print(
+                "SKIPPED-coverage-balancing: recorded times missing for "
+                f"{len(files) - covered} file(s); those files take the median recorded load",
+                file=sys.stderr,
+            )
     else:
-        print("coverage_shards.py: balancing by file size (no recorded per-test times)")
+        print(
+            "SKIPPED-coverage-balancing: no recorded per-test times; balancing by file size alone",
+            file=sys.stderr,
+        )
     # A separate interpreter per shard: slipcover instruments the process it
     # starts, so in-process parallelism would not be measured.
     runs = []

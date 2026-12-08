@@ -3575,6 +3575,7 @@ unshare() {
         assert "warn-gcc" in doctor_line
         recipe = text.split("\nwarn-gcc:\n", 1)[1].split("\n\n", 1)[0]
         assert "sanitizer check" in recipe
+        assert "SKIPPED-gcc:" in recipe
 
     def test_doctor_covers_every_preflight(self) -> None:
         """``make doctor`` is the one-shot version of the per-target preflights.
@@ -5336,6 +5337,9 @@ class TestRequireExtras:
         monkeypatch.setattr(require_extras, "_satisfied", lambda modules: False)
         assert require_extras.main(["--soft"] if soft else []) == (0 if soft else 1)
         output = capsys.readouterr().out
+        # A soft (focused-run) miss exits 0 with tests skipped: name it
+        # SKIPPED-extras so a log grep finds the skip, not a bare WARNING.
+        assert ("SKIPPED-extras:" in output) == soft, output
         assert "'prove' extra" in output
         assert str(tmp_path) in output
 
@@ -5392,7 +5396,7 @@ class TestRequireExtras:
             assert not python3_calls.exists()
             assert not (tmp_path / ".venv").exists()
         else:
-            level = "WARNING" if target == "warn-test-extras" else "ERROR"
+            level = "SKIPPED-extras" if target == "warn-test-extras" else "ERROR"
             # make exits 2 when a recipe exits 1. warn-test-extras exits 0.
             assert result.returncode == (0 if target == "warn-test-extras" else 2), (
                 result.stdout + result.stderr
@@ -5524,7 +5528,8 @@ class TestRequireExtras:
             == 2
         )
         assert (
-            "WARNING: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'" in block
+            "SKIPPED-extras: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"
+            in block
         )
         assert block.count("extras, 'similarity' and 'm2c' groups cannot be checked.") == 3
         assert block.count("uv sync --locked --all-extras --group similarity --group m2c") == 3

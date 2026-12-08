@@ -171,7 +171,7 @@ class TestMissingExtrasWarning:
         for paths in ([], ["tests"], ["tests/"], ["tests/."], ["./tests"]):
             capsys.readouterr()
             _warn_missing_test_extras(self._config(paths))
-            assert "WARNING: full-suite pytest without" in capsys.readouterr().out, paths
+            assert "SKIPPED-tests: full-suite pytest without" in capsys.readouterr().out, paths
 
     def test_gated_single_file_names_its_skip(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

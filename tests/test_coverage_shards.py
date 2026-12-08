@@ -810,3 +810,71 @@ def test_main_prints_shards_in_completion_order_with_own_elapsed(
     assert out.index("--- shard 1") < out.index("--- shard 0")
     assert "shard 1 (1 files, 0.0s)" in out
     assert "shard 0 (1 files, 5.0s)" in out
+
+
+def test_main_names_missing_balancing_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Balancing by byte size alone (99-159 s shards in this tool's own
+    # history) is a degraded gate, not a full run: name the skip and its
+    # reason on stderr so a CI log grepping SKIPPED- finds it, instead of
+    # a plain status line that reads as the normal path. A partial record
+    # names the unmeasured files the same way.
+    import tools.coverage_shards as shards_mod
+
+    root = tmp_path
+    (root / "tests").mkdir()
+    for name in ("test_alpha.py", "test_beta.py"):
+        (root / "tests" / name).write_text("x = 1\n", encoding="utf-8")
+    out_dir = root / "build" / "coverage"
+    out_dir.mkdir(parents=True)
+    monkeypatch.setattr(shards_mod, "_project_root", lambda: root)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["coverage_shards.py", "--fail-under", "0", "--shards", "1", "--out-dir", str(out_dir)],
+    )
+    monkeypatch.setattr(
+        shards_mod,
+        "discover_test_files",
+        lambda _d: [root / "tests" / "test_alpha.py", root / "tests" / "test_beta.py"],
+    )
+
+    class _Proc:
+        returncode = 0
+
+        def wait(self) -> int:
+            return 0
+
+        def poll(self) -> int:
+            return 0
+
+    def fake_popen(command: list[str], **_kwargs: object) -> _Proc:
+        junit = next(arg for arg in command if arg.startswith("--junitxml="))
+        Path(junit.split("=", 1)[1]).write_text(
+            '<testsuites><testsuite><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
+            '<testcase classname="tests.test_beta" name="test_b" time="1"/></testsuite></testsuites>',
+            encoding="utf-8",
+        )
+        return _Proc()
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **k: type("R", (), {"returncode": 0})(),
+    )
+    assert shards_mod.main() == 0
+    captured = capsys.readouterr()
+    assert "SKIPPED-coverage-balancing:" in captured.err
+    assert "balancing by file size alone" in captured.err
+    monkeypatch.setattr(
+        shards_mod,
+        "recorded_weights",
+        lambda _root, _dir: {root / "tests" / "test_alpha.py": 3.0},
+    )
+    assert shards_mod.main() == 0
+    captured = capsys.readouterr()
+    assert "SKIPPED-coverage-balancing:" in captured.err
+    assert "missing for 1 file(s)" in captured.err
+    assert "balancing by recorded times for 1/2 files" in captured.out

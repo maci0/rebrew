@@ -314,9 +314,9 @@ def _warn_missing_test_extras(config: Any) -> None:
     )
     if _full_suite(config):
         print(
-            "WARNING: full-suite pytest without "
+            "SKIPPED-tests: full-suite pytest without "
             + ", ".join(label for _mod, label in missing)
-            + ": those tests skip, so a green run here is not CI coverage. "
+            + " (those tests skip, so a green run here is not CI coverage). "
             + fix
         )
         return

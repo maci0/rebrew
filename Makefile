@@ -517,7 +517,7 @@ warn-bun:
 warn-shellcheck:
 	@set -eu; \
 	if ! command -v shellcheck >/dev/null 2>&1; then \
-	  echo "WARNING: shellcheck not on PATH; the pre-commit shell hook skips itself locally."; \
+	  echo "SKIPPED-shellcheck: shellcheck not on PATH (pre-commit shell hook skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install shellcheck / pacman -S shellcheck / dnf install shellcheck"; \
 	fi
@@ -526,7 +526,7 @@ warn-shellcheck:
 warn-yamllint:
 	@set -eu; \
 	if ! command -v yamllint >/dev/null 2>&1; then \
-	  echo "WARNING: yamllint not on PATH; the pre-commit YAML hook skips itself locally."; \
+	  echo "SKIPPED-yaml: yamllint not on PATH (pre-commit YAML hook skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install yamllint / pacman -S yamllint / dnf install yamllint"; \
 	fi
@@ -536,7 +536,7 @@ warn-yamllint:
 warn-clang:
 	@set -eu; \
 	if ! command -v clang >/dev/null 2>&1; then \
-	  echo "WARNING: clang not on PATH; multi-arch tests (tests/test_multi_arch_p0.py) skip their fixture assemblies."; \
+	  echo "SKIPPED-clang: clang not on PATH (multi-arch fixture assemblies skip; tests/test_multi_arch_p0.py)"; \
 	  echo "Install it before running the full suite: apt install clang / pacman -S clang / dnf install clang"; \
 	fi
 
@@ -550,7 +550,7 @@ warn-clang-format:
 	  ;; \
 	*) \
 	if ! command -v clang-format >/dev/null 2>&1; then \
-	  echo "WARNING: clang-format not on PATH; the C format check skips itself locally."; \
+	  echo "SKIPPED-clang-format: clang-format not on PATH (C format check skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install clang-format / pacman -S clang-format / dnf install clang-format"; \
 	fi ;; \
@@ -567,7 +567,7 @@ warn-clang-tidy:
 	  ;; \
 	*) \
 	if ! command -v clang-tidy >/dev/null 2>&1; then \
-	  echo "WARNING: clang-tidy not on PATH; the C analysis check skips itself locally."; \
+	  echo "SKIPPED-clang-tidy: clang-tidy not on PATH (C analysis check skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install clang-tidy / pacman -S clang-tidy / dnf install clang-tools-extra"; \
 	fi ;; \
@@ -579,7 +579,7 @@ warn-clang-tidy:
 warn-gcc:
 	@set -eu; \
 	if ! command -v gcc >/dev/null 2>&1; then \
-	  echo "WARNING: gcc not on PATH; the C sanitizer check skips itself locally."; \
+	  echo "SKIPPED-gcc: gcc not on PATH (C sanitizer check skipped; CI installs it)"; \
 	  echo "CI installs it (build-essential), so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install gcc / pacman -S gcc / dnf install gcc"; \
 	fi
@@ -590,7 +590,7 @@ warn-gcc:
 warn-objconv:
 	@set -eu; \
 	if ! command -v objconv >/dev/null 2>&1 && [ ! -x tools/objconv/objconv ]; then \
-	  echo "WARNING: objconv not on PATH and no vendored tools/objconv/objconv; OMF-to-COFF tests (tests/test_parsers_relocs_full.py) skip."; \
+	  echo "SKIPPED-objconv: objconv not on PATH and no vendored tools/objconv/objconv (OMF-to-COFF tests skip; tests/test_parsers_relocs_full.py)"; \
 	  echo "Build it: clone github.com/gitGNU/objconv, then mkdir -p tools/objconv && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=\$$(git log -1 --pretty=%ct 2>/dev/null || echo 0) g++ -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection -ffile-prefix-map=\$$(pwd)=. -fdebug-prefix-map=\$$(pwd)=. -fno-ident -Wdate-time -Wl,--build-id=none <objconv-checkout>/src/objconv.cpp -o tools/objconv/objconv"; \
 	  echo "Or install objconv on PATH. See CONTRIBUTING.md prerequisites."; \
 	fi
@@ -599,7 +599,7 @@ warn-objconv:
 warn-biome:
 	@set -eu; \
 	if ! command -v biome >/dev/null 2>&1; then \
-	  echo "WARNING: biome not on PATH; the pre-commit biome hook skips itself locally."; \
+	  echo "SKIPPED-biome: biome not on PATH (dashboard-JS hook skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  make biome    # then eval the line it prints"; \
 	fi
@@ -794,7 +794,7 @@ warn-test-extras: ensure-uv
 	    SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	    uv run --frozen --no-sync python tools/require_extras.py --context=test --soft $(RESEMBL_DIR); \
 	else \
-	  echo "WARNING: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"; \
+	  echo "SKIPPED-extras: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"; \
 	  echo "extras, 'similarity' and 'm2c' groups cannot be checked."; \
 	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run."; \
 	fi
