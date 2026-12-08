@@ -439,6 +439,87 @@ class TestGAReplay:
 
         assert snapshots[0] == snapshots[1] == snapshots[2] == snapshots[3]
 
+    def test_threaded_pool_matches_serial_run_byte_for_byte(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``num_jobs > 1`` must replay the ``num_jobs=1`` run exactly.
+
+        The completion-order test above varies only the threaded runs
+        among themselves: a pool that collects in completion order, drops
+        the odd tail member, or scores a member twice would still agree
+        with itself while diverging from the serial run. Five members
+        (odd tail past four workers) with per-source fitness and a
+        reversed finish order; result, population, RNG state, best.c and
+        checkpoint bytes must match the serial run, the threaded run must
+        compile exactly the serial run's sources, and it must really use
+        worker threads (else it compares the serial path with itself).
+        """
+        from rebrew.matcher import BuildResult
+
+        population = [f"int f(void) {{ return {i}; }}" for i in range(5)]
+        snapshots: list[tuple[Any, ...]] = []
+        serial_compiled: list[str] = []
+        for jobs in (1, 4):
+            ga = _make_ga(tmp_path / f"jobs{jobs}", num_jobs=jobs, num_generations=5, pop_size=5)
+            ga.population = list(population)
+            compiled: list[str] = []
+            worker_threads: set[int] = set()
+            lock = threading.Lock()
+            main_thread = threading.get_ident()
+
+            def _compile(
+                src: str,
+                _compiled: list[str] = compiled,
+                _lock: threading.Lock = lock,
+                _threads: set[int] = worker_threads,
+            ) -> BuildResult:
+                with _lock:
+                    _compiled.append(src)
+                    _threads.add(threading.get_ident())
+                # Later seed members finish first: completion != submission.
+                # Mutated sources carry no seed index; hash them to a lane.
+                tail = src.removeprefix("int f(void) { return ").removesuffix("; }")
+                idx = int(tail) if tail.isdigit() else sum(src.encode()) % len(population)
+                time.sleep(max(0, len(population) - 1 - idx) * 0.002)
+                # Fitness stays above the exact threshold on every lane, so
+                # all five generations run; idx orders the best member.
+                return BuildResult(ok=True, obj_bytes=b"\x90", fitness=100.0 + float(idx))
+
+            monkeypatch.setattr(ga, "compile_source", _compile)
+            with ga:
+                result = ga.run()
+                # Checkpoint bytes minus args_hash: it folds num_jobs by
+                # design, so it differs between the two runs legitimately;
+                # every search field must still match byte for byte.
+                import json as _json
+
+                ckpt = _json.loads((ga.out_dir / "checkpoints" / "_f.json").read_text())
+                ckpt.pop("args_hash", None)
+                snapshots.append(
+                    (
+                        result,
+                        list(ga.population),
+                        ga.rng.getstate(),
+                        (ga.out_dir / "best.c").read_bytes(),
+                        _json.dumps(ckpt, sort_keys=True).encode(),
+                    )
+                )
+            if jobs == 1:
+                serial_compiled = list(compiled)
+            if jobs > 1:
+                assert worker_threads - {main_thread}, "threaded run used no worker threads"
+                # The fitness memo dedupes repeat elites, so the threaded
+                # run compiles exactly the serial run's sources, in count:
+                # a dropped or doubled submission breaks the count.
+                assert len(compiled) == len(serial_compiled)
+                assert sorted(compiled) == sorted(serial_compiled)
+                assert snapshots[1] == snapshots[0]
+
+        # Sanity: the serial run really wrote artifacts (else both snapshots trivial).
+        assert snapshots[0][0] is not None
+        assert snapshots[0][3]
+        assert snapshots[0][4]
+
 
 class TestGAVirtualClockReplay:
     """``run(clock=)`` is the whole time budget seam: a replay driven by a
