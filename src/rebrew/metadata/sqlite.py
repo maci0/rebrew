@@ -652,13 +652,9 @@ def _is_migratable_legacy(location: Path) -> bool:
         with contextlib.closing(
             sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
         ) as connection:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version != 1:
-                return False
-            row = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-            ).fetchone()
-            return row is not None and " ".join(str(row[0]).split()) == _LEGACY_DDL
+            return connection.execute("PRAGMA user_version").fetchone()[0] == 1 and (
+                _table_ddl_matches(connection, _LEGACY_DDL)
+            )
     except sqlite3.Error as exc:
         logger.warning("metadata schema probe failed for %s (legacy): %s", location, exc)
         return False
@@ -666,27 +662,15 @@ def _is_migratable_legacy(location: Path) -> bool:
 
 def _is_upgradable_v2(location: Path) -> bool:
     """Whether *location* is a schema-v2 database eligible for the index upgrade."""
-    try:
-        with contextlib.closing(
-            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
-        ) as connection:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version != 2:
-                return False
-            row = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-            ).fetchone()
-            if row is None or " ".join(str(row[0]).split()) != _V3_DDL:
-                return False
-            extra = connection.execute(
-                "SELECT type, name FROM sqlite_master "
-                "WHERE substr(name, 1, 7) != 'sqlite_' AND NOT (type='table' AND name='metadata_documents') "
-                "AND NOT (type='index' AND name='sqlite_autoindex_metadata_documents_1')"
-            ).fetchall()
-            return not extra
-    except sqlite3.Error as exc:
-        logger.warning("metadata schema probe failed for %s (v2): %s", location, exc)
-        return False
+    return _has_upgradable_schema(
+        location,
+        2,
+        _V3_DDL,
+        allowed={
+            ("table", "metadata_documents"),
+            ("index", "sqlite_autoindex_metadata_documents_1"),
+        },
+    )
 
 
 class MetadataStorageError(RebrewError, ValueError):
@@ -1276,11 +1260,7 @@ class SqliteStore:
                         connection.execute(_SHA256_TRIGGER_DDL)
                         connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
                     elif version == 1:
-                        row = connection.execute(
-                            "SELECT sql FROM sqlite_master WHERE type='table' "
-                            "AND name='metadata_documents'"
-                        ).fetchone()
-                        if row is None or " ".join(str(row[0]).split()) != _LEGACY_DDL:
+                        if not _table_ddl_matches(connection, _LEGACY_DDL):
                             raise MetadataStorageError(
                                 f"{self.location}: unsupported metadata schema {version}"
                             )
