@@ -246,6 +246,9 @@ class TestSerializationRoundTrip:
     def test_every_public_error_class_round_trips(self) -> None:
         import rebrew.errors as err_mod
 
+        # Non-vacuity: an emptied _LAZY_ERRORS passed the loop without
+        # round-tripping a single error class.
+        assert err_mod._LAZY_ERRORS, "_LAZY_ERRORS is empty"
         for name in err_mod._LAZY_ERRORS:
             cls = getattr(err_mod, name)
             original = cls("boom", **_REQUIRED_KEYWORDS.get(name, {}))

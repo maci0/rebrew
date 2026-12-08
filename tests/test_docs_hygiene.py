@@ -434,7 +434,11 @@ def test_every_component_main_has_callback_decorator() -> None:
     """Built-in components expose an entry point or declare Typer commands."""
     from rebrew.app.main import cli_components
 
-    for component in cli_components()[0]:
+    components = cli_components()[0]
+    # Non-vacuity: with no builtin components the loop (and its decorator
+    # check) never ran, so a broken registry passed silently.
+    assert any(c.origin == "builtin" for c in components), "no builtin components"
+    for component in components:
         if component.origin != "builtin":
             continue
         mod_file = component.module.removeprefix("rebrew.").replace(".", "/")
@@ -485,6 +489,9 @@ def test_every_component_module_resolves() -> None:
     """
     import importlib
 
+    # Non-vacuity: an emptied BUILTIN_COMPONENTS passed the loop without
+    # importing a single component module.
+    assert BUILTIN_COMPONENTS, "BUILTIN_COMPONENTS is empty"
     for component in BUILTIN_COMPONENTS:
         mod = importlib.import_module(component.module)
         if component.is_group:

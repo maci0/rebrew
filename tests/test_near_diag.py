@@ -552,6 +552,11 @@ class TestMutationSuggestions:
         from rebrew.matcher.mutator import ALL_MUTATIONS
 
         defined = {fn.__name__ for fn in ALL_MUTATIONS}
+        # Non-vacuity: an emptied MUTATION_SUGGESTIONS (or all-empty ops)
+        # made both loops pass without checking a single operator.
+        assert defined, "ALL_MUTATIONS is empty"
+        suggested = [op for ops in MUTATION_SUGGESTIONS.values() for op in ops]
+        assert suggested, "MUTATION_SUGGESTIONS names no operators"
         for category, ops in MUTATION_SUGGESTIONS.items():
             for op in ops:
                 assert op in defined, f"{op} (for {category}) not in ALL_MUTATIONS"

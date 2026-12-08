@@ -155,6 +155,9 @@ class TestAllMutations:
         assert all(n.startswith("mut_") for n in names)
 
     def test_all_callable(self) -> None:
+        # Non-vacuity: an emptied ALL_MUTATIONS passed the loop unchecked
+        # (test_list_is_populated pins the count, this pins every entry).
+        assert ALL_MUTATIONS, "ALL_MUTATIONS is empty"
         for m in ALL_MUTATIONS:
             assert callable(m), f"{m} is not callable"
 
@@ -166,6 +169,9 @@ class TestAllMutations:
         return None if it can't apply).
         """
         failures: list[str] = []
+        # Non-vacuity: an emptied ALL_MUTATIONS left `failures` empty and
+        # the final assert passed without running any mutation.
+        assert ALL_MUTATIONS, "ALL_MUTATIONS is empty"
         for m in ALL_MUTATIONS:
             try:
                 result = m(FULL_SOURCE, random.Random(42))

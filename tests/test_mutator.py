@@ -745,12 +745,17 @@ class TestPopulationDiversity:
 
 class TestCrossover:
     def test_basic(self) -> None:
-        p1 = "int f(int a) {\n  a = 1;\n  return a;\n}"
-        p2 = "int f(int a) {\n  a = 2;\n  return a;\n}"
-        child = crossover(p1, p2, _rng())
-        assert "int" in child
-        assert "return" in child
-        assert "f(" in child
+        # Shared middle lines give an interior cut: a hybrid takes the head
+        # from p1 and the tail from p2. Substring checks (`"int" in child`)
+        # hold for either parent unchanged; membership in {p1, p2, hybrid}
+        # plus the hybrid actually occurring over fixed seeds does not.
+        p1 = "int f(int a) {\n  a = 1;\n  c1();\n  c2();\n  t = 1;\n  return a;\n}"
+        p2 = "int f(int a) {\n  a = 2;\n  c1();\n  c2();\n  t = 2;\n  return a;\n}"
+        hybrid = "int f(int a) {\n  a = 1;\n  c1();\n  c2();\n  t = 2;\n  return a;\n}"
+        children = {crossover(p1, p2, random.Random(seed)) for seed in range(20)}
+        assert children <= {p1, p2, hybrid}, children
+        assert hybrid in children, children
+        assert all(quick_validate(child) for child in children)
 
     def test_empty_parent(self) -> None:
         result = crossover("", "int f() { return 1; }", _rng())
@@ -1284,9 +1289,10 @@ class TestWhileToFor:
     def test_basic(self) -> None:
         src = "while (i < n) {\n    x = x + 1;\n}"
         result = mut_while_to_for(src, _rng())
-        assert result is not None
-        assert "for" in result
-        assert "i < n" in result
+        # Exact: `"for" in result` passed on the unchanged input's sibling
+        # text and `"i < n" in result` on the input itself — a mutant that
+        # returned src unchanged would pass both.
+        assert result == "for (; i < n; ) {\n    x = x + 1;\n}"
 
     def test_no_match(self) -> None:
         assert mut_while_to_for("x = 1;", _rng()) is None
@@ -1302,10 +1308,9 @@ class TestIfToTernary:
     def test_basic(self) -> None:
         src = "if (flag)\n    x = 1;\nelse\n    x = 0;"
         result = mut_if_to_ternary(src, _rng())
-        assert result is not None
-        assert "?" in result
-        assert ":" in result
-        assert "x =" in result
+        # Exact: `":" in result` / `"x =" in result` hold on the input
+        # itself; only the ternary shape proves the conversion ran.
+        assert result == "x = (flag) ? 1 : 0;"
 
     def test_no_match(self) -> None:
         # Different variables on each side — shouldn't match
@@ -1316,11 +1321,9 @@ class TestTernaryToIf:
     def test_basic(self) -> None:
         src = "x = (flag) ? 1 : 0;"
         result = mut_ternary_to_if(src, _rng())
-        assert result is not None
-        assert "if" in result
-        assert "else" in result
-        assert "x = 1;" in result
-        assert "x = 0;" in result
+        # Exact: `x = 1;`/`x = 0;` substrings alone would pass for a mutant
+        # emitting `if (flag) x = 1; else x = 1;` (wrong false branch).
+        assert result == "if ((flag))\n        x = 1;\n    else\n        x = 0;"
 
     def test_no_match(self) -> None:
         assert mut_ternary_to_if("x = 42;", _rng()) is None
@@ -1413,12 +1416,12 @@ class TestGuardClause:
     def test_basic(self) -> None:
         src = "int f() {\n    if (x) {\n        y = 1;\n        return 1;\n    }\n    return 0;\n}"
         result = mut_guard_clause(src, _rng())
-        assert result is not None
-        # Seeded form is if (!(x)); `!x` alone would also match a mutant
-        # that negates without parenthesizing a compound condition.
-        assert "if (!(x))" in result, result
-        assert "return 0;" in result
-        assert "return 1;" in result
+        # Exact: `return 0;`/`return 1;` in result holds on the input too;
+        # a mutant negating the condition without hoisting the early return
+        # (inverted semantics) would pass the substring checks.
+        assert result == ("int f() {\n    if (!(x)) return 0;\n    y = 1;\n    return 1;\n}"), (
+            result
+        )
 
     def test_no_match(self) -> None:
         assert mut_guard_clause("x = 1;", _rng()) is None
@@ -1540,9 +1543,9 @@ class TestNegateCondition:
     def test_remove_negation(self) -> None:
         src = "if (!(a > b)) {}"
         result = mut_negate_condition(src, _rng())
-        assert result is not None
-        assert "a > b" in result
-        assert "!(" not in result
+        # Exact: `"a > b" in result` also holds on the input; a mutant that
+        # returned src minus only the `!(` opener would pass both checks.
+        assert result == "if (a > b) {}"
 
     def test_no_match(self) -> None:
         assert mut_negate_condition("x = 1;", _rng()) is None

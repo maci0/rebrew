@@ -1347,6 +1347,9 @@ class TestCliAllExports:
         import rebrew.cli as cli_mod
 
         assert hasattr(cli_mod, "__all__")
+        # Non-vacuity: an emptied __all__ passed the loop without checking
+        # a single export.
+        assert cli_mod.__all__, "rebrew.cli.__all__ is empty"
         for sym in cli_mod.__all__:
             assert hasattr(cli_mod, sym), f"{sym} in __all__ but not in rebrew.cli"
 

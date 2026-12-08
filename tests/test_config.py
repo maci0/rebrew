@@ -2290,8 +2290,12 @@ class TestConfigPublicExports:
 
         required = {"ProjectConfig", "find_root", "load_config", "validate_http_url"}
         assert required <= set(config.__all__)
+        # `getattr(...) is not None` alone also passes for a name only a
+        # lazy module __getattr__ fabricates; requiring the name in the
+        # module dict pins a real attribute.
         for name in config.__all__:
             assert getattr(config, name, None) is not None, name
+            assert name in vars(config), f"{name} in __all__ but not a module attribute"
 
     def test_star_import_excludes_stdlib(self) -> None:
         ns: dict[str, object] = {}
