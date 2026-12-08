@@ -10,6 +10,14 @@
 # from pyproject.toml, on every attempt.
 set -euo pipefail
 
+# Never let rustup fetch a toolchain mid-sync: `uv sync` builds
+# python-flirt from its sdist with cargo, and the rustup proxy otherwise
+# auto-installs whatever rust-toolchain.toml names (a network fetch the
+# lockfile does not cover) instead of failing fast when the pin from
+# tools/ci_install_rust.sh / `make rust` is absent. Real cargo ignores
+# the variable, so distro toolchains are unaffected.
+export RUSTUP_AUTO_INSTALL=0
+
 # Same policy as tools/ci_apt_install.sh and tools/ci_clone_resembl.sh, which
 # state the same two values; tests/test_ci_pins.py holds them equal.
 MAX_ATTEMPTS=3
