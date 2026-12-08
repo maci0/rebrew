@@ -2216,16 +2216,28 @@ def project_report(
         cfg = load_config(root, target=name) if include_source else None
         resolved_root = root.resolve() if include_source else root
 
+        # Many rows name the same file; resolve()+is_file() per row repeats
+        # the same stats. Memoize the resolved relative spelling per value.
+        _resolved_files: dict[str, str | None] = {}
+
         def source_path(
             row: Any,
             source_dir: Path = cfg.reversed_dir if cfg else root,
             project_root: Path = resolved_root,
+            resolved_files: dict[str, str | None] = _resolved_files,
         ) -> str:
             paths: set[str] = set()
             for value in row.files:
-                path = (source_dir / value).resolve()
-                if path.is_relative_to(project_root) and path.is_file():
-                    paths.add(path.relative_to(project_root).as_posix())
+                if value not in resolved_files:
+                    path = (source_dir / value).resolve()
+                    resolved_files[value] = (
+                        path.relative_to(project_root).as_posix()
+                        if path.is_relative_to(project_root) and path.is_file()
+                        else None
+                    )
+                resolved = resolved_files[value]
+                if resolved is not None:
+                    paths.add(resolved)
             return next(iter(paths)) if len(paths) == 1 else ""
 
         binary = target_binary(root, entry) if entry else None

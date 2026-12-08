@@ -198,6 +198,7 @@ def contract_contexts(
     include_cfg_cache: dict[
         tuple[Path, str | None, str], tuple[bool, tuple[str, ...], str | None]
     ] = {}
+    resolved_cache: dict[Path, Path] = {}
     with batch_override_scope():
         for source in sources:
             # One read serves the race guard; read_source_bytes_text also
@@ -292,7 +293,13 @@ def contract_contexts(
                         }
                     )
             for path in sorted({source, *headers}):
-                contexts.setdefault(path.resolve(), set()).add(source)
+                # Headers repeat across every source that includes them;
+                # resolve() stats each component, so memoize per path.
+                resolved = resolved_cache.get(path)
+                if resolved is None:
+                    resolved = path.resolve()
+                    resolved_cache[path] = resolved
+                contexts.setdefault(resolved, set()).add(source)
     return contexts, unknown
 
 

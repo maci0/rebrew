@@ -2551,10 +2551,14 @@ def scope_entries(
         # Path-aware containment: a raw string prefix also matched sibling
         # directories (`game_dll_extra` under `game_dll`) and broke on a root
         # with `..` in it; resolve both sides and compare real paths.
+        # The base resolves once, not once per entry: resolve() stats every
+        # component, so per-entry base resolution was O(entries × depth)
+        # identical syscalls.
+        reversed_root = Path(cfg.reversed_dir).resolve()
         unique_entries = [
             e
             for e in unique_entries
-            if (Path(cfg.reversed_dir) / e.filepath).resolve().is_relative_to(batch_root)
+            if (reversed_root / e.filepath).resolve().is_relative_to(batch_root)
         ]
     if origin_filter:
         want = preset_module_key(origin_filter)
@@ -2568,8 +2572,9 @@ def scope_entries(
             # reversed dir (foo.c) — whichever names an existing file.
             root_hit = (Path(cfg.root) / raw).resolve()
             target = root_hit if root_hit.is_file() else (Path(cfg.reversed_dir) / raw).resolve()
+        reversed_root = Path(cfg.reversed_dir).resolve()
         unique_entries = [
-            e for e in unique_entries if (Path(cfg.reversed_dir) / e.filepath).resolve() == target
+            e for e in unique_entries if (reversed_root / e.filepath).resolve() == target
         ]
     if not unique_entries and (batch_dir or origin_filter or batch_file):
         # A scope filter that matched nothing (a mistyped --dir or --module)

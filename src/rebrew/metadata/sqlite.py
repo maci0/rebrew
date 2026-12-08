@@ -2259,8 +2259,19 @@ def extra_durable_sources(root: Path) -> list[Path]:
             sources.append(candidate)
     targets_dir = root / _VERIFY_TARGETS_REL
     if targets_dir.is_dir():
-        sources.extend(sorted(p for p in targets_dir.rglob("verify_cache.toml") if _kept(p)))
-        sources.extend(sorted(p for p in targets_dir.rglob("verify_baseline.toml") if _kept(p)))
+        # One walk collects all four carried names; four rglob passes each
+        # re-walked the whole per-target tree. Bucket order below matches
+        # the former per-pattern extends.
+        carried: dict[str, list[Path]] = {
+            "verify_cache.toml": [],
+            "verify_baseline.toml": [],
+            "verify_cache.json": [],
+            "verify_baseline.toml.json": [],
+        }
+        for p in targets_dir.rglob("*"):
+            bucket = carried.get(p.name)
+            if bucket is not None and _kept(p):
+                bucket.append(p)
         # The per-target JSON sidecar of a carried verify cache rides with
         # it, exactly as the root sidecar does below; leaving it behind
         # costs a re-parse, never a wrong verdict.  The baseline has no
@@ -2268,10 +2279,8 @@ def extra_durable_sources(root: Path) -> list[Path]:
         # same way (below), so a stray beside a carried baseline rides
         # too — a cleared-but-never-restored sidecar would silently
         # lose bytes a manual copy kept.
-        sources.extend(sorted(p for p in targets_dir.rglob("verify_cache.json") if _kept(p)))
-        sources.extend(
-            sorted(p for p in targets_dir.rglob("verify_baseline.toml.json") if _kept(p))
-        )
+        for bucket in carried.values():
+            sources.extend(sorted(bucket))
     ghidra_state = root / _GHIDRA_SYNC_STATE_REL
     if _kept(ghidra_state):
         sources.append(ghidra_state)
