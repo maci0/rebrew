@@ -174,15 +174,19 @@ def order_sources(
         target_key = (
             preset_module_key(target_module_name) if target_module_name is not None else None
         )
-        for f, anns in iter_source_bindings(
-            need_va,
-            metadata_dir=metadata_dir,
-            inventory_only=True,
-            function_entries=function_entries,
-        ):
+        # Only files with at least one binding are yielded; the rest stay unknown.
+        bindings = dict(
+            iter_source_bindings(
+                need_va,
+                metadata_dir=metadata_dir,
+                inventory_only=True,
+                function_entries=function_entries,
+            )
+        )
+        for f in need_va:
             vas = [
                 ann.va
-                for ann in anns
+                for ann in bindings.get(f, ())
                 if ann.kind in FUNCTION_KINDS
                 and (target_key is None or preset_module_key(ann.module) == target_key)
             ]
