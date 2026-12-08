@@ -94,6 +94,14 @@ def validate_binding_history(value: Any) -> list[dict[str, Any]]:
     return copy.deepcopy(checked)
 
 
+def _resolved_root(resolved_roots: dict[Path, Path], root: Path) -> Path:
+    hit = resolved_roots.get(root)
+    if hit is None:
+        hit = root.resolve()
+        resolved_roots[root] = hit
+    return hit
+
+
 def retired_binding(entry: dict[str, Any], validated: list[dict[str, Any]] | None = None) -> bool:
     """Whether the last explicit identity change retired this native row.
 
@@ -285,17 +293,10 @@ def historical_source_anchor(
     # for every history event (and every anchor sharing this entry).
     resolved_roots: dict[Path, Path] = {}
 
-    def _root_root(root: Path) -> Path:
-        hit = resolved_roots.get(root)
-        if hit is None:
-            hit = root.resolve()
-            resolved_roots[root] = hit
-        return hit
-
     current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
     if (
         entry.get("file")
-        and (_root_root(current_root) / entry["file"]).resolve() == path
+        and (_resolved_root(resolved_roots, current_root) / entry["file"]).resolve() == path
         and entry.get("name") == name
     ):
         return False
@@ -305,7 +306,7 @@ def historical_source_anchor(
         if (
             previous.get("file")
             and (not previous.get("name") or previous.get("name") == name)
-            and (_root_root(root) / previous["file"]).resolve() == path
+            and (_resolved_root(resolved_roots, root) / previous["file"]).resolve() == path
         ):
             return True
     return False
@@ -337,16 +338,13 @@ def retired_source_elsewhere(
     # for every history event (and every anchor sharing this entry).
     resolved_roots: dict[Path, Path] = {}
 
-    def _root_root(root: Path) -> Path:
-        hit = resolved_roots.get(root)
-        if hit is None:
-            hit = root.resolve()
-            resolved_roots[root] = hit
-        return hit
-
     current_file = str(entry.get("file") or "")
     current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
-    current_path = (_root_root(current_root) / current_file).resolve() if current_file else None
+    current_path = (
+        (_resolved_root(resolved_roots, current_root) / current_file).resolve()
+        if current_file
+        else None
+    )
     resolved_filepath = filepath.resolve()
     if current_path == resolved_filepath and entry.get("name") == name:
         return False
@@ -360,7 +358,7 @@ def retired_source_elsewhere(
         if not previous_file:
             continue
         root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
-        previous_path = (_root_root(root) / previous_file).resolve()
+        previous_path = (_resolved_root(resolved_roots, root) / previous_file).resolve()
         if previous_path == resolved_filepath:
             continue
         return True

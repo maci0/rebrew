@@ -23,7 +23,6 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
-    option_default,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -129,18 +128,16 @@ def main(
     selected_fields = select_output_fields(
         fields, ("symbol", "expected", "actual", "delta"), json_mode=json_output
     )
-    limit = require_non_negative(option_default(limit, 15), "--limit", json_mode=json_output)
-    offset = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit = require_non_negative(limit, "--limit", json_mode=json_output)
+    offset = require_non_negative(offset, "--offset", json_mode=json_output)
     cfg = require_config(target=target, json_mode=json_output)
     root = Path(cfg.root)
-    data_metadata = option_default(data_metadata, None)
     if data_metadata is None:
         metadata = Path(cfg.metadata_dir) / "rebrew-data.toml"
     else:
         metadata = data_metadata if data_metadata.is_absolute() else root / data_metadata
     if not metadata_store(metadata).exists():
         error_exit(f"data metadata not found: {metadata}", json_mode=json_output)
-    built = option_default(built, None)
     if built is None:
         # The ACTIVE target's build output — one project serves several
         # binaries and each keeps its own build/<target> file.
@@ -295,8 +292,8 @@ def _shift_report(
         return None
     from rebrew.cli import parse_va
 
-    step = require_non_negative(option_default(step, 8), "--shift-step", json_mode=json_output)
-    shifts = require_non_negative(option_default(shifts, 4), "--shifts", json_mode=json_output)
+    step = require_non_negative(step, "--shift-step", json_mode=json_output)
+    shifts = require_non_negative(shifts, "--shifts", json_mode=json_output)
     if step < 1 or shifts < 1:
         error_exit("--shift-step and --shifts must be positive", json_mode=json_output)
     cut_va = parse_va(cut, json_mode=json_output)
