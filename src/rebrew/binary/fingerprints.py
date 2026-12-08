@@ -26,6 +26,7 @@ lazy import importlib.util
 lazy import math
 lazy import struct
 lazy import zlib
+lazy from collections import Counter
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 lazy from typing import Any, cast
@@ -358,7 +359,9 @@ def _shannon_entropy(data: bytes) -> float:
             probs = nonzero / float(total)
             value = float(-np.sum(probs * np.log2(probs)))
             return min(8.0, max(0.0, value)) + 0.0 if value else 0.0
-        counts = [data.count(b) for b in range(256)]
+        # No numpy: one ``Counter`` pass (C-accelerated counting) instead of
+        # rescanning the section 256 times, once per byte value.
+        counts = Counter(data).values()
     entropy = 0.0
     for count in counts:
         if count:

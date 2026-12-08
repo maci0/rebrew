@@ -12,6 +12,7 @@ lazy import tempfile
 lazy from collections.abc import Iterable
 lazy from typing import Any
 
+from rebrew.config.constants import DEFAULT_ADDRESS_COMMENT_REGEX
 from rebrew.errors import RebrewError
 from rebrew.ops.core import (
     APPLY_METADATA_FILE,
@@ -294,6 +295,8 @@ def verify_candidate(config: WorkerConfig, req: VerifyRequest) -> dict[str, Any]
 #: The largest candidate text, in UTF-8 bytes, a verification or an apply compiles.
 CANDIDATE_MAX_BYTES = 2_000_000
 
+_DEFAULT_ANCHOR_BODY_RE = re.compile(DEFAULT_ADDRESS_COMMENT_REGEX)
+
 
 #: The function registry of a TOML project. A SQLite project's registry is its
 #: ``rebrew-metadata.sqlite3`` store; an applied candidate returns its source and
@@ -315,7 +318,7 @@ def apply_candidate(config: WorkerConfig, req: ApplyCandidateRequest) -> dict[st
 def _candidate_with_anchor(candidate: str, module: str, va: int) -> str:
     """Keep the retained identity immediately above the candidate's definition."""
     from rebrew.c_syntax.parser import comment_nodes, find_c_function_definitions, parse_c_source
-    from rebrew.config import ADDRESS_COMMENT_BODY_MAX_CHARS, DEFAULT_ADDRESS_COMMENT_REGEX
+    from rebrew.config import ADDRESS_COMMENT_BODY_MAX_CHARS
     from rebrew.metadata.anchors import address_comment, comment_body
 
     tree, raw = parse_c_source(candidate)
@@ -327,7 +330,7 @@ def _candidate_with_anchor(candidate: str, module: str, va: int) -> str:
             continue
         if len(body) > ADDRESS_COMMENT_BODY_MAX_CHARS:
             raise address_comment_refused("invalid candidate ADDRESS comment")
-        match = re.fullmatch(DEFAULT_ADDRESS_COMMENT_REGEX, body)
+        match = _DEFAULT_ANCHOR_BODY_RE.fullmatch(body)
         if match is None:
             raise address_comment_refused("invalid candidate ADDRESS comment")
         if int(match["va"], 16) != va:

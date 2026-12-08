@@ -330,6 +330,31 @@ class TestShannonEntropy:
             want = round(-sum((c / total) * math.log2(c / total) for c in counts.values()), 4)
             assert round(_shannon_entropy(data), 4) == want, total
 
+    def test_no_numpy_fallback_matches_scalar_reference(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # >=512B with numpy unavailable takes the Counter lane.
+        import math
+        import random
+        from collections import Counter
+
+        import rebrew.binary.fingerprints as fingerprints
+        from rebrew.binary.fingerprints import _shannon_entropy
+
+        monkeypatch.setattr(fingerprints, "_NP_BINCOUNT_CHECKED", True)
+        monkeypatch.setattr(fingerprints, "_NP_MOD", None)
+        rng = random.Random(99)
+        for data in (
+            bytes(rng.randrange(256) for _ in range(4096)),
+            bytes(600),
+            bytes(range(256)) * 4,
+        ):
+            total = len(data)
+            want = round(
+                -sum((c / total) * math.log2(c / total) for c in Counter(data).values()), 4
+            )
+            assert round(_shannon_entropy(data), 4) == want, total
+
     def test_chunked_numpy_branch_matches_scalar_reference(self) -> None:
         # > _CHUNK_SIZE (1 MiB) takes the per-chunk bincount lanes; compare to
         # the scalar form lane-for-lane. The tail past the last full chunk

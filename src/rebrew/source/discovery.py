@@ -150,7 +150,10 @@ def scan_files(directory: Path | str) -> list[Path]:
         except OSError as exc:
             logger.warning("skipping unreadable source directory %s: %s", exc.filename, exc)
     if os.name == "posix":
-        return sorted(files, key=lambda p: os.fspath(p).split("/"))
+        # ``Path.parts`` is the same componentwise key ``fspath(p).split("/")``
+        # built, without a string + list allocation per file; every entry
+        # shares the walk root's prefix, so the anchor part compares equal.
+        return sorted(files, key=lambda p: p.parts)
     return sorted(files)
 
 

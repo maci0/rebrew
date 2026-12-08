@@ -83,6 +83,7 @@ _WORD_TOKEN_RE = re.compile(r"\b\w+\b")
 
 #: Word tokens in raw bytes.
 _WORD_TOKEN_BYTES_RE = re.compile(rb"\b\w+\b")
+_BYTES_WORD_RE = re.compile(rb"\w+")
 
 
 @lru_cache(maxsize=1024)
@@ -604,7 +605,7 @@ def _word_pattern(encoded: bytes) -> re.Pattern[bytes]:
 def _code_occurrences(parsed: _ParsedSource, name: str) -> int:
     """Whole-word occurrences of *name* outside comments and literals."""
     encoded = name.encode("utf-8", errors="surrogateescape")
-    if re.fullmatch(rb"\w+", encoded):
+    if _BYTES_WORD_RE.fullmatch(encoded):
         parsed.occurrence_queries += 1
         if parsed.code_counts is None and parsed.occurrence_queries >= 3:
             counts: dict[bytes, int] = {}
