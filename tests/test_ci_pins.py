@@ -60,6 +60,43 @@ def _makefile_prereqs(target: str) -> set[str]:
 _UV_PREFLIGHTS = {"ensure-uv", "warn-uv-version", "ensure-resembl", "warn-resembl"}
 
 
+def _pythonoptimize_mode(line: str) -> str | None:
+    """Mode a PYTHONOPTIMIZE assignment on *line* selects, CPython rules.
+
+    The interpreter reads the value with atoi: leading C whitespace
+    and one optional sign are skipped, then digits are consumed; the
+    flag is set (sys.flags.optimize nonzero) unless the value is empty
+    or consists solely of that prefix plus zeros with no trailing
+    character. Verified under the pinned interpreter: 00/+0/" 0" = 0,
+    yes/false/0junk/0.5/0x0/1/2/-1/"0 " = 1 (2 for 2). A shell
+    VAR= cmd assigns empty (standard). Returns "standard" /
+    "optimized" for the last assignment on the line (shell applies
+    left to right), else None. The old =[1-9] / =0 shapes read every
+    non-numeric spelling as standard, so an ambient PYTHONOPTIMIZE=yes
+    timed shipped code optimized unseen.
+    """
+    mode: str | None = None
+    for match in re.finditer(r"PYTHONOPTIMIZE\s*=\s*", line):
+        end = line.index("=", match.start()) + 1
+        if end < len(line) and line[end] in " \t":
+            mode = "standard"  # VAR= cmd: empty value
+            continue
+        tail = line[match.end() :]
+        if tail[:1] in (chr(34), chr(39)):
+            close = tail.find(tail[0], 1)
+            value = tail[1:] if close < 0 else tail[1:close]
+        else:
+            value = re.split(r"[\s\x27\x22;|&]", tail, maxsplit=1)[0]
+        text = value.lstrip(" \t\n\v\f\r")
+        if text[:1] in ("+", "-"):
+            text = text[1:]
+        standard = value == "" or (
+            text.isdigit() and set(text) == {"0"} and value[-1:] not in " \t\n\v\f\r"
+        )
+        mode = "standard" if standard else "optimized"
+    return mode
+
+
 def _makefile_uv_targets() -> set[str]:
     """Targets whose recipe actually executes ``uv``, read from the Makefile.
 
@@ -4895,7 +4932,7 @@ unshare() {
         # as a profiling command, so match the invocation shape only.
         recipe = re.compile(
             r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*"
-            r"\s+(?:-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer)"
+            r"\s+(?:-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer|profile)"
             r"|.*(?:bench_|cProfile|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|slipcover|\.venv/bin/rebrew|--benchmark))"
             r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?(?:python3?(?:\.\d+)*|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer)\s+"
             r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|slipcover|\.venv/bin/rebrew|--benchmark)"
@@ -4918,7 +4955,7 @@ unshare() {
             r"|`?perf\s+(?:stat|record)\b[^\n]*?\bon\s+`?rebrew\b"
             r"|`?perf\s+(?:stat|record)\s+-[A-Za-z]*r\s+\d+`?[^\n]*,\s*same\s+host:"
             r"|\bhyperfine\b[^`]*?(?:rebrew|python)"
-            r"|-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer)\b"
+            r"|-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer|profile)\b"
             # External sampling profilers and pytest benchmark runs
             # take the same figure with no runner refusal between
             # recipe and figure, so an ambient ``PYTHONOPTIMIZE=1``
@@ -4954,10 +4991,7 @@ unshare() {
         # A pin in any ``env`` chain slot (``env -u FOO -u PYTHONOPTIMIZE``,
         # ``env FOO=1 PYTHONOPTIMIZE=0``), any assignment position, or
         # inside hyperfine's quoted command (``"PYTHONOPTIMIZE=0 ...rebrew"``).
-        standard_pin = re.compile(
-            r"PYTHONOPTIMIZE\s*=\s*0\b|env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b"
-        )
-        optimized_assign = re.compile(r"PYTHONOPTIMIZE\s*=\s*[12]\b")
+        standard_pin = re.compile(r"env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b")
         offenders = []
         for path in surfaces:
             if not path.is_file():
@@ -4982,16 +5016,23 @@ unshare() {
             exported_standard = False
             for lineno, line in joined:
                 # A later optimized assignment replaces an earlier
-                # standard export for every recipe after it.
-                if re.search(r"^\s*export\b", line) and optimized_assign.search(line):
-                    exported_standard = False
+                # standard export for every recipe after it. The mode
+                # is CPython's (``_pythonoptimize_mode``): ``=yes`` /
+                # ``=0junk`` optimize just like ``=1``, and only a true
+                # standard value pins.
+                if re.search(r"^\s*export\b", line):
+                    if _pythonoptimize_mode(line) == "optimized":
+                        exported_standard = False
+                    elif _pythonoptimize_mode(line) == "standard":
+                        exported_standard = True
                 if recipe.search(line):
                     offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
                     continue
-                if re.search(r"^\s*export\b.*PYTHONOPTIMIZE\s*=\s*0\b", line):
-                    exported_standard = True
-                    continue
-                if timed.search(line) and not (standard_pin.search(line) or exported_standard):
+                if timed.search(line) and not (
+                    standard_pin.search(line)
+                    or _pythonoptimize_mode(line) == "standard"
+                    or exported_standard
+                ):
                     offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
         assert not offenders, "optimized-mode profiling recipes:\n" + "\n".join(offenders)
 
@@ -6418,7 +6459,14 @@ class TestBenchBuildModeGate:
         # ``python -O -m timeit``, a path/versioned interpreter, and a
         # ``uv run`` prefix all timed shipped code under -O while the
         # old ``python -m timeit``-only shape never matched them.
-        r"|\btimeit\b)"
+        r"|\btimeit\b"
+        # The stdlib ``profile`` tracer (``python -m profile``): same
+        # timing figure as ``cProfile`` with no runner refusal in
+        # between, so an optimized spelling timed shipped code while
+        # matching no closed name. Anchored to the invocation, never
+        # the bare word (docs prose names profilers without running
+        # one).
+        r"|-m\s+profile\b|\bprofile\s+-s\s+\S+\b)"
     )
     # Wrong-mode C compile spellings for a figure: the shipped helper
     # builds at ``-O2`` (``compiler/unshare.py``, ``c-optimized-check``),
@@ -6542,6 +6590,20 @@ class TestBenchBuildModeGate:
                     if not _modes or not _shipped or _modes[-1].start() != _shipped[-1].start():
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
+                    # Instrumentation changes the built code just as
+                    # much as -O: a timed -O2 compile carrying
+                    # sanitizers/coverage/profiling flags prices a
+                    # build nobody ships (shipped flags: -O2 + fortify
+                    # + hardening, compiler/unshare.py). -fsanitize=*
+                    # at any -O, -pg, --coverage/-fprofile-*,
+                    # -finstrument-functions, -ftest-coverage fail
+                    # closed; the plain shipped -O2 stays clean.
+                    if re.search(
+                        r"-fsanitize(?:=|\s|$)|--coverage\b|-fprofile\b|-ftest-coverage\b|-finstrument-functions\b|(?:^|[\s\"'])-pg(?=[\s\"']|$)",
+                        _seg,
+                    ):
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                        continue
                 continue
             # Explicit ``-O`` counts only in the command prefix before
             # the figure token: docs lines append explanatory prose
@@ -6604,9 +6666,12 @@ class TestBenchBuildModeGate:
                 ):
                     hits.append(f"{path}:{lineno}: {line.strip()}")
                     continue
-            assign = self._OPT_ASSIGN.search(line)
-            if assign is not None:
-                pin = self._STANDARD_PIN.search(line, assign.end())
+            # Any assignment CPython reads as optimized (not only
+            # =[1-9]: yes/false/0junk/... optimize too) fails unless a
+            # standard pin (env -u / =0-value / unset) follows it.
+            if _pythonoptimize_mode(line) == "optimized":
+                _last = line.rfind("PYTHONOPTIMIZE")
+                pin = self._STANDARD_PIN.search(line, _last + len("PYTHONOPTIMIZE"))
                 if pin is None:
                     hits.append(f"{path}:{lineno}: {line.strip()}")
         return hits
@@ -6874,6 +6939,54 @@ class TestBenchBuildModeGate:
             "perf stat -- make c-optimized-check\n"
             "make c-unoptimized-check\n"
             "make c-sanitizer-check\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 4, offenders
+
+    def test_offenders_catch_nonnumeric_pythonoptimize_and_stdlib_profile(
+        self, tmp_path: Path
+    ) -> None:
+        # CPython reads PYTHONOPTIMIZE with atoi: any non-empty value
+        # that is not exactly zeros (optional leading whitespace/sign,
+        # nothing trailing) optimizes. The old `=[1-9]` / `=0` shapes
+        # read `yes`/`false`/`0junk`/`0.5`/`0x0` as standard, so an
+        # ambient optimized assignment timed shipped code unseen.
+        # `00`/`+0`/`" 0"`/empty stay standard. The stdlib `-m profile`
+        # tracer takes the same figure with no runner refusal; an
+        # explicit `-O` before it must fail while the pinned form stays
+        # clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "PYTHONOPTIMIZE=yes python tools/bench_hotpaths.py\n"
+            "PYTHONOPTIMIZE=false python tools/bench_hotpaths.py\n"
+            "PYTHONOPTIMIZE=0junk python tools/bench_hotpaths.py\n"
+            "PYTHONOPTIMIZE=0.5 python tools/bench_hotpaths.py\n"
+            "PYTHONOPTIMIZE=0 python tools/bench_hotpaths.py\n"
+            "PYTHONOPTIMIZE=00 python tools/bench_hotpaths.py\n"
+            "PYTHONOPTIMIZE=+0 python tools/bench_hotpaths.py\n"
+            "python -O -m profile -o x.out y.py\n"
+            ".venv/bin/python -O -m profile y.py\n"
+            "env -u PYTHONOPTIMIZE python -m profile y.py\n"
+            "PYTHONOPTIMIZE=0 python -m profile y.py\n"
+            "python -m profile y.py\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 6, offenders
+
+    def test_offenders_catch_instrumented_shipped_mode_c_times(self, tmp_path: Path) -> None:
+        # Instrumentation changes the built code like -O does: a timed
+        # -O2 compile carrying sanitizers/coverage/-pg prices a build
+        # nobody ships (shipped helper flags: -O2 + fortify +
+        # hardening). The plain shipped -O2 compile stays clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time cc -O2 -fsanitize=address -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time cc -O2 --coverage -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time cc -O2 -pg -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "hyperfine 'cc -O2 -fsanitize=undefined src/rebrew/compiler/unshare_runner.c'\n"
+            "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n",
             encoding="utf-8",
         )
         offenders = self._offenders(probe)
