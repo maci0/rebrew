@@ -376,8 +376,9 @@ def remove_temp_dir(
     A container that has not released its mount yet makes the top-level
     dir non-removable ("Device or resource busy") even after its contents
     are gone; the short retry absorbs the unmount race so sandboxes do not
-    accumulate empty shells in their parent.  Raises :class:`OSError` when
-    the dir is still busy after *retries*.
+    accumulate empty shells in their parent.  Raises :class:`ValueError` when
+    *retries* is below 1, and :class:`OSError` when the dir is still busy
+    after *retries* attempts.
 
     *sleep* is the retry gap's only time source, the same seam
     :func:`rebrew.compiler.recompile_client.compile_source` takes: inject a stepper to

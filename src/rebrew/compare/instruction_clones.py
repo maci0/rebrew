@@ -262,6 +262,7 @@ def cluster_units(units: list[FunctionUnit], min_size: int = 2) -> list[Duplicat
 
     Groups smaller than *min_size* are dropped; the rest are ordered by size
     (largest first) then by lowest member VA, so the output is deterministic.
+    Raises :class:`ValueError` when *min_size* is below 2.
     """
     if min_size < 2:
         raise ValueError(f"min_size must be at least 2, got {min_size}")

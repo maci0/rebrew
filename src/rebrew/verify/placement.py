@@ -54,7 +54,8 @@ def data_shift_scores(
     """Matching bytes after each candidate shift of *built* against *reference*.
 
     A size edit moves every byte after its cut. Score each shift on the tail
-    and let the caller decide whether shift 0 already wins.
+    and let the caller decide whether shift 0 already wins. Raises
+    :class:`ValueError` when *step* is not positive.
     """
     if step < 1:
         raise ValueError("step must be positive")

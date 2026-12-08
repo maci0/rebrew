@@ -2176,7 +2176,9 @@ def converge_layout(
     hold a config should pass ``config.target_name``; the backstop read of
     ``rebrew-project.toml`` is only for direct (test/helper) callers.
 
-    Returns per-round pad adjustments.
+    Returns per-round pad adjustments. Raises :class:`ValueError` when
+    *rounds* is below 1 and :class:`FileNotFoundError` when the built binary
+    is missing.
     """
     if rounds < 1:
         raise ValueError(f"rounds must be at least 1, got {rounds}")
