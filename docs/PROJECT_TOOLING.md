@@ -2,7 +2,8 @@
 
 The October 2026 audit covered Guild, Holidaydecomp, and `rebrew-test-projects`
 using sibling `rebrew`, `recoverage`, and `recompile-toolchains` under
-`relumea/repos`. This ledger includes Guild's December 6.97.1 migration.
+`relumea/repos`. `Holiday` paths below are in the Holidaydecomp checkout,
+not this repo's `tools/`. This ledger includes Guild's December 6.97.1 migration.
 Keep project-specific reconstruction facts and acceptance checks in their
 projects, and reusable operations in Rebrew. See [Guild findings](IDEAS-GUILD.md)
 for follow-up.
