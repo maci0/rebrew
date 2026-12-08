@@ -95,6 +95,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_normalize_sdist.py",
         "test_onboarding.py",
         "test_order_sources.py",
+        "test_ops.py",
         "test_orphans.py",
         "test_pe_symbols.py",
         "test_probe.py",

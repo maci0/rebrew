@@ -552,6 +552,7 @@ files = [
     "tests/test_normalize_sdist.py",
     "tests/test_onboarding.py",
     "tests/test_order_sources.py",
+    "tests/test_ops.py",
     "tests/test_orphans.py",
     "tests/test_pe_symbols.py",
     "tests/test_postlink.py",
