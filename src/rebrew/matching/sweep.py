@@ -448,6 +448,9 @@ def run_single_flag_sweep(
         # and its pointer size (16-bit targets carry 2-byte reloc slots).
         sim_cs_arch, sim_cs_mode = capstone_target_config(p.cfg)
         sim_ptr_size = getattr(p.cfg, "pointer_size", 4)
+        reloc_widths = {
+            rec.offset: rec.width for rec in (getattr(res, "typed_relocs", None) or []) if rec.width
+        } or None
         sim_res = structural_similarity(
             p.target_bytes,
             obj_bytes,
@@ -455,6 +458,7 @@ def run_single_flag_sweep(
             cs_arch=sim_cs_arch,
             cs_mode=sim_cs_mode,
             pointer_size=sim_ptr_size,
+            reloc_widths=reloc_widths,
         )
 
     best_score = results[0][0] if results else float("inf")

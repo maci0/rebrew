@@ -395,6 +395,9 @@ def run_diff(
     cs_arch = getattr(p.cfg, "capstone_arch", capstone.CS_ARCH_X86)
     cs_mode = capstone_mode_for_arch(getattr(p.cfg, "arch", ""))
     ptr_size = getattr(p.cfg, "pointer_size", 4)
+    reloc_widths = {
+        rec.offset: rec.width for rec in (getattr(res, "typed_relocs", None) or []) if rec.width
+    } or None
     summary = diff_functions(
         p.target_bytes,
         obj_bytes,
@@ -406,6 +409,7 @@ def run_diff(
         cs_arch=cs_arch,
         cs_mode=cs_mode,
         pointer_size=ptr_size,
+        reloc_widths=reloc_widths,
     )
     if isinstance(summary, dict):
         from rebrew.compare.alignment import measure_alignment
@@ -448,6 +452,7 @@ def run_diff(
             cs_arch=cs_arch,
             cs_mode=cs_mode,
             pointer_size=ptr_size,
+            reloc_widths=reloc_widths,
             _summary=summary if register_aware or invalid_relocs else None,
         )
 

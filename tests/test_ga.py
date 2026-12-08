@@ -2312,6 +2312,57 @@ class TestGaHistory:
         assert data["avg_score"] is None
 
 
+class TestFlagSweepRelocWidths:
+    def test_single_sweep_passes_reloc_widths_from_typed_relocs(
+        self, tmp_path: Path, monkeypatch, capsys
+    ) -> None:
+        from rebrew.matching.sweep import run_single_flag_sweep
+
+        seen: dict = {}
+
+        def _sim(*_a: object, **kw: object) -> object:
+            seen["widths"] = kw.get("reloc_widths")
+            return SimpleNamespace(
+                total_insns=1,
+                exact=1,
+                reloc_only=0,
+                register_only=0,
+                structural=0,
+                mnemonic_match_ratio=1.0,
+                structural_ratio=1.0,
+                flag_sensitive=False,
+            )
+
+        monkeypatch.setattr(
+            "rebrew.matching.sweep.flag_sweep", lambda *a, **k: [(0.0, "/O2")]
+        )
+        monkeypatch.setattr(
+            "rebrew.matcher.compiler.build_candidate_obj_only",
+            lambda *a, **k: SimpleNamespace(
+                ok=True,
+                obj_bytes=b"\xc3",
+                reloc_offsets={3: "x"},
+                typed_relocs=[SimpleNamespace(offset=3, width=2)],
+            ),
+        )
+        monkeypatch.setattr("rebrew.matching.sweep.structural_similarity", _sim)
+        p = SimpleNamespace(
+            seed_src="int f(void){return 0;}",
+            target_bytes=b"\xc3",
+            va_int=0x401000,
+            cl="cl",
+            inc="",
+            cflags="/O2",
+            symbol="_f",
+            seed_c=tmp_path / "src" / "fn.c",
+            msvc_env={},
+            cc=None,
+            cfg=SimpleNamespace(compile_timeout=60),
+        )
+        run_single_flag_sweep(p, "quick", 1, True)
+        assert seen["widths"] == {3: 2}
+
+
 class TestFlagSweepJsonShape:
     """flag-sweep JSON entries carry the same fields as GA entries (incl.
     exact) for shape-consistent consumers."""

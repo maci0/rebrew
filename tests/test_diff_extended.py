@@ -360,6 +360,62 @@ class TestRunDiff:
         assert out["blockers"] == ["register allocation"]
         assert "structural_similarity" in out
 
+    def test_run_diff_passes_reloc_widths_from_typed_relocs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: dict = {}
+
+        import rebrew.matcher as matcher
+        from rebrew.compare.diff import run_diff
+        from rebrew.matcher import compiler
+
+        def _diff(*_a: object, **kw: object) -> dict:
+            seen["diff_widths"] = kw.get("reloc_widths")
+            return _summary()
+
+        def _sim(*_a: object, **kw: object) -> object:
+            seen["sim_widths"] = kw.get("reloc_widths")
+            return SimpleNamespace(
+                total_insns=0,
+                exact=0,
+                reloc_only=0,
+                register_only=0,
+                structural=0,
+                mnemonic_match_ratio=0.0,
+                structural_ratio=0.0,
+                flag_sensitive=False,
+            )
+
+        monkeypatch.setattr(
+            compiler,
+            "build_candidate_obj_only",
+            lambda *a, **kw: SimpleNamespace(
+                ok=True,
+                obj_bytes=b"\x55\x8b\xec\x5d\xc3",
+                reloc_offsets=[],
+                typed_relocs=[SimpleNamespace(offset=3, width=2)],
+                error_msg="",
+            ),
+        )
+        monkeypatch.setattr(matcher, "diff_functions", _diff)
+        monkeypatch.setattr(matcher, "structural_similarity", _sim)
+        monkeypatch.setattr(
+            "rebrew.compare.coff_reloc.build_name_to_va", lambda _cfg: {}
+        )
+        monkeypatch.setattr(
+            "rebrew.compare.coff_reloc.build_iat_region", lambda _cfg: frozenset()
+        )
+        monkeypatch.setattr(
+            "rebrew.compare.coff_reloc.smart_reloc_compare",
+            lambda *a, **k: (True, 0, 0, [3], []),
+        )
+        monkeypatch.setattr(
+            "rebrew.compare.coff_reloc.relocation_binding_evidence", lambda *a, **k: []
+        )
+        run_diff(False, False, False, False, False, _params())
+        assert seen["diff_widths"] == {3: 2}
+        assert seen["sim_widths"] == {3: 2}
+
     def test_json_missing_tail_summary(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
