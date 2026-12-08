@@ -1853,6 +1853,16 @@ class TestToolchainSources:
             "https://github.com/foo/bar/releases/download/0.7/x.tar.gz",
         ):
             assert not is_moving_release_url(url), url
+        # A `-latest` asset name under a versioned tag can still be
+        # re-cut in place (ps2dev/pspdev in the vendored manifest).
+        for url in (
+            "https://github.com/ps2dev/ps2dev/releases/download/v2.0.0/ps2dev-ubuntu-latest.tar.gz",
+            "https://github.com/pspdev/pspdev/releases/download/v20261001/pspdev-debian-latest.tar.gz",
+        ):
+            assert is_moving_release_url(url), url
+        assert not is_moving_release_url(
+            "https://github.com/ps2dev/ps2dev/releases/download/v2.0.0/ps2dev-ubuntu-2.0.0.tar.gz"
+        )
 
 
 class TestCompatLinksRemoved:

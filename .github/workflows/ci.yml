@@ -230,17 +230,20 @@ jobs:
           bin_dir="$(bash tools/ci_install_vnu.sh)"
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/vnu" --version
-      - name: Install jq (coverage-timings lookup)
+      - name: Install jq and gh (coverage-timings lookup)
         # `gh api` carries its own jq (--jq below), but the resolve step
-        # also pins this host tool explicitly: assuming the runner image
-        # keeps shipping it is the failure mode toolchain-sync already
-        # refuses, and a missing binary here would degrade the timings
-        # restore to byte-size balancing on every run with no red step.
+        # also pins these host tools explicitly: assuming the runner image
+        # keeps shipping them is the failure mode toolchain-sync already
+        # refuses (for jq), and a missing binary here would degrade the
+        # timings restore to byte-size balancing on every run with no red
+        # step. gh was the one lookup tool still taken from the runner
+        # image unpinned and uninstalled when absent.
         if: matrix.python-version == '3.15.2'
         run: |
           set -euo pipefail
-          bash tools/ci_apt_install.sh jq
+          bash tools/ci_apt_install.sh jq gh
           jq --version
+          gh --version
       - name: Resolve previous coverage-timings run
         # The restore below needs the last run on this branch that
         # uploaded coverage-timings; no API lookup means the first-party
@@ -253,10 +256,10 @@ jobs:
         # query value; `--argjson` binds the run id as a number, not
         # script text. A failed API lookup degrades to an empty id: the
         # report step names the skip and shards balance by size. A
-        # missing gh/jq fails the step instead: jq is installed pinned
-        # above, and gh ships with the runner, so either going missing
-        # means the image changed underneath this job — silently
-        # degrading every run to size balancing would hide that.
+        # missing gh/jq fails the step instead: both are installed pinned
+        # above through the apt helper, so either going missing means the
+        # install did not land — silently degrading every run to size
+        # balancing would hide that.
         if: matrix.python-version == '3.15.2'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -267,7 +270,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v gh >/dev/null 2>&1; then
-            echo "ERROR: gh not on PATH (the runner image ships it); cannot resolve the previous run" >&2
+            echo "ERROR: gh not on PATH (installed pinned above); cannot resolve the previous run" >&2
             exit 1
           fi
           if ! command -v jq >/dev/null 2>&1; then

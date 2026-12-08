@@ -90,9 +90,14 @@ def is_moving_release_url(url: str) -> bool:
     (``stable``, ``nightly``, ``beta`` …) names no immutable version, so
     upstream can republish the asset in place: a versionless tag is
     moving however it is spelled. Versioned tags (``0.17``, ``fe8j-v1``,
-    ``2026-11-10``) stay static, as the test above pins.
+    ``2026-11-10``) stay static, as the test above pins. A ``-latest``
+    asset name (``ps2dev-ubuntu-latest.tar.gz``) under a versioned tag is
+    moving too: the release can be re-cut in place, and the file name
+    promises no version a re-hash could be checked against.
     """
     if any(marker in url for marker in MOVING_RELEASE_URL_MARKERS):
+        return True
+    if "-latest" in url.rsplit("/", 1)[-1]:
         return True
     parts = url.split("/releases/download/", 1)
     if len(parts) == 2:

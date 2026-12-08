@@ -863,11 +863,15 @@ class TestCiPins:
         assert "2>/dev/null || true" not in resolve["run"]
         assert "lookup unavailable" not in resolve["run"]
         jq_install = next(
-            step for step in steps if step["name"] == "Install jq (coverage-timings lookup)"
+            step
+            for step in steps
+            if step["name"] == "Install jq and gh (coverage-timings lookup)"
         )
         assert steps.index(jq_install) < steps.index(resolve)
-        assert "bash tools/ci_apt_install.sh jq" in jq_install["run"]
+        assert "bash tools/ci_apt_install.sh jq gh" in jq_install["run"]
         assert "jq --version" in jq_install["run"]
+        assert "gh --version" in jq_install["run"]
+        assert "(installed pinned above)" in resolve["run"]
         assert job["permissions"]["actions"] == "read"
         # A failed download (run 47844839323: blob storage connect timeout) only
         # loses the balance, so it must not fail the job before the tests run.
