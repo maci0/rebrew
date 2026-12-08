@@ -52,7 +52,23 @@ def filled_cells(part: float, whole: float, width: int = BAR_WIDTH) -> int:
         return 0
     if not math.isfinite(ratio):
         return width if part >= whole else 0
-    cells = int(ratio)
+    # Floor the exact quotient, not ``int(width * (part / whole))``: the
+    # float product lands a hair below the true cell count for exact
+    # shares (29.0/100.0 at width 100 computes 28.999... and filled 28
+    # cells instead of 29). Float inputs read through their shortest
+    # repr decimal, like ``utils.floor_pct``'s stored-percent lane, so a
+    # share the caller wrote as a decimal floors at that decimal.
+    from decimal import Decimal
+    from fractions import Fraction
+
+    try:
+        exact = Fraction(Decimal(repr(part))) * width / Fraction(Decimal(repr(whole)))
+    except ValueError, ZeroDivisionError, OverflowError:
+        cells = int(ratio)
+    else:
+        if exact >= width:
+            return width
+        cells = exact.numerator // exact.denominator
     if cells <= 0:
         return 1
     return min(width, cells)

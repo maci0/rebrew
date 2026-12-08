@@ -379,8 +379,27 @@ def aggregate_similarity(
         for score, size in zip(best_scores, sizes_a, strict=True):
             if math.isfinite(float(score)):
                 weighted_frac += Fraction(str(float(score))) * size
-    mean = float(best_scores.mean())
-    median = float(np.median(best_scores))
+    # Exact mean/median from the scores' decimal spellings: the scores are
+    # floored to 6dp, so ``str(float)`` round-trips them. A float64 mean of
+    # three 57.3 scores is 57.29999999999999, which the 1dp floor below read
+    # as 57.2; Fraction(str(score)) keeps the exact mean, floored in
+    # integers like ``overall``. Non-finite scores are unmeasured (0.0),
+    # matching the weighted lane above.
+
+    def _floored_tenth(exact_mean: Any) -> float:
+        return min(float((exact_mean * 10) // 1 / 10), 100.0) if exact_mean > 0 else 0.0
+
+    finite_scores = [float(s) for s in best_scores if math.isfinite(float(s))]
+    if finite_scores:
+        exact_scores = sorted(Fraction(str(s)) for s in finite_scores)
+        n_scores = len(exact_scores)
+        mid = n_scores // 2
+        median_exact = (
+            exact_scores[mid] if n_scores % 2 else (exact_scores[mid - 1] + exact_scores[mid]) / 2
+        )
+        mean_exact = sum(exact_scores, Fraction(0)) / n_scores
+    else:
+        mean_exact = median_exact = Fraction(0)
 
     bucket_defs = (
         (95.0, float("inf"), ">= 95 (near-identical)"),
@@ -445,8 +464,8 @@ def aggregate_similarity(
         # Floored, not rounded: round(99.96, 1) reads 100.0 while a
         # function still diverged (and the bucket above shows it).
         "overall": overall_floored,
-        "mean": floor_pct(mean, 100.0, 1) if math.isfinite(mean) else 0.0,
-        "median": floor_pct(median, 100.0, 1) if math.isfinite(median) else 0.0,
+        "mean": _floored_tenth(mean_exact),
+        "median": _floored_tenth(median_exact),
         "buckets": buckets,
         "low": low,
     }

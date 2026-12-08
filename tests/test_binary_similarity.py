@@ -221,6 +221,27 @@ class TestAggregateSimilarity:
         assert near["count"] == 1
         assert diverged["count"] == 1
 
+    def test_mean_median_exact_at_tenth_boundary(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A float64 mean of three 57.3 scores is 57.29999999999999, which
+        # floored to 57.2. Mean/median floor the exact Fraction instead.
+        import numpy as np
+
+        import rebrew.binary.similarity as similarity
+
+        a = [_fn(0x1000 + i * 0x100, 100, f"f{i}", MOV_RET) for i in range(3)]
+        b = [_fn(0x2000, 100, "g1", MOV_RET)]
+        monkeypatch.setattr(
+            similarity,
+            "_best_matches",
+            lambda _a, _b: (
+                np.zeros(3, dtype=np.intp),
+                np.full(3, 57.3),
+            ),
+        )
+        r = aggregate_similarity(a, b)
+        assert r["mean"] == 57.3
+        assert r["median"] == 57.3
+
     def test_bucket_percents_floor_not_round_to_100(self) -> None:
         # 99999/100000 bytes near-identical floored 99.9%; rounding to
         # nearest read 100.0% while the diverged bucket held 1 byte, and

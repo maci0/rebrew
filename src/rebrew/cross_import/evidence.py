@@ -12,6 +12,7 @@ lazy from pathlib import Path
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.cross_import.matching import (
     matched_source_bytes,
+    score_gap_at_least,
     target_bytes_by_va,
     unmatched_dest_bytes,
 )
@@ -205,7 +206,9 @@ def pairing_candidates(
                     candidate
                     for candidate in ranked
                     if candidate[0] >= min_score
-                    and (candidate[0] == best or best - candidate[0] < min_gap)
+                    and (
+                        candidate[0] == best or not score_gap_at_least(best, candidate[0], min_gap)
+                    )
                 ]
                 for score, source in competing:
                     if len(unit) == 1 and decoded.masked == donors[source].masked:
@@ -271,7 +274,7 @@ def global_pair_candidates(
 
     def unique(ranked: list[tuple[float, int]]) -> bool:
         return len(ranked) == 1 or (
-            ranked[0][0] > ranked[1][0] and ranked[0][0] - ranked[1][0] >= min_gap
+            ranked[0][0] > ranked[1][0] and score_gap_at_least(ranked[0][0], ranked[1][0], min_gap)
         )
 
     items = []

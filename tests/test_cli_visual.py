@@ -109,6 +109,14 @@ def test_large_magnitudes_do_not_overflow_before_division() -> None:
     assert filled_cells(1.7e308, 1.7e308) == BAR_WIDTH
 
 
+def test_filled_cells_float_exact_share_does_not_truncate() -> None:
+    # 100 * (29.0 / 100.0) is 28.999... in binary float; int() filled 28
+    # cells for an exact 29% share. The float lane floors the exact
+    # quotient instead.
+    assert filled_cells(29.0, 100.0, width=100) == 29
+    assert filled_cells(57.0, 100.0, width=100) == 57
+
+
 def test_filled_cells_clamps_over_full_ratio() -> None:
     assert filled_cells(20, 10) == BAR_WIDTH
     assert bar_plain(20, 10) == "█" * BAR_WIDTH

@@ -29,6 +29,7 @@ __all__ = [
     "rank_source_candidates",
     "registry",
     "same_va_preview_rows",
+    "score_gap_at_least",
     "signature_for",
     "sizeless_dest_vas",
     "sizeless_warning",
@@ -81,6 +82,19 @@ def cross_match(
     }
 
 
+def score_gap_at_least(top: float, other: float, gap: float) -> bool:
+    """``top - other >= gap`` in decimal, not binary float subtraction.
+
+    Scores are floored decimals (6dp); their binary difference can land a
+    hair below an exact gap (9.99983 - 4.99983 is 4.999999999999999 in
+    float), flipping a matched verdict to ambiguous. Subtracting the
+    shortest-repr decimals keeps an exact gap at the gate.
+    """
+    from decimal import Decimal
+
+    return Decimal(repr(top)) - Decimal(repr(other)) >= Decimal(repr(gap))
+
+
 def rank_source_candidates(
     dest_sigs: dict[int, dict[str, Any]],
     src_sigs: dict[int, dict[str, Any]],
@@ -107,7 +121,9 @@ def rank_source_candidates(
         verdict = "no-match"
         if ranked and ranked[0][0] >= min_score:
             second = ranked[1][0] if len(ranked) > 1 else -1.0
-            verdict = "matched" if ranked[0][0] - second >= min_gap else "ambiguous"
+            verdict = (
+                "matched" if score_gap_at_least(ranked[0][0], second, min_gap) else "ambiguous"
+            )
         yield d_va, ranked, verdict
 
 

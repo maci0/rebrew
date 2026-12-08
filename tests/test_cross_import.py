@@ -2935,6 +2935,17 @@ class TestImportSize:
         assert _size_within_band(10**30, 10**30)
         assert not _size_within_band(10**30 * 2, 10**30)
 
+    def test_score_gap_exact_boundary(self) -> None:
+        # Float subtraction lands below the exact gap: 9.99983 - 4.99983
+        # is 4.999999999999999, so ``>= 5.0`` flipped a matched verdict to
+        # ambiguous. The decimal gap keeps the boundary at the gate.
+        from rebrew.cross_import.matching import score_gap_at_least
+
+        assert score_gap_at_least(9.99983, 4.99983, 5.0)
+        assert score_gap_at_least(100.0, 95.0, 5.0)
+        assert not score_gap_at_least(9.99983, 4.99984, 5.0)
+        assert not score_gap_at_least(9.99983, 4.99983, 5.000001)
+
 
 #: A body tree-sitter cannot parse (MSVC inline asm): no ``function_definition``
 #: node comes out of the file, so a name read from the syntax tree is lost.
