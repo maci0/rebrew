@@ -205,27 +205,35 @@ def compare_exit_code(verdicts: Any) -> int:
     return 1 if any(v == "regression" for v in verdict_list) else 0
 
 
-def _child_cpu_available() -> bool:
-    """True when reaped-child CPU can be charged beside the self count.
+# Probed once: ``resource`` exists on POSIX, not on Windows. A missing
+# counter must not read as a measured zero-child run beside reports
+# claiming the same clock, so the fallback warns once (to stderr, keeping
+# stdout JSON clean) and every report labels ``child_cpu_counted`` False.
+_child_cpu_counted_cache: bool | None = None
 
-    Probed once at import-shaped cost (a single ``getrusage``): runners
-    call ``_cpu_total_ns`` per sample, so the probe must not repeat.
-    Absent ``resource`` (or a refused ``RUSAGE_CHILDREN``) this is
-    False and every report must label its primary clock self-only:
-    child work then reads near zero on it (reproduced: a 150ms child
-    measured 0.3ms CPU), so a verdict over it decides nothing about
-    off-process work.
-    """
+
+def _child_cpu_counted() -> bool:
+    """Whether ``RUSAGE_CHILDREN`` is readable here (probed once, warned once)."""
+    global _child_cpu_counted_cache
+    if _child_cpu_counted_cache is not None:
+        return _child_cpu_counted_cache
     try:
         import resource
 
         resource.getrusage(resource.RUSAGE_CHILDREN)
-    except Exception:
+    except (ImportError, OSError, ValueError, AttributeError):
+        _child_cpu_counted_cache = False
+        print(
+            "warning: child CPU not counted (resource/RUSAGE_CHILDREN unavailable);"
+            " timings decide nothing about work handed to subprocesses",
+            file=sys.stderr,
+        )
         return False
+    _child_cpu_counted_cache = True
     return True
 
 
-_CHILD_CPU_AVAILABLE = _child_cpu_available()
+_CHILD_CPU_AVAILABLE = _child_cpu_counted()
 
 #: Primary-clock label beside every figure. Names the child charge when
 #: it was counted; on the fallback it says so, instead of claiming
@@ -251,10 +259,12 @@ def _cpu_total_ns() -> int:
     waited for (``subprocess.run`` does), summed beside the self count.
     Without ``resource`` the self count alone is returned and
     ``CLOCK`` labels it self-only, so no reader credits it with child
-    work it never counted.
+    work it never counted; ``_child_cpu_counted()`` warns once and
+    reports carry that label so a fallback run never stands in for a
+    counted one.
     """
     total = time.process_time_ns()
-    if not _CHILD_CPU_AVAILABLE:
+    if not _child_cpu_counted():
         return total
     import resource
 
@@ -1645,6 +1655,20 @@ def validate_compare_baseline(
             f" ({before.get('native_threads')!r} != 1); re-measure the baseline"
             " with this runner"
         )
+    # A counted baseline (child CPU included) vs an uncounted current run
+    # (or the reverse) compares two clocks: work handed to a subprocess
+    # vanishes from one side only and reads as a speedup. Reports
+    # predating the label carry no field; refuse them whole, as with
+    # build_mode above, rather than guess which clock timed them.
+    saved_child = before.get("child_cpu_counted")
+    if saved_child is None and isinstance(before.get("environment"), dict):
+        saved_child = before["environment"].get("child_cpu_counted")
+    if saved_child != _child_cpu_counted():
+        raise ValueError(
+            "comparison requires the same child-CPU accounting"
+            f" (baseline child_cpu_counted={saved_child!r} != {_child_cpu_counted()!r});"
+            " re-measure the baseline with this runner"
+        )
     for field, current in (("platform", platform.platform()), ("python", sys.version)):
         if before.get(field) != current:
             raise ValueError(
@@ -1829,6 +1853,17 @@ def main() -> int:
                 "comparison requires the same native thread count (1) "
                 f"({before_env.get('native_threads')!r} != 1); re-measure "
                 "the baseline with this runner"
+            )
+        # Same child-CPU accounting or no verdict: a counted baseline
+        # against an uncounted current run compares two clocks (see
+        # ``validate_compare_baseline``). Reports predating the label
+        # carry no field and are refused whole.
+        if before_env.get("child_cpu_counted") != _child_cpu_counted():
+            parser.error(
+                "comparison requires the same child-CPU accounting "
+                f"(baseline child_cpu_counted={before_env.get('child_cpu_counted')!r} "
+                f"!= {_child_cpu_counted()!r}); "
+                "re-measure the baseline with this runner"
             )
         # The stored samples must recompute the stored median: the
         # speedup divides by ``cpu_seconds`` alone, so a baseline whose
@@ -2066,6 +2101,7 @@ def main() -> int:
             "revision": revision,
             "diff_sha256": hashlib.sha256(diff).hexdigest(),
             "native_threads": 1,
+            "child_cpu_counted": _child_cpu_counted(),
         },
         "benchmarks": results,
     }

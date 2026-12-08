@@ -42,6 +42,50 @@ class TestMeasurement:
         assert result["cpu_seconds"] > 0.1
         assert result["cpu_seconds"] <= result["wall_seconds"] * 1.01 + 0.001
 
+    def test_missing_child_counter_warns_once_and_labels(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Without ``resource`` the self count alone stands in: silently
+        # dropping child CPU beside reports claiming the same clock
+        # reads off-process work as a speedup. The fallback must warn
+        # (stderr, stdout JSON stays clean) and label itself False.
+        import builtins
+
+        original = builtins.__import__
+
+        def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
+            if name == "resource":
+                raise ImportError("No module named resource")
+            return original(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fake_import)
+        monkeypatch.setattr(bench, "_child_cpu_counted_cache", None)
+        assert bench._child_cpu_counted() is False
+        assert bench._child_cpu_counted() is False
+        err = capsys.readouterr().err
+        assert err.count("child CPU not counted") == 1
+
+    def test_compare_refuses_mismatched_child_accounting(self) -> None:
+        # A counted baseline vs an uncounted current run (or a report
+        # predating the label) compares two clocks: child work vanishes
+        # from one side only and reads as a speedup. Refuse whole.
+        import platform as _platform
+
+        with pytest.raises(ValueError, match="child-CPU accounting"):
+            bench.validate_compare_baseline(
+                {
+                    "benchmark_sha256": "fp",
+                    "build_mode": bench.BUILD_MODE,
+                    "native_threads": 1,
+                    "platform": _platform.platform(),
+                    "python": sys.version,
+                    "workloads": {"unit": {}},
+                },
+                fingerprint="fp",
+                workload_names=("unit",),
+                rows={"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])},
+            )
+
     def test_wall_below_cpu_pair_is_refused(self) -> None:
         # wall < cpu (outside read-order jitter) describes no physical
         # run on a single-thread budget: a speedup over such pairs
@@ -72,6 +116,7 @@ class TestMeasurement:
                     "build_mode": bench.BUILD_MODE,
                     "clock": bench.CLOCK,
                     "native_threads": 1,
+                    "child_cpu_counted": bench._child_cpu_counted(),
                     "platform": _platform.platform(),
                     "python": sys.version,
                     "workloads": {"unit": {}},
@@ -725,6 +770,7 @@ class TestSharedCompareValidator:
             "build_mode": bench.BUILD_MODE,
             "clock": bench.CLOCK,
             "native_threads": 1,
+            "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,
             "workloads": {"unit": row},
@@ -1158,6 +1204,7 @@ class TestCompareVerdict:
                 "revision": "test",
                 "diff_sha256": "0" * 64,
                 "native_threads": 1,
+                "child_cpu_counted": bench._child_cpu_counted(),
             },
             "benchmarks": workloads,
         }
@@ -1174,6 +1221,7 @@ class TestCompareVerdict:
             "build_mode": bench.BUILD_MODE,
             "clock": bench.CLOCK,
             "native_threads": 1,
+            "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,
             "workloads": {
@@ -1199,6 +1247,7 @@ class TestCompareVerdict:
             "build_mode": bench.BUILD_MODE,
             "clock": bench.CLOCK,
             "native_threads": 1,
+            "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,
             "workloads": {
@@ -1516,6 +1565,7 @@ class TestCompareExitCode:
                 "revision": "test",
                 "diff_sha256": "0" * 64,
                 "native_threads": 1,
+                "child_cpu_counted": bench._child_cpu_counted(),
             },
             "benchmarks": workloads,
         }

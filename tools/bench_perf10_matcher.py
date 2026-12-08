@@ -40,7 +40,7 @@ lazy from typing import Any
 # invocation); pytest and ``python -m`` already put it there.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools.bench_hotpaths import CLOCK, _cpu_total_ns, _cpu_wall_paired
+from tools.bench_hotpaths import CLOCK, _child_cpu_counted, _cpu_total_ns, _cpu_wall_paired
 
 # One BLAS thread: process_time sums every thread's CPU, and spinning workers
 # on a loaded host inflate it.  Set before numpy is first imported.
@@ -474,6 +474,7 @@ def main(argv: list[str] | None = None) -> int:
         "build_mode": BUILD_MODE,
         "native_threads": 1,
         "clock": CLOCK,
+        "child_cpu_counted": _child_cpu_counted(),
         "workloads": results,
     }
     if args.json:

@@ -45,7 +45,7 @@ lazy from typing import Any
 # invocation); pytest and ``python -m`` already put it there.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools.bench_hotpaths import CLOCK, _cpu_total_ns, _cpu_wall_paired
+from tools.bench_hotpaths import CLOCK, _child_cpu_counted, _cpu_total_ns, _cpu_wall_paired
 
 SEED = 20260610
 SAMPLES = 9
@@ -470,6 +470,7 @@ def main() -> int:
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
         "native_threads": 1,
+        "child_cpu_counted": _child_cpu_counted(),
         "workloads": {name: bench() for name, bench in _BENCHES.items()},
     }
     from tools.bench_hotpaths import validate_current_rows

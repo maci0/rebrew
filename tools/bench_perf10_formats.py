@@ -41,7 +41,7 @@ lazy from typing import Any
 # invocation); pytest and ``python -m`` already put it there.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools.bench_hotpaths import CLOCK, _cpu_total_ns, _cpu_wall_paired
+from tools.bench_hotpaths import CLOCK, _child_cpu_counted, _cpu_total_ns, _cpu_wall_paired
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SEED = 20261029
@@ -462,6 +462,7 @@ def main() -> int:
         "python": sys.version,
         "build_mode": BUILD_MODE,
         "native_threads": 1,
+        "child_cpu_counted": _child_cpu_counted(),
         "rebrew_source": str(Path(rebrew.__file__).parent),
         "platform": platform.platform(),
         "clock": CLOCK,
