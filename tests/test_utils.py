@@ -2351,6 +2351,14 @@ class TestFloorPct:
         assert floor_pct(50, True) == 0.0
         assert floor_pct(True, True) == 0.0
 
+    def test_floor_places_huge_places_clamps(self) -> None:
+        # Unclamped 10**places hung for seconds/OOM; clamps like floor_pct.
+        from rebrew.utils import floor_places
+
+        assert floor_places(1.005, 10**7) == 1.005
+        assert floor_places(-1.005, 10**7) == -1.005
+        assert floor_places(10**400, 4) == 0.0
+
 
 class TestFloorPlaces:
     def test_huge_int_reads_unmeasured_instead_of_raising(self) -> None:
