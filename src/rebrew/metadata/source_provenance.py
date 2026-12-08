@@ -32,6 +32,7 @@ lazy from rebrew.metadata.document import (
 lazy from rebrew.metadata.source_schema import (
     AssemblyProvenance,
     SourceFilePurpose,
+    nfc_source_section,
     validate_identity_file,
     validate_source_document,
     validate_source_files,
@@ -306,6 +307,7 @@ def document_assembly(
     with metadata_write_lock(directory, SOURCE_PROVENANCE_FILENAME):
         store = load_metadata_for_write(path, "function metadata", known_fields=_FUNCTION_FIELDS)
         doc = store.setdefault("source", {"definitions": {}, "files": {}})
+        nfc_source_section(doc)
         definitions = doc.setdefault("definitions", {})
         modules = definitions.get(relative, {}).get(symbol, {})
         if modules.get(module) == entry:
@@ -356,6 +358,7 @@ def _source_paths(path: Path, version: int) -> tuple[frozenset[str], frozenset[s
         current, known_fields=_FUNCTION_FIELDS, source=str(path), version=version, deepcopy=False
     )
     source = current.get("source", {"definitions": {}, "files": {}})
+    nfc_source_section(source)
     result = frozenset(source["definitions"]), frozenset(source["files"])
     if fingerprint and reader.fingerprint() == fingerprint:
         with _READ_CACHE_LOCK:
@@ -400,6 +403,7 @@ def rename_source_provenance(
             return
         store = load_metadata_for_write(path, "function metadata", known_fields=_FUNCTION_FIELDS)
         doc = store.setdefault("source", {"definitions": {}, "files": {}})
+        nfc_source_section(doc)
         definitions = doc["definitions"]
         changed = False
         if move and resolved_move is not None:
@@ -525,6 +529,7 @@ def _move_source_provenance(
             return
         store = load_metadata_for_write(path, "function metadata", known_fields=_FUNCTION_FIELDS)
         doc = store.setdefault("source", {"definitions": {}, "files": {}})
+        nfc_source_section(doc)
         files, definitions = doc["files"], doc["definitions"]
         refused: list[str] = []
         changed = False
@@ -586,6 +591,7 @@ def set_source_file(directory: Path, file: str, module: str, purpose: str) -> No
     with metadata_write_lock(directory, SOURCE_PROVENANCE_FILENAME):
         store = load_metadata_for_write(path, "function metadata", known_fields=_FUNCTION_FIELDS)
         doc = store.setdefault("source", {"definitions": {}, "files": {}})
+        nfc_source_section(doc)
         modules = doc["files"].setdefault(file, {})
         if modules.get(preset_module_key(module)) == {"purpose": purpose}:
             return
@@ -602,7 +608,9 @@ def remove_source_files(directory: Path, entries: Sequence[tuple[str, str]]) -> 
     path = directory / SOURCE_PROVENANCE_FILENAME
     with metadata_write_lock(directory, SOURCE_PROVENANCE_FILENAME):
         store = load_metadata_for_write(path, "function metadata", known_fields=_FUNCTION_FIELDS)
-        files = store.get("source", {}).get("files", {})
+        source = store.get("source", {})
+        nfc_source_section(source)
+        files = source.get("files", {})
         removed = 0
         for file, module in entries:
             modules = files.get(file)

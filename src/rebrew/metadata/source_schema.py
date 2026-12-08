@@ -76,6 +76,67 @@ def _is_canonical_identity_file(file: Any) -> bool:
     )
 
 
+#: Table depth under a file key: ``definitions`` is symbol -> module -> entry,
+#: ``files`` is module -> entry.
+_SOURCE_TABLE_DEPTHS = (("definitions", 2), ("files", 1))
+
+
+def _merged_spellings(kept: Any, other: Any, depth: int, file: str) -> Any:
+    """*kept* and *other*, one file's tables under two spellings, as one table.
+
+    Refuses a ``(symbol, module)`` or ``module`` the two spellings record
+    differently: which record is current is unknown.
+    """
+    if not isinstance(kept, dict) or not isinstance(other, dict):
+        raise ValueError(f"source metadata for {file!r} must be a table")
+    merged = dict(kept)
+    for key, value in other.items():
+        if key not in merged:
+            merged[key] = value
+        elif depth > 1:
+            merged[key] = _merged_spellings(merged[key], value, depth - 1, file)
+        elif merged[key] != value:
+            raise ValueError(
+                f"source metadata records {key!r} for {file!r} differently under two "
+                "Unicode spellings of the file; keep one"
+            )
+    return merged
+
+
+def _nfc_keyed(table: dict[Any, Any], depth: int) -> dict[Any, Any]:
+    """*table* with each file key NFC, merging an NFD key into its NFC spelling.
+
+    6.116 stored a key as the path spelled it, so one file could land as both
+    a typed (NFC) and a macOS-listed (NFD) key. Returns *table* itself when
+    every key is already NFC (the per-load hot path).
+    """
+    if all(
+        not isinstance(key, str) or key.isascii() or unicodedata.is_normalized("NFC", key)
+        for key in table
+    ):
+        return table
+    keyed: dict[Any, Any] = {}
+    for key, value in table.items():
+        nfc = unicodedata.normalize("NFC", key) if isinstance(key, str) else key
+        keyed[nfc] = _merged_spellings(keyed[nfc], value, depth, nfc) if nfc in keyed else value
+    return keyed
+
+
+def nfc_source_section(section: dict[str, Any]) -> None:
+    """Re-key ``definitions`` and ``files`` to NFC in place, before a write edits them."""
+    for name, depth in _SOURCE_TABLE_DEPTHS:
+        table = section.get(name)
+        if not isinstance(table, dict):
+            continue
+        for key in [k for k in table if isinstance(k, str) and not k.isascii()]:
+            nfc = unicodedata.normalize("NFC", key)
+            if nfc != key:
+                value = table.pop(key)
+                table[nfc] = (
+                    _merged_spellings(table[nfc], value, depth, nfc) if nfc in table else value
+                )
+
+
 @dataclass(frozen=True)
 class AssemblyProvenance:
     """One reviewed definition, bound to its content and a target module."""
@@ -113,7 +174,7 @@ def validate_source_document(
         raise ValueError("source provenance definitions must be a table")
     records = []
     hex_match = _HEX_SHA256_RE.match
-    for file, symbols in definitions.items():
+    for file, symbols in _nfc_keyed(definitions, 2).items():
         if not _is_canonical_identity_file(file):
             raise ValueError(f"invalid source provenance file {file!r}")
         if not isinstance(symbols, dict):
@@ -162,7 +223,7 @@ def validate_source_files(files: Any) -> tuple[SourceFilePurpose, ...]:
     if not isinstance(files, dict):
         raise ValueError("source metadata files must be a table")
     records = []
-    for file, modules in files.items():
+    for file, modules in _nfc_keyed(files, 1).items():
         if not _is_canonical_identity_file(file):
             raise ValueError(f"invalid source metadata file {file!r}")
         if not isinstance(modules, dict):
