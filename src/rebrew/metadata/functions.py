@@ -431,9 +431,13 @@ SYNC_FIELD_RULES: dict[str, dict[str, tuple[str, str]]] = {
 }
 
 
-_ORIGIN_FIELDS: frozenset[str] = frozenset(
-    name for rules in SYNC_FIELD_RULES.values() for name in rules
-)
+# ``SYNC_FIELD_RULES`` is the live table plugins/tests mutate; caching its
+# flattening at import pins origins validation to import-time rules and
+# races concurrent mutation. Derive per call from the current table.
+def _origin_fields() -> frozenset[str]:
+    return frozenset(name for rules in SYNC_FIELD_RULES.values() for name in rules)
+
+
 _VERIF_REQUIRED: frozenset[str] = frozenset({"status", "writer", "input_hash"})
 _VERIF_COUNT_FIELDS: tuple[str, ...] = (
     "aligned_pairs",
@@ -450,6 +454,7 @@ _UTC_ISO_FAST_RE = re.compile(
     r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00\Z"
 )
 _ALL_VERIF_STATUSES: frozenset[str] | None = None
+_ALL_VERIF_STATUSES_LOCK = threading.Lock()
 _METADATA_FIELDS_LOWER: frozenset[str] = frozenset(f.lower() for f in METADATA_FIELDS)
 
 
@@ -459,11 +464,9 @@ def validate_provenance_table(key: str, value: Any) -> Any:
     if not isinstance(value, dict):
         raise ValueError(f"{key} must be a table")
     if key == "origins":
+        origin_fields = _origin_fields()
         for field, origin in value.items():
-            if not isinstance(field, str) or (
-                field not in _ORIGIN_FIELDS
-                and not any(field in rules for rules in SYNC_FIELD_RULES.values())
-            ):
+            if not isinstance(field, str) or field not in origin_fields:
                 raise ValueError(f"unknown origin field {field!r}")
             if not isinstance(origin, dict) or any(
                 not isinstance(k, str) or not isinstance(v, str) for k, v in origin.items()
@@ -488,9 +491,11 @@ def validate_provenance_table(key: str, value: Any) -> Any:
             raise ValueError("verification evidence is produced only by test/verify")
         raw_status = value["status"]
         if _ALL_VERIF_STATUSES is None:
-            from rebrew.metadata.data import DATA_STATUSES
+            with _ALL_VERIF_STATUSES_LOCK:
+                if _ALL_VERIF_STATUSES is None:
+                    from rebrew.metadata.data import DATA_STATUSES
 
-            _ALL_VERIF_STATUSES = KNOWN_STATUSES | DATA_STATUSES
+                    _ALL_VERIF_STATUSES = KNOWN_STATUSES | DATA_STATUSES
         if raw_status in _ALL_VERIF_STATUSES:
             evidence_status = raw_status
         else:
