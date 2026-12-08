@@ -207,7 +207,7 @@ preview = true
 
 [tool.ruff.format]
 # Lint preview on, formatter preview off: the formatter's preview style
-# would reformat 311 files; the lint preview rules above are the ratchet.
+# would reformat 314 files; the lint preview rules above are the ratchet.
 preview = false
 
 [tool.ruff.lint]
@@ -338,7 +338,7 @@ select = [
     # src/+tools/ only and join below with tests/ waivers, mirroring the
     # existing per-code ratchet. RUF201 (rule-codes-in-selectors) stays
     # off: this select list is codes by project convention, and the rule
-    # would rewrite all 1203 selectors to names with no defect gain. The
+    # would rewrite all 1197 selectors to names with no defect gain. The
     # duplicate entries it surfaced are removed above/below instead.
     "PLE1507",
     "D102", "INP001",
