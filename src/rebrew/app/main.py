@@ -572,6 +572,7 @@ def main() -> None:
     _stdout_console.redetect_color_system()
     component = _invoked_builtin(sys.argv[1:])
     domain_sub = _invoked_domain_subcommand(sys.argv[1:], component) if component else None
+    version_only = not component and _asks_only_version(sys.argv[1:])
     # _fiber holds the single command's scope until the command returns. The
     # module attribute (not a global lookup) reaches the lazy `app`.
     entry, _fiber = (
@@ -580,14 +581,14 @@ def main() -> None:
         else _single_command_app(component)
         if component
         else (_new_root(), None)
-        if _asks_only_version(sys.argv[1:])
+        if version_only
         else (sys.modules[__name__].app, None)
     )
     # Freeze the startup graph before commands allocate their working data.
     _freeze_startup_objects()
     gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
     with _traced_command():
-        run_cli(entry)
+        run_cli(entry, skip_metadata=version_only)
 
 
 if __name__ == "__main__":

@@ -45,17 +45,6 @@ lazy from typer._click.exceptions import BadOptionUsage
 lazy from typer._click.exceptions import UsageError as TyperUsageError
 lazy from typer.models import ParamMeta
 
-from rebrew.config import (
-    DEFAULT_LOG_LEVEL,
-    ConfigError,
-    ConfigNotFoundError,
-    ConfigWarning,
-    ProjectConfig,
-    find_root,
-    load_config,
-    parse_env_log_level,
-    target_module,
-)
 from rebrew.theme import RICH_STYLES
 from rebrew.utils import (
     console,
@@ -66,6 +55,17 @@ from rebrew.utils import (
     untrusted_ident,
     untrusted_literal,
     untrusted_text,
+)
+lazy from rebrew.config import (
+    DEFAULT_LOG_LEVEL,
+    ConfigError,
+    ConfigNotFoundError,
+    ConfigWarning,
+    ProjectConfig,
+    find_root,
+    load_config,
+    parse_env_log_level,
+    target_module,
 )
 lazy from rebrew.metadata.bindings import (
     BindingConflictError,
@@ -1756,7 +1756,7 @@ def _argv_no_color(argv: list[str]) -> bool:
     return False
 
 
-def run_cli(app: Callable[[], Any]) -> None:
+def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
     """Run a Typer *app* as a process entry point with rebrew's exit contract.
 
     - reader closed the pipe early (``rebrew ... --json | head``): exit
@@ -1794,7 +1794,8 @@ def run_cli(app: Callable[[], Any]) -> None:
     honor_no_color_env()
     if _argv_no_color(sys.argv[1:]):
         disable_color()
-    warnings.simplefilter("ignore", ConfigWarning)
+    if not skip_metadata:
+        warnings.simplefilter("ignore", ConfigWarning)
     reset_verbosity()
     with _invocation_lock:
         _error_written = False
@@ -1807,6 +1808,12 @@ def run_cli(app: Callable[[], Any]) -> None:
         _invocation_no_input = False
 
     def entry() -> None:
+        if skip_metadata:
+            if isinstance(app, typer.Typer):
+                add_global_options(exit_130_on_interrupt(typer.main.get_command(app)))()
+            else:
+                app()
+            return
         from rebrew.metadata.bindings import binding_conflicts, report_skipped_records
         from rebrew.metadata.sqlite import reading
 

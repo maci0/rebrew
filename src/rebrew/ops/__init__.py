@@ -737,21 +737,6 @@ from rebrew.ops.handlers_project import (
 from rebrew.ops.handlers_project import (
     verify_target as verify_target,
 )
-from rebrew.ops.http import (
-    OpsHandler as OpsHandler,
-)
-from rebrew.ops.http import (
-    OpsServer as OpsServer,
-)
-from rebrew.ops.http import (
-    ProgressStream as ProgressStream,
-)
-from rebrew.ops.http import (
-    accepts_progress as accepts_progress,
-)
-from rebrew.ops.http import (
-    allowed_hosts_for as allowed_hosts_for,
-)
 from rebrew.ops.requests import (
     AddressRequest as AddressRequest,
 )
@@ -968,6 +953,24 @@ lazy from rebrew import __version__, telemetry
 lazy from rebrew.cli import EXIT_ERROR, console, error_exit, stdin_is_tty
 lazy from rebrew.compiler.compile import RemoteCompiles, counting_remote_compiles
 lazy from rebrew.formats.binary_loader import UnsupportedBinaryFormat
+lazy from rebrew.ops.http import (
+    OpsHandler as OpsHandler,
+)
+lazy from rebrew.ops.http import (
+    OpsServer as OpsServer,
+)
+lazy from rebrew.ops.http import (
+    ProgressStream as ProgressStream,
+)
+lazy from rebrew.ops.http import (
+    accepts_progress as accepts_progress,
+)
+lazy from rebrew.ops.http import (
+    allowed_hosts_for as _allowed_hosts_for,  # noqa: F401
+)
+lazy from rebrew.ops.http import (
+    allowed_hosts_for as allowed_hosts_for,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -977,7 +980,6 @@ _DNS_SLOTS = DNS_SLOTS
 _communicate = communicate
 _run_rebrew_child = run_rebrew_child
 _stage_retained_snapshot = stage_retained_snapshot
-_allowed_hosts_for = allowed_hosts_for
 _fresh_sqlite_metadata = fresh_sqlite_metadata
 _run_intake = run_intake
 
