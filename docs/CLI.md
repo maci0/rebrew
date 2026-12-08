@@ -5578,7 +5578,8 @@ Use `rebrew coverage <operation> --help` for exact arguments and examples.
 renders the status summary. Use `--mode map` for the address-ordered map or
 `--mode data` for separate data-byte and placement accounting. With no input
 path it reads stdin. The map also checks current project inventory against
-the status snapshot. Use `--date` for a fixed snapshot label.
+the status snapshot and draws Reloc C blocks hollow, so they read apart from
+Exact C without hue. Use `--date` for a fixed snapshot label.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

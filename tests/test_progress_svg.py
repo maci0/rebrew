@@ -58,7 +58,11 @@ timeout = 60
 
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A target with one SIZE_MISMATCH, one COMPILE_ERROR and one undocumented function."""
+    """A target with one function per map category the fixture binary can hold.
+
+    EXACT, RELOC, SIZE_MISMATCH and COMPILE_ERROR sources, and one function
+    with no source (pending).
+    """
     root = tmp_path / "project"
     (root / "original").mkdir(parents=True)
     (root / "src" / "GAME").mkdir(parents=True)
@@ -71,6 +75,8 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                 {"va": 0x00401000, "size": 11, "name": "_func1"},
                 {"va": 0x00401010, "size": 10, "name": "_func2"},
                 {"va": 0x00401020, "size": 8, "name": "_func3"},
+                {"va": 0x00401030, "size": 4, "name": "_func4"},
+                {"va": 0x00401040, "size": 4, "name": "_func5"},
             ]
         ),
         encoding="utf-8",
@@ -78,6 +84,8 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for va, name, status in (
         (0x00401000, "func1", "SIZE_MISMATCH"),
         (0x00401010, "func2", "COMPILE_ERROR"),
+        (0x00401030, "func4", "EXACT"),
+        (0x00401040, "func5", "RELOC"),
     ):
         write_source(
             root / "src" / "GAME" / f"{name}.c",
@@ -90,6 +98,23 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     assert status.exit_code == 0, status.output
     (root / "status.json").write_text(status.stdout, encoding="utf-8")
     return root
+
+
+def _legend(root: ET.Element) -> dict[str, ET.Element]:
+    """Legend label -> its swatch path, from the map's ``legend`` group."""
+    group = root.find(f".//{_SVG}g[@id='legend']")
+    assert group is not None
+    return {
+        "".join(label.itertext()): swatch
+        for swatch, label in itertools.pairwise(group)
+        if swatch.tag == f"{_SVG}path"
+    }
+
+
+def _cells(root: ET.Element) -> list[ET.Element]:
+    """The map's block paths: every path outside the legend."""
+    legend = set(_legend(root).values())
+    return [path for path in root.iter(f"{_SVG}path") if path not in legend]
 
 
 def _figure(mode: str) -> ET.Element:
@@ -116,15 +141,32 @@ class TestCliFigures:
     def test_map_legend_gives_every_category_its_own_swatch(self, project: Path) -> None:
         """Two legend entries on one swatch make the map unreadable for both."""
         root = _figure("map")
-        legend = {
-            "".join(label.itertext()): rect.attrib["fill"]
-            for rect, label in itertools.pairwise(root.iter())
-            if rect.tag == f"{_SVG}rect" and rect.attrib.get("width") == "9"
-        }
+        legend = {label: swatch.attrib["fill"] for label, swatch in _legend(root).items()}
         assert set(legend) == {label for _color, label in MAP_COLORS.values()}
         assert len(set(legend.values())) == len(legend), legend
-        cells = {path.attrib["fill"] for path in root.iter(f"{_SVG}path")}
+        cells = {path.attrib["fill"] for path in _cells(root)}
         assert {legend["Size differs"], legend["Compile error"]} <= cells
+
+    def test_reloc_blocks_are_hollow_so_they_read_apart_from_exact(self, project: Path) -> None:
+        """EXACT and RELOC differ mostly on the blue-yellow axis, which a 4px block loses.
+
+        A RELOC block is a 4px square with a 2px hole, and its legend swatch has
+        the same hole, so the two read apart without hue.
+        """
+        root = _figure("map")
+        swatches = _legend(root)
+        cells = {path.attrib["fill"]: path.attrib["d"] for path in _cells(root)}
+        exact, reloc = (
+            cells[swatches["Exact C"].attrib["fill"]],
+            cells[swatches["Reloc C"].attrib["fill"]],
+        )
+        # One outer square per block; a hollow block adds one inner subpath.
+        assert (exact.count("M"), exact.count("m")) == (1, 0), exact
+        assert (reloc.count("M"), reloc.count("m")) == (1, 1), reloc
+        assert "m" not in swatches["Exact C"].attrib["d"]
+        assert "m" in swatches["Reloc C"].attrib["d"]
+        desc = root.find(f"{_SVG}desc")
+        assert desc is not None and "Reloc C blocks are hollow" in "".join(desc.itertext())
 
     @pytest.mark.parametrize(
         ("mode", "note"),
@@ -290,7 +332,7 @@ def test_function_map_uses_address_order_and_distinct_verdicts() -> None:
             "2026-10-18",
         )
     )
-    paths = root.findall(".//{http://www.w3.org/2000/svg}path")
+    paths = _cells(root)
     assert sum(p.attrib["d"].count("M") for p in paths) == 5
     assert len({p.attrib["fill"] for p in paths}) == 5
     assert paths[0].attrib["d"].startswith("M24 ")

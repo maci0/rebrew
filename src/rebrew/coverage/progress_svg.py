@@ -36,6 +36,10 @@ MAP_COLORS = {
     "COMPILE_ERROR": (STATUS_HEX["COMPILE_ERROR"], "Compile error"),
 }
 
+#: Map states drawn as a square with a hole: EXACT and RELOC differ mostly on
+#: the blue-yellow axis, which a 4px block loses, so RELOC differs in shape too.
+_HOLLOW = frozenset({"RELOC"})
+
 #: Chrome literals from the shared tokens.
 _GROUND = TOKENS["sunken"]
 _PANEL = TOKENS["surface"]
@@ -149,6 +153,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         "One block per catalogued function, ordered by address. "
         f"{detail} "
         "Exact C, reloc C, assembly, library and unfinished verdicts have separate colors. "
+        "Reloc C blocks are hollow. "
         "Block area is a function count, not byte coverage."
     )
     parts = [
@@ -178,7 +183,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         for index, (_, state) in enumerate(sorted(items)):
             x = 24 + index % 133 * 5
             cy = y + 30 + index // 133 * 5
-            paths[state].append(f"M{x} {cy}h4v4h-4z")
+            paths[state].append(f"M{x} {cy}h4v4h-4z" + ("m1 1v2h2v-2z" if state in _HOLLOW else ""))
         for state, commands in paths.items():
             if commands:
                 parts.append(
@@ -186,13 +191,16 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
                     f'd="{"".join(commands)}" shape-rendering="crispEdges"/>'
                 )
         y += heights[name]
-    for index, (color, label) in enumerate(MAP_COLORS.values()):
+    parts.append('<g id="legend">')
+    for index, (state, (color, label)) in enumerate(MAP_COLORS.items()):
         x = 24 + index % 5 * 133
         cy = y + index // 5 * 22
-        parts.append(f'<rect x="{x}" y="{cy}" width="9" height="9" fill="{color}"/>')
+        hole = "m2 2v5h5v-5z" if state in _HOLLOW else ""
+        parts.append(f'<path fill="{color}" d="M{x} {cy}h9v9h-9z{hole}"/>')
         parts.append(
             f'<text x="{x + 15}" y="{cy + 9}" font-size="{_CAPTION}" fill="{_MUTED}">{label}</text>'
         )
+    parts.append("</g>")
     for index, line in enumerate(notes):
         parts.append(
             f'<text x="{_NOTE_LEFT}" y="{y + 55 + _NOTE_LEADING * index}" '
