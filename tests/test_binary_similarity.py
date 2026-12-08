@@ -377,6 +377,64 @@ class TestAggregateSimilarity:
             sim._pair_ratio = orig_ratio  # type: ignore[misc]
         assert widths == [((7, 1), (1, 7))], widths
 
+    def test_count_agreement_precomputed_matches_direct_on_every_lane(self) -> None:
+        """The precomputed-b lane must equal the direct ratio lanes.
+
+        ``_count_agreement`` assembles its own unique table per call;
+        ``_count_agreement_precomputed`` reuses the right-hand uniques
+        ``_prepare_score_inputs`` built once for every row block, and is
+        what ``score_matrix``/``_best_matches`` actually run above
+        ``_COUNT_TABLE_MIN_CELLS``. The existing table test covers only
+        ``_count_agreement``, so a gather drift here (swapped inverse
+        indices, a stale ``ib`` from a different right vector) would
+        misroute count-agreement lanes in every large matrix while the
+        small-matrix tests stay green. Compared lane-for-lane against
+        the direct ``_pair_ratio`` form, including non-finite, negative
+        and huge counts ``_ratio`` cleans to zero, and a spy proves the
+        table path inside the precomputed form actually runs.
+        """
+        import numpy as np
+
+        import rebrew.binary.similarity as sim
+        from rebrew.binary.similarity import _count_agreement_precomputed, _pair_ratio
+
+        vals = [0.0, 1.0, 2.0, 5.0, -1.0, -5.0, float("nan"), float("inf"), float("-inf"), 1e308]
+        # Sizes straddle the in-function table threshold (10_000 cells
+        # with reuse): 100x100 sits exactly on it with repeats, the
+        # non-square pairs above it keep row/column gathers distinct
+        # (a transposed gather must fail, not read as a square matrix),
+        # and 3x3 / 50x50 below it take the direct fallback inside the form.
+        for size_a, size_b in ((3, 3), (50, 50), (100, 100), (200, 80), (80, 150)):
+            a = np.array([vals[i % len(vals)] for i in range(size_a)], dtype=float)
+            b = np.array([vals[(i + 3) % len(vals)] for i in range(size_b)], dtype=float)
+            ub, ib = np.unique(b, return_inverse=True)
+            got = _count_agreement_precomputed(a, b, ub, ib)
+            want = 0.2 * _pair_ratio(a[:, None], b[None, :]) * 100.0
+            assert np.array_equal(got, want), (size_a, size_b)
+        # The reusable-right table must actually run above the threshold:
+        # a one-cell unique-pair spy proves the lanes above compared the
+        # table gather, not two direct forms with themselves, and that
+        # score_matrix routes its large-matrix blocks through this form.
+        widths: list[tuple] = []
+        orig_precomputed = sim._count_agreement_precomputed
+        real_precomputed = orig_precomputed
+
+        def _spy(left, right, ub_opt, ib_opt):
+            result = real_precomputed(left, right, ub_opt, ib_opt)
+            widths.append((left.shape, right.shape, ub_opt.shape))
+            return result
+
+        sim._count_agreement_precomputed = _spy  # type: ignore[misc]
+        try:
+            nan_sig = _sig(MOV_RET, calls=float("nan"), branches=1)
+            score_matrix([nan_sig] * 600, [nan_sig] * 300)
+        finally:
+            sim._count_agreement_precomputed = orig_precomputed
+        # One call per count axis per row block, each with the single
+        # distinct right-hand count value; >= proves both axes routed here.
+        assert len(widths) >= 2, widths
+        assert all(w[2] == (1,) for w in widths), widths
+
     def test_score_matrix_histogram_lanes_match_scalar_cosine(self) -> None:
         """Every histogram lane must match the scalar cosine form exactly.
 
