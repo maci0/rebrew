@@ -23,8 +23,8 @@ def _patch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, files: list[Path]) -
     monkeypatch.setattr(
         context, "require_config", lambda target=None, json_mode=False, root=None: cfg
     )
-    monkeypatch.setattr(context, "iter_library_headers", lambda _d, cfg=None: files)
-    monkeypatch.setattr(context, "iter_sources", lambda _d, cfg=None: [])
+    monkeypatch.setattr(context, "iter_library_headers", lambda _d, cfg=None, scanned=None: files)
+    monkeypatch.setattr(context, "iter_sources", lambda _d, cfg=None, scanned=None: [])
     return cfg
 
 
@@ -72,8 +72,8 @@ class TestContext:
         monkeypatch.setattr(
             context, "require_config", lambda target=None, json_mode=False, root=None: cfg
         )
-        monkeypatch.setattr(context, "iter_library_headers", lambda _d: [hdr])
-        monkeypatch.setattr(context, "iter_sources", lambda _d, cfg=None: [src])
+        monkeypatch.setattr(context, "iter_library_headers", lambda _d, cfg=None, scanned=None: [hdr])
+        monkeypatch.setattr(context, "iter_sources", lambda _d, cfg=None, scanned=None: [src])
         out = tmp_path / "ctx.c"
         r = CliRunner().invoke(context.app, ["--output", str(out), "--sources-only"])
         assert r.exit_code == 0
@@ -117,8 +117,8 @@ class TestContext:
         monkeypatch.setattr(
             context, "require_config", lambda target=None, json_mode=False, root=None: cfg
         )
-        monkeypatch.setattr(context, "iter_library_headers", lambda _d, cfg=None: [])
-        monkeypatch.setattr(context, "iter_sources", lambda _d, cfg=None: [src])
+        monkeypatch.setattr(context, "iter_library_headers", lambda _d, cfg=None, scanned=None: [])
+        monkeypatch.setattr(context, "iter_sources", lambda _d, cfg=None, scanned=None: [src])
         out = tmp_path / "ctx.c"
         r = CliRunner().invoke(context.app, ["--output", str(out)])
         assert r.exit_code == 0

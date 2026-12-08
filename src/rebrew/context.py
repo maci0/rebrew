@@ -25,12 +25,9 @@ import typer
 
 from rebrew.cli import TargetOption, console, require_config
 from rebrew.compiler.context import CONTEXT_UNIT_NAME
-lazy from rebrew.c_syntax.signature_parser import (
-    extract_function_prototypes,
-    extract_function_signatures,
-)
+lazy from rebrew.c_syntax.signature_parser import extract_all_signatures
 lazy from rebrew.c_syntax.struct_parser import extract_type_blocks
-lazy from rebrew.source.discovery import iter_library_headers, iter_sources
+lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.utils import atomic_write_text
 
 logger = logging.getLogger(__name__)
@@ -83,10 +80,13 @@ def collect_context(cfg: Any, include_headers: bool = True) -> tuple[list[str], 
     Reversed sources are always included; ``--sources-only`` drops the library
     headers by passing ``include_headers=False``.
     """
+    # One walk feeds both views: iter_library_headers and iter_sources each
+    # scan_files() the tree (plus the shared root) on their own.
+    scanned = scan_files(cfg.reversed_dir)
     files: list[Path] = []
     if include_headers:
-        files += list(iter_library_headers(cfg.reversed_dir, cfg))
-    files += list(iter_sources(cfg.reversed_dir, cfg))
+        files += list(iter_library_headers(cfg.reversed_dir, cfg, scanned=scanned))
+    files += list(iter_sources(cfg.reversed_dir, cfg, scanned=scanned))
     # Each view is sorted on its own, so the concatenation is not sorted across
     # the seam, and the two overlap whenever source_ext takes ".h": a header
     # would be parsed twice and counted twice.  One dedupe-and-sort keeps the
@@ -97,12 +97,13 @@ def collect_context(cfg: Any, include_headers: bool = True) -> tuple[list[str], 
     for path in files:
         try:
             structs, typedefs, enums = extract_type_blocks(path)
+            definitions, prototypes = extract_all_signatures(path)
             candidates = (
                 structs
                 + typedefs
                 + enums
-                + [f"{sig};" for _name, sig in extract_function_signatures(path)]
-                + [f"{sig};" for sig in extract_function_prototypes(path)]
+                + [f"{sig};" for _name, sig in definitions]
+                + [f"{sig};" for sig in prototypes]
             )
         except (OSError, ValueError, UnicodeDecodeError) as exc:
             # Warn because skipped files still count in file_count.

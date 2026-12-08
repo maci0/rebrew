@@ -174,15 +174,8 @@ def _parse_source(filepath: Path) -> tuple[bytes, str, Any] | None:
     return code_bytes, encoding, tree.root_node
 
 
-def extract_function_signatures(filepath: Path) -> Iterator[tuple[str, str]]:
-    """Parse a C file using tree-sitter and yield (function_name, signature_string).
-
-    Signatures are normalized (MSVC extensions stripped) for Ghidra CParser
-    compatibility.  Returns empty if tree-sitter is unavailable or file unreadable.
-    """
-    parsed = _parse_source(filepath)
-    if parsed is None:
-        return
+def _signatures_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[tuple[str, str]]:
+    """Yield function-definition signatures from one ``_parse_source`` result."""
     code_bytes, encoding, root = parsed
 
     def get_function_name(node: Any) -> Generator[Any, str | None, str | None]:
@@ -235,18 +228,20 @@ def extract_function_signatures(filepath: Path) -> Iterator[tuple[str, str]]:
             pending.extend(reversed(node.children))
 
 
-def extract_function_prototypes(filepath: Path) -> Iterator[str]:
-    """Parse a C file and yield function prototype signatures.
+def extract_function_signatures(filepath: Path) -> Iterator[tuple[str, str]]:
+    """Parse a C file using tree-sitter and yield (function_name, signature_string).
 
-    Prototypes are *declarations without bodies* (``void draw(int);``) —
-    the m2c-style universal context file needs them alongside the
-    definition signatures, but :func:`extract_function_signatures` only
-    walks ``function_definition`` nodes.  Normalized identically, so a
-    prototype and a definition of the same function deduplicate by text.
+    Signatures are normalized (MSVC extensions stripped) for Ghidra CParser
+    compatibility.  Returns empty if tree-sitter is unavailable or file unreadable.
     """
     parsed = _parse_source(filepath)
     if parsed is None:
         return
+    yield from _signatures_from_parsed(parsed)
+
+
+def _prototypes_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[str]:
+    """Yield prototype signatures from one ``_parse_source`` result."""
     code_bytes, encoding, root = parsed
 
     def _is_plain_prototype(node: Any) -> bool:
@@ -299,3 +294,27 @@ def extract_function_prototypes(filepath: Path) -> Iterator[str]:
             )
             yield _normalize_signature(text)
         pending.extend(reversed(getattr(node, "children", [])))
+
+
+def extract_function_prototypes(filepath: Path) -> Iterator[str]:
+    """Parse a C file and yield function prototype signatures.
+
+    Prototypes are declarations without bodies. Normalized identically
+    to definitions, so a prototype and a definition deduplicate by text.
+    """
+    parsed = _parse_source(filepath)
+    if parsed is None:
+        return
+    yield from _prototypes_from_parsed(parsed)
+
+
+def extract_all_signatures(filepath: Path) -> tuple[list[tuple[str, str]], list[str]]:
+    """Definition and prototype signatures from one read/parse of a file.
+
+    export-context needs both views per file; the separate extractors
+    each read and tree-sitter-parsed the file, so both twice.
+    """
+    parsed = _parse_source(filepath)
+    if parsed is None:
+        return [], []
+    return list(_signatures_from_parsed(parsed)), list(_prototypes_from_parsed(parsed))
