@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from functools import cache
+from functools import lru_cache
 lazy import base64
 lazy import hashlib
 lazy import json
@@ -1838,53 +1838,53 @@ CACHE_IMMUTABLE = "private, max-age=31536000, immutable"
 #: ~10 ms of import time on every `rebrew` invocation because CLI composition
 #: imports this module for every command.  Build them on the first request that
 #: serves an asset instead; the server is the only caller.
-@cache
+@lru_cache(maxsize=1)
 def index_html_zstd() -> bytes:
     """Zstd-compressed dashboard index, built lazily on first request."""
     return precompress(INDEX_HTML_BYTES, "zstd") or INDEX_HTML_BYTES
 
 
-@cache
+@lru_cache(maxsize=1)
 def index_html_gzip() -> bytes:
     return precompress(INDEX_HTML_BYTES, "gzip") or INDEX_HTML_BYTES
 
 
-@cache
+@lru_cache(maxsize=1)
 def app_js_zstd() -> bytes:
     return precompress(APP_JS_BYTES, "zstd") or APP_JS_BYTES
 
 
-@cache
+@lru_cache(maxsize=1)
 def app_js_gzip() -> bytes:
     return precompress(APP_JS_BYTES, "gzip") or APP_JS_BYTES
 
 
-@cache
+@lru_cache(maxsize=1)
 def views_js_zstd() -> bytes:
     return precompress(VIEWS_JS_BYTES, "zstd") or VIEWS_JS_BYTES
 
 
-@cache
+@lru_cache(maxsize=1)
 def views_js_gzip() -> bytes:
     return precompress(VIEWS_JS_BYTES, "gzip") or VIEWS_JS_BYTES
 
 
-@cache
+@lru_cache(maxsize=1)
 def favicon_zstd() -> bytes:
     return precompress(FAVICON_SVG_BYTES, "zstd") or FAVICON_SVG_BYTES
 
 
-@cache
+@lru_cache(maxsize=1)
 def favicon_gzip() -> bytes:
     return precompress(FAVICON_SVG_BYTES, "gzip") or FAVICON_SVG_BYTES
 
 
-@cache
+@lru_cache(maxsize=1)
 def social_zstd() -> bytes:
     return precompress(SOCIAL_SVG_BYTES, "zstd") or SOCIAL_SVG_BYTES
 
 
-@cache
+@lru_cache(maxsize=1)
 def social_gzip() -> bytes:
     return precompress(SOCIAL_SVG_BYTES, "gzip") or SOCIAL_SVG_BYTES
 

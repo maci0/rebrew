@@ -40,7 +40,7 @@ Usage:
 """
 
 import re
-from functools import cache
+from functools import lru_cache
 lazy import json
 lazy import logging
 lazy import math
@@ -148,7 +148,7 @@ _STATUS_CLASSES: dict[str, str] = {
 }
 
 
-@cache
+@lru_cache(maxsize=1)
 def _template_env() -> Environment:
     return Environment(
         loader=PackageLoader("rebrew", "templates/report"),
@@ -345,7 +345,7 @@ def _require_stylesheet_covers(
         )
 
 
-@cache
+@lru_cache(maxsize=16)
 def _stylesheet(
     *,
     graph_only: bool = False,

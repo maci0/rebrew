@@ -1586,7 +1586,7 @@ def detect_source_language(binary_path: Path) -> tuple[str, str]:
     return ("C", ".c")
 
 
-@functools.cache
+@functools.lru_cache(maxsize=1)
 def _arch_maps() -> tuple[
     types.MappingProxyType[lief.PE.Header.MACHINE_TYPES, str],
     types.MappingProxyType[lief.ELF.ARCH, str],

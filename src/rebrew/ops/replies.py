@@ -22,7 +22,7 @@ import binascii
 import logging
 import threading
 import types
-from functools import cache
+from functools import lru_cache
 from importlib.resources import files
 from typing import (
     Annotated,
@@ -109,7 +109,7 @@ def _freeze_schema(value: Any) -> Any:
     return value
 
 
-@cache
+@lru_cache(maxsize=1)
 def _response_schemas() -> types.MappingProxyType[str, object]:
     contract = msgspec.json.decode(files("rebrew").joinpath("rebrew.schema.json").read_bytes())
     return types.MappingProxyType(

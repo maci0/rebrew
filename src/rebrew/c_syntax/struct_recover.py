@@ -53,7 +53,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from functools import cache
+from functools import lru_cache
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -416,7 +416,12 @@ class ParseResult:
     anonymous: dict[str, StructEvidence] = field(default_factory=dict)
 
 
-@cache
+#: Languages are a closed tree-sitter set; the bound keeps a forged language
+#: object from growing the memo without limit in a long-lived process.
+_EVIDENCE_QUERY_CACHE_MAX = 16
+
+
+@lru_cache(maxsize=_EVIDENCE_QUERY_CACHE_MAX)
 def _evidence_query(language: Language) -> Query:
     return Query(
         language,

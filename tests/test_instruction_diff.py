@@ -12,7 +12,7 @@ from typing import Any
 
 from cli_json import cli_payload
 
-from rebrew.compare.instruction_diff import MAX_BYTES, instruction_diff
+from rebrew.compare.instruction_diff import MAX_BYTES, _register_names, instruction_diff
 
 # fcn_00401420 (129 bytes, RELOC): the rebuilt `call` carries a relocation at 6.
 MEMOPS_VA = 0x401420
@@ -479,3 +479,22 @@ class TestJumpTables:
         ]
         changed = [jmp["operands"][s["start"] : s["end"]] for s in jmp["spans"] if s.get("changed")]
         assert changed == ["0x401028"]
+
+
+class TestRegisterNamesMemo:
+    def test_bounded_and_keyed_by_resolved_ints(self) -> None:
+        """The register memo takes resolved capstone ints and stays bounded:
+        config strings (many spellings of one arch, junk spellings) must not
+        grow it without limit, and two spellings of one arch share an entry."""
+        from rebrew.binary.analysis import resolve_capstone
+
+        _register_names.cache_clear()
+        info = _register_names.cache_info()
+        assert info.maxsize == 64
+        assert info.currsize == 0
+        arch = resolve_capstone("CS_ARCH_X86")
+        mode = resolve_capstone("CS_MODE_32")
+        first = _register_names(arch, mode)
+        assert _register_names(arch, mode) is first
+        assert _register_names.cache_info().hits == 1
+        assert "eax" in first

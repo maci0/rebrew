@@ -39,11 +39,17 @@ _MAX_REGISTER_ID = 1024
 _TOKEN_RE = re.compile(r"-?0x[0-9a-fA-F]+|-?\d+|[A-Za-z_$%][\w.$]*")
 
 
-@functools.cache
-def _register_names(cs_arch: str | int, cs_mode: str | int) -> frozenset[str]:
-    from rebrew.binary.analysis import capstone_handle, resolve_capstone
+#: Bounds the register-set memo: *cs_arch*/*cs_mode* arrive as config strings
+#: (``cfg.capstone_arch`` spellings), so a string-keyed memo grows without
+#: bound on junk spellings and duplicates one arch across its spellings.
+_REGISTER_NAMES_CACHE_MAX = 64
 
-    md = capstone_handle(resolve_capstone(cs_arch), resolve_capstone(cs_mode))
+
+@functools.lru_cache(maxsize=_REGISTER_NAMES_CACHE_MAX)
+def _register_names(cs_arch: int, cs_mode: int) -> frozenset[str]:
+    from rebrew.binary.analysis import capstone_handle
+
+    md = capstone_handle(cs_arch, cs_mode)
     names = (md.reg_name(reg) for reg in range(1, _MAX_REGISTER_ID))
     return frozenset(name.lower() for name in names if name)
 
@@ -147,7 +153,9 @@ def instruction_diff(
     # tokenized once per diff.  The token lists are shared and only read.
     normalized: dict[tuple[str, str], str] = {}
     parsed: dict[tuple[bool, str], list[tuple[int, int, str, Any]]] = {}
-    registers = _register_names(cs_arch, cs_mode)
+    from rebrew.binary.analysis import resolve_capstone
+
+    registers = _register_names(resolve_capstone(cs_arch), resolve_capstone(cs_mode))
 
     def normal(insn: Insn) -> str:
         key = (insn.mnemonic, insn.op_str)
