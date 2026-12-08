@@ -84,7 +84,7 @@ Choose the tool by the unit you want to compare.
 | Where do two functions agree? | `rebrew similarity function --submatch` | Ordered runs of matching normalized instructions. Worst-case work is quadratic in the lengths of the two instruction streams. |
 | Which functions have identical normalized instructions? | `rebrew similarity function --cluster` | One sequence digest per candidate in the target. |
 | How similar are two binaries? | `rebrew similarity binary` | Section and structural summaries across two images. |
-| How similar are two control-flow graphs? | `binary/cfg_ged.py` | A bounded graph-edit approximation over basic blocks and edges. |
+| How similar are two control-flow graphs? | `binary/cfg_ged.py` (`cfg_similarity`) | Greedy mnemonic-histogram block matching plus Jaccard edge similarity (0–100). |
 | How similar are these compiled buffers? | `matcher/scoring.py` | An optional pairwise structural score from Resembl. |
 | Which libraries are candidate matches? | `library/identify.py`, `library/crt_match.py`, `library/flirt.py`, `library/match.py` | Compare functions with reference sources, signatures, or archive member bodies. |
 

@@ -314,7 +314,10 @@ class DecompmeError(RebrewError, RuntimeError):
 
     - ``kind`` — ``"network"`` / ``"http"`` / ``"validation"`` / ``"protocol"``
     - ``status_code`` — HTTP status when ``kind == "http"``, else ``None``
-    - ``retryable`` — ``True`` for transport blips and transient HTTP codes
+    - ``retryable`` — ``True`` only when re-sending cannot duplicate the
+      scratch: connect-stage failures (``never_sent``) and HTTP 408/425/429/503
+      (``_UNPROCESSED_HTTP``, rejected before commit). Read/connect timeouts
+      mid-create and 500/502/504 stay ``False``.
     """
 
     def __init__(

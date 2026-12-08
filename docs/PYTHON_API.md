@@ -169,15 +169,19 @@ and HTTP 408, 425, 429, or 503 may retry. Read timeouts and HTTP 500,
 502, or 504 are final because the first request may have created a scratch.
 
 For the ReVa MCP transport in `rebrew.ghidra`, supply an `McpHttpClient`
-with `post(url, **kwargs)` and `delete(url, **kwargs)`. These methods receive
-the JSON-RPC body, session headers, or timeout as needed. The client uses
-`delete` to end the session. Its `McpResponse` must provide `status_code`,
-`headers`, `text`, `json()`, and `raise_for_status()`.
+with `post(url, *, json=…, headers=…, timeout=…)`, `delete(url, *, headers=…,
+timeout=…)`, and `stream(method, url, *, json=…, headers=…, timeout=…)` for
+streamed replies. These methods receive the JSON-RPC body, session headers,
+or timeout as needed. The client uses `delete` to end the session; a stand-in
+without `stream` keeps working (the capped reader falls back to the buffered
+`post` reply). Its `McpResponse` must provide `status_code`, `headers`,
+`text`, `json()`, `raise_for_status()`, and `iter_bytes()`.
 
-To adapt the `FakeService` example above, add `delete` to the client and
-`raise_for_status()` to its reply. MCP and remote compilation
-call `close()` on replies that provide it. The decomp.me reply protocol
-requires `close()`.
+To adapt the `FakeService` example above, add `delete` (and optionally
+`stream`) to the client and `raise_for_status()` and `iter_bytes()` to its
+reply. MCP and remote compilation call `close()` only on replies that provide
+it (`close_response` probes for it). The decomp.me reply protocol requires
+`close()`.
 
 ## Retained snapshots and worker servers
 
@@ -237,11 +241,15 @@ the caller leaves). *answer* answers every `POST /<name>`: called with *config*,
 the name and the body, it returns `(status, reply bytes)`. *ops* is the names it
 serves: they bound the per-op metrics (`op="/<name>"`, any other name
 `/unknown`) and the server span names. `ops` and `answer` default to Rebrew's
-op table and dispatcher. An authenticated `GET` or `HEAD` on
-`/health` and `/metrics` returns 200; other methods on those paths return 405.
-A non-POST request to a served op returns 405 `Allow: POST`; any other path
-returns 404 `unknown-op`. This fragment uses the caller's token,
-workspace, filestore, operation table, and dispatcher.
+op table and dispatcher. Every routed request needs the bearer token first
+(after the Host allow-list): an unauthenticated `GET`/`HEAD` probe, `POST` op
+or unknown path answers 401 (429 when throttled), so no status reveals method
+or op existence before auth. Authenticated `GET` or `HEAD` on `/health`
+answers 200 (503 while draining) and on `/metrics` 200; other methods on
+those paths answer 405 `Allow: GET, HEAD`. A non-POST request to a served op
+returns 405 `Allow: POST`; any other path returns 404 `unknown-op`. This
+fragment uses the caller's token, workspace, filestore, operation table, and
+dispatcher.
 
 ```python
 import signal
