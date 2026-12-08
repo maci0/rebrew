@@ -1173,15 +1173,6 @@ INDEX_HTML = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="__THEME_COLOR__">
 <meta name="description" content="0x Rebrew coverage dashboard: byte-matched function verdicts per target.">
-<meta property="og:title" content="0x Rebrew coverage dashboard">
-<meta property="og:description" content="Byte-matched function verdicts per target: EXACT, RELOC, PROVEN, stubs.">
-<meta property="og:type" content="website">
-<meta property="og:image" content="__SOCIAL__">
-<meta property="og:image:type" content="image/svg+xml">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="__SOCIAL__">
 <title>Rebrew coverage dashboard</title>
 <link rel="preload" href="/api/bootstrap" as="fetch" crossorigin fetchpriority="high">
 <link rel="preload" href="__APP_JS_URL__" as="script" fetchpriority="high">

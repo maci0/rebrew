@@ -1068,13 +1068,13 @@ class TestHandle:
         from rebrew.theme import TOKENS
 
         assert f'<meta name="theme-color" content="{TOKENS["ink"]}">' in html
-        # Link previews name the verdicts in the mark's voice (see report).
+        # The description names the verdicts in the mark's voice (see report).
+        # No og/twitter block: its og:image was a relative URL, which scrapers
+        # ignore, so every byte of it was dead weight in the cold flight.
         assert '<meta name="description" content="0x Rebrew coverage dashboard' in html
-        assert '<meta property="og:title" content="0x Rebrew coverage dashboard">' in html
-        assert "Byte-matched function verdicts per target" in html
-        assert '<meta name="twitter:card" content="summary_large_image">' in html
-        assert f'<meta property="og:image" content="/og.svg?v={_SOCIAL_VERSION}">' in html
-        assert '<meta name="twitter:image" content="/og.svg?v=' in html
+        assert "byte-matched function verdicts per target" in html
+        assert 'property="og:' not in html
+        assert 'name="twitter:' not in html
         assert '<label for="q">Search name, symbol, or address</label>' in body
         assert '<label for="module">Module</label>' in body
         assert '<label for="gq">Search name or address</label>' in body
@@ -2938,7 +2938,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11938), ("gzip", None)],
+        [("zstd", 11819), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -3578,7 +3578,7 @@ class TestHostValidation:
         assert body == SOCIAL_SVG
 
     def test_social_card_hash_matches_the_served_bytes(self, dashboard: Dashboard) -> None:
-        """The version in the og:image URL is the hash of the body behind it."""
+        """The version in the hashed URL is the hash of the body behind it."""
         from rebrew.coverage.dashboard import _SOCIAL_SVG_BYTES
 
         assert hashlib.sha256(_SOCIAL_SVG_BYTES).hexdigest()[:16] == _SOCIAL_VERSION

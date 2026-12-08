@@ -184,14 +184,14 @@ class TestReportCli:
         from rebrew.theme import TOKENS
 
         assert f"<meta name='theme-color' content='{TOKENS['ink']}'>" in index
-        # Link previews speak in the mark's voice and name the verdicts,
+        # The description speaks in the mark's voice and names the verdicts,
         # not a stock "welcome" description a crawler invents from the H1.
+        # No og/twitter block: its og:image was a relative URL, which scrapers
+        # ignore, so every byte of it was dead weight on every report page.
         assert "<meta name='description' content='0x " in index
-        assert "<meta property='og:title' content='0x " in index
-        assert "Byte-matched function verdicts" in index
-        assert "<meta name='twitter:card' content='summary_large_image'>" in index
-        assert "<meta property='og:image' content='og.svg'>" in index
-        assert "<meta name='twitter:image' content='og.svg'>" in index
+        assert "byte-matched function verdicts" in index
+        assert "property='og:" not in index
+        assert "name='twitter:" not in index
         assert (site / "favicon.svg").read_text(encoding="utf-8") == FAVICON_SVG
         assert (site / "og.svg").read_text(encoding="utf-8") == SOCIAL_SVG
         # Dark-header link colors must not reach the pager nav on the light
