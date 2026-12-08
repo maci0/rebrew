@@ -2946,7 +2946,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11200), ("gzip", None)],
+        [("zstd", 11168), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -3892,8 +3892,6 @@ class TestHostValidation:
             ("/app.js", "zstd;q=0.1,gzip;q=0.9", "gzip", "_app_js", "_APP_JS_BYTES"),
             ("/app.js", "zstd", "zstd", "_app_js", "_APP_JS_BYTES"),
             ("/app.js", "identity", None, "_app_js", "_APP_JS_BYTES"),
-            ("/favicon.svg", "gzip", "gzip", "_favicon", "_FAVICON_SVG_BYTES"),
-            ("/favicon.svg", "br,gzip;q=0,zstd;q=0", None, "_favicon", "_FAVICON_SVG_BYTES"),
         ],
     )
     def test_handler_serves_precompressed_static(
@@ -3956,6 +3954,51 @@ class TestHostValidation:
             assert int.from_bytes(raw[4:8], "little") == 0
         elif encoding == "zstd":
             assert zstd_decompress(raw) == raw_bytes
+
+    @pytest.mark.parametrize(
+        ("path", "raw_attr"),
+        [
+            ("/favicon.svg", "_FAVICON_SVG_BYTES"),
+            ("/og.svg", "_SOCIAL_SVG_BYTES"),
+        ],
+    )
+    def test_handler_serves_tiny_svgs_raw(
+        self,
+        dashboard: Dashboard,
+        path: str,
+        raw_attr: str,
+    ) -> None:
+        """The 324 B mark and 644 B card ship raw: fetched once under their
+        hashed immutable URLs, the ~100-340 B a compressed copy saves is
+        not worth a negotiated-encoding blob pair each."""
+        import rebrew.coverage.dashboard as dash
+        from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
+
+        raw_bytes = getattr(dash, raw_attr)
+        handler = _Handler.__new__(_Handler)
+        handler.headers = {
+            "Host": "127.0.0.1:8000",
+            "Accept-Encoding": "gzip, zstd",
+        }
+        handler.path = path
+        handler.allowed_hosts = allowed_hosts_for("127.0.0.1", 8000)
+        handler.dashboard = dashboard
+        sent: list[tuple] = []
+        written: list[bytes] = []
+
+        handler.send_response = lambda status: sent.append(("status", status))  # type: ignore[method-assign]
+        handler.send_header = lambda name, value: sent.append((name, value))  # type: ignore[method-assign]
+        handler.end_headers = lambda: sent.append(("end", None))  # type: ignore[method-assign]
+
+        class _FakeWFile:
+            def write(self, data: bytes) -> int:
+                written.append(data)
+                return len(data)
+
+        handler.wfile = _FakeWFile()
+        handler._respond("GET")
+        assert dict(sent).get("Content-Encoding") is None
+        assert b"".join(written) == raw_bytes
 
     @pytest.mark.parametrize("control", ["\x1b", "\n", "\r", "\x7f", "\x9b"])
     def test_handler_log_escapes_controls(

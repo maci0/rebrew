@@ -2971,7 +2971,7 @@ shell's inline stylesheet is squeezed to one line (dead space around
 readable in source; the bun harness runs the commented copy). The served
 body markup likewise drops the template's inter-tag line breaks (only
 whitespace between `>` and the next `<`, never inside text). At this
-checkpoint, both entry assets totaled 11200 bytes zstd / 11602 gzip (the Sections/Globals/History loaders, their panel shells, table skeletons, Globals/History search handlers, and the status meanings ride a lazy `/views.js` chunk, 3717 bytes zstd, fetched on first intent only: a lazy-tab hover/focus, opening the Status reference, or switching views, which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
+checkpoint, both entry assets totaled 11168 bytes zstd / 11563 gzip (the Sections/Globals/History loaders, their panel shells, table skeletons, Globals/History search handlers, their hint/empty/show-more CSS rules, and the status meanings ride a lazy `/views.js` chunk, 3903 bytes zstd, fetched on first intent only: a lazy-tab hover/focus, opening the Status reference, or switching views, which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
 the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
@@ -2981,10 +2981,10 @@ the RFC 6928
 Gzip size also depends on the host's zlib version. These byte counts are a
 measurement checkpoint; tests enforce the 13600-byte budget on every host.
 
-At the current checkpoint, gzip uses 11602 of 13600 budgeted body
-bytes, leaving 1998
-(zstd has 2400). With the measured response headers (617 shell, 649 `/app.js`)
-the two entry responses total 12868 bytes, 1732 under the 14600-byte window,
+At the current checkpoint, gzip uses 11563 of 13600 budgeted body
+bytes, leaving 2037
+(zstd has 2432). With the measured response headers (617 shell, 649 `/app.js`)
+the two entry responses total 12829 bytes, 1771 under the 14600-byte window,
 the preloaded bootstrap rides past it, as below. Any shell or client growth
 has to come out of that remaining space, so trim copy before adding an asset.
 `test_cold_flight_fits_the_window_against_measured_headers` is the check that
@@ -3026,7 +3026,10 @@ plus that one script's `sha256`, never `'unsafe-inline'`. Gates:
 
 Repeat loads: the shell links `/app.js?v=<content hash>` and
 `/favicon.svg?v=<content hash>`, both served
-`private, max-age=31536000, immutable`, and the mark is served from
+`private, max-age=31536000, immutable` (the 324 B mark and the 644 B
+`/og.svg?v=<content hash>` card ship raw: fetched once, a compressed copy
+would save under 100 B / 340 B for a negotiated-encoding blob pair each;
+gate `test_handler_serves_tiny_svgs_raw`), and the mark is served from
 that route instead of being requested as an implicit
 `/favicon.ico` (a no-store 404). A warm reload is two requests
 (shell 304, bootstrap 200): the client and the mark are answered from
@@ -3110,11 +3113,12 @@ so a static server cannot keep serving the previous body under the same
 name. Gates: `TestReportPayloadShape`.
 
 The mark is a linked `favicon.svg` beside the pages, not a data URI in every
-head: 370 bytes of `rel=icon` markup become 57, and the 266-byte icon (208
-gzip) is fetched once for the site and cached after that, the same trade the
+head: 370 bytes of `rel=icon` markup become 57, and the 324-byte icon is
+fetched once for the site and cached after that, the same trade the
 dashboard shell makes with its own `/favicon.svg` route. Every page also
 ships its `.gz`/`.zst` sidecars, so a static server that prefers them serves
-the icon and the pages precompressed.
+the pages precompressed (the dashboard serves its copy of the mark and the
+`/og.svg` card raw; see its repeat-loads note above).
 
 ## Idempotency
 

@@ -1165,11 +1165,10 @@ __STATUS_CSS__
   #dashboard-error { color: var(--rb-note-ink); background: var(--rb-note-bg);
     border: 1px solid var(--rb-note-ink); border-radius: var(--rb-radius);
     padding: .6rem .8rem; margin: .75rem 0; }
-  #empty-fn, #empty-targets, #empty-sections, #empty-gq, #empty-hq, #boot-action { color: var(--rb-faint); margin: 1rem 0; }
-  #results-hint, #globals-hint, #history-hint, #sections-hint {
+  #empty-fn, #empty-targets, #boot-action { color: var(--rb-faint); margin: 1rem 0; }
+  #results-hint {
     color: var(--rb-faint); font-size: var(--rb-size-note); margin: .25rem 0 .5rem; }
-  #filter-actions, #show-more-wrap, #globals-show-more-wrap, #history-show-more-wrap,
-  #retry-bar { margin: .35rem 0 .75rem; }
+  #filter-actions, #show-more-wrap, #retry-bar { margin: .35rem 0 .75rem; }
   .btn { min-height: 2.75rem; padding: .3rem .75rem; border: 1px solid var(--rb-line);
     border-radius: var(--rb-radius); background: var(--rb-surface);
     color: inherit; font: inherit; cursor: pointer; }
@@ -1445,6 +1444,18 @@ const LAZY_PANELS = {
   "view-history": "<h2 class='visually-hidden'>Status history</h2><p id='history-hint' hidden></p><div id='empty-hq' hidden><span id='history-empty' role='status'>No status changes recorded for this target yet. Comparisons record history, then Reload.</span> <span id='empty-hq-action'></span></div><div id='history-results' class='table-scroll' tabindex='0' role='region' aria-label='History results' aria-busy='false' hidden></div><div id='history-show-more-wrap' hidden><button type='button' class='btn' id='show-more-history'>Show more history</button></div>",
 };
 function ensureLazyPanels() {
+  // The lazy panels' hint/empty/show-more rules ride this chunk with the
+  // panels they style: the shell keeps only its own ids, so a
+  // Functions-only cold visit pays none of these selectors. Injected
+  // once, before the panels are painted, under style-src 'unsafe-inline'.
+  if (!document.getElementById("lazy-panels-style") && document.createElement) {
+    const style = document.createElement("style");
+    style.id = "lazy-panels-style";
+    style.textContent = "#empty-sections,#empty-gq,#empty-hq{color:__FAINT_COLOR__;margin:1rem 0}"
+      + "#globals-hint,#history-hint,#sections-hint{color:__FAINT_COLOR__;font-size:0.9375rem;margin:.25rem 0 .5rem}"
+      + "#globals-show-more-wrap,#history-show-more-wrap{margin:.35rem 0 .75rem}";
+    document.head.appendChild(style);
+  }
   for (const id of ["view-sections", "view-globals", "view-history"]) {
     const host = $(id);
     if (host && !host.querySelector("#" + id.slice(5) + "-results")) host.innerHTML = LAZY_PANELS[id];
@@ -1767,8 +1778,10 @@ Object.assign(globalThis, { loadSections, loadGlobals, loadHistory, scheduleGlob
 #: Functions first paint never calls, split out so their bytes stay out of
 #: the initial congestion window. Imported on first use; its loaders assign
 #: themselves onto ``globalThis`` for the classic core script to call.
-VIEWS_JS = VIEWS_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE).replace(
-    "__STATUS_REFERENCE__", STATUS_REFERENCE_JS
+VIEWS_JS = (
+    VIEWS_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
+    .replace("__STATUS_REFERENCE__", STATUS_REFERENCE_JS)
+    .replace("__FAINT_COLOR__", TOKENS["faint"])
 )
 VIEWS_JS_WIRE = script_for_wire(VIEWS_JS)
 VIEWS_JS_BYTES = VIEWS_JS_WIRE.encode("utf-8")
@@ -1808,11 +1821,14 @@ FAVICON_ETAG = f'"{FAVICON_VERSION}"'
 #: The shell marks it ``fetchpriority="low"`` because it is discovered in the
 #: head beside the two entry assets and the preloaded bootstrap, all four on
 #: the one cold connection: an unprioritized icon queues with the resources
-#: that paint and spends its 208 gzip bytes and ~600 B of header reserve on
-#: the initial window ahead of them.
+#: that paint and spends its 324 raw bytes and ~600 B of header reserve on
+#: the initial window ahead of them. Served raw: at 324 B the precompressed
+#: zstd/gzip blobs (226/232 B) saved under 100 B for a whole extra
+#: negotiated-encoding cache entry each, and the icon is fetched once.
 FAVICON_URL = f"{FAVICON_PATH}?v={FAVICON_VERSION}"
 #: The share card rides the same content-hashed serving as the mark: a
-#: crawler fetches it once, and a token retune is a new URL.
+#: crawler fetches it once, and a token retune is a new URL. Served raw for
+#: the same reason: 644 B raw vs 306/307 B compressed, fetched once.
 SOCIAL_SVG_BYTES = SOCIAL_SVG.encode("utf-8")
 SOCIAL_VERSION = hashlib.sha256(SOCIAL_SVG_BYTES).hexdigest()[:16]
 SOCIAL_ETAG = f'"{SOCIAL_VERSION}"'
@@ -1912,30 +1928,6 @@ def views_js_gzip() -> bytes:
     return precompress(VIEWS_JS_BYTES, "gzip") or VIEWS_JS_BYTES
 
 
-@lru_cache(maxsize=1)
-def favicon_zstd() -> bytes:
-    """Zstd-compressed favicon, built lazily on first request."""
-    return precompress(FAVICON_SVG_BYTES, "zstd") or FAVICON_SVG_BYTES
-
-
-@lru_cache(maxsize=1)
-def favicon_gzip() -> bytes:
-    """Gzip-compressed favicon, built lazily on first request."""
-    return precompress(FAVICON_SVG_BYTES, "gzip") or FAVICON_SVG_BYTES
-
-
-@lru_cache(maxsize=1)
-def social_zstd() -> bytes:
-    """Zstd-compressed social card image, built lazily on first request."""
-    return precompress(SOCIAL_SVG_BYTES, "zstd") or SOCIAL_SVG_BYTES
-
-
-@lru_cache(maxsize=1)
-def social_gzip() -> bytes:
-    """Gzip-compressed social card image, built lazily on first request."""
-    return precompress(SOCIAL_SVG_BYTES, "gzip") or SOCIAL_SVG_BYTES
-
-
 __all__ = [
     "APP_JS",
     "APP_JS_BYTES",
@@ -1974,13 +1966,9 @@ __all__ = [
     "ZONELESS_INSTANT_RE",
     "app_js_gzip",
     "app_js_zstd",
-    "favicon_gzip",
-    "favicon_zstd",
     "index_html_gzip",
     "index_html_zstd",
     "script_for_wire",
-    "social_gzip",
-    "social_zstd",
     "views_js_gzip",
     "views_js_zstd",
 ]
