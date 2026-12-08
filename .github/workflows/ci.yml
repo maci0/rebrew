@@ -417,6 +417,11 @@ jobs:
         # Keep in step with `make platforms`: `-rs` names every skip reason
         # and `--durations` plus the kept junit record the per-test times
         # instead of discarding them with the log (see the Makefile note).
+        # shell: bash on every leg: the Windows default is pwsh, which
+        # cannot parse `set -euo pipefail`/`export` — the step would fail
+        # before pytest on windows-2025 while ubuntu/macos (bash default)
+        # passed, reading as a platform failure that never ran.
+        shell: bash
         env:
           PYTHONHASHSEED: "0"
         run: |
@@ -426,7 +431,7 @@ jobs:
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
           export PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb
           export _TYPER_FORCE_DISABLE_TERMINAL=1
-            uv run --frozen python -m pytest tests/test_platforms.py -v -rP -rs \
+          uv run --frozen python -m pytest tests/test_platforms.py -v -rP -rs \
             --tb=short --durations=20 \
             --junitxml=build/coverage/junit-platforms.xml -p no:xdist
       - name: Upload per-test timings (platforms)
@@ -636,8 +641,14 @@ jobs:
       # from a red run. Attesting first keeps the uploaded artifact the
       # attested one; a re-run re-attests and overwrites (see below).
       # Record SLSA build provenance and Sigstore transparency-log evidence
-      # for the wheel and sdist.
+      # for the wheel and sdist. Fork PRs cannot attest: GitHub downgrades
+      # the write grants above to read-only there, so the OIDC/Sigstore
+      # mint always fails and the required package check would never go
+      # green on an external contribution. Gate both attest steps to
+      # non-fork events (push, dispatch, same-repo PR); the upload below
+      # still runs on forks so the build itself is verified.
       - name: Attest build provenance
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -649,11 +660,20 @@ jobs:
       # must cover every shipped file in dist/ (wheel, sdist, SBOM,
       # buildinfo), not only the archives.
       - name: Attest SBOM provenance
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/rebrew.cdx.json
             dist/rebrew.buildinfo
+      - name: Report attestation skipped on a fork PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          set -euo pipefail
+          echo "SKIPPED-attest: fork PRs get read-only tokens, so no OIDC/Sigstore"
+          echo "attestation is recorded for this run's artifacts; the build and"
+          echo "upload above/below still verify the package. Attestation runs on"
+          echo "push, dispatch, and same-repo PRs."
       - name: Upload package artifacts
         # Retain the verified wheel/sdist/SBOM/buildinfo for the commit (short
         # retention so Actions storage does not accumulate stale builds).

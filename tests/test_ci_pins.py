@@ -591,6 +591,52 @@ class TestCiPins:
         )
         assert attest and max(attest) < upload, steps
 
+    def test_package_attestation_is_skipped_on_fork_prs(self) -> None:
+        """Fork PRs get read-only tokens, so attestation can never mint there.
+
+        GitHub downgrades ``attestations: write`` / ``id-token: write`` for
+        fork PRs; the Sigstore mint then fails and the required ``package``
+        check never goes green on an external contribution, even when the
+        build is clean. Both attest steps must carry the non-fork gate and
+        the upload must stay ungated so forks still verify the build.
+        """
+        import yaml
+
+        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        steps = ci["jobs"]["package"]["steps"]
+        gate = (
+            "github.event_name != 'pull_request' || "
+            "github.event.pull_request.head.repo.full_name == github.repository"
+        )
+        attest = [
+            step
+            for step in steps
+            if str(step.get("uses", "")).startswith("actions/attest-build-provenance@")
+        ]
+        assert len(attest) == 2, attest
+        for step in attest:
+            assert step.get("if") == gate, step
+        upload = next(
+            step
+            for step in steps
+            if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+        )
+        assert "if" not in upload, upload
+
+    def test_platforms_run_step_uses_bash_on_every_leg(self) -> None:
+        """The Windows default shell is pwsh, which cannot parse the step.
+
+        Without ``shell: bash`` the ``set -euo pipefail``/``export`` script
+        fails on windows-2025 before pytest runs, while ubuntu/macos (bash
+        default) pass — a platform failure that never executed the tests.
+        """
+        import yaml
+
+        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        job = ci["jobs"]["platforms"]
+        step = next(s for s in job["steps"] if s["name"] == "Run the platform tests")
+        assert step.get("shell") == "bash", step
+
     def test_sbom_outlives_every_later_build(self) -> None:
         """``make build`` clears dist/*.cdx.json and ``sdist-check`` rebuilds.
 
