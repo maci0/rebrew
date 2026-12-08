@@ -117,6 +117,29 @@ def _cells(root: ET.Element) -> list[ET.Element]:
     return [path for path in root.iter(f"{_SVG}path") if path not in legend]
 
 
+def _assert_text_fits(root: ET.Element) -> list[str]:
+    """Every text line inside the margins and the canvas, none overlapping another on its baseline.
+
+    Widths use the widest advance of the named mono faces. Returns the lines.
+    """
+    assert root.attrib["width"] == "715"
+    height = float(root.attrib["height"])
+    placed: list[tuple[float, float, float, str]] = []
+    for text in root.iter(f"{_SVG}text"):
+        line = "".join(text.itertext())
+        width = len(line) * int(text.attrib["font-size"]) * _MONO_ADVANCE
+        x, y = float(text.attrib["x"]), float(text.attrib["y"])
+        anchor = text.attrib.get("text-anchor", "start")
+        left = x - width if anchor == "end" else x - width / 2 if anchor == "middle" else x
+        assert left >= _LEFT and left + width <= _RIGHT, (line, left, left + width)
+        assert y < height, (line, y, height)
+        for other_y, other_left, other_right, other in placed:
+            if other_y == y:
+                assert left >= other_right or left + width <= other_left, (line, other)
+        placed.append((y, left, left + width, line))
+    return [line for *_, line in placed]
+
+
 def _figure(mode: str) -> ET.Element:
     """Render *mode* through ``rebrew coverage progress-svg`` and parse the file it writes."""
     result = CliRunner().invoke(
@@ -196,20 +219,49 @@ class TestCliFigures:
         Each *note* ran past the 715px canvas on one line; it now spans
         lines that fit and still reads in full.
         """
-        root = _figure(mode)
-        assert root.attrib["width"] == "715"
-        height = float(root.attrib["height"])
-        lines = []
-        for text in root.iter(f"{_SVG}text"):
-            line = "".join(text.itertext())
-            lines.append(line)
-            width = len(line) * int(text.attrib["font-size"]) * _MONO_ADVANCE
-            x = float(text.attrib["x"])
-            anchor = text.attrib.get("text-anchor", "start")
-            left = x - width if anchor == "end" else x - width / 2 if anchor == "middle" else x
-            assert left >= _LEFT and left + width <= _RIGHT, (line, left, left + width)
-            assert float(text.attrib["y"]) < height
+        lines = _assert_text_fits(_figure(mode))
         assert note in " ".join(lines)
+
+    @pytest.mark.parametrize("mode", ["summary", "data"])
+    def test_big_counts_keep_bar_labels_clear_of_the_percentages(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+    ) -> None:
+        """A twelve-digit count ran a bar label under its right-aligned percentage."""
+        big = 123_456_789_012
+        data = {
+            "total": big,
+            "verified": big,
+            "exact": big,
+            "drift": 0,
+            "displaced": 0,
+            "unchecked": 0,
+            "total_bytes": big,
+            "verified_bytes": big,
+            "bytes": {"verified": big, "drift": 0, "unchecked": 0, "untracked": 0},
+        }
+        target = {
+            "functions": {"total": big},
+            "status": {"EXACT": big},
+            "naked_matched": 0,
+            "accounted_text_bytes": big,
+            "total_text_bytes": big,
+            "file": {"built": "game.exe", "total_bytes": big, "matched_bytes": big},
+            "data": data,
+        }
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "status.json").write_text(
+            json.dumps({"targets": {"GAME": target, "TOOL": target}}), encoding="utf-8"
+        )
+        lines = " ".join(_assert_text_fits(_figure(mode)))
+        digits = f"{big:,} / {big:,}"
+        labels = (
+            ["Initialized data bytes verified", "Verified records (incl. BSS/views)"]
+            if mode == "data"
+            else ["Code accounting", "C function matches", "Raw file, original offsets"]
+        )
+        for label in labels:
+            assert label in lines
+        assert lines.count(digits) == 2 * 3, lines
 
 
 def test_progress_svg_stdin_is_utf8_not_locale_encoding(
