@@ -131,7 +131,7 @@ broken profiles or partial configurations.
 
 | Arch | Capstone | Pointer Size | Padding |
 |------|----------|-------------|---------|
-| `xtensa` | `CS_ARCH_XTENSA, CS_MODE_LITTLE_ENDIAN` | 4 | `0x00` |
+| `xtensa` | `CS_ARCH_XTENSA, CS_MODE_LITTLE_ENDIAN` (preset only; decode uses `xt-objdump`) | 4 | `0x00` |
 | `x86_16` | `CS_ARCH_X86, CS_MODE_16` | 2 | `0x90, 0x00` |
 | `x86_32` | `CS_ARCH_X86, CS_MODE_32` | 4 | `0xCC, 0x90` |
 | `x86_64` | `CS_ARCH_X86, CS_MODE_64` | 8 | `0xCC, 0x90` |
@@ -146,11 +146,14 @@ broken profiles or partial configurations.
 | `alpha64` | `CS_ARCH_ALPHA64, CS_MODE_LITTLE_ENDIAN` (layout only)* | 8 | `0x00` |
 | `ia64` | `CS_ARCH_IA64, CS_MODE_LITTLE_ENDIAN` (layout only)* | 8 | `0x00` |
 
-\* PE-only arches Capstone cannot disassemble: the preset carries pointer
-size and padding only, so a detected Alpha/IA64 image is sized like its
-siblings instead of falling back to x86 defaults. Disassembly raises
-`NotImplementedError` for them (`ProjectConfig.capstone_arch` and
-`capstone_config_for`); it needs another backend.
+\* PE-only arches the installed Capstone cannot disassemble: the preset
+carries pointer size and padding only, so a detected Alpha/IA64 image is
+sized like its siblings instead of falling back to x86 defaults.
+Disassembly raises `NotImplementedError` for them
+(`ProjectConfig.capstone_arch` and `capstone_config_for`); it needs another
+backend. The same applies to `xtensa` when the installed Capstone lacks
+`CS_ARCH_XTENSA`; its decoder uses the profile image's `xt-objdump` instead
+(see [Xtensa](XTENSA.md)).
 
 `x86_16` targets are 16-bit binaries: Windows 3.x NE executables (Borland Delphi 1.0 /
 MSVC 16-bit) or plain DOS MZ; `rebrew intake` sets `format = "ne"` (or `"mz"`) +

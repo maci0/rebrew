@@ -39,7 +39,7 @@ shipped as the `gcc-*-mipsel` and `gcc-*-psx` profile families.
 
 | Surface | Where | What's hardcoded |
 |---|---|---|
-| Arch presets | `config/constants.py::ARCH_PRESETS` | Fourteen presets: `x86_16/32/64`, `arm32/64`, `mips32/64`, `ppc32/64`, `sh2`, `xtensa`, plus PE-only layout rows `alpha`, `alpha64`, `ia64` (Capstone cannot disassemble them) |
+| Arch presets | `config/constants.py::ARCH_PRESETS` | Fourteen presets: `x86_16/32/64`, `arm32/64`, `mips32/64`, `ppc32/64`, `sh2`, `xtensa`, plus PE-only layout rows `alpha`, `alpha64`, `ia64` (the installed Capstone cannot disassemble them; `xtensa` likewise needs `CS_ARCH_XTENSA`, else the `xt-objdump` decoder) |
 | Arch detection | `binary_loader._arch_maps` | done: LIEF-enum-keyed PE/ELF/Mach-O maps cover MIPS/PPC/SH |
 | Function extent walker | `binary_loader.function_extent_from_disasm` | done: per-arch terminator/jump table incl. MIPS delay slots |
 | Reloc masking | `compare/coff_reloc.py::smart_reloc_compare` | Typed MIPS and PPC support shipped. See [supported relocation fields](#supported-relocation-fields). ISA-specific fallback heuristics remain open. |
@@ -54,7 +54,7 @@ shipped as the `gcc-*-mipsel` and `gcc-*-psx` profile families.
 
 ### Supported relocation fields
 
-`coff-i386` plus `elf-mips`/`elf-ppc` type tables.
+`coff-i386` plus `elf-i386`, `elf-mips`/`elf-mipsel`, and `elf-ppc` type tables.
 
 MIPS ELF `R_MIPS_26`/`HI16`/`LO16` bind against the catalog and mask only
 the relocated field. An operand against the function's own section (a
@@ -391,7 +391,7 @@ Grouped by the four seams that need work.  Ordered by dependency (1 → 4).
 | Gap | Audit observation | Proposed work |
 |-----|---------|--------|
 | **Heuristics are PE/MZ-only** | `detect_toolchain` looks for `.buildid`, `msvcrt.dll`, Borland sections, MSVC nops, GNU ld signals. | Add console heuristics: PS-EXE magic / `Sony Computer Entertainment` strings / `libgte` markers; N64 `81000000` IPL3 + `libultra` symbols; DOL `00 00 00` entry-at-0 + `Metrowerks` string; SH `SH2`/`SH4` machine type in ELF `e_machine` (`0x2A`/`0x2C`) + `Hitachi`/`Renesas` strings. |
-| **Compiler and flag coverage** | Registry snapshot (346 profiles, `rebrew toolchain list`): the PC-era lines `msvc-1.0` through `msvc-11.0` with SP variants (37 `msvc-*` entries, counting `msvc-12.0-u4` and two `msvc-ppc-*`), `borland-1.0`/`2.0`/`3.1`/`5.0`/`5.5`/`5.6`, `borland-tcpp-1.0`, `watcom-2.0-win32`/`-win16`, `delphi-1.0`, `gcc-12.3.0`/`14.2.0`/`16.2.0`, `clang-16.0.4`/`18.1.8`/`23.1.4`, `mingw-14.2.0`/`16.2.0`, `ido-5.3`/`7.1`; console lines `gcc-*-mipsel`/`-psx` (with `-maspsx` variants), `ee-gcc-2.9-*`/`2.95.*`/`3.2-*`, `mwcc-2.3.3-*`/`2.4.2-*`/`2.4.7-*`/`4.1-*`/`4.2-*`/`4.3-*` (version plus `-<build>` suffix; bare `mwcc-2.3.3` is not a profile name), `psyq-*`, `devkit*` and more (152 console-family entries by the same grep: `mwcc\|ee-gcc\|psyq\|gcc-2\|gcc-.*mipsel`); packaged profiles use images (the earlier local `borland-2.0` golden mismatch is recorded in [TOOLCHAIN.md](TOOLCHAIN.md)); `rebrew match flags` needs a registered flag set, which most console profiles lack. | `mwcc-*`, `shc-*`, and `psp-gcc-1.3.1` already ship. Review missing versioned profiles and add the needed `FlagSet` and `Checkbox` definitions using compiler-specific flag evidence. |
+| **Compiler and flag coverage** | Registry snapshot (346 profiles, `rebrew toolchain list`): the PC-era lines `msvc-1.0` through `msvc-11.0` with SP variants (37 `msvc-*` entries, counting `msvc-12.0-u4` and two `msvc-ppc-*`), `borland-1.0`/`2.0`/`3.1`/`5.0`/`5.5`/`5.6`, `borland-tcpp-1.0`, `watcom-2.0-win32`/`-win16`, `delphi-1.0`, `gcc-12.3.0`/`14.2.0`/`16.2.0`, `clang-16.0.4`/`18.1.8`/`23.1.4`, `mingw-14.2.0`/`16.2.0`, `ido-5.3`/`7.1`; console lines `gcc-*-mipsel`/`-psx` (with `-maspsx` variants), `ee-gcc-2.9-*`/`2.95.*`/`3.2-*`, `mwcc-2.3.3-*`/`2.4.2-*`/`2.4.7-*`/`4.1-*`/`4.2-*`/`4.3-*` (version plus `-<build>` suffix; bare `mwcc-2.3.3` is not a profile name), `psyq-*`, `devkit*` and more (152 console-family entries by the same grep: `mwcc\|ee-gcc\|psyq\|gcc-2\|gcc-.*mipsel`); packaged profiles use images (the earlier local `borland-2.0` golden mismatch is recorded in [TOOLCHAIN.md](TOOLCHAIN.md)); `rebrew match flags` needs a registered flag set, which no console profile above registers yet. | `mwcc-*`, `shc-*`, and `psp-gcc-1.3.1` already ship. Review missing versioned profiles and add the needed `FlagSet` and `Checkbox` definitions using compiler-specific flag evidence. |
 | **Flag sync is decomp.me-only** | `tools/sync_decomp_flags.py` pulls from `decompme/decomp.me`. | Console flag sets already live in `decomp.me` (`platforms/mwcc`, `platforms/ido`, `platforms/ps1`). Extend sync to pull `mwcc`/`ido` axes. Watcom `wcc386` already under research (`docs/OMF_NOTES.md`). |
 | **No overlay linker scripts** | `matching/round_trip.py` splices PE or ELF. Header repair applies to PE. | Console round-trip would need overlay linker scripts (N64), DOL placement or a scramble step. The original sketch used `ld -T script.ld` or `ld.lld`/`sh-elf-ld` before ROM/DOL packaging. |
 | **Compiler runtimes** | The original audit listed direct host invocations such as `wine CL.EXE`. | Packaged CodeWarrior (`mwcceppc.exe`), Psy-Q (`ccpsx.exe`) and SHC (`shc.exe`) profiles encapsulate their runtimes in images. IDO also has image-backed native Linux variants from `ido-static-recomp`. |
@@ -401,7 +401,7 @@ Grouped by the four seams that need work.  Ordered by dependency (1 → 4).
 
 | Gap | Audit observation | Proposed work |
 |-----|---------|--------|
-| **Only COFF/ELF/Mach-O** | `parsers.py` handles COFF, ELF, Mach-O via LIEF. Watcom OMF already needs a custom parser (`docs/OMF_NOTES.md`). | Console objects are mostly **ELF** (IDO, GCC, CodeWarrior, sh-elf-gcc, ee-gcc), so *most consoles already work* for the compile side. The gap is **Psy-Q PSYOBJ** (custom) and **Hitachi SH COFF** (variant). Both are small parsers (record framing like OMF). Prioritize ELF consoles first to defer this work. |
+| **Only COFF/ELF/Mach-O** | `parsers.py` handles COFF, ELF, and Mach-O via LIEF, plus OMF via `objconv`; COFF detection accepts machine types `0x14C`, `0x8664`, `0x1C0`, `0xAA64`, `0x1F2` only. | Console objects are mostly **ELF** (IDO, GCC, CodeWarrior, sh-elf-gcc, ee-gcc), so *ELF consoles already work* for the compile side. The gap is **Psy-Q PSYOBJ** (custom) and **Hitachi SH COFF** (variant, machine `0x01A8` not yet accepted). Both are small parsers (record framing like OMF). Prioritize ELF consoles first to defer this work. |
 | **Typed relocation coverage** | MIPS and PPC types shipped. See [supported relocation fields](#supported-relocation-fields). | Add SH types (`R_SH_DIR32`, `R_SH_REL32`, literal-pool `R_SH_CODE`) where supported by object fixtures. Track heuristic masking separately from typed records. |
 | **Pointer widths vary by ABI** | The N64 o32 ABI uses 32-bit pointers on MIPS64 hardware. | Set `pointer_size` from the target ABI. See the ISA table for the eight-byte entries. |
 | **Mutator ISA assumptions** | ~15/128 mutations emit or pattern-match x86 codegen idioms (`_asm { int 3 }`, `__try/__except`, `rep movs`, `fs:[0]`). | Tag mutations with `arch` applicability (e.g. `x86_only`, `generic`). Console matching doesn't need these filtered immediately: just disable `x86_only` when arch ≠ x86. Generic C mutations (loop form, const shape, branch order) transfer directly. |
@@ -750,7 +750,7 @@ Command names below are proposals, not shipped CLI (for example `rebrew todo --c
 | **3DS** | ARM11 + ARM9 (CXI/CIA) | `arm11` (`arm_3ds`) | `ARM + ARM/THUMB` | LE | 4 | NCCH, `Code` ELF |
 | **Switch** | ARM64 Cortex-A57 | `arm64` (ships) | `ARM64 + ARM` | LE | 8 | `NRO0`/`NSO0` ELF, `MOD0` |
 | **PS3 PPU** | PPC64 PPU (Cell) | `ppc64` | `PPC + 64` | BE | 8 | `elf64-powerpc` |
-| Embedded targets | Xtensa | `xtensa` (ships) | `CS_ARCH_XTENSA + CS_MODE_LITTLE_ENDIAN` | LE | 4 | Little-endian ELF |
+| Embedded targets | Xtensa | `xtensa` (ships) | `CS_ARCH_XTENSA + CS_MODE_LITTLE_ENDIAN` when the installed Capstone has it; else `xt-objdump` decode | LE | 4 | Little-endian ELF |
 | PS3 SPU | SPU (vector, deferred) | `spu` (parse-only) | `SPU` (verify) | LE | 4 | ASM blocker: no GA |
 | PS2 | MIPS R5900 | `r5900` | `MIPS+MIPS32+LE` | LE | 4 | COP2 VIF/VU |
 | Xbox | x86 PIII | `x86_32` | `X86+32` | LE | 4 | ISA preset ships. XBE loading is proposed. |
