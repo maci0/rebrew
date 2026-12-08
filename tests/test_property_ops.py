@@ -279,6 +279,28 @@ class TestDisassembleBytesExecution:
                 assert isinstance(insn.mnemonic, str) and insn.mnemonic
                 cursor += insn.size
 
+    def test_capstone_listing_decodes_known_bytes_per_arch(self) -> None:
+        """Anchor: a decoder returning ``[]`` for every input passes the
+        property above vacuously (its asserts live inside the loop), so
+        pin one known-valid instruction per arch to its exact decode."""
+        from rebrew.binary.analysis import disasm_insns
+        from rebrew.ops import capstone_for
+
+        known = {
+            "arm32": (bytes.fromhex("0000a0e3"), "mov"),
+            "arm64": (bytes.fromhex("000080d2"), "mov"),
+            "mips32": (bytes.fromhex("00000000"), "nop"),
+            "ppc32": (bytes.fromhex("60000000"), "nop"),
+            "x86_64": (b"\x55", "push"),
+        }
+        for arch, (code, mnemonic) in known.items():
+            cs_arch, cs_mode = capstone_for(arch)
+            insns = disasm_insns(code, 0x1000, cs_arch, cs_mode)
+            assert len(insns) == 1, (arch, insns)
+            assert insns[0].va == 0x1000
+            assert insns[0].raw == code
+            assert insns[0].mnemonic == mnemonic
+
 
 class TestNestedRequest:
     @given(_JSON_VALUE)

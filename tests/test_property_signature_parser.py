@@ -15,6 +15,7 @@ import re
 import tempfile
 from pathlib import Path
 
+import pytest
 from fuzz_harness import balanced_parens
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -119,7 +120,9 @@ def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:
     rejects, so anything left behind is a real ingestion failure.
     """
     if get_ts_parser() is None:
-        return
+        # Visible skip, not a silent pass: a bare return lets a broken
+        # tree-sitter install report green while checking nothing.
+        pytest.skip("tree-sitter C runtime unavailable")
     with tempfile.TemporaryDirectory() as tmp:
         path = _write(tmp, data)
         for name, sig in extract_function_signatures(path):
@@ -148,7 +151,7 @@ def test_struct_extraction_yields_balanced_bodies(data: bytes) -> None:  # type:
     warning.
     """
     if get_ts_parser() is None:
-        return
+        pytest.skip("tree-sitter C runtime unavailable")
     with tempfile.TemporaryDirectory() as tmp:
         path = _write(tmp, data)
         structs = list(extract_structs_from_file(path))

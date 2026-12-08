@@ -6731,7 +6731,10 @@ class TestHttpTransport:
         try:
             deadline = time.monotonic() + WAIT_SECONDS
             while True:
-                assert process.poll() is None and time.monotonic() < deadline
+                if process.poll() is not None:
+                    pytest.fail(f"rebrew ops serve exited early with {process.returncode}")
+                if time.monotonic() >= deadline:
+                    pytest.fail("rebrew ops serve did not start listening")
                 try:
                     socket.create_connection(("127.0.0.1", port), timeout=1).close()
                     break
