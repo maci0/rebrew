@@ -516,6 +516,23 @@ def main() -> int:
             "SKIPPED-coverage-balancing: no recorded per-test times; balancing by file size alone",
             file=sys.stderr,
         )
+    # Name the shard floor: one file heavier than the mean load decides
+    # the wall time no matter how the rest balance, and adding shards
+    # cannot beat it. Recorded times only (byte size is not a time), so
+    # the line fires on a measured floor, not a large file.
+    if weights and len(shards) > 1:
+        total = sum(weights.get(path, 0.0) for path in files)
+        floor_path, floor_seconds = max(
+            ((path, weights.get(path, 0.0)) for path in files), key=lambda item: item[1]
+        )
+        if total > 0 and floor_seconds > total / len(shards):
+            print(
+                "coverage_shards.py: shard floor "
+                f"{floor_path.name} {floor_seconds:.1f}s exceeds mean shard load "
+                f"{total / len(shards):.1f}s ({total:.1f}s over {len(shards)} shards); "
+                "wall time cannot beat that file",
+                file=sys.stderr,
+            )
     # A separate interpreter per shard: slipcover instruments the process it
     # starts, so in-process parallelism would not be measured.
     runs = []

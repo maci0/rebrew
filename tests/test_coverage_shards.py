@@ -1144,9 +1144,13 @@ def test_main_names_missing_balancing_times(
 
     def fake_popen(command: list[str], **_kwargs: object) -> _Proc:
         junit = next(arg for arg in command if arg.startswith("--junitxml="))
+        cases = "".join(
+            f'<testcase classname="tests.{name.removesuffix(".py")}" name="test_a" time="1"/>'
+            for name in ("test_alpha.py", "test_beta.py")
+            if any(arg.endswith(name) for arg in command)
+        )
         Path(junit.split("=", 1)[1]).write_text(
-            '<testsuites><testsuite><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
-            '<testcase classname="tests.test_beta" name="test_b" time="1"/></testsuite></testsuites>',
+            f"<testsuites><testsuite>{cases}</testsuite></testsuites>",
             encoding="utf-8",
         )
         return _Proc()
@@ -1166,8 +1170,93 @@ def test_main_names_missing_balancing_times(
         "recorded_weights",
         lambda _root, _dir: {root / "tests" / "test_alpha.py": 3.0},
     )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["coverage_shards.py", "--fail-under", "0", "--shards", "2", "--out-dir", str(out_dir)],
+    )
     assert shards_mod.main() == 0
     captured = capsys.readouterr()
     assert "SKIPPED-coverage-balancing:" in captured.err
     assert "missing for 1 file(s)" in captured.err
     assert "balancing by recorded times for 1/2 files" in captured.out
+    # The one measured file (3.0s of a 3.0s total over 2 shards) is the
+    # whole wall-time floor: name it, or the shard reads mysteriously slow.
+    assert "coverage_shards.py: shard floor test_alpha.py 3.0s exceeds mean shard load 1.5s" in (
+        captured.err
+    )
+
+
+def test_main_names_shard_floor_from_recorded_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # One file heavier than the mean shard load is the wall-time floor:
+    # no split beats it and more shards buy nothing. Name it from the
+    # recorded times so the floor is visible in the gate log instead of
+    # reading as a mysteriously slow shard. Byte-size balancing (no
+    # recorded times) never names a floor: size is not a time.
+    import tools.coverage_shards as shards_mod
+
+    root = tmp_path
+    (root / "tests").mkdir()
+    names = ("test_alpha.py", "test_beta.py", "test_gamma.py", "test_delta.py")
+    for name in names:
+        (root / "tests" / name).write_text("x = 1\n", encoding="utf-8")
+    out_dir = root / "build" / "coverage"
+    out_dir.mkdir(parents=True)
+    monkeypatch.setattr(shards_mod, "_project_root", lambda: root)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["coverage_shards.py", "--fail-under", "0", "--shards", "4", "--out-dir", str(out_dir)],
+    )
+    monkeypatch.setattr(
+        shards_mod,
+        "discover_test_files",
+        lambda _d: [root / "tests" / name for name in names],
+    )
+    monkeypatch.setattr(
+        shards_mod,
+        "recorded_weights",
+        lambda _root, _dir: {
+            root / "tests" / "test_alpha.py": 90.0,
+            root / "tests" / "test_beta.py": 10.0,
+            root / "tests" / "test_gamma.py": 10.0,
+            root / "tests" / "test_delta.py": 10.0,
+        },
+    )
+
+    class _Proc:
+        returncode = 0
+
+        def wait(self) -> int:
+            return 0
+
+        def poll(self) -> int:
+            return 0
+
+    def fake_popen(command: list[str], **_kwargs: object) -> _Proc:
+        junit = next(arg for arg in command if arg.startswith("--junitxml="))
+        cases = "".join(
+            f'<testcase classname="tests.{name.removesuffix(".py")}" name="test_a" time="1"/>'
+            for name in names
+            if any(arg.endswith(name) for arg in command)
+        )
+        Path(junit.split("=", 1)[1]).write_text(
+            f"<testsuites><testsuite>{cases}</testsuite></testsuites>",
+            encoding="utf-8",
+        )
+        return _Proc()
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **k: type("R", (), {"returncode": 0})(),
+    )
+    assert shards_mod.main() == 0
+    captured = capsys.readouterr()
+    assert "coverage_shards.py: shard floor test_alpha.py 90.0s exceeds mean shard load 30.0s" in (
+        captured.err
+    )
+    assert "120.0s over 4 shards" in captured.err
