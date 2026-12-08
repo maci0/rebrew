@@ -32,20 +32,17 @@ def _rng() -> random.Random:
 
 
 class TestCommuteBitwiseOps:
-    def test_swap_or(self) -> None:
-        src = "void f() {\n    x = a | b;\n}"
-        res = mut_commute_bit_or(src, _rng())
-        assert res == "void f() {\n    x = b | a;\n}"
-
-    def test_swap_and(self) -> None:
-        src = "void f() {\n    x = a & b;\n}"
-        res = mut_commute_bit_and(src, _rng())
-        assert res == "void f() {\n    x = b & a;\n}"
-
-    def test_swap_xor(self) -> None:
-        src = "void f() {\n    x = a ^ b;\n}"
-        res = mut_commute_bit_xor(src, _rng())
-        assert res == "void f() {\n    x = b ^ a;\n}"
+    @pytest.mark.parametrize(
+        ("mutate", "op"),
+        [
+            (mut_commute_bit_or, "|"),
+            (mut_commute_bit_and, "&"),
+            (mut_commute_bit_xor, "^"),
+        ],
+    )
+    def test_swap(self, mutate, op: str) -> None:
+        src = f"void f() {{\n    x = a {op} b;\n}}"
+        assert mutate(src, _rng()) == f"void f() {{\n    x = b {op} a;\n}}"
 
     def test_each_operator_ignores_the_other_bitwise_ops(self) -> None:
         """``a | b`` in the xor result would let a wrong-operator swap pass."""

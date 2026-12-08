@@ -2,6 +2,8 @@
 
 import random
 
+import pytest
+
 from rebrew.matcher.mutator import (
     mut_accum_to_early_return,
     mut_add_cast,
@@ -105,18 +107,19 @@ def test_mut_ast_add_redundant_parens() -> None:
     )
 
 
-def test_mut_ast_swap_eq_operands() -> None:
-    source = "int main() { if (a == b) return 0; }"
-    rng = random.Random(42)
-    res = mut_swap_eq_operands(source, rng)
-    assert res == "int main() { if (b == a) return 0; }"
-
-
-def test_mut_ast_swap_ne_operands() -> None:
-    source = "int main() { if (a != b) return 0; }"
-    rng = random.Random(42)
-    res = mut_swap_ne_operands(source, rng)
-    assert res == "int main() { if (b != a) return 0; }"
+@pytest.mark.parametrize(
+    ("mutate", "op"),
+    [
+        (mut_swap_eq_operands, "=="),
+        (mut_swap_ne_operands, "!="),
+        (mut_swap_or_operands, "||"),
+        (mut_swap_and_operands, "&&"),
+    ],
+)
+def test_mut_ast_swap_operands(mutate, op: str) -> None:
+    source = f"int main() {{ if (a {op} b) return 0; }}"
+    res = mutate(source, random.Random(42))
+    assert res == f"int main() {{ if (b {op} a) return 0; }}"
 
 
 def test_mut_ast_reassociate_add() -> None:
@@ -124,20 +127,6 @@ def test_mut_ast_reassociate_add() -> None:
     rng = random.Random(42)
     res = mut_reassociate_add(source, rng)
     assert res == "int main() { return a + (b + c); }"
-
-
-def test_mut_ast_swap_or_operands() -> None:
-    source = "int main() { if (a || b) return 0; }"
-    rng = random.Random(42)
-    res = mut_swap_or_operands(source, rng)
-    assert res == "int main() { if (b || a) return 0; }"
-
-
-def test_mut_ast_swap_and_operands() -> None:
-    source = "int main() { if (a && b) return 0; }"
-    rng = random.Random(42)
-    res = mut_swap_and_operands(source, rng)
-    assert res == "int main() { if (b && a) return 0; }"
 
 
 def test_mut_ast_toggle_bool_not() -> None:

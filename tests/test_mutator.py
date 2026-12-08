@@ -843,29 +843,31 @@ class TestBoolToggle:
 
 
 class TestSwapOperands:
-    def test_swap_eq(self) -> None:
-        result = mut_swap_eq_operands("if (a == b)", _rng())
-        assert result == "if (b == a)"
-
-    def test_swap_ne(self) -> None:
-        result = mut_swap_ne_operands("if (a != b)", _rng())
-        assert result == "if (b != a)"
+    @pytest.mark.parametrize(
+        ("mutate", "src", "expected"),
+        [
+            (mut_swap_eq_operands, "if (a == b)", "if (b == a)"),
+            (mut_swap_ne_operands, "if (a != b)", "if (b != a)"),
+        ],
+    )
+    def test_swap(self, mutate, src: str, expected: str) -> None:
+        assert mutate(src, _rng()) == expected
 
 
 class TestSwapLogical:
-    def test_swap_or(self) -> None:
-        result = mut_swap_or_operands("x = a || b;", _rng())
-        assert result == "x = b || a;"
+    @pytest.mark.parametrize(
+        ("mutate", "src", "expected"),
+        [
+            (mut_swap_or_operands, "x = a || b;", "x = b || a;"),
+            (mut_swap_and_operands, "x = a && b;", "x = b && a;"),
+        ],
+    )
+    def test_swap(self, mutate, src: str, expected: str) -> None:
+        assert mutate(src, _rng()) == expected
 
-    def test_swap_and(self) -> None:
-        result = mut_swap_and_operands("x = a && b;", _rng())
-        assert result == "x = b && a;"
-
-    def test_no_or(self) -> None:
-        assert mut_swap_or_operands("no logical ops", _rng()) is None
-
-    def test_no_and(self) -> None:
-        assert mut_swap_and_operands("no logical ops", _rng()) is None
+    @pytest.mark.parametrize("mutate", [mut_swap_or_operands, mut_swap_and_operands])
+    def test_no_match(self, mutate) -> None:
+        assert mutate("no logical ops", _rng()) is None
 
 
 class TestReturnGoto:
