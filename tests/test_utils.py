@@ -2484,11 +2484,10 @@ class TestClipSpan:
     def test_concurrent_first_probe_publishes_numpy_once(self) -> None:
         """Concurrent first ``clip_spans_batch`` calls share one locked probe.
 
-        Publishing ``_MERGED_SPAN_NP_CHECKED`` before ``_MERGED_SPAN_NP``
-        let a peer observe checked-with-no-module and stay on the scalar
-        lane for the process life (the ``merged_span_bytes`` lock exists
-        for exactly that pair).  Reset the pair under its lock, race the
-        probe, and require numpy published if it imports at all.
+        Publishing the checked flag before the module let a peer observe
+        checked-with-no-module and stay on the scalar lane for the process
+        life.  Reset the shared pair under its lock, race the probe, and
+        require numpy published if it imports at all.
         """
         import threading
 
@@ -2500,9 +2499,9 @@ class TestClipSpan:
         vas = list(range(0, 9000, 2))
         sizes = [10] * len(vas)
         want = [clip_span(starts, va, size) for va, size in zip(vas, sizes, strict=True)]
-        with utils._MERGED_SPAN_NP_LOCK:
-            utils._MERGED_SPAN_NP_CHECKED = False
-            utils._MERGED_SPAN_NP = None
+        with utils._NUMPY_PROBE_LOCK:
+            utils._NUMPY_CHECKED = False
+            utils._NUMPY_MOD = None
         errors: list[BaseException] = []
 
         def _work() -> None:
@@ -2516,13 +2515,13 @@ class TestClipSpan:
             thread.start()
         join_all(threads)
         assert errors == []
-        assert utils._MERGED_SPAN_NP_CHECKED is True
+        assert utils._NUMPY_CHECKED is True
         try:
             import numpy as np
         except ImportError:
-            assert utils._MERGED_SPAN_NP is None
+            assert utils._NUMPY_MOD is None
         else:
-            assert utils._MERGED_SPAN_NP is np
+            assert utils._NUMPY_MOD is np
 
 
 class TestMergedSpanBytes:

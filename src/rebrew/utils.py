@@ -34,7 +34,7 @@ groups its commonly used helpers by purpose.
 - **Presentation helpers**: ``TerminalTable`` (width-aware reports), ``console`` (the stderr sink every module imports,
   so target strings are scrubbed once and for all), ``BYTES_PER_MIB``,
   ``clip_span``,
-  ``merged_span_bytes``, ``floor_pct``, ``close_response``, ``decode_http_body``,
+  ``merged_span_bytes``, ``numpy_module``, ``floor_pct``, ``close_response``, ``decode_http_body``,
   ``retry_backoff_delay``, ``retry_log_detail``
   (plus ``RETRYABLE_HTTP_STATUS``, ``RETRY_LOG_MESSAGE_CHARS``)
 
@@ -87,6 +87,37 @@ lazy from tomlkit.exceptions import InternalParserError, ParseError
 from rebrew.errors import ConfigError
 
 logger = logging.getLogger(__name__)
+
+_NUMPY_CHECKED = False
+_NUMPY_MOD: Any = None
+#: Guards the (_NUMPY_CHECKED, _NUMPY_MOD) pair: publishing the flag before
+#: the module (or racing two probes) would leave a peer on the pure-Python
+#: lane for the process life, so the probe and both assignments are one
+#: section. Tests may preset the pair to force a lane.
+_NUMPY_PROBE_LOCK = threading.Lock()
+
+
+def numpy_module() -> Any:
+    """Return the numpy module, or ``None`` when it does not import.
+
+    Imported lazily on first call (numpy costs ~70ms) and probed once;
+    a non-``ImportError`` failure propagates without caching, so a later
+    call retries instead of freezing the failure for the process life.
+    """
+    global _NUMPY_CHECKED, _NUMPY_MOD
+    if _NUMPY_CHECKED:
+        return _NUMPY_MOD
+    with _NUMPY_PROBE_LOCK:
+        if not _NUMPY_CHECKED:
+            try:
+                import numpy as np
+            except ImportError:
+                _NUMPY_MOD = None
+            else:
+                _NUMPY_MOD = np
+            _NUMPY_CHECKED = True
+    return _NUMPY_MOD
+
 
 #: Connect-stage ``httpx`` failures, built on first use: resolving the
 #: exception tuple at import dragged httpx (~70ms) into every ``rebrew``
@@ -773,25 +804,12 @@ def clip_span(starts: list[int], va: int, size: int) -> int:
 
 def clip_spans_batch(starts: list[int], vas: list[int], sizes: list[int]) -> list[int]:
     """Vectorized batch equivalent of ``[clip_span(starts, v, s) for v, s in zip(vas, sizes)]``."""
-    global _MERGED_SPAN_NP_CHECKED, _MERGED_SPAN_NP
     n = len(vas)
     if n == 0:
         return []
     if n >= _MERGED_SPAN_NP_THRESHOLD and starts:
-        with _MERGED_SPAN_NP_LOCK:
-            if not _MERGED_SPAN_NP_CHECKED:
-                try:
-                    import numpy as np
-
-                    _MERGED_SPAN_NP = np
-                except ImportError:
-                    _MERGED_SPAN_NP = None
-                except BaseException:
-                    _MERGED_SPAN_NP_CHECKED = True
-                    raise
-                _MERGED_SPAN_NP_CHECKED = True
-        if _MERGED_SPAN_NP is not None:
-            np = _MERGED_SPAN_NP
+        np = numpy_module()
+        if np is not None:
             try:
                 starts_arr = np.asarray(starts, dtype=np.int64)
                 vas_arr = np.asarray(vas, dtype=np.int64)
@@ -820,13 +838,6 @@ def clip_spans_batch(starts: list[int], vas: list[int], sizes: list[int]) -> lis
 
 
 _MERGED_SPAN_NP_THRESHOLD = 4096
-_MERGED_SPAN_NP_CHECKED = False
-_MERGED_SPAN_NP: Any = None
-#: Guards the (_MERGED_SPAN_NP_CHECKED, _MERGED_SPAN_NP) pair: publishing the
-#: flag before the module (or racing two probes) would leave peers on the
-#: scalar lane for the process life, so the probe and both assignments are
-#: one section (mirrors ``binary.ne_compare`` / ``binary.fingerprints``).
-_MERGED_SPAN_NP_LOCK = threading.Lock()
 
 
 def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | None = None) -> int:
@@ -837,27 +848,14 @@ def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | 
     clipped to it, which keeps a size that runs past the section from reporting
     coverage above 100%.
     """
-    global _MERGED_SPAN_NP_CHECKED, _MERGED_SPAN_NP
     n = len(ranges)
     if n == 0:
         return 0
     if n >= _MERGED_SPAN_NP_THRESHOLD:
-        with _MERGED_SPAN_NP_LOCK:
-            if not _MERGED_SPAN_NP_CHECKED:
-                try:
-                    import numpy as np
-
-                    _MERGED_SPAN_NP = np
-                except ImportError:
-                    _MERGED_SPAN_NP = None
-                except BaseException:
-                    _MERGED_SPAN_NP_CHECKED = True
-                    raise
-                _MERGED_SPAN_NP_CHECKED = True
-        if _MERGED_SPAN_NP is not None:
+        np = numpy_module()
+        if np is not None:
             import itertools
 
-            np = _MERGED_SPAN_NP
             try:
                 arr = np.fromiter(
                     itertools.chain.from_iterable(ranges),

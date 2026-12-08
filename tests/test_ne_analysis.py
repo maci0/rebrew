@@ -141,7 +141,7 @@ class TestNeComparison:
         """
         import random
 
-        import rebrew.binary.ne_compare as ne_compare
+        import rebrew.utils as utils
         from rebrew.binary.ne_compare import _count_matching_bytes
 
         rng = random.Random(23)
@@ -154,16 +154,16 @@ class TestNeComparison:
         longer = right + b"extra"
         want_longer = sum(x == y for x, y in zip(left, longer, strict=False))
 
-        monkeypatch.setattr(ne_compare, "_NP_CHECKED", True)
-        monkeypatch.setattr(ne_compare, "_NP_MOD", None)
-        assert ne_compare._NP_MOD is None
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        assert utils._NUMPY_MOD is None
         assert _count_matching_bytes(left, right) == want
         assert _count_matching_bytes(left, longer) == want_longer
 
         import numpy as np
 
-        monkeypatch.setattr(ne_compare, "_NP_MOD", np)
-        assert ne_compare._NP_MOD is np
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        assert utils._NUMPY_MOD is np
         assert _count_matching_bytes(left, right) == want
         assert _count_matching_bytes(left, longer) == want_longer
 

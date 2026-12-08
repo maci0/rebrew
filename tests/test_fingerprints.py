@@ -364,11 +364,11 @@ class TestShannonEntropy:
         # >=512B with numpy unavailable takes the Counter lane.
         import random
 
-        import rebrew.binary.fingerprints as fingerprints
+        import rebrew.utils as utils
         from rebrew.binary.fingerprints import _shannon_entropy
 
-        monkeypatch.setattr(fingerprints, "_NP_BINCOUNT_CHECKED", True)
-        monkeypatch.setattr(fingerprints, "_NP_MOD", None)
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
         rng = random.Random(99)
         for data in (
             bytes(rng.randrange(256) for _ in range(512)),

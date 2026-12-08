@@ -1,6 +1,5 @@
 """Compare physical NE bytes independently of relocation and content inventories."""
 
-import threading
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -24,7 +23,7 @@ lazy from rebrew.formats.ne_analysis import (
     score_region,
 )
 lazy from rebrew.formats.ne_loader import NeParseError
-lazy from rebrew.utils import parse_int_literal
+lazy from rebrew.utils import numpy_module, parse_int_literal
 
 app = typer.Typer(
     help="Compare NE file/segment bytes and report separate content overlap.",
@@ -38,19 +37,11 @@ app = typer.Typer(
 )
 
 
-_NP_CHECKED = False
-_NP_MOD: Any = None
-#: Guards the (_NP_CHECKED, _NP_MOD) pair: publishing the flag before the
-#: module would leave a peer on the pure-Python path for the process life,
-#: so the probe and both assignments are one section (mirrors
-#: ``binary.fingerprints``).
-_NP_PROBE_LOCK = threading.Lock()
 _MATCH_CHUNK = 16 * 1024 * 1024
 
 
 def _count_matching_bytes(left: bytes, right: bytes) -> int:
     """Count positions where *left* and *right* hold the same byte."""
-    global _NP_CHECKED, _NP_MOD
     n = min(len(left), len(right))
     if n == 0:
         return 0
@@ -58,17 +49,8 @@ def _count_matching_bytes(left: bytes, right: bytes) -> int:
         return n
     if n < 512:
         return sum(x == y for x, y in zip(left, right, strict=False))
-    with _NP_PROBE_LOCK:
-        if not _NP_CHECKED:
-            try:
-                import numpy as np
-
-                _NP_MOD = np
-            except ImportError:
-                _NP_MOD = None
-            _NP_CHECKED = True
-    if _NP_MOD is not None:
-        np = _NP_MOD
+    np = numpy_module()
+    if np is not None:
         total = 0
         for offset in range(0, n, _MATCH_CHUNK):
             chunk = min(_MATCH_CHUNK, n - offset)

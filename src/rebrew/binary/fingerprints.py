@@ -19,7 +19,6 @@ Usage:
 from __future__ import annotations
 
 import logging
-import threading
 lazy import hashlib
 lazy import importlib
 lazy import importlib.util
@@ -43,7 +42,7 @@ from rebrew.cli import (
     untrusted_ident,
 )
 from rebrew.errors import RebrewError
-lazy from rebrew.utils import TerminalTable, floor_places, fold_ident
+lazy from rebrew.utils import TerminalTable, floor_places, fold_ident, numpy_module
 
 log = logging.getLogger(__name__)
 
@@ -313,15 +312,6 @@ def rich_header_hash(path: str | Path) -> str | None:
     return rich_header_hash_from_parts(key, entries)
 
 
-_NP_BINCOUNT_CHECKED = False
-_NP_MOD: Any = None
-#: Guards the (_NP_BINCOUNT_CHECKED, _NP_MOD) pair: publishing the flag
-#: before the module leaves a peer on the pure-Python path for the process
-#: life (a failed import under one thread would freeze it for all), so the
-#: probe and both assignments are one section.
-_NP_PROBE_LOCK = threading.Lock()
-
-
 def _entropy_from_counts(counts: Iterable[int], total: int) -> float:
     """Entropy from byte counts via one canonical reduction for every lane.
 
@@ -380,18 +370,8 @@ def _shannon_entropy(data: bytes) -> float:
         for byte in data:
             lane_counts[byte] += 1
     else:
-        global _NP_BINCOUNT_CHECKED, _NP_MOD
-        with _NP_PROBE_LOCK:
-            if not _NP_BINCOUNT_CHECKED:
-                try:
-                    import numpy as np
-
-                    _NP_MOD = np
-                except ImportError:
-                    _NP_MOD = None
-                _NP_BINCOUNT_CHECKED = True
-        if _NP_MOD is not None:
-            np = _NP_MOD
+        np = numpy_module()
+        if np is not None:
             if total <= _CHUNK_SIZE:
                 lane_counts = np.bincount(
                     np.frombuffer(data, dtype=np.uint8), minlength=256
