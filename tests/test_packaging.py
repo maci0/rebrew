@@ -2180,6 +2180,8 @@ class TestSdistManifest:
         assert any(n.endswith("src/rebrew/workspace/py.typed") for n in names)
         assert any(n.endswith("src/rebrew/PRINCIPLES.md") for n in names)
         assert any(n.endswith("src/rebrew/AGENTS.md.template") for n in names)
+        assert any(n.endswith("src/rebrew/coverage/dashboard_app.mjs") for n in names)
+        assert any(n.endswith("src/rebrew/coverage/dashboard_views.mjs") for n in names)
         assert any(n.endswith("/NOTICE") for n in names)
         assert any(n.endswith("/CHANGELOG.md") for n in names)
         assert any(n.endswith("/SECURITY.md") for n in names)
@@ -2255,6 +2257,8 @@ class TestSdistManifest:
         assert "rebrew/workspace/py.typed" in names
         assert "rebrew/PRINCIPLES.md" in names
         assert "rebrew/AGENTS.md.template" in names
+        assert "rebrew/coverage/dashboard_app.mjs" in names
+        assert "rebrew/coverage/dashboard_views.mjs" in names
         for script_name in _project()["scripts"]:
             assert f"{script_name} = " in ep_text, f"wheel missing entry point: {script_name}"
         assert "Typing :: Typed" in meta

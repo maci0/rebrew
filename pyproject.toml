@@ -114,7 +114,7 @@ version = { attr = "rebrew.__version__" }
 # (docs/codegen/README.md#machine-readable-corpus-codegen_corpusjson).
 # ``compiler/toolchains.json`` is the vendored recompile-toolchains release
 # manifest the toolchain source pins come from (docs/TOOLCHAIN.md).
-rebrew = ["agent-skills/**/*", "*.template", "PRINCIPLES.md", "codegen_corpus.json", "rebrew.schema.json", "compiler/*.c", "compiler/toolchains.json", "compiler/offline-vm-seccomp.json", "templates/**/*", "**/py.typed", "py.typed"]
+rebrew = ["agent-skills/**/*", "*.template", "PRINCIPLES.md", "codegen_corpus.json", "rebrew.schema.json", "compiler/*.c", "compiler/toolchains.json", "compiler/offline-vm-seccomp.json", "coverage/dashboard_*.mjs", "templates/**/*", "**/py.typed", "py.typed"]
 
 # Exclude every subpackage contributor AGENTS.md from the wheel.
 [tool.setuptools.exclude-package-data]
@@ -346,6 +346,21 @@ select = [
     # typing-constant mappings, and suite-absence are real-defect/style
     # gates a new finding must trip rather than scroll by.
     "B033", "DTZ005", "DTZ011", "SIM108", "SIM110", "RUF056", "RUF070",
+    # Tree-clean under the project config (verified with
+    # `ruff check --preview --select UP048,UP051,UP052,W391,E111,E112,E113,E114,E115,E116,E117,E201,E202,E203,E204,E211,E221,E222,E223,E224,E225,E226,E227,E228,E231,E241,E242,E251,E252,E261,E262,E265,E266,E271,E272,E273,E274,E275,E301,E302,E303,E304,E305,E306,E502 .`
+    # 2026-12): the UP/W391 preview tail plus the preview-only E1/E2
+    # whitespace family, which `E` alone never enables without preview.
+    # UP048/UP051/UP052 catch real defects (truthiness accident, deprecated
+    # abc decorator, iterator-vs-generator context manager); the rest pin
+    # whitespace the formatter already produces, so a hand edit that breaks
+    # indentation or pads EOF fails lint instead of passing silently.
+    "UP048", "UP051", "UP052", "W391",
+    "E111", "E112", "E113", "E114", "E115", "E116", "E117",
+    "E201", "E202", "E203", "E204", "E211",
+    "E221", "E222", "E223", "E224", "E225", "E226", "E227", "E228",
+    "E231", "E241", "E242", "E251", "E252",
+    "E261", "E262", "E265", "E266", "E271", "E272", "E273", "E274", "E275",
+    "E301", "E302", "E303", "E304", "E305", "E306", "E502",
 ]
 # E501: formatter owns wrapping (line-length=100).  B008: Typer Option/Argument
 # defaults are intentional function calls in signatures.
@@ -700,6 +715,8 @@ files = [
     "tests/test_text_audit.py",
     "tests/test_toolchain_detect_codegen.py",
     "tests/test_types_cli.py",
+    "tests/test_switch.py",
+    "tests/test_types.py",
     "tests/test_verify_text.py",
     "tests/test_verify_watch.py",
     "tests/test_coverage_toml.py",

@@ -1,7 +1,9 @@
 """Unit tests for the shared parsed type model."""
 
 lazy from pathlib import Path
+lazy from types import SimpleNamespace
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -255,14 +257,14 @@ def _assert_struct_map_shape(structs: dict[str, StructDef]) -> None:
 
 @settings(max_examples=150, deadline=None)
 @given(st.text(max_size=400))
-def test_parse_structs_random_text_no_crash(text: str) -> None:
+def test_parse_structs_random_text_no_crash(text: str) -> None:  # type: ignore[misc]
     """Arbitrary text: parse_structs returns a shaped map — never raises."""
     _assert_struct_map_shape(parse_structs(text))
 
 
 @settings(max_examples=150, deadline=None)
 @given(_struct_source())
-def test_parse_structs_structured_source_invariants(src: str) -> None:
+def test_parse_structs_structured_source_invariants(src: str) -> None:  # type: ignore[misc]
     """Structure-aware C fragments exercise typedef/tag/array/pointer layout
     without crashing; successful defs keep monotonic non-overlapping offsets."""
     _assert_struct_map_shape(parse_structs(src))
@@ -835,7 +837,7 @@ class TestRewriteParamType:
 
 
 class TestApplyTypeCli:
-    def _cfg(self, tmp_path: Path):
+    def _cfg(self, tmp_path: Path) -> SimpleNamespace:
         from types import SimpleNamespace
 
         return SimpleNamespace(
@@ -846,7 +848,7 @@ class TestApplyTypeCli:
             module="SERVER",
         )
 
-    def test_apply_rewrites_param(self, tmp_path: Path, monkeypatch) -> None:
+    def test_apply_rewrites_param(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from typer.testing import CliRunner
 
         from rebrew.c_syntax.types_cli import app
@@ -862,7 +864,9 @@ class TestApplyTypeCli:
         assert res.exit_code == 0, res.output
         assert "Player *p" in f.read_text(encoding="utf-8")
 
-    def test_apply_dry_run_writes_nothing(self, tmp_path: Path, monkeypatch) -> None:
+    def test_apply_dry_run_writes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from typer.testing import CliRunner
 
         from rebrew.c_syntax.types_cli import app

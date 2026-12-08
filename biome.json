@@ -1,7 +1,11 @@
 {
 	"$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
 	"files": {
-		"includes": ["tests/dashboard_*.mjs"]
+		"includes": [
+			"tests/dashboard_*.mjs",
+			"src/rebrew/coverage/dashboard_app.mjs",
+			"src/rebrew/coverage/dashboard_views.mjs"
+		]
 	},
 	"formatter": {
 		"indentStyle": "tab"
@@ -202,6 +206,64 @@
 						"useNamingConvention": "off",
 						"useNumericSeparators": "off",
 						"useUnicodeRegex": "off"
+					}
+				}
+			}
+		},
+		{
+			"includes": [
+				"src/rebrew/coverage/dashboard_app.mjs",
+				"src/rebrew/coverage/dashboard_views.mjs"
+			],
+			"formatter": {
+				"enabled": false
+			},
+			"linter": {
+				"rules": {
+					"correctness": {
+						"noUnusedVariables": "off",
+						"noUndeclaredVariables": "off"
+					},
+					"complexity": {
+						"useOptionalChain": "off",
+						"noForEach": "off",
+						"noVoid": "off",
+						"noExcessiveCognitiveComplexity": "off",
+						"noImplicitCoercions": "off",
+						"useSimplifiedLogicExpression": "off"
+					},
+					"style": {
+						"useTemplate": "off",
+						"useConst": "off",
+						"useDestructuring": "off",
+						"useDomQuerySelector": "off",
+						"useExplicitLengthCheck": "off",
+						"useNamedCaptureGroup": "off",
+						"useNamingConvention": "off",
+						"useNumericSeparators": "off",
+						"useUnicodeRegex": "off",
+						"noExcessiveLinesPerFile": "off",
+						"noIncrementDecrement": "off",
+						"noMagicNumbers": "off",
+						"noNestedTernary": "off",
+						"noTernary": "off",
+						"useBlockStatements": "off"
+					},
+					"suspicious": {
+						"useIterableCallbackReturn": "off",
+						"noMisplacedAssertion": "off",
+						"noEmptyBlockStatements": "off",
+						"useAwait": "off",
+						"noShadow": "off",
+						"noUnnecessaryConditions": "off",
+						"noArrayIndexKey": "off"
+					},
+					"performance": {
+						"noAwaitInLoops": "off",
+						"useTopLevelRegex": "off"
+					},
+					"security": {
+						"noSecrets": "off"
 					}
 				}
 			}

@@ -162,7 +162,9 @@ class TestDispatchHeaderWidth:
     """The human header must show the operand the tool actually decoded, not a
     hardcoded dword/*4 (wrong on 64-bit and 16-bit targets)."""
 
-    def _run(self, tmp_path: Path, monkeypatch, entry_width: int, index_reg: str) -> str:
+    def _run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry_width: int, index_reg: str
+    ) -> str:
         from typer.testing import CliRunner
 
         import rebrew.binary.switch as sw_mod
@@ -189,16 +191,22 @@ class TestDispatchHeaderWidth:
         )
         return CliRunner().invoke(sw_mod.app, ["0x401000"]).output
 
-    def test_64bit_header_shows_qword_scale(self, tmp_path: Path, monkeypatch) -> None:
+    def test_64bit_header_shows_qword_scale(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         out = self._run(tmp_path, monkeypatch, 8, "rax")
         assert "qword ptr [rax*8 + 0x00401020]" in out
         assert "dword ptr" not in out
 
-    def test_32bit_header_keeps_dword_scale(self, tmp_path: Path, monkeypatch) -> None:
+    def test_32bit_header_keeps_dword_scale(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         out = self._run(tmp_path, monkeypatch, 4, "edx")
         assert "dword ptr [edx*4 + 0x00401020]" in out
 
-    def test_16bit_header_shows_base_form(self, tmp_path: Path, monkeypatch) -> None:
+    def test_16bit_header_shows_base_form(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         out = self._run(tmp_path, monkeypatch, 2, "bx")
         assert "word ptr [bx + 0x00401020]" in out
 
@@ -534,11 +542,19 @@ class TestAngrFallback:
             switch, "find_switches", lambda _, va, window: [native] if va == 100 else []
         )
         images: list[Path] = []
-        monkeypatch.setattr(analysis, "AngrImage", lambda path: images.append(path) or object())
+
+        def _record(path: Path) -> object:
+            images.append(path)
+            return object()
+
+        monkeypatch.setattr(analysis, "AngrImage", _record)
         fallback_calls: list[int] = []
-        monkeypatch.setattr(
-            switch, "_angr_switches", lambda _, va, window: fallback_calls.append(va) or [recovered]
-        )
+
+        def _fallback(_cfg: object, va: int, window: int) -> list[object]:
+            fallback_calls.append(va)
+            return [recovered]
+
+        monkeypatch.setattr(switch, "_angr_switches", _fallback)
         runner = CliRunner()
         plain = runner.invoke(switch.app, ["--all", "--json"])
         assert plain.exit_code == 0, plain.output

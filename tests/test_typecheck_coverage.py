@@ -149,6 +149,8 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_theme.py",
         "test_toolchain_detect_codegen.py",
         "test_types_cli.py",
+        "test_switch.py",
+        "test_types.py",
         "test_verify_text.py",
         "test_verify_watch.py",
         "test_vocabulary.py",
