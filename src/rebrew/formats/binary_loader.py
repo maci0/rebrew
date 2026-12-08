@@ -1954,9 +1954,11 @@ def is_mz(path: str | Path) -> bool:
                 return False
             if len(head) == 0x40:
                 offset = int.from_bytes(head[0x3C:0x40], "little")
-                if 0 < offset <= os.fstat(f.fileno()).st_size - 4:
+                # The 2-byte signature is all is_ne needs, so a file ending
+                # right after it is still a wrapper, never plain MZ.
+                if 0 < offset <= os.fstat(f.fileno()).st_size - 2:
                     f.seek(offset)
-                    if f.read(4)[:2] in (b"NE", b"PE", b"LE", b"LX"):
+                    if f.read(2) in (b"NE", b"PE", b"LE", b"LX"):
                         return False
     except OSError:
         return False

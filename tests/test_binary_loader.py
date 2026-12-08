@@ -976,6 +976,15 @@ class TestNEDetection:
         pe.write_bytes(b"MZ" + b"\x00" * 0x40 + b"\x00" * 0x40 + b"PE\x00\x00")
         assert is_ne(pe) is False
 
+    def test_signature_at_end_of_file_is_ne_not_plain_mz(self, tmp_path: Path) -> None:
+        """A file ending right after "NE" is NE for both sniffs, never also plain MZ."""
+        from rebrew.formats.binary_loader import is_mz, is_ne
+
+        path = tmp_path / "truncated.ne"
+        path.write_bytes(self._write_ne(tmp_path).read_bytes()[: 0x100 + 2])
+        assert is_ne(path) is True
+        assert is_mz(path) is False
+
     def test_load_binary_parses_ne(self, tmp_path: Path) -> None:
         """A minimal NE loads as format='ne' with parsed tables (the old
         behavior rejected NE outright — the 16-bit path is now supported)."""
