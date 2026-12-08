@@ -32,7 +32,7 @@ _MUTATE_SPAN = 8192
 @st.composite
 def _mutated_images(draw: st.DrawFn) -> bytes:
     """A seed image with drawn patches and an optional ``P`` selector."""
-    data = draw(mutated_strategy(_SEEDS, _MUTATE_SPAN)())
+    data: bytes = draw(mutated_strategy(_SEEDS, _MUTATE_SPAN)())
     # Half the draws take the package selector; the rest the bare image.
     if draw(st.booleans()):
         return b"P" + data

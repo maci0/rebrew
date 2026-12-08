@@ -28,9 +28,9 @@ if TYPE_CHECKING:
 
 __all__ = [
     "JOURNAL_PATH",
+    "STATE_PATH",
     "MetadataConflictError",
     "RoutedStore",
-    "STATE_PATH",
     "now_ns",
 ]
 

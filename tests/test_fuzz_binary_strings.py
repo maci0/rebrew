@@ -36,7 +36,7 @@ _MUTATE_SPAN = 1024
 @st.composite
 def _mutated_images(draw: st.DrawFn) -> bytes:
     """A seed image (length byte prepended) with drawn patches/truncation."""
-    data = draw(mutated_strategy(_SEEDS, _MUTATE_SPAN)())
+    data: bytes = draw(mutated_strategy(_SEEDS, _MUTATE_SPAN)())
     return bytes([draw(st.integers(min_value=0, max_value=255))]) + data
 
 
