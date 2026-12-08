@@ -107,6 +107,38 @@ HASH_SEED: str = (os.environ.get("PYTHONHASHSEED") or "random") if HASH_RANDOMIZ
 #: distinguish a code change from noise; every runner here takes nine.
 MIN_COMPARE_SAMPLES = 3
 
+#: Verdicts require a measurable shift, not merely a shift outside the
+#: sample spans. Two identical-span samples (quantized rusage, a
+#: near-deterministic workload) have zero spread, so a 0.1% median
+#: wobble cleared ``compare_verdict``'s spread rule as speedup or
+#: regression — below any A/A floor this machine has shown — and an
+#: unchanged build failed or passed on clock quantization alone.
+#: ``compare_verdict`` therefore also requires the shift to clear
+#: this floor; below it the verdict is ``inconclusive``. Wall veto
+#: shares the floor so a wall rise at the floor cannot veto a claim
+#: the CPU side declined to make, and a wall-confirmed speedup must
+#: clear it downward too.
+MIN_VERDICT_SHIFT = 0.05
+
+
+def _sample_spread(samples: list[float] | list[bool], median: float) -> float:
+    """Relative sample spread for ``compare_verdict``.
+
+    ``(max - min) / median`` over every sample lets one outlier — a
+    preempted or quantized timing — inflate the spread until it
+    swallows a real shift: one sample at 10x among five tight ones
+    read a 2x regression ``inconclusive`` (exit 0). Dropping the
+    single farthest sample each side (trim 1) keeps a genuinely
+    noisy set noisy (its trimmed span stays wide) while one bad
+    timing no longer decides the verdict. Sets under five samples
+    keep the full span: dropping to two samples there would invent
+    tightness the run never showed.
+    """
+    ordered = sorted(samples)
+    if len(ordered) >= 5:
+        ordered = ordered[1:-1]
+    return (ordered[-1] - ordered[0]) / median
+
 
 def _samples_recompute_median(median: Any, samples: Any) -> bool:
     """True when *samples* is a non-empty list of finite positive numbers
@@ -160,13 +192,15 @@ def compare_verdict(
     """Classify a median ratio, or say the spread swamps it.
 
     A signed shift smaller than either side's own sample spread (the
-    full ``max - min`` span of its CPU samples, in relative terms) is
-    marked ``inconclusive``, never a pass or a speedup: with no A/A
-    floor recorded, the sides' own spreads are the only noise evidence
-    a saved report carries, and a shift inside both spans is exactly
-    what an unchanged build produces run to run. Spans are scale-free
-    (``(max - min) / median``), so the rule needs no tuned threshold
-    and invents no noise floor the repo never measured.
+    trimmed ``max - min`` span of its CPU samples, in relative terms;
+    see :func:`_sample_spread`) is marked ``inconclusive``, never a
+    pass or a speedup: with no A/A floor recorded, the sides' own
+    spreads are the only noise evidence a saved report carries, and
+    a shift inside both spans is exactly what an unchanged build
+    produces run to run. A shift at or below ``MIN_VERDICT_SHIFT``
+    is inconclusive even on zero spread (identical samples would
+    otherwise credit a sub-quantization wobble). Spans are
+    scale-free (``span / median``).
 
     CPU decides the direction, but a wall-time regression vetoes it:
     CPU time excludes waits, so work that got faster on-clock while
@@ -210,12 +244,15 @@ def compare_verdict(
         cpu_verdict = "inconclusive"
     else:
         shift = abs(old_median - new_median) / old_median
-        old_spread = (max(old_samples) - min(old_samples)) / old_median
-        new_spread = (max(new_samples) - min(new_samples)) / new_median
+        old_spread = _sample_spread(old_samples, old_median)
+        new_spread = _sample_spread(new_samples, new_median)
         # ``<=``: a shift exactly at either spread clears nothing — the
         # medians sit on each other's sample extremes, so either side's
-        # own run-to-run span covers the whole claimed change.
-        if shift <= old_spread or shift <= new_spread:
+        # own run-to-run span covers the whole claimed change. A shift
+        # at or below the verdict floor clears nothing either: zero
+        # spread (identical samples) would otherwise credit a 0.1%
+        # wobble, quantization noise no A/A floor recorded here excludes.
+        if shift <= MIN_VERDICT_SHIFT or shift <= old_spread or shift <= new_spread:
             cpu_verdict = "inconclusive"
         else:
             cpu_verdict = "speedup" if new_median < old_median else "regression"
@@ -233,24 +270,56 @@ def compare_verdict(
     ):
         return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
     # A pair with wall < cpu describes no physical run on this
-    # single-thread budget: refuse the veto's inputs and fail a
-    # would-be speedup closed rather than crediting impossible pairs.
-    if not _cpu_wall_paired(old_samples, old_wall_samples) or not _cpu_wall_paired(
+    # single-thread budget. One such pair among otherwise physical
+    # pairs is a misassigned sample (an outlier on either clock),
+    # not proof the whole side is fabricated: refuse only when a
+    # majority of pairs is unphysical, or no pair survives to check.
+    # Refusing on any pair let one bad sample fail a would-be
+    # speedup closed (exit 0 inconclusive) while its median was
+    # sound — and, symmetrically, kept a wall veto from firing.
+
+    def _paired_ok(cpu_samples: Any, wall_samples: Any) -> bool:
+        if not isinstance(cpu_samples, list) or not isinstance(wall_samples, list):
+            return False
+        if len(cpu_samples) != len(wall_samples) or not cpu_samples:
+            return False
+        physical = sum(
+            1
+            for c, w in zip(cpu_samples, wall_samples, strict=True)
+            if isinstance(c, int | float)
+            and not isinstance(c, bool)
+            and isinstance(w, int | float)
+            and not isinstance(w, bool)
+            and math.isfinite(c)
+            and math.isfinite(w)
+            and 0 < c <= w * 1.01 + 0.001
+        )
+        return physical * 2 > len(cpu_samples)
+
+    if not _paired_ok(old_samples, old_wall_samples) or not _paired_ok(
         new_samples, new_wall_samples
     ):
         return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
     if cpu_verdict == "regression":
         return "regression"
     wall_shift = (new_wall_median - old_wall_median) / old_wall_median
-    wall_old_spread = (max(old_wall_samples) - min(old_wall_samples)) / old_wall_median
-    wall_new_spread = (max(new_wall_samples) - min(new_wall_samples)) / new_wall_median
+    wall_old_spread = _sample_spread(old_wall_samples, old_wall_median)
+    wall_new_spread = _sample_spread(new_wall_samples, new_wall_median)
     # ``>``, not ``>=``: a wall shift exactly at either spread is inside
     # that side's own run-to-run span (the CPU rule above), so it vetoes
-    # nothing — matching the CPU boundary it mirrors.
-    if wall_shift > 0 and wall_shift > wall_old_spread and wall_shift > wall_new_spread:
+    # nothing — matching the CPU boundary it mirrors. The verdict floor
+    # applies too: a wall rise at or below it vetoes nothing, and a
+    # wall-confirmed speedup must clear it downward.
+    if (
+        wall_shift > MIN_VERDICT_SHIFT
+        and wall_shift > wall_old_spread
+        and wall_shift > wall_new_spread
+    ):
         return "regression"
     if cpu_verdict == "speedup" and not (
-        wall_shift < 0 and -wall_shift > wall_old_spread and -wall_shift > wall_new_spread
+        wall_shift < -MIN_VERDICT_SHIFT
+        and -wall_shift > wall_old_spread
+        and -wall_shift > wall_new_spread
     ):
         # Wall-verified figures are present, yet wall time did not
         # clear its own spreads downward: CPU fell while users feel

@@ -2701,8 +2701,9 @@ The largest targeted changes are 9.81× for large variable inventories, 4.23× f
 warmed parse-cache lookups, and 2.45× for dense data-anchor binding. Other changes
 reduce signature, comment, assembly-token and callback-name work. Declaration
 text decoding drops from 14,700 calls to 400 with neutral CPU timing. These are
-workload-specific ratios; unchanged controls vary and no timing threshold enters
-the tests.
+workload-specific ratios; unchanged controls vary and no wall-clock timing
+threshold enters the tests (the ``MIN_VERDICT_SHIFT`` floor in
+``tools/bench_hotpaths.py`` refuses sub-5% verdicts on either clock).
 
 The paired 18-workload check reports about 1.14–1.15× for the large binding tree
 and annotation parsing. Guild's same 100-file scan retains its binding digest and
@@ -2727,7 +2728,8 @@ mkdir -p docs/benchmarks
 uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --output docs/benchmarks/before.json
 # Change the implementation, keeping benchmark workloads unchanged.
 # A ``regression`` verdict exits 1; ``inconclusive`` (shift inside either
-# side's sample spread) and ``speedup`` exit 0. CPU time decides the
+# side's sample spread, or at/under the 5% verdict floor) and ``speedup``
+# exit 0. CPU time decides the
 # direction, but a wall-time regression (shift outside both wall spreads)
 # vetoes a CPU speedup or flat verdict: CPU time excludes waits, so a
 # sleep/lock regression otherwise read as faster. A wall speedup never

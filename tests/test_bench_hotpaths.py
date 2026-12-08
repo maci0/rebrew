@@ -113,6 +113,39 @@ class TestMeasurement:
         )
         assert bench._cpu_wall_paired([1.0, 1.0, 1.0], [1.0, 1.0, 1.0])
         assert not bench._cpu_wall_paired([2.0, 2.0, 2.0], [1.0, 1.0, 1.0])
+        # One misassigned pair among otherwise physical pairs (an
+        # outlier on either clock) does not fail the side closed:
+        # the verdict still reaches the wall veto instead of reading
+        # inconclusive (exit 0) over a doubled wall time. A majority
+        # of unphysical pairs still refuses.
+        cpu5 = [1.0, 1.0, 1.0, 1.0, 1.0]
+        wall5 = [1.0, 1.0, 1.0, 1.0, 0.1]
+        assert (
+            bench.compare_verdict(
+                1.0,
+                cpu5,
+                0.5,
+                [0.5] * 5,
+                old_wall_median=1.0,
+                old_wall_samples=wall5,
+                new_wall_median=2.0,
+                new_wall_samples=[2.0] * 5,
+            )
+            == "regression"
+        )
+        assert (
+            bench.compare_verdict(
+                1.0,
+                cpu5,
+                0.5,
+                [0.5] * 5,
+                old_wall_median=1.0,
+                old_wall_samples=[0.1, 0.1, 0.1, 1.0, 1.0],
+                new_wall_median=2.0,
+                new_wall_samples=[2.0] * 5,
+            )
+            == "inconclusive"
+        )
         with pytest.raises(ValueError, match="wall < cpu"):
             bench.validate_compare_baseline(
                 {
@@ -1300,6 +1333,30 @@ class TestCompareVerdict:
 
     def test_equal_medians_are_inconclusive(self) -> None:
         assert bench.compare_verdict(2.0, [1.9, 2.0, 2.1], 2.0, [1.9, 2.0, 2.1]) == "inconclusive"
+
+    def test_sub_floor_shift_on_zero_spread_is_inconclusive(self) -> None:
+        # Identical samples have zero spread, so a 0.1% wobble (clock
+        # quantization / rusage rounding) cleared the spread rule as a
+        # verdict: an unchanged build read speedup or regression below
+        # any measurable floor. The verdict floor refuses both.
+        assert bench.compare_verdict(1.0, [1.0] * 5, 0.999, [0.999] * 5) == "inconclusive"
+        assert bench.compare_verdict(1.0, [1.0] * 5, 1.001, [1.001] * 5) == "inconclusive"
+        # A shift clear of the floor on zero spread still verdicts.
+        assert bench.compare_verdict(1.0, [1.0] * 5, 0.9, [0.9] * 5) == "speedup"
+        assert bench.compare_verdict(1.0, [1.0] * 5, 1.1, [1.1] * 5) == "regression"
+
+    def test_single_outlier_does_not_swallow_clear_shift(self) -> None:
+        # One preempted/quantized sample inflated the full max-min
+        # spread until a 2x regression read inconclusive (exit 0).
+        # The trimmed span drops one extreme each side on sets of
+        # five or more; a genuinely wide set stays inconclusive.
+        assert bench.compare_verdict(1.0, [0.1, 1.0, 1.0, 1.0, 1.0], 2.0, [2.0] * 5) == "regression"
+        assert bench.compare_verdict(1.0, [1.0, 1.0, 1.0, 1.0, 10.0], 2.0, [2.0] * 5) == "regression"
+        assert bench.compare_verdict(1.0, [0.1, 1.0, 1.0, 1.0, 1.0], 0.5, [0.5] * 5) == "speedup"
+        assert bench.compare_verdict(2.0, [0.1, 2.0, 3.9], 1.98, [0.1, 1.98, 3.86]) == "inconclusive"
+        # Sets under five keep the full span: an outlier there still
+        # swamps a shift inside it, rather than inventing tightness.
+        assert bench.compare_verdict(1.0, [0.1, 1.0, 1.0, 1.0], 1.8, [1.8] * 4) == "inconclusive"
 
     def test_short_samples_are_inconclusive(self) -> None:
         assert bench.compare_verdict(2.0, [2.0], 1.0, [1.0]) == "inconclusive"
