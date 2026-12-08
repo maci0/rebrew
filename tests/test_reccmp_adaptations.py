@@ -35,7 +35,12 @@ class TestSequenceMatcherWithPins:
 
     def test_invalid_pins_dropped(self) -> None:
         m = SequenceMatcherWithPins("ab", "ab", [(99, 0), (0, 99), (1, 1)])
-        assert all(op.tag == "equal" for op in m.get_opcodes())
+        # Exact blocks: ``all(tag == "equal")`` without extent passes on
+        # a one-character diff that drops the surviving pin (1, 1).
+        assert [(op.tag, op.a_start, op.a_end, op.b_start, op.b_end) for op in m.get_opcodes()] == [
+            ("equal", 0, 1, 0, 1),
+            ("equal", 1, 2, 1, 2),
+        ]
 
     def test_non_monotonic_pins_raise(self) -> None:
         with pytest.raises(ValueError, match="monotonous"):

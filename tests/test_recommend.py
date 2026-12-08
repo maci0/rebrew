@@ -97,7 +97,11 @@ class TestSplit:
             [_cluster(0, [0x1000, 0x1100, 0x1200])],
             {0x1000: "a.c", 0x1100: "b.c", 0x1200: "b.c"},
         )
-        assert all(r.kind != "split" for r in recs)
+        # Exact one recommendation: a bare ``all(kind != "split")`` also
+        # passes when layout advice regresses to recommending nothing.
+        assert len(recs) == 1
+        assert recs[0].kind == "move"
+        assert recs[0].functions == [0x1000]
 
 
 class TestFlagConflicts:

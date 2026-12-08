@@ -247,16 +247,23 @@ class TestFindSimilarEdgeCases:
         assert run() == []
 
     def test_zero_size_candidates_skipped(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        run, registry = TestFindSimilar()._setup(monkeypatch, {0x1000: b"\x90" * 6})
+        run, registry = TestFindSimilar()._setup(
+            monkeypatch, {0x1000: _CALL_RET, 0x2000: _CALL_RET, 0x3000: _THREE_RETS}
+        )
         registry[0x2000]["canonical_size"] = 0
         results = run()
-        # 0x3000 (canonical 3) still compares; 0x2000 is skipped.
-        assert all(r["va"] != "0x00002000" for r in results)
+        # 0x3000 (canonical 3) still compares; 0x2000 is skipped. Exact:
+        # a bare ``all(va != ...)`` also passes when the search returns
+        # nothing at all, which would hide the twin and the survivor.
+        assert [r["va"] for r in results] == ["0x00003000"]
+        assert results[0]["name"] == "_other"
 
     def test_candidate_sig_none_skipped(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import rebrew.compare.similar as similar_mod
 
-        run, _ = TestFindSimilar()._setup(monkeypatch, {0x1000: b"\x90" * 6, 0x2000: b"\x90" * 6})
+        run, _ = TestFindSimilar()._setup(
+            monkeypatch, {0x1000: _CALL_RET, 0x2000: _CALL_RET, 0x3000: _THREE_RETS}
+        )
         real_sig = similar_mod.disasm_signature
 
         def _sig(code, va, cs_arch, cs_mode):
@@ -266,7 +273,10 @@ class TestFindSimilarEdgeCases:
 
         monkeypatch.setattr(similar_mod, "disasm_signature", _sig)
         results = run()
-        assert all(r["va"] != "0x00002000" for r in results)
+        # Exact survivor, as in the zero-size case above: a sig-None
+        # twin is skipped while 0x3000 still compares.
+        assert [r["va"] for r in results] == ["0x00003000"]
+        assert results[0]["name"] == "_other"
 
     def test_cosine_zero_denominator(self) -> None:
         from rebrew.compare.similar import _cosine

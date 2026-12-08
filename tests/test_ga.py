@@ -763,7 +763,11 @@ class TestGAMutationScope:
             mutation_prob=1.0,
         )
         ga.run()
+        # Cardinality first: ``all(...)`` over an empty population passes
+        # vacuously, so the sibling check needs the population pinned.
+        assert len(ga.population) == 16
         assert all(src.rstrip().endswith(_SIBLING_G.rstrip()) for src in ga.population)
+        assert any("ä" in src for src in ga.population)
 
 
 class TestGAElite:

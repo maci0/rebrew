@@ -550,6 +550,9 @@ class TestBuiltinManifest:
     def test_panels_are_declared(self) -> None:
         from rebrew.app.builtins import BUILTIN_COMPONENTS
 
+        # Non-empty first: ``all(...)`` over an empty manifest passes
+        # vacuously, so an emptied BUILTIN_COMPONENTS must fail here.
+        assert BUILTIN_COMPONENTS
         assert all(c.panel in Panel.ALL for c in BUILTIN_COMPONENTS)
 
     def test_domain_app_first_access_composes_once_under_race(self) -> None:

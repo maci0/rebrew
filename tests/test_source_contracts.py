@@ -205,7 +205,13 @@ class TestContracts:
             size=8,
         )
         report = audit_contracts(cfg, name="queue")
-        assert all(not site["file"].endswith("foreign.c") for site in report["sites"])
+        # Exact GAME sites: a bare ``all(not foreign)`` also passes when
+        # no site participates at all, which would hide the foreign
+        # provider and every real one together.
+        assert [site["file"] for site in report["sites"]] == [
+            str(cfg.reversed_dir / "owner.c"),
+            str(cfg.reversed_dir / "user.c"),
+        ]
 
     def test_header_declaration_is_attributed_to_each_real_context(self, tmp_path: Path) -> None:
         cfg = _project(tmp_path)
