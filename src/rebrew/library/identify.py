@@ -721,7 +721,7 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
         console.print(f"[yellow]warning:[/yellow] import-stub detection skipped: {exc}")
         return []
 
-    ordinal_symbols = _ordinal_symbols(cfg)
+    ordinal_symbols: dict[tuple[str, int], str] | None = None
     out: list[LibCandidate] = []
     for va, slot in stubs.items():
         if slot not in by_slot:  # the binary changed between the two reads
@@ -731,6 +731,8 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
         ordinal = _ORDINAL_RE.fullmatch(name)
         if ordinal:
             # An import by ordinal carries no name; the import library has one.
+            if ordinal_symbols is None:
+                ordinal_symbols = _ordinal_symbols(cfg)
             name = ordinal_symbols.get((module, int(ordinal[1])), name)
         out.append(
             LibCandidate(
@@ -771,7 +773,7 @@ def _ordinal_symbols(cfg: Any) -> dict[tuple[str, int], str]:
         if not path.is_file():
             continue
         try:
-            rows = inspect_archive(path)
+            rows = inspect_archive(path, imports_only=True)
         except (OSError, ValueError) as exc:
             console.print(f"[yellow]warning:[/yellow] cannot read import library {path}: {exc}")
             continue

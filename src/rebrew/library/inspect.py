@@ -158,7 +158,7 @@ def inspect_coff(member: str, body: bytes) -> dict[str, Any]:
         elif name not in seen_undefined:
             seen_undefined.add(name)
             undefined.append(name)
-    aliases = [{"name": a, "target": t} for a, t in parse_coff_aliases(body)]
+    aliases = [{"name": a, "target": t} for a, t in parse_coff_aliases(body, loaded=loaded)]
     return {
         "member": member,
         "kind": "coff",
@@ -170,13 +170,25 @@ def inspect_coff(member: str, body: bytes) -> dict[str, Any]:
     }
 
 
-def inspect_archive(path: Path) -> list[dict[str, Any]]:
-    """One row per archive member, in archive order."""
+def inspect_archive(
+    path: Path,
+    *,
+    wanted: set[str] | None = None,
+    imports_only: bool = False,
+) -> list[dict[str, Any]]:
+    """One row per archive member, in archive order.
+
+    When *wanted* is non-empty, only matching members are parsed.  When
+    *imports_only* is True, COFF object members are skipped without invoking
+    LIEF.
+    """
     rows = []
     for member, body in parse_archive(str(path)):
+        if wanted and not _member_selected(member, wanted):
+            continue
         if body[:4] == _IMPORT_SIGNATURE:
             rows.append(inspect_import(member, body))
-        else:
+        elif not imports_only:
             rows.append(inspect_coff(member, body))
     return rows
 
@@ -325,7 +337,7 @@ def main(
     path = resolve_archive(library, target, json_mode=json_output)
     wanted = {fold_ident(m) for m in member or []}
     try:
-        rows = [r for r in inspect_archive(path) if _member_selected(r["member"], wanted)]
+        rows = inspect_archive(path, wanted=wanted)
     except (OSError, ValueError, struct.error) as exc:
         error_exit(f"cannot read {path}: {exc}", json_mode=json_output)
     if wanted and not rows:

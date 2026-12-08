@@ -98,8 +98,9 @@ def _i386_function_starts(
     """
     import capstone
 
-    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-    md.detail = True
+    from rebrew.formats.binary_loader import capstone_handle
+
+    md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32, detail=True)
     reached: set[int] = set()
     called: set[int] = set()
     tables_read: set[tuple[int, int]] = set()
@@ -151,10 +152,32 @@ def _i386_function_starts(
     return starts
 
 
-def parse_coff_obj(obj_data: bytes) -> Iterator[ObjectFunction]:
+def _needs_i386_starts(section_syms: list[tuple[Any, str]], external_class: Any) -> bool:
+    """True when a code section has a STATIC candidate past its first offset.
+
+    The smallest offset is always a start (nothing precedes it to reach it) and
+    every offset with an EXTERNAL symbol is always a start, so sections without
+    a later STATIC-only candidate never need disassembly.
+    """
+    if len(section_syms) <= 1:
+        return False
+    min_offset = min(sym.value for sym, _ in section_syms)
+    external_offsets = {sym.value for sym, _ in section_syms if sym.storage_class == external_class}
+    return any(
+        sym.value > min_offset and sym.value not in external_offsets for sym, _ in section_syms
+    )
+
+
+def parse_coff_obj(
+    obj_data: bytes,
+    *,
+    loaded: tuple[Any, list[Any], list[str]] | None = None,
+) -> Iterator[ObjectFunction]:
     """Parse a COFF .obj and yield its functions (:class:`ObjectFunction`).
 
-    Uses LIEF for parsing. ``obj_data`` is raw bytes of a COFF .obj file.
+    Uses LIEF for parsing. ``obj_data`` is raw bytes of a COFF .obj file;
+    pass *loaded* (the result of :func:`load_coff`) to avoid re-parsing the
+    same object when the caller already loaded it.
 
     A function runs from its symbol to the next function's symbol in the same
     section.  The candidates are the EXTERNAL and STATIC named symbols of a code
@@ -182,7 +205,8 @@ def parse_coff_obj(obj_data: bytes) -> Iterator[ObjectFunction]:
     """
     import lief
 
-    loaded = load_coff(obj_data)
+    if loaded is None:
+        loaded = load_coff(obj_data)
     if loaded is None:
         return
     coff, symbols, names = loaded
@@ -191,8 +215,9 @@ def parse_coff_obj(obj_data: bytes) -> Iterator[ObjectFunction]:
     # and _parse_cmdline STATIC, so they are absent from the archive symbol
     # index. They are still linked into the target and still need signatures,
     # and code that looks only at EXTERNAL reports them as "not in the library".
+    external_class = lief.COFF.Symbol.STORAGE_CLASS.EXTERNAL
     _FUNC_CLASSES = (
-        lief.COFF.Symbol.STORAGE_CLASS.EXTERNAL,
+        external_class,
         lief.COFF.Symbol.STORAGE_CLASS.STATIC,
     )
     # Named symbols of each code section, by section index (names can repeat).
@@ -208,7 +233,20 @@ def parse_coff_obj(obj_data: bytes) -> Iterator[ObjectFunction]:
         ):
             candidates.setdefault(sym.section_idx, []).append((sym, sym_name))
 
+    if not candidates:
+        return
+
     i386 = coff.header.machine == lief.PE.Header.MACHINE_TYPES.I386
+    needs_starts = (
+        {
+            sec_idx
+            for sec_idx, sec_syms in candidates.items()
+            if _needs_i386_starts(sec_syms, external_class)
+        }
+        if i386
+        else set()
+    )
+
     # Each section's relocations, read from LIEF once and sorted by address (stably, so
     # relocations at one address keep the file's order): (address, fixup width, DIR32,
     # target symbol).  Each function then takes its own by bisection instead of walking
@@ -218,49 +256,55 @@ def parse_coff_obj(obj_data: bytes) -> Iterator[ObjectFunction]:
     def relocations_of(section_idx: int, section: Any) -> list[tuple[int, int, bool, Any]]:
         known = section_relocations.get(section_idx)
         if known is None:
-            known = sorted(
-                (
-                    (
-                        reloc.address,
-                        _reloc_fixup_width(reloc),
-                        str(reloc.type).rsplit(".", 1)[-1] == _I386_DIR32,
-                        reloc.symbol,
-                    )
-                    for reloc in section.relocations
-                ),
-                key=lambda row: row[0],
-            )
-            section_relocations[section_idx] = known
+            rows: list[tuple[int, int, bool, Any]] = []
+            for reloc in section.relocations:
+                type_name = str(reloc.type).rsplit(".", 1)[-1]
+                if type_name.endswith("_ABSOLUTE"):
+                    width = 0
+                else:
+                    width = _COFF_FIXUP_WIDTHS.get(type_name)
+                    if width is None:
+                        width = max(int(reloc.size) // 8, 1)
+                rows.append((reloc.address, width, type_name == _I386_DIR32, reloc.symbol))
+            rows.sort(key=lambda row: row[0])
+            section_relocations[section_idx] = rows
+            known = rows
         return known
 
     # Every DIR32 field naming a defined symbol, by the field's section (field offset ->
     # (symbol's section, symbol's offset)) and by the symbol's section ((field section,
-    # field offset) -> the offset the field resolves to).
+    # field offset) -> the offset the field resolves to).  Only built when at least one
+    # code section actually needs i386 disassembly for function-start classification.
     dir32_fields: dict[int, dict[int, tuple[int, int]]] = {}
     dir32_entries: dict[int, dict[tuple[int, int], int]] = {}
-    for section_idx, section in enumerate(coff.sections, 1) if i386 else ():
-        content = bytes(section.content)
-        for address, _width, is_dir32, target in relocations_of(section_idx, section):
-            if (
-                is_dir32
-                and target is not None
-                and target.section_idx > 0
-                and address + 4 <= len(content)
-            ):
-                field = content[address : address + 4]
-                addend = int.from_bytes(field, "little", signed=True)
-                dir32_fields.setdefault(section_idx, {})[address] = (
-                    target.section_idx,
-                    target.value,
-                )
-                dir32_entries.setdefault(target.section_idx, {})[section_idx, address] = (
-                    target.value + addend
-                )
+    section_contents: dict[int, bytes] = {}
+    if needs_starts:
+        for section_idx, section in enumerate(coff.sections, 1):
+            content = bytes(section.content)
+            section_contents[section_idx] = content
+            for address, _width, is_dir32, target in relocations_of(section_idx, section):
+                if (
+                    is_dir32
+                    and target is not None
+                    and target.section_idx > 0
+                    and address + 4 <= len(content)
+                ):
+                    field = content[address : address + 4]
+                    addend = int.from_bytes(field, "little", signed=True)
+                    dir32_fields.setdefault(section_idx, {})[address] = (
+                        target.section_idx,
+                        target.value,
+                    )
+                    dir32_entries.setdefault(target.section_idx, {})[section_idx, address] = (
+                        target.value + addend
+                    )
     for section_idx, section_syms in candidates.items():
         section = section_syms[0][0].section
-        content = bytes(section.content)
+        content = section_contents.get(section_idx)
+        if content is None:
+            content = bytes(section.content)
         relocations = relocations_of(section_idx, section)
-        if not i386:
+        if section_idx not in needs_starts:
             starts = {sym.value for sym, _ in section_syms}
         else:
             relocated: set[int] = set()
@@ -269,10 +313,7 @@ def parse_coff_obj(obj_data: bytes) -> Iterator[ObjectFunction]:
             starts = _i386_function_starts(
                 section_idx,
                 content,
-                [
-                    (sym.value, sym.storage_class == lief.COFF.Symbol.STORAGE_CLASS.EXTERNAL)
-                    for sym, _ in section_syms
-                ],
+                [(sym.value, sym.storage_class == external_class) for sym, _ in section_syms],
                 relocated,
                 dir32_fields.get(section_idx, {}),
                 dir32_entries.get(section_idx, {}),
@@ -309,28 +350,39 @@ def parse_coff_obj(obj_data: bytes) -> Iterator[ObjectFunction]:
             )
 
 
-def parse_coff_aliases(obj_data: bytes) -> Iterator[tuple[str, str]]:
+def parse_coff_aliases(
+    obj_data: bytes,
+    *,
+    loaded: tuple[Any, list[Any], list[str]] | None = None,
+) -> Iterator[tuple[str, str]]:
     """Yield weak SEARCH_ALIAS names and their targets, including MSVC tcmap objects."""
     import lief
 
-    loaded = load_coff(obj_data)
+    if loaded is None:
+        loaded = load_coff(obj_data)
     if loaded is None:
         return
     _, symbols, names = loaded
+    weak_external = lief.COFF.Symbol.STORAGE_CLASS.WEAK_EXTERNAL
+    weak_syms = [
+        (sym, name)
+        for sym, name in zip(symbols, names, strict=True)
+        if sym.storage_class == weak_external
+    ]
+    if not weak_syms:
+        return
     # Weak auxiliary records use raw symbol indices, which count other AUX records.
     by_index: dict[int, str] = {}
     index = 0
     for sym, name in zip(symbols, names, strict=True):
         by_index[index] = name
-        index += 1 + len(list(sym.auxiliary_symbols))
-    for sym, name in zip(symbols, names, strict=True):
-        if sym.storage_class != lief.COFF.Symbol.STORAGE_CLASS.WEAK_EXTERNAL:
-            continue
+        index += 1 + len(sym.auxiliary_symbols)
+    search_alias = lief.COFF.AuxiliaryWeakExternal.CHARACTERISTICS.SEARCH_ALIAS
+    for sym, name in weak_syms:
         for aux in sym.auxiliary_symbols:
             if (
                 isinstance(aux, lief.COFF.AuxiliaryWeakExternal)
-                and aux.characteristics
-                == lief.COFF.AuxiliaryWeakExternal.CHARACTERISTICS.SEARCH_ALIAS
+                and aux.characteristics == search_alias
                 and name
                 and (target := by_index.get(aux.sym_idx))
             ):
@@ -640,8 +692,7 @@ def bytes_to_pat_line(
     # window makes functions with tail relocs (e.g. MSVC6 isalpha,
     # which references __pctype at offset 0x20) matchable at all.
     crc_start = lead_len
-    tail_relocs = sorted(r for r in reloc_offsets if r >= crc_start)
-    crc_end = tail_relocs[0] if tail_relocs else len(code_bytes)
+    crc_end = min((r for r in reloc_offsets if r >= crc_start), default=len(code_bytes))
     crc_len = min(max(crc_end - crc_start, 0), len(code_bytes) - crc_start, 255)
 
     crc_window = code_bytes[crc_start : crc_start + crc_len]

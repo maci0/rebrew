@@ -120,11 +120,16 @@ def index_library(path: Path) -> Index:
         members = parse_archive(str(path))
         for member_name, obj in members:
             owner = f"{path.name}:{member_name}"
-            for function in parse_coff_obj(obj):
+            loaded = load_coff(obj)
+            if loaded is None:
+                continue
+            for function in parse_coff_obj(obj, loaded=loaded):
                 index.setdefault(function.name, []).append(
                     (owner, function.code, function.relocations)
                 )
-            aliases.extend((alias, target, owner) for alias, target in parse_coff_aliases(obj))
+            aliases.extend(
+                (alias, target, owner) for alias, target in parse_coff_aliases(obj, loaded=loaded)
+            )
         # Resolve after reading all bodies; aliases can precede their targets or
         # form chains. Missing targets and cycles without a body cannot match.
         while aliases:
@@ -282,12 +287,19 @@ def match_leading_body(index: Index, data: bytes) -> list[tuple[str, str]]:
     best_size = 0
     matches: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
+    n_data = len(data)
+    d0 = data[0] if n_data >= 1 else -1
+    d1 = data[1] if n_data >= 2 else -1
     for sym, entries in index.items():
         for obj_name, body, relocs in entries:
             n = len(body)
-            if n < MIN_BYTES or n > len(data) or n < best_size:
+            if n < MIN_BYTES or n > n_data or n < best_size:
                 continue
             if relocs:
+                if (d0 >= 0 and body[0] != d0 and 0 not in relocs) or (
+                    d1 >= 0 and body[1] != d1 and 1 not in relocs
+                ):
+                    continue
                 if not _equal_under_mask(data, body, relocs):
                     continue
                 matched = n - sum(1 for i in relocs if 0 <= i < n) >= MIN_FIXED_FRACTION * n
