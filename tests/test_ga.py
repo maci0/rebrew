@@ -2255,6 +2255,49 @@ class TestGaHistory:
         assert data["avg_score"] == 1e308
         assert data["best_score"] == 1e308
 
+    def test_history_summary_opposite_extreme_scores_stay_finite(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Opposite-sign extremes overflow an incremental mean's
+        # (value - mean) delta (1e308 then -1e308 -> -inf), which then
+        # breaks json_print (allow_nan=False); the scaled fsum must
+        # stay finite and exact at scale.
+        import json
+
+        from typer.testing import CliRunner
+
+        from rebrew.matching.cli import app
+
+        self._setup(tmp_path, monkeypatch)
+        runs_dir = tmp_path / ".rebrew"
+        runs_dir.mkdir()
+        lines = [
+            {
+                "ts": "2026-08-07T10:00:00+00:00",
+                "target": "SERVER",
+                "va": "0x1",
+                "symbol": "_a",
+                "matched": False,
+                "score": 1e308,
+            },
+            {
+                "ts": "2026-08-07T10:01:00+00:00",
+                "target": "SERVER",
+                "va": "0x2",
+                "symbol": "_b",
+                "matched": False,
+                "score": -1e308,
+            },
+        ]
+        (runs_dir / "ga_runs.jsonl").write_text(
+            "".join(json.dumps(item) + "\n" for item in lines), encoding="utf-8"
+        )
+        result = CliRunner().invoke(app, ["history", "--json"])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert data["avg_score"] == 0.0
+        assert data["best_score"] == -1e308
+
     def test_history_console_shows_local_time(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

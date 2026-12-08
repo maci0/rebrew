@@ -760,7 +760,7 @@ def _similarity_mean(values: list[float]) -> float:
 
     ``sum(values) / len(values)`` overflows to inf for hand-edited finite
     similarities near float max (two 1e308 entries), and that inf then
-    breaks JSON output (``allow_nan=False``). The running mean below
+    breaks JSON output (``allow_nan=False``). The scaled ``fsum`` below
     stays finite for every finite input. Empty or non-finite input reads
     as 0.0 (unmeasured) instead of raising ``ZeroDivisionError`` or
     poisoning JSON output with inf/NaN.

@@ -1035,7 +1035,7 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
     total = 0
     matched = 0
     scored_count = 0
-    score_mean = 0.0
+    score_values: list[float] = []
     best_score: float | None = None
     try:
         for rec in iter_ga_runs(cfg.root, target=target):
@@ -1053,15 +1053,18 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
                 except OverflowError:
                     continue
                 scored_count += 1
-                # Running mean, not sum-then-divide: two finite 1e308
-                # scores overflow the sum to inf, and round(inf, 2) then
-                # breaks json_print (allow_nan=False). The incremental
-                # form stays finite for every finite score.
-                score_mean += (score_value - score_mean) / scored_count
+                score_values.append(score_value)
                 best_score = score_value if best_score is None else min(best_score, score_value)
     except OSError:
         log.warning("GA run history truncated: log unreadable", exc_info=True)
     records = load_ga_runs(cfg.root, target=target, limit=10)
+    # Scaled fsum, not sum-then-divide or an incremental mean: two finite
+    # 1e308 scores overflow the sum to inf, and the incremental form
+    # overflows its (value - mean) delta for opposite-sign extremes
+    # (1e308 then -1e308 -> -inf); either breaks json_print
+    # (allow_nan=False) through round(..., 2). Dividing first keeps every
+    # partial sum within the largest |score|.
+    score_mean = math.fsum(v / scored_count for v in score_values) if scored_count else 0.0
     summary: dict[str, Any] = {
         "total": total,
         "matched": matched,
