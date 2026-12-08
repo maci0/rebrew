@@ -287,21 +287,11 @@ def download_file(config: WorkerConfig, url: str, wanted: str, into: Path) -> No
                 ):
                     opened.set("http.response.status_code", response.status_code)
                     if response.status_code != 200:
-                        # Redirects are never followed (follow_redirects=False): a
-                        # Location naming a private/link-local host must not become
-                        # an SSRF pivot even if a future client follows them, so a
-                        # redirect target is validated before it is refused here.
-                        if 300 <= response.status_code < 400:
-                            location = response.headers.get("Location", "")
-                            if location:
-                                target = urlsplit(location)
-                                if target.scheme == "https" and target.hostname:
-                                    check_download_host(target.hostname)
-                                # Details never carry the URL (query is a credential).
-                                raise OpsError(f"url answered HTTP {response.status_code}")
-                        # Upstream 5xx is a server failure the caller cannot fix by
-                        # changing the request (retry later), not a 400 client error.
-                        if response.status_code >= 500:
+                        # Redirects are never followed (follow_redirects=False) and
+                        # their Location is never resolved. The backend presigns the
+                        # url, so any 3xx, like an upstream 5xx, is a server failure
+                        # the caller cannot fix by changing the request.
+                        if 300 <= response.status_code < 400 or response.status_code >= 500:
                             raise OpsError(f"url answered HTTP {response.status_code}")
                         raise invalid_request(f"url answered HTTP {response.status_code}")
                     declared = response.headers.get("Content-Length", "")

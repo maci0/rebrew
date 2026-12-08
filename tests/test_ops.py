@@ -2216,11 +2216,27 @@ class TestProjectPaths:
 # ---------------------------------------------------------------------------
 
 
+#: ``/redirect-<kind>`` answers 302 with this Location (none when empty).
+_REDIRECTS: dict[str, str] = {
+    "none": "",
+    "http": "http://redirect.example/mini.exe",
+    "public": "https://redirect.example/mini.exe",
+    "private": "https://127.0.0.1/mini.exe",
+}
+
+
 class _OriginHandler(http.server.BaseHTTPRequestHandler):
-    """Serves the fixture at /mini.exe, without a length at /unsized.exe."""
+    """Serves the fixture at /mini.exe, without a length at /unsized.exe, a 302 at /redirect-*."""
 
     def do_GET(self) -> None:
         body = BINARY.read_bytes()
+        if (location := _REDIRECTS.get(self.path.removeprefix("/redirect-"))) is not None:
+            self.send_response(302)
+            if location:
+                self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.path not in ("/mini.exe?X-Signature=s3cret", "/unsized.exe"):
             self.send_error(404)
             return
@@ -2349,6 +2365,34 @@ class TestUrlBinaries:
         assert "s3cret" not in refusal["detail"]
         scratch = tmp_path / "workspace" / ".scratch"
         assert not scratch.exists() or not any(scratch.iterdir())
+
+    def test_every_redirect_is_one_server_error_without_resolving_it(
+        self, tmp_path: Path, https_origin: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The backend presigns the url, so a 3xx is storage misbehaving, whatever its Location."""
+        resolved: list[str] = []
+        real_getaddrinfo = socket.getaddrinfo
+
+        def recording(host: Any, *args: Any, **kwargs: Any) -> Any:
+            resolved.append(str(host))
+            return real_getaddrinfo(host, *args, **kwargs)
+
+        monkeypatch.setattr(socket, "getaddrinfo", recording)
+        config = self._config(tmp_path)
+        refusals = {
+            kind: _refusal(
+                config,
+                "rebrew.fingerprint",
+                json.dumps(self._url_file(https_origin, f"/redirect-{kind}")).encode(),
+            )
+            for kind in _REDIRECTS
+        }
+        assert {
+            kind: (refusal["status"], refusal["error"], refusal["detail"])
+            for kind, refusal in refusals.items()
+        } == dict.fromkeys(_REDIRECTS, (500, "engine-error", "url answered HTTP 302"))
+        assert "redirect.example" not in resolved
+        assert self._scratch_is_empty(config)
 
     def test_a_url_needs_a_workspace(self, https_origin: str) -> None:
         request = self._url_file(https_origin)

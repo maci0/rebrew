@@ -7775,7 +7775,8 @@ Binaries are referenced, never sent:
   `--filestore`, the backend's local filestore directory; one that is
   absolute, contains `.`/`..`, or resolves outside the directory (through a
   symlink, say) is refused. A `url` is a presigned HTTPS GET: the worker
-  downloads it into `<workspace>/.scratch` without following redirects,
+  downloads it into `<workspace>/.scratch` without following redirects (any
+  3xx answers 500 `engine-error`, as an upstream 5xx does, its `Location` unread),
   refuses a body over `--max-download`, and deletes the file when the
   call ends. Either way the bytes must hash to `sha256`. A refusal never
   echoes the URL, whose query string is a credential. A well-formed key that
