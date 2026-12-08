@@ -2418,10 +2418,13 @@ def main() -> int:
                     f"{name}: {clock} samples do not recompute its median "
                     f"({median!r}); refusing to report a rate"
                 )
-            if len(samples) < MIN_COMPARE_SAMPLES:
+            # ``_samples_recompute_median`` already proved ``samples`` a
+            # non-empty list; the explicit check narrows ``Any | None``
+            # for mypy, which cannot see through the helper.
+            if not isinstance(samples, list) or len(samples) < MIN_COMPARE_SAMPLES:
                 parser.error(
                     f"{name}: {clock} carries too few samples "
-                    f"({len(samples)} < {MIN_COMPARE_SAMPLES}); "
+                    f"({len(samples) if isinstance(samples, list) else 0} < {MIN_COMPARE_SAMPLES}); "
                     "a median over fewer samples has no spread and cannot "
                     "verdict a change over noise; refusing to report a rate"
                 )

@@ -10,8 +10,8 @@ Ruff targets Python 3.15, including deferred annotations and unparenthesized
 exception lists. Byte comparisons intentionally use `zip(..., strict=False)` when
 only the shared prefix contributes matches.
 
-`uv lock --upgrade` selects the latest stable versions permitted by upstream
-requirements. The remaining older transitive versions are intentional:
+Refresh the lockfile with `uv lock --upgrade` (selects the latest stable
+versions permitted by upstream requirements), then `make setup` to sync it. The remaining older transitive versions are intentional:
 `cle` pins `arpy==1.1.1`; `pyvex` requires `bitstring<5`, whose 4.4.0 release
 requires `tibs<0.6`; `angr` requires `pycparser~=3.11.0`,
 `pypcode==4.1.0`, `z3-solver==5.4.1.0` and `cachetools<9` (Rebrew requires
