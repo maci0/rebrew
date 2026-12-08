@@ -1849,10 +1849,19 @@ def verify_roundtrip(nasm_source: str, original_bytes: bytes) -> tuple[bool, str
 
 
 def _parse_annotations(
-    filepath: Path, metadata_dir: Path | None = None, target_name: str | None = None
+    filepath: Path,
+    metadata_dir: Path | None = None,
+    target_name: str | None = None,
+    *,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Read function metadata bindings for the selected target and source file."""
-    entries = read_source_bindings(filepath, target_name=target_name, metadata_dir=metadata_dir)
+    entries = read_source_bindings(
+        filepath,
+        target_name=target_name,
+        metadata_dir=metadata_dir,
+        function_entries=function_entries,
+    )
     results: list[dict[str, Any]] = []
     for entry in entries:
         if entry.is_data:
@@ -1924,6 +1933,12 @@ def batch_extract_nasm(
     if not dry_run:
         out_dir.mkdir(parents=True, exist_ok=True)
 
+    # One read-only store snapshot for the whole tree: per-file reads without
+    # it re-resolve and fingerprint the same store once per source file.
+    from rebrew.metadata.functions import load_metadata
+
+    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
+    batch_target = target_module(cfg)
     entries = []
     for cfile in iter_sources(reversed_dir, cfg):
         if cfile.is_absolute():
@@ -1933,7 +1948,10 @@ def batch_extract_nasm(
         if inside_output:
             continue
         for info in _parse_annotations(
-            cfile, metadata_dir=cfg.metadata_dir, target_name=target_module(cfg)
+            cfile,
+            metadata_dir=cfg.metadata_dir,
+            target_name=batch_target,
+            function_entries=function_entries,
         ):
             if info["size"] < 6:
                 continue

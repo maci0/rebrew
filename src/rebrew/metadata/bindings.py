@@ -237,6 +237,7 @@ def has_skip_annotation(
     metadata_dir: Path | None = None,
     *,
     annotations: list[SourceBinding] | None = None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> bool:
     """Return True if a function in *filepath* is marked as skippable.
 
@@ -254,11 +255,17 @@ def has_skip_annotation(
         return False
     from rebrew.metadata.functions import canonical_status, load_metadata
 
-    entries = load_metadata(metadata_dir, deepcopy=False)
+    entries = (
+        function_entries
+        if function_entries is not None
+        else load_metadata(metadata_dir, deepcopy=False)
+    )
     anns = (
         annotations
         if annotations is not None
-        else read_source_bindings(filepath, metadata_dir=metadata_dir)
+        else read_source_bindings(
+            filepath, metadata_dir=metadata_dir, function_entries=function_entries
+        )
     )
     for ann in anns:
         entry = entries.get((ann.module, ann.va), {})
