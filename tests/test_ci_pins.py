@@ -1610,7 +1610,16 @@ class TestCiPins:
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR"
-        for target in ("test:", "test-one:", "coverage:", "lint:", "format:", "format-check:"):
+        # Timing-figure recipes (test/test-one/coverage) also drop
+        # PYTHONOPTIMIZE: their --durations/junit figures must be the
+        # shipped (standard) interpreter's, never an ambient -O run's.
+        timing_ambient = (
+            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+        )
+        for target in ("test:", "test-one:", "coverage:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            assert timing_ambient in recipe, target
+        for target in ("lint:", "format:", "format-check:"):
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
             assert ambient in recipe, target
             assert (
@@ -1728,10 +1737,12 @@ class TestCiPins:
         PYTHONHASHSEED, so local and CI disagreed in both directions.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR"
+        timing_ambient = (
+            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+        )
         pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
         recipe = text.split("\nplatforms:", 1)[1].split("\n\n", 1)[0]
-        assert ambient in recipe, "platforms:"
+        assert timing_ambient in recipe, "platforms:"
         assert pinned in recipe, "platforms:"
         assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in recipe, "platforms:"
         recipe = text.split("\ncli-contract:", 1)[1].split("\n\n", 1)[0]
@@ -1739,7 +1750,9 @@ class TestCiPins:
             'export SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" TZ=UTC LC_ALL=C PYTHONHASHSEED=0'
             in recipe
         ), "cli-contract:"
-        assert "unset PYTHONPATH PYTHONHOME PYTHONSTARTUP GIT_DIR" in recipe, "cli-contract:"
+        assert "unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONOPTIMIZE GIT_DIR" in recipe, (
+            "cli-contract:"
+        )
         import yaml
 
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
