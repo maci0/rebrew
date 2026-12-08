@@ -1817,6 +1817,32 @@ class TestCiPins:
         build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         assert "PYTHONOPTIMIZE" in build.split("git status --porcelain")[0]
 
+    def test_every_recipe_drops_ambient_uv_config(self) -> None:
+        """No recipe may inherit the caller's uv configuration.
+
+        The PYTHON*/GIT_* scrub left every UV_* knob live, so an exported
+        UV_CACHE_DIR pointing at an empty cache made `make build` fail
+        outright (`--offline` reads only that cache) while the buildinfo
+        claimed ``ambient-env=neutralized`` -- and an index/constraint
+        override (UV_INDEX_URL, UV_BUILD_CONSTRAINT, UV_CONSTRAINT) or a
+        resolution override (UV_PYTHON, UV_NO_SOURCES, UV_RESOLUTION)
+        would silently change what resolves.  Every `env -u` neutralization
+        and the buildinfo unset loop must carry the config vars, not only
+        the artifact recipes.  UV_PROJECT_ENVIRONMENT and UV_OFFLINE stay
+        live on purpose: smoke-wheel exports the former and every uv line
+        passes ``--offline`` explicitly.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for line in text.splitlines():
+            stripped = line.strip()
+            if "env -u PYTHONPATH" in line and not stripped.startswith(("echo ", "#")):
+                for name in ("UV_CACHE_DIR", "UV_INDEX_URL", "UV_PYTHON", "UV_BUILD_CONSTRAINT"):
+                    assert f"-u {name}" in line, (name, line.strip())
+        build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        head = build.split("git status --porcelain")[0]
+        for name in ("UV_CACHE_DIR", "UV_INDEX_URL", "UV_PYTHON", "UV_BUILD_CONSTRAINT"):
+            assert name in head, name
+
     def test_package_job_exports_pinned_locale_timezone_and_hash_seed(self) -> None:
         """The package steps exported only SOURCE_DATE_EPOCH.
 
@@ -2000,6 +2026,12 @@ class TestCiPins:
         # a stale buildinfo would let `make sdist-check` re-verify the
         # previous artifacts under the new comparator without rebuilding.
         assert "tools/check_sdist_wheel.py" in build_inputs
+        # smoke_wheel_install.py is the smoke-wheel comparator on the same
+        # terms: `make smoke-wheel` deliberately never rebuilds (require-dist),
+        # so the buildinfo rule upstream of `sdist-check` is the only place an
+        # edit there can force fresh artifacts instead of blessing the last
+        # build under the new checks.
+        assert "tools/smoke_wheel_install.py" in build_inputs
         # LICENSE.containerd ships in both archives (see the comment above
         # BUILD_INPUTS) but the doc loop above names only LICENSE; an edit
         # there changes the wheel/sdist bytes exactly as a LICENSE edit does.
@@ -2589,7 +2621,7 @@ class TestCiPins:
         sbom = text.split("\nsbom: warn-uv-version\n", 1)[1].split("\n\n", 1)[0]
         assert "\t@umask 022 && mkdir -p dist" in sbom
         assert (
-            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
+            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
             in sbom
         )
 
