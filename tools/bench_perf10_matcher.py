@@ -45,8 +45,9 @@ from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 from tools.bench_hotpaths import (
-    _cpu_total_ns,
+    _child_cpu_ns,
     _GcFrozen,
+    _self_cpu_ns,
     check_timed_medians,
     git_provenance,
     refuse_optimized_mode,
@@ -328,6 +329,7 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
     if expected:
         assert digest == expected, f"{wl['name']}: result digest {digest} != {expected}"
     cpu: list[int] = []
+    child_cpu: list[int] = []
     wall: list[int] = []
     timed_results: list[Any] = []
     # Cyclic gc frozen across the timed samples (see
@@ -335,13 +337,14 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
     # sample charges harness garbage to it, not the kernel timed.
     with _GcFrozen():
         for _ in range(SAMPLES):
-            c0, w0 = _cpu_total_ns(), time.perf_counter_ns()
+            c0, k0, w0 = _self_cpu_ns(), _child_cpu_ns(), time.perf_counter_ns()
             # Sink raw only: canonicalizing inside the window charged harness
             # json/sha256 over up to 1.5M pairs to the timed sample, so a
             # kernel regression sank under digest speed. Digest check after.
             timed_results.append(run())
-            c1, w1 = _cpu_total_ns(), time.perf_counter_ns()
+            c1, k1, w1 = _self_cpu_ns(), _child_cpu_ns(), time.perf_counter_ns()
             cpu.append(c1 - c0)
+            child_cpu.append(k1 - k0)
             wall.append(w1 - w0)
     assert len(timed_results) == SAMPLES, f"{wl['name']}: every timed run must produce output"
     for result in timed_results:
@@ -371,6 +374,13 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
             f" (cpu={statistics.median(cpu)!r}, wall={statistics.median(wall)!r}); "
             "refusing to report a rate"
         ) from None
+    # Child CPU beside self CPU, never summed into the window figure
+    # (see ``bench_hotpaths._child_cpu_ns``).
+    if any(s < 0 for s in child_cpu):
+        raise RuntimeError(
+            f"{wl['name']}: child CPU counter decreased ({child_cpu!r});"
+            " refusing to report a rate over a reaped-child clock that does not accumulate"
+        )
     cpu_median = statistics.median(cpu)
     wall_median = statistics.median(wall)
     return {
@@ -380,6 +390,7 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
         "output_sha256": digest,
         "cpu_ns": {"median": cpu_median, "samples": cpu},
         "wall_ns": {"median": wall_median, "samples": wall},
+        "child_cpu_ns": {"median": statistics.median(child_cpu), "samples": child_cpu},
     }
 
 

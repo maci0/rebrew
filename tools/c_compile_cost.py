@@ -105,6 +105,15 @@ _WARNING_FLAGS = (
 # Compiles per (source, mode); the median decides, so a single outlier
 # cannot fail an unchanged build against the growth budget.
 _SAMPLES = 5
+# Flags every timed compile carries, beside the per-mode ``-O`` flag
+# and the pkg-config cflags appended in ``measure``. Recorded in the
+# baseline so edits here refuse against an older baseline instead of
+# silently timing a different workload under the same numbers.
+_FLAGS = ("-std=c11", "-Wall", "-Wextra", "-Werror")
+# Expected baseline provenance, set by ``growth_report`` from the
+# current run before indexing rows (empty until then).
+_BASE_CC_VERSION: str | None = None
+_BASE_SAMPLES: int | None = None
 _ENV_STRIP = (
     "CPATH",
     "C_INCLUDE_PATH",
@@ -161,6 +170,27 @@ _ENV_STRIP = (
 def child_cpu_s() -> float:
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     return usage.ru_utime + usage.ru_stime
+
+
+def cc_version() -> str:
+    """First ``cc --version`` line, recorded so a baseline names its compiler.
+
+    Compile cost is a property of the compiler build, not only the source:
+    the same tree read below a checked-in baseline under a different
+    compiler here, so a cross-compiler check passed with no record that
+    the sides timed different compilers (and growth under the baseline
+    compiler sank under a faster one headroom). The baseline must
+    carry this line and match it.
+    """
+    cc = shutil.which("cc")
+    if cc is None:
+        raise SystemExit("c_compile_cost: cc not on PATH")
+    result = subprocess.run([cc, "--version"], capture_output=True, text=True, check=False)
+    first = (result.stdout or result.stderr).splitlines()
+    version = first[0].strip() if first else ""
+    if not version:
+        raise SystemExit("c_compile_cost: cc --version printed nothing")
+    return version
 
 
 def shipped_sources() -> list[Path]:
@@ -238,6 +268,7 @@ def measure(source: Path, mode: str, tmp: Path, *, sample: int = 0) -> dict[str,
 
 
 def collect() -> list[dict[str, Any]]:
+    version = cc_version()
     rows: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="c-compile-cost-") as raw:
         tmp = Path(raw)
@@ -255,6 +286,9 @@ def collect() -> list[dict[str, Any]]:
                         "cpu_samples_seconds": [round(s, 6) for s in cpu],
                         "wall_samples_seconds": [round(s, 6) for s in wall],
                         "object_bytes": samples[-1]["object_bytes"],
+                        "cc_version": version,
+                        "flags": list(_FLAGS),
+                        "samples": _SAMPLES,
                     }
                 )
     return rows
@@ -273,6 +307,35 @@ def _row_index(rows: list[dict[str, Any]], label: str) -> dict[tuple[str, str], 
         key = (str(row["source"]), str(row["mode"]))
         if key in index:
             raise ValueError(f"{label}: duplicate row for {key[0]} @ {key[1]}")
+        # Provenance rows must carry (baseline rows always; current
+        # rows from ``collect`` do): a baseline timed by another
+        # compiler, flags or sample count timed different work, so
+        # its growth budget verdicts nothing. Checked per row so a
+        # truncated or hand-edited baseline refuses whole.
+        if label == "baseline":
+            if row.get("cc_version") != _BASE_CC_VERSION:
+                raise ValueError(
+                    f"{label}: {key[0]} @ {key[1]} cc_version "
+                    f"{row.get('cc_version')!r} != {_BASE_CC_VERSION!r};"
+                    " refusing to verdict across compilers — re-measure the baseline"
+                )
+            if row.get("flags") != list(_FLAGS):
+                raise ValueError(
+                    f"{label}: {key[0]} @ {key[1]} flags {row.get('flags')!r}"
+                    f" != {list(_FLAGS)!r}; refusing to verdict across flag sets"
+                    " — re-measure the baseline"
+                )
+            if row.get("samples") != _BASE_SAMPLES:
+                raise ValueError(
+                    f"{label}: {key[0]} @ {key[1]} samples {row.get('samples')!r}"
+                    f" != {_BASE_SAMPLES!r}; refusing to verdict across sample counts"
+                    " — re-measure the baseline"
+                )
+        elif row.get("cc_version") is not None and row.get("cc_version") != _BASE_CC_VERSION:
+            raise ValueError(
+                f"{label}: {key[0]} @ {key[1]} cc_version {row.get('cc_version')!r}"
+                f" != {_BASE_CC_VERSION!r}; refusing to verdict across compilers"
+            )
         samples = row.get("cpu_samples_seconds")
         if samples is not None:
             if (
@@ -303,6 +366,14 @@ def _row_index(rows: list[dict[str, Any]], label: str) -> dict[tuple[str, str], 
 def growth_report(
     rows: list[dict[str, Any]], baseline: list[dict[str, Any]], *, max_growth: float = 0.25
 ) -> list[str]:
+    global _BASE_CC_VERSION, _BASE_SAMPLES
+    _BASE_CC_VERSION = rows[0].get("cc_version") if rows else None
+    _BASE_SAMPLES = rows[0].get("samples") if rows else None
+    if _BASE_CC_VERSION is None or _BASE_SAMPLES is None:
+        raise ValueError(
+            "current run carries no cc_version/samples provenance;"
+            " refusing to verdict against a baseline it cannot name"
+        )
     base = _row_index(baseline, "baseline")
     current = _row_index(rows, "current run")
     problems: list[str] = []

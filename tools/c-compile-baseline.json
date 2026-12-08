@@ -2,43 +2,59 @@
   {
     "source": "src/rebrew/compiler/unshare_runner.c",
     "mode": "-O0",
-    "cpu_seconds": 0.046141,
-    "wall_seconds": 0.046424,
+    "cpu_seconds": 0.069693,
+    "wall_seconds": 0.070101,
     "cpu_samples_seconds": [
-      0.052129,
-      0.048473,
-      0.046141,
-      0.045598,
-      0.043616
+      0.069304,
+      0.069693,
+      0.087126,
+      0.093572,
+      0.06681
     ],
     "wall_samples_seconds": [
-      0.052511,
-      0.048827,
-      0.046424,
-      0.045971,
-      0.04396
+      0.069574,
+      0.070101,
+      0.08731,
+      0.095941,
+      0.066964
     ],
-    "object_bytes": 50632
+    "object_bytes": 44088,
+    "cc_version": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "flags": [
+      "-std=c11",
+      "-Wall",
+      "-Wextra",
+      "-Werror"
+    ],
+    "samples": 5
   },
   {
     "source": "src/rebrew/compiler/unshare_runner.c",
     "mode": "-O2",
-    "cpu_seconds": 0.222084,
-    "wall_seconds": 0.222377,
+    "cpu_seconds": 0.251771,
+    "wall_seconds": 0.252342,
     "cpu_samples_seconds": [
-      0.223069,
-      0.220772,
-      0.222084,
-      0.220772,
-      0.226983
+      0.250665,
+      0.251771,
+      0.246897,
+      0.252961,
+      0.261255
     ],
     "wall_samples_seconds": [
-      0.223429,
-      0.221252,
-      0.222377,
-      0.221119,
-      0.227233
+      0.250874,
+      0.252342,
+      0.247408,
+      0.253299,
+      0.261802
     ],
-    "object_bytes": 65576
+    "object_bytes": 48336,
+    "cc_version": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "flags": [
+      "-std=c11",
+      "-Wall",
+      "-Wextra",
+      "-Werror"
+    ],
+    "samples": 5
   }
 ]

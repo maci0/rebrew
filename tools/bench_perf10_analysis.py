@@ -81,6 +81,7 @@ def measure(
         "wall_median_seconds": timed["wall_seconds"],
         "cpu_samples": timed["cpu_samples"],
         "wall_samples": timed["wall_samples"],
+        "child_cpu_samples": timed["child_cpu_samples"],
     }
 
 

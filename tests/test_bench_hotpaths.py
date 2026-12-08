@@ -28,9 +28,14 @@ class TestMeasurement:
     def test_measure_counts_reaped_child_cpu(self) -> None:
         # Work handed to a child process is invisible to
         # process_time_ns alone: the child burned ~150ms CPU while
-        # the parent read ~0 (reproduced). The primary clock must
-        # include reaped-child CPU or off-process work reads as a
-        # speedup; the wall veto alone cannot see CPU-vs-CPU moves.
+        # the parent read ~0 (reproduced). Reaped-child CPU must be
+        # counted and reported beside self CPU — never summed into
+        # the deciding figure: ``RUSAGE_CHILDREN`` is cumulative, so
+        # a summed delta attributes by reap time (a child spawned in
+        # one sample and waited for in the next moved its whole
+        # ~150ms onto the wrong sample, reproduced). Summing read
+        # off-process work as a speedup only when the wait landed
+        # outside the window; splitting makes that move visible.
         import subprocess
         import sys
 
@@ -39,8 +44,12 @@ class TestMeasurement:
             lambda: subprocess.run([sys.executable, "-c", child], check=True, capture_output=True),
             repeat=3,
         )
-        assert result["cpu_seconds"] > 0.1
-        assert result["cpu_seconds"] <= result["wall_seconds"] * 1.01 + 0.001
+        assert result["child_cpu_seconds"] > 0.1
+        assert result["child_cpu_seconds"] <= result["wall_seconds"] * 1.01 + 0.001
+        assert all(s >= 0 for s in result["child_cpu_samples"])
+        # Self CPU stays the deciding figure and excludes the child.
+        assert result["cpu_seconds"] < 0.1
+        assert len(result["child_cpu_samples"]) == len(result["cpu_samples"])
 
     def test_missing_child_counter_warns_once_and_labels(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -158,7 +167,7 @@ class TestMeasurement:
                     "child_cpu_counted": bench._child_cpu_counted(),
                     "platform": _platform.platform(),
                     "python": sys.version,
-                    "workloads": {"unit": {}},
+                    "workloads": {"unit": {"child_cpu_samples": [0.0, 0.0, 0.0]}},
                 },
                 fingerprint="fp",
                 workload_names=("unit",),
@@ -172,12 +181,13 @@ class TestMeasurement:
         # baseline on a different clock must not verdict against it.
         import platform as _platform
 
-        assert "rusage_children" in bench.CLOCK or "NOT counted" in bench.CLOCK
+        assert "never summed" in bench.CLOCK or "NOT counted" in bench.CLOCK
         self_row = {
             "cpu_seconds_median": 2.0,
             "cpu_samples": [1.9, 2.0, 2.1],
             "wall_seconds_median": 4.0,
             "wall_samples": [3.9, 4.0, 4.1],
+            "child_cpu_samples": [0.0, 0.0, 0.0],
         }
         rows = {"unit": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
         for bad_clock in (
@@ -367,6 +377,7 @@ class TestMeasurement:
                 "wall_seconds": 4.0,
                 "cpu_samples": [1.9, 2.0, 2.1],
                 "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -399,6 +410,7 @@ class TestMeasurement:
                 "wall_seconds": 4.0,
                 "cpu_samples": [1.9, 2.0, 2.1],
                 "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -430,6 +442,7 @@ class TestMeasurement:
                 "wall_seconds": 4.0,
                 "cpu_samples": [1.9, 2.0, 2.1],
                 "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -458,6 +471,7 @@ class TestMeasurement:
                 "wall_seconds": 4.0,
                 "cpu_samples": [1.9, 2.0, 2.1],
                 "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -485,6 +499,7 @@ class TestMeasurement:
                 "wall_seconds": 4.0,
                 "cpu_samples": [1.9, 2.0, 2.1],
                 "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -506,6 +521,7 @@ class TestMeasurement:
                 "wall_seconds": 4.0,
                 "cpu_samples": [1.9, 2.0, 2.1],
                 "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -534,6 +550,7 @@ class TestMeasurement:
                 "wall_seconds": 4.0,
                 "cpu_samples": [1.9, 2.0, 2.1],
                 "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -563,6 +580,7 @@ class TestMeasurement:
                 "wall_seconds": 4.0,
                 "cpu_samples": [1.9, 2.0, 2.1],
                 "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -592,6 +610,7 @@ class TestMeasurement:
                 "wall_seconds": 4.0,
                 "cpu_samples": [1.9, 2.0, 2.1],
                 "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -643,6 +662,7 @@ class TestMeasurement:
                 "wall_seconds": 4.0,
                 "cpu_samples": [1.9, 2.0, 2.1],
                 "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -1014,6 +1034,7 @@ class TestMeasurement:
                 "wall_seconds": 4.0,
                 "cpu_samples": [1.9, 2.0, 2.1],
                 "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -1030,6 +1051,44 @@ class TestMeasurement:
         with pytest.raises(SystemExit) as exc:
             bench.main()
         assert exc.value.code == 2
+
+    def test_compare_refuses_baseline_with_child_work_or_predating_split(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A baseline predating the split clock summed reaped-child CPU
+        # into its CPU samples by reap time; one carrying nonzero
+        # child samples did off-process work the self figure cannot
+        # verdict. Both must refuse before any speedup prints.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "output_sha256": "unit-output",
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        capsys.readouterr()
+        labelled = json.loads(report.read_text())
+        del labelled["benchmarks"]["unit"]["child_cpu_samples"]
+        report.write_text(json.dumps(labelled))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "predating the split clock" in capsys.readouterr().err
+        labelled["benchmarks"]["unit"]["child_cpu_samples"] = [0.0, 0.5, 0.0]
+        report.write_text(json.dumps(labelled))
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "carry reaped-child CPU" in capsys.readouterr().err
 
     def test_rejects_unrelated_wall_time_baselines(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1051,6 +1110,7 @@ class TestSharedCompareValidator:
             "cpu_samples": [1.9, 2.0, 2.1],
             "wall_seconds_median": 4.0,
             "wall_samples": [3.9, 4.0, 4.1],
+            "child_cpu_samples": [0.0, 0.0, 0.0],
         }
         before = {
             "benchmark_sha256": "fp",
@@ -1655,6 +1715,7 @@ class TestCompareVerdict:
                 "wall_seconds": 1.0,
                 "cpu_samples": tight_old,
                 "wall_samples": tight_old,
+                "child_cpu_samples": [0.0] * len(tight_old),
             }
         before = {
             "schema": 1,
@@ -1697,6 +1758,7 @@ class TestCompareVerdict:
                     "cpu_samples": [2.0],
                     "wall_seconds_median": 4.0,
                     "wall_samples": [4.0],
+                    "child_cpu_samples": [0.0],
                 }
             },
         }
@@ -1725,6 +1787,7 @@ class TestCompareVerdict:
                     "cpu_samples": [1.9, 2.0, 2.1],
                     "wall_seconds_median": 4.0,
                     "wall_samples": [4.0],
+                    "child_cpu_samples": [0.0, 0.0, 0.0],
                 }
             },
         }
@@ -2056,6 +2119,7 @@ class TestCompareExitCode:
                 "wall_seconds": 1.0,
                 "cpu_samples": tight_old,
                 "wall_samples": tight_old,
+                "child_cpu_samples": [0.0] * len(tight_old),
             }
         assert workloads, "no workload produced a row to fabricate a baseline from"
         before = {

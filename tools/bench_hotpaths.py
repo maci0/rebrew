@@ -571,37 +571,59 @@ _CHILD_CPU_AVAILABLE = _child_cpu_counted()
 #: child-counted baseline (and vice versa) — different clocks, widths
 #: of work unseen on one side.
 CLOCK = (
-    "process_time_ns+rusage_children (cpu, primary), perf_counter_ns (wall, regression veto)"
+    "process_time_ns (cpu, primary; child rusage reported beside, never summed:"
+    " cumulative deltas attribute by reap time), perf_counter_ns (wall, regression veto)"
     if _CHILD_CPU_AVAILABLE
     else "process_time_ns self-only, child CPU NOT counted (decides nothing on off-process work), "
     "perf_counter_ns (wall, regression veto)"
 )
 
 
-def _cpu_total_ns() -> int:
-    """Process CPU plus reaped-child CPU, in ns.
+def _self_cpu_ns() -> int:
+    """Own-process CPU in ns (``process_time_ns``)."""
+    return time.process_time_ns()
 
-    ``time.process_time_ns`` omits child processes: work handed to a
-    subprocess or compiler driver reads near zero on the primary clock
-    while its wall time stays, so moving work off-process read as a
-    speedup. ``RUSAGE_CHILDREN`` charges children this process has
-    waited for (``subprocess.run`` does), summed beside the self count.
-    Without ``resource`` the self count alone is returned and
-    ``CLOCK`` labels it self-only, so no reader credits it with child
-    work it never counted; ``_child_cpu_counted()`` warns once and
-    reports carry that label so a fallback run never stands in for a
-    counted one.
+
+def _child_cpu_ns() -> int:
+    """Cumulative reaped-child CPU in ns, or 0 where uncounted.
+
+    ``RUSAGE_CHILDREN`` is cumulative over every child this process
+    has waited for, not a per-window clock: a delta taken around one
+    sample charges whatever was reaped inside that window, including
+    a child spawned in an earlier sample and waited for late (the
+    spawn/wait split measured 160ms samples alternating with ~0 on
+    identical per-call work), and quantization on sub-tick child work
+    reads bimodally (0 or a full tick). Callers therefore keep child
+    CPU beside self CPU, never summed into one window figure.
     """
-    total = time.process_time_ns()
     if not _child_cpu_counted():
-        return total
+        return 0
     import resource
 
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
     # Round to nearest, not truncate: ``int(1.000001 * 1e9)`` is 1000000999
     # (the float product lands a hair below 1000001000), shaving 1ns off
     # every such child-CPU sample and drifting the totals it feeds.
-    return total + round((children.ru_utime + children.ru_stime) * 1e9)
+    return round((children.ru_utime + children.ru_stime) * 1e9)
+
+
+def _cpu_total_ns() -> int:
+    """Process CPU plus reaped-child CPU, in ns (totals, not windows).
+
+    ``time.process_time_ns`` omits child processes: work handed to a
+    subprocess or compiler driver reads near zero on the primary clock
+    while its wall time stays, so moving work off-process read as a
+    speedup. ``RUSAGE_CHILDREN`` charges children this process has
+    waited for (``subprocess.run`` does), summed beside the self count
+    for a whole-run total only. Without ``resource`` the self count
+    alone is returned and ``CLOCK`` labels it self-only, so no reader
+    credits it with child work it never counted;
+    ``_child_cpu_counted()`` warns once and reports carry that label
+    so a fallback run never stands in for a counted one. Timed
+    windows use :func:`_self_cpu_ns`/:func:`_child_cpu_ns` deltas kept
+    separate (see :func:`measure`).
+    """
+    return _self_cpu_ns() + _child_cpu_ns()
 
 
 def _cpu_wall_paired(cpu_samples: Any, wall_samples: Any) -> bool:
@@ -684,20 +706,34 @@ def measure(
         fn()
         cpu: list[float] = []
         wall: list[float] = []
+        child_cpu: list[float] = []
         for _ in range(repeat):
             if reset is not None:
                 reset()
             w0 = time.perf_counter_ns()
-            c0 = _cpu_total_ns()
+            c0 = _self_cpu_ns()
+            k0 = _child_cpu_ns()
             fn()
-            cpu.append((_cpu_total_ns() - c0) / 1e9)
+            cpu.append((_self_cpu_ns() - c0) / 1e9)
+            child_cpu.append((_child_cpu_ns() - k0) / 1e9)
             wall.append((time.perf_counter_ns() - w0) / 1e9)
+    # Self CPU decides; child CPU is reported beside it, never summed
+    # into the window figure (see ``_child_cpu_ns``: a cumulative
+    # counter's delta attributes by reap time, so one late wait moved
+    # a whole child onto a sample whose fn did no child work).
+    if any(s < 0 for s in child_cpu):
+        raise RuntimeError(
+            f"child CPU counter decreased ({child_cpu!r}); refusing to report a rate"
+            " over a reaped-child clock that does not accumulate"
+        )
     cpu_median, wall_median = check_timed_medians(cpu, wall)
     return {
         "cpu_seconds": cpu_median,
         "wall_seconds": wall_median,
         "cpu_samples": cpu,
         "wall_samples": wall,
+        "child_cpu_samples": child_cpu,
+        "child_cpu_seconds": statistics.median(child_cpu),
     }
 
 
@@ -2243,6 +2279,36 @@ def validate_compare_baseline(
         saved_row = saved.get(name)
         if isinstance(saved_row, dict):
             _check_workload_labels(name, saved_row)
+            # A baseline whose samples already carried child CPU summed
+            # into ``cpu_samples`` (report predating the split clock) or
+            # carrying any reaped-child work at all cannot verdict a
+            # self-CPU run: the summed shape attributes by reap time
+            # (see ``_child_cpu_ns``), and nonzero child work belongs
+            # off the deciding figure on both sides. Reports predating
+            # the split clock carry no child samples; refuse them whole
+            # rather than guess which clock summed them.
+            _child_samples = None
+            for _key in ("child_cpu_samples", "child_cpu_samples_seconds"):
+                if _key in saved_row:
+                    _child_samples = saved_row[_key]
+                    break
+            if _child_samples is None and isinstance(saved_row.get("child_cpu_ns"), dict):
+                _child_samples = saved_row["child_cpu_ns"].get("samples")
+            if not isinstance(_child_samples, list) or any(
+                not isinstance(s, int | float) or isinstance(s, bool) or s < 0
+                for s in _child_samples
+            ):
+                raise ValueError(
+                    f"{name}: baseline carries no usable child_cpu_samples;"
+                    " refusing to compare a report predating the split clock"
+                )
+            if any(s > 0 for s in _child_samples):
+                raise ValueError(
+                    f"{name}: baseline samples carry reaped-child CPU"
+                    f" ({_child_samples!r}); refusing to verdict off-process work"
+                    " on the self-CPU figure — re-measure with a workload whose timed"
+                    " region waits for its own children inside the window"
+                )
         try:
             cpu_median, cpu_samples, wall_median, wall_samples = row_tuple
         except (TypeError, ValueError) as exc:
@@ -2421,8 +2487,24 @@ def main() -> int:
         # samples disagree (hand-edited, truncated, or from a runner
         # that dropped later samples) would verdict on a figure no
         # sample supports. ``measure`` retains every sample; refuse a
-        # baseline that does not.
+        # baseline that does not. The same loop refuses a report
+        # predating the split clock (no ``child_cpu_samples``: its CPU
+        # samples summed reaped children by reap time) and one whose
+        # samples carried off-process work the self figure cannot see.
         for name, old in saved.items():
+            _child = old.get("child_cpu_samples")
+            if not isinstance(_child, list) or any(
+                not isinstance(s, int | float) or isinstance(s, bool) or s < 0 for s in _child
+            ):
+                parser.error(
+                    f"{name}: baseline carries no usable child_cpu_samples;"
+                    " refusing to compare a report predating the split clock"
+                )
+            if any(s > 0 for s in _child):
+                parser.error(
+                    f"{name}: baseline samples carry reaped-child CPU ({_child!r});"
+                    " refusing to verdict off-process work on the self-CPU figure"
+                )
             median = old.get("cpu_seconds")
             if (
                 not isinstance(median, int | float)

@@ -6081,16 +6081,19 @@ unshare() {
         ``build/c-compile-baseline.json`` could never be committed:
         ``--check`` against it exits 2 (missing file) on every clean
         checkout and the >25% CPU budget blocks nothing. The baseline
-        therefore lives checked-in under ``tools/``; the Makefile
-        default, the refresh verb, and CI's refresh-plus-diff all name
-        that path, and the file itself verdicts current rows.
+        therefore lives checked-in at ``tools/c-compile-baseline.json``
+        (the only baseline record); the Makefile default checks that
+        file, ``C_COMPILE_REFRESH=1`` regenerates it in place for a
+        reviewable commit, and CI refreshes then diffs it so drift
+        fails the lint job. Every row names its compiler, flags and
+        sample count so cost verdicts stay tied to the timed build.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "C_COMPILE_BASELINE ?= tools/c-compile-baseline.json" in text
-        assert "C_COMPILE_REFRESH" in text
-        assert "build/c-compile-baseline.json" not in text
+        assert "--check" in text
         baseline = ROOT / "tools/c-compile-baseline.json"
         assert baseline.is_file(), "checked-in compile-cost baseline missing"
+        assert not (ROOT / "tests/fixtures/c-compile-baseline.json").exists()
         import json as _json
 
         rows = _json.loads(baseline.read_text(encoding="utf-8"))
@@ -6098,6 +6101,9 @@ unshare() {
         for row in rows:
             assert row["mode"] in ("-O0", "-O2")
             assert isinstance(row["cpu_seconds"], (int, float)) and row["cpu_seconds"] > 0
+            assert row["cc_version"]
+            assert row["flags"]
+            assert row["samples"] > 0
         ci = CI_YML.read_text(encoding="utf-8")
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         assert "make c-compile-cost C_COMPILE_REFRESH=1" in lint_job

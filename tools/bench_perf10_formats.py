@@ -44,8 +44,9 @@ from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 from tools.bench_hotpaths import (
-    _cpu_total_ns,
+    _child_cpu_ns,
     _GcFrozen,
+    _self_cpu_ns,
     check_timed_medians,
     git_provenance,
     refuse_optimized_mode,
@@ -248,25 +249,38 @@ def _measure(
         fn()
         cpu: list[float] = []
         wall: list[float] = []
+        child_cpu: list[float] = []
         for _ in range(_SAMPLES):
             sample_cpu = 0.0
+            sample_child = 0.0
             sample_wall = 0.0
             for _ in range(inner):
                 if reset is not None:
                     reset()
                 w0 = time.perf_counter_ns()
-                c0 = _cpu_total_ns()
+                c0 = _self_cpu_ns()
+                k0 = _child_cpu_ns()
                 fn()
-                sample_cpu += (_cpu_total_ns() - c0) / 1e9
+                sample_cpu += (_self_cpu_ns() - c0) / 1e9
+                sample_child += (_child_cpu_ns() - k0) / 1e9
                 sample_wall += (time.perf_counter_ns() - w0) / 1e9
             cpu.append(sample_cpu)
+            child_cpu.append(sample_child)
             wall.append(sample_wall)
+    # Child CPU beside self CPU, never summed into the window figure
+    # (see ``bench_hotpaths._child_cpu_ns``).
+    if any(s < 0 for s in child_cpu):
+        raise RuntimeError(
+            f"child CPU counter decreased ({child_cpu!r}); refusing to report a rate"
+            " over a reaped-child clock that does not accumulate"
+        )
     cpu_median, wall_median = check_timed_medians(cpu, wall)
     return {
         "cpu_median_seconds": cpu_median,
         "wall_median_seconds": wall_median,
         "cpu_samples_seconds": cpu,
         "wall_samples_seconds": wall,
+        "child_cpu_samples_seconds": child_cpu,
         "runs_per_sample": inner,
     }
 

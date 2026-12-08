@@ -408,6 +408,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
         "wall_seconds": 1.0,
         "cpu_samples": tight_old,
         "wall_samples": tight_old,
+        "child_cpu_samples": [0.0] * len(tight_old),
     }
     report = tmp_path / "baseline.json"
     report.write_text(_json.dumps(baseline), encoding="utf-8")

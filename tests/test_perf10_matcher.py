@@ -74,6 +74,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
         return {
             "cpu_ns": {"median": 1_000_000_000, "samples": tight_old},
             "wall_ns": {"median": 1_000_000_000, "samples": tight_old},
+            "child_cpu_ns": {"median": 0, "samples": [0] * len(tight_old)},
             "output_sha256": digest,
         }
 

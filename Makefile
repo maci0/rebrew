@@ -1512,9 +1512,10 @@ c-fast:
 # (tools/c-compile-baseline.json, measured with the CI runner's gcc;
 # never under gitignored build/, so --check exits 2 on a clean
 # checkout only if the file is deleted)
-# is the gate and the only baseline record: it lives in git, never
-# under gitignored build/, so the >25% budget verdicts on every clean
-# checkout. It fails on >25% median CPU growth per source;
+# is the gate (the only baseline record): the >25% budget verdicts on
+# every clean checkout. Every row names its cc --version, flags and sample count,
+# and the check refuses a baseline timed by another compiler, flag
+# set or count. It fails on >25% median CPU growth per source;
 # `C_COMPILE_REFRESH=1` regenerates that checked-in file in place
 # for a reviewable baseline update (commit the diff as its own
 # reviewed change);

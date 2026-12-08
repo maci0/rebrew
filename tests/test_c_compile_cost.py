@@ -43,11 +43,25 @@ def test_measured_flags_match_shipped_warning_set() -> None:
 
 
 def _row(source: str, mode: str, cpu: float) -> dict[str, object]:
-    return {"source": source, "mode": mode, "cpu_seconds": cpu}
+    return {
+        "source": source,
+        "mode": mode,
+        "cpu_seconds": cpu,
+        "cc_version": "test-cc 1.0",
+        "flags": list(c_compile_cost._FLAGS),
+        "samples": c_compile_cost._SAMPLES,
+    }
 
 
 def _sampled_row(cpu: float, samples: list[float] | None = None) -> dict[str, object]:
-    row: dict[str, object] = {"source": "s.c", "mode": "-O2", "cpu_seconds": cpu}
+    row: dict[str, object] = {
+        "source": "s.c",
+        "mode": "-O2",
+        "cpu_seconds": cpu,
+        "cc_version": "test-cc 1.0",
+        "flags": list(c_compile_cost._FLAGS),
+        "samples": c_compile_cost._SAMPLES,
+    }
     if samples is not None:
         row["cpu_samples_seconds"] = samples
     return row
@@ -79,6 +93,29 @@ def test_zero_baseline_figure_refuses_instead_of_passing() -> None:
 def test_duplicate_baseline_row_refuses() -> None:
     with pytest.raises(ValueError, match="duplicate"):
         growth_report([_sampled_row(0.3)], [_sampled_row(0.237), _sampled_row(0.237)])
+
+
+def test_baseline_without_provenance_or_wrong_compiler_refuses() -> None:
+    # The checked-in baseline timed one compiler; a baseline naming
+    # another (or none, predating the provenance fields) timed
+    # different work, so its growth budget verdicts nothing.
+    current = _sampled_row(0.3)
+    legacy = _sampled_row(0.237)
+    del legacy["cc_version"]
+    with pytest.raises(ValueError, match="cc_version"):
+        growth_report([current], [legacy])
+    other = _sampled_row(0.237)
+    other["cc_version"] = "other-cc 2.0"
+    with pytest.raises(ValueError, match="cc_version"):
+        growth_report([current], [other])
+    wrong_flags = _sampled_row(0.237)
+    wrong_flags["flags"] = ["-std=c11"]
+    with pytest.raises(ValueError, match="flags"):
+        growth_report([current], [wrong_flags])
+    wrong_samples = _sampled_row(0.237)
+    wrong_samples["samples"] = 1
+    with pytest.raises(ValueError, match="samples"):
+        growth_report([current], [wrong_samples])
 
 
 def test_tampered_median_refuses() -> None:
@@ -136,6 +173,9 @@ class TestCheckedInBaseline:
         for row in rows:
             assert row["cpu_seconds"] > 0
             assert isinstance(row["object_bytes"], int)
+            assert row["cc_version"]
+            assert row["flags"] == list(c_compile_cost._FLAGS)
+            assert row["samples"] == c_compile_cost._SAMPLES
 
     def test_main_check_blocks_on_growth(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

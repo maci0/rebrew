@@ -128,6 +128,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
             "cpu_samples": tight_old,
             "wall_seconds_median": 1.0,
             "wall_samples": tight_old,
+            "child_cpu_samples": [0.0] * len(tight_old),
             "output_sha256": digest,
         }
 
