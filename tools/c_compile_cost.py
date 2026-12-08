@@ -213,11 +213,11 @@ def shipped_sources() -> list[Path]:
 
 
 def cpu_median(row: dict[str, Any]) -> float:
-    """Median CPU figure of a row, recomputed from its samples when kept.
+    """Median CPU figure of a row, recomputed from its kept samples.
 
-    Rows written before samples were kept carry only the median figure;
-    a stored figure that disagrees with kept samples decides nothing,
-    so the check refuses it rather than verdict on an invented number.
+    ``_row_index`` refuses sample-less rows before this reads, so a
+    stored figure here always recomputes from samples; the fallback
+    serves direct callers only and verdicts nothing on its own.
     """
     samples = row.get("cpu_samples_seconds")
     if isinstance(samples, list) and samples:
@@ -355,8 +355,19 @@ def _row_index(rows: list[dict[str, Any]], label: str) -> dict[tuple[str, str], 
         # writes them together): exactly one list present means the
         # other clock's stored figure lost its recomputation check
         # (deleted cpu samples verdict the stored median unchecked),
-        # so refuse the asymmetry whole. Rows keeping neither are the
-        # legacy median-only form and keep the stored-figure path.
+        # so refuse the asymmetry whole. Rows keeping neither carry no
+        # recomputation either: their stored median verdicts unchecked
+        # (a 10x-inflated sample-less baseline passed a planted growth
+        # here), so refuse those whole too — every row this gate
+        # verdicts, baseline and current (`collect` writes samples),
+        # owes kept samples on both clocks. The checked-in baseline
+        # carries them; a median-only record must be re-measured.
+        if samples is None and wall_samples is None:
+            raise ValueError(
+                f"{label}: {key[0]} @ {key[1]} carries no kept samples;"
+                " refusing to verdict a stored median no sample recomputes"
+                " — re-measure the baseline"
+            )
         if (samples is None) != (wall_samples is None):
             raise ValueError(
                 f"{label}: {key[0]} @ {key[1]} carries cpu samples without wall"

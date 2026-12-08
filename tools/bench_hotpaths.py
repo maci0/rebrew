@@ -1279,8 +1279,15 @@ def bench_binary_similarity() -> dict[str, Any]:
     # Pinning only ``sink[0]`` lets a timed-repeat shortcut serve one canned
     # cell set and read as a speedup: every repeat must reproduce the first
     # run's pinned cells (the absolute cell pin above ran on every run, but
-    # the stored hash covered only the warm-up).
-    _cells_hash = _output_sha256(_binary_similarity_cells(sink[0]))
+    # the stored hash covered only the warm-up). The stored hash itself is
+    # pinned absolute, not ``sink[0]``-derived: a shortcut serving the same
+    # canned cells on every run (warm-up included) made the first run the
+    # reference, hashed it, and read as a speedup over a real baseline
+    # whose stored hash differed only by re-measurement. The four cells
+    # above pin a few entries; this digest pins the sampled cell set
+    # ``_binary_similarity_cells`` covers, so the baseline comparison
+    # verdicts identical work even where those four cells coincide.
+    _cells_hash = "b7b6be47c7ef9d946c44c9d6b1bc55dc6fd6e73a2cc87282b987bbb8bd0e4dc1"
     assert all(_output_sha256(_binary_similarity_cells(m)) == _cells_hash for m in sink), (
         "score_matrix timed run returned different cells"
     )

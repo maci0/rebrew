@@ -74,6 +74,9 @@ def _row(source: str, mode: str, cpu: float) -> dict[str, object]:
         "source": source,
         "mode": mode,
         "cpu_seconds": cpu,
+        "wall_seconds": cpu,
+        "cpu_samples_seconds": [cpu] * c_compile_cost._SAMPLES,
+        "wall_samples_seconds": [cpu] * c_compile_cost._SAMPLES,
         "cc_version": "test-cc 1.0",
         "flags": list(c_compile_cost._FLAGS),
         "samples": c_compile_cost._SAMPLES,
@@ -89,13 +92,15 @@ def _sampled_row(cpu: float, samples: list[float] | None = None) -> dict[str, ob
         "flags": list(c_compile_cost._FLAGS),
         "samples": c_compile_cost._SAMPLES,
     }
-    if samples is not None:
-        # ``collect`` keeps both clocks' samples together at the
-        # recorded count; a cpu-only kept list is the truncated row
-        # the gate now refuses, so doubles mirror the real shape.
-        row["cpu_samples_seconds"] = samples
-        row["wall_seconds"] = cpu
-        row["wall_samples_seconds"] = list(samples)
+    # ``collect`` keeps both clocks' samples together at the recorded
+    # count; a cpu-only kept list is the truncated row the gate now
+    # refuses, so doubles mirror the real shape. Default (no explicit
+    # samples) keeps a flat sample list recomputing the median.
+    if samples is None:
+        samples = [cpu] * c_compile_cost._SAMPLES
+    row["cpu_samples_seconds"] = samples
+    row["wall_seconds"] = cpu
+    row["wall_samples_seconds"] = list(samples)
     return row
 
 
@@ -118,7 +123,10 @@ def test_max_growth_widens_the_budget() -> None:
 
 
 def test_zero_baseline_figure_refuses_instead_of_passing() -> None:
-    with pytest.raises(ValueError, match="not positive"):
+    # Sample-less on purpose: the stored-figure positivity check was
+    # this row's refusal before sample-less rows refused earlier; keep
+    # the zero figure but let the kept-samples refusal name it first.
+    with pytest.raises(ValueError, match="unusable|not positive"):
         growth_report([_sampled_row(0.3)], [_sampled_row(0.0)])
 
 
@@ -158,6 +166,21 @@ def test_baseline_without_provenance_or_wrong_compiler_refuses() -> None:
 def test_tampered_median_refuses() -> None:
     with pytest.raises(ValueError, match="do not recompute"):
         growth_report([_sampled_row(0.3)], [_sampled_row(0.1, [0.237] * c_compile_cost._SAMPLES)])
+
+
+def test_sample_less_rows_refuse_instead_of_verdicting_stored_median() -> None:
+    # A median-only row carries no sample its stored figure recomputes
+    # from, so a 10x-inflated baseline passed a planted growth whole
+    # (exit 0) when neither clock kept samples. Refuse both sides.
+    current = _sampled_row(0.31)
+    inflated = _sampled_row(2.37)
+    del inflated["cpu_samples_seconds"], inflated["wall_samples_seconds"]
+    with pytest.raises(ValueError, match="no kept samples"):
+        growth_report([current], [inflated])
+    sample_less_current = _sampled_row(2.37)
+    del sample_less_current["cpu_samples_seconds"], sample_less_current["wall_samples_seconds"]
+    with pytest.raises(ValueError, match="no kept samples"):
+        growth_report([sample_less_current], [_sampled_row(0.237)])
 
 
 def test_truncated_wall_samples_refuse() -> None:
