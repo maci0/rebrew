@@ -29,6 +29,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
     {
         "bin_util.py",
         "cache_util.py",
+        "parse_util.py",
         "html_validate.py",
         "pytest_ansi_env.py",
         "test_alignment.py",

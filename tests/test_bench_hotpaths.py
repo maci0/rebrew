@@ -1388,9 +1388,13 @@ class TestCompareVerdict:
         # The trimmed span drops one extreme each side on sets of
         # five or more; a genuinely wide set stays inconclusive.
         assert bench.compare_verdict(1.0, [0.1, 1.0, 1.0, 1.0, 1.0], 2.0, [2.0] * 5) == "regression"
-        assert bench.compare_verdict(1.0, [1.0, 1.0, 1.0, 1.0, 10.0], 2.0, [2.0] * 5) == "regression"
+        assert (
+            bench.compare_verdict(1.0, [1.0, 1.0, 1.0, 1.0, 10.0], 2.0, [2.0] * 5) == "regression"
+        )
         assert bench.compare_verdict(1.0, [0.1, 1.0, 1.0, 1.0, 1.0], 0.5, [0.5] * 5) == "speedup"
-        assert bench.compare_verdict(2.0, [0.1, 2.0, 3.9], 1.98, [0.1, 1.98, 3.86]) == "inconclusive"
+        assert (
+            bench.compare_verdict(2.0, [0.1, 2.0, 3.9], 1.98, [0.1, 1.98, 3.86]) == "inconclusive"
+        )
         # Sets under five keep the full span: an outlier there still
         # swamps a shift inside it, rather than inventing tightness.
         assert bench.compare_verdict(1.0, [0.1, 1.0, 1.0, 1.0], 1.8, [1.8] * 4) == "inconclusive"
