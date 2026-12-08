@@ -41,7 +41,7 @@ from rebrew.cli import (
 )
 from rebrew.decompiler import BACKEND_HELP_CHOICES, complete_backends, fetch_decompilation
 from rebrew.limits import NO_MAX_SIZE
-lazy import rebrew.ghidra as ghidra
+lazy from rebrew import ghidra
 lazy from rebrew.catalog import load_function_structure
 lazy from rebrew.config import (
     FUNCTION_STRUCTURE_JSON,

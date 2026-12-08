@@ -302,7 +302,7 @@ select = [
     "PYI029", "PYI030", "PYI032", "PYI033", "PYI035", "PYI041", "PYI042", "PYI043",
     "PYI044", "PYI045", "PYI046", "PYI047", "PYI048", "PYI049", "PYI050", "PYI051",
     "PYI052", "PYI053", "PYI054", "PYI055", "PYI056", "PYI057", "PYI058", "PYI059", "PYI061",
-    "PYI036", "PYI062", "PYI063", "PYI064", "PYI066",
+    "PYI036", "PYI062", "PYI063", "PYI064", "PYI066", "PYI034",
     "AIR001", "AIR002", "AIR301", "AIR302", "AIR303", "AIR311", "AIR312",
     "FAST001", "FAST002", "FAST003",
     "DJ001", "DJ003", "DJ006", "DJ007", "DJ008", "DJ012", "DJ013",
@@ -313,7 +313,7 @@ select = [
     "C400", "C401", "C403", "C404", "C405", "C406", "C408", "C409", "C410", "C411",
     "C413", "C414", "C415", "C417", "C418", "C419", "C420",
     "PLW0244", "PLW3201", "RSE102", "PLC2801", "RUF056", "RUF070", "D421",
-    "PLR6104", "RUF059", "B903", "PLR0904",
+    "PLR6104", "RUF059", "B903", "PLR0904", "PLR0402", "RUF075",
     "DTZ005", "DTZ011", "SIM108", "SIM110",
     "ASYNC100", "ASYNC105", "ASYNC109", "ASYNC110", "ASYNC115", "ASYNC116", "ASYNC210",
     "ASYNC212", "ASYNC220", "ASYNC221", "ASYNC222", "ASYNC230", "ASYNC240", "ASYNC250",
@@ -346,7 +346,7 @@ ignore = ["E501", "B008"]
 # drop an entry as tests/ comes clean, mirroring the mypy allowlist ratchet.
 "tests/**" = [
     "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG001", "ARG002", "ARG005", "ASYNC401", "B903", "D415",
-    "FURB148", "FURB152", "N812", "N814", "N817", "PLR0904", "PLW1510", "PLW1514", "PTH108", "PT006", "PT011", "PT012", "PT017", "PT019", "PT030", "PYI036", "RUF043", "RUF066", "RUF027", "RUF029", "RUF059", "RUF069", "S324", "TC002",
+    "FURB148", "FURB152", "N812", "N814", "N817", "PLR0904", "PLW1510", "PLW1514", "PTH108", "PT006", "PT011", "PT012", "PT017", "PT019", "PT030", "PYI036", "RUF043", "RUF066", "RUF027", "RUF029", "RUF059", "RUF069", "S324", "TC002", "PYI034", "PLR0402", "RUF075",
 ]
 # B901 waived only where step generators feed walk_tree: their
 # `return <value>` is the StopIteration payload the trampoline reads as the
@@ -357,6 +357,16 @@ ignore = ["E501", "B008"]
 "src/rebrew/c_syntax/types.py" = ["B901"]
 "src/rebrew/source/c_rename.py" = ["B901"]
 "src/rebrew/source/layout.py" = ["B901"]
+# PLR0402 waived only in ne_compare.py: the aliased module attribute is the
+# documented monkeypatch seam for WindowIndex (tests/test_ne_analysis.py
+# patches rebrew.formats.ne_analysis.WindowIndex to count constructions),
+# which a from-import would bypass.
+"src/rebrew/binary/ne_compare.py" = ["PLR0402"]
+# RUF075 waived only where verify-before/after-`yield` is the point: an
+# exception from the `with` body skips the post-yield re-check by design
+# (the body already failed), while the surrounding `with` still cleans up.
+"src/rebrew/ops/named_snapshot.py" = ["RUF075"]
+"src/rebrew/ops/staging.py" = ["RUF075"]
 # archives.py matches raw NUL bytes (`b"\0|/\n"`); `rb"\0|/\n"` would match a
 # literal backslash-zero instead, so the unraw form is the correct one there.
 "src/rebrew/formats/archives.py" = ["RUF039"]
@@ -451,6 +461,17 @@ enable_error_code = [
     "redundant-cast",
     "no-any-return",
     "unused-ignore",
+    "unreachable",
+    "used-before-def",
+    "func-returns-value",
+    "typeddict-readonly-mutated",
+    "overload-overlap",
+    "no-overload-impl",
+    "explicit-any",
+    "annotation-unchecked",
+    "no-any-unimported",
+    "literal-required",
+    "str-unpack",
 ]
 # src/ is the shipped library; tools/ are the repo's own dev scripts (CI and
 # the pre-commit hook both run plain `uv run mypy`, which checks both).  The

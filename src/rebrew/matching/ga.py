@@ -10,7 +10,7 @@ import logging
 import math
 import sys
 import threading
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 lazy import hashlib
 lazy import json
 lazy import random
@@ -1376,7 +1376,7 @@ class BinaryMatchingGA:
             self.cache.clear()
             self._fitness_memo.clear()
 
-    def __enter__(self) -> BinaryMatchingGA:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc: object) -> None:

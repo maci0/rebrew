@@ -40,7 +40,7 @@ lazy from rich.text import Text
 
 from rebrew.c_syntax.parser import CALLING_CONVENTION
 from rebrew.errors import RebrewError
-lazy import rebrew.ghidra as ghidra
+lazy from rebrew import ghidra
 lazy from rebrew.config import KUNA_SPECS_ENV, expand_env_path, warn_env_dir
 lazy from rebrew.registry import RegistryError
 lazy from rebrew.utils import (

@@ -11,7 +11,7 @@ import tempfile
 import uuid
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Self
 lazy from types import TracebackType
 
 from rebrew.compiler.toolchain import (
@@ -38,7 +38,7 @@ class ImageHeaders:
         self.temp = tempfile.TemporaryDirectory(prefix="rebrew-image-headers-")
         self.trees: dict[tuple[str, str], dict[str, Any]] = {}
 
-    def __enter__(self) -> ImageHeaders:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
