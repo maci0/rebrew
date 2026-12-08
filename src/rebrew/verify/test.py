@@ -2891,7 +2891,7 @@ def print_test_summary(deferred: list[tuple[SourceBinding, str, int]], total_fil
         if old != new:
             transition_counts[(old, new)] = transition_counts.get((old, new), 0) + 1
     console.print()
-    console.print("[bold]━━━ Batch Summary ━━━[/bold]")
+    console.print("[bold]Batch Summary[/bold]")
     console.print()
     console.print(
         f"  [bold]{len(transitions)}[/bold] functions tested across {total_files} file(s)"

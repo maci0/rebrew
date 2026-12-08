@@ -59,7 +59,7 @@ def _cfg_with_function_list(tmp_path: Path) -> SimpleNamespace:
 
 
 class TestGenerateTestCommand:
-    def test_basic(self) -> None:
+    def test_names_file_without_cflags(self) -> None:
         cmd = generate_test_command("src/game_func.c", "_my_func", 0x10001000, 64)
         assert "rebrew test" in cmd
         assert "src/game_func.c" in cmd
@@ -125,7 +125,7 @@ class TestStaleSizeNote:
 
 
 class TestGenerateDiffCommand:
-    def test_basic(self) -> None:
+    def test_names_file(self) -> None:
         # rebrew diff takes no --symbol/--cflags; it resolves them from source bindings and metadata.
         assert generate_diff_command("src/game_func.c") == "rebrew diff src/game_func.c"
 

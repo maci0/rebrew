@@ -2548,7 +2548,7 @@ def _run_all_batch(
         )
     else:
         console.print()
-        console.print("[bold]━━━ Prove Summary ━━━[/bold]")
+        console.print("[bold]Prove Summary[/bold]")
         matching = sum(1 for _, a in candidates if a.status == "NEAR_MATCHING")
         console.print(f"  [bold]{matching} NEAR_MATCHING[/bold] functions tested")
         if proven_count:
