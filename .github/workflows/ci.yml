@@ -135,17 +135,16 @@ jobs:
           set -euo pipefail
           make c-sanitizer-check
       - name: C compile cost check
-        # Check the checked-in baseline first (blocks >25% median CPU
-        # growth), then refresh it and diff: any drift the 25% budget
-        # tolerated still fails here until a reviewed refresh lands.
-        # The refresh writes the same checked-in tools/ path, never
-        # the gitignored build/ scratch default.
+        # Blocks >25% median CPU growth (MAX_GROWTH in
+        # tools/c_compile_cost.py) over the checked-in baseline. Never
+        # re-time and diff it: two timings never agree byte for byte.
+        # A runner whose gcc is not the baseline's fails instead of
+        # skipping; refresh the baseline (C_COMPILE_REFRESH=1) as its
+        # own reviewed change.
         shell: bash
         run: |
           set -euo pipefail
-          make c-compile-cost
-          make c-compile-cost C_COMPILE_REFRESH=1
-          git diff --exit-code -- tools/c-compile-baseline.json
+          make c-compile-cost C_COMPILE_REQUIRE_VERDICT=1
       - name: Mypy type check
         shell: bash
         run: |

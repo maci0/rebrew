@@ -2,8 +2,8 @@
 
 Unverifiable baselines (duplicate rows, non-positive figures, stored
 medians that do not recompute from kept samples) refuse instead of
-passing; the checked-in baseline is the gate CI checks and refreshes
-only to diff against itself.
+passing; the checked-in baseline is the gate CI checks, never rewrites;
+off its compiler the check skips loudly unless a verdict is required.
 """
 
 from __future__ import annotations
@@ -252,38 +252,85 @@ class TestCheckedInBaseline:
     ) -> None:
         baseline = tmp_path / "baseline.json"
         baseline.write_text(json.dumps([_row("src/x.c", "-O2", 1.0)]), encoding="utf-8")
+        monkeypatch.setattr(c_compile_cost, "cc_version", lambda: "test-cc 1.0")
         monkeypatch.setattr(c_compile_cost, "collect", lambda: [_row("src/x.c", "-O2", 10.0)])
         monkeypatch.setattr(sys, "argv", ["c_compile_cost", "--check", str(baseline)])
         assert c_compile_cost.main() == 1
 
+    def test_retimed_runs_on_one_compiler_pass_the_same_baseline(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Two timings of one tree never agree to the microsecond (0.051868
+        # vs 0.050071 s here); the budget, not byte equality, decides.
+        baseline = tmp_path / "baseline.json"
+        baseline.write_text(json.dumps([_row("src/x.c", "-O2", 0.051868)]), encoding="utf-8")
+        monkeypatch.setattr(c_compile_cost, "cc_version", lambda: "test-cc 1.0")
+        monkeypatch.setattr(sys, "argv", ["c_compile_cost", "--check", str(baseline)])
+        for cpu in (0.050071, 0.051868 * (1 + c_compile_cost.MAX_GROWTH)):
+            monkeypatch.setattr(
+                c_compile_cost, "collect", lambda cpu=cpu: [_row("src/x.c", "-O2", cpu)]
+            )
+            assert c_compile_cost.main() == 0
+            assert "within 25% CPU budget" in capsys.readouterr().out
+
+    def test_off_the_baseline_compiler_skips_loudly_without_timing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        baseline = tmp_path / "baseline.json"
+        row = _row("src/x.c", "-O2", 1.0)
+        row["cc_version"] = "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+        baseline.write_text(json.dumps([row]), encoding="utf-8")
+        monkeypatch.setattr(c_compile_cost, "cc_version", lambda: "gcc (GCC) 16.2.1 20260601")
+
+        def collect() -> list[dict[str, object]]:
+            raise AssertionError("timed compiles with no verdict to give")
+
+        monkeypatch.setattr(c_compile_cost, "collect", collect)
+        monkeypatch.setattr(sys, "argv", ["c_compile_cost", "--check", str(baseline)])
+        assert c_compile_cost.main() == 0
+        out = capsys.readouterr().out
+        assert out.startswith("SKIPPED-c-compile-cost:")
+        assert "'gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0'" in out
+        assert "'gcc (GCC) 16.2.1 20260601'" in out
+        assert "within" not in out
+
+        monkeypatch.setattr(
+            sys, "argv", ["c_compile_cost", "--check", str(baseline), "--require-verdict"]
+        )
+        assert c_compile_cost.main() == 2
+        captured = capsys.readouterr()
+        assert "SKIPPED" not in captured.out
+        assert "gcc (GCC) 16.2.1 20260601" in captured.err
+
 
 class TestCiWiring:
     def test_ci_checks_checked_in_baseline_without_rewriting_it(self) -> None:
-        """CI must not write the baseline it then checks.
+        """CI checks the checked-in baseline once and never rewrites it.
 
         Writing the baseline from the PR's own code and checking
         against it in the same run compares the code to itself, so no
-        growth can ever block. The lint job refreshes the checked-in
-        baseline and diffs it: growth shows as a diff, never a pass.
+        growth can ever block. Diffing a re-timed baseline fails every
+        run instead: two timings never agree to the microsecond. CI
+        runs the budget check alone and requires a verdict: off the
+        baseline's compiler it fails where a local run skips.
         """
         import yaml
 
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
         step = next(s for s in job["steps"] if s["name"] == "C compile cost check")
         run = step["run"]
-        # Exactly one bare check and one deliberate refresh per lint
-        # run; the diff afterwards fails on any drift the budget tolerated.
-        assert run.count("make c-compile-cost\n") == 1
-        assert run.count("make c-compile-cost") == 2
-        assert "make c-compile-cost C_COMPILE_REFRESH=1" in run
+        assert run.count("make c-compile-cost") == 1
+        assert "make c-compile-cost C_COMPILE_REQUIRE_VERDICT=1\n" in run
+        assert "C_COMPILE_REFRESH" not in run
         assert "--output" not in run
-        assert "git diff --exit-code -- tools/c-compile-baseline.json" in run
+        assert "git diff" not in run
         assert "build/c-compile-baseline.json" not in run
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "C_COMPILE_BASELINE ?= tools/c-compile-baseline.json" in text
         assert "C_COMPILE_REFRESH" in text
         recipe = text.split("\nc-compile-cost:", 1)[1].split("\nc-unoptimized-check:", 1)[0]
         assert "--check" in recipe
+        assert "$(if $(C_COMPILE_REQUIRE_VERDICT),--require-verdict)" in recipe
         assert "C_COMPILE_REFRESH" in recipe
         assert "tools/c-compile-baseline.json" in text
         # The skip probe must accept the compiler the tool times:
