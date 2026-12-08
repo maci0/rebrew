@@ -155,4 +155,6 @@ def test_a_non_integral_float_never_becomes_an_offset(value: float) -> None:
     except ConfigError:
         assert not math.isfinite(value) or not value.is_integer()
         return
+    # A truncating parser would map 1.5 to [1]; acceptance needs an integral value.
+    assert math.isfinite(value) and value.is_integer()
     assert parsed == [int(value)]
