@@ -398,6 +398,18 @@ class TestSqliteBackup:
             encoding="utf-8"
         ) == '{"population": [1]}\n'
 
+    def test_ga_checkpoint_dir_case_is_carried(self, tmp_path: Path) -> None:
+        # A ``Checkpoints`` dir (renamed on a case-insensitive mount)
+        # must ride like ``checkpoints``: the suffix check already
+        # folds case, so the parent check does too.
+        from rebrew.metadata.sqlite import extra_durable_sources
+
+        run_dir = tmp_path / "output" / "ga_runs" / "SYM"
+        (run_dir / "Checkpoints").mkdir(parents=True)
+        (run_dir / "Checkpoints" / "SYM.json").write_text('{"population": []}\n', encoding="utf-8")
+        rels = [str(p.relative_to(tmp_path)) for p in extra_durable_sources(tmp_path)]
+        assert "output/ga_runs/SYM/Checkpoints/SYM.json" in rels
+
     def test_absolute_output_dir_warns_at_backup_time(self, tmp_path: Path, caplog) -> None:
         # An absolute [project].output_dir cannot ride in the bundle;
         # the backup must name the loss loudly, not record a receipt
@@ -860,6 +872,17 @@ class TestSqliteBackup:
         restore_metadata_database(dest, tmp_path)
         assert corpus.read_text(encoding="utf-8") == payload
         assert corpus.stat().st_mode & 0o777 == 0o644
+
+    def test_collect_pairs_uppercase_suffix_rides_along(self, tmp_path: Path) -> None:
+        # The validators fold suffix case, so discovery must too: a
+        # ``.JSONL`` corpus silently dropped by a case-sensitive glob
+        # is the same loss as no backup for that file.
+        from rebrew.metadata.sqlite import extra_durable_sources
+
+        (tmp_path / ".rebrew").mkdir(parents=True)
+        (tmp_path / ".rebrew" / "Pairs.JSONL").write_text("{}\n", encoding="utf-8")
+        rels = [str(p.relative_to(tmp_path)) for p in extra_durable_sources(tmp_path)]
+        assert ".rebrew/Pairs.JSONL" in rels
 
     def test_corrupt_backup_rejected(self, tmp_path: Path) -> None:
         _project(tmp_path)

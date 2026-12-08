@@ -1321,7 +1321,10 @@ _GA_RUNS_REL = Path(".rebrew") / "ga_runs.jsonl"
 #: costs the compile-and-compare run. A path outside ``.rebrew/`` (or outside
 #: the tree) is not discoverable here and rides nowhere; doctor cannot name
 #: it because it lives only in a CLI argument, so the backup docs say to keep
-#: the corpus at ``.rebrew/<name>.jsonl``.
+#: the corpus at ``.rebrew/<name>.jsonl``. Discovery matches the suffix
+#: case-insensitively (``.JSONL`` rides too): the validators already fold
+#: case, so a case-sensitive glob would silently drop a corpus the rest
+#: of the backup path accepts.
 _COLLECT_PAIRS_GLOB = "*.jsonl"
 _SYNC_DIR_REL = Path(".rebrew") / "sync"
 _UPLOADS_REL = Path(".rebrew") / "decompme-uploads.json"
@@ -1958,8 +1961,8 @@ def extra_durable_sources(root: Path) -> list[Path]:
         sources.extend(
             sorted(
                 p
-                for p in rebrew_dir_root.glob(_COLLECT_PAIRS_GLOB)
-                if _kept(p) and p not in sources
+                for p in rebrew_dir_root.iterdir()
+                if p.is_file() and p.suffix.casefold() == ".jsonl" and _kept(p) and p not in sources
             )
         )
     uploads = root / _UPLOADS_REL
@@ -2218,7 +2221,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
                 if _kept(p)
                 and (
                     (p.name.casefold() == "best.c" or p.name.casefold().endswith(".best.c"))
-                    or (p.parent.name == "checkpoints" and p.suffix.casefold() == ".json")
+                    or (
+                        p.parent.name.casefold() == "checkpoints" and p.suffix.casefold() == ".json"
+                    )
                 )
             )
         )
