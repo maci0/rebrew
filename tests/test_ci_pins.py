@@ -1039,6 +1039,7 @@ class TestCiPins:
         for job_name, step_name, record in (
             ("platforms", "Upload per-test timings (platforms)", "junit-platforms.xml"),
             ("cli-contract", "Upload per-test timings (cli-contract)", "junit-clispec.xml"),
+            ("cli-contract", "Upload per-test timings (cli-contract)", "junit-skills.xml"),
         ):
             steps = ci["jobs"][job_name]["steps"]
             upload = next(step for step in steps if step["name"] == step_name)

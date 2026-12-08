@@ -814,14 +814,26 @@ jobs:
       - name: CLI contract (round-trip / verify flags)
         # The Makefile target owns the greps so local `make all` and CI agree.
         run: make cli-contract
+      - name: Skills sync check
+        # test_skills_sync.py runs in the test job's full suite, but its
+        # dedicated junit-skills.xml record (per-test times from
+        # `make gen-skills-check`, which `make all` runs) had no CI step
+        # keeping it: it died with the runner while the sibling
+        # junit-clispec/platform records are uploaded under always().
+        # Run the check here so the record exists and a growing or
+        # skipped skills test stays visible in CI.
+        run: make gen-skills-check
       - name: Upload per-test timings (cli-contract)
         # junit-clispec.xml is per-test times; without this upload it died
         # with the runner and a growing clispec test was invisible.
+        # Same for junit-skills.xml from the skills step above.
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-clispec
-          path: build/coverage/junit-clispec.xml
+          path: |
+            build/coverage/junit-clispec.xml
+            build/coverage/junit-skills.xml
           if-no-files-found: error
           overwrite: true
           retention-days: 14
