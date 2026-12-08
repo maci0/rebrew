@@ -329,6 +329,36 @@ class TestNeComparison:
         assert sum(expected) > 64 + window
         assert WindowIndex(image, window).starts(data) == expected
 
+    def test_oversize_ne_image_refused_before_read(self, tmp_path: Path) -> None:
+        """A file past the 512 MiB binary cap reads as a parse refusal, not a huge read.
+
+        ``WindowIndex`` position lanes are fixed-width; an unbounded
+        ``NeImage`` read let a >4 GiB file wrap them. The cap matches
+        ``BinaryInfo.data`` (``MAX_BINARY_SIZE``) and fires on stat size,
+        so the test pads past the cap with a sparse truncate instead of
+        writing half a gigabyte.
+        """
+        from rebrew.formats.binary_model import MAX_BINARY_SIZE
+
+        path = tmp_path / "huge.exe"
+        with path.open("wb") as stream:
+            stream.truncate(MAX_BINARY_SIZE + 1)
+        with pytest.raises(NeParseError, match="too large"):
+            NeImage(path)
+
+    def test_window_index_order_lane_never_wraps(self) -> None:
+        """``_order`` positions stay exact values, not uint32-wrapped residues.
+
+        The lane is uint64 now; a small image still proves the lane type
+        and that ``starts`` resolves candidates through it exactly.
+        """
+        import numpy as np
+
+        index = WindowIndex(b"abcabcabc", 3)
+        assert index._order.dtype == np.uint64
+        assert index.starts(b"abc") == b"\x01"
+        assert index.starts(b"xyz") == b"\x00"
+
     def test_fixups_and_truncation(self, tmp_path: Path) -> None:
         path = tmp_path / "a.exe"
         data = bytearray(make_ne(segments=[(bytes(16), 0x100)]))
