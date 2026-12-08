@@ -332,6 +332,12 @@ class TestMypyScope:
         )
         assert not missing, f"mypy files entries with no file on disk: {missing}"
 
+    def test_no_duplicate_files_entries(self) -> None:
+        """A duplicate entry makes mypy exit 2 (Duplicate module) before checking."""
+        files = _mypy_files()
+        dupes = sorted({f for f in files if files.count(f) > 1})
+        assert not dupes, f"duplicate [tool.mypy] files entries: {dupes}"
+
     def test_mypy_is_strict(self) -> None:
         """Every extra this gate depends on is a downgrade away from the floor."""
         config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
