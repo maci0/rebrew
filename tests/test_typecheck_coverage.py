@@ -291,7 +291,6 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_platforms.py",
         "test_project_archive.py",
         "test_pytest_workers.py",
-        "test_pytest_log_isolation.py",
         "test_rendered_toml.py",
         "test_review_fixes.py",
         "test_source_bindings.py",

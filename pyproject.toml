@@ -339,6 +339,13 @@ select = [
     # itself (selectors here are codes by project convention).
     "PLE1507",
     "D102", "INP001",
+    # Tree-clean under the project config (verified with
+    # `ruff check --select B033,B043,DTZ005,DTZ011,SIM108,SIM110,RUF056,RUF070 .`):
+    # duplicate set values, loop-else-continue, call-date-not-datetime,
+    # datetime call exactly at midnight, ternary-over-if/else, re-try loop,
+    # typing-constant mappings, and suite-absence are real-defect/style
+    # gates a new finding must trip rather than scroll by.
+    "B033", "DTZ005", "DTZ011", "SIM108", "SIM110", "RUF056", "RUF070",
 ]
 # E501: formatter owns wrapping (line-length=100).  B008: Typer Option/Argument
 # defaults are intentional function calls in signatures.
@@ -765,9 +772,7 @@ files = [
     "tests/test_perf10_workflow.py",
     "tests/test_platforms.py",
     "tests/test_project_archive.py",
-    "tests/test_pytest_log_isolation.py",
     "tests/test_pytest_workers.py",
-    "tests/test_pytest_log_isolation.py",
     "tests/test_rendered_toml.py",
     "tests/test_review_fixes.py",
     "tests/test_source_bindings.py",

@@ -2811,16 +2811,16 @@ def find_variable_roles(
         uses_add = uses.add
         while stack:
             item = stack_pop()
-            if type(item) is not tuple:
-                if isinstance(item, _BodyEnd):
-                    body_depth -= 1
-                    if function_uses is not None:
-                        function_uses.setdefault(item.line, set()).update(uses)
-                        item.previous_uses.update(uses)
-                        uses = item.previous_uses
-                        uses_add = uses.add
-                else:
-                    item.shadows.add(item.name)
+            if isinstance(item, _BodyEnd):
+                body_depth -= 1
+                if function_uses is not None:
+                    function_uses.setdefault(item.line, set()).update(uses)
+                    item.previous_uses.update(uses)
+                    uses = item.previous_uses
+                    uses_add = uses.add
+                continue
+            if isinstance(item, _Shadow):
+                item.shadows.add(item.name)
                 continue
             node, shadows, file_scope = item
             kind = node.type
@@ -2845,9 +2845,10 @@ def find_variable_roles(
                 )
                 steps: list[tuple[Any, set[str], bool] | _Shadow] = []
                 for declarator in node.children_by_field_name("declarator"):
-                    name = _variable_name(declarator, src)
-                    if not name or declares_function(declarator):
+                    declarator_name = _variable_name(declarator, src)
+                    if not declarator_name or declares_function(declarator):
                         continue
+                    name = declarator_name
                     value = declarator.child_by_field_name("value")
                     if file_scope:
                         is_definition = not imported and (not has_extern or value is not None)
@@ -2889,9 +2890,9 @@ def find_variable_roles(
                     while parts:
                         part = parts.pop()
                         if part.type == "parameter_declaration":
-                            name = _variable_name(part.child_by_field_name("declarator"), src)
-                            if name:
-                                local.add(name)
+                            param_name = _variable_name(part.child_by_field_name("declarator"), src)
+                            if param_name:
+                                local.add(param_name)
                         elif part.named_child_count:
                             parts.extend(part.named_children)
                 body = node.child_by_field_name("body")
