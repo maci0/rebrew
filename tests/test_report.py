@@ -1635,6 +1635,66 @@ class TestSiteDataKinds:
             _write_static(tmp_path / "page.html", "x", kinds, {})
 
 
+def _site_snapshot(site: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(site.iterdir()) if p.is_file()}
+
+
+def test_report_write_pool_matches_one_worker_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Banded report writes must equal the one-worker bytes, job for job.
+
+    ``generate_report`` fans page writes over a pool sized by
+    ``_available_cpus`` (capped at 8) and merges each worker's declared
+    kinds back on the main thread.  A dropped, duplicated, or misrouted
+    write -- or a worker-local ``declared`` dict leaking across bands --
+    would leave a stale or missing page while the summary still looked
+    plausible.  Both runs target pre-filled sites (noise in every owned
+    file, so an unwritten row shows), compare every output byte, and
+    require the banded run to really use worker threads (else it compares
+    the one-worker path with itself).
+    """
+    import threading
+
+    from rebrew.config import load_config
+    from rebrew.coverage import report as report_mod
+
+    _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
+    monkeypatch.chdir(tmp_path)
+    cfg = load_config(tmp_path)
+
+    snapshots: dict[int, dict[str, bytes]] = {}
+    worker_threads: set[int] = set()
+    lock = threading.Lock()
+    real_write_static = report_mod._write_static
+
+    def _recording_write_static(path, content, kinds, declared, **kw):
+        with lock:
+            worker_threads.add(threading.get_ident())
+        return real_write_static(path, content, kinds, declared, **kw)
+
+    monkeypatch.setattr(report_mod, "_write_static", _recording_write_static)
+    main_thread = threading.get_ident()
+    for workers, label in ((1, "serial"), (4, "banded")):
+        site = tmp_path / label
+        site.mkdir()
+        # Pre-filled noise: an unwritten file keeps these bytes and fails.
+        for name in ("index.html", "strings.html", "imports.html", "graph.html"):
+            (site / name).write_bytes(b"STALE-NOISE-" + name.encode())
+        monkeypatch.setattr(report_mod, "_available_cpus", lambda _w=workers: _w)
+        worker_threads.clear()
+        report_mod.generate_report(cfg, site)
+        if label == "banded":
+            assert worker_threads - {main_thread}, "banded run used no worker threads"
+        snapshots[workers] = _site_snapshot(site)
+
+    serial, banded = snapshots[1], snapshots[4]
+    assert set(banded) == set(serial)
+    for name in sorted(serial):
+        assert banded[name] == serial[name], name
+        assert not banded[name].startswith(b"STALE-NOISE-"), name
+
+
 def test_report_write_pool_caps_workers_at_available_cpus(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
