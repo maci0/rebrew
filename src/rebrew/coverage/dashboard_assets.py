@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from functools import cache
 lazy import base64
 lazy import hashlib
@@ -1803,6 +1804,17 @@ INDEX_HTML = (
 )
 _style_start = INDEX_HTML.index("<style>") + len("<style>")
 _style_end = INDEX_HTML.index("</style>")
+# Served markup drops the source template's inter-tag line breaks: the shell
+# is one of the two cold-flight entry assets, and every source newline is
+# paid on the wire. Only whitespace between a ``>`` and the next ``<`` goes,
+# never inside text (``0x</span> Rebrew``, the noscript note, control help
+# text), so rendered text and layout are unchanged -- whitespace-only text
+# between block or flex items collapses away either way. The template above
+# keeps its line breaks for the reader; only INDEX_HTML is squeezed.
+_BODY_WS_RE = re.compile(r">\s*\n\s*<")
+_first_body_ws = _BODY_WS_RE.search(INDEX_HTML, _style_end)
+assert _first_body_ws is not None  # the template breaks lines after the style
+_body_start = _first_body_ws.start() + 1
 INDEX_HTML = (
     INDEX_HTML[:_style_start]
     + squeeze_css(
@@ -1812,9 +1824,10 @@ INDEX_HTML = (
             if line.strip()
         )
     )
-    + INDEX_HTML[_style_end:]
+    + INDEX_HTML[_style_end:_body_start]
+    + _BODY_WS_RE.sub("><", INDEX_HTML[_body_start:])
 )
-del _style_start, _style_end
+del _style_start, _style_end, _body_start, _first_body_ws
 INDEX_HTML_BYTES = INDEX_HTML.encode("utf-8")
 INDEX_ETAG = '"' + hashlib.sha256(INDEX_HTML_BYTES).hexdigest()[:16] + '"'
 CACHE_REVALIDATE = "private, no-cache"

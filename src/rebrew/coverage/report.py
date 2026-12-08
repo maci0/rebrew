@@ -758,7 +758,7 @@ def _page(
     drops the table and pager rules too.  ``continuation`` (index pages
     2+) drops only the card rules, which ride page 1 only.
     """
-    return _render_template(
+    page = _render_template(
         "base.html.j2",
         title=title,
         target=target,
@@ -773,6 +773,15 @@ def _page(
         ),
         body=body,
     )
+    # Served pages drop the template's inter-tag line breaks (only
+    # whitespace between a ``>`` and the next ``<``, never inside text or
+    # the squeezed stylesheet, which has no line breaks left): every page
+    # pays them again on the wire and in its sidecars. Templates stay
+    # readable in source.
+    return _INTER_TAG_WS_RE.sub("><", page)
+
+
+_INTER_TAG_WS_RE = re.compile(r">\s*\n\s*<")
 
 
 # ---------------------------------------------------------------------------
