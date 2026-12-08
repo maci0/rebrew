@@ -1168,7 +1168,6 @@ def prove_equivalence(
             )
         patched_orig = bytearray(patched_orig[start_offset:eff_end])
         patched_comp = bytearray(patched_comp[start_offset:eff_end_comp])
-        # Filter and adjust reloc_offsets to only include relocations within the slice
         if reloc_offsets:
             adjusted_relocs: dict[int, str] = {}
             for off, sym in reloc_offsets.items():

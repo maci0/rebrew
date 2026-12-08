@@ -146,10 +146,9 @@ class TestBinaryInfo:
         f.write_bytes(b"\x00" * 100)
         info = BinaryInfo(path=f, format="pe")
         assert info._data is None
-        data1 = info.data
-        assert len(data1) == 100
-        data2 = info.data
-        assert data1 is data2  # cached, not reloaded
+        first = info.data
+        assert len(first) == 100
+        assert info.data is first  # cached, not reloaded
 
     def test_sections_default_empty(self) -> None:
         info = BinaryInfo(path=Path("/tmp/test"), format="pe")

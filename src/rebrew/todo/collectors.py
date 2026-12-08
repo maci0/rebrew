@@ -267,7 +267,6 @@ def collect_active_functions(
             v_delta = None
             v_match = None
 
-        # If verify says it compiled and size changed, or we don't have verify, fallback to metadata parsing
         calc_delta = v_delta
         if calc_delta is None and status in FUZZY_STATUSES and not unmeasured:
             raw_bd = info.get("blocker_delta", "")

@@ -397,9 +397,7 @@ class TestUpdateCflagsAnnotation:
     def test_no_change_when_same(self, tmp_path: Path) -> None:
         """update_cflags_annotation returns False when metadata already has same value."""
         f = self._make_source(tmp_path)
-        # Write initial value
         update_cflags_annotation(f, "/O2 /Gd")
-        # Now write same value again
         changed = update_cflags_annotation(f, "/O2 /Gd")
         assert changed is False
 
