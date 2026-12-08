@@ -64,13 +64,13 @@ import re
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import IO, Any, Protocol, override
+from typing import IO, Any, override
 lazy import signal
 lazy import subprocess
 lazy import time
 lazy import tomllib
 lazy import unicodedata
-lazy from collections.abc import Callable, Generator, Iterator, Sequence
+lazy from collections.abc import Callable, Generator, Sequence
 
 from cachetools import LRUCache
 from rich.console import Console
@@ -3650,18 +3650,7 @@ def decode_http_body(body: bytes, headers: Any) -> str:
     return body.decode(charset or "utf-8", errors="replace")
 
 
-class _ResponseBody(Protocol):
-    @property
-    def headers(self) -> _ResponseHeaders: ...
-
-    def iter_bytes(self) -> Iterator[bytes]: ...
-
-
-class _ResponseHeaders(Protocol):
-    def get(self, name: str, default: str, /) -> str: ...
-
-
-def read_capped_body(resp: _ResponseBody, limit: int) -> bytes | None:
+def read_capped_body(resp: httpx.Response, limit: int) -> bytes | None:
     """The body of *resp*, or ``None`` once its declared or received length passes *limit*.
 
     Memory stays bounded by *limit* only for a reply opened as a stream

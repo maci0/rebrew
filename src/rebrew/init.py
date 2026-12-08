@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 lazy import hashlib
 lazy import json
 lazy import re
@@ -1310,7 +1310,7 @@ def main(
     ),
     # typer injects the real Context on CLI runs; direct Python calls get None
     # (a union annotation would defeat typer's Context detection).
-    ctx: typer.Context = cast("typer.Context", None),
+    ctx: typer.Context = None,  # ty: ignore[invalid-parameter-default]
 ) -> None:
     """Initialize a new rebrew project in the current directory.
 

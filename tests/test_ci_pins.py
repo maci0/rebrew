@@ -3784,7 +3784,7 @@ unshare() {
             "warn-test-extras",
             "warn-uv-version",
         }
-        hard_gated = {"setup", "audit", "ty", "test", "coverage", "release-check"}
+        hard_gated = {"setup", "audit", "types", "test", "coverage", "release-check"}
         soft_gated = _makefile_uv_targets() - sibling_free - hard_gated
         text = MAKEFILE.read_text(encoding="utf-8")
         recipe = text.split("\nwarn-resembl: ensure-uv\n", 1)[1].split("\n\n", 1)[0]

@@ -12,7 +12,7 @@ import threading
 from collections.abc import Callable, Generator
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 lazy import hashlib
 
 from cachetools import LRUCache
@@ -43,12 +43,12 @@ class MetadataStore(Protocol):
     location: Path
 
     def read(
-        self, description: str, /, *, validate: Validator | None = None, roundtrip: bool = False
+        self, description: str, *, validate: Validator | None = None, roundtrip: bool = False
     ) -> dict[str, Any]:
         """Read without creating storage; validate physical members and the combined document."""
         ...
 
-    def write(self, doc: dict[str, Any], description: str, /) -> None:
+    def write(self, doc: dict[str, Any], description: str) -> None:
         """Write a document atomically within the active transaction."""
         ...
 
@@ -113,8 +113,8 @@ def refresh_metadata_backends() -> dict[str, BackendFactory]:
     global _BACKENDS
     merged: dict[str, BackendFactory] = {
         "toml": TomlStore,
-        "sqlite": SqliteStore,
-        "pgsql": PgsqlStore,
+        "sqlite": cast("BackendFactory", SqliteStore),
+        "pgsql": cast("BackendFactory", PgsqlStore),
     }
     for registration, provided in iter_optional_provider_dicts(
         "rebrew.metadata_backends", logger, expected="dict[str, backend factory]"
@@ -281,7 +281,7 @@ def _builtin_store(path: Path, backend: str, project: Path) -> MetadataStore:
     """
     factories: dict[str, BackendFactory] = {
         "toml": TomlStore,
-        "sqlite": SqliteStore,
+        "sqlite": cast("BackendFactory", SqliteStore),
     }
     return factories[backend](path, project)
 
@@ -319,7 +319,7 @@ def metadata_store(
         store: MetadataStore
         if len(reads) > 1 or len(writes) > 1 or reads != writes:
             factories = {name: _backend_factory(name) for name in dict.fromkeys((*reads, *writes))}
-            store = RoutedStore(path, project, reads, writes, factories)
+            store = cast("MetadataStore", RoutedStore(path, project, reads, writes, factories))
             # Built-in backends only, as below: a plugin factory may be replaced.
             if not set(factories.values()) <= {TomlStore, SqliteStore}:
                 return store
