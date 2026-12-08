@@ -137,7 +137,7 @@ class TestCallerSuppliedPrefixes:
         assert sweep_stale_temp_dirs(tmp_path, age_s=60) == []
         assert (work / "fresh").is_dir()
 
-    @pytest.mark.parametrize("bad_age", [float("nan"), float("inf"), -10**9])
+    @pytest.mark.parametrize("bad_age", [float("nan"), float("inf"), -(10**9)])
     def test_nonfinite_or_negative_age_keeps_fresh_sandbox(
         self, tmp_path: Path, bad_age: float
     ) -> None:

@@ -195,7 +195,7 @@ def sweep_stale_temp_dirs(
     # back to the default threshold instead of deleting today's work.
     try:
         _age_s = float(age_s)
-    except (TypeError, ValueError, OverflowError):
+    except TypeError, ValueError, OverflowError:
         _age_s = float(STALE_TEMP_DIR_AGE_S)
     if not math.isfinite(_age_s) or _age_s < 0:
         _age_s = float(STALE_TEMP_DIR_AGE_S)
