@@ -59,12 +59,12 @@ selection, see [state-repo.md](references/state-repo.md).
 BinSync field sync requires declib; without it, push, pull, summary and watch
 exit 2. This install fetches from the network and changes your environment:
 run it only with explicit user authorization, otherwise stop and report the
-requirement. Reinstall from the same source you installed Rebrew from (a bare
-`rebrew[binsync]` resolves the latest release, not your build):
-`uv tool install --reinstall 'rebrew[binsync] @ git+https://github.com/maci0/rebrew.git@vX.Y.Z'` (pin to your installed release tag)
-(for a downloaded wheel, `rebrew[binsync] @ /path/to/rebrew-X.Y.Z-py3-none-any.whl`),
-or `uv sync --extra binsync` from a checkout. Structural
-operations do not require declib.
+requirement. Reinstall from the same source you installed Rebrew from; run
+`rebrew sync push --state-dir D --json` with declib missing and copy the pin it
+prints (a bare `rebrew[binsync]` resolves the latest release, not your build).
+For a downloaded wheel, `rebrew[binsync] @ /path/to/rebrew-<version>-py3-none-any.whl`;
+from a checkout, `uv sync --extra binsync`. Structural operations do not
+require declib.
 
 ## 2. Sync Commands
 

@@ -4,14 +4,13 @@ description: >-
   Reverse, decompile and byte-match functions on an already-onboarded
   Rebrew target (not first-time intake): pick work with todo, generate
   skeletons, edit/test/diff C, verify progress, manage metadata, reorganize
-  sources. Covers status accounting, coverage documents, local recon.
+  sources.
   Trigger: "reverse this function", "generate a skeleton", "rebrew skeleton",
   "rebrew decompile", "rebrew test", "rebrew diff", "rebrew verify",
-  "rebrew binary asm show", "what next", "rebrew todo", "rebrew status",
-  "status accounting", "split or merge this file", "rename this function",
-  "round-trip splice", "recover structs", "rebrew types recover",
-  "reorganize sources", "call graph", "rebrew help", "rebrew doctor",
-  "rebrew lint", "rebrew orphans", "coverage dashboard", "show progress".
+  "rebrew binary asm show", "what next", "rebrew todo",
+  "split or merge this file", "rename this function", "round-trip splice",
+  "recover structs", "rebrew types recover", "call graph", "rebrew lint",
+  "coverage dashboard", "show progress".
   Use rebrew-init for new-project scaffolding, rebrew-intake for first-time
   binary onboarding, rebrew-matching for stalled byte matches,
   rebrew-data-analysis for globals, rebrew-ghidra-sync for sync.
