@@ -761,7 +761,8 @@ def _match_functions(cfg: Any, entries: list[Any], target_ident: str) -> list[An
             elif want_absolute and rev_resolved is not None:
                 forms.add(str(resolved_path(rev_resolved / fp)))
         if any(
-            f == target_norm or (f and not f.isascii() and unicodedata.normalize("NFC", f) == target_norm)
+            f == target_norm
+            or (f and not f.isascii() and unicodedata.normalize("NFC", f) == target_norm)
             for f in forms
             if f
         ):

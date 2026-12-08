@@ -84,7 +84,7 @@ class TestCoverageReporting:
         meta = tmp_path / "rebrew-data.toml"
         _write(
             meta,
-            'format = 2\n'
+            "format = 2\n"
             '["SERVER.0x1000"]\nname = "g_a"\nsize = 4\nsection = ".data"\n'
             '["SERVER.0x2000"]\nname = "g_b"\nsize = 4\nsection = ".data"\n'
             '["SERVER.0x3000"]\nname = "g_c"\nsize = 4\nsection = ".data"\n',
