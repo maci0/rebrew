@@ -11,6 +11,7 @@ from pathlib import Path
 lazy import bisect
 lazy import contextlib
 lazy import logging
+lazy import threading
 lazy import unicodedata
 lazy from typing import Any
 
@@ -339,23 +340,24 @@ def main(
     section_for_va: Any = None
     if cfg is not None and getattr(cfg, "target_binary", None):
         _bin_path = cfg.target_binary
-        _loaded = False
-        _ranges: list[tuple[int, int, str]] = []
-        _starts: list[int] = []
+        # One locked lazy load: concurrent callers must not see _loaded set
+        # while _ranges/_starts are still empty (or torn between the pair).
+        _section_lock = threading.Lock()
+        _section_state: list[tuple[list[tuple[int, int, str]], list[int]] | None] = [None]
 
-        def section_for_va(va: int) -> str:
-            nonlocal _loaded, _ranges, _starts
-            if not _loaded:
-                _loaded = True  # an unusable binary must not retry per VA
+        def _load_sections() -> tuple[list[tuple[int, int, str]], list[int]]:
+            with _section_lock:
+                state = _section_state[0]
+                if state is not None:
+                    return state
                 try:
                     from rebrew.formats.binary_loader import load_binary
 
                     _info = load_binary(_bin_path)
-                    _ranges = sorted(
+                    ranges = sorted(
                         ((s.va, s.va + s.size, s.name) for s in _info.sections.values()),
                         key=lambda t: t[0],
                     )
-                    _starts = [r[0] for r in _ranges]
                 except Exception as exc:
                     # W016 stays warn-only; record why every VA resolves to no section.
                     # WARNING, not DEBUG: this fires once per batch on the first
@@ -365,8 +367,13 @@ def main(
                     log.warning(
                         "W016 section lookup disabled: %s cannot be read: %s", _bin_path, exc
                     )
-                    _ranges = []
-                    _starts = []
+                    ranges = []
+                state = (ranges, [r[0] for r in ranges])
+                _section_state[0] = state
+                return state
+
+        def section_for_va(va: int) -> str:
+            _ranges, _starts = _load_sections()
             idx = bisect.bisect_right(_starts, va) - 1
             # A shorter section nested in a longer one must not hide the outer tail.
             while idx >= 0:

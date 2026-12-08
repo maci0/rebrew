@@ -233,14 +233,21 @@ def pull_data(
             return ".bss"
         return section_name
 
-    _section_index_cache: dict[int, tuple[list[int], list[tuple[int, int, str]]]] = {}
+    # Keyed by the sections list object itself (kept alive by the cache entry
+    # value), never by id(): a freed list's id is reused by the next list, and
+    # an id-keyed entry would serve the previous list's index for it.
+    _section_index_cache: dict[
+        int, tuple[list[Any], tuple[list[int], list[tuple[int, int, str]]]]
+    ] = {}
 
     def _find_section(va: int, sections: list[Any]) -> str:
         from bisect import bisect_right
 
         key = id(sections)
-        cached = _section_index_cache.get(key)
-        if cached is None:
+        cached_entry = _section_index_cache.get(key)
+        if cached_entry is not None and cached_entry[0] is sections:
+            cached = cached_entry[1]
+        else:
             entries: list[tuple[int, int, str]] = []
             for section in sections:
                 sec_va = int(getattr(section, "va", 0))
@@ -257,7 +264,7 @@ def pull_data(
                     )
             entries.sort(key=lambda item: item[0])
             cached = ([item[0] for item in entries], entries)
-            _section_index_cache[key] = cached
+            _section_index_cache[key] = (sections, cached)
         starts, entries = cached
         idx = bisect_right(starts, va) - 1
         while idx >= 0:
