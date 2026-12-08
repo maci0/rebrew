@@ -5,7 +5,7 @@ lazy from pathlib import Path
 
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.function_providers import bind_compiled_source
-lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings
+lazy from rebrew.metadata.bindings import SourceBinding, iter_source_bindings
 lazy from rebrew.metadata.functions import identity_file, load_metadata
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import preset_module_key, resolved_path
@@ -47,7 +47,8 @@ def collect_target_sources(
     # and re-fingerprints the store once per source below.
     function_entries = load_metadata(metadata_dir, deepcopy=False)
     for (module, va), row in function_entries.items():
-        retired_sources.update(historical_source_files(row, metadata_dir, cfg.root))
+        if row.get("binding_history"):
+            retired_sources.update(historical_source_files(row, metadata_dir, cfg.root))
         stored = str(row.get("file", ""))
         if row.get("kind") not in {"FUNCTION", "LIBRARY"} or Path(stored).suffix.casefold() not in {
             ".c",
@@ -72,18 +73,23 @@ def collect_target_sources(
     support_modules: dict[str, set[str]] | None = None
     metadata_root = resolved_path(metadata_dir)
     discovered = sources if sources is not None else iter_sources(cfg.reversed_dir, cfg)
-    source_files = set(discovered) | set(library_entries)
+    source_files = sorted(set(discovered) | set(library_entries))
     target_key = preset_module_key(target_module_name)
-    for src in sorted(source_files):
-        resolved = resolved_path(src)
-        anns = read_source_bindings(
-            src,
+    # Batch-resolve all source bindings via inventory_only=True (reuses function
+    # and data file indexes in memory; only parses files absent from both stores).
+    bindings_by_src: dict[Path, list[SourceBinding]] = dict(
+        iter_source_bindings(
+            source_files,
             metadata_dir=metadata_dir,
             project_root=project_root,
+            inventory_only=True,
             function_entries=function_entries,
-            with_prototypes=False,
         )
-        anns.extend(library_entries.get(resolved, []))
+    )
+    for src in source_files:
+        resolved = resolved_path(src)
+        anns = list(bindings_by_src.get(src, ()))
+        anns.extend(library_entries.get(resolved, ()))
         if not anns:
             # An anchor that resolved to no live row still names a module: a
             # leftover of another target's claim must not join this build as a
