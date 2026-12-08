@@ -7764,7 +7764,9 @@ An engine failure without a more specific refusal answers
 named step, and logs its traceback on stderr. For example, a step can stage
 the retained snapshot or check the sources for remote compilation. Refusal
 details replace URLs with `<url>` and show absolute paths relative to the
-project, retained snapshot, workspace, or filestore, or by file name.
+project, retained snapshot, workspace, or filestore, or by file name. A POSIX
+absolute path counts only with two or more components, so a single `/name`
+(an MSVC option such as `/Fo` or `/link`) is shown as sent.
 
 Binaries are referenced, never sent:
 

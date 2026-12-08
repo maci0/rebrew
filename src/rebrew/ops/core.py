@@ -1233,9 +1233,11 @@ _URL_TEXT = re.compile(r"https?://[^\s'\"<>]+")
 #: (``\\srv\...``).  On a Windows host the compiler's diagnostics spell paths
 #: with backslashes, and a POSIX-only pattern left the whole host root in the
 #: refusal instead of cutting it.
+#: A POSIX path needs two components: one alone is spelled like an MSVC option
+#: (``/Fo``, ``/link``), and a root-level name shows no host layout.
 _ABSOLUTE_PATH_TEXT = re.compile(
     r"(?<![\w.~/-])(?:\\\\[\w.@+~-]+(?:\\[\w.@+~-]+)+|[A-Za-z]:[\\/][\w.@+~-]+(?:[\\/][\w.@+~-]+)*"
-    r"|/(?:[\w.@+~-]+/)*[\w.@+~-]+)"
+    r"|/(?:[\w.@+~-]+/)+[\w.@+~-]+)"
 )
 
 

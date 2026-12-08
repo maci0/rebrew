@@ -2627,6 +2627,19 @@ class TestRefusals:
     ) -> None:
         assert _refusal(WorkerConfig(), op, b"{}")["detail"] == detail
 
+    @pytest.mark.parametrize("token", ["/Fo", "/link", "/export:foo"])
+    def test_cflags_refusal_names_the_msvc_option_as_sent(self, token: str) -> None:
+        refusal = _refusal(
+            WorkerConfig(), "rebrew.check_cflags", json.dumps({"cflags": f"/O2 {token}"}).encode()
+        )
+        assert refusal["detail"] == (
+            f"invalid-cflags: {token!r} names a file or changes the command"
+        )
+
+    def test_a_multi_component_host_path_is_still_cut(self) -> None:
+        refusal = _refusal(WorkerConfig(), "/srv/relumea/workspace/x.toml", b"{}")
+        assert refusal["detail"] == "unknown op: x.toml"
+
     def test_linker_diagnostics_keep_the_unresolved_symbol(self) -> None:
         from rebrew.ops.core import error_body, toolchain_rejected
 
