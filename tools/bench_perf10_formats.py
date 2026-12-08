@@ -367,22 +367,6 @@ def _bench_omf16(work: Path) -> dict[str, Any]:
     }
 
 
-def _compare_verdict(old: dict[str, Any], new: dict[str, Any]) -> str:
-    """Shared spread verdict: a shift inside either side's sample span is inconclusive."""
-    from tools.bench_hotpaths import compare_verdict
-
-    return compare_verdict(
-        old["cpu_median_seconds"],
-        old["cpu_samples_seconds"],
-        new["cpu_median_seconds"],
-        new["cpu_samples_seconds"],
-        old_wall_median=old["wall_median_seconds"],
-        old_wall_samples=old["wall_samples_seconds"],
-        new_wall_median=new["wall_median_seconds"],
-        new_wall_samples=new["wall_samples_seconds"],
-    )
-
-
 def main() -> int:
     import rebrew
 
@@ -395,7 +379,7 @@ def main() -> int:
             "refusing to benchmark under -O: asserts are stripped, so figures "
             "cannot stand in for the shipped (standard) interpreter; re-run without -O"
         )
-    from tools.bench_hotpaths import compare_exit_code
+    from tools.bench_hotpaths import compare_exit_code, compare_verdict_for_rows
 
     # ``compare_verdict``/``validate_compare_baseline`` come from bench_hotpaths:
     # hashing only this file would accept a baseline timed under a different
@@ -460,7 +444,14 @@ def main() -> int:
                     " refusing to compare timings of different work"
                 )
             row["speedup"] = saved[name]["cpu_median_seconds"] / row["cpu_median_seconds"]
-            _verdict = _compare_verdict(saved[name], row)
+            _verdict = compare_verdict_for_rows(
+                saved[name],
+                row,
+                cpu_median="cpu_median_seconds",
+                cpu_samples="cpu_samples_seconds",
+                wall_median="wall_median_seconds",
+                wall_samples="wall_samples_seconds",
+            )
             row["verdict"] = _verdict
             if _verdict != "speedup":
                 del row["speedup"]

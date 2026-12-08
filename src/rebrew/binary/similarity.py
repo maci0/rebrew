@@ -53,7 +53,7 @@ from rebrew.cli import (
     require_non_negative,
 )
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
-lazy from rebrew.compare.similar import disasm_signature
+lazy from rebrew.compare.similar import clean_count, disasm_signature
 lazy from rebrew.config import inventory_path_for
 
 log = logging.getLogger(__name__)
@@ -71,23 +71,6 @@ _COUNT_TABLE_MIN_REUSE = 8
 
 # Bound pairwise scratch to 1 MiB per float64 array, or one row for very wide inputs.
 _SCORE_BLOCK_CELLS = 128 * 1024
-
-
-def _clean_count(value: Any) -> float:
-    """One signature count as a finite float >= 0, or 0.0 when it is not.
-
-    Mirrors ``_clean`` in :func:`rebrew.compare.similar._ratio`: bools,
-    non-finite floats and negative counts read as zero, and a huge int
-    past float range saturates to 0.0 instead of raising ``OverflowError``
-    on the ``dtype=float`` conversion ``score_matrix`` used to do inline.
-    """
-    if isinstance(value, bool):
-        return 0.0
-    try:
-        cleaned = float(value)
-    except OverflowError, TypeError, ValueError:
-        return 0.0
-    return cleaned if math.isfinite(cleaned) and cleaned > 0 else 0.0
 
 
 def _pair_ratio(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -139,9 +122,9 @@ def _prepare_score_inputs(
                     if 0 < c < max_safe_int:
                         rows[i, vmap[m]] = c
                     elif c > 0:
-                        rows[i, vmap[m]] = _clean_count(c)
+                        rows[i, vmap[m]] = clean_count(c)
                 else:
-                    cleaned = _clean_count(c)
+                    cleaned = clean_count(c)
                     if cleaned > 0.0:
                         rows[i, vmap[m]] = cleaned
         return rows
@@ -162,7 +145,7 @@ def _prepare_score_inputs(
                 [
                     float(v)
                     if type(v := s[key]) is int and 0 < v < max_safe_int
-                    else _clean_count(v)
+                    else clean_count(v)
                     for s in sigs_a
                 ],
                 dtype=float,
@@ -171,7 +154,7 @@ def _prepare_score_inputs(
                 [
                     float(v)
                     if type(v := s[key]) is int and 0 < v < max_safe_int
-                    else _clean_count(v)
+                    else clean_count(v)
                     for s in sigs_b
                 ],
                 dtype=float,
@@ -337,7 +320,7 @@ def aggregate_similarity(
 
     def _positive_size(record: dict[str, Any]) -> int:
         # int() truncates a float size and raises on a non-numeric one; a
-        # bool is not a byte count. Mirror _clean_count's reading.
+        # bool is not a byte count. Mirror clean_count's reading.
         size = record.get("size")
         return int(size) if isinstance(size, int) and not isinstance(size, bool) else 0
 

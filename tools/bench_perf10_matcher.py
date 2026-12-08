@@ -378,22 +378,6 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
 WORKLOAD_NAMES = ("binary_similarity_aggregate", "score_candidate_heuristic")
 
 
-def _compare_verdict(old: dict[str, Any], new: dict[str, Any]) -> str:
-    """Shared spread verdict: a shift inside either side's sample span is inconclusive."""
-    from tools.bench_hotpaths import compare_verdict
-
-    return compare_verdict(
-        old["cpu_ns"]["median"],
-        old["cpu_ns"]["samples"],
-        new["cpu_ns"]["median"],
-        new["cpu_ns"]["samples"],
-        old_wall_median=old["wall_ns"]["median"],
-        old_wall_samples=old["wall_ns"]["samples"],
-        new_wall_median=new["wall_ns"]["median"],
-        new_wall_samples=new["wall_ns"]["samples"],
-    )
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
@@ -404,7 +388,7 @@ def main(argv: list[str] | None = None) -> int:
             "refusing to benchmark under -O: asserts are stripped, so figures "
             "cannot stand in for the shipped (standard) interpreter; re-run without -O"
         )
-    from tools.bench_hotpaths import compare_exit_code
+    from tools.bench_hotpaths import compare_exit_code, compare_verdict_for_rows
 
     # ``compare_verdict``/``validate_compare_baseline`` come from bench_hotpaths:
     # hashing only this file would accept a baseline timed under a different
@@ -471,7 +455,24 @@ def main(argv: list[str] | None = None) -> int:
                     " refusing to compare timings of different work"
                 )
             row["speedup"] = saved[name]["cpu_ns"]["median"] / row["cpu_ns"]["median"]
-            _verdict = _compare_verdict(saved[name], row)
+            _verdict = compare_verdict_for_rows(
+                {
+                    "cpu_median": saved[name]["cpu_ns"]["median"],
+                    "cpu_samples": saved[name]["cpu_ns"]["samples"],
+                    "wall_median": saved[name]["wall_ns"]["median"],
+                    "wall_samples": saved[name]["wall_ns"]["samples"],
+                },
+                {
+                    "cpu_median": row["cpu_ns"]["median"],
+                    "cpu_samples": row["cpu_ns"]["samples"],
+                    "wall_median": row["wall_ns"]["median"],
+                    "wall_samples": row["wall_ns"]["samples"],
+                },
+                cpu_median="cpu_median",
+                cpu_samples="cpu_samples",
+                wall_median="wall_median",
+                wall_samples="wall_samples",
+            )
             row["verdict"] = _verdict
             if _verdict != "speedup":
                 del row["speedup"]

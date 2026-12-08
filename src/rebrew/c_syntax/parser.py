@@ -2474,194 +2474,189 @@ def find_extern_variables(
             # declaration (`a];` became a type with an unmatched `]`), so
             # neither its name nor its type can be trusted.
             return
-        if True:
-            has_extern = False
-            has_dllimport = False
-            for child in node.children:
-                ctype = child.type
-                if ctype == "storage_class_specifier" and node_text(child, src_bytes) == "extern":
-                    has_extern = True
-                elif ctype == "ms_declspec_modifier" and "dllimport" in node_text(child, src_bytes):
-                    has_dllimport = True
+        has_extern = False
+        has_dllimport = False
+        for child in node.children:
+            ctype = child.type
+            if ctype == "storage_class_specifier" and node_text(child, src_bytes) == "extern":
+                has_extern = True
+            elif ctype == "ms_declspec_modifier" and "dllimport" in node_text(child, src_bytes):
+                has_dllimport = True
 
-            # A definition qualifies only at file scope: a local `int i = 0;`
-            # inside a function body is not a global and must not be reported.
-            at_file_scope = _file_scope(node)
-            if not (has_extern or (include_definitions and at_file_scope)) or has_dllimport:
-                return
+        # A definition qualifies only at file scope: a local `int i = 0;`
+        # inside a function body is not a global and must not be reported.
+        at_file_scope = _file_scope(node)
+        if not (has_extern or (include_definitions and at_file_scope)) or has_dllimport:
+            return
 
-            type_parts: list[str] = [
-                node_text(child, src_bytes)
-                for child in node.children
-                if child.type
-                in (
-                    "type_qualifier",
-                    "primitive_type",
-                    "sized_type_specifier",
-                    "type_identifier",
-                    "struct_specifier",
-                    "enum_specifier",
-                    "union_specifier",
+        type_parts: list[str] = [
+            node_text(child, src_bytes)
+            for child in node.children
+            if child.type
+            in (
+                "type_qualifier",
+                "primitive_type",
+                "sized_type_specifier",
+                "type_identifier",
+                "struct_specifier",
+                "enum_specifier",
+                "union_specifier",
+            )
+        ]
+
+        type_str = " ".join(type_parts) if type_parts else ""
+
+        first_result = len(results)
+        for child in node.children_by_field_name("declarator"):
+            is_definition = at_file_scope and (
+                not has_extern or child.child_by_field_name("value") is not None
+            )
+            if declares_function(child):
+                continue
+            if _has_function_declarator(child):
+                decl = (
+                    child.child_by_field_name("declarator")
+                    if child.type == "init_declarator"
+                    else child
                 )
-            ]
-
-            type_str = " ".join(type_parts) if type_parts else ""
-
-            first_result = len(results)
-            for child in node.children_by_field_name("declarator"):
-                is_definition = at_file_scope and (
-                    not has_extern or child.child_by_field_name("value") is not None
-                )
-                if declares_function(child):
+                name = _variable_name(decl, src_bytes)
+                if name is None:
                     continue
-                if _has_function_declarator(child):
-                    decl = (
-                        child.child_by_field_name("declarator")
-                        if child.type == "init_declarator"
-                        else child
+                # Remove names from the declarator, leaving its pointer and
+                # parameter types. Named parameters do not change its type.
+                removed: list[tuple[int, int]] = []
+                stack = [decl]
+                while stack:
+                    part = stack.pop()
+                    if part.type == "identifier" and name == node_text(part, src_bytes):
+                        removed.append((part.start_byte, part.end_byte))
+                    if part.type == "parameter_declaration":
+                        parameter = part.child_by_field_name("declarator")
+                        parameter_name = _variable_name(parameter, src_bytes)
+                        if parameter_name:
+                            pending = [parameter]
+                            while pending:
+                                parameter_node = pending.pop()
+                                if (
+                                    parameter_node.type == "identifier"
+                                    and node_text(parameter_node, src_bytes) == parameter_name
+                                ):
+                                    removed.append(
+                                        (parameter_node.start_byte, parameter_node.end_byte)
+                                    )
+                                pending.extend(parameter_node.named_children)
+                    stack.extend(part.named_children)
+                spelling = src_bytes[decl.start_byte : decl.end_byte]
+                for start, end in sorted(set(removed), reverse=True):
+                    spelling = (
+                        spelling[: start - decl.start_byte] + spelling[end - decl.start_byte :]
                     )
+                compact = " ".join(spelling.decode("utf-8", errors="surrogateescape").split())
+                compact = compact.replace("( ", "(").replace(" )", ")").replace(" ,", ",")
+                results.append(
+                    ExternVar(
+                        name=name,
+                        type_str=type_str + " " + compact,
+                        array_suffix="",
+                        is_definition=is_definition,
+                    )
+                )
+                continue
+            if child.type in (
+                "init_declarator",
+                "pointer_declarator",
+                "array_declarator",
+                "identifier",
+                "parenthesized_declarator",
+            ):
+                # ``(*name[N])`` is ``*name[N]``. ``(*name)[N]`` stays a
+                # pointer: the brackets are the pointee, not the object.
+                # ``__cdecl`` is blanked in the grammar, so read it from
+                # the original parentheses before the star count.
+                convention = _grouped_calling_convention(child, src_bytes)
+                decl = _unwrap_grouping(child)
+                if decl.type == "init_declarator":
+                    inner = _find_child(
+                        decl,
+                        "pointer_declarator",
+                        "array_declarator",
+                        "identifier",
+                        "parenthesized_declarator",
+                    )
+                    if inner:
+                        decl = _unwrap_grouping(inner)
+                # ``(*name)[N]`` needs an outer array declarator; a bare
+                # identifier/pointer/init-declarator cannot match, so only
+                # walk the chain when the shape allows it (same for the
+                # ``(*name[N])[M]`` grouped check below).
+                stars = _pointee_array_stars(decl) if decl.type == "array_declarator" else None
+                if stars:
                     name = _variable_name(decl, src_bytes)
                     if name is None:
                         continue
-                    # Remove names from the declarator, leaving its pointer and
-                    # parameter types. Named parameters do not change its type.
-                    removed: list[tuple[int, int]] = []
-                    stack = [decl]
-                    while stack:
-                        part = stack.pop()
-                        if part.type == "identifier" and name == node_text(part, src_bytes):
-                            removed.append((part.start_byte, part.end_byte))
-                        if part.type == "parameter_declaration":
-                            parameter = part.child_by_field_name("declarator")
-                            parameter_name = _variable_name(parameter, src_bytes)
-                            if parameter_name:
-                                pending = [parameter]
-                                while pending:
-                                    parameter_node = pending.pop()
-                                    if (
-                                        parameter_node.type == "identifier"
-                                        and node_text(parameter_node, src_bytes) == parameter_name
-                                    ):
-                                        removed.append(
-                                            (parameter_node.start_byte, parameter_node.end_byte)
-                                        )
-                                    pending.extend(parameter_node.named_children)
-                        stack.extend(part.named_children)
-                    spelling = src_bytes[decl.start_byte : decl.end_byte]
-                    for start, end in sorted(set(removed), reverse=True):
-                        spelling = (
-                            spelling[: start - decl.start_byte] + spelling[end - decl.start_byte :]
-                        )
-                    compact = " ".join(spelling.decode("utf-8", errors="surrogateescape").split())
-                    compact = compact.replace("( ", "(").replace(" )", ")").replace(" ,", ",")
                     results.append(
                         ExternVar(
                             name=name,
-                            type_str=type_str + " " + compact,
+                            type_str=(
+                                f"{type_str} ({convention}{'*' * stars})"
+                                f"{_extract_array_suffix(decl, src_bytes)}"
+                            ),
                             array_suffix="",
                             is_definition=is_definition,
                         )
                     )
                     continue
-                if child.type in (
-                    "init_declarator",
-                    "pointer_declarator",
-                    "array_declarator",
-                    "identifier",
-                    "parenthesized_declarator",
-                ):
-                    # ``(*name[N])`` is ``*name[N]``. ``(*name)[N]`` stays a
-                    # pointer: the brackets are the pointee, not the object.
-                    # ``__cdecl`` is blanked in the grammar, so read it from
-                    # the original parentheses before the star count.
-                    convention = _grouped_calling_convention(child, src_bytes)
-                    decl = _unwrap_grouping(child)
-                    if decl.type == "init_declarator":
-                        inner = _find_child(
-                            decl,
-                            "pointer_declarator",
-                            "array_declarator",
-                            "identifier",
-                            "parenthesized_declarator",
-                        )
-                        if inner:
-                            decl = _unwrap_grouping(inner)
-                    # ``(*name)[N]`` needs an outer array declarator; a bare
-                    # identifier/pointer/init-declarator cannot match, so only
-                    # walk the chain when the shape allows it (same for the
-                    # ``(*name[N])[M]`` grouped check below).
-                    stars = _pointee_array_stars(decl) if decl.type == "array_declarator" else None
-                    if stars:
-                        name = _variable_name(decl, src_bytes)
-                        if name is None:
-                            continue
-                        results.append(
-                            ExternVar(
-                                name=name,
-                                type_str=(
-                                    f"{type_str} ({convention}{'*' * stars})"
-                                    f"{_extract_array_suffix(decl, src_bytes)}"
-                                ),
-                                array_suffix="",
-                                is_definition=is_definition,
-                            )
-                        )
+                # ``(*name[N])[M]`` is N pointers to M elements. The
+                # outer brackets are the pointee, so reading them as
+                # the object's array dropped the pointers.
+                grouped = _pointer_array_to_array(decl) if decl.type == "array_declarator" else None
+                if grouped:
+                    depth, object_array = grouped
+                    name = _variable_name(decl, src_bytes)
+                    if name is None:
                         continue
-                    # ``(*name[N])[M]`` is N pointers to M elements. The
-                    # outer brackets are the pointee, so reading them as
-                    # the object's array dropped the pointers.
-                    grouped = (
-                        _pointer_array_to_array(decl) if decl.type == "array_declarator" else None
-                    )
-                    if grouped:
-                        depth, object_array = grouped
-                        name = _variable_name(decl, src_bytes)
-                        if name is None:
-                            continue
-                        object_suffix = _extract_array_suffix(object_array, src_bytes)
-                        pointee_suffix = _extract_array_suffix(decl, src_bytes)
-                        results.append(
-                            ExternVar(
-                                name=name,
-                                type_str=(
-                                    f"{type_str} ({convention}{'*' * depth}{object_suffix})"
-                                    f"{pointee_suffix}"
-                                ),
-                                array_suffix=object_suffix,
-                                is_definition=is_definition,
-                            )
+                    object_suffix = _extract_array_suffix(object_array, src_bytes)
+                    pointee_suffix = _extract_array_suffix(decl, src_bytes)
+                    results.append(
+                        ExternVar(
+                            name=name,
+                            type_str=(
+                                f"{type_str} ({convention}{'*' * depth}{object_suffix})"
+                                f"{pointee_suffix}"
+                            ),
+                            array_suffix=object_suffix,
+                            is_definition=is_definition,
                         )
-                        continue
-                    ptr_depth = (
-                        _count_pointer_depth(decl) if decl.type == "pointer_declarator" else 0
                     )
+                    continue
+                ptr_depth = _count_pointer_depth(decl) if decl.type == "pointer_declarator" else 0
 
-                    array_suffix = ""
-                    arr_node = decl
-                    while arr_node and arr_node.type == "pointer_declarator":
-                        arr_node = _find_child(arr_node, "pointer_declarator", "array_declarator")
-                    if arr_node and arr_node.type == "array_declarator":
-                        array_suffix = _extract_array_suffix(arr_node, src_bytes)
+                array_suffix = ""
+                arr_node = decl
+                while arr_node and arr_node.type == "pointer_declarator":
+                    arr_node = _find_child(arr_node, "pointer_declarator", "array_declarator")
+                if arr_node and arr_node.type == "array_declarator":
+                    array_suffix = _extract_array_suffix(arr_node, src_bytes)
 
-                    name = find_declarator_name(decl, src_bytes)
-                    if name:
-                        full_type = type_str
-                        if ptr_depth:
-                            full_type += f" {convention}{'*' * ptr_depth}"
-                        if array_suffix:
-                            full_type += array_suffix
-                        results.append(
-                            ExternVar(
-                                name=name,
-                                type_str=full_type,
-                                array_suffix=array_suffix,
-                                is_definition=is_definition,
-                            )
+                name = find_declarator_name(decl, src_bytes)
+                if name:
+                    full_type = type_str
+                    if ptr_depth:
+                        full_type += f" {convention}{'*' * ptr_depth}"
+                    if array_suffix:
+                        full_type += array_suffix
+                    results.append(
+                        ExternVar(
+                            name=name,
+                            type_str=full_type,
+                            array_suffix=array_suffix,
+                            is_definition=is_definition,
                         )
-            for variable in results[first_result:]:
-                variable.line = node.start_point[0] + 1
-                variable.end_line = node.end_point[0] + 1
-                variable.declaration = node_text(node, src_bytes)
+                    )
+        for variable in results[first_result:]:
+            variable.line = node.start_point[0] + 1
+            variable.end_line = node.end_point[0] + 1
+            variable.declaration = node_text(node, src_bytes)
 
     _skip_ext = _EXTERN_WALK_SKIP_TYPES
     _variant_index = 0

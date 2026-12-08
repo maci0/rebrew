@@ -80,12 +80,13 @@ def disasm_signature(
     return {"histogram": mnemonics, "calls": calls, "branches": branches, "size": len(code)}
 
 
-def _hist_count(value: Any) -> float:
-    """One histogram count as ``score_matrix`` reads it: finite and > 0, else 0.0.
+def clean_count(value: Any) -> float:
+    """One signature count as a finite float > 0, or 0.0 when it is not.
 
-    Mirrors ``_clean_count`` in binary similarity (bool/non-finite/negative
-    read as zero, huge int past float range saturates to 0.0 rather than
-    raising), so the scalar lane agrees with the vectorised one.
+    Single reading shared by the scalar lane here and the vectorised
+    ``score_matrix`` in binary similarity: bools, non-finite floats and
+    negative counts read as zero, and a huge int past float range
+    saturates to 0.0 instead of raising ``OverflowError``.
     """
     if isinstance(value, bool):
         return 0.0
@@ -103,12 +104,12 @@ def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
     a 1x1 numpy score matrix per call cost ~60us vs ~4us here (measured),
     and callers score one candidate at a time in loops. Batch callers keep
     the vectorised ``score_matrix`` path in :func:`similarity_scores`.
-    Counts are read via :func:`_hist_count`, matching ``score_matrix``'s
+    Counts are read via :func:`clean_count`, matching ``score_matrix``'s
     cleaning, its per-row max scale (which cancels in the cosine and keeps
     huge counts finite), and its zero-norm -> 0.0 rule.
     """
-    clean_a = {m: c for m, v in hist_a.items() if (c := _hist_count(v)) > 0}
-    clean_b = {m: c for m, v in hist_b.items() if (c := _hist_count(v)) > 0}
+    clean_a = {m: c for m, v in hist_a.items() if (c := clean_count(v)) > 0}
+    clean_b = {m: c for m, v in hist_b.items() if (c := clean_count(v)) > 0}
     if not clean_a or not clean_b:
         return 0.0
     # Scale by each side's max like score_matrix: an unscaled 1e308 count

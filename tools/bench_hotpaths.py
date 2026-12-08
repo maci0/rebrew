@@ -238,6 +238,34 @@ def compare_exit_code(verdicts: Any) -> int:
     return 1 if any(v == "regression" for v in verdict_list) else 0
 
 
+def compare_verdict_for_rows(
+    old: dict[str, Any],
+    new: dict[str, Any],
+    *,
+    cpu_median: str,
+    cpu_samples: str,
+    wall_median: str,
+    wall_samples: str,
+) -> str:
+    """The :func:`compare_verdict` of two saved rows under one runner's key names.
+
+    Each perf10 runner stores its samples under its own keys (seconds,
+    ``_seconds`` suffixes, or nested ``cpu_ns`` dicts the caller flattens
+    before calling); the unpacking into medians/samples is identical, so
+    it lives here once instead of five drifted copies.
+    """
+    return compare_verdict(
+        old[cpu_median],
+        old[cpu_samples],
+        new[cpu_median],
+        new[cpu_samples],
+        old_wall_median=old[wall_median],
+        old_wall_samples=old[wall_samples],
+        new_wall_median=new[wall_median],
+        new_wall_samples=new[wall_samples],
+    )
+
+
 # Probed once: ``resource`` exists on POSIX, not on Windows. A missing
 # counter must not read as a measured zero-child run beside reports
 # claiming the same clock, so the fallback warns once (to stderr, keeping

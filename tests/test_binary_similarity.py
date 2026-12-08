@@ -439,7 +439,7 @@ class TestAggregateSimilarity:
         separately: row blocking at ``_SCORE_BLOCK_CELLS`` cells and the
         ``_count_agreement`` distinct-pair gather at
         ``_COUNT_TABLE_MIN_CELLS`` cells.  A 120x100 matrix crosses both
-        splits, and its first rows carry the counts ``_clean_count``
+        splits, and its first rows carry the counts ``clean_count``
         zeroes (huge int past float range, inf/nan, bool, negative) in
         both histogram and call/branch lanes, so a drift in cleaning,
         scaling, blocking or the gather that only shows past a split
@@ -450,12 +450,11 @@ class TestAggregateSimilarity:
 
         import numpy as np
 
-        from rebrew.binary.similarity import _clean_count
-        from rebrew.compare.similar import _ratio
+        from rebrew.compare.similar import _ratio, clean_count
 
         def scalar(sa: dict, sb: dict) -> float:
-            ha = {m: _clean_count(c) for m, c in sa["histogram"].items()}
-            hb = {m: _clean_count(c) for m, c in sb["histogram"].items()}
+            ha = {m: clean_count(c) for m, c in sa["histogram"].items()}
+            hb = {m: clean_count(c) for m, c in sb["histogram"].items()}
             for hist in (ha, hb):
                 if hist:
                     scale = max(hist.values())
@@ -469,8 +468,8 @@ class TestAggregateSimilarity:
             cos = min(1.0, max(0.0, cos))
             raw = (
                 0.6 * cos * 100.0
-                + 0.2 * _ratio(_clean_count(sa["calls"]), _clean_count(sb["calls"])) * 100.0
-                + 0.2 * _ratio(_clean_count(sa["branches"]), _clean_count(sb["branches"])) * 100.0
+                + 0.2 * _ratio(clean_count(sa["calls"]), clean_count(sb["calls"])) * 100.0
+                + 0.2 * _ratio(clean_count(sa["branches"]), clean_count(sb["branches"])) * 100.0
             )
             return math.floor(round(raw * 1_000_000, 6)) / 1_000_000
 
