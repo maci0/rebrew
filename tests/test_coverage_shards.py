@@ -380,6 +380,42 @@ def test_recorded_weights_drop_nonfinite_and_negative_times(
     assert "dropped 3 testcase(s) in junit-0.xml" in err
 
 
+def test_recorded_weights_ignore_stale_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A balancing record older than TIMING_MAX_AGE_S measured a suite
+    # that has since changed: it must read as no reuse (named on
+    # stderr, size fallback), never as a fresh balance. CI uploads
+    # expire at 14 days; a local build/coverage record does not, so
+    # the bound lives here.
+    import os
+    import time
+
+    from tools.coverage_shards import TIMING_MAX_AGE_S
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    stale = tmp_path / "junit-0.xml"
+    stale.write_text(
+        '<testsuites><testsuite><testcase classname="tests.test_alpha" '
+        'name="test_a" time="600"/></testsuite></testsuites>',
+        encoding="utf-8",
+    )
+    old = time.time() - TIMING_MAX_AGE_S - 86400
+    os.utime(stale, (old, old))
+    weights = recorded_weights(tmp_path, tmp_path)
+    assert weights == {}
+    assert "stale junit-0.xml" in capsys.readouterr().err
+    # A fresh record beside it still balances.
+    (tmp_path / "junit-1.xml").write_text(
+        '<testsuites><testsuite><testcase classname="tests.test_alpha" '
+        'name="test_a" time="3"/></testsuite></testsuites>',
+        encoding="utf-8",
+    )
+    weights = recorded_weights(tmp_path, tmp_path)
+    assert weights == {tmp_path / "tests" / "test_alpha.py": 3.0}
+
+
 def test_recorded_weights_ignore_unreadable_record(tmp_path: Path) -> None:
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")

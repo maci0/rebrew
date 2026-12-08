@@ -74,6 +74,14 @@ SHARD_TIMEOUT_S = 10 * 60
 #: Bound for the final slipcover merge (seconds of file I/O, no tests).
 MERGE_TIMEOUT_S = 600
 
+#: Maximum age of a balancing record (seconds). CI uploads carry a 14-day
+#: retention, and a local ``build/coverage`` record outlives that; without
+#: a bound a months-old record keeps balancing shards long after the
+#: suite it measured changed, and the gate cannot tell a fresh balance
+#: from a stale one. Older than this reads as no reuse (named on
+#: stderr, size fallback), like an unreadable record.
+TIMING_MAX_AGE_S = 14 * 24 * 60 * 60
+
 
 def _wait_bounded(proc: subprocess.Popen[bytes], timeout: float) -> int:
     """``proc.wait(timeout=...)``; test stand-ins without the kwarg wait bare."""
@@ -255,8 +263,12 @@ def _timing_records(out_dir: Path) -> list[Path]:
 def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     """Per-file seconds summed from the previous run's ``junit-*.xml``.
 
-    A record that cannot be read is named on stderr and contributes
-    nothing: its files then fall back to the median recorded load, not
+    A record older than ``TIMING_MAX_AGE_S`` is stale and contributes
+    nothing (named on stderr, like an unreadable record): reuse must
+    never silently trust a balance measured against a suite that has
+    since changed.  A record that cannot be read is named on stderr
+    and contributes nothing: its files then fall back to the median
+    recorded load, not
     zero.  Classnames resolve through :func:`_resolve_classname`; a case
     whose file cannot be found contributes nothing rather than a guessed
     path, so stale records for deleted files never invent a load.  Cases
@@ -268,6 +280,19 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     """
     weights: dict[Path, float] = {}
     for record in _timing_records(out_dir):
+        try:
+            age_s = time.time() - record.stat().st_mtime
+        except OSError as error:
+            print(f"coverage_shards.py: unreadable {record.name}: {error}", file=sys.stderr)
+            continue
+        if age_s > TIMING_MAX_AGE_S:
+            print(
+                f"coverage_shards.py: stale {record.name}: "
+                f"{age_s / 86400:.1f}d old (limit {TIMING_MAX_AGE_S / 86400:.0f}d);"
+                " ignored, its files fall back to the median load",
+                file=sys.stderr,
+            )
+            continue
         try:
             tree = ET.parse(record)
         except (OSError, ET.ParseError) as error:
