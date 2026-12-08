@@ -19,7 +19,7 @@
       0.066964
     ],
     "object_bytes": 44088,
-    "cc_version": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "cc_version": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
     "flags": [
       "-std=c11",
       "-Wall",
@@ -48,7 +48,7 @@
       0.261802
     ],
     "object_bytes": 48336,
-    "cc_version": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "cc_version": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
     "flags": [
       "-std=c11",
       "-Wall",

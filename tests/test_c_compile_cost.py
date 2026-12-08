@@ -23,6 +23,33 @@ CI_YML = ROOT / ".github" / "workflows" / "ci.yml"
 MAKEFILE = ROOT / "Makefile"
 
 
+def test_pinned_cc_prefers_gcc_over_cc_symlink(monkeypatch: pytest.MonkeyPatch) -> None:
+    # `cc` is a host-default symlink (clang here, gcc in CI): timing
+    # through it makes `make all` refuse the checked-in gcc baseline
+    # before `make doctor` names anything wrong. Pin gcc like the
+    # shipped helper (compiler/unshare.py), cc only as fallback.
+    import shutil
+
+    real_which = shutil.which
+
+    def fake_which(name: str, path: str | None = None) -> str | None:
+        return {"gcc": "/usr/bin/gcc", "cc": "/usr/bin/clang"}.get(name)
+
+    monkeypatch.setattr(shutil, "which", fake_which)
+    assert c_compile_cost.pinned_cc() == "/usr/bin/gcc"
+    monkeypatch.setattr(
+        shutil, "which", lambda name, path=None: "/usr/bin/cc" if name == "cc" else None
+    )
+    assert c_compile_cost.pinned_cc() == "/usr/bin/cc"
+    monkeypatch.setattr(shutil, "which", lambda name, path=None: None)
+    with pytest.raises(SystemExit, match="gcc/cc not on PATH"):
+        c_compile_cost.pinned_cc()
+    monkeypatch.setattr(shutil, "which", real_which)
+    tool = (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
+    assert 'shutil.which("gcc") or shutil.which("cc")' in tool
+    assert '= shutil.which("cc")' not in tool
+
+
 def test_measured_flags_match_shipped_warning_set() -> None:
     # The measured compile must price the compile gates and the
     # shipped helper actually pay: every -W flag in compiler/unshare.py
@@ -236,3 +263,9 @@ class TestCiWiring:
         assert "--check" in recipe
         assert "C_COMPILE_REFRESH" in recipe
         assert "tools/c-compile-baseline.json" in text
+        # The skip probe must accept the compiler the tool times:
+        # `command -v cc` alone skips on a gcc-only host while the
+        # tool would have run, and passes a clang-cc host through to
+        # a refusal the baseline never asked for.
+        assert "command -v gcc" in recipe and "command -v cc" in recipe
+        assert "SKIPPED-c-compile-cost: gcc/cc" in recipe

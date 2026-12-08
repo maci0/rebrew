@@ -172,8 +172,25 @@ def child_cpu_s() -> float:
     return usage.ru_utime + usage.ru_stime
 
 
+def pinned_cc() -> str:
+    """Compiler binary for timing: ``gcc``, falling back to ``cc``.
+
+    ``cc`` is a system-default symlink whose target (gcc here, clang
+    elsewhere) is host layout, not a pin: timing through it silently
+    prices a different compiler than the checked-in baseline on hosts
+    where ``cc`` points at clang, so ``make all`` fails on a correct
+    setup after ``make doctor`` calls the host ready. The shipped
+    helper resolves the same way (``compiler/unshare.py``); the cost
+    gate times that compiler or it times nothing comparable.
+    """
+    cc = shutil.which("gcc") or shutil.which("cc")
+    if cc is None:
+        raise SystemExit("c_compile_cost: gcc/cc not on PATH")
+    return cc
+
+
 def cc_version() -> str:
-    """First ``cc --version`` line, recorded so a baseline names its compiler.
+    """First ``<compiler> --version`` line, so a baseline names its compiler.
 
     Compile cost is a property of the compiler build, not only the source:
     the same tree read below a checked-in baseline under a different
@@ -182,14 +199,12 @@ def cc_version() -> str:
     compiler sank under a faster one headroom). The baseline must
     carry this line and match it.
     """
-    cc = shutil.which("cc")
-    if cc is None:
-        raise SystemExit("c_compile_cost: cc not on PATH")
+    cc = pinned_cc()
     result = subprocess.run([cc, "--version"], capture_output=True, text=True, check=False)
     first = (result.stdout or result.stderr).splitlines()
     version = first[0].strip() if first else ""
     if not version:
-        raise SystemExit("c_compile_cost: cc --version printed nothing")
+        raise SystemExit("c_compile_cost: compiler --version printed nothing")
     return version
 
 
@@ -211,9 +226,7 @@ def cpu_median(row: dict[str, Any]) -> float:
 
 
 def measure(source: Path, mode: str, tmp: Path, *, sample: int = 0) -> dict[str, Any]:
-    cc = shutil.which("cc")
-    if cc is None:
-        raise SystemExit("c_compile_cost: cc not on PATH")
+    cc = pinned_cc()
     pkg = subprocess.run(
         ["pkg-config", "--cflags", "json-c"], capture_output=True, text=True, check=False
     )

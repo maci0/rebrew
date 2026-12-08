@@ -1538,14 +1538,15 @@ c-fast:
 # checks against another baseline file instead.
 # New/removed sources are
 # listed only. Warns and skips without
-# cc/pkg-config/json-c, like the other native gates. `build/` is
+# gcc/cc, pkg-config and json-c, like the other native gates (the tool
+# times gcc, falling back to cc, like the shipped helper). `build/` is
 # gitignored, so a baseline refreshed only there could never be
 # committed and the budget would block nothing.
 C_COMPILE_BASELINE ?= tools/c-compile-baseline.json
 C_COMPILE_REFRESH ?=
 c-compile-cost: warn-resembl ensure-uv
 	@set -eu; \
-	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
+	if { command -v gcc >/dev/null 2>&1 || command -v cc >/dev/null 2>&1; } && command -v pkg-config >/dev/null 2>&1 \
 	    && pkg-config --exists json-c; then \
 	  if [ -n "$(C_COMPILE_REFRESH)" ]; then \
 	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --output "$(or $(C_COMPILE_BASELINE),tools/c-compile-baseline.json)"; \
@@ -1555,7 +1556,7 @@ c-compile-cost: warn-resembl ensure-uv
 	    echo "SKIPPED-c-compile-cost: no baseline and no refresh requested (set C_COMPILE_REFRESH=1)"; \
 	  fi; \
 	else \
-	  echo "SKIPPED-c-compile-cost: cc/pkg-config/json-c not available (see warn-unshare-build; CI installs them)"; \
+	  echo "SKIPPED-c-compile-cost: gcc/cc, pkg-config and json-c not available (see warn-unshare-build; CI installs them)"; \
 	fi
 
 c-unoptimized-check:
