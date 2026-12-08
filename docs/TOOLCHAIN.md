@@ -624,7 +624,8 @@ unshare uses the admitted image filesystem. Only the standalone
 `rebrew.compiler.msvc16`/`rebrew.compiler.tc16` 16-bit DOSBox drivers retain legacy
 sandbox helpers. The Delphi whole-program API requires an image.
 `rebrew toolchain smoke` gates byte-reproducibility for every image-backed
-profile with a golden object hash.
+profile with a golden object hash. The pre-ANSI `msc-3.0` and `msc-4.0`
+compile a K&R form of the smoke source (`kr.c`).
 
 **Source drift is tracked** (`rebrew toolchain check-updates`): every
 GitHub-codeload pin (archaic-msvc, archaic-toolchains, itsmattkc)

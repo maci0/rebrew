@@ -20,7 +20,9 @@ __all__ = [
     "SDE",
     "SMOKE_DPR",
     "SMOKE_GOLDEN",
+    "SMOKE_KR_SOURCE",
     "SMOKE_SOURCE",
+    "SMOKE_SOURCES",
     "SMOKE_TIMEOUT_S",
     "build_failure",
     "declared_target",
@@ -35,6 +37,10 @@ __all__ = [
 #: source + toolchain → the same object, every build).
 SMOKE_SOURCE = "int add(int a, int b) { return a + b; }\n"
 SMOKE_DPR = "program hello;\nbegin\nend.\n"
+#: Pre-ANSI compilers (msc-3.0, msc-4.0) reject a prototype.
+SMOKE_KR_SOURCE = "int add(a, b) int a, b; { return a + b; }\n"
+#: The text each golden entry's source file name gets.
+SMOKE_SOURCES = {"t.c": SMOKE_SOURCE, "kr.c": SMOKE_KR_SOURCE, "hello.dpr": SMOKE_DPR}
 # Fix source mtime for compilers that embed file metadata. Runtime object
 # timestamps are separately masked by each golden entry; VC6's COFF stamp
 # comes from the build clock, as do __DATE__ and __TIME__ expansions.
@@ -120,7 +126,28 @@ SMOKE_GOLDEN: dict[
         "t.c",
         None,
     ),
+    "quickc-1.0": (
+        ["t.c"],
+        "t.OBJ",
+        "fd288b6991919ba0af73cf16705f1e79b5b9e58e066298bb2724fb4877382fda",
+        "t.c",
+        None,
+    ),
+    "quickc-2.0": (
+        ["t.c"],
+        "t.OBJ",
+        "aa7bb0175ae0aa758c9d4d56fe4d0edf4a8943f462594c85c2331aca1a07cc31",
+        "t.c",
+        None,
+    ),
     "quickc-2.50": (
+        ["t.c"],
+        "t.OBJ",
+        "534f38edeeb0a1cc83dd486e53573e49804ce401878f454f362e7a06de4eb150",
+        "t.c",
+        None,
+    ),
+    "quickc-2.51": (
         ["t.c"],
         "t.OBJ",
         "534f38edeeb0a1cc83dd486e53573e49804ce401878f454f362e7a06de4eb150",
@@ -323,6 +350,13 @@ SMOKE_GOLDEN: dict[
         "t.c",
         None,
     ),
+    "borland-1.0": (
+        ["t.c"],
+        "t.OBJ",
+        "6c4e2ff759e967144a0178af43ec308443d460be975e6a22a32da144f2e3d464",
+        "t.c",
+        None,
+    ),
     "borland-2.0-decompme": (
         ["t.c"],
         "t.OBJ",
@@ -337,12 +371,26 @@ SMOKE_GOLDEN: dict[
         "t.c",
         [(50, 54), (60, 61), (213, 218)],
     ),
+    "borland-5.0": (
+        ["-c", "t.c"],
+        "t.obj",
+        "5a31291c14ade6d0f287e33c43e8b68bdfebc2f9d0c70c26a6e66d441b93d842",
+        "t.c",
+        None,
+    ),
     "borland-5.6": (
         ["-c", "t.c"],
         "t.obj",
         "b1875401454ec46636a0cae798f815a55641acfb06284a086ac7f139c4a39f06",
         "t.c",
         None,
+    ),
+    "borland-tcpp-1.0": (
+        ["t.c"],
+        "t.OBJ",
+        "440e370aba41d1e8d7526e241d7b727cc2ccd9401cfc5278b6d1458c81e1e9ba",
+        "t.c",
+        [(49, 53), (59, 60)],
     ),
     "clang-3.9.1": (
         ["-c", "t.c", "-o", "t.o"],
@@ -827,10 +875,24 @@ SMOKE_GOLDEN: dict[
         "t.c",
         None,
     ),
+    "ido-5.3-mipspro6.2-cxx": (
+        ["-c", "t.c", "-o", "t.o"],
+        "t.o",
+        "9a98b169b521b59a8b807d0f69e7acff4634668eac4f0c92591f7897e77ad529",
+        "t.c",
+        None,
+    ),
     "ido-6.0": (
         ["-c", "t.c", "-o", "t.o"],
         "t.o",
         "e0ff0808d960e8a6e958f719065ebc583a8bc2dc8b315efdacf260115cda26be",
+        "t.c",
+        None,
+    ),
+    "ido-6.2": (
+        ["-c", "t.c", "-o", "t.o"],
+        "t.o",
+        "68f26c4d8a179e2b4051797e60f532491a4edf56c6f2a228305ea90059b5fb7c",
         "t.c",
         None,
     ),
@@ -866,6 +928,27 @@ SMOKE_GOLDEN: dict[
         ["-c", "t.c", "-o", "t.o"],
         "t.o",
         "bc6f6c0ba899638cdf4f4a5f7b25df0ae634724bf93f5e70141ebf0d1d146747",
+        "t.c",
+        None,
+    ),
+    "msc-3.0": (
+        ["kr.c"],
+        "kr.OBJ",
+        "3a667c66276464aa4c2676d77dac233ad5278f7f264a330faf42942902ebbeb5",
+        "kr.c",
+        None,
+    ),
+    "msc-4.0": (
+        ["kr.c"],
+        "kr.OBJ",
+        "5cb885efaba1a4e9643811be86128cd94a900ac87d06d5dce2fa62712e1a94e0",
+        "kr.c",
+        None,
+    ),
+    "msc-5.0": (
+        ["t.c"],
+        "t.OBJ",
+        "f0b8dcfd793499b4d6b7afac4743d3b81cd4f35d360e05f6a12165b3a81583c5",
         "t.c",
         None,
     ),

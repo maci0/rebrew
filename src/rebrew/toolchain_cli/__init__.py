@@ -41,13 +41,10 @@ lazy from rebrew.toolchain_cli.smoke import (
     SDE as _SDE,
 )
 lazy from rebrew.toolchain_cli.smoke import (
-    SMOKE_DPR as _SMOKE_DPR,
-)
-lazy from rebrew.toolchain_cli.smoke import (
     SMOKE_GOLDEN as _SMOKE_GOLDEN,
 )
 lazy from rebrew.toolchain_cli.smoke import (
-    SMOKE_SOURCE as _SMOKE_SOURCE,
+    SMOKE_SOURCES as _SMOKE_SOURCES,
 )
 lazy from rebrew.toolchain_cli.smoke import (
     SMOKE_TIMEOUT_S as _SMOKE_TIMEOUT_S,
@@ -746,7 +743,7 @@ def smoke_cmd(
             flags, out_name, golden, src_name, mask = recipe
             obj = workdir / out_name
             obj.unlink(missing_ok=True)
-            src = _SMOKE_SOURCE if src_name == "t.c" else _SMOKE_DPR
+            src = _SMOKE_SOURCES[src_name]
             src_path = workdir / src_name
             src_path.write_text(src, encoding="utf-8", newline="")
             os.utime(src_path, (_SDE, _SDE))

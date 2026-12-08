@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Breaking:** the vendored recompile-toolchains manifest (`src/rebrew/compiler/toolchains.json`) is release 1.20.0 (was 1.19.6): `rebrew.compiler.toolchain_data.TOOLCHAINS_RELEASE` is `1.20.0` and `TOOLCHAINS_MANIFEST_SHA256` is `324690f5568c774939bdb666a429a3cfc1ee307b7a25dc7e5c77763ec0edf328`. `BUILTIN_TOOLCHAINS` gains its 11 new profiles (346, was 335), each with a measured smoke golden: Turbo C 1.0 (`borland-1.0`), Turbo C++ 1.0 (`borland-tcpp-1.0`), Microsoft C 3.0, 4.0 and 5.0 (`msc-3.0`, `msc-4.0`, `msc-5.0`) and QuickC 1.0, 2.0 and 2.51 (`quickc-1.0`, `quickc-2.0`, `quickc-2.51`) for DOS under DOSBox; Borland C++ 5.0 for Win32 under Wine (`borland-5.0`); and the N64 IDO 6.2 static recompile (`ido-6.2`) and IDO 5.3 with the MIPSpro 6.2 C++ front end (`ido-5.3-mipspro6.2-cxx`). `msc-3.0` and `msc-4.0` predate prototypes, so `rebrew toolchain smoke` compiles a K&R form of the smoke source for them (`smoke.SMOKE_KR_SOURCE`, file `kr.c`; `smoke.SMOKE_SOURCES` maps each golden entry's source file name to its text). The release's other row changes (`ido-5.3-cxx` aliases, `variant_of` on the SDCC 4.6.0 ports and `watcom-2.0-20261001-win32`) touch no field the registry carries.
+
 ## [6.117.0] - 2026-12-08
 
 - **Fixed:** a fresh `uv sync` installs again. `uv.lock` now carries one `python-flirt` entry per platform URL, as `uv lock` writes it. The single hand-merged entry pointed its source at the sdist while listing the wheels, so uv read the `.tar.gz` as a wheel and every CI job failed at "Install dependencies".
