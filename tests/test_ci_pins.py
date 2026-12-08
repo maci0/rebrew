@@ -2056,6 +2056,10 @@ class TestCiPins:
             "-fdebug-prefix-map=$(CURDIR)=.",
         ):
             assert knob in recipe, knob
+        # Same usage-text requirement as c-optimized-check: exit 125
+        # alone would pass a helper that never prints usage.
+        assert '"usage: rebrew-unshare"' in recipe
+        assert "helper usage run did not print usage" in recipe
         import yaml
 
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
@@ -4636,6 +4640,11 @@ unshare() {
         assert "env -u CPATH" in recipe
         assert "LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)" in recipe
         assert '[ "$$rc" -eq 125 ]' in recipe
+        # Exit 125 alone is ambiguous (every helper error path exits
+        # 125): the smoke must also require the usage line, so a
+        # helper that exits 125 without printing usage fails here.
+        assert '"usage: rebrew-unshare"' in recipe
+        assert "helper usage run did not print usage" in recipe
         import yaml
 
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
@@ -4661,6 +4670,7 @@ unshare() {
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert "unshare_runner.c" in result.stdout
+        assert "usage: rebrew-unshare" in result.stdout
 
     def test_json_c_headers_are_installed_before_clang_tidy(self) -> None:
         """clang-tidy parses `unshare_runner.c`, which includes `<json-c/json.h>`.

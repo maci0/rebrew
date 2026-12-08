@@ -1131,6 +1131,7 @@ c-optimized-check:
 	      out=$$("$$tmp/runner" 2>&1) && rc=0 || rc=$$?; \
 	      printf '%s\n' "$$out"; \
 	      [ "$$rc" -eq 125 ] || { echo "ERROR: helper usage run exited $$rc, want 125" >&2; exit 1; }; \
+	      case "$$out" in *"usage: rebrew-unshare"*) ;; *) echo "ERROR: helper usage run did not print usage" >&2; exit 1 ;; esac; \
 	    else \
 	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
@@ -1189,6 +1190,7 @@ c-sanitizer-check:
 	      printf '%s\n' "$$out"; \
 	      case "$$out" in *Sanitizer*|*runtime\ error*) echo "ERROR: sanitizer report in helper usage run" >&2; exit 1 ;; esac; \
 	      [ "$$rc" -eq 125 ] || { echo "ERROR: helper usage run exited $$rc, want 125" >&2; exit 1; }; \
+	      case "$$out" in *"usage: rebrew-unshare"*) ;; *) echo "ERROR: helper usage run did not print usage" >&2; exit 1 ;; esac; \
 	    else \
 	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
