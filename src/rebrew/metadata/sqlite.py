@@ -2746,13 +2746,14 @@ def uncarried_backup_references(
         raise MetadataStorageError(f"{config}: cannot read backup references: {exc}") from exc
     # An absolute/parent-relative [project].output_dir puts GA checkpoints
     # outside the bundle; name it (third tuple) only when a ga_runs tree
-    # actually exists there. Default ``output`` is carried.
+    # actually exists there (under *root*, as GA writes it, not the CWD).
+    # Default ``output`` is carried.
     ga_skipped: list[Path] = []
     project_table = raw.get("project")
     output_entry = project_table.get("output_dir") if isinstance(project_table, dict) else None
     if isinstance(output_entry, str) and output_entry.strip():
         base = Path(output_entry.strip())
-        if (base.is_absolute() or ".." in base.parts) and (base / _GA_RUNS_DIR_REL).is_dir():
+        if (base.is_absolute() or ".." in base.parts) and (root / base / _GA_RUNS_DIR_REL).is_dir():
             ga_skipped.append(Path(output_entry.strip()))
     targets = raw.get("targets")
     if not isinstance(targets, dict):

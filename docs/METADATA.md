@@ -336,8 +336,9 @@ save managed state and `rebrew-project.toml` in a verified bundle. Preserve:
 - GA resume state under `<output_dir>/ga_runs/` (default `output/`):
   per-symbol `checkpoints/*.json` and champion sources (`best.c`,
   `<symbol>.best.c`). Losing them restarts a hours-long search from
-  scratch; an absolute or parent-relative `output_dir` is not carried
-  and `rebrew doctor` names it — copy it separately.
+  scratch; an absolute or parent-relative `output_dir` (relative to the
+  project root, from any working directory) is not carried and
+  `rebrew doctor` names it — copy it separately.
 
 The bundle also includes regenerable caches such as `verify_cache.toml`,
 the root and per-target `verify_cache.json` sidecars, name maps, scan roles, extern names,

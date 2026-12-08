@@ -1112,6 +1112,31 @@ class TestBackupReadiness:
         assert "GA output dir" in result.message, result.message
         assert "not carried by the backup bundle" in result.message
 
+    def test_parent_relative_ga_output_dir_resolves_against_the_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # GA writes under root / output_dir, so the check must look there
+        # whatever directory doctor runs from.
+        root = tmp_path / "proj"
+        root.mkdir()
+        (root / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "game"\nshared_dir = ""\noutput_dir = "../out"\n'
+            '[targets.game]\nbinary = "game.exe"\nreversed_dir = "src"\nmodule = "GAME"\n'
+            '[metadata]\nbackend = "toml"\n'
+        )
+        ga_runs = tmp_path / "out" / "ga_runs" / "SYM"
+        ga_runs.mkdir(parents=True)
+        (ga_runs / "best.c").write_text("int x;\n", encoding="utf-8")
+        (root / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        elsewhere = root / "src"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        from rebrew.config import load_config
+
+        result = check_backup_readiness(load_config(root))
+        assert "GA output dir" in result.message, result.message
+        assert "not carried by the backup bundle" in result.message
+
     def test_toml_stores_present_is_ready(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         result = check_backup_readiness(self._cfg(tmp_path))
