@@ -850,3 +850,46 @@ def test_a_retained_split_or_merge_applies(
     reply = json.loads(body)
     assert reply["result"]["dry_run"] is False
     assert "rebrew-functions.toml" in {entry["path"] for entry in reply["files"]}
+
+
+def test_a_retained_split_rerun_on_its_own_result_reports_already_split(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A client repeating a split its snapshot already holds gets ``already_split``."""
+    monkeypatch.setenv("REBREW_RECOMPILE_URL", "http://127.0.0.1:18953")
+    config, request = _retained_refactor(tmp_path, "split")
+    status, body = ops.dispatch(
+        config, "rebrew.retained_source_operation", json.dumps(request).encode()
+    )
+    assert status == 200, body
+    first = json.loads(body)
+    assert "already_split" not in first["result"]
+    files = []
+    for entry in first["files"]:
+        digest = entry["digest"]
+        (tmp_path / "objects" / "objects" / digest).write_bytes(base64.b64decode(entry["content"]))
+        files.append(
+            {
+                "path": entry["path"],
+                "digest": digest,
+                "size": entry["size"],
+                "key": f"objects/{digest}",
+            }
+        )
+    status, body = ops.dispatch(
+        config,
+        "rebrew.retained_source_operation",
+        json.dumps({**request, "files": files}).encode(),
+    )
+    assert status == 200, body
+    rerun = json.loads(body)["result"]
+    assert (rerun["already_split"], rerun["count"], rerun["dry_run"]) == (True, 1, False)
+    assert rerun["files"][0]["retargeted"] == []
+    # A mistyped address on the same snapshot is not a replay of that split.
+    status, body = ops.dispatch(
+        config,
+        "rebrew.retained_source_operation",
+        json.dumps({**request, "files": files, "va": 0x401001}).encode(),
+    )
+    assert status == 400, body
+    assert "No function row for VA 0x00401001" in json.loads(body)["detail"]

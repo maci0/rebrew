@@ -1664,6 +1664,8 @@ class SplitResult(TypedDict):
     count: int
     dry_run: bool
     files: list[SplitFile]
+    #: Present (true) when a rerun found the split already applied and wrote nothing.
+    already_split: NotRequired[bool]
 
 
 class ToleratedInclude(TypedDict):
