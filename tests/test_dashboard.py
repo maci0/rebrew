@@ -3276,6 +3276,42 @@ class TestEncodingNegotiation:
             decode = gzip.decompress if accept == "gzip" else zstd_decompress
             assert decode(mid) == decode(cold) == body
 
+    def test_bootstrap_max_effort_blob_is_cached_by_content(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A repeat cold visit reuses the max-effort blob; a changed body cannot.
+
+        The bootstrap body is rebuilt per request, but until the coverage
+        changes every visitor sends the same bytes, so the brotli-11 pass
+        (~3 ms on a 40-row page) is paid once per body, like the static
+        blobs.  The cache key is the body hash: a changed body must
+        recompress and answer with its own wire bytes, never a stale blob.
+        """
+        import rebrew.coverage.dashboard as dashboard_module
+        from rebrew.compression import precompress
+
+        calls: list[bytes] = []
+        real_precompress = dashboard_module.precompress
+
+        def counting(body: bytes, encoding: object) -> bytes | None:
+            calls.append(body)
+            return real_precompress(body, encoding)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(dashboard_module, "precompress", counting)
+        body = json.dumps({"targets": ["cache-probe"], "pad": "x" * 900}).encode()
+        changed = json.dumps({"targets": ["cache-probe"], "pad": "y" * 900}).encode()
+
+        first, encoding = dashboard_module._maybe_compress(body, "br", cold_start=True)
+        second, _ = dashboard_module._maybe_compress(body, "br", cold_start=True)
+        assert encoding == "br"
+        assert second == first == precompress(body, "br")
+        assert calls == [body]
+
+        other, _ = dashboard_module._maybe_compress(changed, "br", cold_start=True)
+        assert other == precompress(changed, "br")
+        assert other != first
+        assert calls == [body, changed]
+
     @pytest.mark.parametrize("accept", ["gzip", "zstd"])
     def test_bootstrap_stays_inside_its_wire_budget(
         self, dashboard: Dashboard, accept: str

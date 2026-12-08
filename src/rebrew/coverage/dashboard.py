@@ -1585,6 +1585,35 @@ def _compress(body: bytes, encoding: _WireEncoding) -> bytes:
     raise ValueError(f"unknown wire encoding {encoding!r}; expected 'zstd', 'br' or 'gzip'")
 
 
+#: Max-effort bootstrap blobs by (body hash, encoding) with the lock guarding
+#: them.  The cold-start body is rebuilt per request, but it is a 304 on
+#: every repeat load and identical across visitors until the coverage
+#: changes, so caching by content hash makes the max-effort pass build-once
+#: like the static blobs instead of paying brotli-11 (~3 ms on a 40-row
+#: page) on every cold visit.  One entry: the previous body's blobs are
+#: dead weight, and a rebuild is a new hash.  The hash is the key, so a
+#: changed body can never be served under its predecessor's blob.
+_BOOTSTRAP_BLOB_LOCK = threading.Lock()
+_BOOTSTRAP_BLOBS: dict[tuple[str, _WireEncoding], bytes] = {}
+
+
+def _precompress_cached(body: bytes, encoding: _WireEncoding) -> bytes | None:
+    """Max-effort *encoding* of *body*, cached by content hash (see above)."""
+    key_hash = hashlib.sha256(body).hexdigest()
+    with _BOOTSTRAP_BLOB_LOCK:
+        if key_hash != next(iter(_BOOTSTRAP_BLOBS), ("", encoding))[0]:
+            _BOOTSTRAP_BLOBS.clear()
+        hit = _BOOTSTRAP_BLOBS.get((key_hash, encoding))
+    if hit is not None:
+        return hit if hit else None
+    compressed = precompress(body, encoding)
+    with _BOOTSTRAP_BLOB_LOCK:
+        if key_hash != next(iter(_BOOTSTRAP_BLOBS), ("", encoding))[0]:
+            _BOOTSTRAP_BLOBS.clear()
+        _BOOTSTRAP_BLOBS[(key_hash, encoding)] = compressed or b""
+    return compressed
+
+
 def _maybe_compress(
     body: bytes, accept_encoding: str, *, cold_start: bool = False
 ) -> tuple[bytes, _WireEncoding | None]:
@@ -1599,7 +1628,7 @@ def _maybe_compress(
     if encoding is None:
         return body, None
     if cold_start:
-        compressed = precompress(body, encoding)
+        compressed = _precompress_cached(body, encoding)
         return (body, None) if compressed is None else (compressed, encoding)
     compressed = _compress(body, encoding)
     if len(compressed) >= len(body):
