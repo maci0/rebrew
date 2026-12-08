@@ -22,6 +22,18 @@ from rebrew.config import ConfigWarning, ProjectConfig
 CC = b"\xcc"
 
 
+def _fake_run_factory(captured: dict[str, Any]):
+    mini_obj = (Path(__file__).parent / "fixtures" / "mini.obj").read_bytes()
+
+    def _fake_run(cmd, **kw):
+        captured["cmd"] = cmd
+        cwd = Path(kw.get("cwd", "."))
+        (cwd / "cand.obj").write_bytes(mini_obj)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    return _fake_run
+
+
 def _image_built(profile: str) -> bool:
     """True when the profile's docker image is built locally (the tests below
     run real compiles through the image)."""
@@ -388,17 +400,9 @@ class TestDefinesCompile:
         from rebrew.matcher.compiler import build_candidate_obj_only
 
         captured: dict[str, list[str]] = {}
-        mini_obj = (Path(__file__).parent / "fixtures" / "mini.obj").read_bytes()
-
-        def _fake_run(cmd, **kw):
-            captured["cmd"] = cmd
-            import pathlib
-
-            cwd = pathlib.Path(kw.get("cwd", "."))
-            (cwd / "cand.obj").write_bytes(mini_obj)
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-        monkeypatch.setattr("rebrew.matcher.compiler.run_process_group", _fake_run)
+        monkeypatch.setattr(
+            "rebrew.matcher.compiler.run_process_group", _fake_run_factory(captured)
+        )
 
         cfg = SimpleNamespace(defines=["V2"], root=tmp_path)
         build_candidate_obj_only(
@@ -710,17 +714,9 @@ class TestSharedLibraryHeaderCoverage:
         from rebrew.matcher.compiler import build_candidate_obj_only
 
         captured: dict[str, list[str]] = {}
-        mini_obj = (Path(__file__).parent / "fixtures" / "mini.obj").read_bytes()
-
-        def _fake_run(cmd, **kw):
-            captured["cmd"] = cmd
-            import pathlib
-
-            cwd = pathlib.Path(kw.get("cwd", "."))
-            (cwd / "cand.obj").write_bytes(mini_obj)
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-        monkeypatch.setattr("rebrew.matcher.compiler.run_process_group", _fake_run)
+        monkeypatch.setattr(
+            "rebrew.matcher.compiler.run_process_group", _fake_run_factory(captured)
+        )
 
         shared = tmp_path / "src" / "shared"
         shared.mkdir(parents=True)

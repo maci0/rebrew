@@ -30,6 +30,29 @@ def _assert_pure_c(text: str) -> None:
         assert token not in text
 
 
+def _cfg_with_function_list(tmp_path: Path) -> SimpleNamespace:
+    import json as _json
+
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(exist_ok=True)
+    (src_dir / "function_structure.json").write_text(
+        _json.dumps([{"va": 0x10001000, "size": 42, "name": "fcn.10001000"}]),
+        encoding="utf-8",
+    )
+    (tmp_path / "game.dll").write_bytes(b"\x00" * 256)
+    return SimpleNamespace(
+        root=tmp_path,
+        reversed_dir=src_dir,
+        metadata_dir=tmp_path,
+        module="GAME",
+        source_ext=".c",
+        target_binary=tmp_path / "game.dll",
+        iat_thunks=set(),
+        dll_exports={},
+        library_modules=set(),
+    )
+
+
 # -------------------------------------------------------------------------
 # generate_test_command
 # -------------------------------------------------------------------------
@@ -469,27 +492,7 @@ class TestGenerateAnnotationBlock:
 class TestSkeletonListFallback:
     """single-VA mode falls back to the function list when Ghidra lacks the VA."""
 
-    def _cfg(self, tmp_path: Path) -> SimpleNamespace:
-        src_dir = tmp_path / "src"
-        src_dir.mkdir(exist_ok=True)
-        import json as _json
-
-        (src_dir / "function_structure.json").write_text(
-            _json.dumps([{"va": 0x10001000, "size": 42, "name": "fcn.10001000"}]),
-            encoding="utf-8",
-        )
-        (tmp_path / "game.dll").write_bytes(b"\x00" * 256)
-        return SimpleNamespace(
-            root=tmp_path,
-            reversed_dir=src_dir,
-            metadata_dir=tmp_path,
-            module="GAME",
-            source_ext=".c",
-            target_binary=tmp_path / "game.dll",
-            iat_thunks=set(),
-            dll_exports={},
-            library_modules=set(),
-        )
+    _cfg = staticmethod(_cfg_with_function_list)
 
     def test_single_va_generates_from_list_size(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -536,27 +539,7 @@ class TestSkeletonListFallback:
 
 
 class TestSkeletonMetadataSize:
-    def _cfg(self, tmp_path: Path) -> SimpleNamespace:
-        src = tmp_path / "src"
-        src.mkdir(exist_ok=True)
-        import json as _json
-
-        (src / "function_structure.json").write_text(
-            _json.dumps([{"va": 0x10001000, "size": 42, "name": "fcn.10001000"}]),
-            encoding="utf-8",
-        )
-        (tmp_path / "game.dll").write_bytes(b"\x00" * 256)
-        return SimpleNamespace(
-            root=tmp_path,
-            reversed_dir=src,
-            metadata_dir=tmp_path,
-            module="GAME",
-            source_ext=".c",
-            target_binary=tmp_path / "game.dll",
-            iat_thunks=set(),
-            dll_exports={},
-            library_modules=set(),
-        )
+    _cfg = staticmethod(_cfg_with_function_list)
 
     def test_single_va_writes_size_metadata(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
