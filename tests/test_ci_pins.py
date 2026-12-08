@@ -3915,7 +3915,13 @@ class TestCiPins:
         # Only CI's pre-commit job installs biome (the lint job never runs
         # it), so every Makefile skip line must name that job as owner.
         assert "CI's pre-commit job installs it" in text
-        assert "dashboard-JS hook skipped; CI installs it" not in text
+        # Presence alone is not the probe: a broken biome on PATH
+        # (wrapper stub, missing runtime) passes ``command -v`` while
+        # the dashboard-JS hook still errors, so warn-biome must run
+        # it and name the broken launcher, like warn-shellcheck.
+        warn_biome = text.split("\nwarn-biome:\n", 1)[1].split("\n\n", 1)[0]
+        assert "biome --version" in warn_biome, "warn-biome must probe a present biome runs"
+        assert "SKIPPED-biome:" in warn_biome and "broken" in warn_biome
         # biome.json selects the includes and rules the hook runs, so a
         # config-only edit must trigger the hook, not slip past it.
         assert "biome\\.json" in hook, "biome hook files must cover biome.json"
@@ -4296,6 +4302,12 @@ unshare() {
         assert "warn-jq" in _makefile_prereqs("test-one")
         warn_jq = text.split("\nwarn-jq:\n", 1)[1].split("\n\n", 1)[0]
         assert "tests/test_ci_pins.py" in warn_jq
+        # Presence alone is not the probe: a broken jq on PATH (wrapper
+        # stub, missing runtime) passes ``command -v`` while the
+        # drift-gate case still cannot run it, so warn-jq must run it
+        # and name the broken launcher, like warn-git.
+        assert "jq --version" in warn_jq, "warn-jq must probe a present jq runs"
+        assert "broken" in warn_jq
         assert "warn-jq" in text.split("\ndoctor:\n", 1)[1].split("\n\n", 1)[0]
         # The warning has to end in something runnable, and the pins live in
         # the CI helper, so the local target wraps it rather than restating

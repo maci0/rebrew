@@ -765,11 +765,17 @@ warn-toolchains:
 	fi
 
 # The dashboard JavaScript hook skips formatting and lint checks when Biome is absent.
+# A broken binary on PATH passes ``command -v`` while the hook's real run
+# errors, so probe that it runs, like warn-shellcheck.
 warn-biome:
 	@set -eu; \
 	if ! command -v biome >/dev/null 2>&1; then \
 	  echo "SKIPPED-biome: biome not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
 	  echo "CI's pre-commit job installs it, so a clean 'make check' here can still fail after push:"; \
+	  echo "  make biome    # then eval the line it prints"; \
+	elif ! biome --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-biome: biome launcher present but broken (dashboard-JS hook skipped; CI installs it)"; \
+	  echo "CI installs a working biome, so a clean 'make check' here can still fail after push:"; \
 	  echo "  make biome    # then eval the line it prints"; \
 	fi
 
@@ -870,11 +876,16 @@ warn-git:
 # One drift-gate case in tests/test_ci_pins.py skips without jq (CI
 # installs it beside gh); without this preflight a green local run
 # never names that the case skipped. Warn only, like warn-git.
+# A broken binary on PATH passes ``command -v`` while the drift-gate
+# case still cannot run jq, so probe that it runs, like warn-git.
 warn-jq:
 	@set -eu; \
 	if ! command -v jq >/dev/null 2>&1; then \
 	  echo "SKIPPED-jq: jq not on PATH (toolchain drift-gate test skips; tests/test_ci_pins.py)"; \
 	  echo "Install it before running the full suite: apt install jq / pacman -S jq / dnf install jq"; \
+	elif ! jq --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-jq: jq launcher present but broken (toolchain drift-gate test skips; tests/test_ci_pins.py)"; \
+	  echo "Install a working jq before running the full suite: apt install jq / pacman -S jq / dnf install jq"; \
 	fi
 
 # curl downloads the pinned biome/vnu validators (make biome / make vnu).
