@@ -75,6 +75,7 @@ lazy from rebrew.utils import (
     is_safe_c_ident,
     read_source_text,
     resolved_path,
+    sha256_file,
 )
 
 logger = logging.getLogger(__name__)
@@ -1478,12 +1479,7 @@ def check_rename_inputs(cfg: ProjectConfig, plan: RenamePlan) -> None:
             cfg, include_inventories=bool(plan.pending_owners)
         )
         # FileChange.old_text belongs to the old plan; compare those paths to disk too.
-        current.update(
-            {
-                str(c.path.resolve()): hashlib.sha256(c.path.read_bytes()).hexdigest()
-                for c in plan.files
-            }
-        )
+        current.update({str(c.path.resolve()): sha256_file(c.path) for c in plan.files})
     except (OSError, ValueError, RenameError) as exc:
         raise RenameError(f"rename inputs changed; review a new preview ({exc})", files=[]) from exc
     if current != plan.input_hashes:
@@ -2045,9 +2041,7 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
                 raise ValueError("rename linker response discovery changed; review a new preview")
 
     def validate_after() -> None:
-        config_digest = (
-            hashlib.sha256(config_path.read_bytes()).hexdigest() if config_path.is_file() else None
-        )
+        config_digest = sha256_file(config_path) if config_path.is_file() else None
         if config_digest != expected.get(str(config_path)) or path_identity_digest(
             config_path
         ) != expected.get("path-identity:" + str(config_path.absolute())):

@@ -26,7 +26,6 @@ from dataclasses import dataclass
 from typing import Any, Literal
 lazy import atexit
 lazy import contextlib
-lazy import hashlib
 lazy import importlib
 lazy import os
 lazy import shutil
@@ -49,6 +48,7 @@ lazy from rebrew.utils import (
     binary_fingerprint,
     console,
     run_process_group,
+    sha256_file,
     truncate_text,
     untrusted_literal,
 )
@@ -163,7 +163,7 @@ def _re_analysis_key(tool: str) -> str:
     if exe is None:
         return ""
     try:
-        digest = hashlib.sha256(Path(exe).read_bytes()).hexdigest()[:16]
+        digest = sha256_file(Path(exe))[:16]
     except OSError:
         return ""
     return digest

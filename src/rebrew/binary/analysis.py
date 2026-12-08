@@ -342,10 +342,8 @@ def is_x86_padding_bytes(raw: bytes | bytearray) -> bool:
     return True
 
 
-def resolve_capstone(value: str | int) -> int:
-    """Resolve a capstone constant-name string ("CS_MODE_32") or int to an int."""
-    if isinstance(value, int):
-        return value
+@lru_cache(maxsize=128)
+def _resolve_capstone_name(value: str) -> int:
     try:
         return int(getattr(capstone, value))
     except AttributeError, TypeError:
@@ -353,6 +351,13 @@ def resolve_capstone(value: str | int) -> int:
         from rebrew.utils import parse_int_literal
 
         return parse_int_literal(value)
+
+
+def resolve_capstone(value: str | int) -> int:
+    """Resolve a capstone constant-name string ("CS_MODE_32") or int to an int."""
+    if isinstance(value, int):
+        return value
+    return _resolve_capstone_name(value)
 
 
 def disasm_insns(

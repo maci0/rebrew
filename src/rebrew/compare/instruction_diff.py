@@ -12,6 +12,7 @@ holding relocation fields names their symbols.
 
 from __future__ import annotations
 
+import bisect
 import functools
 import re
 from typing import Any
@@ -230,11 +231,13 @@ def instruction_diff(
 
     rebuilt_listing = listing(right, right_spans)
     named = sorted((offset, name) for offset, name in (reloc_symbols or {}).items() if name)
+    named_offsets = [offset for offset, _name in named]
     for insn, entry in zip(right, rebuilt_listing, strict=True):
         start = insn.va - va
-        symbols = [name for offset, name in named if start <= offset < start + insn.size]
-        if symbols:
-            entry["symbols"] = symbols
+        lo = bisect.bisect_left(named_offsets, start)
+        hi = bisect.bisect_left(named_offsets, start + insn.size, lo=lo)
+        if lo < hi:
+            entry["symbols"] = [name for _offset, name in named[lo:hi]]
 
     return {
         "max_bytes": MAX_BYTES,

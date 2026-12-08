@@ -27,6 +27,9 @@ class _CaptureRefusal(ValueError):
 
 _REGISTRY_FILE = "rebrew-functions.toml"
 
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+_HEX32_RE = re.compile(r"[0-9a-f]{32}")
+
 
 def _valid_path(path: str) -> bool:
     from rebrew.utils import portable_path_parts
@@ -97,7 +100,7 @@ def _validate_manifest(req: Any) -> None:
                 or type(item["size"]) is not int
                 or (item["path"], item["digest"], item["size"])
                 != (entry.path, entry.digest, entry.size)
-                or not re.fullmatch(r"[0-9a-f]{64}", entry.digest)
+                or not _SHA256_HEX_RE.fullmatch(entry.digest)
                 or not 0 <= entry.size <= 1024 * 1024
                 or not _valid_path(entry.path)
                 or entry.path <= previous
@@ -139,7 +142,7 @@ def _capture_metadata(value: Any, version: int) -> dict[str, Any]:
             or set(files[0]) != {"path", "sha256"}
             or files[0]["path"] != DATABASE_FILENAME
             or type(files[0]["sha256"]) is not str
-            or not re.fullmatch(r"[0-9a-f]{64}", files[0]["sha256"])
+            or not _SHA256_HEX_RE.fullmatch(files[0]["sha256"])
         ):
             raise _CaptureRefusal("invalid capture metadata")
         canonical: dict[str, Any] = {"files": [dict(files[0])]}
@@ -149,7 +152,7 @@ def _capture_metadata(value: Any, version: int) -> dict[str, Any]:
         or value["backend"] != "sqlite"
         or value["path"] != DATABASE_FILENAME
         or type(value["migration_input_digest"]) is not str
-        or not re.fullmatch(r"[0-9a-f]{64}", value["migration_input_digest"])
+        or not _SHA256_HEX_RE.fullmatch(value["migration_input_digest"])
     ):
         raise _CaptureRefusal("invalid capture metadata")
     else:
@@ -173,7 +176,7 @@ def _capture_metadata(value: Any, version: int) -> dict[str, Any]:
                 item["path"].rsplit("/", 1)[-1] not in managed_metadata_filenames()
                 and item["path"] != STATE_PATH
             )
-            or not re.fullmatch(r"[0-9a-f]{64}", item["logical_sha256"])
+            or not _SHA256_HEX_RE.fullmatch(item["logical_sha256"])
         ):
             raise _CaptureRefusal("invalid capture metadata document")
         previous = item["path"].encode("utf-8")
@@ -220,7 +223,7 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
             # One stub per discovered function: the bound rebrew's own capture
             # (``ops.capture_fresh_analysis``) and the backend store use.
             or not 1 <= len(capture["entries"]) <= ops.MAX_READSET_FILES
-            or not re.fullmatch(r"[0-9a-f]{32}", req.generation)
+            or not _HEX32_RE.fullmatch(req.generation)
         ):
             raise _CaptureRefusal("invalid capture")
         ordered: list[dict[str, Any]] = []
@@ -272,7 +275,7 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
                     role not in ("source", "analysis")
                     or not key
                     or size > ops.MAX_READSET_FILE_BYTES
-                    or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                    or not _SHA256_HEX_RE.fullmatch(digest)
                 ):
                     raise _CaptureRefusal("invalid file capture")
                 entry = next(refs)

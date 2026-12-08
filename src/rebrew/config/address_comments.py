@@ -35,6 +35,7 @@ lazy from rebrew.utils import (
     path_is_relative_to,
     preset_module_key,
     resolved_path,
+    sha256_file,
 )
 
 ADDRESS_COMMENT_BODY_MAX_CHARS = 4096
@@ -231,10 +232,8 @@ def project_toml(path: Path) -> dict[str, Any]:
 
 def _content_hash(path: Path) -> str | None:
     """Content digest for a racily-clean stamp, or ``None`` when unreadable."""
-    import hashlib
-
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return sha256_file(path)
     except OSError:
         return None
 

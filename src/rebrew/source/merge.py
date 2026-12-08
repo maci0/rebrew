@@ -68,6 +68,7 @@ lazy from rebrew.utils import (
     read_source_text,
     rel_display_path,
     resolved_path,
+    sha256_file,
     source_newline,
     split_source_lines,
     strip_comment_blocks,
@@ -1876,7 +1877,7 @@ def _merge_definitions(
                     digest = (
                         metadata_store(resolved).digest()
                         if resolved.name in managed_metadata_filenames()
-                        else hashlib.sha256(resolved.read_bytes()).hexdigest()
+                        else sha256_file(resolved)
                         if resolved.is_file()
                         else None
                     )

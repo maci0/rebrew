@@ -68,8 +68,12 @@ class UnshareError(RebrewError, RuntimeError):
 @lru_cache(maxsize=1)
 def backend_identity() -> str:
     """Identify the native setup code and Python profile builder in cache keys."""
-    digest = hashlib.sha256(_SOURCE.read_bytes() + Path(__file__).read_bytes()).hexdigest()
-    return f"experimental-unshare-{_CACHE_ABI}-{digest}"
+    hasher = hashlib.sha256()
+    for path in (_SOURCE, Path(__file__)):
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(65536), b""):
+                hasher.update(chunk)
+    return f"experimental-unshare-{_CACHE_ABI}-{hasher.hexdigest()}"
 
 
 def _cache_root() -> Path:

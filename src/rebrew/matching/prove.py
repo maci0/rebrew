@@ -361,6 +361,9 @@ _ARG_KEY_RE = re.compile(r"arg(\d+)$")
 _STDCALL_SYMBOL_RE = re.compile(r"^_[^@]+@(\d{1,5})$")
 _MAX_STDCALL_ARG_BYTES = 0xFFFF
 
+_FIXED_WIDTH_INT_RE = re.compile(r"(u?)int(8|16|32|64)_t")
+_SCOPED_NAME_RE = re.compile(r"(?:[A-Za-z_]\w*::)+")
+
 
 def _extract_func_declarator(declarator: Any) -> tuple[Any | None, bool]:
     """Walk *declarator* to find the function's own ``function_declarator``.
@@ -441,7 +444,7 @@ def _integer_type(text: str) -> _Scalar:
         raise ValueError("plain char signedness depends on compiler flags")
     if text and base in widths:
         return _Scalar(widths[base], not unsigned)
-    fixed = re.fullmatch(r"(u?)int(8|16|32|64)_t", text)
+    fixed = _FIXED_WIDTH_INT_RE.fullmatch(text)
     if fixed:
         return _Scalar(int(fixed[2]), not fixed[1])
     if text in ("size_t", "uintptr_t", "ptrdiff_t", "intptr_t"):
@@ -486,7 +489,7 @@ def _proof_signature(proto: str) -> _Signature:
     # The C parser recovers a C++ qualified name as an ERROR before the declarator.
     errors = [c for c in stmt.named_children if c.type == "ERROR"]
     scoped = len(errors) == 1 and bool(
-        re.fullmatch(r"(?:[A-Za-z_]\w*::)+", node_text(errors[0], masked_bytes))
+        _SCOPED_NAME_RE.fullmatch(node_text(errors[0], masked_bytes))
     )
     if (stmt.has_error and not scoped) or param_list.has_error:
         raise ValueError("malformed function prototype")
