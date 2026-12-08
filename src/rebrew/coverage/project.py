@@ -7,6 +7,7 @@ Unchanged inputs reuse the same view; a failed target does not hide healthy ones
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from collections import OrderedDict
@@ -14,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 lazy import hashlib
 lazy import time
-lazy from collections.abc import Mapping
+lazy from collections.abc import Generator, Mapping
 lazy from pathlib import Path
 lazy from types import MappingProxyType
 
@@ -96,8 +97,23 @@ _MAX_PROJECTS = 4
 _POLL_INTERVAL = 0.25
 
 
+_META_INPUTS_TLS = threading.local()
+
+
+@contextlib.contextmanager
+def _meta_inputs_scope() -> Generator[None]:
+    """Memoize ``metadata_inputs(meta_dir)`` within one coverage poll on this thread."""
+    prev = getattr(_META_INPUTS_TLS, "cache", None)
+    _META_INPUTS_TLS.cache = {}
+    try:
+        yield
+    finally:
+        _META_INPUTS_TLS.cache = prev
+
+
 def coverage_inputs(
-    cfg: ProjectConfig, scans: dict[Path, tuple[Path, ...]] | None = None
+    cfg: ProjectConfig,
+    scans: dict[Path, tuple[Path, ...]] | None = None,
 ) -> Fingerprint:
     """Stat-identity tuples for every file the coverage frame reads.
 
@@ -126,7 +142,16 @@ def coverage_inputs(
         # A matching legacy cache can be read before the first isolated write.
         cfg.root / ".rebrew" / CACHE_FILENAME,
     }
-    paths.update(metadata_inputs(cfg.metadata_dir))
+    meta_dir = cfg.metadata_dir
+    meta_cache: dict[Path, tuple[Path, ...]] | None = getattr(_META_INPUTS_TLS, "cache", None)
+    if meta_cache is not None:
+        cached_meta = meta_cache.get(meta_dir)
+        if cached_meta is None:
+            cached_meta = tuple(metadata_inputs(meta_dir))
+            meta_cache[meta_dir] = cached_meta
+        paths.update(cached_meta)
+    else:
+        paths.update(metadata_inputs(meta_dir))
     paths.update(ownership_inputs(cfg))
     roots = {cfg.reversed_dir}
     if cfg.shared_dir is not None:
@@ -182,16 +207,22 @@ def _configs(root: Path) -> tuple[dict[str, ProjectConfig], dict[str, str]]:
     return configs, failures
 
 
-def _target_view(cfg: ProjectConfig, old: _Target | None, trusted: Any = None) -> _Target:
+def _target_view(
+    cfg: ProjectConfig,
+    old: _Target | None,
+    trusted: Any = None,
+    *,
+    scans: dict[Path, tuple[Path, ...]] | None = None,
+) -> _Target:
     # Never publish a frame assembled across an input change. One retry covers
     # an ordinary atomic metadata replacement; a busy writer stays explicit.
-    for _attempt in range(2):
-        before = _inputs(cfg)
+    for attempt in range(2):
         cfg = load_config(cfg.root, target=cfg.target_name)
         if not cfg.target_binary.is_file():
             raise ProjectCoverageError(
                 f"{cfg.target_name}: target binary missing: {cfg.target_binary}"
             )
+        before = _inputs(cfg, scans if attempt == 0 else None)
         # Validate once and hand the parse to the catalog build, which
         # otherwise re-parses for text_size and again for the grid.
         bin_info = load_binary(cfg.target_binary)
@@ -277,56 +308,58 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
         failures = dict(state.failures)
         refused = set(state.refused)
         scans: dict[Path, tuple[Path, ...]] = {}
-        for target in sorted(state.configs.keys() | state.failures.keys()):
-            cfg = state.configs.get(target)
-            old = state.targets.get(target)
-            try:
-                fingerprint = _inputs(cfg, scans) if cfg is not None else None
-                if old is not None and old.fingerprint == fingerprint:
+        with _meta_inputs_scope():
+            for target in sorted(state.configs.keys() | state.failures.keys()):
+                cfg = state.configs.get(target)
+                old = state.targets.get(target)
+                try:
+                    fingerprint = _inputs(cfg, scans) if cfg is not None else None
+                    if old is not None and old.fingerprint == fingerprint:
+                        failures.pop(target, None)
+                        refused.discard(target)
+                        continue
+                    if cfg is None:
+                        cfg = load_config(root, target=target)
+                    state.configs[target] = cfg
+                    current = _target_view(cfg, old, scans=scans)
+                    state.targets[target] = current
                     failures.pop(target, None)
                     refused.discard(target)
-                    continue
-                if cfg is None:
-                    cfg = load_config(root, target=target)
-                state.configs[target] = cfg
-                current = _target_view(cfg, old)
-                state.targets[target] = current
-                failures.pop(target, None)
-                refused.discard(target)
-                changed = True
-            except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
-                is_new_failure = target in state.targets or failures.get(target) != str(exc)
-                if is_new_failure:
                     changed = True
-                state.targets.pop(target, None)
-                failures[target] = str(exc)
-                if isinstance(exc, SourceRefusal):
-                    refused.add(target)
-                else:
-                    refused.discard(target)
-                # Log on transition only: a broken target is retried every
-                # poll, and the wire payload withholds the reason on a
-                # non-loopback bind ("inspect the server log"), so the log
-                # must carry the detail — but not at poll rate.
-                if is_new_failure:
-                    log.warning("coverage_project: target %s failed: %s", target, exc)
+                except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
+                    is_new_failure = target in state.targets or failures.get(target) != str(exc)
+                    if is_new_failure:
+                        changed = True
+                    state.targets.pop(target, None)
+                    failures[target] = str(exc)
+                    if isinstance(exc, SourceRefusal):
+                        refused.add(target)
+                    else:
+                        refused.discard(target)
+                    # Log on transition only: a broken target is retried every
+                    # poll, and the wire payload withholds the reason on a
+                    # non-loopback bind ("inspect the server log"), so the log
+                    # must carry the detail — but not at poll rate.
+                    if is_new_failure:
+                        log.warning("coverage_project: target %s failed: %s", target, exc)
         # A shared input can change after an earlier target finished. Validate
         # the complete project frame before publishing any successful target.
         if changed:
             final_scans: dict[Path, tuple[Path, ...]] = {}
-            for target, item in list(state.targets.items()):
-                try:
-                    if item.fingerprint == _inputs(state.configs[target], final_scans):
-                        continue
-                    reason = f"{target}: inputs changed while project coverage was being read"
-                except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
-                    reason = str(exc)
-                if target not in failures or failures[target] != reason:
-                    log.warning("coverage_project: target %s failed: %s", target, reason)
-                state.targets.pop(target)
-                failures[target] = reason
-                refused.discard(target)
-                changed = True
+            with _meta_inputs_scope():
+                for target, item in list(state.targets.items()):
+                    try:
+                        if item.fingerprint == _inputs(state.configs[target], final_scans):
+                            continue
+                        reason = f"{target}: inputs changed while project coverage was being read"
+                    except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
+                        reason = str(exc)
+                    if target not in failures or failures[target] != reason:
+                        log.warning("coverage_project: target %s failed: %s", target, reason)
+                    state.targets.pop(target, None)
+                    failures[target] = reason
+                    refused.discard(target)
+                    changed = True
         if failures != state.failures:
             changed = True
         state.failures = failures

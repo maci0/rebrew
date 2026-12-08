@@ -1562,21 +1562,18 @@ def _local_type_names(cfg: ProjectConfig, *, files: list[Path] | None = None) ->
 
     *files* is an already-built :func:`_definition_files` list.
     """
-    from rebrew.c_syntax.struct_parser import (
-        extract_enums_from_file,
-        extract_structs_from_file,
-        extract_type_definitions,
-    )
+    from rebrew.c_syntax.struct_parser import extract_type_blocks
     from rebrew.c_syntax.types import parse_structs
 
     names: set[str] = set()
     for path in files if files is not None else _definition_files(cfg):
         try:
-            for text in extract_structs_from_file(path):
+            structs, typedefs, enums = extract_type_blocks(path)
+            for text in structs:
                 names.update(parse_structs(text))
-            for text in extract_enums_from_file(path):
+            for text in enums:
                 names.update(_declared_type_names(text))
-            for text in extract_type_definitions(path):
+            for text in typedefs:
                 names.update(_declared_type_names(text))
         except OSError as exc:
             log.warning(
@@ -1747,6 +1744,7 @@ def import_type_definitions(
         from rebrew.utils import atomic_write_text, read_source_text
 
         edits: dict[Path, tuple[str, str]] = {}
+        file_texts: dict[Path, tuple[str, str]] = {}
         for name in sorted(update_names):
             definition = _definition_text(name, definitions[name])
             if not _definition_is_valid(definition, name, definitions[name]):
@@ -1754,8 +1752,19 @@ def import_type_definitions(
                 continue
             candidates: list[tuple[Path, str, str]] = []
             for path in files:
+                cached_entry = edits.get(path)
+                if cached_entry is None:
+                    cached_entry = file_texts.get(path)
+                    if cached_entry is None:
+                        try:
+                            cached_entry = read_source_text(path)
+                        except OSError:
+                            continue
+                        file_texts[path] = cached_entry
+                text, encoding = cached_entry
+                if name not in text:
+                    continue
                 try:
-                    text, encoding = edits.get(path) or read_source_text(path)
                     replacement = replace_type_definition(text, name, definition)
                 except ValueError:
                     continue
