@@ -204,8 +204,9 @@ def stage(manifest: Manifest, stage_root: Path) -> Path:
     produced = {p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()}
     if produced != set(manifest.files):
         raise VendorError(f"{manifest.name}: patches must produce exactly the listed files")
+    resolved_target = target.resolve()
     for path in target.rglob("*"):
-        _inside(target.resolve(), path)
+        _inside(resolved_target, path)
 
     return target
 
