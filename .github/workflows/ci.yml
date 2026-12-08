@@ -536,15 +536,30 @@ jobs:
         with:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml', '.python-version') }}
+          # Fall back to the newest prior entry: a config edit misses
+          # the exact key, and the hooks step rebuilds any missing env
+          # on first use, so a stale restore costs a check, not a
+          # trust.  The prefix keeps the fallback on this OS only.
+          restore-keys: |
+            pre-commit-${{ runner.os }}-
       - name: Report pre-commit cache result
         # Name hit/miss in the step log: actions/cache alone leaves a
         # never-hit env cache indistinguishable from a warm restore.
+        # A restore-keys prefix hit reports cache-hit=false yet restores
+        # a tree, so branch on cache-matched-key vs cache-primary-key
+        # like the vnu/biome reports, instead of reading a prefix
+        # restore as a cold miss.
         env:
           CACHE_HIT: ${{ steps.cache-pre-commit.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-pre-commit.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-pre-commit.outputs.cache-primary-key }}
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = "true" ]; then
             echo "CACHE-HIT-pre-commit: restored ~/.cache/pre-commit (exact key)"
+          elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
+            echo "CACHE-PARTIAL-pre-commit: restored via restore-keys prefix (matched key differs from primary)"
+            echo "hooks step rebuilds any missing environment on first use"
           else
             echo "CACHE-MISS-pre-commit: no exact cache entry; hook environments rebuild on first use"
           fi

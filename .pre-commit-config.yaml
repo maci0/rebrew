@@ -148,13 +148,20 @@ repos:
       # `make check` warns locally when missing (warn-biome). biome.json
       # is in the files list too: it selects the includes and linter
       # rules the hook runs, so a config-only edit must trigger it.
+      # The hook checks the whole includes set, not just the staged
+      # files: one dashboard script imports another (dashboard_dom.mjs),
+      # so editing a helper alone leaves its importers unchecked when
+      # only the named files reach `biome check "$@"`. biome.json's
+      # files.includes selects the same set, so named-file selection
+      # only ever checked a subset of the gate.
       - id: biome-check
         name: Biome Check (dashboard JS)
         entry: >-
           bash -c 'command -v biome 2>/dev/null ||
           { echo "SKIPPED-biome: not on PATH (CI installs it)"; exit 0; };
-          exec biome check "$@"' --
+          exec biome check' --
         language: system
+        pass_filenames: false
         files: ^(tests/dashboard_.*\.mjs|biome\.json)$
 
       - id: mypy

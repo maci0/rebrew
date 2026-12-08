@@ -1107,7 +1107,11 @@ class TestCiPins:
                 assert report.get("if") == leg_gate, cache_id
         # Partial restores (restore-keys prefix) must not read as cold
         # misses: the report compares matched vs primary key.
-        for cache_id, label in (("cache-vnu", "vnu"), ("cache-biome", "biome")):
+        for cache_id, label in (
+            ("cache-vnu", "vnu"),
+            ("cache-pre-commit", "pre-commit"),
+            ("cache-biome", "biome"),
+        ):
             job_name = "test" if cache_id == "cache-vnu" else "pre-commit"
             steps = ci["jobs"][job_name]["steps"]
             cache = next(step for step in steps if step.get("id") == cache_id)
@@ -3105,6 +3109,16 @@ class TestCiPins:
         # biome.json selects the includes and rules the hook runs, so a
         # config-only edit must trigger the hook, not slip past it.
         assert "biome\\.json" in hook, "biome hook files must cover biome.json"
+        # The hook must check the whole includes set, not the staged
+        # files alone: dashboard scripts import each other
+        # (dashboard_dom.mjs), so checking only the named file leaves
+        # its importers unchecked on a helper-only edit.
+        assert "pass_filenames: false" in hook, (
+            "biome hook must ignore staged filenames and check the includes set"
+        )
+        assert "exec biome check' --" in hook, (
+            'biome hook must run `biome check` over biome.json includes, not "$@"'
+        )
 
     def test_native_runner_prerequisites_cover_every_python_matrix_entry(self) -> None:
         import yaml
