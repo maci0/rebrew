@@ -154,23 +154,28 @@ def _mask_keep_regions(text: str) -> bytearray:
 
     raw = text.encode("utf-8", errors="surrogateescape")
     # Map byte offsets from tree-sitter back to str character offsets when
-    # non-ASCII characters are present; ASCII fast path is 1:1.
+    # non-ASCII characters are present; ASCII fast path is 1:1.  Only the
+    # per-character byte starts are kept (``len(text)+1`` ints, bisected per
+    # span) instead of a per-byte table paid on every non-ASCII file.
     is_ascii = len(raw) == len(text)
-    byte_to_char: list[int] = []
+    char_starts: list[int] = []
     if not is_ascii:
-        byte_to_char = [0] * (len(raw) + 1)
+        char_starts = [0] * (len(text) + 1)
         bpos = 0
         for ci, ch in enumerate(text):
-            blen = len(ch.encode("utf-8", errors="surrogateescape"))
-            for k in range(blen):
-                byte_to_char[bpos + k] = ci
-            bpos += blen
-        byte_to_char[len(raw)] = len(text)
+            char_starts[ci] = bpos
+            bpos += len(ch.encode("utf-8", errors="surrogateescape"))
+        char_starts[len(text)] = bpos
+
+    def to_char(byte_offset: int) -> int:
+        if is_ascii:
+            return byte_offset
+        index = bisect_right(char_starts, min(byte_offset, len(raw))) - 1
+        return max(index, 0)
 
     mask = bytearray(b"1" * len(text))
     for start, end in (*protected_spans(raw), *msvc_asm_spans(text)):
-        cs = start if is_ascii else byte_to_char[min(start, len(raw))]
-        ce = end if is_ascii else byte_to_char[min(end, len(raw))]
+        cs, ce = to_char(start), to_char(end)
         if cs < ce:
             mask[cs:ce] = b"0" * (ce - cs)
 

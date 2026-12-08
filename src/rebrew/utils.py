@@ -1663,6 +1663,22 @@ def _looks_cp932_nec(text: str) -> bool:
     return _NEC_SPECIAL_RE.search(text) is not None
 
 
+#: Byte gate for the cp932 decode above: every NEC-special char encodes
+#: with a 0x87-0x9F leader byte, so its absence proves no decode can hit.
+_CP932_NEC_LEADER_RE = re.compile(rb"[\x87-\x9f][\x40-\x7e\x80-\xfc]")
+
+
+def _maybe_cp932_nec(data: bytes) -> str | None:
+    """``"cp932"`` when *data* decodes to an NEC special per :func:`_looks_cp932_nec`, else None."""
+    if _CP932_NEC_LEADER_RE.search(data) is None:
+        return None
+    try:
+        decoded932 = data.decode("cp932")
+    except UnicodeDecodeError:
+        return None
+    return "cp932" if _looks_cp932_nec(decoded932) else None
+
+
 def detect_source_encoding(data: bytes) -> str:
     """Return the encoding *data* is in: UTF-8 when it decodes cleanly,
     otherwise Shift-JIS, else CP1252, else Latin-1.
@@ -1715,12 +1731,9 @@ def detect_source_encoding(data: bytes) -> str:
         if enc == "cp1252":
             # NEC-special bytes only cp932 decodes; a cp932 decode
             # yielding one outranks cp1252 mojibake for the same bytes.
-            try:
-                decoded932 = data.decode("cp932")
-            except UnicodeDecodeError:
-                decoded932 = ""
-            if _looks_cp932_nec(decoded932):
-                return "cp932"
+            nec = _maybe_cp932_nec(data)
+            if nec is not None:
+                return nec
         return enc
     # Only a CP1252 undefined byte (0x81, 0x8D, 0x8F, 0x90, 0x9D) gets here.
     # Latin-1 maps every byte to one code point, so the write-back encodes to

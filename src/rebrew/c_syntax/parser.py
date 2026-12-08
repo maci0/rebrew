@@ -178,6 +178,7 @@ def clear_parse_caches() -> None:
         "function_signatures_memo",
         "function_signatures_by_line_memo",
         "metadata_comment_memo",
+        "protected_spans_memo",
     ):
         memo = getattr(_tls, attr, None)
         if memo is not None:
@@ -1311,20 +1312,38 @@ def protected_spans(source: str | bytes) -> list[tuple[int, int]]:
 
     :raises ImportError: tree-sitter is unavailable.
     """
+    # Native query (as in comment_nodes) instead of a Python walk over every
+    # node: renames/inline-strings call this once per file, so the walk was
+    # ~3x the cached parse alone.  Memoized like mask_msvc_syntax because
+    # successive passes re-ask for the same source.
+    key = source if isinstance(source, str) else None
+    if key is not None:
+        cached: tuple[tuple[int, int], ...] | None = recall_source_value(
+            "protected_spans_memo", key
+        )
+        if cached is not None:
+            return list(cached)
     tree, _data = parse_c_source(source)
-    spans: list[tuple[int, int]] = []
+    from tree_sitter import Query, QueryCursor
 
-    def _walk(node: Any) -> Generator[Any]:
-        if node.type in ("string_literal", "char_literal"):
-            spans.append((int(node.start_byte), int(node.end_byte)))
-        elif node.type in ("preproc_def", "preproc_function_def"):
-            name = node.child_by_field_name("name")
-            if name is not None:
-                spans.append((int(name.start_byte), int(name.end_byte)))
-        yield from node.children
-
-    walk_tree(tree.root_node, _walk)
-    return sorted(spans)
+    query = getattr(_tls, "protected_query", None)
+    if query is None:
+        query = Query(
+            _get_parser()[1],
+            "(string_literal) @lit (char_literal) @lit"
+            " (preproc_def name: (_) @def) (preproc_function_def name: (_) @def)",
+        )
+        _tls.protected_query = query
+    captures = QueryCursor(query).captures(tree.root_node)
+    spans = [
+        (int(node.start_byte), int(node.end_byte))
+        for name in ("lit", "def")
+        for node in captures.get(name, ())
+    ]
+    spans.sort()
+    if key is not None:
+        store_source_value("protected_spans_memo", key, tuple(spans))
+    return spans
 
 
 def _declspec_spans(source: str) -> Iterator[tuple[int, int]]:
