@@ -2916,6 +2916,39 @@ class TestScoringArchitecture:
             res = BuildResult(ok=True, obj_bytes=self._CAND, reloc_offsets={}, fitness=bad)  # type: ignore[arg-type]
             assert ga._compute_fitness(res, f"h-{type(bad).__name__}", "") == sys.float_info.max
 
+    def test_compute_fitness_rechecks_fitness_after_peer_strip(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A peer scorer's stripped shared result still returns its fitness.
+
+        Duplicate sources share one memo ``BuildResult``: the first scorer
+        sets ``fitness`` then strips ``obj_bytes``. A second scorer that
+        read ``fitness is None`` just before must re-check instead of
+        reporting the good candidate as a 1e7 compile error.
+        """
+        from rebrew.matcher.core import BuildResult
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        ga = BinaryMatchingGA(
+            seed_source="int f(void) { return 0; }",
+            target_bytes=self._TARGET,
+            cl_cmd="cl",
+            inc_dir="",
+            cflags="/O2",
+            symbol="_f",
+            out_dir=tmp_path,
+            num_generations=1,
+            pop_size=2,
+            num_jobs=1,
+            cfg=self._cfg(monkeypatch),
+        )
+        stripped = BuildResult(ok=True, obj_bytes=None, reloc_offsets={}, fitness=3.5)
+        assert ga._compute_fitness(stripped, "h-peer-strip", "") == 3.5
+        assert (
+            ga._compute_fitness(BuildResult(ok=False, error_msg="boom"), "h-peer-fail", "")
+            == 10000000.0
+        )
+
     def test_flag_sweep(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.matcher.compiler import flag_sweep
 

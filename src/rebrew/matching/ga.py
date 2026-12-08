@@ -854,6 +854,25 @@ class BinaryMatchingGA:
             return fitness
 
         if not res.ok or res.obj_bytes is None:
+            # A peer scoring this same shared BuildResult (duplicate source
+            # in one generation) sets ``fitness`` then strips ``obj_bytes``:
+            # re-check fitness before reporting a compile error, or a good
+            # candidate reads as a 1e7 failure in that window.
+            peer_fitness = res.fitness
+            if res.ok and peer_fitness is not None:
+                try:
+                    peer_value = float(peer_fitness)
+                except OverflowError:
+                    peer_value = sys.float_info.max if peer_fitness >= 0 else -sys.float_info.max
+                if not math.isfinite(peer_value):
+                    peer_value = (
+                        sys.float_info.max
+                        if peer_value > 0 or math.isnan(peer_value)
+                        else -sys.float_info.max
+                    )
+                with self._memo_lock:
+                    self._lru_put(self._fitness_memo, src_hash, peer_value)
+                return peer_value
             _log(f"[{src_hash[:8]}] Error during compilation/parsing: {res.error_msg}")
             return 10000000.0
         obj_bytes = res.obj_bytes
