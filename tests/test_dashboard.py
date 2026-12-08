@@ -1152,7 +1152,10 @@ class TestHandle:
         # Disabled controls keep a labelled, readable state (WCAG 1.4.3 exception
         # noted, but the label text must not vanish into the pressed ground).
         assert "button:disabled" in html and "#544940" in html
-        assert "prefers-reduced-motion" in body
+        # No transition/animation exists to disable: the reduced-motion
+        # guard was dead bytes on every cold flight.
+        assert "prefers-reduced-motion" not in html
+        assert "transition:" not in html and "animation:" not in html
         # The empty state's clear-search link is an inline button: unpadded its
         # box was the inherited 16px line box, under the 24px target minimum.
         assert ".link-button{background:none;border:none;padding:.3rem 0" in html
@@ -3038,7 +3041,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 10932), ("br", 9730), ("gzip", None)],
+        [("zstd", 10883), ("br", 9690), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -3154,7 +3157,8 @@ class TestEncodingNegotiation:
         from rebrew.coverage.dashboard import _INDEX_HTML
         from rebrew.theme import TOKENS
 
-        assert ":root{color-scheme:light;scroll-behavior:auto}" in _INDEX_HTML
+        assert ":root{color-scheme:light}" in _INDEX_HTML
+        assert "scroll-behavior" not in _INDEX_HTML  # UA default is auto
         assert f"::selection{{background:{TOKENS['accent']};color:{TOKENS['surface']}}}" in (
             _INDEX_HTML
         )

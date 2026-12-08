@@ -156,7 +156,7 @@ class TestReportCli:
         assert "#e2e8f0" not in index
         assert "#64748b" not in index  # no raw Tailwind slate chrome
         assert "text-transform:uppercase" not in index
-        assert "prefers-reduced-motion" in index
+        assert "prefers-reduced-motion" not in index  # nothing animates
         assert "@media print" in index  # print shows every deferred row (1.4.10)
         assert "forced-colors" in index
         assert "text-decoration:underline" in index  # nav links not color-only (1.4.1)

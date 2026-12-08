@@ -1098,7 +1098,7 @@ INDEX_HTML = """<!doctype html>
 <link rel="icon" href="__FAVICON__" type="image/svg+xml" sizes="16x16" fetchpriority="low">
 <style>
   [hidden] { display: none !important; }
-  :root { color-scheme: light; scroll-behavior: auto; }
+  :root { color-scheme: light; }
   html { scroll-padding-top: 5rem; scroll-padding-bottom: 5rem; }
   body { font-family: var(--rb-sans); line-height: var(--rb-leading-body); margin: 1.5rem;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
@@ -1119,7 +1119,7 @@ INDEX_HTML = """<!doctype html>
   h1 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display);
     margin: -1.5rem -1.5rem 1rem; padding: .75rem 1.5rem;
     background: var(--rb-ink); color: var(--rb-surface); }
-  h1 .mark { font-family: var(--rb-display); font-size: var(--rb-size-heading); color: var(--rb-mark); }
+  h1 .mark { font-size: var(--rb-size-heading); color: var(--rb-mark); }
   h2 { font-family: var(--rb-display); font-size: var(--rb-size-heading); letter-spacing: var(--rb-track-display); margin: 1.5rem 0 .5rem; }
   .cards { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0;
     min-height: 4.3rem; }
@@ -1204,9 +1204,6 @@ __STATUS_CSS__
       border: 1px solid CanvasText;
     }
 __STATUS_FORCED__
-  }
-  @media (prefers-reduced-motion: reduce) {
-    * { transition: none !important; animation: none !important; }
   }
   tbody tr { content-visibility: auto; contain-intrinsic-size: auto 2.2rem; }
 </style>
