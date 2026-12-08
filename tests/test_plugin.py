@@ -552,6 +552,54 @@ class TestBuiltinManifest:
 
         assert all(c.panel in Panel.ALL for c in BUILTIN_COMPONENTS)
 
+    def test_domain_app_first_access_composes_once_under_race(self) -> None:
+        """Concurrent first ``<domain>_app`` access must publish one app."""
+        import threading
+
+        from thread_util import join_all
+
+        import rebrew.app.builtins as builtins_mod
+
+        domain = next(
+            name
+            for name in builtins_mod.DOMAIN_COMPONENTS
+            if f"{name}_app" not in builtins_mod.__dict__
+        )
+        attr = f"{domain}_app"
+        original = builtins_mod._domain_app
+        composes: list[str] = []
+
+        def counting(name: str, *, base: Any = None) -> Any:
+            composes.append(name)
+            # Widen the compose window: without single-flight every racer
+            # composes here before any of them can publish.
+            import time
+
+            time.sleep(0.2)
+            return original(name, base=base)
+
+        builtins_mod._domain_app = counting  # type: ignore[misc]
+        seen: list[Any] = []
+        errors: list[BaseException] = []
+
+        def fetch() -> None:
+            try:
+                seen.append(getattr(builtins_mod, attr))
+            except BaseException as exc:  # surfaced by the assertion below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=fetch) for _ in range(4)]
+        try:
+            for thread in threads:
+                thread.start()
+            join_all(threads)
+        finally:
+            builtins_mod._domain_app = original  # type: ignore[misc]
+        assert not errors, errors
+        assert composes == [domain]
+        assert len({id(app) for app in seen}) == 1
+        assert builtins_mod.__dict__[attr] is seen[0]
+
 
 class _Probe:
     """Minimal Component: records apply calls, optionally provides."""
