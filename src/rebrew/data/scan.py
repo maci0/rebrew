@@ -33,6 +33,7 @@ lazy from rebrew.metadata.data import module_visible_to_target
 lazy from rebrew.utils import (
     atomic_write_text,
     floor_pct,
+    is_racy_stat,
     merged_span_bytes,
     read_source_text,
     rel_display_path,
@@ -525,14 +526,16 @@ def _begin_name_cover(metadata_dir: Path) -> dict[str, Any]:
 
 def _name_cover_hit(cover: dict[str, Any], cfile: Path) -> bool:
     stamp = _source_stamp(cfile)
-    if stamp is None:
+    # Racily fresh: a same-size rewrite can share the stamp, so a hit
+    # would skip a changed source.  Re-parse until the file ages out.
+    if stamp is None or is_racy_stat(stamp[0]):
         return False
     with cover["lock"]:
         return bool(cover["files"].get(_path_key(cfile)) == stamp)
 
 
 def _name_cover_remember(cover: dict[str, Any], cfile: Path, stamp: list[int] | None) -> None:
-    if stamp is None or stamp != _source_stamp(cfile):
+    if stamp is None or stamp != _source_stamp(cfile) or is_racy_stat(stamp[0]):
         return
     key = _path_key(cfile)
     with cover["lock"]:
@@ -684,7 +687,7 @@ def _begin_role_cache(metadata_dir: Path, cfg: ProjectConfig | None) -> dict[str
 
 def _role_cache_facts(cache: dict[str, Any], cfile: Path) -> dict[str, Any] | None:
     stamp = _source_stamp(cfile)
-    if stamp is None:
+    if stamp is None or is_racy_stat(stamp[0]):
         return None
     with cache["lock"]:
         record = cache["files"].get(_path_key(cfile))
@@ -711,7 +714,12 @@ def _restore_roles(
 def _role_cache_remember(
     cache: dict[str, Any], cfile: Path, facts: dict[str, Any], stamp: list[int] | None
 ) -> None:
-    if stamp is None or stamp != _source_stamp(cfile) or not _usable_role_facts(facts):
+    if (
+        stamp is None
+        or stamp != _source_stamp(cfile)
+        or is_racy_stat(stamp[0])
+        or not _usable_role_facts(facts)
+    ):
         return
     key = _path_key(cfile)
     with cache["lock"]:

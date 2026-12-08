@@ -1,5 +1,6 @@
 """Storage owners, extern declarations, and symbol users stay separate."""
 
+import os
 import sqlite3
 from io import StringIO
 from typing import Any
@@ -339,12 +340,12 @@ def test_warm_data_scan_replays_roles_without_parsing_again(tmp_path: Path, monk
 
     source = tmp_path / "a.c"
     source.write_text("int first;\nint a(void) { return first; }\n")
+    _st = source.stat()
+    os.utime(source, ns=(_st.st_atime_ns, _st.st_mtime_ns - 10 * 10**9))
     roles = Mock(wraps=find_variable_roles)
     externs = Mock(wraps=find_extern_variables)
     monkeypatch.setattr("rebrew.c_syntax.parser.find_variable_roles", roles)
     monkeypatch.setattr("rebrew.c_syntax.parser.find_extern_variables", externs)
-
-    import os
 
     # The role cache is a cache: it is written whole by a rename, never synced to disk.
     syncs: list[int] = []
@@ -369,6 +370,21 @@ def test_warm_data_scan_replays_roles_without_parsing_again(tmp_path: Path, monk
     assert externs.call_count == 2
     assert changed.globals["first"].defined_in == ["a.c"]
     assert changed.globals["first"].referenced_in == []
+
+
+def test_fresh_source_bypasses_name_cover(tmp_path: Path) -> None:
+    """A racily fresh source is neither covered nor hit by stamp."""
+    import rebrew.data.scan as data_scan
+
+    source = tmp_path / "a.c"
+    source.write_text("int first;\n")
+    data_scan._NAME_COVER_CACHE.clear()
+    cover = data_scan._begin_name_cover(tmp_path)
+    stamp = data_scan._source_stamp(source)
+    assert stamp is not None
+    data_scan._name_cover_remember(cover, source, stamp)
+    assert cover["files"] == {}
+    assert data_scan._name_cover_hit(cover, source) is False
 
 
 def test_data_scan_caches_are_bounded(tmp_path: Path) -> None:
@@ -522,6 +538,9 @@ def test_name_cover_flush_serializes_a_concurrent_remember(tmp_path: Path, monke
     first.write_text("int first;\n")
     second = tmp_path / "b.c"
     second.write_text("int second;\n")
+    for _p in (first, second):
+        _st = _p.stat()
+        os.utime(_p, ns=(_st.st_atime_ns, _st.st_mtime_ns - 10 * 10**9))
     data_scan._NAME_COVER_CACHE.clear()
     cover = data_scan._begin_name_cover(tmp_path)
     data_scan._name_cover_remember(cover, first, data_scan._source_stamp(first))

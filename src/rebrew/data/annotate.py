@@ -149,7 +149,13 @@ def _abstract_declarator_insert_pos(
     # Each descent moves to a strict child, so the step count is bounded by
     # the declarator depth; the cap makes a malformed cyclic tree fail fast
     # instead of spinning (tree-sitter trees are acyclic, this is a guard).
-    for _step in range(declarator.depth + 1):
+    # tree-sitter 0.27 dropped ``Node.depth``; count parents instead.
+    _depth = 0
+    _node = declarator
+    while _node.parent is not None:
+        _depth += 1
+        _node = _node.parent
+    for _step in range(_depth + 1):
         kind = cur.type
         if kind == "abstract_parenthesized_declarator":
             in_paren = True

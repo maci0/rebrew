@@ -10,7 +10,7 @@ lazy import os
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
-lazy from rebrew.utils import read_json_text
+lazy from rebrew.utils import is_racy_stat, read_json_text
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -412,6 +412,12 @@ def extern_cache_remember(
     cache: dict[str, Any], path: Path, stamp: list[int], names: list[str]
 ) -> None:
     """Record one source's extern names under the record lock."""
+    # While the mtime is racily fresh a same-size rewrite can share this
+    # stamp (coarse tick, restored mtime), so neither serving nor storing
+    # the entry is safe; the next scan re-reads until the file ages out.
+    # Same rule as ``read_source_text`` and the headers fingerprint.
+    if is_racy_stat(stamp[0]):
+        return
     key = extern_path_key(path)
     with cache["lock"]:
         cache["files"][key] = {"stamp": stamp, "names": names}
@@ -484,7 +490,12 @@ def caller_counts(
         stamp = extern_source_stamp(path)
         with cache["lock"]:
             entry = cache["files"].get(key)
-        if stamp is not None and entry is not None and entry["stamp"] == stamp:
+        if (
+            stamp is not None
+            and entry is not None
+            and entry["stamp"] == stamp
+            and not is_racy_stat(stamp[0])
+        ):
             names = entry["names"]
         else:
             try:

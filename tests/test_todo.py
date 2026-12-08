@@ -1,6 +1,7 @@
 """Tests for rebrew todo prioritized action dashboard."""
 
 import json
+import os
 import shlex
 import sys
 from dataclasses import asdict
@@ -236,6 +237,12 @@ class TestCallerCounts:
             encoding="utf-8",
         )
         (cfg.reversed_dir / "c.c").write_text("int local(void) { return 1; }\n", encoding="utf-8")
+        # Age past the racily-clean window: fresh files are never served
+        # from the stat-keyed cache (a same-stat rewrite would hide).
+        for _name in ("a.c", "b.c", "c.c"):
+            _p = cfg.reversed_dir / _name
+            _st = _p.stat()
+            os.utime(_p, ns=(_st.st_atime_ns, _st.st_mtime_ns - 10 * 10**9))
         calls = {"n": 0}
         real = c_parser.find_extern_function_names
 
@@ -261,6 +268,26 @@ class TestCallerCounts:
         todo.EXTERN_CACHE.clear()
         assert todo.caller_counts(cfg) == {"helper": 2, "other": 1}
         assert calls["n"] == 3
+
+    def test_fresh_source_is_never_served_or_stored(self, tmp_path: Path) -> None:
+        """A racily fresh source bypasses the stat-keyed extern cache.
+
+        A same-size rewrite inside the racily-clean window can share the
+        stamp, so serving (or storing under) it would resurrect stale names
+        until the file ages out of :func:`rebrew.utils.is_racy_stat`.
+        """
+        import rebrew.todo as todo
+
+        cfg = _make_cfg(tmp_path)
+        cfg.reversed_dir.mkdir(parents=True, exist_ok=True)
+        source = cfg.reversed_dir / "a.c"
+        source.write_text("extern int helper(void);\n", encoding="utf-8")
+        todo.EXTERN_CACHE.clear()
+        assert todo.caller_counts(cfg) == {"helper": 1}
+        cache = todo.EXTERN_CACHE[str(cfg.metadata_dir)]
+        assert cache["files"] == {}
+        source.write_text("extern int second(void);\n", encoding="utf-8")
+        assert todo.caller_counts(cfg) == {"second": 1}
 
     def test_warm_scan_does_not_resolve_absolute_paths(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -325,6 +352,9 @@ class TestCallerCounts:
         first.write_text("extern int f(void);\n")
         second = tmp_path / "b.c"
         second.write_text("extern int g(void);\n")
+        for _p in (first, second):
+            _st = _p.stat()
+            os.utime(_p, ns=(_st.st_atime_ns, _st.st_mtime_ns - 10 * 10**9))
         todo.EXTERN_CACHE.clear()
         cache = todo.begin_extern_cache(tmp_path)
         first_stamp = todo.extern_source_stamp(first)
