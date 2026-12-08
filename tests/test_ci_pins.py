@@ -4550,13 +4550,15 @@ class TestCiAptInstall:
         if capability == "missing":
             assert f"apt-get reported success but {package} is still unavailable" in result.stderr
 
-    def test_preinstalled_wrong_version_is_not_accepted(self, tmp_path: Path) -> None:
-        """Presence at a non-pinned version must route to the pinned install.
-
-        The runner image floats: jq present at an older point release passed
-        the capability check and never reached APT_PINS. A stub dpkg-query
-        reporting a different version must make the helper attempt apt.
-        """
+    # Wrong version (runner image floats past APT_PINS) and no dpkg row
+    # (hand-placed binary) are both unpinned presence: apt must run.
+    @pytest.mark.parametrize(
+        "dpkg_body",
+        ["#!/bin/sh\nprintf '0.0.0-wrong\\n'\n", "#!/bin/sh\nexit 1\n"],
+        ids=["wrong-version", "unreported"],
+    )
+    def test_unpinned_presence_is_not_accepted(self, tmp_path: Path, dpkg_body: str) -> None:
+        """Unpinned presence (wrong version or no dpkg row) routes to apt."""
         bindir = tmp_path / "bin"
         bindir.mkdir()
         calls = tmp_path / "calls"
@@ -4564,58 +4566,7 @@ class TestCiAptInstall:
         stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         stub.chmod(0o755)
         dpkg = bindir / "dpkg-query"
-        dpkg.write_text("#!/bin/sh\nprintf '0.0.0-wrong\\n'\n", encoding="utf-8")
-        dpkg.chmod(0o755)
-        apt = bindir / "apt-get"
-        apt.write_text(
-            "#!/usr/bin/env python3\nimport os, sys\n"
-            "from pathlib import Path\n"
-            "Path(os.environ['APT_CALLS']).open('a').write(' '.join(sys.argv[1:]) + '\\n')\n",
-            encoding="utf-8",
-        )
-        apt.chmod(0o755)
-        passthrough = bindir / "sudo"
-        passthrough.write_text(
-            '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -n ] && shift || break; done\nexec "$@"\n',
-            encoding="utf-8",
-        )
-        passthrough.chmod(0o755)
-        nap = bindir / "sleep"
-        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        nap.chmod(0o755)
-        env = {
-            **os.environ,
-            "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
-            "APT_CALLS": str(calls),
-        }
-        result = subprocess.run(
-            ["bash", str(self.HELPER), "shellcheck"],
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-            check=False,
-        )
-        assert "already available" not in result.stdout, result.stdout + result.stderr
-        assert calls.exists() and "install" in calls.read_text(encoding="utf-8")
-
-    def test_unreported_version_is_not_accepted(self, tmp_path: Path) -> None:
-        """Presence with no dpkg row must route to the pinned install.
-
-        A hand-placed or non-dpkg binary named like the pinned tool is not
-        evidence of the pin: presence alone let an unpinned tool satisfy the
-        gate the helper exists to enforce.
-        """
-        bindir = tmp_path / "bin"
-        bindir.mkdir()
-        calls = tmp_path / "calls"
-        stub = bindir / "shellcheck"
-        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        stub.chmod(0o755)
-        dpkg = bindir / "dpkg-query"
-        dpkg.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        dpkg.write_text(dpkg_body, encoding="utf-8")
         dpkg.chmod(0o755)
         apt = bindir / "apt-get"
         apt.write_text(

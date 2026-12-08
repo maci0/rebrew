@@ -1840,6 +1840,10 @@ def _subset_implicit_resolvers() -> dict[str, list[tuple[str, Any]]]:
 _StrictLoader.yaml_implicit_resolvers = _subset_implicit_resolvers()
 
 
+def _yaml_mark_line(mark: Any) -> int:
+    return mark.line + 1 if mark is not None else 1
+
+
 def parse_yaml_subset(text: str) -> Any:
     """Parse a splat config as YAML.
 
@@ -1851,8 +1855,7 @@ def parse_yaml_subset(text: str) -> Any:
     try:
         document = yaml.compose(text, Loader=_StrictLoader)
     except yaml.YAMLError as exc:
-        mark = getattr(exc, "problem_mark", None)
-        line = mark.line + 1 if mark is not None else 1
+        line = _yaml_mark_line(getattr(exc, "problem_mark", None))
         problem = getattr(exc, "problem", None) or str(exc)
         detail = str(exc)
         if "\\t" in detail or "tab" in detail.lower():
@@ -1868,8 +1871,7 @@ def parse_yaml_subset(text: str) -> Any:
         return {}
     _check_yaml_text_before_doc(text)
     if not isinstance(document, (yaml.MappingNode, yaml.SequenceNode)):
-        mark = getattr(document, "start_mark", None)
-        line = mark.line + 1 if mark is not None else 1
+        line = _yaml_mark_line(getattr(document, "start_mark", None))
         raise ValueError(f"line {line}: expected a mapping or sequence at the document root")
     _check_yaml_text_doc(text)
     _check_yaml_nodes(document, text)
@@ -1877,8 +1879,7 @@ def parse_yaml_subset(text: str) -> Any:
     try:
         return loader.construct_document(document)
     except yaml.YAMLError as exc:
-        mark = getattr(exc, "problem_mark", None)
-        line = mark.line + 1 if mark is not None else 1
+        line = _yaml_mark_line(getattr(exc, "problem_mark", None))
         problem = getattr(exc, "problem", None) or str(exc)
         raise ValueError(f"line {line}: {problem}") from exc
     except RecursionError:
@@ -1915,14 +1916,12 @@ def _check_yaml_nodes(node: Any, text: str) -> None:
     while stack:
         current, depth = stack.pop()
         if depth >= _MAX_YAML_DEPTH:
-            mark = getattr(current, "start_mark", None)
-            line = mark.line + 1 if mark is not None else 1
+            line = _yaml_mark_line(getattr(current, "start_mark", None))
             raise ValueError(f"line {line}: YAML nesting exceeds {_MAX_YAML_DEPTH} levels")
         if id(current) in seen:
             continue
         seen.add(id(current))
-        mark = getattr(current, "start_mark", None)
-        line = mark.line + 1 if mark is not None else 1
+        line = _yaml_mark_line(getattr(current, "start_mark", None))
         if isinstance(current, yaml.ScalarNode) and current.style in ("|", ">"):
             raise ValueError(f"line {line}: block scalar is not supported")
         if isinstance(current, yaml.MappingNode):
