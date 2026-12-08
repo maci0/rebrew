@@ -97,6 +97,38 @@ _AUTH_MAX_PEERS = 4096
 _DNS_RESOLUTION_LIMIT = 4
 _DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
 
+#: Largest finite sample that still converts to integer ns: past it
+#: ``elapsed_ms * 1_000_000`` overflows to inf and ``round`` raises.
+#: (``float_info.max / 1e6 * 1e6`` itself rounds up to inf.)
+_MAX_LATENCY_MS = 1e302
+
+
+def _latency_ms_from_ns(ns: float) -> float:
+    """Integer-ns latency sum as float ms, saturating past float range.
+
+    ``huge_int / 1_000_000`` raises ``OverflowError`` (a corrupt or
+    test-built total past float max), and a legacy float total can be
+    inf: both read as the largest finite ms instead of crashing the
+    scrape or emitting a bare ``inf`` Prometheus gauge.
+    """
+    if isinstance(ns, float) and not math.isfinite(ns):
+        return sys.float_info.max if ns > 0 else 0.0
+    try:
+        return ns / 1_000_000
+    except OverflowError:
+        return sys.float_info.max if ns > 0 else 0.0
+
+
+def _finite_latency_ms(value: Any) -> float:
+    """A legacy already-ms total as finite float ms (``+inf`` saturates)."""
+    if isinstance(value, float):
+        if value == float("inf"):
+            return sys.float_info.max
+        return value if math.isfinite(value) else 0.0
+    if isinstance(value, int):
+        return _latency_ms_from_ns(value * 1_000_000)
+    return 0.0
+
 
 #: One claimed ``Idempotency-Key``: in flight (``done`` unset) or holding the
 #: completed reply a byte-identical retry replays.  ``fingerprint`` binds the
@@ -517,6 +549,10 @@ class OpsServer(ThreadingHTTPServer):
         # the measurement.
         if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
             elapsed_ms = 0.0
+        # A finite sample past float-max ns still counts (buckets/max
+        # keep it), but ``round(elapsed_ms * 1e6)`` would overflow to inf
+        # and raise; saturate only the integer-ns contribution.
+        elapsed_for_ns = min(elapsed_ms, _MAX_LATENCY_MS)
         # Accumulate in integer nanoseconds: a float running sum over a
         # long-lived server drifts (each add rounds), so the reported
         # total/mean slowly walk away from the sum of the samples. Integer
@@ -524,7 +560,7 @@ class OpsServer(ThreadingHTTPServer):
         # Round to nearest, not truncate: ``int(1.005 * 1e6)`` is 1004999
         # (the float product lands a hair below 1005000), silently
         # shaving 1ns off every such sample.
-        elapsed_ns = round(elapsed_ms * 1_000_000)
+        elapsed_ns = round(elapsed_for_ns * 1_000_000)
         with self._metrics_lock:
             self._request_count += 1
             entry = self._per_op.setdefault(
@@ -672,8 +708,9 @@ class OpsServer(ThreadingHTTPServer):
             # legacy float field reporting its value instead of raising.
             latency_ms_total = getattr(self, "_latency_ns_total", None)
             if latency_ms_total is None:
-                latency_ms_total = getattr(self, "_latency_ms_total", 0.0) * 1_000_000
-            latency_ms_total /= 1_000_000
+                latency_ms_total = _finite_latency_ms(getattr(self, "_latency_ms_total", 0.0))
+            else:
+                latency_ms_total = _latency_ms_from_ns(latency_ms_total)
             return (
                 {
                     "request_count": self._request_count,
@@ -700,10 +737,9 @@ class OpsServer(ThreadingHTTPServer):
                         **entry,
                         # Exact integer-ns sum converted once; legacy
                         # entries carrying only float ms keep their value.
-                        "latency_ms": entry.get("latency_ns", entry.get("latency_ms", 0.0))
-                        / 1_000_000
+                        "latency_ms": _latency_ms_from_ns(entry["latency_ns"])
                         if "latency_ns" in entry
-                        else entry.get("latency_ms", 0.0),
+                        else _finite_latency_ms(entry.get("latency_ms", 0.0)),
                     }
                     for op, entry in self._per_op.items()
                 },

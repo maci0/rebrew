@@ -389,6 +389,38 @@ _DNS_RESOLUTION_LIMIT = 4
 _DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
 # Elapsed time at which a request is logged and counted as slow.
 _SLOW_REQUEST_MS = 500.0
+#: Largest finite sample that still converts to integer ns: past it
+#: ``elapsed_ms * 1_000_000`` overflows to inf and ``round`` raises.
+#: (``float_info.max / 1e6 * 1e6`` itself rounds up to inf.)
+_MAX_LATENCY_MS = 1e302
+
+
+def _latency_ms_from_ns(ns: float) -> float:
+    """Integer-ns latency sum as float ms, saturating past float range.
+
+    ``huge_int / 1_000_000`` raises ``OverflowError`` (a corrupt or
+    test-built total past float max): the snapshot reads the largest
+    finite ms instead of crashing the health probe.
+    """
+    if isinstance(ns, float) and not math.isfinite(ns):
+        return sys.float_info.max if ns > 0 else 0.0
+    try:
+        return ns / 1_000_000
+    except OverflowError:
+        return sys.float_info.max if ns > 0 else 0.0
+
+
+def _finite_latency_ms(value: Any) -> float:
+    """A legacy already-ms total as finite float ms (``+inf`` saturates)."""
+    if isinstance(value, float):
+        if value == float("inf"):
+            return sys.float_info.max
+        return value if math.isfinite(value) else 0.0
+    if isinstance(value, int):
+        return _latency_ms_from_ns(value * 1_000_000)
+    return 0.0
+
+
 #: Latency histogram upper bounds in ms for the request metric, mirroring
 #: the ops server: without buckets an operator gets only mean and maximum,
 #: so a p95 degradation hidden behind one outlier is invisible.
@@ -2364,11 +2396,14 @@ class _Handler(BaseHTTPRequestHandler):
         # latency reads as unmeasured (0.0) like the ops server does.
         if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
             elapsed_ms = 0.0
+        # Saturate only the integer-ns contribution past float-max ns;
+        # buckets/max keep the finite sample itself.
+        elapsed_for_ns = min(elapsed_ms, _MAX_LATENCY_MS)
         # Integer-ns accumulation, converted once at snapshot: a float
         # running sum over a long-lived server drifts with every add.
         # Round to nearest, not truncate: ``int(1.005 * 1e6)`` is 1004999
         # (the float product lands a hair below 1005000).
-        elapsed_ns = round(elapsed_ms * 1_000_000)
+        elapsed_ns = round(elapsed_for_ns * 1_000_000)
         status_text = str(code).lstrip("-")
         status = (
             int(status_text)
@@ -2505,7 +2540,7 @@ def served_totals() -> dict[str, Any]:
     separates a route degraded on every request from one outlier.
     """
     with _Handler._stats_lock:
-        latency_ms_total = _Handler._latency_ns_total / 1_000_000
+        latency_ms_total = _latency_ms_from_ns(_Handler._latency_ns_total)
         totals = {
             "requests": _Handler._requests,
             "server_errors": _Handler._server_errors,
@@ -2526,18 +2561,18 @@ def served_totals() -> dict[str, Any]:
                     "server_errors": int(entry["server_errors"]),
                     "client_errors": int(entry["client_errors"]),
                     "latency_ms_total": round(
-                        entry.get("latency_ns_total", 0) / 1_000_000
+                        _latency_ms_from_ns(entry["latency_ns_total"])
                         if "latency_ns_total" in entry
-                        else entry.get("latency_ms_total", 0.0),
+                        else _finite_latency_ms(entry.get("latency_ms_total", 0.0)),
                         1,
                     ),
                     "latency_ms_max": round(entry["latency_ms_max"], 1),
                     "latency_ms_avg": (
                         round(
                             (
-                                entry.get("latency_ns_total", 0) / 1_000_000
+                                _latency_ms_from_ns(entry["latency_ns_total"])
                                 if "latency_ns_total" in entry
-                                else entry.get("latency_ms_total", 0.0)
+                                else _finite_latency_ms(entry.get("latency_ms_total", 0.0))
                             )
                             / entry["requests"],
                             1,

@@ -4976,6 +4976,33 @@ class TestSlowRequestLine:
         finally:
             _Handler.reset_served_totals()
 
+    def test_huge_latency_and_corrupt_ns_total_saturate_finite(self) -> None:
+        """A finite 1e308ms sample overflows ``round(ms*1e6)`` to inf, and a
+        corrupt ns total past float range raises ``OverflowError`` on
+        snapshot: both must saturate finite, not crash the health probe."""
+        import math
+        import sys
+
+        from rebrew.coverage.dashboard import _Handler, served_totals
+
+        _Handler.reset_served_totals()
+        try:
+            handler = self._handler(0.0)
+            handler._request_started = time.perf_counter() - 1e305  # 1e308 ms
+            handler.log_request(200, 1024)
+            totals = served_totals()
+            assert totals["requests"] == 1
+            assert math.isfinite(totals["latency_ms_total"])
+            _Handler._latency_ns_total = 10**400
+            _Handler._per_route["/unknown"]["latency_ns_total"] = 10**400
+            totals = served_totals()
+            assert totals["latency_ms_total"] == sys.float_info.max
+            assert totals["per_route"]["/unknown"]["latency_ms_total"] == round(
+                sys.float_info.max, 1
+            )
+        finally:
+            _Handler.reset_served_totals()
+
     def test_json_body_never_emits_nonfinite_tokens(self) -> None:
         # A corrupt stored measurement reaching _json must read as 0.0,
         # not a bare NaN/Infinity token strict JSON parsers reject.

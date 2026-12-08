@@ -9445,6 +9445,32 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
         server.server_close()
 
 
+def test_record_request_huge_finite_latency_saturates_ns_finite(tmp_path: Path) -> None:
+    """``round(1e308ms * 1e6)`` overflows to inf and raises; a corrupt ns
+    total past float range raises on snapshot. Both saturate finite."""
+    import math
+    import sys
+
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    try:
+        server.record_request(200, 1e308, "/ping")
+        metrics, _buckets, per_op = server.metrics_snapshot()
+        assert math.isfinite(metrics["latency_ms_total"])
+        assert metrics["latency_ms_max"] == 1e308
+        assert math.isfinite(per_op["/ping"]["latency_ms"])
+        server._latency_ns_total = 10**400
+        server._per_op["/ping"]["latency_ns"] = 10**400
+        metrics, _buckets, per_op = server.metrics_snapshot()
+        assert metrics["latency_ms_total"] == sys.float_info.max
+        assert per_op["/ping"]["latency_ms"] == sys.float_info.max
+    finally:
+        server.server_close()
+
+
 def test_record_request_latency_sum_is_exact_over_many_samples(tmp_path: Path) -> None:
     """Integer-ns accumulation: 100k tiny latencies sum exactly, no drift."""
     from rebrew.ops.core import WorkerConfig
