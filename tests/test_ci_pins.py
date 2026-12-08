@@ -6232,13 +6232,17 @@ class TestBenchBuildModeGate:
     # Wrong-mode C compile spellings for a figure: the shipped helper
     # builds at ``-O2`` (``compiler/unshare.py``, ``c-optimized-check``),
     # so a timed ``cc -O0``, ``cc`` with no ``-O`` (defaults to ``-O0``),
-    # ``-Os``, or a ``-O1`` sanitizer compile carrying a compile-cost
-    # figure is not the shipped mode. Only a figure-token line counts
-    # (see ``_FIGURE``): plain ``c-unoptimized-check`` gate recipes and
-    # prose naming the modes stay clean. A later ``-O2`` on the same
-    # command wins (compiler flags apply left to right), so the scan
-    # takes the last ``-O`` token before the figure (or after ``gcc``).
-    _C_WRONG_MODE = re.compile(r"(?:^|[\s'\"])(?:-O(?:0|1|s|z)?)(?=[\s'\"]|$)")
+    # ``-Os``, ``-O3``/``-Ofast``/``-Og``, or a ``-O1`` sanitizer compile
+    # carrying a compile-cost figure is not the shipped mode. Only a
+    # figure-token line counts (see ``_FIGURE``): plain
+    # ``c-unoptimized-check`` gate recipes and prose naming the modes
+    # stay clean. A later ``-O`` token on the same command wins
+    # (compiler flags apply left to right), so the scan takes the last
+    # ``-O`` token (after ``cc``/``gcc``/``clang`` or ``$(CC)``): it
+    # must be exactly ``-O2`` — a trailing ``-O0``/``-O3``/``-Ofast``
+    # after an ``-O2``, or a bare ``-O`` (``-O1``), is wrong-mode even
+    # though an earlier ``-O2`` stands on the line.
+    _C_ANY_MODE = re.compile(r"(?:^|[\s'\"])-O(?:0|1|2|3|s|z|fast|g)?(?=[\s'\"]|$)")
     _C_SHIPPED_MODE = re.compile(r"(?:^|[\s'\"])-O2(?=[\s'\"]|$)")
     # Explicit ``-O``/``-OO`` (also bundled, e.g. ``-iO``): a ``-[OO]\b``
     # shape never matches ``-OO`` (no boundary between the two O's), so
@@ -6314,21 +6318,27 @@ class TestBenchBuildModeGate:
             )
             if _is_c_line:
                 if re.search(
-                    r"(?:^|[\s`;(]|command\s+|\\time\s+)(?:time\s+(?:-p\s+)?|/usr/bin/time\b)"
+                    r"(?:^|[\s`;(]|command\s+)(?:\\?time(?:\s+-p)?\s+|/usr/bin/time(?:\s+-p)?\s+)"
                     r"|\bperf\s+(?:stat|record)\b|\bhyperfine\b|-ftime-(?:report|trace)",
                     line,
                 ):
-                    _cc = re.search(r"\b(?:cc|gcc|clang)\b", line)
+                    # ``$(CC)``/``${CC}`` spell the compiler without a
+                    # literal driver name: anchor the flag scan there
+                    # too, so a timed wrong-mode ``$(CC) -O0`` fails
+                    # instead of reading as a no-compiler gate target.
+                    _cc = re.search(
+                        r"(?:\b(?:cc|gcc|clang|ccache)\b|\$\{?CC\b|\$\([^)]*\bCC\b)", line
+                    )
                     if _cc is None:
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
                     _seg = line[_cc.start() :]
-                    _wrong = list(self._C_WRONG_MODE.finditer(_seg))
+                    _modes = list(self._C_ANY_MODE.finditer(_seg))
                     _shipped = list(self._C_SHIPPED_MODE.finditer(_seg))
-                    if _wrong and (not _shipped or _wrong[-1].start() > _shipped[-1].start()):
-                        hits.append(f"{path}:{lineno}: {line.strip()}")
-                        continue
-                    if not _wrong and not _shipped:
+                    # Last ``-O`` token wins; shipped only when it is
+                    # ``-O2``. No token at all is the compiler default
+                    # (``-O0``), also wrong-mode for a figure.
+                    if not _modes or not _shipped or _modes[-1].start() != _shipped[-1].start():
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
                 continue
@@ -6611,6 +6621,34 @@ class TestBenchBuildModeGate:
             "make c-unoptimized-check\n"
             "cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
             "time cc -O0 -O2 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 9, offenders
+
+    def test_offenders_catch_trailing_wrong_mode_c_flags(self, tmp_path: Path) -> None:
+        # The last ``-O`` token wins, so a trailing ``-O3``/``-Ofast``/
+        # ``-Og``/bare ``-O`` after a shipped ``-O2`` timed a compile
+        # cost nobody ships while the earlier ``-O2`` read clean; the
+        # wrong-mode scan named only ``0|1|s|z``. A backslash-escaped
+        # ``\time`` (bypassing the shell keyword) and a ``$(CC)``
+        # compiler spelling likewise slipped the timed-line match.
+        # Shipped ``-O2`` spellings in each wrapper stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time cc -O2 -O3 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time cc -O2 -Ofast -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time cc -O2 -Og -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time cc -O2 -O -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time cc -O3 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time $(CC) -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time ${CC} -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "\\time cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "\\time -p cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time $(CC) -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time ${CC} -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "\\time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time -p cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n",
             encoding="utf-8",
         )
         offenders = self._offenders(probe)
