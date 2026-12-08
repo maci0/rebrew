@@ -5660,6 +5660,9 @@
                 "conflict": {
                   "type": "boolean"
                 },
+                "declaration": {
+                  "type": "string"
+                },
                 "declared_in": {
                   "items": {
                     "type": "string"
@@ -5720,6 +5723,9 @@
                   "type": "array"
                 },
                 "link_symbol": {
+                  "type": "string"
+                },
+                "module": {
                   "type": "string"
                 },
                 "name": {

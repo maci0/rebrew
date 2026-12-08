@@ -4670,6 +4670,36 @@ class TestReconstructionOps:
         assert (refusal["status"], refusal["error"]) == (400, "invalid-request")
         assert refusal["detail"] == "request.coverage_input is missing source_revision"
 
+    def test_data_list_carries_a_bound_global_module_and_declaration(
+        self, world: tuple[WorkerConfig, Path]
+    ) -> None:
+        """A global bound to a data row keeps the module and declaration the CLI prints."""
+        from rebrew.config import load_config, target_module
+        from rebrew.metadata.data import set_data_fields_batch
+
+        config, project = world
+        cfg = load_config(project)
+        source = cfg.reversed_dir / "g_counter.c"
+        source.write_text("int g_counter = 1;\n")
+        set_data_fields_batch(
+            project,
+            [
+                {
+                    "module": target_module(cfg),
+                    "va": 0x403000,
+                    "fields": {
+                        "name": "g_counter",
+                        "size": 4,
+                        "file": source.relative_to(project).as_posix(),
+                    },
+                }
+            ],
+        )
+        listing = _call(config, "rebrew.data_list", {"project_dir": str(project)})
+        bound = listing["globals"]["g_counter"]
+        assert bound["module"] == target_module(cfg)
+        assert bound["declaration"] == "int g_counter = 1;"
+
     def test_data_list_and_set(self, world: tuple[WorkerConfig, Path]) -> None:
         config, project = world
         listing = _call(config, "rebrew.data_list", {"project_dir": str(project)})
