@@ -80,7 +80,7 @@ for (let i = 0; i < 50 && elements.get("reload").hidden; i++) {
 }
 
 // Keep Reload visible in the empty state so readers can retry after fixing coverage inputs.
-assert.equal(elements.get("no-targets").hidden, false);
+assert.equal(elements.get("empty-targets").hidden, false);
 assert.equal(
 	elements.get("reload").hidden,
 	false,
@@ -89,6 +89,6 @@ assert.equal(
 
 boot = 1;
 await elements.get("reload").onclick();
-assert.equal(elements.get("no-targets").hidden, true);
+assert.equal(elements.get("empty-targets").hidden, true);
 assert.equal(elements.get("controls").hidden, false);
 assert.match(elements.get("rows").innerHTML, /f/);

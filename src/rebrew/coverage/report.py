@@ -280,6 +280,71 @@ def _drop_prefix_rules(css: str, prefixes: tuple[str, ...]) -> str:
     return _reduce_rules(css, _keep)
 
 
+def _css_selectors(css: str) -> set[str]:
+    """Every comma alternative in the squeezed stylesheet, ``@media`` included.
+
+    Mirrors :func:`_reduce_rules`' walk, collecting each comma alternative
+    separately so a variant that keeps one half of a comma list (say
+    the ``.table-scroll`` of ``.table-scroll,.mermaid-scroll``) still
+    counts as covering that alternative.
+    """
+    selectors: set[str] = set()
+    pos = 0
+    while True:
+        open_at = css.find("{", pos)
+        if open_at < 0:
+            return selectors
+        header = css[pos:open_at].strip()
+        depth = 1
+        close_at = open_at + 1
+        while depth:
+            if css[close_at] == "{":
+                depth += 1
+            elif css[close_at] == "}":
+                depth -= 1
+            close_at += 1
+        if header.startswith("@media"):
+            selectors |= _css_selectors(css[open_at + 1 : close_at - 1])
+        elif header:
+            selectors.update(part.strip() for part in header.split(",") if part.strip())
+        pos = close_at
+
+
+def _require_stylesheet_covers(
+    source: str, variant: str, dropped: tuple[str, ...], *, markers: bool = False
+) -> None:
+    """Fail the build when a stylesheet variant silently loses a rule.
+
+    Each variant drops only the selector prefixes above by design; any
+    other selector in the template that vanishes from a variant (a new
+    rule whose prefix nobody classified, drift between the drop lists
+    and the template) would ship a page with dead interactive styling --
+    focus outlines, skip-link placement, touch-target heights -- and no
+    existing test would notice, because the variant tests only pin what
+    they knew to look for. Naming the lost selectors at build time keeps
+    the drop lists a deliberate, reviewed classification of every rule.
+    """
+    keep = _css_selectors(variant)
+    lost = []
+    for selector in _css_selectors(source):
+        if selector in keep:
+            continue
+        # A dropped comma alternative is classified when the dropped
+        # prefix matches the selector it shared a rule with: ``td.mono,code``
+        # loses only ``td.mono`` (prefix ``td.``), and the surviving ``code``
+        # is in *keep*, so neither half reports lost. Marker drops work the
+        # same way on the alternatives that carry the marker.
+        if selector.startswith(dropped) or (
+            markers and any(marker in selector for marker in _GRAPH_ONLY_CSS_MARKERS)
+        ):
+            continue
+        lost.append(selector)
+    if lost:
+        raise ValueError(
+            "stylesheet variant drops unclassified selectors: " + ", ".join(sorted(lost))
+        )
+
+
 @cache
 def _stylesheet(
     *,
@@ -312,30 +377,49 @@ def _stylesheet(
     css = _CSS_COMMENT_RE.sub("", css)
     squeezed = squeeze_css(" ".join(line.strip() for line in css.splitlines() if line.strip()))
     if note_only:
-        return _drop_prefix_rules(_reduce_css(squeezed), _NOTE_DROP_PREFIXES)
+        variant = _drop_prefix_rules(_reduce_css(squeezed), _NOTE_DROP_PREFIXES)
+        _require_stylesheet_covers(_reduce_css(squeezed), variant, _NOTE_DROP_PREFIXES)
+        return variant
     if plain_table:
-        return _drop_prefix_rules(_reduce_css(squeezed), _PLAIN_TABLE_DROP_PREFIXES)
+        variant = _drop_prefix_rules(_reduce_css(squeezed), _PLAIN_TABLE_DROP_PREFIXES)
+        _require_stylesheet_covers(_reduce_css(squeezed), variant, _PLAIN_TABLE_DROP_PREFIXES)
+        return variant
     if continuation:
-        return _drop_prefix_rules(_reduce_css(squeezed), _INDEX_CONTINUATION_DROP_PREFIXES)
+        variant = _drop_prefix_rules(_reduce_css(squeezed), _INDEX_CONTINUATION_DROP_PREFIXES)
+        _require_stylesheet_covers(
+            _reduce_css(squeezed), variant, _INDEX_CONTINUATION_DROP_PREFIXES
+        )
+        return variant
     if not graph_only:
-        return _reduce_css(squeezed)
+        variant = _reduce_css(squeezed)
+        _require_stylesheet_covers(squeezed, variant, (), markers=True)
+        return variant
     # graph.html renders no table, card, legend, or pager: drop the rules
     # only those elements can match.  Rules are ``selector{...}`` at the top
     # level plus the three media blocks; a media block keeps only its
     # surviving inner rules (and drops entirely when none survive, except
     # reduced-motion, which carries no table rule and always survives).
-    return _drop_table_only_rules(squeezed)
+    variant = _drop_table_only_rules(squeezed)
+    _require_stylesheet_covers(squeezed, variant, _TABLE_ONLY_CSS_PREFIXES)
+    return variant
 
 
 def _drop_table_only_rules(css: str) -> str:
     """Remove rules whose selector starts with a table-only prefix.
 
     Works on the squeezed stylesheet, where rules are ``selector{body}``
-    with no nested braces except inside ``@media`` blocks.
+    with no nested braces except inside ``@media`` blocks. Comma lists
+    keep their surviving alternatives, like :func:`_drop_prefix_rules`:
+    ``td.mono,code`` drops only its ``td.`` half, so the graph page keeps
+    the ``code`` styling its adjacency-link sentence uses instead of
+    losing the whole shared rule to a prefix match on its first part.
     """
 
     def _keep(selector: str) -> str | None:
-        return None if selector.startswith(_TABLE_ONLY_CSS_PREFIXES) else selector
+        kept = [
+            part for part in selector.split(",") if not part.startswith(_TABLE_ONLY_CSS_PREFIXES)
+        ]
+        return ",".join(kept) if kept else None
 
     return _reduce_rules(css, _keep)
 

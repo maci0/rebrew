@@ -191,8 +191,8 @@ assert.ok(
 el("hq").value = "nope";
 await loadHistory();
 assert.match(
-	el("history-empty").innerHTML,
+	el("history-empty").textContent,
 	/No history entries match this search/,
 );
-assert.match(el("history-empty").innerHTML, /Clear search/);
-assert.doesNotMatch(el("history-empty").innerHTML, /empty-r-history/);
+assert.match(el("empty-hq-action").innerHTML, /Clear search/);
+assert.doesNotMatch(el("empty-hq-action").innerHTML, /empty-r-history/);

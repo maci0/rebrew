@@ -1087,7 +1087,10 @@ class TestHandle:
         assert '<noscript><p id="no-script">The dashboard needs JavaScript' in body
         assert 'role="status" aria-live="polite"' in body
         # Each empty state is its own polite live region (WCAG 4.1.3): a
-        # zero-count message alone leaves the next action unspoken.
+        # zero-count message alone leaves the next action unspoken. The live
+        # span carries plain text only; its Clear/Reload control is the
+        # sibling action line inside the hidden wrapper, never focusable
+        # content inside the live region itself.
         for empty_id in (
             "empty-state",
             "sections-empty",
@@ -1095,7 +1098,18 @@ class TestHandle:
             "history-empty",
             "no-targets",
         ):
-            assert f'id="{empty_id}" hidden role="status"' in body, empty_id
+            assert f'id="{empty_id}" role="status"' in body, empty_id
+        for wrapper_id in (
+            "empty-fn",
+            "empty-sections",
+            "empty-gq",
+            "empty-hq",
+            "empty-targets",
+            "boot-action",
+        ):
+            assert f'id="{wrapper_id}" hidden' in body, wrapper_id
+        assert 'id="boot-status" role="status"' in body
+        assert body.count('class="link-button"') == 2  # static Reloads: sections, no-targets
         assert "function announceEmpty" in body
         assert 'id="dashboard-error" role="alert" hidden' in body
         assert '<caption class="visually-hidden">' in body
@@ -2915,7 +2929,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11850), ("gzip", None)],
+        [("zstd", 11941), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

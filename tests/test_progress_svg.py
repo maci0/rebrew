@@ -294,3 +294,33 @@ def test_progress_svg_paints_from_the_shared_chrome_tokens() -> None:
     assert root.attrib.get("style") == "max-width:100%;height:auto"
     map_root = ET.fromstring(render_map({"game": [(0x401000, "EXACT")]}, "2026-10-18"))
     assert map_root.attrib.get("style") == "max-width:100%;height:auto"
+
+
+def test_svg_chrome_and_status_colors_meet_text_contrast() -> None:
+    def lum(hexc: str) -> float:
+        d = hexc.lstrip("#")
+        if len(d) == 3:
+            d = "".join(c * 2 for c in d)
+
+        def ch(v: int) -> float:
+            s = v / 255
+            return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
+
+        r, g, b = (int(d[i : i + 2], 16) for i in (0, 2, 4))
+        return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+
+    def ratio(a: str, b: str) -> float:
+        hi, lo = sorted((lum(a), lum(b)), reverse=True)
+        return (hi + 0.05) / (lo + 0.05)
+
+    ground, panel, track = TOKENS["sunken"], TOKENS["surface"], TOKENS["pressed"]
+    # 11-12px chrome text and the 17px bar percentages are normal text
+    # (WCAG 1.4.3): 4.5:1 on both grounds the SVG paints on.
+    for fg in (TOKENS["faint"], TOKENS["ink"]):
+        assert ratio(fg, ground) >= 4.5, fg
+        assert ratio(fg, panel) >= 4.5, fg
+    for name, (fill, _label) in MAP_COLORS.items():
+        assert ratio(fill, panel) >= 4.5, (name, fill)
+        assert ratio(fill, ground) >= 4.5, (name, fill)
+        # Bar segments read against the track they replace (WCAG 1.4.11).
+        assert ratio(fill, track) >= 3.0, (name, fill)

@@ -1330,6 +1330,32 @@ class TestChromeTokens:
             precompress(plain_table.encode(), "gzip") or b""
         )
 
+    def test_every_stylesheet_variant_keeps_focus_and_target_rules(self) -> None:
+        """No variant silently drops the rules keyboard and pointer users need.
+
+        Every report page carries the skip link and focusable links or
+        disclosures, so ``:focus-visible`` (WCAG 2.4.7), the skip-link
+        reveal, and the 2.75rem touch-target floor (WCAG 2.5.8) must
+        survive in the graph, plain-table, note-only, and continuation
+        variants alike; ``_stylesheet`` also fails the build on any
+        unclassified selector loss, and the graph variant keeps the
+        ``code`` half of the ``td.mono,code`` comma list.
+        """
+        from rebrew.coverage.report import _stylesheet
+
+        variants = (
+            _stylesheet(),
+            _stylesheet(graph_only=True),
+            _stylesheet(plain_table=True),
+            _stylesheet(note_only=True),
+            _stylesheet(continuation=True),
+        )
+        for variant in variants:
+            assert ":focus-visible{outline:3px solid" in variant
+            assert ".skip-link:focus-visible{" in variant
+            assert "min-height:2.75rem" in variant
+        assert "code{" in variants[1]
+
     def test_legend_stacks_on_narrow_viewports_on_both_surfaces(self) -> None:
         """At phone width the status reference is one column on both shells.
 

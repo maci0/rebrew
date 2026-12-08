@@ -35,15 +35,15 @@ await init();
 const el = (id) => document.getElementById(id);
 assert.equal(el("view-globals").hidden, false, "the saved tab is active");
 assert.match(
-	el("empty-state").innerHTML,
+	el("empty-state").textContent,
 	/No functions match this search/,
 	"the hidden Functions empty state names its own search",
 );
 assert.doesNotMatch(
-	el("empty-state").innerHTML,
+	el("empty-state").textContent,
 	/No functions recorded/,
 	"a filtered empty result is not reported as an empty target",
 );
 setView("functions");
 assert.equal(el("view-functions").hidden, false);
-assert.match(el("empty-state").innerHTML, /No functions match this search/);
+assert.match(el("empty-state").textContent, /No functions match this search/);

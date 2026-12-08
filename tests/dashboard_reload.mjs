@@ -98,7 +98,7 @@ assert.equal(elements.get("reload").hidden, false);
 const booted = bootCalls.length;
 assert.equal(booted, 1);
 // With no readable targets, show the empty state and keep Reload available.
-assert.equal(elements.get("no-targets").hidden, false);
+assert.equal(elements.get("empty-targets").hidden, false);
 assert.equal(document.getElementById("controls").hidden, true);
 
 // Following that instruction (fix the project inputs, then Reload) must clear the
@@ -106,7 +106,7 @@ assert.equal(document.getElementById("controls").hidden, true);
 boot = 1;
 await elements.get("reload").onclick();
 assert.equal(bootCalls.length, booted + 1);
-assert.equal(elements.get("no-targets").hidden, true);
+assert.equal(elements.get("empty-targets").hidden, true);
 assert.equal(elements.get("controls").hidden, false);
 assert.match(elements.get("rows").innerHTML, /first/);
 
@@ -125,7 +125,7 @@ assert.equal(elements.get("reload").disabled, false);
 // and tables with the empty state.
 boot = 3;
 await elements.get("reload").onclick();
-assert.equal(elements.get("no-targets").hidden, false);
+assert.equal(elements.get("empty-targets").hidden, false);
 assert.equal(elements.get("controls").hidden, true);
 assert.equal(elements.get("views").hidden, true);
 assert.equal(elements.get("summary").hidden, true);

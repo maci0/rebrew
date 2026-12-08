@@ -6,8 +6,8 @@ import { installDom, loadApp, stubElement } from "./dashboard_dom.mjs";
 // ``innerHTML`` setter models browser focus moving to <body> when the focused control
 // leaves the document.
 const renderedChildren = {
-	"empty-state": ["empty-clear-fn"],
-	"globals-empty": ["empty-clear-gq"],
+	"empty-fn-action": ["empty-clear-fn"],
+	"empty-gq-action": ["empty-clear-gq"],
 };
 installDom((id) => {
 	const el = stubElement(id, { hidden: id !== "main" });
@@ -75,7 +75,8 @@ assert.equal(
 el("q").value = "WinMain";
 await loadFunctions();
 await new Promise((resolve) => setTimeout(resolve, 0));
-assert.match(el("empty-state").innerHTML, /No functions match this search/);
+assert.match(el("empty-state").textContent, /No functions match this search/);
+assert.match(el("empty-fn-action").innerHTML, /Clear filters/);
 const clear = el("empty-clear-fn");
 assert.ok(clear.onclick, "the message offers a Clear control");
 clear.focus();

@@ -187,7 +187,7 @@ assert.match(failed.path, /q=win/);
 failed.reject(new Error("Connection lost"));
 await new Promise((resolve) => setImmediate(resolve));
 assert.equal(element("results").hidden, true);
-assert.equal(element("empty-state").hidden, true);
+assert.equal(element("empty-fn").hidden, true);
 assert.equal(element("show-more-wrap").hidden, true);
 // Hide the paging hint with Show more.
 assert.equal(element("results-hint").hidden, true);
@@ -224,7 +224,7 @@ failedGrow.reject(new Error("Connection lost"));
 await new Promise((resolve) => setImmediate(resolve));
 assert.equal(element("rows").innerHTML, rowsBeforeFailure);
 assert.equal(element("results").hidden, false);
-assert.equal(element("empty-state").hidden, true);
+assert.equal(element("empty-fn").hidden, true);
 assert.equal(element("dashboard-error").hidden, false);
 assert.match(element("dashboard-error").textContent, /next page/);
 assert.equal(element("retry-functions").hidden, false);
@@ -291,7 +291,7 @@ tail.resolve({
 await new Promise((resolve) => setImmediate(resolve));
 const finalRows = element("rows").innerHTML;
 assert.equal(element("results").hidden, false);
-assert.equal(element("empty-state").hidden, true);
+assert.equal(element("empty-fn").hidden, true);
 assert.match(finalRows, /0x1/);
 assert.match(finalRows, /0x2/);
 assert.match(finalRows, /0x3/);
@@ -338,7 +338,7 @@ assert.equal(element("sections-hint").hidden, false);
 renderSections({ sections: [] });
 assert.equal(element("results-status").textContent, "No sections yet");
 assert.equal(element("sections-hint").hidden, true);
-assert.equal(element("sections-empty").hidden, false);
+assert.equal(element("empty-sections").hidden, false);
 
 // One row reads "1 global shown", not "1 globals shown".
 renderGlobals({ total: 1, globals: [["0x10", "g_one", "int g_one", 4, ""]] });

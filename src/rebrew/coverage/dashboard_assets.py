@@ -111,27 +111,33 @@ function esc(s) {
 }
 function announceEmpty(el) {
   // An empty result replaces the table, so a reader still needs the spoken
-  // sentence and its action (WCAG 4.1.3). role=status speaks the unhide;
-  // callers set innerHTML (with its button) while hidden first. Already
-  // visible means this reveal already spoke, and a later innerHTML change
-  // inside the live region announces on its own.
+  // sentence and its action (WCAG 4.1.3). Callers fill textContent (the
+  // role=status span) and the sibling action line while the wrapper is
+  // hidden; unhiding speaks the sentence. No focusable control lives inside
+  // the live region: the Clear/Reload action is its sibling, so the
+  // announcement stays plain text and the control is reached by tabbing on
+  // from the sentences that name it. Already visible means this reveal
+  // already spoke; a later textContent change announces on its own.
   if (!el.hidden) return;
   el.hidden = false;
 }
 function setFunctionsEmptyMessage() {
   const el = $("empty-state");
+  const action = $("empty-fn-action");
   if (filtersActive("functions")) {
     const m = moduleFilterState();
     const onlyQuery = !$("status").value && !m.blank && !m.value && !!$("q").value.trim();
     if (onlyQuery) {
-      // Named as the Clear control below it, which clears the whole set.
-      el.innerHTML = "No functions match this search. <button type='button' id='empty-clear-fn' class='link-button'>Clear filters</button> or try another query.";
+      el.textContent = "No functions match this search.";
+      action.innerHTML = "<button type='button' id='empty-clear-fn' class='link-button'>Clear filters</button> or try another query.";
     } else {
-      el.innerHTML = "No functions match these filters. <button type='button' id='empty-clear-fn' class='link-button'>Clear filters</button>, or broaden Status and Module.";
+      el.textContent = "No functions match these filters.";
+      action.innerHTML = "<button type='button' id='empty-clear-fn' class='link-button'>Clear filters</button>, or broaden Status and Module.";
     }
     bindEmptyClear("empty-clear-fn", "q");
   } else {
-    el.innerHTML = "No functions recorded for this target yet. Register their source bindings, then <button type='button' id='empty-r-fn' class='link-button'>Reload</button>.";
+    el.textContent = "No functions recorded for this target yet. Register their source bindings, then Reload.";
+    action.innerHTML = "<button type='button' id='empty-r-fn' class='link-button'>Reload</button>.";
   }
 }
 function bindEmptyClear(btnId, inputId) {
@@ -140,20 +146,26 @@ function bindEmptyClear(btnId, inputId) {
 }
 function setHistoryEmptyMessage() {
   const el = $("history-empty");
+  const action = $("empty-hq-action");
   if ($("hq").value.trim()) {
-    el.innerHTML = "No history entries match this search. <button type='button' id='empty-clear-hq' class='link-button'>Clear search</button> or try another query.";
+    el.textContent = "No history entries match this search.";
+    action.innerHTML = "<button type='button' id='empty-clear-hq' class='link-button'>Clear search</button> or try another query.";
     bindEmptyClear("empty-clear-hq", "hq");
   } else {
-    el.innerHTML = "No status changes recorded for this target yet. Comparisons record history, then <button type='button' id='empty-r-history' class='link-button'>Reload</button>.";
+    el.textContent = "No status changes recorded for this target yet. Comparisons record history, then Reload.";
+    action.innerHTML = "<button type='button' id='empty-r-history' class='link-button'>Reload</button>.";
   }
 }
 function setGlobalsEmptyMessage() {
   const el = $("globals-empty");
+  const action = $("empty-gq-action");
   if (filtersActive("globals")) {
-    el.innerHTML = "No globals match this search. <button type='button' id='empty-clear-gq' class='link-button'>Clear search</button> or try another query.";
+    el.textContent = "No globals match this search.";
+    action.innerHTML = "<button type='button' id='empty-clear-gq' class='link-button'>Clear search</button> or try another query.";
     bindEmptyClear("empty-clear-gq", "gq");
   } else {
-    el.innerHTML = "No globals recorded for this target yet. Register globals in data metadata, then <button type='button' id='empty-r-gq' class='link-button'>Reload</button>.";
+    el.textContent = "No globals recorded for this target yet. Register globals in data metadata, then Reload.";
+    action.innerHTML = "<button type='button' id='empty-r-gq' class='link-button'>Reload</button>.";
   }
 }
 function syncError() {
@@ -437,8 +449,8 @@ function renderFunctions(data, options) {
     filtered: filtersActive("functions"),
   });
   setFunctionsEmptyMessage();
-  if (!shown) announceEmpty($("empty-state"));
-  else $("empty-state").hidden = true;
+  if (!shown) announceEmpty($("empty-fn"));
+  else $("empty-fn").hidden = true;
   $("results").hidden = shown === 0;
   viewLoaded.functions = true;
   syncError();
@@ -466,7 +478,7 @@ async function loadFunctions(options) {
   try {
     setLoadError("functions", "");
     $("results").hidden = false;
-    $("empty-state").hidden = true;
+    $("empty-fn").hidden = true;
     if (!grow) {
       resetPaging();
       viewLoaded.functions = false;
@@ -485,7 +497,7 @@ async function loadFunctions(options) {
       $("rows").querySelector("tbody").innerHTML = "";
     }
     $("results").hidden = loadedCount === 0;
-    $("empty-state").hidden = true;
+    $("empty-fn").hidden = true;
     // Loaded rows keep the count that hints at them.
     if (!loadedCount) {
       $("show-more-wrap").hidden = true;
@@ -959,19 +971,23 @@ async function init() {
   if (seq !== initSeq) return;
   $("boot-status").hidden = true;
   $("boot-status").textContent = "";
-  $("boot-status").innerHTML = "";
+  $("boot-action").hidden = true;
+  $("boot-action").innerHTML = "";
   VIEWS.forEach((name) => (viewLoaded[name] = false));
   $("reload").hidden = false;
   targets = boot.targets || [];
   if (boot.failures) {
-    // Same inline Reload as the other empty states; esc() keeps a target or
-    // error carrying markup as text, and the empty-r- delegation binds it.
-    $("boot-status").innerHTML = Object.entries(boot.failures).map(([target, error]) => esc(target) + ": " + esc(error)).join("; ")
-      + ". Fix the coverage inputs, then <button type='button' id='empty-r-boot' class='link-button'>Reload</button>.";
+    // Same sibling-action Reload as the other empty states; the status line
+    // itself stays plain text (no focusable control inside the live region),
+    // and esc() keeps a target or error carrying markup as text.
+    $("boot-status").textContent = Object.entries(boot.failures).map(([target, error]) => esc(target) + ": " + esc(error)).join("; ")
+      + ". Fix the coverage inputs, then Reload.";
+    $("boot-action").innerHTML = "<button type='button' id='empty-r-boot' class='link-button'>Reload</button>.";
     $("boot-status").hidden = false;
+    $("boot-action").hidden = false;
   }
   bindControls();
-  $("no-targets").hidden = !!targets.length;
+  $("empty-targets").hidden = !!targets.length;
   if (!targets.length) {
     $("controls").hidden = true;
     $("views").hidden = true;
@@ -982,7 +998,7 @@ async function init() {
     // targets".  filter-actions is hidden with the controls it drives.
     VIEWS.forEach((name) => ($("view-" + name).hidden = true));
     ["results-hint", "globals-hint", "history-hint", "sections-hint",
-     "empty-state", "sections-empty", "globals-empty", "history-empty",
+     "empty-fn", "empty-sections", "empty-gq", "empty-hq",
      "filter-actions"].forEach((id) => { $(id).hidden = true; });
     ["show-more-wrap", "globals-show-more-wrap", "history-show-more-wrap"]
       .forEach((id) => { $(id).hidden = true; });
@@ -1015,7 +1031,7 @@ async function init() {
     const stale = "Target " + savedTarget + " is no longer in the coverage documents; showing " + targets[0] + " instead, without the saved filters. Pick another target in the Target list below.";
     // boot.failures already filled the line with its own Reload button, so the
     // stale-link sentence appends after it rather than replacing it.
-    if (boot.failures) $("boot-status").innerHTML += " " + esc(stale);
+    if (boot.failures) $("boot-status").textContent += " " + stale;
     else $("boot-status").textContent = stale;
     $("boot-status").hidden = false;
   }
@@ -1077,6 +1093,7 @@ async function init() {
 function start() {
   return init().catch(error => {
     $("boot-status").hidden = true;
+    $("boot-action").hidden = true;
     $("reload").hidden = true;
     $("retry-summary").textContent = "Reload dashboard";
     setLoadError("summary", "Dashboard failed to load" + reason(error)
@@ -1232,7 +1249,7 @@ __STATUS_CSS__
   #dashboard-error { color: var(--rb-note-ink); background: var(--rb-note-bg);
     border: 1px solid var(--rb-note-ink); border-radius: var(--rb-radius);
     padding: .6rem .8rem; margin: .75rem 0; }
-  #empty-state, #no-targets, #sections-empty, #globals-empty, #history-empty { color: var(--rb-faint); margin: 1rem 0; }
+  #empty-fn, #empty-targets, #empty-sections, #empty-gq, #empty-hq, #boot-action { color: var(--rb-faint); margin: 1rem 0; }
   #results-hint, #globals-hint, #history-hint, #sections-hint {
     color: var(--rb-faint); font-size: var(--rb-size-note); margin: .25rem 0 .5rem; }
   #filter-actions, #show-more-wrap, #globals-show-more-wrap, #history-show-more-wrap,
@@ -1292,9 +1309,10 @@ __STATUS_FORCED__
 <main id="main" tabindex="-1">
 <h1><span class="mark" aria-hidden="true">0x</span> Rebrew coverage</h1>
 <p id="boot-status" role="status">Loading coverage…</p>
+<p id="boot-action" hidden></p>
 <noscript><p id="no-script">The dashboard needs JavaScript to load coverage data.
   Enable it for this page, then reload.</p></noscript>
-<p id="no-targets" hidden role="status">No readable targets. Check project inputs or the selected snapshots, then <button type="button" id="empty-r-targets" class="link-button">Reload</button>.</p>
+<div id="empty-targets" hidden><span id="no-targets" role="status">No readable targets. Check project inputs or the selected snapshots, then Reload.</span> <span><button type="button" id="empty-r-targets" class="link-button">Reload</button>.</span></div>
 <div id="views" class="views" hidden role="tablist" aria-label="Coverage views">
 <button type="button" role="tab" id="tab-functions" data-view="functions"
   aria-controls="view-functions" class="btn active" aria-selected="true" tabindex="0">Functions</button>
@@ -1350,7 +1368,7 @@ __STATUS_FORCED__
 <div id="view-functions" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-functions">
 <h2 class="visually-hidden">Functions</h2>
 <p id="results-hint" hidden></p>
-<p id="empty-state" hidden role="status"></p>
+<div id="empty-fn" hidden><span id="empty-state" role="status"></span> <span id="empty-fn-action"></span></div>
 <div id="results" class="table-scroll" tabindex="0" role="region"
   aria-label="Function results" aria-busy="false" hidden>
 <table id="rows"><caption class="visually-hidden">Functions matching the selected filters</caption><thead><tr>
@@ -1366,7 +1384,7 @@ __STATUS_FORCED__
 <div id="view-sections" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-sections" hidden>
 <h2 class="visually-hidden">Sections</h2>
 <p id="sections-hint" hidden></p>
-<p id="sections-empty" hidden role="status">No section stats for this target yet. Check the target binary, then <button type="button" id="empty-r-sections" class="link-button">Reload</button>.</p>
+<div id="empty-sections" hidden><span id="sections-empty" role="status">No section stats for this target yet. Check the target binary, then Reload.</span> <span><button type="button" id="empty-r-sections" class="link-button">Reload</button>.</span></div>
 <div id="sections-results" class="table-scroll" tabindex="0" role="region"
   aria-label="Section results" aria-busy="false" hidden>
 <table id="sections-rows"><caption class="visually-hidden">Per-section cell stats</caption><thead><tr>
@@ -1381,7 +1399,7 @@ __STATUS_FORCED__
 <div id="view-globals" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-globals" hidden>
 <h2 class="visually-hidden">Globals</h2>
 <p id="globals-hint" hidden></p>
-<p id="globals-empty" hidden role="status"></p>
+<div id="empty-gq" hidden><span id="globals-empty" role="status"></span> <span id="empty-gq-action"></span></div>
 <div id="globals-results" class="table-scroll" tabindex="0" role="region"
   aria-label="Global results" aria-busy="false" hidden>
 <table id="globals-rows"><caption class="visually-hidden">Global data symbols</caption><thead><tr>
@@ -1396,7 +1414,7 @@ __STATUS_FORCED__
 <div id="view-history" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-history" hidden>
 <h2 class="visually-hidden">Status history</h2>
 <p id="history-hint" hidden></p>
-<p id="history-empty" hidden role="status">No status changes recorded for this target yet. Comparisons record history, then <button type="button" id="empty-r-history" class="link-button">Reload</button>.</p>
+<div id="empty-hq" hidden><span id="history-empty" role="status">No status changes recorded for this target yet. Comparisons record history, then Reload.</span> <span id="empty-hq-action"></span></div>
 <div id="history-results" class="table-scroll" tabindex="0" role="region"
   aria-label="History results" aria-busy="false" hidden>
 <table id="history-rows"><caption class="visually-hidden">Recent status changes</caption><thead><tr>
@@ -1491,8 +1509,8 @@ function renderSections(data) {
   const rows = data.sections || [];
   const body = $("sections-rows").querySelector("tbody");
   body.innerHTML = rows.map(sectionRowHtml).join("");
-  if (!rows.length) announceEmpty($("sections-empty"));
-  else $("sections-empty").hidden = true;
+  if (!rows.length) announceEmpty($("empty-sections"));
+  else $("empty-sections").hidden = true;
   $("sections-results").hidden = rows.length === 0;
   syncError();
   // Unpaged, so the shared message counts the rows as the whole list.
@@ -1524,8 +1542,8 @@ function renderGlobals(data, options) {
   }
   const total = data.total ?? loadedGlobalsCount;
   setGlobalsEmptyMessage();
-  if (!loadedGlobalsCount) announceEmpty($("globals-empty"));
-  else $("globals-empty").hidden = true;
+  if (!loadedGlobalsCount) announceEmpty($("empty-gq"));
+  else $("empty-gq").hidden = true;
   $("globals-results").hidden = loadedGlobalsCount === 0;
   setListPageMessage({
     count: loadedGlobalsCount,
@@ -1561,8 +1579,8 @@ function renderHistory(data, options) {
     body.innerHTML = rows.map(historyRowHtml).join("");
   }
   setHistoryEmptyMessage();
-  if (!loadedHistoryCount) announceEmpty($("history-empty"));
-  else $("history-empty").hidden = true;
+  if (!loadedHistoryCount) announceEmpty($("empty-hq"));
+  else $("empty-hq").hidden = true;
   $("history-results").hidden = loadedHistoryCount === 0;
   syncError();
   viewLoaded.history = true;
@@ -1587,7 +1605,7 @@ async function loadSections() {
   if (viewController) viewController.abort();
   viewController = new AbortController();
   const { signal } = viewController;
-  $("sections-empty").hidden = true;
+  $("empty-sections").hidden = true;
   viewLoaded.sections = false;
   resetList("sections-rows", "sections-hint");
   $("sections-results").hidden = false;
@@ -1601,7 +1619,7 @@ async function loadSections() {
   } catch (error) {
     if (seq !== viewSeq || signal.aborted) return;
     $("sections-results").hidden = true;
-    $("sections-empty").hidden = true;
+    $("empty-sections").hidden = true;
     $("sections-hint").hidden = true;
     setLoadError("view", "Sections could not be loaded" + reason(error) + ". Use Retry sections to try again.");
   }
@@ -1622,7 +1640,7 @@ async function loadGlobals(options) {
   });
   if ($("gq").value.trim()) params.set("q", $("gq").value.trim());
   updateFilterActions();
-  $("globals-empty").hidden = true;
+  $("empty-gq").hidden = true;
   if (!grow) {
     resetGlobalsPaging();
     viewLoaded.globals = false;
@@ -1643,7 +1661,7 @@ async function loadGlobals(options) {
       $("globals-rows").querySelector("tbody").innerHTML = "";
     }
     $("globals-results").hidden = loadedGlobalsCount === 0;
-    $("globals-empty").hidden = true;
+    $("empty-gq").hidden = true;
     // Loaded rows keep the count that hints at them.
     if (!loadedGlobalsCount) {
       $("globals-show-more-wrap").hidden = true;
@@ -1670,7 +1688,7 @@ async function loadHistory(options) {
   });
   if ($("hq").value.trim()) params.set("q", $("hq").value.trim());
   updateFilterActions();
-  $("history-empty").hidden = true;
+  $("empty-hq").hidden = true;
   if (!grow) {
     viewLoaded.history = false;
     resetList("history-rows", "history-hint", "history-show-more-wrap");
@@ -1691,7 +1709,7 @@ async function loadHistory(options) {
       $("history-rows").querySelector("tbody").innerHTML = "";
     }
     $("history-results").hidden = loadedHistoryCount === 0;
-    $("history-empty").hidden = true;
+    $("empty-hq").hidden = true;
     // Loaded rows keep the count that hints at them.
     if (!loadedHistoryCount) {
       $("history-show-more-wrap").hidden = true;
