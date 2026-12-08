@@ -519,11 +519,6 @@ def verify_entry(
     return result
 
 
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
-
-
 app = typer.Typer(
     help="Rebrew verification pipeline: compile each .c and verify bytes match.",
     rich_markup_mode="rich",
@@ -3822,7 +3817,6 @@ def _print_results(
                     rf"{untrusted_ident(entry.name)}{fp_suffix}: {untrusted_ident(msg)}"
                 )
 
-    # Summary
     style = "green" if failed == 0 else "red"
     result_text = Text()
     # The headline uses the progress bar and JSON report's combined total.

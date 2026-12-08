@@ -139,6 +139,7 @@ lazy from rebrew.utils import (
     floor_pct,
     fold_host,
     html_safe_text,
+    parse_header_q,
     preset_module_key,
     remove_identity,
 )
@@ -1455,23 +1456,7 @@ def _parse_accept_encoding(
         coding = coding.strip()
         if coding not in codings:
             continue
-        weight = 1.0
-        for parameter in parameters:
-            name, _, value = parameter.partition("=")
-            if name.strip() == "q":
-                text = value.strip()
-                try:
-                    # float() accepts underscores ("0.9_9" -> 0.99); an HTTP
-                    # q-value never does. NaN/inf are rejected by the finite
-                    # check below (inf already failed the range check, NaN
-                    # failed the chained comparison).
-                    weight = 0.0 if "_" in text else float(text)
-                except ValueError:
-                    weight = 0.0
-                break
-        if not math.isfinite(weight) or not (0 <= weight <= 1):
-            weight = 0.0
-        accepted[coding] = weight
+        accepted[coding] = parse_header_q(parameters)
     return accepted
 
 

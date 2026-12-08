@@ -70,7 +70,7 @@ from rebrew.ops.core import (
 )
 lazy from rebrew import telemetry
 lazy from rebrew.utils import SECURITY_HEADERS as _SECURITY_HEADERS
-lazy from rebrew.utils import fold_host
+lazy from rebrew.utils import fold_host, parse_header_q
 
 _CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 #: The one JSON media type this server answers with, charset included (the
@@ -698,20 +698,7 @@ def accepts_progress(accept: str) -> bool:
         media = media.strip().lower()
         if media not in (PROGRESS_MEDIA_TYPE, "*/*"):
             continue
-        weight = 1.0
-        for parameter in parameters:
-            name, _, value = parameter.partition("=")
-            if name.strip().lower() == "q":
-                text = value.strip()
-                try:
-                    # float() accepts underscores ("0.9_9" -> 0.99); an HTTP
-                    # q-value never does.
-                    weight = 0.0 if "_" in text else float(text)
-                except ValueError:
-                    weight = 0.0
-                if not math.isfinite(weight) or not 0 <= weight <= 1:
-                    weight = 0.0
-                break
+        weight = parse_header_q(parameters)
         if media == PROGRESS_MEDIA_TYPE:
             return weight > 0
         wildcard = weight
@@ -734,18 +721,7 @@ def identity_refused(accept_encoding: str) -> bool:
         coding = coding.strip().lower()
         if coding not in ("identity", "*"):
             continue
-        weight = 1.0
-        for parameter in parameters:
-            name, _, value = parameter.partition("=")
-            if name.strip().lower() == "q":
-                text = value.strip()
-                try:
-                    weight = 0.0 if "_" in text else float(text)
-                except ValueError:
-                    weight = 0.0
-                if not math.isfinite(weight) or not 0 <= weight <= 1:
-                    weight = 0.0
-                break
+        weight = parse_header_q(parameters)
         if coding == "identity":
             identity = weight
         else:

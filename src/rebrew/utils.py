@@ -2515,6 +2515,24 @@ def fold_host(value: str) -> str:
         return host_part + suffix
 
 
+def parse_header_q(parameters: Sequence[str], default: float = 1.0) -> float:
+    """The ``q`` weight in one header part's parameters, or *default* when absent.
+
+    ``float()`` accepts underscores (``"0.9_9"``); an HTTP q-value never
+    does. Unparsable, non-finite, or out-of-range text reads as 0.
+    """
+    for parameter in parameters:
+        name, _, value = parameter.partition("=")
+        if name.strip().lower() == "q":
+            text = value.strip()
+            try:
+                weight = 0.0 if "_" in text else float(text)
+            except ValueError:
+                return 0.0
+            return weight if math.isfinite(weight) and 0 <= weight <= 1 else 0.0
+    return default
+
+
 def ascii_slug(value: str) -> str:
     """*value* reduced to the ASCII a C identifier, path, or target name can hold.
 

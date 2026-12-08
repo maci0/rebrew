@@ -1128,7 +1128,6 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
             json_mode=json_mode,
         )
 
-    # Try to coerce value to int/float/bool
     parsed_value: str | int | float | bool = value
     if value.lower() in ("true", "false"):
         parsed_value = value.lower() == "true"
@@ -1717,11 +1716,6 @@ def detect_crt(
                 console.print(
                     "[yellow]All detected paths already configured (no changes).[/yellow]"
                 )
-
-
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 
 
 @crt_app.command(

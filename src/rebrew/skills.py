@@ -332,11 +332,6 @@ def show_skill(
         print(text, end="")
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
-
-
 def main_entry() -> None:
     """Run the Typer CLI application."""
     from rebrew.cli import run_cli
