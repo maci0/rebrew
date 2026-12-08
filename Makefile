@@ -147,7 +147,7 @@ ifneq ($(filter build sdist-check build-repro verify-dist smoke-wheel pr-check d
 BUILD_INPUT_DIRS := $(shell find src -type d \
 	-not -path '*/__pycache__*' -not -path '*.egg-info*' | LC_ALL=C sort)
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
-	.python-version rust-toolchain.toml tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_install_vnu.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tools/c_compile_cost.py tools/c-compile-baseline.json .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
+	.python-version .bun-version biome.json rust-toolchain.toml tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_install_vnu.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tools/c_compile_cost.py tools/c-compile-baseline.json .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
 	cmake/toolchain-msvc-6.0-docker.cmake cmake/toolchain-rebrew-msvc.cmake cmake/rules-rebrew-msvc.cmake \
 	.gitattributes \
 	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
@@ -2123,6 +2123,13 @@ verify-dist: require-dist ensure-uv
 	if [ -n "$$pyproject_pin" ]; then check setuptools "$$RECORDED" "$$pyproject_pin"; fi; \
 	rec python-version; check python-version "$$RECORDED" "$(PYTHON_PIN)"; \
 	rec uv-version; check uv-version "$$RECORDED" "$(UV_VERSION)"; \
+	rec rust-version; check rust-version "$$RECORDED" "$(RUST_VERSION)"; \
+	rec maturin-version; check maturin-version "$$RECORDED" "$(MATURIN_VERSION)"; \
+	rec rustup; \
+	rustup_recorded_ver=$$(printf '%s' "$$RECORDED" | awk '{print $$2}'); \
+	if [ -n "$$rustup_recorded_ver" ] && [ "$$rustup_recorded_ver" != n/a ] && [ "$$rustup_recorded_ver" != "$(RUSTUP_VERSION)" ]; then \
+	  echo "ERROR: rustup: buildinfo records $$rustup_recorded_ver, pin RUSTUP_VERSION=$(RUSTUP_VERSION)" >&2; exit 1; \
+	fi; \
 	rec uv; \
 	installed_uv=$$(uv --version | cut -d' ' -f2); \
 	recorded_uv_ver=$$(printf '%s' "$$RECORDED" | cut -d' ' -f2); \

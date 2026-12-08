@@ -2798,6 +2798,8 @@ class TestCiPins:
             ".github/workflows/toolchain-sync.yml",
             ".github/actions/uv-env/action.yml",
             ".pre-commit-config.yaml",
+            ".bun-version",
+            "biome.json",
             "rust-toolchain.toml",
             "tools/ci_install_rust.sh",
             # ci_uv_sync.sh is every CI/local sync's retry wrapper and
@@ -3522,6 +3524,7 @@ class TestCiPins:
         (tmp_path / "dist" / "rebrew.buildinfo").write_text(
             "name=rebrew\nversion=1.0\nSOURCE_DATE_EPOCH=0\nsetuptools=0\n"
             f"python-version=3.15.2\nuv-version=0.13.10\nuv={uv_line}\n"
+            "rust-version=1.99.1\nmaturin-version=1.15.0\nrustup=rustup 1.29.3 x\n"
             f"wheel-sha256={digest(wheel)}\n"
             f"sdist-sha256={digest(sdist)}\n"
             f"sbom-sha256={digest(sbom)}\n"
@@ -3597,6 +3600,21 @@ class TestCiPins:
             missing_sbom_line.stdout + missing_sbom_line.stderr
         )
         assert "sbom-sha256" in missing_sbom_line.stderr
+
+        # Toolchain pins bound the same way: a manifest recorded under a
+        # different rust/maturin/rustup pin must fail, not ship as verified.
+        good_lines = lines + ["sbom-sha256=" + hashlib.sha256(sbom_path.read_bytes()).hexdigest()]
+        buildinfo.write_text("\n".join(good_lines) + "\n", encoding="utf-8")
+        for key, bad in (
+            ("rust-version", "rust-version=0.0.0"),
+            ("maturin-version", "maturin-version=0.0.0"),
+            ("rustup", "rustup=rustup 0.0.0 x"),
+        ):
+            restored = [bad if line.startswith(key + "=") else line for line in good_lines]
+            buildinfo.write_text("\n".join(restored) + "\n", encoding="utf-8")
+            drifted = verify()
+            assert drifted.returncode != 0, (key, drifted.stdout + drifted.stderr)
+            assert key in drifted.stderr, (key, drifted.stdout + drifted.stderr)
 
     def test_build_warns_on_an_uncommitted_tree(self) -> None:
         """Artifacts from a dirty tree match no commit, and build-repro says so.
