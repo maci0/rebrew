@@ -105,6 +105,14 @@ for supported combinations, migrations, and backups.
 | `compiler_profile` | `[compiler].profile` | Selects the toolchain's docker image and flag-sweep axes |
 | `compiler_includes` | `[compiler].includes` | Resolved path to include dir |
 
+A malformed entry fails the config load with `ConfigError` (exit 2 for every
+command), where 6.116.0 warned and dropped the entry: an `external_ranges`
+band that is not `"0xLO-0xHI"` or ends before it starts, an `iat_thunks` or
+`r2_bogus_vas` entry that is not an integer (a boolean, a float, unparseable
+text), a `dll_exports` key that is not hex or a value that is not a string,
+and a `size_limit_mib` under `[cache]` that is not an integer (see
+[Compile Cache Backend](#compile-cache-backend)). Correct or remove the entry.
+
 Every target's `reversed_dir` and the enabled `[project].shared_dir` must
 resolve inside the selected `metadata_dir`. This includes inactive targets and
 symlink destinations. A retained store under `src/` cannot serve a shared source
@@ -462,7 +470,8 @@ size_limit_mib = 500    # on-disk cap; entries are LRU-evicted past it (0 = 500 
 ```
 
 `size_limit_mib` applies to the project and is part of the cache instance
-identity. Different limits in one process use separate handles.
+identity. Different limits in one process use separate handles. A value that
+is not an integer, or is negative, fails the config load.
 
 The **keying** is deliberately NOT pluggable: what makes a cache hit valid
 (source/flags/toolchain/include digests) is shared semantics every backend

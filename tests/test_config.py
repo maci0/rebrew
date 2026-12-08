@@ -641,6 +641,34 @@ ignored_symbols = "_bad"
         with pytest.raises(ConfigError, match=r"iat_thunks must be a list"):
             load_config(root)
 
+    @pytest.mark.parametrize(
+        ("key", "target_line", "cache_line"),
+        [
+            ("external_ranges", 'external_ranges = ["0x2000-0x1000"]', ""),
+            ("iat_thunks", 'iat_thunks = ["0xZZ"]', ""),
+            ("r2_bogus_vas", "r2_bogus_vas = [1.5]", ""),
+            ("dll_exports", '[targets.main.dll_exports]\n"nothex" = "f"', ""),
+            ("size_limit_mib", "", 'size_limit_mib = "big"'),
+        ],
+    )
+    def test_malformed_entry_fails_load_as_config_md_says(
+        self, tmp_path: Path, key: str, target_line: str, cache_line: str
+    ) -> None:
+        """Each refusal docs/CONFIG.md lists fails the load (6.116.0 warned and dropped)."""
+        toml = (
+            '[project]\ndefault_target = "main"\n\n'
+            + (f"[cache]\n{cache_line}\n\n" if cache_line else "")
+            + f'[targets.main]\nbinary = "test.exe"\n{target_line}\n'
+        )
+        root = _make_project(tmp_path, toml)
+        with pytest.raises(ConfigError, match=key):
+            load_config(root)
+        config_md = (Path(__file__).resolve().parents[1] / "docs" / "CONFIG.md").read_text(
+            encoding="utf-8"
+        )
+        refusals = config_md.split("A malformed entry fails the config load", 1)[1].split("\n\n")[0]
+        assert f"`{key}`" in refusals
+
     def test_wrong_mapping_type_raises(self, tmp_path: Path) -> None:
         toml = """\
 [project]
