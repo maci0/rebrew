@@ -405,7 +405,7 @@ const rowHtml = (r) => {
 };
 // One Show-more page is 500 rows: inserting and laying out all of them in a
 // single task measured 148-155 ms at 4x CPU / 390 px (Chromium longtask; see
-// docs/PERFORMANCE.md), blocking the click's own feedback. Slices of 50 rows
+// the rebrew repo's docs/PERFORMANCE.md), blocking the click's own feedback. Slices of 50 rows
 // with a frame between them kept every task under the longtask threshold and
 // painted the first new rows sooner, at a modest total-time cost. The stale
 // probe is the caller's seq/abort check, re-read per slice: a target or
