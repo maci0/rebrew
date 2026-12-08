@@ -2834,7 +2834,7 @@ class TestCiPins:
         had no lock to reproduce the dependency set from.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        for key in ("uv-lock-sha256=", "wheel-sha256=", "sdist-sha256="):
+        for key in ("uv-lock-sha256=", "wheel-sha256=", "sdist-sha256=", "sbom-sha256="):
             assert f'echo "{key}' in text, key
         assert "lksum=$$(sha uv.lock)" in text
         # The hashes must be taken after normalize_sdist.py rewrites both
@@ -2842,6 +2842,15 @@ class TestCiPins:
         normalize = text.index("tools/normalize_sdist.py dist/*.tar.gz dist/*.whl")
         assert normalize < text.index("wheelsum=$$(sha")
         assert normalize < text.index("sdistsum=$$(sha")
+        # `build` clean-deletes dist/*.cdx.json, so it must regenerate the
+        # SBOM itself (same scrubbed line as `make sbom`) before hashing it;
+        # otherwise sbom-sha256 could only ever name a leftover from an
+        # earlier `make sbom`.
+        build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        assert "tools/generate_sbom.py -o dist/rebrew.cdx.json" in build
+        assert build.index("tools/normalize_sdist.py") < build.index(
+            "sbomsum=$$(sha dist/rebrew.cdx.json)"
+        )
         # CI's package job runs the target that re-reads them; see
         # test_verify_dist_compares_the_manifest_to_the_files_on_disk.
         package_job = CI_YML.read_text(encoding="utf-8")
@@ -2864,6 +2873,8 @@ class TestCiPins:
         sdist = tmp_path / "dist" / "rebrew-1.0.tar.gz"
         wheel.write_bytes(b"wheel")
         sdist.write_bytes(b"sdist")
+        sbom = tmp_path / "dist" / "rebrew.cdx.json"
+        sbom.write_bytes(b"sbom")
 
         def digest(path: Path) -> str:
             return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -2880,6 +2891,7 @@ class TestCiPins:
             f"python-version=3.15.2\nuv-version=0.13.10\nuv={uv_line}\n"
             f"wheel-sha256={digest(wheel)}\n"
             f"sdist-sha256={digest(sdist)}\n"
+            f"sbom-sha256={digest(sbom)}\n"
             f"build-constraints-sha256={digest(tmp_path / 'build-constraints.txt')}\n"
             f"uv-lock-sha256={digest(tmp_path / 'uv.lock')}\n",
             encoding="utf-8",
@@ -2924,6 +2936,16 @@ class TestCiPins:
         stale = verify()
         assert stale.returncode != 0, stale.stdout + stale.stderr
         assert "wheel-sha256" in stale.stderr
+
+        # The SBOM ships and is attested beside the archives, so its digest
+        # is bound the same way: restore the wheel, tamper the BOM, and the
+        # recorded sbom-sha256 no longer describes the bytes on disk.
+        wheel.write_bytes(b"wheel")
+        with (tmp_path / "dist" / "rebrew.cdx.json").open("ab") as handle:
+            handle.write(b"x")
+        stale_sbom = verify()
+        assert stale_sbom.returncode != 0, stale_sbom.stdout + stale_sbom.stderr
+        assert "sbom-sha256" in stale_sbom.stderr
 
     def test_build_warns_on_an_uncommitted_tree(self) -> None:
         """Artifacts from a dirty tree match no commit, and build-repro says so.

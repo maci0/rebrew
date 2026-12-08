@@ -780,9 +780,10 @@ jobs:
         # from tools/licenses.py, fails the job here instead of shipping a BOM
         # that reads as clean.
         #
-        # Generate the final SBOM after the build gates because `make build`
-        # clears dist/*.cdx.json. `test -s` requires the SBOM itself before
-        # upload, which can otherwise succeed when its other globs match.
+        # Regenerate after the build gates: `make build` already writes the
+        # SBOM and records sbom-sha256, so this rewrites the same bytes for
+        # the attested set. `test -s` requires the SBOM itself before upload,
+        # which can otherwise succeed when its other globs match.
         run: |
           set -euo pipefail
           make sbom

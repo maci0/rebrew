@@ -1422,6 +1422,7 @@ build: warn-uv-version
 		uv build --wheel --managed-python --python $(PYTHON_PIN) --offline --no-sources --no-create-gitignore --out-dir dist --build-constraints build-constraints.txt --require-hashes
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/normalize_sdist.py dist/*.tar.gz dist/*.whl
+	umask 022 && env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json
 	@rm -rf build rebrew.egg-info src/rebrew.egg-info
 	@umask 022; set -eu; \
 	for v in PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONOPTIMIZE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_SHALLOW_FILE UV_BUILD_CONSTRAINT UV_CACHE_DIR UV_CONFIG_FILE UV_CONSTRAINT UV_DEFAULT_INDEX UV_EXCLUDE_NEWER UV_EXTRA_INDEX_URL UV_FIND_LINKS UV_FORK_STRATEGY UV_INDEX UV_INDEX_STRATEGY UV_INDEX_URL UV_LINK_MODE UV_MANAGED_PYTHON UV_NO_BINARY UV_NO_BINARY_PACKAGE UV_NO_BUILD UV_NO_BUILD_ISOLATION UV_NO_BUILD_PACKAGE UV_NO_CACHE UV_NO_CONFIG UV_NO_MANAGED_PYTHON UV_NO_SOURCES UV_NO_SOURCES_PACKAGE UV_NO_VERIFY_HASHES UV_PRERELEASE UV_PROJECT UV_PYTHON UV_PYTHON_DOWNLOADS UV_REQUIRE_HASHES UV_RESOLUTION UV_SYSTEM_CERTS UV_WORKING_DIR UV_BREAK_SYSTEM_PACKAGES UV_COMPILE_BYTECODE UV_ENV_FILE UV_EXCLUDE UV_FROZEN UV_INSECURE_HOST UV_ISOLATED UV_KEYRING_PROVIDER UV_LOCKED UV_NO_DEV UV_NO_EDITABLE UV_NO_ENV_FILE UV_NO_GROUP UV_NO_INSTALL_LOCAL UV_NO_INSTALL_PROJECT UV_NO_INSTALL_WORKSPACE UV_NO_PROGRESS UV_NO_PROJECT UV_NO_SYNC UV_OVERRIDE UV_PYTHON_INSTALL_DIR UV_SYSTEM_PYTHON UV_TORCH_BACKEND UV_VENV_CLEAR UV_VENV_SEED UV_DEV UV_NO_DEFAULT_GROUPS UV_PYTHON_PREFERENCE UV_VENV_RELOCATABLE; do unset "$$v"; done; \
@@ -1442,6 +1443,8 @@ build: warn-uv-version
 	lksum=$$(sha uv.lock); \
 	wheelsum=$$(sha "$$1"); \
 	sdistsum=$$(sha "dist/rebrew-$$ver.tar.gz"); \
+	[ -f dist/rebrew.cdx.json ] || { echo "ERROR: no dist/rebrew.cdx.json in dist/ (found: $$(ls -1 dist))"; exit 1; }; \
+	sbomsum=$$(sha dist/rebrew.cdx.json); \
 	dirty=$$(if git rev-parse --git-dir >/dev/null 2>&1; then \
 	  if [ -n "$$(git status --porcelain)" ]; then echo yes; else echo no; fi; \
 	  else echo n/a; fi); \
@@ -1474,6 +1477,7 @@ build: warn-uv-version
 	  echo "uv-lock-sha256=$$lksum"; \
 	  echo "wheel-sha256=$$wheelsum"; \
 	  echo "sdist-sha256=$$sdistsum"; \
+	  echo "sbom-sha256=$$sbomsum"; \
 	  echo "source-commit=$$(git rev-parse HEAD 2>/dev/null || echo n/a)"; \
 	  echo "source-dirty=$$dirty"; \
 	} > "$$tmpinfo"; \
@@ -1492,9 +1496,9 @@ build: warn-uv-version
 # from uv.lock and tools/licenses.py rather than from the archive bytes, so it
 # needs no normalizer and no second knob set, but it did need the loop to name
 # it.  `make sbom` runs in both trees here: the phony target regenerates the
-# main tree's BOM (the `build` above already cleared dist/*.cdx.json, so this
-# leaves dist/ more complete than it found it, never less) and the later CI
-# step rewrites the same bytes.
+# main tree's BOM with the same bytes `build` already recorded an
+# `sbom-sha256` for (a later CI step rewrites those same bytes), so this
+# leaves dist/ no less complete than it found it.
 #
 # This check compares against a `git archive HEAD` copy. Commit first, as
 # CI does. A dirty checkout would compare two different source trees.
@@ -1632,6 +1636,11 @@ verify-dist: require-dist ensure-uv
 	}; \
 	rec wheel-sha256; check wheel-sha256 "$$RECORDED" "$$(sha "$$wheel")"; \
 	rec sdist-sha256; check sdist-sha256 "$$RECORDED" "$$(sha "$$sdist")"; \
+	RECORDED=$$(sed -n "s/^sbom-sha256=//p" dist/rebrew.buildinfo | head -n 1); \
+	if [ -n "$$RECORDED" ]; then \
+	  [ -f dist/rebrew.cdx.json ] || { echo "ERROR: sbom-sha256 recorded but dist/rebrew.cdx.json missing" >&2; exit 1; }; \
+	  check sbom-sha256 "$$RECORDED" "$$(sha dist/rebrew.cdx.json)"; \
+	fi; \
 	rec build-constraints-sha256; check build-constraints-sha256 "$$RECORDED" "$$(sha build-constraints.txt)"; \
 	rec uv-lock-sha256; check uv-lock-sha256 "$$RECORDED" "$$(sha uv.lock)"; \
 	rec SOURCE_DATE_EPOCH; check SOURCE_DATE_EPOCH "$$RECORDED" "$(SOURCE_DATE_EPOCH)"; \
@@ -1644,7 +1653,7 @@ verify-dist: require-dist ensure-uv
 	installed_uv=$$(uv --version | awk '{print $$2}'); \
 	recorded_uv_ver=$$(printf '%s' "$$RECORDED" | awk '{print $$2}'); \
 	[ "$$recorded_uv_ver" = "$$installed_uv" ] || { echo "ERROR: uv: buildinfo records $$recorded_uv_ver, installed uv reports $$installed_uv" >&2; exit 1; }; \
-	echo "dist provenance OK: $${wheel##*/} and $${sdist##*/} match dist/rebrew.buildinfo"
+	echo "dist provenance OK: $${wheel##*/}, $${sdist##*/} and the SBOM (when recorded) match dist/rebrew.buildinfo"
 
 # CycloneDX 1.5 SBOM from the committed lock (no network).  Writes
 # dist/rebrew.cdx.json so package CI / release consumers share one inventory.
@@ -1781,7 +1790,8 @@ all: warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build format-check 
 # Mirror CI locally. `sdist-check` and `build-repro` depend on the
 # dist/rebrew.buildinfo file rule. `smoke-wheel` installs the built wheel,
 # then `build-repro` checks reproducibility and `verify-dist` checks dist/.
-# Generate the final SBOM last because `build` clears dist/*.cdx.json.
+# Regenerate the SBOM last: `build` already writes it and records its digest,
+# so a trailing `make sbom` rewrites the same bytes and leaves dist/ complete.
 pr-check: all check platforms build sdist-check smoke-wheel build-repro verify-dist sbom
 
 # Regenerate checked-in binary fixtures (run after editing tools/gen_fixtures.py).
