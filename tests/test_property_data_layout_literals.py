@@ -28,7 +28,7 @@ import struct
 from typing import Any
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.data.layout import (
@@ -154,13 +154,20 @@ def test_float_literals_roundtrip_or_refuse(ctype: str, data: bytes, order: str)
 
 @settings(max_examples=300, deadline=None)
 @given(st.text(max_size=48), st.binary(min_size=0, max_size=40), _BYTE_ORDERS)
+@example(ctype="[]", data=b"", order="<")
+@example(ctype="int[n]", data=b"", order="<")
 def test_arbitrary_type_text_always_renders(ctype: str, data: bytes, order: str) -> None:  # type: ignore[misc]
     """Fuzz: any type text at all yields a size and either a balanced
     initializer or a ``ValueError`` — never a traceback, and never an
-    initializer whose element count contradicts its own text."""
+    initializer whose element count contradicts its own text.
+
+    ``estimate_type_size`` answers 0 for an extent it cannot price (an
+    unsized or unfoldable bound), so only a known extent must cover one
+    element."""
     size = c_type_size(ctype)
     assert isinstance(size, int) and size > 0
-    assert estimate_type_size(ctype) >= size
+    estimate = estimate_type_size(ctype)
+    assert estimate == 0 or estimate >= size
 
     try:
         text, elems = typed_array_literal(ctype, data)
