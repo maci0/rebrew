@@ -1972,15 +1972,15 @@ class TestCiPins:
         cli = text.split("\ncli-contract:", 1)[1].split("\n\n", 1)[0]
         for name in scrubbed:
             assert name in cli, name
-        # Every bare `uv run --frozen` that SYNCs pins the managed
-        # interpreter; a discovery-based pick (ambient UV_PYTHON /
-        # system python) made the gate's interpreter host-dependent.
-        # The `--no-sync` extras probes are exempt: the venv they probe
-        # is the subject, and --managed-python would reject a venv
-        # built on the pinned interpreter under a different layout.
+        # Every `uv run --frozen` pins the managed interpreter; a
+        # discovery-based pick (ambient UV_PYTHON / system python) made
+        # the gate's interpreter host-dependent. The `--no-sync` extras
+        # probes carry the pin too: --no-sync still runs the existing
+        # venv's interpreter, so the pin only rejects a venv built on a
+        # different CPython instead of probing it as the pinned one.
         for line in text.splitlines():
             stripped = line.strip()
-            if "uv run --frozen" in stripped and "--no-sync" not in stripped:
+            if "uv run --frozen" in stripped:
                 assert "--managed-python" in stripped, stripped
                 assert "--python $(PYTHON_PIN)" in stripped, stripped
 
@@ -4512,6 +4512,9 @@ unshare() {
         assert "-fsyntax-only" in recipe
         assert "env -u CPATH" in recipe
         assert "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)" in recipe
+        assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in recipe
+        assert "-ffile-prefix-map=$(CURDIR)=." in recipe
+        assert "-fdebug-prefix-map=$(CURDIR)=." in recipe
         assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
         shipped = {p.name for p in (ROOT / "src").rglob("*.c")}
         assert shipped, "no shipped C source under src/"
@@ -5568,7 +5571,10 @@ class TestRequireExtras:
         if selection in {"absolute", "relative"}:
             assert result.returncode == 0, result.stdout + result.stderr
             arguments = calls.read_text()
-            assert arguments.startswith("run --frozen --no-sync python tools/require_extras.py ")
+            assert arguments.startswith(
+                "run --frozen --managed-python --python 3.15.2 --no-sync "
+                "python tools/require_extras.py "
+            )
             assert not python3_calls.exists()
             assert not (tmp_path / ".venv").exists()
         else:
@@ -5696,7 +5702,13 @@ class TestRequireExtras:
             "\n# Whole-environment preflight", 1
         )[0]
         assert block.count('if [ -d "$${UV_PROJECT_ENVIRONMENT:-.venv}" ]') == 3, block
-        assert block.count("uv run --frozen --no-sync python tools/require_extras.py") == 3
+        assert (
+            block.count(
+                "uv run --frozen --managed-python --python $(PYTHON_PIN) --no-sync "
+                "python tools/require_extras.py"
+            )
+            == 3
+        )
         assert "python3 tools/require_extras.py" not in block, block
         assert "command -v python3" not in block, block
         assert (
