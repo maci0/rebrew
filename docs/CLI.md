@@ -2911,7 +2911,10 @@ table early, moving every relocated entry while the score stays flat).
 The window defaults to the reference real body (next function VA), not the
 metadata size, so table bytes are not decoded as phantom instructions.
 Counts include trailing alignment fill: compare code-end offsets, not
-instruction counts.
+instruction counts. Both streams are compared with branch targets and the
+object's relocated bytes blanked, so `fault` (the first instruction whose
+mnemonic or remaining bytes differ) is never a relocated call or global access
+alone.
 
 A positional hex VA or `--va` selects the active target's metadata binding, including
 its symbol and compiler fields. An absent entry in the resolved file errors

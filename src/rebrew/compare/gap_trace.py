@@ -15,6 +15,7 @@ project's configured toolchain and format handlers.
 from __future__ import annotations
 
 import logging
+lazy from collections.abc import Collection
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -30,7 +31,7 @@ from rebrew.cli import (
     require_config,
     select_annotation,
 )
-lazy from rebrew.binary.analysis import Insn, iter_instructions
+lazy from rebrew.binary.analysis import extract_bytes
 lazy from rebrew.compiler.compile import compile_to_obj
 lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary
 
@@ -93,20 +94,10 @@ def reference_window(cfg: Any, va: int) -> int | None:
     return (nxt - va) if nxt else None
 
 
-def _masked_key(raw: bytes | bytearray, reloc: bool, mnemonic: str) -> bytes:
-    """Instruction bytes with reloc slots and branch operands blanked."""
-    if reloc:
-        return b"\x00" * len(raw)
-    if mnemonic in _BRANCHES:
-        return bytes(raw[:1]) + b"\x00" * (len(raw) - 1)
-    return bytes(raw)
-
-
-def _masked_key_insn(insn: Any, reloc: bool) -> bytes:
-    """Arch-neutral instruction key using Capstone detail groups & immediate span."""
-    raw = bytes(insn.bytes)
-    if reloc:
-        return b"\x00" * len(raw)
+def _masked_key(insn: Any, relocated: Collection[int]) -> bytes:
+    """Arch-neutral key of a Capstone *insn*: its bytes with those at *relocated*
+    offsets (into the instruction) and a branch's target operand blanked."""
+    raw = bytes(0 if at in relocated else byte for at, byte in enumerate(insn.bytes))
     from capstone import CS_GRP_CALL, CS_GRP_JUMP
 
     try:
@@ -131,13 +122,19 @@ def _masked_key_insn(insn: Any, reloc: bool) -> bytes:
 def first_fault(
     ref_insns: list[tuple[int, bytes, str, str]],
     obj_insns: list[tuple[int, bytes, str, str]],
+    relocated: Collection[int] = frozenset(),
 ) -> dict[str, Any] | None:
     """First instruction that disagrees, aligned by address.
 
-    The first differing byte is often a relocated operand. The fault is the
-    first instruction whose mnemonic, operand text, or length differs. Both
-    sides are walked in address order and paired while their offsets match.
+    The fault is the first instruction whose mnemonic or key differs. The key
+    blanks a branch target, and both sides blank the bytes at the object's
+    *relocated* offsets, where the reference holds the linked value. Both sides
+    are walked in address order and paired while their offsets match.
     """
+
+    def unrelocated(off: int, key: bytes) -> bytes:
+        return bytes(0 if off + at in relocated else byte for at, byte in enumerate(key))
+
     ref_at = {off: (raw, mnemonic, op) for off, raw, mnemonic, op in ref_insns}
     obj_at = {off: (raw, mnemonic, op) for off, raw, mnemonic, op in obj_insns}
     for off in sorted(set(ref_at) | set(obj_at)):
@@ -146,7 +143,7 @@ def first_fault(
         if (
             ref is None
             or obj is None
-            or (ref[1], ref[2], len(ref[0])) != (obj[1], obj[2], len(obj[0]))
+            or (ref[1], unrelocated(off, ref[0])) != (obj[1], unrelocated(off, obj[0]))
         ):
             return {
                 "ref_off": off if ref is not None else None,
@@ -210,11 +207,17 @@ def trace_gaps(
     return events
 
 
-def _seq(insns: list[Insn], va: int, reloc_offs: set[int]) -> list[tuple[int, bytes, str, str]]:
-    return [
-        (i.va - va, _masked_key(i.raw, (i.va - va) in reloc_offs, i.mnemonic), i.mnemonic, i.op_str)
-        for i in insns
-    ]
+def _key_seq(
+    md: Any, code: bytes, va: int, relocated: set[int]
+) -> list[tuple[int, bytes, str, str]]:
+    """``(offset, key, mnemonic, op_str)`` per instruction of *code* at *va*; *relocated*
+    holds the offsets of relocated bytes, wherever they fall in an instruction."""
+    seq: list[tuple[int, bytes, str, str]] = []
+    for insn in md.disasm(code, va):
+        off = insn.address - va
+        inside = {at - off for at in relocated if off <= at < off + insn.size}
+        seq.append((off, _masked_key(insn, inside), insn.mnemonic, insn.op_str))
+    return seq
 
 
 def _real_end(seq: list[tuple[int, bytes, str, str]]) -> str:
@@ -296,8 +299,6 @@ def main(
         )
 
     info = load_binary(cfg.target_binary)
-    ref_insns = iter_instructions(info, va_int, size)
-    ref_seq = _seq(ref_insns, va_int, set())
 
     from rebrew.compiler.overrides import resolve_compile_overrides
 
@@ -321,23 +322,14 @@ def main(
 
     from rebrew.binary.analysis import capstone_for
 
+    # One decoder and one key for both streams, so equal instructions key equal.
     md = capstone_for(info)
-    obj_seq: list[tuple[int, bytes, str, str]] = []
+    ref_seq = _key_seq(md, extract_bytes(info, va_int, size), va_int, set())
     body, rels = _obj_text(obj_path)
-    local_rels = {r for r in rels if r < len(body)}
-    for insn in md.disasm(body, va_int):
-        off = insn.address - va_int
-        obj_seq.append(
-            (
-                off,
-                _masked_key_insn(insn, off in local_rels),
-                insn.mnemonic,
-                insn.op_str,
-            )
-        )
+    obj_seq = _key_seq(md, body, va_int, rels)
 
     events = trace_gaps(ref_seq, obj_seq)
-    fault = first_fault(ref_seq, obj_seq)
+    fault = first_fault(ref_seq, obj_seq, rels)
     payload = {
         "va": hex(va_int),
         "size": size,

@@ -1,8 +1,10 @@
 """Tests for diagnose probe, match qualifiers, diagnose gap, and build residue."""
 
 lazy from pathlib import Path
+lazy from typing import Any
 
 import pytest
+from bin_util import make_pe
 from cli_json import cli_payload
 
 
@@ -167,32 +169,6 @@ class TestQualSweepCompileOverrides:
 
 
 class TestGapTraceHelpers:
-    def test_masked_key_reloc(self) -> None:
-        from rebrew.compare.gap_trace import _masked_key
-
-        assert _masked_key(b"\x12\x34", True, "mov") == b"\x00\x00"
-
-    def test_masked_key_branch(self) -> None:
-        from rebrew.compare.gap_trace import _BRANCHES, _masked_key
-
-        branch = next(iter(_BRANCHES))
-        assert _masked_key(b"\x74\x05", False, branch) == b"\x74\x00"
-
-    def test_masked_key_accepts_bytearray(self) -> None:
-        """Capstone hands back bytearray, and difflib rejects an unhashable key."""
-        from rebrew.compare.gap_trace import _BRANCHES, _masked_key
-
-        branch = next(iter(_BRANCHES))
-        keys = [
-            _masked_key(bytearray(b"\x74\x05"), False, branch),
-            _masked_key(bytearray(b"\x12\x34"), True, "mov"),
-            _masked_key(bytearray(b"\x90\x90"), False, "nop"),
-        ]
-        # Exact: branch operand blanked, reloc slot zeroed, plain bytes kept.
-        # A vacuous `len(set(keys)) >= 1` passed even if masking was dropped.
-        assert keys == [b"\x74\x00", b"\x00\x00", b"\x90\x90"]
-        assert all(type(key) is bytes for key in keys)
-
     @pytest.mark.parametrize(
         ("sections", "symbols", "expected"),
         [
@@ -307,69 +283,73 @@ class TestGapTraceHelpers:
             "op_str": "",
         }
 
-    def test_masked_key_plain(self) -> None:
-        from rebrew.compare.gap_trace import _masked_key
-
-        assert _masked_key(b"\x89\xd8", False, "mov") == b"\x89\xd8"
-
-    def test_diagnose_gap_keeps_bytearray_stream_hashable(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Equal branch runs keyed by capstone's bytearray must not crash.
-
-        ``diagnose gap`` masks instruction bytes before aligning the two
-        streams. Capstone hands the object side a ``bytearray``; slicing one
-        left the masked branch key unhashable, so the aligner raised
-        ``TypeError`` instead of reporting a gap.
-        """
+    @staticmethod
+    def _diagnose_gap(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        reference: bytes,
+        obj: bytes,
+        relocated: set[int],
+    ) -> dict[str, Any]:
+        """``rebrew diagnose gap --json`` of *reference* (linked, in a real PE) against the
+        object body *obj* whose bytes at *relocated* offsets carry relocations."""
         from types import SimpleNamespace
-        from typing import cast
 
         from typer.testing import CliRunner
 
         import rebrew.compare.gap_trace as gap_trace
         from rebrew.app.main import app
-        from rebrew.binary.analysis import Insn
 
         src = tmp_path / "f.c"
         src.write_text("int f(void) { return 0; }\n", encoding="utf-8")
-        cfg = SimpleNamespace(root=tmp_path, target_binary=tmp_path / "t.bin")
+        binary = tmp_path / "t.exe"
+        binary.write_bytes(make_pe(reference))
+        cfg = SimpleNamespace(root=tmp_path, target_binary=binary)
         sel = SimpleNamespace(toolchain=None, cflags=None, module=None)
         monkeypatch.setattr(gap_trace, "require_config", lambda **_kw: cfg)
-        monkeypatch.setattr(gap_trace, "select_annotation", lambda *_a, **_kw: (src, sel, 0x1000))
-        monkeypatch.setattr(gap_trace, "reference_window", lambda *_a: 3)
-        monkeypatch.setattr(gap_trace, "load_binary", lambda *_a: SimpleNamespace())
-
-        ref = [
-            Insn(0x1000, 1, "nop", "", cast("bytes", bytearray(b"\x90"))),
-            Insn(0x1001, 2, "je", "0x1005", cast("bytes", bytearray(b"\x74\x03"))),
-        ]
-        obj = [
-            SimpleNamespace(address=0x1000, bytes=bytearray(b"\x90"), mnemonic="nop", op_str=""),
-            SimpleNamespace(
-                address=0x1001, bytes=bytearray(b"\x74\x03"), mnemonic="je", op_str="0x1005"
-            ),
-        ]
-        monkeypatch.setattr(gap_trace, "iter_instructions", lambda *_a: ref)
+        monkeypatch.setattr(gap_trace, "select_annotation", lambda *_a, **_kw: (src, sel, 0x401000))
+        monkeypatch.setattr(gap_trace, "reference_window", lambda *_a: len(reference))
         monkeypatch.setattr(
             "rebrew.compiler.overrides.resolve_compile_overrides", lambda *_a, **_kw: (None, "/O2")
         )
         monkeypatch.setattr(
             gap_trace, "compile_to_obj", lambda *_a, **_kw: (tmp_path / "f.obj", None)
         )
-        monkeypatch.setattr(gap_trace, "_obj_text", lambda *_a: (b"", set()))
-        monkeypatch.setattr(
-            "rebrew.binary.analysis.capstone_for",
-            lambda *_a: SimpleNamespace(disasm=lambda *_a: iter(obj)),
-        )
-
-        result = CliRunner().invoke(app, ["diagnose", "gap", "f.c", "--va", "0x1000", "--json"])
+        monkeypatch.setattr(gap_trace, "_obj_text", lambda *_a: (obj, relocated))
+        result = CliRunner().invoke(app, ["diagnose", "gap", "f.c", "--json"])
         assert result.exit_code == 0, result.output
-        payload = cli_payload(result)
-        assert payload["va"] == "0x1000"
-        assert payload["reference_insns"] == 2
-        assert payload["object_insns"] == 2
+        payload: dict[str, Any] = cli_payload(result)
+        return payload
+
+    def test_diagnose_gap_relocated_call_and_near_jcc_agree(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A linked call against the object's relocated call is no fault, and a near
+        ``jz`` with the same displacement keys equal on both sides: one equal block."""
+        reference = b"\xe8\xfb\x0f\x00\x00" + b"\x0f\x84\x02\x00\x00\x00" + b"\x90\x90\xc3"
+        obj = b"\xe8\x00\x00\x00\x00" + b"\x0f\x84\x02\x00\x00\x00" + b"\x90\x90\xc3"
+        payload = self._diagnose_gap(tmp_path, monkeypatch, reference, obj, {1, 2, 3, 4})
         assert payload["fault"] is None
+        assert payload["events"] == [
+            {
+                "type": "gap",
+                "gap": 0,
+                "ref_off": 0,
+                "obj_off": 0,
+                "mnemonic": "call",
+                "op_str": "0x402000",
+            }
+        ]
+
+    def test_diagnose_gap_relocated_global_is_no_fault(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A global read whose address the object relocates is not the first fault."""
+        reference = b"\xa1\x00\x30\x40\x00\x40\xc3"
+        obj = b"\xa1\x00\x00\x00\x00\x48\xc3"
+        payload = self._diagnose_gap(tmp_path, monkeypatch, reference, obj, {1, 2, 3, 4})
+        assert payload["fault"]["ref_off"] == 5
+        assert payload["fault"]["reference"]["mnemonic"] == "inc"
 
 
 class TestResidueHelpers:
