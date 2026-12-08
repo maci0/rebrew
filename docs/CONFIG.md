@@ -629,12 +629,15 @@ by the CLI layer and win for that invocation.
   reply holds a member `rebrew.ops.replies` does not declare fails (500 `engine-error`)
   instead of dropping it and logging a warning. Unset in a deployment.
 - `REBREW_OPS_TOKEN`: bearer token `rebrew ops serve` requires on every
-  request. Provide at least 32 UTF-8 bytes after trimming whitespace. Give the backend the
-  same value (`RELUMEA_DISPATCH_REBREW_TOKEN` there).
+  request. Provide at least 32 UTF-8 bytes and at least eight distinct
+  characters after trimming whitespace, with no control or bidi-format
+  characters. Give the backend the same value
+  (`RELUMEA_DISPATCH_REBREW_TOKEN` there).
 - `REBREW_JOB_TOKEN`: bearer token the Go `rebrew-jobs` owner
   ([Relumea repository](https://github.com/relumea/rebrew-jobs)) requires on every request except the liveness probes;
-  it refuses to start with a token shorter than 32 bytes. Distinct from
-  `REBREW_OPS_TOKEN`.
+  it refuses to start with a token shorter than 32 bytes, with fewer than
+  eight distinct characters, or with control or bidi-format characters.
+  Distinct from `REBREW_OPS_TOKEN`.
 - `REBREW_JOBS_ADDR`: bind `host:port` for `rebrew-jobs`. Default
   `127.0.0.1:8089`. Only a loopback `host:port` (an IP-literal loopback
   address or `localhost`) is accepted; a non-loopback or malformed value

@@ -160,5 +160,5 @@ With a missing or incompatible baseline, any failed function fails the run.
 Reports carry a `schema_version` for:
 
 - `rebrew verify --json` → `2`, plus a `provenance` field
-- `rebrew build round-trip --json` → `1`
+- `rebrew build round-trip --json` → `2`
 - `rebrew prove --json` / `rebrew prove --all --json` → `1`
