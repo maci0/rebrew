@@ -733,7 +733,8 @@ def adopt_cmd(
     becomes kind LIBRARY with the archive family's declaration header and the
     native symbol. A prior row (FUNCTION/STUB claim, a LIBRARY row naming another
     symbol or header, retired binding, or an address-only row with its verdict)
-    goes to binding_history; a LIBRARY row already holding the match is refused.
+    goes to binding_history; a LIBRARY row already holding the match is a replay
+    and reports ``already_present`` without writing.
     Without a row under the target's module, a row keyed by the archive family is
     corrected instead of adding a second identity; a VA with no row at all gets
     the LIBRARY row directly, sized from the discovery inventory. The preview
@@ -856,10 +857,42 @@ def adopt_cmd(
         and not retired_binding(row)
         and (row.get("symbol"), row.get("file")) == (symbol, relative_header)
     ):
-        error_exit(
-            f"0x{address:x} is already LIBRARY as {symbol} in {relative_header}; nothing to adopt",
-            json_mode=json_output,
-        )
+        # The proved match already landed (lost reply, job retry): converge
+        # instead of refusing the replay, so a double run ends in the same
+        # state and exit code as one. A LIBRARY row naming another symbol or
+        # header still falls through to the binding-history rebind below.
+        binary_hash = sha256_file(Path(cfg.target_binary))
+        payload = {
+            "va": f"0x{address:08x}",
+            "provider": "stock-archive",
+            "object": object_label,
+            "input_digest": hashlib.sha256(
+                json_mod.dumps(
+                    {
+                        "binary": binary_hash,
+                        "metadata": metadata_store(cfg.metadata_dir / METADATA_FILENAME).digest(),
+                        "va": address,
+                        "size": size,
+                        "inventory": inventory_digest,
+                        "identity": identity,
+                        "object": object_label,
+                        "reason": reason.strip(),
+                    },
+                    sort_keys=True,
+                ).encode()
+            ).hexdigest(),
+            "dry_run": dry_run,
+            **identity,
+            "action": "already_present",
+        }
+        if json_output:
+            json_print(payload)
+        else:
+            console.print(
+                f"{'Would adopt' if dry_run else 'Adopted'} 0x{address:08x} as LIBRARY "
+                f"({symbol} from {object_label})"
+            )
+        return
     binary_hash = sha256_file(Path(cfg.target_binary))
     metadata_digest = metadata_store(cfg.metadata_dir / METADATA_FILENAME).digest()
     digest = hashlib.sha256(

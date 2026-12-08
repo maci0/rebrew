@@ -6413,7 +6413,8 @@ member)` candidate. The row becomes kind `LIBRARY` with the archive family's
 `library_<family>.h` declaration header, the native symbol and a C name derived
 from it. A prior row (`FUNCTION`, `STUB`, a `LIBRARY` row naming another symbol
 or header, a retired binding, or an address-only row with its verdict) stays in
-`binding_history`; a `LIBRARY` row that already holds the match is refused.
+`binding_history`; a `LIBRARY` row that already holds the match is a replay and
+reports `already_present` without writing.
 With no row under the target's module, a row keyed by the archive family (as
 `library identify` writes) is updated instead of adding a second identity. A VA
 with no row at all gets the LIBRARY row directly, sized from the discovery

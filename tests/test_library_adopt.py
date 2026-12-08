@@ -142,7 +142,7 @@ class TestLibraryAdopt:
         assert result.exit_code == 2
         assert get_entry(cfg.metadata_dir, VA, "SERVER") == before
 
-    def test_already_library_is_refused(self, tmp_path: Path) -> None:
+    def test_already_library_replay_converges(self, tmp_path: Path) -> None:
         cfg, lib = _project(tmp_path)
         get_entry(cfg.metadata_dir, VA, "SERVER")
         (cfg.reversed_dir / "library_mylib.h").write_text("/* identities live in metadata */\n")
@@ -161,9 +161,14 @@ class TestLibraryAdopt:
             },
             project_root=cfg.root,
         )
+        before = get_entry(cfg.metadata_dir, VA, "SERVER")
         result = _adopt(cfg, lib, "--json")
-        assert result.exit_code == 2
-        assert "already" in result.output
+        assert result.exit_code == 0, result.output
+        import json as json_mod
+
+        assert json_mod.loads(result.output)["action"] == "already_present"
+        # A lost-reply retry must not add a second binding_history entry.
+        assert get_entry(cfg.metadata_dir, VA, "SERVER") == before
 
     def test_ambiguous_match_is_refused(self, tmp_path: Path) -> None:
         cfg, lib = _project(
@@ -514,8 +519,11 @@ def test_adopt_updates_the_archive_family_row_instead_of_adding_one(tmp_path: Pa
     assert get_entry(cfg.metadata_dir, VA, "MYLIB")["symbol"] == "_mylibfn"
     assert get_entry(cfg.metadata_dir, VA, "SERVER") == {}
     again = _adopt(cfg, tmp_path / "mylib.lib", "--json")
-    assert again.exit_code == 2
-    assert "already" in again.output
+    assert again.exit_code == 0, again.output
+    import json as json_mod
+
+    assert json_mod.loads(again.output)["action"] == "already_present"
+    assert get_entry(cfg.metadata_dir, VA, "SERVER") == {}
 
 
 def test_adopt_short_body_with_explicit_symbol() -> None:
