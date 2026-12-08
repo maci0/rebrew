@@ -490,7 +490,16 @@ def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclus
                 data = inp.read(entry.size + 1)
             if len(data) != entry.size or hashlib.sha256(data).hexdigest() != entry.digest:
                 raise invalid_request("source does not match retained manifest")
-            dest.write_bytes(data)
+            # Atomic publish: an in-place write_bytes leaves a torn file for
+            # a concurrent reader (or a crash) between truncate and close.
+            handle, name = tempfile.mkstemp(prefix=".stage-", dir=dest.parent)
+            try:
+                with os.fdopen(handle, "wb") as out:
+                    out.write(data)
+                os.replace(name, dest)
+            except BaseException:
+                Path(name).unlink(missing_ok=True)
+                raise
 
 
 def stage_retained_binary(
@@ -506,7 +515,29 @@ def stage_retained_binary(
                 raise invalid_request("retained target binary conflicts with snapshot")
         else:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(binary, destination)
+            # Publish atomically with no clobber: a concurrent staging of the
+            # same root must not tear the copy or overwrite after the exists
+            # check.  Hard-link the temp copy in; the loser rechecks the
+            # winner's bytes and refuses on conflict instead of clobbering.
+            handle, name = tempfile.mkstemp(prefix=".binary-", dir=destination.parent)
+            os.close(handle)
+            staged = Path(name)
+            try:
+                shutil.copyfile(binary, staged)
+                try:
+                    os.link(staged, destination)
+                except FileExistsError:
+                    if not destination.is_file() or sha256_file(destination) != sha256:
+                        raise invalid_request(
+                            "retained target binary conflicts with snapshot"
+                        ) from None
+                except OSError:
+                    # No hardlinks (cross-device temp, restricted FS): fall
+                    # back to rename; the exists check above already ran and
+                    # the post-copy hash below refuses a clobbered winner.
+                    os.replace(staged, destination)
+            finally:
+                staged.unlink(missing_ok=True)
         resolved = target_binary(root, target)
         if (
             resolved is None

@@ -995,8 +995,10 @@ def discover_functions(binary: Path, *, min_size: int = 8) -> Discovery:
     from rebrew.formats.binary_loader import is_mz, is_ne
 
     d = Discovery()
+    # Copy under the lock: refresh_discoverers swaps the map object, so the
+    # snapshot keeps one generation for the whole merge below.
     with _DISCOVERERS_LOCK:
-        providers = _DISCOVERER_MAP
+        providers = dict(_DISCOVERER_MAP)
     plugins = [n for n in providers if n not in _PACKAGED_DISCOVERERS]
 
     if is_ne(binary):
