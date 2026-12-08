@@ -1460,7 +1460,7 @@ def _plain_header_macro(root: Any, name: bytes) -> bool:
 
 
 @lru_cache(maxsize=256)
-def _define_name_pattern(name: bytes) -> Any:
+def _define_name_pattern(name: bytes) -> re.Pattern[bytes]:
     """Cached ``#define <name>`` search pattern; _plain_header_macro runs per type token."""
     return re.compile(rb"#[ \t]*define[ \t]+" + re.escape(name) + rb"\b")
 

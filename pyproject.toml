@@ -553,6 +553,7 @@ files = [
     "tests/test_depgraph_focus_unicode.py",
     "tests/test_link_sweep.py",
     "tests/test_lint_rules.py",
+    "tests/test_pytest_log_isolation.py",
     "tests/test_property_float_const.py",
     "tests/test_property_ghidra_cli_backend.py",
     "tests/test_property_pe_info.py",

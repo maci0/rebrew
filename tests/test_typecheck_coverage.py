@@ -92,6 +92,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_lint_cflags.py",
         "test_lint_deep.py",
         "test_lint_rules.py",
+        "test_pytest_log_isolation.py",
         "test_main.py",
         "test_markers_toml_source.py",
         "test_match_fix_blocker.py",
