@@ -649,6 +649,7 @@ files = [
     "tests/test_matcher_lazy_exports.py",
     "tests/test_pe_historical_arches.py",
     "tests/test_readability.py",
+    "tests/test_reaching_defs.py",
     "tests/test_source_paths.py",
     "tests/test_stmt_walk.py",
     "tests/test_telemetry_dropped.py",

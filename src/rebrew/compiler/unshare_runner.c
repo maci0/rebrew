@@ -659,7 +659,7 @@ static pid_t start(char **argv, char **env, const char *cwd, int out, int err) {
   if (pid) {
     return pid;
   }
-  int in = open("/dev/null", O_RDONLY);
+  int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
   if (in < 0 || dup2(in, 0) < 0 || dup2(out, 1) < 0 || dup2(err, 2) < 0) {
     _exit(125);
   }

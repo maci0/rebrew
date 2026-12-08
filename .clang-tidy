@@ -48,6 +48,13 @@
 # linuxkernel-must-check-errs, llvm-else-after-return and
 # clang-analyzer-security.insecureAPI.UncheckedReturn verified
 # zero-finding on this file (2026-12) and stay enabled.
+# insecureAPI.bcmp/-bcopy/-bzero/-getpw/-mkstemp/-mktemp/-rand/-vfork and
+# SecuritySyntaxChecker, the android-cloexec-* family (open gained
+# O_CLOEXEC so it passes too), google-readability-function-size,
+# hicpp-function-size and hicpp-ignored-remove-result likewise verified
+# zero-finding (2026-12) and stay enabled; insecureAPI.strcpy (strcat,
+# length-checked above) and DeprecatedOrUnsafeBufferHandling still fire
+# on the bounded idiom and stay off.
 Checks: >
   clang-analyzer-*,-clang-analyzer-security.insecureAPI.*,
   bugprone-*,
@@ -145,7 +152,20 @@ Checks: >
   linuxkernel-must-check-errs,
   llvm-else-after-return,
   clang-analyzer-security.insecureAPI.UncheckedReturn,
-  clang-analyzer-security.insecureAPI.gets
+  clang-analyzer-security.insecureAPI.gets,
+  clang-analyzer-security.insecureAPI.bcmp,
+  clang-analyzer-security.insecureAPI.bcopy,
+  clang-analyzer-security.insecureAPI.bzero,
+  clang-analyzer-security.insecureAPI.getpw,
+  clang-analyzer-security.insecureAPI.mkstemp,
+  clang-analyzer-security.insecureAPI.mktemp,
+  clang-analyzer-security.insecureAPI.rand,
+  clang-analyzer-security.insecureAPI.vfork,
+  clang-analyzer-security.insecureAPI.SecuritySyntaxChecker,
+  android-cloexec-*,
+  google-readability-function-size,
+  hicpp-function-size,
+  hicpp-ignored-remove-result
 WarningsAsErrors: '*'
 # The gate derives its file set from `find src -name '*.c'` (Makefile), so a
 # second shipped .c must be analysed too: filter on the src/ tree, not on

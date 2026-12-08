@@ -153,6 +153,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_matcher_lazy_exports.py",
         "test_pe_historical_arches.py",
         "test_readability.py",
+        "test_reaching_defs.py",
         "test_source_paths.py",
         "test_stmt_walk.py",
         "test_telemetry_dropped.py",
