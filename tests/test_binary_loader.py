@@ -852,32 +852,35 @@ class TestMalformedInputRobustness:
     headers)."""
 
     @pytest.mark.parametrize(
-        "data",
+        ("data", "accepted"),
         [
-            b"",
-            b"\x00" * 64,
-            b"\xff" * 64,
-            b"MZ" + b"\x00" * 62,
-            b"\x7fELF" + b"\x00" * 60,
-            b"PK\x03\x04" + b"\x00" * 60,
-            b"<html><body>not a binary</body></html>",
+            (b"", False),
+            (b"\x00" * 64, False),
+            (b"\xff" * 64, False),
+            (b"MZ" + b"\x00" * 62, False),
+            (b"\x7fELF" + b"\x00" * 60, True),
+            (b"PK\x03\x04" + b"\x00" * 60, False),
+            (b"<html><body>not a binary</body></html>", False),
         ],
     )
-    def test_garbage_bytes_no_crash(self, tmp_path: Path, data: bytes) -> None:
+    def test_garbage_bytes_no_crash(self, tmp_path: Path, data: bytes, accepted: bool) -> None:
         from rebrew.formats.binary_loader import load_binary
 
         p = tmp_path / "garbage.bin"
         p.write_bytes(data)
-        try:
-            info = load_binary(p)
-        except ValueError, FileNotFoundError:
-            # Clean rejection is the expected path for most garbage.
+        if not accepted:
+            # Clean rejection is the contract for non-binary garbage: any
+            # other exception (IndexError, struct.error) fails here.
+            with pytest.raises((ValueError, FileNotFoundError)):
+                load_binary(p)
             return
-        # LIEF may tolerate partial headers — the result must be usable.
+        info = load_binary(p)
+        # LIEF tolerates the truncated ELF header — the result must be
+        # usable, with its empty shape pinned so a loader that fabricates
+        # a section or address from zeroed header bytes cannot pass here.
+        # A regression that rejects the truncated ELF instead would skip
+        # these asserts entirely (the old try/except returned silently).
         assert isinstance(info, BinaryInfo)
-        # Only the truncated-ELF case survives above (all other garbage is
-        # rejected): pin its empty shape so a loader that fabricates a
-        # section or address from zeroed header bytes cannot pass here.
         assert info.format == "elf"
         assert info.sections == {}
         assert info.image_base == 0

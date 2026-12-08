@@ -5288,6 +5288,11 @@ unshare() {
             ]
             if _is_text(p)
         ]
+        # Non-vacuity: both root configs are tracked text files, so an
+        # empty target list means the ROOT/glob wiring broke — yamllint
+        # must not be handed nothing and pass.
+        assert ROOT / ".pre-commit-config.yaml" in targets
+        assert ROOT / ".yamllint.yml" in targets
         result = subprocess.run(
             ["yamllint", "--strict", "-f", "parsable", *[str(p) for p in targets]],
             capture_output=True,
