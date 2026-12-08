@@ -352,6 +352,13 @@ profile = "msvc-7.0"
 | `recompile_concurrency` | `integer` | `2` | Maximum remote compiles in flight per process (minimum 1; clamped at load to CPUs available to this process). |
 | `timeout` | `integer` | `60` | Compile subprocess timeout in seconds |
 
+`command`, `cflags` and `base_cflags` split into arguments with shell
+quoting. A string holding a Windows-style path (a drive letter, a UNC prefix,
+a `.\` or `..\` segment) splits by MSVC rules instead. Otherwise a backslash
+before a quote, `$`, a backtick, `\`, space or tab is an escape, as in a POSIX
+shell (`-DSTR=\"hello\"` passes `-DSTR="hello"`), and any other backslash is
+kept as a path separator (`/I inc\sub`).
+
 A nonempty effective `recompile_url` conflicts with `unshare`, `edera`, and
 `sbx`, including a shim selected by `REBREW_CONTAINER_RUNTIME`. Set
 `REBREW_RECOMPILE_URL=""` to select local execution explicitly. See

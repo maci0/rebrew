@@ -3146,19 +3146,26 @@ def _windows_command_split(command: str, *, comments: bool = False) -> list[str]
     return out
 
 
-def _shlex_split_keeping_backslashes(command: str, *, comments: bool = False) -> list[str]:
-    """``shlex.split`` with a backslash preserved unless it escapes ``"``, ``\\``, space, or tab.
+#: Characters a backslash escapes outside quotes, as ``shlex.split`` does:
+#: shell quoting (``-DSTR=\"hi\"``, ``\'``, ``\$``, `` \` ``), ``\\`` and
+#: an escaped space or tab. A backslash before anything else is a Windows
+#: path separator and stays.
+_UNQUOTED_ESCAPED = frozenset("\\ \t\"'$`")
 
-    POSIX ``shlex`` eats every backslash outside quotes (``C:\\a\\b`` →
-    ``C:ab``), which mangles the Windows paths compiler flags routinely
-    carry (``/I C:\\inc``, a vendored ``C:\\BIN\\CL.EXE`` command) on every
-    host, not only Windows. Inside double quotes POSIX keeps the backslash
-    except before ``$``, `` ` ``, ``"``, ``\\`` and newline; the rule here
-    keeps the same ``"``/``\\`` escapes (so a quoted path ending in ``\\``
-    still ends the quote correctly) and preserves every other backslash.
-    Outside quotes ``\\``, ``\\ `` and ``\\<tab>`` still collapse, so an
-    escaped space in a Unix flag (``-I/opt/My\\ Tools``) stays one token.
-    Unbalanced quotes raise ``ValueError``, like ``shlex.split``.
+
+def _shlex_split_keeping_backslashes(command: str, *, comments: bool = False) -> list[str]:
+    """``shlex.split`` with a backslash preserved unless it escapes a shell character.
+
+    POSIX ``shlex`` eats every backslash outside quotes (``inc\\sub`` →
+    ``incsub``), which mangles the Windows paths compiler flags routinely
+    carry (``/I inc\\sub``, ``/Fo..\\obj\\a.obj``) on every host, not only
+    Windows. Outside quotes a backslash before a character in
+    :data:`_UNQUOTED_ESCAPED` is an escape and drops, exactly as in
+    ``shlex.split`` (``-DSTR=\\"hello\\"`` gives ``-DSTR="hello"``,
+    ``-I/opt/My\\ Tools`` stays one token); before any other character it
+    stays. Inside double quotes only ``\\"`` and ``\\\\`` are escapes, as
+    in ``shlex.split``, so a quoted path ending in ``\\`` still ends the
+    quote. Unbalanced quotes raise ``ValueError``, like ``shlex.split``.
     """
     tokens: list[str] = []
     current: list[str] = []
@@ -3185,10 +3192,7 @@ def _shlex_split_keeping_backslashes(command: str, *, comments: bool = False) ->
                 tokens.append("".join(current))
                 current = []
                 started = False
-        elif char == "\\" and command[index + 1 : index + 2] in ("\\", " ", "\t"):
-            # ``\\`` halves; ``\ ``/``\t`` is an escaped space in Unix flags
-            # (``-I/opt/My\ Tools``). A backslash before any other character
-            # is a Windows separator and stays literal.
+        elif char == "\\" and command[index + 1 : index + 2] in _UNQUOTED_ESCAPED:
             current.append(command[index + 1])
             started = True
             index += 1
@@ -3214,8 +3218,8 @@ def safe_shlex_split(
     instead of POSIX ``shlex`` rules that delete the separators.  Any other
     command uses :func:`_shlex_split_keeping_backslashes`: backslashes are
     kept (flags carry Windows paths on claimed-Windows hosts too, and POSIX
-    ``shlex`` would eat every separator in one), while ``\\\\``, ``\\ `` and
-    ``\\<tab>`` still collapse as escapes.
+    ``shlex`` would eat every separator in one), while a backslash before a
+    quote, ``$``, a backtick, ``\\``, space or tab is still an escape.
 
     With *comments*, an unquoted ``#`` ends the line (``shlex.split``
     ``comments=True`` semantics), for line-oriented plan files.  With

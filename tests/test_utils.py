@@ -879,6 +879,36 @@ class TestSafeShlexSplit:
         assert safe_shlex_split(r"a\\b") == [r"a\b"]
         assert safe_shlex_split(r'"C:\\a"') == [r"C:\a"]
 
+    @pytest.mark.parametrize(
+        "command",
+        [
+            r"-DSTR=\"hello\"",
+            r"-DVER=\"1.0\" -O2",
+            r"-DNAME=\'x\'",
+            r"-DPATH=\$ORIGIN",
+            r"-DCMD=\`id\`",
+            r'"-DMSG=\"hi there\""',
+            r"-I/opt/My\ Tools -O1",
+        ],
+    )
+    def test_posix_escapes_unescape_like_shlex(self, command: str) -> None:
+        """Shell-escaped quotes, ``$`` and backticks split as 6.116.0's ``shlex.split`` did."""
+        import shlex
+
+        from rebrew.utils import safe_shlex_split
+
+        assert safe_shlex_split(command) == shlex.split(command)
+
+    def test_relative_windows_path_keeps_separators(self) -> None:
+        from rebrew.utils import safe_shlex_split
+
+        assert safe_shlex_split(r"/I inc\sub /Foobj\a.obj -DSTR=\"x\"") == [
+            "/I",
+            r"inc\sub",
+            r"/Foobj\a.obj",
+            '-DSTR="x"',
+        ]
+
     def test_windows_backslash_paths_survive(self) -> None:
         """POSIX shlex treats ``\\`` as an escape and eats every separator in a
         Windows-spelled compiler path or include; those tokens stay literal."""
