@@ -18,7 +18,14 @@ lazy from rebrew.metadata.functions import (
     validate_identity_file,
 )
 lazy from rebrew.source.discovery import contained_path, source_roots
-lazy from rebrew.utils import fold_ident, preset_module_key, rel_display_path
+lazy from rebrew.utils import (
+    fold_ident,
+    preset_module_key,
+    rel_display_path,
+)
+lazy from rebrew.utils import (
+    join_under as _join_under,
+)
 
 
 def select_source_bindings(
@@ -183,13 +190,11 @@ def _bind_compiled_row(
     # os.path.join treats a part starting with a separator as absolute and
     # discards the base on Windows.  A stored identity is project-relative,
     # so a leading separator is spelling, not a drive, and must not win.
-    from rebrew.utils import join_under
-
-    source_text = join_under(base_text, norm)
+    source_text = _join_under(base_text, norm)
     if (
         not inside
         or os.path.islink(source_text)  # noqa: PTH114
-        or not _parent_is_real(str(Path(source_text).parent), real_parents)
+        or not _parent_is_real(os.path.dirname(source_text), real_parents)  # noqa: PTH120
     ):
         return bind_compiled_source(cfg, entry, metadata)
     if prefix is not None and norm.startswith(prefix) and _plain_relative(norm):

@@ -552,6 +552,7 @@ def parse_metadata_doc(
     source: str = "",
     version: int = FORMAT_VERSION,
     deepcopy: bool = True,
+    validate_source: bool = True,
 ) -> dict[tuple[str, int], dict[str, Any]]:
     """Read the current qualified-identity schema, returning detached rows by default.
 
@@ -576,7 +577,8 @@ def parse_metadata_doc(
         if key == FORMAT_KEY:
             continue
         if version == FUNCTION_FORMAT_VERSION and key == "source":
-            validate_source_metadata(value)
+            if validate_source:
+                validate_source_metadata(value)
             continue
         parsed = parse_metadata_key(key)
         if parsed is None or not parsed[0] or not isinstance(value, dict):

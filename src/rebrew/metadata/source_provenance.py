@@ -138,6 +138,7 @@ def _read(
         source=str(store.path),
         version=FUNCTION_FORMAT_VERSION,
         deepcopy=False,
+        validate_source=False,
     )
     source = document.get("source", {"definitions": {}, "files": {}})
     result = validate_source_document(source)

@@ -901,18 +901,14 @@ def _file_index_rows(
     whole index per call made a whole-tree scan O(files x rows).  The copy
     still isolates row dicts, as in :func:`_metadata_file_index`.
     """
-    key = id(entries_by_key)
-    with _METADATA_FILE_INDEX_LOCK:
-        if _METADATA_FILE_INDEX_OWNER.get(key) is entries_by_key:
-            cached = _METADATA_FILE_INDEX.get(key)
-            if cached is not None:
-                return [(module, va, dict(entry)) for module, va, entry in cached.get(rel, ())]
-    index = _metadata_file_index(entries_by_key)
+    index = _metadata_file_index(entries_by_key, copy=False)
     return [(module, va, dict(entry)) for module, va, entry in index.get(rel, ())]
 
 
 def _metadata_file_index(
     entries_by_key: dict[tuple[str, int], dict[str, Any]],
+    *,
+    copy: bool = True,
 ) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
     """Index *entries_by_key* by its normalized ``file`` field.
 
@@ -920,36 +916,35 @@ def _metadata_file_index(
     invalidates the index and a fresh caller that mutated a deepcopy builds
     its own.
 
-    Each call returns copies of the rows.  ``entries_by_key`` is the shared
-    document cache's mapping (``load_metadata(..., deepcopy=False)``) read by
-    every pool worker, so handing out its row dicts — or the cached index's
-    lists — lets one caller's overlay rewrite the store other workers read
-    and strand the row under its old path.  Mirrors ``data.data_file_index``.
+    When *copy* is True (default), each call returns copies of the rows.
+    Read-only batch callers may pass ``copy=False`` to avoid cloning every
+    row dict in the store.
     """
     key = id(entries_by_key)
     with _METADATA_FILE_INDEX_LOCK:
         if _METADATA_FILE_INDEX_OWNER.get(key) is entries_by_key:
             cached = _METADATA_FILE_INDEX.get(key)
             if cached is not None:
-                return copy_file_index(cached)
+                return copy_file_index(cached) if copy else cached
     index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     for (module, va), entry in entries_by_key.items():
         stored = str(entry.get("file", "")).replace("\\", "/")
         if stored:
             # NFC on both sides: stored identities are NFC (validate_identity_file),
             # but a decomposing volume hands back NFD path spellings from scan_files.
-            index.setdefault(unicodedata.normalize("NFC", stored), []).append((module, va, entry))
+            norm = stored if stored.isascii() else unicodedata.normalize("NFC", stored)
+            index.setdefault(norm, []).append((module, va, entry))
     with _METADATA_FILE_INDEX_LOCK:
         existing_index = _METADATA_FILE_INDEX.get(key)
         if existing_index is not None and _METADATA_FILE_INDEX_OWNER.get(key) is entries_by_key:
-            return copy_file_index(existing_index)
+            return copy_file_index(existing_index) if copy else existing_index
         _METADATA_FILE_INDEX[key] = index
         _METADATA_FILE_INDEX_OWNER[key] = entries_by_key
         while len(_METADATA_FILE_INDEX) > _METADATA_FILE_INDEX_MAX:
             oldest = next(iter(_METADATA_FILE_INDEX))
             del _METADATA_FILE_INDEX[oldest]
             _METADATA_FILE_INDEX_OWNER.pop(oldest, None)
-    return copy_file_index(index)
+    return copy_file_index(index) if copy else index
 
 
 def _relative_posix(path: Path, base: Path) -> str:
@@ -1317,6 +1312,7 @@ def iter_source_bindings(
         function_entries: Optional preloaded function store, keyed by module and VA.
     """
     from rebrew.metadata.functions import resolve_metadata_dir
+    from rebrew.utils import posix_child
 
     data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     function_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None
@@ -1324,6 +1320,7 @@ def iter_source_bindings(
     # A walked source path is already under that root; spelling it relative is
     # pure string work, while ``relpath`` would realpath both sides per file.
     metadata_root: Path | None = None
+    metadata_root_str = ""
     metadata_ready = False
     results: list[tuple[Path, list[SourceBinding]]] = []
     for src in sources:
@@ -1337,13 +1334,12 @@ def iter_source_bindings(
                 project_root = project_root or _binding_project_root(metadata_dir)
                 if function_entries is None:
                     function_entries = load_metadata(metadata_dir, deepcopy=False)
-                data_index = data_file_index(metadata_dir)
+                data_index = data_file_index(metadata_dir, copy=False)
                 metadata_root = metadata_dir.resolve()
+                metadata_root_str = str(metadata_root)
                 metadata_ready = True
             if metadata_root is not None and src.is_absolute() and ".." not in src.parts:
-                from rebrew.utils import posix_child
-
-                child = posix_child(str(src), str(metadata_root))
+                child = posix_child(str(src), metadata_root_str)
                 if child is not None:
                     store_rel = child or "."
                 else:
@@ -1352,7 +1348,8 @@ def iter_source_bindings(
                 store_rel = os.path.relpath(src.resolve(), metadata_root).replace(os.sep, "/")
             else:
                 store_rel = ""
-            store_rel = unicodedata.normalize("NFC", store_rel)
+            if not store_rel.isascii():
+                store_rel = unicodedata.normalize("NFC", store_rel)
             if (
                 inventory_only
                 and metadata_dir is not None
@@ -1360,9 +1357,8 @@ def iter_source_bindings(
                 and function_entries is not None
             ):
                 if function_index is None:
-                    function_index = _metadata_file_index(function_entries)
-                row_root = resolve_metadata_dir(metadata_dir)
-                rows = _indexed_function_rows(src, row_root, project_root, function_index)
+                    function_index = _metadata_file_index(function_entries, copy=False)
+                rows = _indexed_function_rows(src, metadata_dir, project_root, function_index)
                 data_rows = data_index.get(store_rel, [])
                 if rows or data_rows:
                     annos = _function_annotations_from_metadata(

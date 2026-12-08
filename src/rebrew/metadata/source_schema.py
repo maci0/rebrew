@@ -1,5 +1,6 @@
 """Strict schemas for addressless definitions and support files in the function store."""
 
+import re
 from dataclasses import dataclass
 lazy import unicodedata
 lazy from pathlib import PurePosixPath
@@ -33,7 +34,7 @@ def validate_identity_file(value: str) -> str:
     return text
 
 
-_HEX_DIGITS = frozenset("0123456789abcdef")
+_HEX_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 
 
 def _is_canonical_identity_file(file: Any) -> bool:
@@ -99,13 +100,19 @@ def validate_source_document(
     document: Any,
 ) -> tuple[tuple[AssemblyProvenance, ...], tuple[SourceFilePurpose, ...]]:
     """Validate the reserved source section once, returning both record sets."""
-    if not isinstance(document, dict) or set(document) != {"definitions", "files"}:
+    if (
+        not isinstance(document, dict)
+        or len(document) != 2
+        or "definitions" not in document
+        or "files" not in document
+    ):
         raise ValueError("source metadata requires definitions and files")
     files = validate_source_files(document["files"])
     definitions = document["definitions"]
     if not isinstance(definitions, dict):
         raise ValueError("source provenance definitions must be a table")
     records = []
+    hex_match = _HEX_SHA256_RE.match
     for file, symbols in definitions.items():
         if not _is_canonical_identity_file(file):
             raise ValueError(f"invalid source provenance file {file!r}")
@@ -128,14 +135,10 @@ def validate_source_document(
                     or not isinstance(entry, dict)
                 ):
                     raise ValueError(f"invalid source provenance module {module!r}")
-                if set(entry) != {"source_hash", "evidence"}:
+                if len(entry) != 2 or "source_hash" not in entry or "evidence" not in entry:
                     raise ValueError(f"invalid source provenance fields for {symbol!r}")
                 digest, evidence = entry["source_hash"], entry["evidence"]
-                if (
-                    not isinstance(digest, str)
-                    or len(digest) != 64
-                    or not _HEX_DIGITS.issuperset(digest)
-                ):
+                if not isinstance(digest, str) or hex_match(digest) is None:
                     raise ValueError(f"invalid source hash for {symbol!r}")
                 if (
                     not isinstance(evidence, str)

@@ -102,15 +102,16 @@ def _invalidate_data_cache(path: Path) -> None:
 
 def data_file_index(
     directory: Path | str | Any,
+    *,
+    copy: bool = True,
 ) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
     """Index ``rebrew-data.toml`` rows by their stored ``file`` path.
 
-    Each row is a shallow copy of the cached entry: the index outlives the
-    fingerprint check that guards the document cache, so a caller mutating
-    a returned row (status overlays do) must not rewrite the cached
-    document or strand the row under its old path.  Top-level field edits
-    stay local to the copy; nested containers (``origins``,
-    ``verification``) still alias the cache and must not be mutated.
+    When *copy* is True (default), each row is a shallow copy of the cached
+    entry: the index outlives the fingerprint check that guards the document
+    cache, so a caller mutating a returned row (status overlays do) must not
+    rewrite the cached document or strand the row under its old path.
+    Read-only callers may pass ``copy=False`` to avoid cloning the full table.
     An empty store returns an empty index.
     """
     dir_path = resolve_metadata_dir(directory)
@@ -130,27 +131,26 @@ def data_file_index(
         if _DATA_FILE_INDEX_OWNER.get(key) is cached:
             found = _DATA_FILE_INDEX.get(key)
             if found is not None:
-                return copy_file_index(found)
+                return copy_file_index(found) if copy else found
     index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     for (module, va), entry in cached.items():
         stored = str(entry.get("file", "")).replace("\\", "/")
         if stored:
             # NFC on both sides, as in _metadata_file_index: a decomposing
             # volume hands back NFD spellings that must hit NFC identities.
-            index.setdefault(unicodedata.normalize("NFC", stored), []).append(
-                (module, va, dict(entry))
-            )
+            norm = stored if stored.isascii() else unicodedata.normalize("NFC", stored)
+            index.setdefault(norm, []).append((module, va, dict(entry)))
     with _DATA_FILE_INDEX_LOCK:
         existing_index = _DATA_FILE_INDEX.get(key)
         if existing_index is not None and _DATA_FILE_INDEX_OWNER.get(key) is cached:
-            return copy_file_index(existing_index)
+            return copy_file_index(existing_index) if copy else existing_index
         _DATA_FILE_INDEX[key] = index
         _DATA_FILE_INDEX_OWNER[key] = cached
         while len(_DATA_FILE_INDEX) > _DATA_FILE_INDEX_MAX:
             oldest = next(iter(_DATA_FILE_INDEX))
             del _DATA_FILE_INDEX[oldest]
             _DATA_FILE_INDEX_OWNER.pop(oldest, None)
-    return copy_file_index(index)
+    return copy_file_index(index) if copy else index
 
 
 def _data_index_rows(
@@ -159,33 +159,12 @@ def _data_index_rows(
     """Copies of the cached-index rows for one ``file`` key only.
 
     ``data_rows_for_path`` runs once per source file; copying the whole
-    index per call made a whole-tree scan O(files x rows).  Falls back to
-    one whole-index copy on the cold build.  Row dicts stay isolated, as
-    in :func:`data_file_index`.
+    index per call made a whole-tree scan O(files x rows).  Row dicts stay
+    isolated, as in :func:`data_file_index`.
     """
-    dir_path = resolve_metadata_dir(directory)
-    path = resolved_path(dir_path / DATA_METADATA_FILENAME)
-    cached = load_metadata_doc(
-        path,
-        _data_metadata_cache,
-        "data metadata",
-        deepcopy=False,
-        known_fields=DATA_METADATA_FIELDS,
-        resolved=True,
-    )
-    if not cached:
-        return []
-    key = id(cached)
-    candidate = unicodedata.normalize("NFC", rel)
-    with _DATA_FILE_INDEX_LOCK:
-        if _DATA_FILE_INDEX_OWNER.get(key) is cached:
-            found = _DATA_FILE_INDEX.get(key)
-            if found is not None:
-                return [(module, va, dict(entry)) for module, va, entry in found.get(candidate, ())]
-    return [
-        (module, va, dict(entry))
-        for module, va, entry in data_file_index(directory).get(candidate, ())
-    ]
+    candidate = rel if rel.isascii() else unicodedata.normalize("NFC", rel)
+    found = data_file_index(directory, copy=False)
+    return [(module, va, dict(entry)) for module, va, entry in found.get(candidate, ())]
 
 
 def data_rows_for_path(

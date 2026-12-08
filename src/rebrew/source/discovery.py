@@ -149,6 +149,8 @@ def scan_files(directory: Path | str) -> list[Path]:
                     files.append(Path(entry.path))
         except OSError as exc:
             logger.warning("skipping unreadable source directory %s: %s", exc.filename, exc)
+    if os.name == "posix":
+        return sorted(files, key=lambda p: os.fspath(p).split("/"))
     return sorted(files)
 
 
