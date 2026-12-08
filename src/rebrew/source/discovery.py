@@ -252,7 +252,9 @@ def contained_path(roots: Path | str | Sequence[Path | str], relative: str | Pat
         return None
 
 
-def _should_include_shared(dir_path: Path, cfg: ProjectConfig | None) -> Path | None:
+def _should_include_shared(
+    dir_path: Path, cfg: ProjectConfig | None, *, shared_scanned: Sequence[Path] | None = None
+) -> Path | None:
     if cfg is None:
         return None
     shared = getattr(cfg, "shared_dir", None)
@@ -260,11 +262,15 @@ def _should_include_shared(dir_path: Path, cfg: ProjectConfig | None) -> Path | 
     if shared is None or reversed_dir is None:
         return None
     # Resolve each path once: this runs on every iter_sources/headers scan,
-    # and resolve() is an lstat walk per component.
-    here = dir_path.resolve()
-    if here != Path(reversed_dir).resolve() or not shared.is_dir():
+    # and resolve() is an lstat walk per component. ``resolved_path`` memoizes
+    # on lstat identity, so repeated scans of one cfg pay one lstat per path.
+    here = resolved_path(dir_path)
+    if here != resolved_path(Path(reversed_dir)):
         return None
-    return Path(shared) if Path(shared).resolve() != here else None
+    shared_path = Path(shared)
+    if shared_scanned is None and not shared_path.is_dir():
+        return None
+    return shared_path if resolved_path(shared_path) != here else None
 
 
 def iter_library_headers(
@@ -272,6 +278,7 @@ def iter_library_headers(
     cfg: ProjectConfig | None = None,
     *,
     scanned: Sequence[Path] | None = None,
+    shared_scanned: Sequence[Path] | None = None,
 ) -> list[Path]:
     """Return all library_*.h files under *directory*, recursively.
 
@@ -290,9 +297,9 @@ def iter_library_headers(
     """
     dir_path, cfg = _resolve_dir_and_cfg(directory, cfg)
     files = _library_headers_under(dir_path, scanned=scanned)
-    shared = _should_include_shared(dir_path, cfg)
+    shared = _should_include_shared(dir_path, cfg, shared_scanned=shared_scanned)
     if shared is not None:
-        files = sorted(set(files) | set(_library_headers_under(shared)))
+        files = sorted(set(files) | set(_library_headers_under(shared, scanned=shared_scanned)))
     return files
 
 
@@ -318,6 +325,7 @@ def iter_sources(
     cfg: ProjectConfig | None = None,
     *,
     scanned: Sequence[Path] | None = None,
+    shared_scanned: Sequence[Path] | None = None,
 ) -> list[Path]:
     """Return all source files under *directory*, recursively, sorted by path.
 
@@ -346,9 +354,9 @@ def iter_sources(
     wanted = {fold_suffix(ext) for ext in exts}
     base = files_with_ext(dir_path, wanted, scanned=scanned)
 
-    shared = _should_include_shared(dir_path, cfg)
+    shared = _should_include_shared(dir_path, cfg, shared_scanned=shared_scanned)
     if shared is not None:
-        shared_files = files_with_ext(shared, wanted)
+        shared_files = files_with_ext(shared, wanted, scanned=shared_scanned)
         return sorted(set(base) | set(shared_files))
     return base
 
@@ -358,6 +366,7 @@ def iter_headers(
     cfg: ProjectConfig | None = None,
     *,
     scanned: Sequence[Path] | None = None,
+    shared_scanned: Sequence[Path] | None = None,
 ) -> list[Path]:
     """Project ``*.h`` files under *directory*, including the shared root.
 
@@ -370,9 +379,9 @@ def iter_headers(
     """
     dir_path, cfg = _resolve_dir_and_cfg(directory, cfg)
     files = files_with_ext(dir_path, {".h"}, scanned=scanned)
-    shared = _should_include_shared(dir_path, cfg)
+    shared = _should_include_shared(dir_path, cfg, shared_scanned=shared_scanned)
     if shared is not None:
-        files = sorted(set(files) | set(files_with_ext(shared, {".h"})))
+        files = sorted(set(files) | set(files_with_ext(shared, {".h"}, scanned=shared_scanned)))
     return files
 
 
@@ -381,6 +390,7 @@ def iter_sources_and_headers(
     cfg: ProjectConfig | None = None,
     *,
     scanned: Sequence[Path] | None = None,
+    shared_scanned: Sequence[Path] | None = None,
 ) -> list[Path]:
     """Sources first, then headers that are not already in that list.
 
@@ -402,9 +412,11 @@ def iter_sources_and_headers(
         return [(path, suffix) for path in paths if (suffix := fold_suffix(path.suffix)) in wanted]
 
     paired = _suffixes(list(scanned) if scanned is not None else scan_files(dir_path))
-    shared = _should_include_shared(dir_path, cfg)
+    shared = _should_include_shared(dir_path, cfg, shared_scanned=shared_scanned)
     if shared is not None:
-        paired.extend(_suffixes(scan_files(shared)))
+        paired.extend(
+            _suffixes(list(shared_scanned) if shared_scanned is not None else scan_files(shared))
+        )
         paired = sorted(set(paired))
     sources = []
     headers = []

@@ -438,12 +438,18 @@ def cached_function_vas(cfg: ProjectConfig) -> frozenset[int]:
     return vas
 
 
-def cached_function_by_va(cfg: ProjectConfig) -> dict[int, Mapping[str, Any]]:
+def cached_function_by_va(cfg: ProjectConfig) -> Mapping[int, Mapping[str, Any]]:
     """Discovery inventory keyed by VA, once per path.
 
     Shares invalidation with :func:`cached_function_list`. The values are
     that cache's own entries, so a lookup reads size and name without
     scanning the inventory. A duplicate VA keeps the first entry.
+
+    Returns a read-only view, never a copy: per-function callers each
+    fetched the whole map to answer one ``.get(va)``, so a 20k-function
+    inventory cost an O(inventory) copy per lookup. The cached dict is
+    never mutated after publication (a revision publishes a fresh dict),
+    so the view is stable; a caller that needs its own map copies it.
     """
     reversed_dir = getattr(cfg, "reversed_dir", "")
     path = str(inventory_path_for(reversed_dir, cfg)) if reversed_dir else ""
@@ -451,10 +457,7 @@ def cached_function_by_va(cfg: ProjectConfig) -> dict[int, Mapping[str, Any]]:
     with _function_list_cache_lock:
         cached = _function_by_va_cache.get(path)
         if cached is not None and cached[0] == fp:
-            # Copy: the cached map is shared process-wide, so a caller that
-            # adds or removes a VA must not corrupt every other reader
-            # (including verify workers iterating it concurrently).
-            return dict(cached[1])
+            return MappingProxyType(cached[1])
         listed = _function_list_cache.get(path)
     funcs = listed[1] if listed is not None and listed[0] == fp else cached_function_list(cfg)
     by_va: dict[int, Mapping[str, Any]] = {}
@@ -467,10 +470,10 @@ def cached_function_by_va(cfg: ProjectConfig) -> dict[int, Mapping[str, Any]]:
         if current is not None and current[0] == fp:
             _function_by_va_cache[path] = (fp, by_va)
             _bound_derived_caches_locked()
-            return dict(by_va)
+            return MappingProxyType(by_va)
         # No list slot (failed read or evicted): publishing would linger
         # unbounded, so return the derivation unmemoized.
-    return by_va
+    return MappingProxyType(by_va)
 
 
 def cached_sorted_function_vas(cfg: ProjectConfig) -> tuple[int, ...]:
@@ -625,7 +628,17 @@ def scan_reversed_dir(
 
     metadata = load_metadata(metadata_root, deepcopy=False)
     tree = list(scanned) if scanned is not None else scan_files(reversed_dir)
-    sources = iter_sources(reversed_dir, cfg, scanned=tree)
+    # One shared-tree walk feeds both filters below; before this each of
+    # iter_sources/iter_library_headers re-walked cfg.shared_dir.
+    shared_tree: list[Path] | None = None
+    shared_dir = getattr(cfg, "shared_dir", None) if cfg else None
+    if (
+        shared_dir is not None
+        and Path(shared_dir) != Path(reversed_dir)
+        and Path(shared_dir).is_dir()
+    ):
+        shared_tree = scan_files(Path(shared_dir))
+    sources = iter_sources(reversed_dir, cfg, scanned=tree, shared_scanned=shared_tree)
     if inventory_only:
         for _cfile, parsed in iter_source_bindings(
             sources,
@@ -653,7 +666,7 @@ def scan_reversed_dir(
     target_module_name = preset_module_key(target_module(cfg)) if cfg else ""
     from rebrew.function_providers import bind_compiled_source, compiled_source_annotations
 
-    for hfile in iter_library_headers(reversed_dir, cfg, scanned=tree):
+    for hfile in iter_library_headers(reversed_dir, cfg, scanned=tree, shared_scanned=shared_tree):
         parsed = library_bindings_for_file(
             hfile,
             metadata_dir=metadata_root,

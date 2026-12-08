@@ -560,7 +560,7 @@ class TestCachedFunctionList:
     def test_by_va_caller_mutation_does_not_poison_cache(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The VA map is handed out by copy: one caller adding or dropping a
+        """The VA map is handed out read-only: one caller adding or dropping a
         VA must not corrupt the shared cache other threads read."""
         from types import SimpleNamespace
 
@@ -576,8 +576,10 @@ class TestCachedFunctionList:
         )
         cfg = SimpleNamespace(reversed_dir=str(tmp_path))
         first = loaders_mod.cached_function_by_va(cfg)
-        first[0xDEAD] = {"va": 0xDEAD}
-        first.pop(0x1000)
+        with pytest.raises(TypeError):
+            first[0xDEAD] = {"va": 0xDEAD}  # type: ignore[index]
+        with pytest.raises(AttributeError):
+            first.pop(0x1000)  # type: ignore[attr-defined]
         second = loaders_mod.cached_function_by_va(cfg)
         assert 0x1000 in second
         assert 0xDEAD not in second
