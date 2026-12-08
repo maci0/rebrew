@@ -3677,6 +3677,9 @@ class TestCiPins:
         assert m.group(1) == ci_bun.group(1), (
             f"Makefile BUN_VERSION={m.group(1)} != CI bun pin={ci_bun.group(1)}"
         )
+        # The ecosystem version file carries the same pin so a fresh-clone
+        # bun install (``bun`` reads .bun-version) cannot drift silently.
+        assert (ROOT / ".bun-version").read_text(encoding="utf-8").strip() == m.group(1)
         assert re.search(r"(?m)^BUN_SHA256=\"[0-9a-f]{64}\"$", helper), (
             "tools/ci_install_bun.sh must pin the bun zip sha256"
         )
@@ -5231,6 +5234,26 @@ unshare() {
         # full suffix still reaches pytest via ``$$t_item``.
         assert "cut -d'[' -f1" in recipe
         assert 't_item="$$t_path::$$t_suffix"' in recipe
+
+    def test_test_failed_reruns_recorded_failures(self) -> None:
+        """``make test-failed`` reruns ``--lf`` instead of the whole suite.
+
+        ``test``/``test-one`` keep the default cacheprovider, so
+        rebuilding the recorded failures lives behind FLAGS="--lf" on a
+        named T; the loop target turns it into one command, refuses
+        before pytest when lastfailed is absent or empty (else ``--lf``
+        falls back to the full suite), and keeps the same scrubbed env
+        and junit/durations record as test-one, FLAGS last.
+        """
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        recipe = makefile.split("\ntest-failed:", 1)[1].split("\n\n", 1)[0]
+        assert "pytest --lf" in recipe
+        assert ".pytest_cache/v/cache/lastfailed" in recipe
+        assert "found no recorded failures" in recipe
+        assert "mkdir -p build/coverage" in recipe
+        assert recipe.index("lastfailed") < recipe.index("pytest --lf")
+        assert recipe.index("--junitxml=$(TEST_ONE_JUNITXML)") < recipe.index("$(FLAGS)")
+        assert "test-failed" in _makefile_prereqs("help") or "make test-failed" in makefile
 
     def test_all_warns_before_shipped_c_gates_skip(self) -> None:
         """``make all`` must name a missing shipped-C tool before its gate skips.

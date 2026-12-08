@@ -32,7 +32,7 @@ build/coverage`); the full gates run in CI.
 | **git** | | `make clone-resembl`, `make build`, `make pr-check` (HEAD/`git archive`) | fails, naming git |
 | **curl** | | `make biome`, `make vnu` (pinned validator downloads) | warns in `make doctor`/`make setup`; the installers fail naming curl |
 | **nasm** | | asm round-trip tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
-| **bun** | `BUN_VERSION` (`1.4.5`, CI's pin in `tools/ci_install_bun.sh`) | `tests/dashboard_*.mjs` interaction tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn; a different version warns |
+| **bun** | `BUN_VERSION` (`1.4.5`, `.bun-version` and CI's pin in `tools/ci_install_bun.sh`) | `tests/dashboard_*.mjs` interaction tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn; a different version warns |
 | **cc**, **pkg-config**, **json-c** development files | | native runner tests, `make c-unoptimized-check` / `make c-optimized-check` / `make c-sanitizer-check` (`build-essential pkg-config libjson-c-dev` on Debian/Ubuntu) | fails `make test` / `make coverage`; `make test-one` and `make setup` warn; the shipped-C compile checks skip themselves locally (exit 0), so `make all` can pass where CI's lint job fails |
 | **JDK** (`java`) | | `make vnu` and the W3C HTML gate (`tests/html_validate.py`) | `make vnu` fails naming java; the HTML tests skip locally (CI installs a JDK) |
 | **Rust** (cargo + rustc) | `RUST_VERSION` (`1.99.1`, `rust-toolchain.toml`, `tools/ci_install_rust.sh`), maturin `1.15.0` | `python-flirt` sdist build in `make setup` when no prebuilt wheel matches (qualified CPython 3.15 + glibc 2.28+ hosts use a wheel and skip Rust) | `make setup` fails naming it where the sdist is selected; another rustc or maturin version warns; `make rust` installs the pin |
@@ -99,6 +99,7 @@ make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop 
 make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k single_value"  # narrow with any pytest flag
 make test-one T=tests/test_dashboard.py::TestSummaryRequests              # one class
 make test-one T='tests/test_annotation_roundtrip.py::test_roundtrip_single_value[STATUS-EXACT]'  # one parametrized case (quote the brackets)
+make test-failed              # rerun only the failures from the last make test/test-one run
 make test                     # full suite, a few minutes
 make all                      # local contributor gates; make pr-check adds hook and package checks
 ```

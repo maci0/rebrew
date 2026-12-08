@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Fixed:** `make lint` passes on a clean tree again (`src/rebrew/matching/ga.py` reformatted with the locked ruff, so the first documented local gate matches CI instead of failing before the edit-test loop starts), and the rerun-failures loop is one command (`make test-failed` reruns the last `make test`/`make test-one` failures via `--lf`, refusing before pytest when none are recorded; previously only `FLAGS="--lf"` on a named file reached it). Pinned in `tests/test_ci_pins.py` (`test_test_failed_reruns_recorded_failures`, `test_dashboard_js_tests_preflight_bun`).
+- **Fixed:** the bun pin now also lives in `.bun-version` (the ecosystem version file a fresh-clone `bun install` reads), kept in step with the Makefile and CI pins in `tests/test_ci_pins.py::TestCiPins::test_dashboard_js_tests_preflight_bun`, so the dashboard-JS runtime cannot drift silently from the version CI installs.
+
 - **Fixed:** `make lint`/`make check` pass on a clean tree again (`tests/test_ci_pins.py` reformatted with the locked ruff, so the first documented local gate matches CI instead of failing before the edit-test loop starts).
 
 - **Fixed:** every Makefile `env -u` scrub, the `ci.yml` platforms unsets and `tools/ci_uv_sync.sh` now drop the ambient cargo knobs (`RUSTFLAGS`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `CARGO_BUILD_TARGET`, `CARGO_TARGET_DIR`), so an exported value can no longer change the python-flirt sdist cargo builds during `uv sync`/`make setup` under the same uv cache key and `rebrew.buildinfo` pins; pinned in `tests/test_ci_pins.py` (`test_every_sync_drops_ambient_rust_config`).
