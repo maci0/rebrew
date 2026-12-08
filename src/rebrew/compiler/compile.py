@@ -2522,7 +2522,7 @@ def compile_to_obj(
             obj_file = next(
                 (
                     p
-                    for p in workdir.iterdir()
+                    for p in sorted(workdir.iterdir())
                     if fold_ident(p.suffix) == ".obj" and fold_ident(p.stem) == stem
                 ),
                 obj_file,

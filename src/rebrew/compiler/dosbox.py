@@ -375,7 +375,7 @@ def find_staged_object(sandbox: Path, staged_name: str = STAGED_SOURCE_NAME) -> 
     return next(
         (
             p
-            for p in sandbox.iterdir()
+            for p in sorted(sandbox.iterdir())
             if fold_ident(p.suffix) == ".obj" and fold_ident(p.stem) == stem
         ),
         None,

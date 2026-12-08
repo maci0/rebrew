@@ -1311,7 +1311,9 @@ def _match_binary(directory: Path, binary: str) -> Path | None:
     norm_bin = unicodedata.normalize("NFC", binary).casefold()
     want = {norm_bin, norm_bin + ".exe"}
     try:
-        for entry in directory.iterdir():
+        # Sorted: two entries can fold to one name (cl.exe / CL.EXE) on a
+        # case-sensitive tree; readdir order must not pick the compiler.
+        for entry in sorted(directory.iterdir()):
             if entry.is_file() and unicodedata.normalize("NFC", entry.name).casefold() in want:
                 return entry
     except OSError as exc:
@@ -1353,9 +1355,9 @@ def vendored_binary(spec: ToolchainSpec) -> Path | None:
             # Direct child first, then product trees nested one level
             # deeper (VC98/Bin for MSVC 6 master and SP5, Vc7/bin for 7.0/7.1,
             # VC/bin for 8.0+): look for <top>/<wrapper>/<host_bin>/<binary>.
-            parents = [host] + [w for w in host.iterdir() if w.is_dir()]
+            parents = [host] + [w for w in sorted(host.iterdir()) if w.is_dir()]
             for parent in parents:
-                for entry in parent.iterdir():
+                for entry in sorted(parent.iterdir()):
                     if (
                         entry.is_dir()
                         and unicodedata.normalize("NFC", entry.name).casefold() == norm_host_bin
