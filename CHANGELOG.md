@@ -127,6 +127,7 @@
 - **Fixed:** `TestCoffSymbolNamesRobust.test_structured_coff_never_crashes` no longer fails on a COFF symbol name that `decode_binary_name` reads as CP1252, its documented rule (bytes `01 01 01 01 01 80` decode to `"\x01" * 5 + "€"`): the test re-encoded every name as UTF-8 only. A name must now be input bytes, in one of the encodings the decoder reads (UTF-8, Shift-JIS, cp932, CP1252, Latin-1, BOM-marked UTF-8/16/32), that `decode_binary_name` turns back into exactly that name. The input Hypothesis found is pinned as an `@example`.
 - **Breaking:** `rebrew.coverage.toml.read_toml_text` is removed; import `read_toml_text` from `rebrew.utils`, which defines it.
 - **Fixed:** `rebrew build link-order` (`rebrew.buildsys.link_order.order_sources`) again lists a source with no function record for the target after the ordered ones; since the per-file lookup became one batched inventory read, which yields only files that have records, such a source was silently left out of the link order.
+- **Breaking:** `rebrew.formats.relocations.extract_bytes_at_va` is removed; import `extract_bytes_at_va` from `rebrew.formats.binary_loader`, which defines it.
 
 ## [6.118.0] - 2026-12-08
 
