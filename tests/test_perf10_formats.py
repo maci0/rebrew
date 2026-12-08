@@ -25,8 +25,8 @@ def test_main_refuses_current_row_with_unrecomputable_median(
             "wall_median_seconds": 0.01,
             "wall_samples_seconds": [10.0, 10.0, 10.0],
             "output_sha256": bench.EXPECTED_DIGEST["archive_members"],
-            "cache_state": "stub",
-            "inputs": {},
+            "cache_state": "cold: test stub",
+            "inputs": {"members": 1},
         }
 
     def fake_omf16(work: Path) -> dict[str, object]:
@@ -59,8 +59,8 @@ def test_main_refuses_renamed_workload_row(
             "wall_median_seconds": 1.0,
             "wall_samples_seconds": [0.9, 1.0, 1.1],
             "output_sha256": bench.EXPECTED_DIGEST["archive_members"],
-            "cache_state": "stub",
-            "inputs": {},
+            "cache_state": "cold: test stub",
+            "inputs": {"members": 1},
         }
 
     def fake_omf16(work: Path) -> dict[str, object]:
@@ -89,8 +89,8 @@ def test_main_refuses_unpinned_current_output(
             "wall_median_seconds": 1.0,
             "wall_samples_seconds": [0.9, 1.0, 1.1],
             "output_sha256": "deadbeef",
-            "cache_state": "stub",
-            "inputs": {},
+            "cache_state": "cold: test stub",
+            "inputs": {"members": 1},
         }
 
     def fake_omf16(work: Path) -> dict[str, object]:
@@ -128,8 +128,8 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
             "wall_median_seconds": 2.0,
             "wall_samples_seconds": tight_new,
             "output_sha256": bench.EXPECTED_DIGEST["archive_members"],
-            "cache_state": "stub",
-            "inputs": {},
+            "cache_state": "cold: test stub",
+            "inputs": {"members": 1},
         }
 
     def fake_omf16(work: Path) -> dict[str, object]:

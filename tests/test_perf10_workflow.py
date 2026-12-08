@@ -56,7 +56,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
             "wall_median_seconds": 2.0,
             "wall_samples": tight_new,
             "output_sha256": output,
-            "cache_state": "stub",
+            "cache_state": "cold: test stub",
         }
 
     monkeypatch.setattr(bench, "WORKLOADS", {"todo_rank": fake})

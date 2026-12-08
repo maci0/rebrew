@@ -208,6 +208,7 @@
 - **Fixed:** `make mypy` passes again: the `evidence` dict in `tests/test_alignment.py` is annotated `dict[str, object]`, since `record_alignment` writes a float `similarity` into it and 9fc464f25's float assertion read it as `dict[str, str]`.
 - **Fixed:** `make mypy` passes again: the `bad` row in `tests/test_bench_hotpaths.py` (from 290743052) is annotated `dict[str, object]`, since its values mix a string and an empty mapping.
 - **Fixed:** the perf10 analysis and metadata benches label their workloads with the `cold:`/`warm:` prefix that 290743052's verdict check requires (`cold per sample: ...` is now `cold: per sample, ...` and `warm document caches ...` is now `warm: document caches ...`), so `bench_perf10_analysis.py` and `bench_perf10_metadata.py` no longer refuse their own rows (`tests/test_perf10_analysis.py::TestBenchmarkInputs::test_json_document`, `tests/test_perf10_metadata.py::TestBenchmarkWorkloads::test_cli_emits_one_document_with_both_workloads`).
+- **Fixed:** the perf10 formats and workflow tests' fake rows carry a `cold:` cache_state (`cold: test stub`, was `stub`) and the formats rows a non-empty `inputs` (`{"members": 1}`, was `{}`), so each test reaches the refusal it is about (unrecomputable median, unpinned output, renamed workload, planted slowdown) instead of 290743052's unstated-label and empty-inputs refusals.
 
 ## [6.118.0] - 2026-12-08
 
