@@ -511,18 +511,23 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     # ---- 2. E8/E9 relative call/jump targets (context-matched via the map) ----
     rel32 = 0
     skipped = 0
+    text_off = text.file_offset
+    built_len = len(built)
+    u32 = struct.Struct("<I")
+    u32_unpack = u32.unpack_from
+    u32_pack = u32.pack_into
     for off_rel, (val, pre, suf, opcode) in meta.calls.items():
-        off = text.file_offset + off_rel
+        off = text_off + off_rel
         # Old packages cannot prove whether this site was a call or a jump.
-        if opcode is None or off < 3 or off + 6 > len(built) or built[off - 1] != opcode:
+        if opcode is None or off < 3 or off + 6 > built_len or built[off - 1] != opcode:
             skipped += 1
             continue
-        if struct.unpack_from("<I", built, off)[0] == val:
+        if u32_unpack(built, off)[0] == val:
             continue
-        if bytes(built[off - 3 : off - 1]) == pre.to_bytes(2, "big") and bytes(
-            built[off + 4 : off + 6]
-        ) == suf.to_bytes(2, "big"):
-            struct.pack_into("<I", built, off, val)
+        if ((built[off - 3] << 8) | built[off - 2]) == pre and (
+            (built[off + 4] << 8) | built[off + 5]
+        ) == suf:
+            u32_pack(built, off, val)
             rel32 += 1
         else:
             skipped += 1

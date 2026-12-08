@@ -280,21 +280,28 @@ def _pe_checksum(data: bytes) -> int:
     checksum field itself treated as zero, plus the file length, folded."""
     import numpy as np
 
+    mv = memoryview(data)
+    buf_len = mv.nbytes
     lfanew = pe_lfanew(data)
     cksum_off = (lfanew + 0x58) if lfanew is not None else -1
-    tmp = bytearray(data)
-    # Require the full 4-byte field: a short slice-assign would extend
-    # *tmp*, then the sum would use the grown length while the return
-    # still adds len(data) (see patch_pe_headers for the same guard).
-    if cksum_off >= 0 and cksum_off + 4 <= len(tmp):
-        tmp[cksum_off : cksum_off + 4] = b"\x00\x00\x00\x00"
-    # Pad to even length for 16-bit words (spec).
-    if len(tmp) & 1:
-        tmp.append(0)
     # Sum then fold is equivalent to fold-after-each for this reduction;
-    # a Python loop over every word dominated ``round-trip --fix-headers``
-    # on multi-megabyte PEs (numpy sum is one pass over the buffer).
-    total = int(np.frombuffer(tmp, dtype="<u2").sum(dtype=np.uint64))
+    # sum directly over *data* without a full-file bytearray copy, then add
+    # any odd trailing byte (zero-padded high byte per spec) and subtract
+    # the 4-byte checksum field when it fits completely inside the buffer.
+    total = int(np.frombuffer(mv, dtype="<u2", count=buf_len // 2).sum(dtype=np.uint64))
+    if buf_len & 1:
+        total += mv[-1]
+    if cksum_off >= 0 and cksum_off + 4 <= buf_len:
+        if cksum_off & 1:
+            total -= (
+                (mv[cksum_off] << 8)
+                + (mv[cksum_off + 1] | (mv[cksum_off + 2] << 8))
+                + mv[cksum_off + 3]
+            )
+        else:
+            total -= (mv[cksum_off] | (mv[cksum_off + 1] << 8)) + (
+                mv[cksum_off + 2] | (mv[cksum_off + 3] << 8)
+            )
     while total >> 16:
         total = (total & 0xFFFF) + (total >> 16)
     # The spec (and pefile's reference implementation) ends with the ORIGINAL

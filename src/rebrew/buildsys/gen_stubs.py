@@ -747,6 +747,8 @@ def collect_extern_info(src_dir: Path) -> dict[str, dict[str, typing.Any]]:
             if kind == "type_definition":
                 continue
             child_scope = at_file_scope and kind in _FILE_SCOPE_CONTAINERS
+            if not child_scope and raw.find(b"extern", node.start_byte, node.end_byte) < 0:
+                continue
             for child in reversed(node.named_children):
                 stack.append((child, child_scope))
 

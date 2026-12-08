@@ -152,9 +152,11 @@ def historical_source_paths(
 #: and re-resolve every retired path on each call.  Capped like the
 #: sibling memos: past the cap both dicts clear, so a long-lived process
 #: over many stores does not pin them forever.
-_RETIRED_CLAIMS: dict[
-    tuple[int, str, str], list[tuple[Path | None, str | None, tuple[tuple[Path, str | None], ...]]]
-] = {}
+_RetiredIndex = tuple[
+    dict[str, list[tuple[Path | None, str | None, Path]]],
+    list[tuple[Path | None, str | None, Path]],
+]
+_RETIRED_CLAIMS: dict[tuple[int, str, str], _RetiredIndex] = {}
 _RETIRED_CLAIMS_OWNER: dict[tuple[int, str, str], dict[tuple[str, int], dict[str, Any]]] = {}
 _RETIRED_CLAIMS_MAX = 4
 _RETIRED_CLAIMS_LOCK = threading.Lock()
@@ -162,13 +164,14 @@ _RETIRED_CLAIMS_LOCK = threading.Lock()
 
 def _retired_claims(
     entries: dict[tuple[str, int], dict[str, Any]], metadata_dir: Path, project_root: Path
-) -> list[tuple[Path | None, str | None, tuple[tuple[Path, str | None], ...]]]:
-    """Validated retired claims for *entries*, built once per store object.
+) -> _RetiredIndex:
+    """Validated retired claims for *entries*, indexed by retired name.
 
-    Malformed history raises on build, exactly as the per-call predicate
-    raised on first use; a store mutated in place afterwards keeps the
-    index built from its earlier contents, as the sibling
-    ``DATA_SECTION_NAMES`` memo does.
+    Returns ``(by_name, nameless)`` where each item is
+    ``(current_path, current_name, previous_path)``.  Malformed history
+    raises on build, exactly as the per-call predicate raised on first
+    use; a store mutated in place afterwards keeps the index built from
+    its earlier contents, as the sibling ``DATA_SECTION_NAMES`` memo does.
     """
     key = (id(entries), str(metadata_dir), str(project_root))
     with _RETIRED_CLAIMS_LOCK:
@@ -179,29 +182,32 @@ def _retired_claims(
             cached = _RETIRED_CLAIMS.get(key)
             if cached is not None:
                 return cached
-    claims: list[tuple[Path | None, str | None, tuple[tuple[Path, str | None], ...]]] = []
+    by_name: dict[str, list[tuple[Path | None, str | None, Path]]] = {}
+    nameless: list[tuple[Path | None, str | None, Path]] = []
     for entry in entries.values():
         if not entry.get("binding_history"):
             continue
         current_file = str(entry.get("file") or "")
         current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
-        current = (
-            (
-                resolved_path(current_root / current_file),
-                entry.get("name"),
-            )
-            if current_file
-            else (None, None)
-        )
-        previous_claims: list[tuple[Path, str | None]] = []
+        current_path = resolved_path(current_root / current_file) if current_file else None
+        current_name = entry.get("name") if current_file else None
         for event in validated_history(entry):
             previous = event["previous"]
             previous_file = str(previous.get("file") or "")
             if not previous_file:
                 continue
             root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
-            previous_claims.append((resolved_path(root / previous_file), previous.get("name")))
-        claims.append((*current, tuple(previous_claims)))
+            claim = (current_path, current_name, resolved_path(root / previous_file))
+            previous_name = previous.get("name")
+            if previous_name in (None, ""):
+                nameless.append(claim)
+            else:
+                bucket = by_name.get(previous_name)
+                if bucket is None:
+                    by_name[previous_name] = [claim]
+                else:
+                    bucket.append(claim)
+    index: _RetiredIndex = (by_name, nameless)
     with _RETIRED_CLAIMS_LOCK:
         if _RETIRED_CLAIMS_OWNER.get(key) is entries:
             cached = _RETIRED_CLAIMS.get(key)
@@ -210,9 +216,9 @@ def _retired_claims(
         if len(_RETIRED_CLAIMS) >= _RETIRED_CLAIMS_MAX:
             _RETIRED_CLAIMS.clear()
             _RETIRED_CLAIMS_OWNER.clear()
-        _RETIRED_CLAIMS[key] = claims
+        _RETIRED_CLAIMS[key] = index
         _RETIRED_CLAIMS_OWNER[key] = entries
-    return claims
+    return index
 
 
 def retired_names_elsewhere(
@@ -222,34 +228,43 @@ def retired_names_elsewhere(
     filepath: Path,
     names: Iterable[str],
 ) -> set[str]:
-    """Subset of *names* retired from a different file, in one pass over the index.
+    """Subset of *names* retired from a different file, in O(|names|) lookups.
 
     :func:`retired_source_elsewhere` answers one name at a time and
     re-validates every row's history per call, so asking for each
     definition in a file cost O(definitions x rows) validations plus a
     ``Path.resolve()`` per event.  This is the same predicate batched over
-    the cached claims: a previous claim with no name counts for any name,
-    and a row whose current claim is *filepath* under the queried name
-    counts for none — including its nameless claims, as in the per-name
-    guard.
+    the cached name index: a previous claim with no name counts for any
+    name, and a row whose current claim is *filepath* under the queried
+    name counts for none — including its nameless claims, as in the
+    per-name guard.
     """
     queried = set(names)
     found: set[str] = set()
     if not queried:
         return found
-    resolved = filepath.resolve()
-    for current_path, current_name, previous_claims in _retired_claims(
-        entries, metadata_dir, project_root
-    ):
+    resolved = resolved_path(filepath)
+    by_name, nameless = _retired_claims(entries, metadata_dir, project_root)
+    for current_path, current_name, previous_path in nameless:
+        if previous_path == resolved:
+            continue
         excluded = current_name if current_path == resolved else None
-        for previous_path, previous_name in previous_claims:
+        if excluded is None:
+            return queried
+        found.update(queried - {excluded})
+        if found == queried:
+            return found
+    remaining = queried - found if found else queried
+    for name in remaining:
+        claims = by_name.get(name)
+        if not claims:
+            continue
+        for current_path, current_name, previous_path in claims:
             if previous_path == resolved:
                 continue
-            if previous_name in (None, ""):
-                found.update(queried - {excluded})
-            elif previous_name in queried and previous_name != excluded:
-                found.add(previous_name)
-        if found == queried:
+            if current_path == resolved and current_name == name:
+                continue
+            found.add(name)
             break
     return found
 

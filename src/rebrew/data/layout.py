@@ -544,11 +544,14 @@ def owner_of(
     return max(counts, key=lambda p: counts[p])
 
 
+_HEX_BYTE: tuple[str, ...] = tuple(f"0x{b:02x}" for b in range(256))
+
+
 def hex_list(data: bytes) -> str:
     """A C array-initializer body for *data* (16 bytes per line, comma-separated)."""
+    lut = _HEX_BYTE
     out = [
-        "    " + ", ".join(f"0x{b:02x}" for b in data[i : i + 16]) + ","
-        for i in range(0, len(data), 16)
+        "    " + ", ".join(lut[b] for b in data[i : i + 16]) + "," for i in range(0, len(data), 16)
     ]
     return "{\n" + "\n".join(out) + "\n}"
 
@@ -1341,15 +1344,54 @@ def typed_array_literal(ctype: str, data: bytes, byte_order: str = "<") -> tuple
     elemsize = c_type_size(ctype)
     if elemsize <= 1:
         return hex_list(data), len(data)
-    usable = len(data) - len(data) % elemsize
-    elems = []
-    for off in range(0, usable, elemsize):
-        lit = _scalar_literal(data[off : off + elemsize], ctype, elemsize, byte_order)
-        if lit is None:
+    count = len(data) // elemsize
+    if count == 0:
+        return "{\n\n}", 0
+    is_ptr = "*" in ctype
+    base = "" if is_ptr else ctype.rstrip("*").strip().lower()
+    if is_ptr and elemsize == 4:
+        vals_u = struct.unpack_from(f"{byte_order}{count}I", data)
+        elems = ["0" if v == 0 else f"(void*) 0x{v:08x}" for v in vals_u]
+    elif base == "float" and elemsize == 4:
+        vals_f = struct.unpack_from(f"{byte_order}{count}f", data)
+        if not all(map(math.isfinite, vals_f)):
+            bad = next(i for i, v in enumerate(vals_f) if not math.isfinite(v))
             raise ValueError(
-                f"{ctype} element at byte {off} has no C89 literal (non-finite float/double bytes)"
+                f"{ctype} element at byte {bad * 4} has no C89 literal"
+                " (non-finite float/double bytes)"
             )
-        elems.append(lit)
+        elems = [f"{v!r}f" for v in vals_f]
+    elif base == "double" and elemsize == 8:
+        vals_d = struct.unpack_from(f"{byte_order}{count}d", data)
+        if not all(map(math.isfinite, vals_d)):
+            bad = next(i for i, v in enumerate(vals_d) if not math.isfinite(v))
+            raise ValueError(
+                f"{ctype} element at byte {bad * 8} has no C89 literal"
+                " (non-finite float/double bytes)"
+            )
+        elems = [repr(v) for v in vals_d]
+    elif not is_ptr and base not in ("float", "double") and elemsize == 2:
+        elems = [str(v) for v in struct.unpack_from(f"{byte_order}{count}H", data)]
+    elif not is_ptr and base not in ("float", "double") and elemsize == 4:
+        elems = [
+            f"0x{v:08x}" if v >= 0x10000000 else str(v)
+            for v in struct.unpack_from(f"{byte_order}{count}I", data)
+        ]
+    elif not is_ptr and base not in ("float", "double") and elemsize == 8:
+        elems = [
+            f"0x{v:016x}" if v else "0" for v in struct.unpack_from(f"{byte_order}{count}Q", data)
+        ]
+    else:
+        usable = count * elemsize
+        elems = []
+        for off in range(0, usable, elemsize):
+            lit = _scalar_literal(data[off : off + elemsize], ctype, elemsize, byte_order)
+            if lit is None:
+                raise ValueError(
+                    f"{ctype} element at byte {off} has no C89 literal"
+                    " (non-finite float/double bytes)"
+                )
+            elems.append(lit)
     lines = ["    " + ", ".join(elems[i : i + 16]) + "," for i in range(0, len(elems), 16)]
     return "{\n" + "\n".join(lines) + "\n}", len(elems)
 
