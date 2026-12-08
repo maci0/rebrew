@@ -80,6 +80,7 @@ class TestMeasurement:
                     "child_cpu_counted": not bench._child_cpu_counted(),
                     "native_threads": 1,
                     "hash_randomization": bench.HASH_RANDOMIZATION,
+                    "hash_seed": bench.HASH_SEED,
                     "platform": _platform.platform(),
                     "python": sys.version,
                     "workloads": {"unit": {}},
@@ -120,6 +121,7 @@ class TestMeasurement:
                     "clock": bench.CLOCK,
                     "native_threads": 1,
                     "hash_randomization": bench.HASH_RANDOMIZATION,
+                    "hash_seed": bench.HASH_SEED,
                     "child_cpu_counted": bench._child_cpu_counted(),
                     "platform": _platform.platform(),
                     "python": sys.version,
@@ -156,6 +158,7 @@ class TestMeasurement:
                 "clock": bad_clock,
                 "native_threads": 1,
                 "hash_randomization": bench.HASH_RANDOMIZATION,
+                "hash_seed": bench.HASH_SEED,
                 "platform": _platform.platform(),
                 "python": sys.version,
                 "workloads": {"unit": dict(self_row)},
@@ -189,6 +192,31 @@ class TestMeasurement:
                     before, fingerprint="fp", workload_names=("unit",), rows=rows
                 )
 
+    def test_compare_refuses_mismatched_hash_seed(self) -> None:
+        # The randomization bool conflates seeds: 42 and 43 both read 1
+        # while iterating differently (reproduced). Same bool, wrong
+        # seed must refuse whole, as must a seedless old report.
+        import platform as _platform
+
+        rows = {"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])}
+        for bad_seed in ("999999", None):
+            before = {
+                "benchmark_sha256": "fp",
+                "build_mode": bench.BUILD_MODE,
+                "clock": bench.CLOCK,
+                "native_threads": 1,
+                "hash_randomization": bench.HASH_RANDOMIZATION,
+                "hash_seed": bad_seed,
+                "child_cpu_counted": bench._child_cpu_counted(),
+                "platform": _platform.platform(),
+                "python": sys.version,
+                "workloads": {"unit": {}},
+            }
+            with pytest.raises(ValueError, match="hash_seed"):
+                bench.validate_compare_baseline(
+                    before, fingerprint="fp", workload_names=("unit",), rows=rows
+                )
+
     def test_compare_refuses_when_child_cpu_uncounted(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -206,6 +234,7 @@ class TestMeasurement:
             "clock": bench.CLOCK,
             "native_threads": 1,
             "hash_randomization": bench.HASH_RANDOMIZATION,
+            "hash_seed": bench.HASH_SEED,
             "child_cpu_counted": False,
             "platform": _platform.platform(),
             "python": sys.version,
@@ -864,6 +893,7 @@ class TestSharedCompareValidator:
             "clock": bench.CLOCK,
             "native_threads": 1,
             "hash_randomization": bench.HASH_RANDOMIZATION,
+            "hash_seed": bench.HASH_SEED,
             "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,
@@ -1347,6 +1377,7 @@ class TestCompareVerdict:
                 "diff_sha256": "0" * 64,
                 "native_threads": 1,
                 "hash_randomization": bench.HASH_RANDOMIZATION,
+                "hash_seed": bench.HASH_SEED,
                 "child_cpu_counted": bench._child_cpu_counted(),
             },
             "benchmarks": workloads,
@@ -1365,6 +1396,7 @@ class TestCompareVerdict:
             "clock": bench.CLOCK,
             "native_threads": 1,
             "hash_randomization": bench.HASH_RANDOMIZATION,
+            "hash_seed": bench.HASH_SEED,
             "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,
@@ -1392,6 +1424,7 @@ class TestCompareVerdict:
             "clock": bench.CLOCK,
             "native_threads": 1,
             "hash_randomization": bench.HASH_RANDOMIZATION,
+            "hash_seed": bench.HASH_SEED,
             "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,
@@ -1713,6 +1746,7 @@ class TestCompareExitCode:
                 "diff_sha256": "0" * 64,
                 "native_threads": 1,
                 "hash_randomization": bench.HASH_RANDOMIZATION,
+                "hash_seed": bench.HASH_SEED,
                 "child_cpu_counted": bench._child_cpu_counted(),
             },
             "benchmarks": workloads,

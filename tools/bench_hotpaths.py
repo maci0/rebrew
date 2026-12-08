@@ -73,6 +73,15 @@ BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 #: process randomized; the canonical comparison is randomized-off.
 HASH_RANDOMIZATION = sys.flags.hash_randomization
 
+#: The hash seed this process actually used. ``HASH_RANDOMIZATION`` is
+#: only a bool: two randomized runs under different ``PYTHONHASHSEED``
+#: values (42 vs 43) both read ``1`` while iterating in different
+#: orders, so comparing the bool alone accepted them as the same
+#: workload. Record the seed (``"random"`` when the interpreter drew
+#: its own, which no baseline can match deterministically) and refuse
+#: a compare whose baseline seed differs from this run's.
+HASH_SEED: str = (os.environ.get("PYTHONHASHSEED") or "random") if HASH_RANDOMIZATION else "0"
+
 #: Minimum timed samples for a baseline that may verdict. A one-sample
 #: median recomputes trivially and carries no spread, so it cannot
 #: distinguish a code change from noise; every runner here takes nine.
@@ -1731,11 +1740,18 @@ def validate_compare_baseline(
     # that follows it. A baseline timed randomized against this run
     # (``PYTHONHASHSEED=0`` per the docs) compares two workloads under
     # one runner hash. Reports predating the label are refused whole.
-    if before.get("hash_randomization") != HASH_RANDOMIZATION:
+    # The bool alone conflates distinct seeds (42 vs 43 both read 1);
+    # also require the recorded seed to match. Reports predating the
+    # seed label carry none and are refused whole.
+    if (
+        before.get("hash_randomization") != HASH_RANDOMIZATION
+        or before.get("hash_seed") != HASH_SEED
+    ):
         raise ValueError(
-            "comparison requires the same hash randomization"
-            f" (baseline hash_randomization={before.get('hash_randomization')!r} !="
-            f" {HASH_RANDOMIZATION!r}); re-measure the baseline with this runner"
+            "comparison requires the same hash randomization and seed"
+            f" (baseline hash_randomization={before.get('hash_randomization')!r},"
+            f" hash_seed={before.get('hash_seed')!r} != {HASH_RANDOMIZATION!r},"
+            f" {HASH_SEED!r}); re-measure the baseline with this runner"
             " (canonical: PYTHONHASHSEED=0)"
         )
     # A counted baseline (child CPU included) vs an uncounted current run
@@ -1954,11 +1970,15 @@ def main() -> int:
         # ``validate_compare_baseline``): iteration order is part of
         # the timed work. Reports predating the label carry no field
         # and are refused whole.
-        if before_env.get("hash_randomization") != HASH_RANDOMIZATION:
+        if (
+            before_env.get("hash_randomization") != HASH_RANDOMIZATION
+            or before_env.get("hash_seed") != HASH_SEED
+        ):
             parser.error(
-                "comparison requires the same hash randomization "
-                f"(baseline hash_randomization={before_env.get('hash_randomization')!r} "
-                f"!= {HASH_RANDOMIZATION!r}); re-measure the baseline with this "
+                "comparison requires the same hash randomization and seed "
+                f"(baseline hash_randomization={before_env.get('hash_randomization')!r}, "
+                f"hash_seed={before_env.get('hash_seed')!r} != {HASH_RANDOMIZATION!r}, "
+                f"{HASH_SEED!r}); re-measure the baseline with this "
                 "runner (canonical: PYTHONHASHSEED=0)"
             )
         # Same child-CPU accounting or no verdict: a counted baseline
@@ -2219,6 +2239,7 @@ def main() -> int:
             "diff_sha256": hashlib.sha256(diff).hexdigest(),
             "native_threads": 1,
             "hash_randomization": HASH_RANDOMIZATION,
+            "hash_seed": HASH_SEED,
             "child_cpu_counted": _child_cpu_counted(),
         },
         "benchmarks": results,

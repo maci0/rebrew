@@ -27,6 +27,7 @@ lazy from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 lazy from tools.bench_hotpaths import CLOCK as CLOCK
 lazy from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
+lazy from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 lazy from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 lazy from tools.bench_hotpaths import measure
 
@@ -432,6 +433,7 @@ def main() -> int:
                     "clock": CLOCK,
                     "native_threads": 1,
                     "hash_randomization": HASH_RANDOMIZATION,
+                    "hash_seed": HASH_SEED,
                     "child_cpu_counted": _child_cpu_counted(),
                     "output_sha256": hashlib.sha256(output).hexdigest(),
                     "runner_sha256": fingerprint,

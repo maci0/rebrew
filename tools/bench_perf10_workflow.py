@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tools.bench_hotpaths import CLOCK as CLOCK
 from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
+from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 from tools.bench_hotpaths import measure as _measure
 
@@ -607,6 +608,7 @@ def main(argv: list[str] | None = None) -> int:
         "build_mode": BUILD_MODE,
         "native_threads": 1,
         "hash_randomization": HASH_RANDOMIZATION,
+        "hash_seed": HASH_SEED,
         "clock": CLOCK,
         "child_cpu_counted": _child_cpu_counted(),
         "workloads": results,
