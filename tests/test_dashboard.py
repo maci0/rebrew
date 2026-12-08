@@ -954,6 +954,9 @@ class TestHashState:
     def test_restored_target_loads_summary_functions_and_view_in_parallel(self) -> None:
         _run_script("dashboard_parallel_boot.mjs")
 
+    def test_restored_lazy_view_engages_before_summary_lands(self) -> None:
+        _run_script("dashboard_lazy_boot_parallel.mjs")
+
     def test_back_returns_to_the_view_left_behind(self) -> None:
         _run_script("dashboard_back_nav.mjs")
 
@@ -3041,7 +3044,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 10883), ("br", 9690), ("gzip", None)],
+        [("zstd", 10909), ("br", 9723), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

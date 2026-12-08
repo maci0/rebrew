@@ -982,7 +982,14 @@ async function init() {
   // The bootstrap payload covers the first target with no filters.
   const bootFits = $("target").value === targets[0];
   syncViewChrome();
+  // A hash that names a lazy view is first intent for its chunk: start the
+  // import now so it overlaps the summary/functions fetches below instead
+  // of waiting for loadCurrentView() after them. Functions-only visits
+  // start nothing, and a failed import still surfaces through
+  // loadCurrentView()'s Retry error.
+  const lazyImport = currentView === "functions" ? null : ensureLazyViews();
   let summaryLoad = null;
+  let viewLoad = null;
   if (boot.summary && bootFits) {
     setLoadError("summary", "");
     renderSummary(boot.summary);
@@ -990,7 +997,13 @@ async function init() {
     summaryLoad = loadSummary();
     // Restored Status/Module values become options only once the summary
     // renders; without them, functions and the view load alongside it.
-    if (pendingStatus || pendingModule || pendingModuleBlank) await summaryLoad;
+    // A restored lazy view is already named above, so its load starts
+    // here too: the import is in flight, and its data fetch need not wait
+    // for the summary that only gates the Functions filters.
+    if (pendingStatus || pendingModule || pendingModuleBlank) {
+      if (currentView !== "functions") viewLoad = loadCurrentView(false);
+      await summaryLoad;
+    }
   }
   if (seq !== initSeq) return;
   // The restored state is where this session already is, so the first write
@@ -1008,12 +1021,13 @@ async function init() {
   } else {
     functionsLoad = loadFunctions();
   }
-  const viewLoad = currentView === "functions" ? null : loadCurrentView(false);
+  viewLoad ??= currentView === "functions" ? null : loadCurrentView(false);
   await Promise.all([summaryLoad, functionsLoad, viewLoad]);
-  // No idle warm: /views.js (2932 B zstd) is fetched on first intent only
-  // (lazy-tab hover/focus, opening the Status reference, or switching to a
-  // lazy view, which imports in loadCurrentView). A Functions-only cold
-  // visit pays only the entry flight plus bootstrap.
+  // No idle warm: /views.js (4077 B zstd) is fetched on first intent only
+  // (lazy-tab hover/focus, opening the Status reference, switching to a
+  // lazy view, or a hash that names one: init() starts its import above,
+  // overlapping the summary fetch). A Functions-only cold visit pays only
+  // the entry flight plus bootstrap.
 }
 function start() {
   return init().catch(error => {
