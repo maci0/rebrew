@@ -37,7 +37,6 @@ lazy from pathlib import Path
 import typer
 from rich.theme import Theme
 from typer.core import TyperGroup, TyperOption
-lazy from typer import rich_utils
 lazy from typer._click import globals as typer_click_globals
 lazy from typer._click.core import Command as TyperBaseCommand
 lazy from typer._click.core import Context as TyperContext
@@ -757,19 +756,58 @@ def _close_unreported_failure(code: Any) -> None:
     _write_error("failure", _UNREPORTED_FAILURE, "")
 
 
+_rich_color_disabled = False
+_rich_force_terminal_off = False
+_rich_utils_configured = False
+
+
+def _configure_rich_utils() -> None:
+    """Apply rebrew's padding, color settings, and JSON error hook to ``typer.rich_utils``."""
+    global _rich_utils_configured
+    try:
+        from typer import rich_utils as _ru
+    except ImportError:
+        return
+    if _rich_force_terminal_off:
+        _ru.FORCE_TERMINAL = False
+    if _rich_color_disabled:
+        _ru.FORCE_TERMINAL = False
+        _ru.COLOR_SYSTEM = None
+    if _rich_utils_configured:
+        return
+    _rich_utils_configured = True
+    # Rich accepts four-sided padding; one column gap keeps full flags visible at 60 columns.
+    _ru.__dict__["STYLE_OPTIONS_TABLE_PADDING"] = (0, 1, 0, 0)
+    from typer._click.exceptions import UsageError as _TyperUsageError
+
+    original_rich = _ru.rich_format_error
+    if not getattr(original_rich, "_rebrew_hook", False):
+
+        def rich_show(self: Any) -> None:
+            if json_mode_active(getattr(self, "ctx", None)):
+                click_mod = sys.modules.get("click.exceptions")
+                click_usage = getattr(click_mod, "UsageError", None) if click_mod else None
+                is_usage = isinstance(self, _TyperUsageError) or (
+                    click_usage is not None and isinstance(self, click_usage)
+                )
+                kind = "usage" if is_usage else "failure"
+                _write_error(kind, self.format_message(), "")
+                return
+            original_rich(self)
+
+        rich_show._rebrew_hook = True  # type: ignore[attr-defined]
+        _ru.rich_format_error = rich_show
+
+
 def _install_click_error_hook() -> None:
     """JSON mode turns Click errors into the stderr envelope. Text mode stays human."""
-    # Typer vendors its own click copy under typer._click; patch both the
-    # upstream click classes and the vendored ones so JSON mode works
-    # regardless of which copy raises.
-    from click.exceptions import ClickException as _ClickClickException
-    from click.exceptions import UsageError as _ClickUsageError
     from typer._click.exceptions import ClickException as _TyperClickException
     from typer._click.exceptions import UsageError as _TyperUsageError
 
-    # Typer's ClickException is a separate class from click's, so the
-    # union covers both hierarchies the hook may receive.
-    _AnyClickException = _ClickClickException | _TyperClickException
+    pairs: list[tuple[type[Any], type[Any]]] = [(_TyperClickException, _TyperUsageError)]
+    click_exc_mod = sys.modules.get("click.exceptions")
+    if click_exc_mod is not None:
+        pairs.append((click_exc_mod.ClickException, click_exc_mod.UsageError))
 
     def _make_show(original: Any, usage_original: Any, usage_error: type[Any]) -> Any:
         def show(self: Any, file: Any = None) -> None:
@@ -785,46 +823,33 @@ def _install_click_error_hook() -> None:
         show._rebrew_hook = True  # type: ignore[attr-defined]
         return show
 
-    for click_exc, usage_exc in [
-        (_ClickClickException, _ClickUsageError),
-        (_TyperClickException, _TyperUsageError),
-    ]:
+    for click_exc, usage_exc in pairs:
         _exc_any: Any = click_exc
         _usage_any: Any = usage_exc
         original = _exc_any.show
         usage_original = _usage_any.show
-        if getattr(original, "_rebrew_hook", False) and getattr(
-            usage_original, "_rebrew_hook", False
+        if not (
+            getattr(original, "_rebrew_hook", False)
+            and getattr(usage_original, "_rebrew_hook", False)
         ):
-            continue
-        show = _make_show(original, usage_original, usage_exc)
-        _exc_any.show = show
-        # UsageError overrides show() in click 8.5, so patching only the
-        # base class never fires for usage errors (bad flags, missing args).
-        _usage_any.show = show
-    # Typer's rich error path bypasses show() entirely when rich_markup_mode
-    # is set: typer.core.main calls rich_utils.rich_format_error(e) instead.
-    try:
-        from typer import rich_utils
+            show = _make_show(original, usage_original, usage_exc)
+            _exc_any.show = show
+            # UsageError overrides show() in click 8.5, so patching only the
+            # base class never fires for usage errors (bad flags, missing args).
+            _usage_any.show = show
+        # Defer importing typer.rich_utils (and rich.markdown / markdown_it)
+        # until an exception is actually constructed or help is formatted.
+        orig_init = _exc_any.__init__
+        if not getattr(orig_init, "_rebrew_rich_init_hook", False):
 
-        original_rich = rich_utils.rich_format_error
-        if not getattr(original_rich, "_rebrew_hook", False):
+            def _init_with_rich_hook(
+                self: Any, *args: Any, _orig: Any = orig_init, **kwargs: Any
+            ) -> None:
+                _configure_rich_utils()
+                _orig(self, *args, **kwargs)
 
-            def rich_show(self: _AnyClickException) -> None:
-                if json_mode_active(getattr(self, "ctx", None)):
-                    kind = (
-                        "usage"
-                        if isinstance(self, (_ClickUsageError, _TyperUsageError))
-                        else "failure"
-                    )
-                    _write_error(kind, self.format_message(), "")
-                    return
-                original_rich(self)  # type: ignore[arg-type]
-
-            rich_show._rebrew_hook = True  # type: ignore[attr-defined]
-            rich_utils.rich_format_error = rich_show
-    except ImportError:
-        pass
+            _init_with_rich_hook._rebrew_rich_init_hook = True  # type: ignore[attr-defined]
+            _exc_any.__init__ = _init_with_rich_hook
 
 
 _install_click_error_hook()
@@ -1174,15 +1199,19 @@ def disable_color() -> None:
     Typer caches ``FORCE_TERMINAL`` from ``FORCE_COLOR`` at import, so the
     flag must clear it as well as the shared consoles' cached verdicts.
     """
-    rich_utils.FORCE_TERMINAL = False
-    rich_utils.COLOR_SYSTEM = None
+    global _rich_color_disabled
+    _rich_color_disabled = True
+    ru: Any = sys.modules.get("typer.rich_utils")
+    if ru is not None:
+        ru.FORCE_TERMINAL = False
+        ru.COLOR_SYSTEM = None
     console.disable_color()
     for stdout_console in snapshot_stdout_consoles():
         stdout_console.disable_color()
-    import rich
-
-    rich.get_console().no_color = True
-    rich.get_console()._color_system = None  # rich global console, not owned here
+    rich_mod = sys.modules.get("rich")
+    if rich_mod is not None:
+        rich_mod.get_console().no_color = True
+        rich_mod.get_console()._color_system = None  # rich global console, not owned here
 
 
 def _apply_no_color(ctx: TyperContext, _param: TyperParameter, value: bool) -> None:
@@ -1395,8 +1424,15 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
         return original_parse_for_output(ctx, args)
 
     cmd.parse_args = parse_args_for_output  # type: ignore[method-assign]
-    # Rich accepts four-sided padding; one column gap keeps full flags visible at 60 columns.
-    rich_utils.__dict__["STYLE_OPTIONS_TABLE_PADDING"] = (0, 1, 0, 0)
+    if not getattr(cmd.format_help, "_rebrew_rich_help_hook", False):
+        original_format_help = cmd.format_help
+
+        def _format_help_with_rich(ctx: TyperContext, formatter: Any) -> None:
+            _configure_rich_utils()
+            original_format_help(ctx, formatter)
+
+        _format_help_with_rich._rebrew_rich_help_hook = True  # type: ignore[attr-defined]
+        cmd.format_help = _format_help_with_rich  # type: ignore[method-assign]
     cmd.context_settings.setdefault("help_option_names", ["--help", "-h"])
     target_option = next(
         (
@@ -1666,10 +1702,14 @@ def honor_force_color_off() -> None:
     its color system. Honor the conventional off spellings so a pipe never
     gains ANSI from ``FORCE_COLOR=0``.
     """
+    global _rich_force_terminal_off
     if os.environ.get("FORCE_COLOR", "").casefold() not in {"0", "false", "no", "off"}:
         return
     del os.environ["FORCE_COLOR"]
-    rich_utils.FORCE_TERMINAL = False
+    _rich_force_terminal_off = True
+    ru: Any = sys.modules.get("typer.rich_utils")
+    if ru is not None:
+        ru.FORCE_TERMINAL = False
     # Rich detects the color system at construction; redetect the shared
     # console (owners of other prebuilt consoles redetect their own).
     console.redetect_color_system()

@@ -531,8 +531,8 @@ def _traced_command() -> Generator[None]:
     going away.  ``run_cli`` rewrites the exit into ``SystemExit`` inside
     this span, so the code is read back off that exception.
     """
-    inbound = os.environ.get(telemetry.TRACEPARENT_ENV)
-    if not telemetry.valid_traceparent(inbound):
+    inbound = os.environ.get("TRACEPARENT")
+    if not inbound or not telemetry.valid_traceparent(inbound):
         yield
         return
     from rebrew import __version__
