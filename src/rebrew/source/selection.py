@@ -1,5 +1,6 @@
 """Shared target participation for build providers and source-context audits."""
 
+lazy import os
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
@@ -46,7 +47,7 @@ def collect_target_sources(
     project_root = getattr(cfg, "root", None)
     # One read for the whole tree: read_source_bindings otherwise re-resolves
     # and re-fingerprints the store once per source below.
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     compiled_suffixes = frozenset({".c", ".cpp", ".cc", ".cxx"})
     compiled_kinds = frozenset({"FUNCTION", "LIBRARY"})
     binder_root, binder_meta_base, binder_rev_dir, real_parents, base_facts = (
@@ -98,7 +99,7 @@ def collect_target_sources(
     support_modules: dict[str, set[str]] | None = None
     metadata_root = resolved_path(metadata_dir)
     discovered = sources if sources is not None else iter_sources(cfg.reversed_dir, cfg)
-    source_files = sorted(set(discovered) | set(library_entries))
+    source_files = sorted(set(discovered) | set(library_entries), key=os.fspath)
     target_key = preset_module_key(target_module_name)
     # Batch-resolve all source bindings via inventory_only=True (reuses function
     # and data file indexes in memory; only parses files absent from both stores).

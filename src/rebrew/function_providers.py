@@ -264,11 +264,13 @@ def compiled_source_annotations(
     *,
     metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     include_evidence: bool = True,
+    skip_vas: set[int] | None = None,
 ) -> list[SourceBinding]:
     """Read target-scoped compiled identities independently of source-tree discovery.
 
     Binding replaces a migrated header's file identity with its compiled source.
     The source can sit outside reversed_dir; missing sources remain candidates.
+    Pass *skip_vas* to omit VAs already bound from in-tree sources.
     """
     from rebrew.config import target_module
     from rebrew.metadata.functions import apply_metadata_entry, load_metadata
@@ -286,6 +288,8 @@ def compiled_source_annotations(
     filepath_cache: dict[tuple[bool, str], str] = {}
     results: list[SourceBinding] = []
     for (module, va), entry in metadata.items():
+        if skip_vas is not None and va in skip_vas:
+            continue
         if preset_module_key(module) != target_module_name:
             continue
         kind = entry.get("kind")

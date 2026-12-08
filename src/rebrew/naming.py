@@ -309,6 +309,9 @@ def load_data(
         from rebrew.metadata.functions import load_metadata
 
         metadata = load_metadata(metadata_root, deepcopy=False, slim=True)
+    source_vas: set[int] = set()
+    target_key = preset_module_key(module_name) if module_name else ""
+    floor = min_valid_va_for(cfg)
     for cfile, entries in iter_source_bindings(
         iter_sources(src_dir, cfg, scanned=tree),
         target=module_name,
@@ -322,7 +325,7 @@ def load_data(
         for entry in entries:
             if entry.is_data:
                 continue
-            if entry.va < min_valid_va_for(cfg):
+            if entry.va < floor:
                 continue
             existing[entry.va] = {
                 "filename": rel_name,
@@ -338,6 +341,8 @@ def load_data(
                 "source": entry.source or "",
             }
             covered_vas[entry.va] = rel_name
+            if not target_key or preset_module_key(entry.module or "") == target_key:
+                source_vas.add(entry.va)
 
     # Scan library_*.h files for identified CRT/zlib functions.  A shared tree
     # holds every target's headers, so a library row counts only when its
@@ -353,7 +358,7 @@ def load_data(
             hfile, metadata_dir=metadata_root, function_entries=metadata, inventory_only=True
         )
         for entry in lib_entries:
-            if entry.va < min_valid_va_for(cfg):
+            if entry.va < floor:
                 continue
             if target_module_name and preset_module_key(entry.module or "") not in own_modules:
                 continue
@@ -371,13 +376,15 @@ def load_data(
                 "source": entry.source or "",
             }
             covered_vas[entry.va] = hfile.name
+            source_vas.discard(entry.va)
 
-    # Managed source bindings can name a .c outside reversed_dir. Keep them
-    # in status/todo without changing FUNCTION vs LIBRARY classification.
+    # Managed source bindings can name a .c outside reversed_dir or override a
+    # migrated library header. Skip VAs already bound from in-tree sources.
     from rebrew.function_providers import compiled_source_annotations
 
-    floor = min_valid_va_for(cfg)
-    for entry in compiled_source_annotations(cfg, metadata=metadata, include_evidence=False):
+    for entry in compiled_source_annotations(
+        cfg, metadata=metadata, include_evidence=False, skip_vas=source_vas
+    ):
         if entry.va < floor:
             continue
         existing[entry.va] = {
