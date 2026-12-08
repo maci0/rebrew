@@ -3933,8 +3933,13 @@ unshare() {
         assert r"files: ^\.shellcheckrc$" in rc_hook, (
             "shellcheckrc hook files must name .shellcheckrc (enable=all lives there)"
         )
-        assert 'grep -qx "enable=all"' in rc_hook, (
-            "shellcheckrc hook must fail closed unless enable=all is present"
+        assert 'grep -qx "enable=all"' not in rc_hook, (
+            "shellcheckrc hook must not pass on enable=all presence alone:"
+            " a disable= line riding beside it would weaken the gate silently"
+        )
+        assert '"$directives" = "enable=all"' in rc_hook, (
+            "shellcheckrc hook must fail closed unless enable=all is the"
+            " only directive (comments/blanks excluded)"
         )
         rc_directives = [
             line.strip()
@@ -3954,6 +3959,12 @@ unshare() {
         )
         assert "shellcheck" in pre_commit_job
         assert pre_commit_job.index("shellcheck") < pre_commit_job.index("\n          make check")
+        # Probe the binary after install: the hook exits 0 without it, so
+        # an install leaving shellcheck off PATH must fail here, not skip
+        # the gate green.
+        assert "shellcheck --version" in pre_commit_job, (
+            "CI must probe shellcheck after installing it or the hook skips green"
+        )
 
     def test_yamllint_hook_is_installed_before_it_runs(self) -> None:
         """The YAML gate is only real if CI installs the binary it skips without.
@@ -3986,6 +3997,9 @@ unshare() {
         )
         assert "yamllint" in pre_commit_job
         assert pre_commit_job.index("yamllint") < pre_commit_job.index("\n          make check")
+        assert "yamllint --version" in pre_commit_job, (
+            "CI must probe yamllint after installing it or the hook skips green"
+        )
         # .yamllint.yml IS yaml-typed, so this hook receives it, but only as
         # data: an unknown rule key or bad-typed rule value passes that
         # check (exit 0) and fails only when a later run loads the file as
@@ -4568,6 +4582,11 @@ unshare() {
         tidy = lint_job.index("        run: make clang-tidy-check")
         install = lint_job[:tidy].index("Install C gate host tools")
         assert "libjson-c-dev" in lint_job[install:tidy]
+        # Both C gates warn-and-skip without their binary, so the install
+        # step must probe each: an install leaving clang-format off PATH
+        # would otherwise read green having never run the format gate.
+        assert "clang-format --version" in lint_job[install:tidy]
+        assert "clang-tidy --version" in lint_job[install:tidy]
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
         assert "libjson-c-dev" not in pre_commit_job
         assert "clang-tidy" not in pre_commit_job.split("make check")[0].rsplit("- name:", 1)[-1]

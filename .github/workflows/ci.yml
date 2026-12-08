@@ -86,6 +86,11 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh clang-format clang-tidy pkg-config libjson-c-dev
+          # Probe both binaries: the C gates warn-and-skip without them, so
+          # an install that left neither on PATH would read green having
+          # never run (same posture as the nasm/cc probes in the test job).
+          clang-format --version
+          clang-tidy --version
       - name: C format check
         run: make clang-format-check
       - name: C analysis check
@@ -565,11 +570,17 @@ jobs:
         # only exists if this step runs. Install explicitly rather than
         # trusting the runner image to keep carrying it, through the same
         # retrying helper the test job installs nasm with.
-        run: bash tools/ci_apt_install.sh shellcheck
+        run: |
+          set -euo pipefail
+          bash tools/ci_apt_install.sh shellcheck
+          shellcheck --version
       - name: Install yamllint
         # Same reason as shellcheck: the yamllint hook skips itself when the
         # binary is missing, so the YAML gate exists only if this runs.
-        run: bash tools/ci_apt_install.sh yamllint
+        run: |
+          set -euo pipefail
+          bash tools/ci_apt_install.sh yamllint
+          yamllint --version
       # No clang-format/clang-tidy install here: the clang-config hook
       # (the only consumer) is SKIPPED below because the lint job runs
       # both C gates. Installing them anyway paid apt time for binaries

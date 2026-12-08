@@ -240,16 +240,18 @@ repos:
       # rc-only edit triggers no hook locally; a typo'd directive key is
       # silently ignored by shellcheck, dropping enable=all so
       # style-class findings vanish with no red step. This hook runs on
-      # that edit and fails closed unless enable=all is present; the
-      # exact contents (one directive) are pinned in
-      # tests/test_ci_pins.py. The rc is checked as config here, never
+      # that edit and fails closed unless enable=all is the only directive;
+      # a mere presence check let a disable= line ride along and weaken
+      # the gate silently. The exact contents (one directive) are pinned
+      # in tests/test_ci_pins.py. The rc is checked as config here, never
       # passed to shellcheck as a script (its comments parse as broken
       # directives there).
       - id: shellcheckrc
         name: ShellCheck config (.shellcheckrc)
         entry: >-
-          bash -c 'grep -qx "enable=all" "$@" ||
-          { echo "shellcheckrc: .shellcheckrc must carry enable=all (pinned in tests/test_ci_pins.py)"; exit 1; }' --
+          bash -c 'directives=$(grep -vE "^[[:space:]]*(#|$)" "$@" || true);
+          if [ "$directives" = "enable=all" ]; then exit 0; fi;
+          echo "shellcheckrc: .shellcheckrc must carry exactly enable=all (pinned in tests/test_ci_pins.py)"; exit 1' --
         language: system
         files: ^\.shellcheckrc$
 
