@@ -2148,47 +2148,34 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     arg_p = Path(arg_norm)
     target_stem = arg_p.stem if arg_norm.casefold().endswith((".c", ".cpp", ".cxx")) else arg_norm
     arg_stem = target_stem.lstrip("_")
-    # One pass, priority preserved: exact/full/name beats exact-stem beats
-    # underscore-stem. First match per tier wins (sources is pre-sorted).
-    _exact: Path | None = None
+    # One pass, priority preserved: a full or source-root-relative path
+    # beats a bare file name beats an exact stem beats an underscore stem.
+    # First match per tier wins (sources is pre-sorted).
+    arg_name = unicodedata.normalize("NFC", arg_p.name)
+    _path: Path | None = None
+    _name: Path | None = None
     _stem: Path | None = None
     _under: Path | None = None
     for src in sources:
-        if _exact is None:
-            if (
-                unicodedata.normalize("NFC", str(src)) == arg_norm
-                or unicodedata.normalize("NFC", src.as_posix()) == arg_norm
-            ):
-                _exact = src
-            else:
-                try:
-                    _rel = src.relative_to(src_dir)
-                    if (
-                        unicodedata.normalize("NFC", str(_rel)) == arg_norm
-                        or unicodedata.normalize("NFC", _rel.as_posix()) == arg_norm
-                    ) or (
-                        unicodedata.normalize("NFC", src.name) == arg_norm
-                        or unicodedata.normalize("NFC", src.name)
-                        == unicodedata.normalize("NFC", arg_p.name)
-                    ):
-                        _exact = src
-                except ValueError, TypeError:
-                    if unicodedata.normalize("NFC", src.name) == arg_norm or unicodedata.normalize(
-                        "NFC", src.name
-                    ) == unicodedata.normalize("NFC", arg_p.name):
-                        _exact = src
+        if _path is None:
+            spellings = [str(src), src.as_posix()]
+            # Outside the source root: only the full path spellings apply.
+            with contextlib.suppress(ValueError, TypeError):
+                _rel = src.relative_to(src_dir)
+                spellings += [str(_rel), _rel.as_posix()]
+            if any(unicodedata.normalize("NFC", s) == arg_norm for s in spellings):
+                _path = src
+        if _name is None and unicodedata.normalize("NFC", src.name) in (arg_norm, arg_name):
+            _name = src
         if _stem is None and unicodedata.normalize("NFC", src.stem) == target_stem:
             _stem = src
         if _under is None and unicodedata.normalize("NFC", src.stem).lstrip("_") == arg_stem:
             _under = src
-        if _exact is not None and _stem is not None and _under is not None:
+        if _path is not None:
             break
-    if _exact is not None:
-        return _exact
-    if _stem is not None:
-        return _stem
-    if _under is not None:
-        return _under
+    for found in (_path, _name, _stem, _under):
+        if found is not None:
+            return found
 
     if va_int is None:
         from rebrew.source.rename_ops import c_name_from_symbol

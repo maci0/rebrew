@@ -879,6 +879,23 @@ class TestResolveSourceArg:
         )
         assert resolve_source_arg(self._cfg(tmp_path), str(src)) == src
 
+    def test_source_root_relative_path_beats_same_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``sub/foo.c`` names the nested file even when ``foo.c`` sorts first."""
+        root = tmp_path / "src"
+        (root / "sub").mkdir(parents=True)
+        for path, va in ((root / "foo.c", 0x1000), (root / "sub" / "foo.c", 0x2000)):
+            write_source(
+                path,
+                f"/* ADDRESS: GAME 0x{va:x} */\nint f{va:x}(void) {{ return 0; }}\n",
+                encoding="utf-8",
+                metadata_fields={f"GAME.0x{va:x}": {"kind": "FUNCTION"}},
+            )
+        monkeypatch.chdir(tmp_path)  # sub/foo.c does not exist relative to the cwd
+        assert resolve_source_arg(self._cfg(root), "sub/foo.c") == root / "sub" / "foo.c"
+        assert resolve_source_arg(self._cfg(root), "foo.c") == root / "foo.c"
+
     def test_symbol_search_finds_stem_match(self, tmp_path: Path) -> None:
         src = tmp_path / "my_func.c"
         write_source(
