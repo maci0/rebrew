@@ -207,9 +207,10 @@ rest of the matrix (GCC built from the GNU source tarball, Clang from LLVM's
 prebuilt release, MinGW-w64 from the mingw-builds release, Watcom from its
 snapshot), so a compile needs no host toolchain. Only a plugin toolchain
 registered without an `image` runs as a host binary, with only `PATH`, `HOME`,
-`TMPDIR`, `TEMP` and `TMP` from the host environment, plus `SOURCE_DATE_EPOCH`
-and `TZ=UTC0` when an epoch is set; variables such as `CPATH`, `CL` or `INCLUDE`
-would change the object without changing its cache key. See ADR 015.
+`TMPDIR`, `TEMP` and `TMP` from the host environment, plus `LC_ALL=C` and
+`TZ=UTC0` always, and `SOURCE_DATE_EPOCH` when an epoch is set (image-backed
+compiles pin the same `LC_ALL`/`TZ` pair); variables such as `CPATH`, `CL` or
+`INCLUDE` would change the object without changing its cache key. See ADR 015.
 
 ---
 

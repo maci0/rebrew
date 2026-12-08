@@ -1437,19 +1437,21 @@ _NATIVE_COMPILER_ENV = frozenset({"PATH", "HOME", "TMPDIR", "TEMP", "TMP"})
 def native_compiler_env(source: Mapping[str, str], keep: Iterable[str] = ()) -> dict[str, str]:
     """*source* cut to ``_NATIVE_COMPILER_ENV`` and *keep*, plus the build clock.
 
-    TZ changes ``__DATE__``/``__TIME__`` expansion but the key hashes only
-    ``SOURCE_DATE_EPOCH``, so an epoch pins ``TZ=UTC0`` and no epoch leaves
-    both unset.  ``LC_ALL=C`` is pinned unconditionally: compiler diagnostic
-    and message-catalog language reaches object bytes (ordering, embedded
-    strings) without reaching the cache key, so an ambient locale must not
-    leak in.  Raises :class:`ConfigError` for an invalid epoch.
+    TZ and ``LC_ALL`` are pinned unconditionally beside the allow-list:
+    ``__DATE__``/``__TIME__`` expand in the ambient zone and compiler
+    diagnostic and message-catalog language reaches object bytes
+    (ordering, embedded strings) without reaching the cache key, which
+    hashes only ``SOURCE_DATE_EPOCH``, so no epoch must not mean either
+    one leaks in.  With an epoch the epoch rides along too.  Raises
+    :class:`ConfigError` for an invalid epoch.
     """
     names = _NATIVE_COMPILER_ENV.union(keep)
     env = {name: value for name, value in source.items() if name in names}
     env["LC_ALL"] = "C"
+    env["TZ"] = "UTC0"
     epoch = source_date_epoch()
     if epoch is not None:
-        env |= {"SOURCE_DATE_EPOCH": epoch, "TZ": "UTC0"}
+        env |= {"SOURCE_DATE_EPOCH": epoch}
     return env
 
 
@@ -1838,13 +1840,18 @@ def select_host_pe_runner(runner: str) -> str:
 def image_compile_env(spec: ToolchainSpec) -> dict[str, str]:
     """Environment shared by image-backed compiler and linker wrappers.
 
-    ``LC_ALL=C`` is pinned unconditionally, as in :func:`native_compiler_env`:
-    the image's own locale reaches object bytes via diagnostic /
-    message-catalog language without reaching the compile-cache key, so the
-    container build must not let the image's ambient locale leak in.
+    ``LC_ALL=C`` and ``TZ=UTC0`` are pinned unconditionally, as in
+    :func:`native_compiler_env`: the image's own locale and zone reach
+    object bytes via diagnostic / message-catalog language and
+    ``__DATE__``/``__TIME__`` expansion without reaching the
+    compile-cache key, so the container build must not let either leak in.
+    ``TZ`` must not ride only with an epoch: with none set the key hashes
+    no clock at all, so an image defaulting to a non-UTC zone would emit
+    different bytes than a host compile of the same source.
     """
     env = image_msvc_env(spec)
     env["LC_ALL"] = "C"
+    env["TZ"] = "UTC0"
     runner = image_runner_override(spec)
     if runner:
         env["REBREW_RUNNER"] = runner
@@ -1852,7 +1859,7 @@ def image_compile_env(spec: ToolchainSpec) -> dict[str, str]:
     if epoch is not None:
         if (runner or spec.runtime) == "wibo":
             raise ConfigError("SOURCE_DATE_EPOCH clock requires the wine runner")
-        env.update(SOURCE_DATE_EPOCH=epoch, TZ="UTC0")
+        env["SOURCE_DATE_EPOCH"] = epoch
     return env
 
 

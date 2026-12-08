@@ -534,8 +534,8 @@ class TestRunToolchain:
 
     def test_source_date_epoch_pins_tz_to_utc(self, tmp_path: Path, monkeypatch) -> None:
         """__DATE__/__TIME__ expand in local time but the cache key hashes
-        only the epoch, so the container clock is pinned to UTC when an
-        epoch is set."""
+        only the epoch, so the container clock is pinned to UTC with or
+        without an epoch."""
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "1071482016")
         monkeypatch.setenv("TZ", "Pacific/Kiritimati")
         calls = _monkey_docker(monkeypatch)
@@ -543,9 +543,23 @@ class TestRunToolchain:
         assert run_toolchain(spec, ["/c", "f.c"], workdir=tmp_path).ok
         assert calls[0].index("TZ=UTC0") < calls[0].index(spec.image)
 
+    def test_image_compile_pins_tz_without_epoch(self, tmp_path: Path, monkeypatch) -> None:
+        """Without an epoch the image's ambient zone must not reach the
+        compile: the cache key hashes no clock, so a stale zone would
+        change __DATE__/__TIME__ bytes under the same key."""
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+        monkeypatch.setenv("TZ", "Pacific/Kiritimati")
+        calls = _monkey_docker(monkeypatch)
+        spec = ToolchainSpec(
+            name="t", image="rebrew/t:latest", binary="cl", image_entrypoint="/usr/local/bin/cl"
+        )
+        assert run_toolchain(spec, ["/c", "f.c"], workdir=tmp_path).ok
+        assert "TZ=UTC0" in calls[0]
+        assert "SOURCE_DATE_EPOCH=" not in " ".join(calls[0])
+
     @pytest.mark.parametrize(
         ("epoch", "expected_tz"),
-        [(None, None), ("1071482016", "UTC0")],
+        [(None, "UTC0"), ("1071482016", "UTC0")],
         ids=["without-epoch", "with-epoch"],
     )
     def test_native_runtime_uses_cache_consistent_timezone(
@@ -555,7 +569,8 @@ class TestRunToolchain:
         epoch: str | None,
         expected_tz: str | None,
     ) -> None:
-        """Native compiles use the timezone their cache key describes."""
+        """Native compiles pin TZ=UTC0 with or without an epoch, so an
+        ambient zone never reaches __DATE__/__TIME__ expansion."""
         if epoch is None:
             monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
         else:
@@ -613,6 +628,7 @@ class TestRunToolchain:
             "HOME": str(tmp_path),
             "TMPDIR": str(tmp_path),
             "LC_ALL": "C",
+            "TZ": "UTC0",
         }
 
     def test_docker_compile_runs_as_the_image_user(self, tmp_path: Path, monkeypatch) -> None:
@@ -650,17 +666,19 @@ class TestRunToolchain:
             "-w",
             "/work",
         ]
-        # LC_ALL=C is pinned unconditionally (image_compile_env); with no epoch
-        # it is the only -e pair before --entrypoint.
-        assert calls[0][name_at + 6 : name_at + 11] == [
+        # LC_ALL=C and TZ=UTC0 are pinned unconditionally (image_compile_env);
+        # with no epoch those are the only -e pairs before --entrypoint.
+        assert calls[0][name_at + 6 : name_at + 13] == [
             "-e",
             "LC_ALL=C",
+            "-e",
+            "TZ=UTC0",
             "--entrypoint",
             "/usr/local/bin/cl",
             "--",
         ]
-        assert calls[0][name_at + 11] == "rebrew/t:latest"
-        assert calls[0][name_at + 12 :] == ["/c", "f.c"]
+        assert calls[0][name_at + 13] == "rebrew/t:latest"
+        assert calls[0][name_at + 14 :] == ["/c", "f.c"]
 
     def test_docker_extra_mounts_are_read_only(self, tmp_path: Path, monkeypatch) -> None:
         """Include trees (the project root included) are mounted read-only so

@@ -175,9 +175,9 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
 - No claim that "docker-only" covers toolchains registered by an entry point
   or a `REBREW_TOOLCHAIN_OVERLAY_DIR` TOML file: a spec without `image` runs
   its `binary` on the host, passing only `PATH`, `HOME`, `TMPDIR`,
-  `TEMP`, and `TMP` from the environment. A configured build epoch adds
-  `SOURCE_DATE_EPOCH` and `TZ=UTC0` (`native_compiler_env` in
-  `src/rebrew/compiler/toolchain.py`).
+  `TEMP`, and `TMP` from the environment; `LC_ALL=C` and `TZ=UTC0` are
+  pinned always, and a configured build epoch adds `SOURCE_DATE_EPOCH`
+  (`native_compiler_env` in `src/rebrew/compiler/toolchain.py`).
 - No claim that optional wibo / toolchain-media downloads are attested beyond
   the in-code host allow-list and hash checks described in
   [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Wibo asset bytes are
