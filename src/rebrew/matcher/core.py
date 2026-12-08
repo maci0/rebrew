@@ -137,9 +137,29 @@ class GACheckpoint:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for JSON (rng_state → list for round-tripping)."""
+        # A fresh GA has best_score=inf (nothing scored yet), and json.dumps
+        # writes that as a bare ``Infinity`` — not valid JSON, which strict
+        # consumers and ``allow_nan=False`` readers reject outright. Saturate
+        # to finite float max exactly as from_dict does on read, so the
+        # checkpoint stays portable JSON and round-trips to the same value
+        # a hand-edited non-finite checkpoint resumes as.
+        best_score: Any = self.best_score
+        if isinstance(best_score, bool):
+            best_score = sys.float_info.max
+        elif isinstance(best_score, float) and not math.isfinite(best_score):
+            best_score = (
+                sys.float_info.max
+                if best_score > 0 or math.isnan(best_score)
+                else -sys.float_info.max
+            )
+        elif isinstance(best_score, int):
+            try:
+                best_score = float(best_score)
+            except OverflowError:
+                best_score = sys.float_info.max if best_score >= 0 else -sys.float_info.max
         return {
             "generation": self.generation,
-            "best_score": self.best_score,
+            "best_score": best_score,
             "best_source": self.best_source,
             "population": self.population,
             "rng_state": list(self.rng_state),

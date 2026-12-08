@@ -69,6 +69,33 @@ class TestGACheckpointData:
         data["best_score"] = float("-inf")
         assert GACheckpoint.from_dict(data).best_score == -sys.float_info.max
 
+    def test_to_dict_saturates_nonfinite_best_score(self) -> None:
+        """A fresh GA (best_score=inf) must serialize as valid JSON.
+
+        ``json.dumps`` writes inf as a bare ``Infinity`` token, which
+        ``allow_nan=False`` readers reject; saturate like from_dict.
+        """
+        import json
+        import sys
+
+        for raw, expected in (
+            (float("inf"), sys.float_info.max),
+            (float("-inf"), -sys.float_info.max),
+            (float("nan"), sys.float_info.max),
+            (10**400, sys.float_info.max),
+        ):
+            ckpt = GACheckpoint(
+                generation=0,
+                best_score=raw,
+                best_source=None,
+                population=[],
+                rng_state=(3, (1,), None),
+                args_hash="h",
+            )
+            data = json.loads(json.dumps(ckpt.to_dict(), allow_nan=False))
+            assert data["best_score"] == expected
+            assert GACheckpoint.from_dict(data).best_score == expected
+
     def test_args_hash_stable(self) -> None:
         h1 = _ga_args_hash(_SOURCE, _TARGET, "_f", "/O2", 4, 5, 1)
         h2 = _ga_args_hash(_SOURCE, _TARGET, "_f", "/O2", 4, 5, 1)
