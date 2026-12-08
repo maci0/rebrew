@@ -961,6 +961,12 @@ class SqliteStore:
                 if not isinstance(row[0], str) or not isinstance(row[1], int):
                     raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
                 content = row[0]
+            if (
+                cache_key is not None
+                and hashlib.sha256(content.encode("utf-8")).hexdigest() != cache_key[3]
+            ):
+                # A commit landed between the probe and the content read.
+                cache_key = None
             try:
                 parsed = lazydoc.loads(content)
             except (tomllib.TOMLDecodeError, ParseError) as exc:

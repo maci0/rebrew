@@ -910,6 +910,51 @@ class TestReadingSession:
                 other.execute("BEGIN EXCLUSIVE")
                 other.rollback()
 
+    def test_a_commit_between_probe_and_content_read_does_not_poison_the_parse_cache(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.metadata.sqlite import SqliteStore
+
+        _project(tmp_path, "sqlite")
+        path = tmp_path / "rebrew-functions.toml"
+
+        def recreate(name: str) -> None:
+            def run() -> None:
+                writer = SqliteStore(path, tmp_path)
+                writer.remove()
+                writer.write({"format": 3, "who": name}, "test")
+
+            worker = threading.Thread(target=run)
+            worker.start()
+            worker.join()
+
+        store = SqliteStore(path, tmp_path)
+        store.write({"format": 3, "who": "A"}, "test")
+        open_reader = SqliteStore._open_reader
+        raced: list[str] = []
+
+        def traced(self: SqliteStore) -> sqlite3.Connection:
+            connection = open_reader(self)
+            assert connection is not None
+
+            def trace(sql: str) -> None:
+                # Another writer deletes and recreates the row after the
+                # revision/digest probe and before the content read.
+                if not raced and sql.startswith("SELECT content, revision FROM"):
+                    raced.append(sql)
+                    recreate("B")
+
+            connection.set_trace_callback(trace)
+            return connection
+
+        monkeypatch.setattr(SqliteStore, "_open_reader", traced)
+        with reading():
+            assert store.read("test")["who"] == "B"
+            assert raced
+            # Back at revision 1 holding A: the key the probe saw.
+            recreate("A")
+            assert store.read("test")["who"] == "A"
+
     def test_named_document_token_reuses_the_scan_until_a_commit(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

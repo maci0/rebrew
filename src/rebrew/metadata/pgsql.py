@@ -581,7 +581,13 @@ class PgsqlStore:
                 parsed = lazydoc.loads(row[0])
             except (tomllib.TOMLDecodeError, ParseError) as exc:
                 raise MetadataStorageError(f"invalid {description} for {self.key}: {exc}") from exc
-            if cache_key is not None and row[1] == cache_key[2]:
+            # A commit between the probe and the content read (a delete and
+            # recreate can return to the same revision) must not be cached
+            # under the probe's key.
+            if (
+                cache_key is not None
+                and hashlib.sha256(row[0].encode("utf-8")).hexdigest() == cache_key[3]
+            ):
                 with _PGSQL_PARSED_LOCK:
                     # Another thread may have stored this key while we
                     # parsed; keep one cache-owned object, as SQLite does.
