@@ -194,14 +194,6 @@ def shared_preamble(raw: bytes, spans: list[SourceSpan], extents: list[tuple[int
     return "".join(pieces)
 
 
-def _matching_rows(
-    entries: dict[tuple[str, int], dict[str, Any]],
-    rel: str,
-    definition: str,
-) -> list[tuple[str, int, dict[str, Any]]]:
-    return _rows_by_label(entries, rel).get(definition, [])
-
-
 def _rows_by_label(
     entries: dict[tuple[str, int], dict[str, Any]], rel: str
 ) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:

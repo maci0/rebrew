@@ -253,23 +253,6 @@ def _segment_content_start(raw: bytes, index: int) -> int:
     return 0
 
 
-def _is_prolog(raw: bytes, off: int) -> bool:
-    """True when *off* starts a Delphi 1.0 function prolog.
-
-    Prologs are ``push bp`` (55) — optionally followed by ``mov bp,sp``
-    (8b ec) — or ``enter imm16, 0`` (c8 XX XX 00).  An ``enter`` with a
-    non-zero level byte is unusual; accept level 0.
-    """
-    b = raw[off]
-    if b == 0x55:  # push bp
-        return True
-    if b == 0xC8:  # enter
-        if off + 4 > len(raw):
-            return False
-        return raw[off + 3] == 0x00  # enter imm16, 0
-    return False
-
-
 def _is_epilog(mnemonic: str) -> bool:
     """True when *mnemonic* terminates a function body.
 

@@ -289,16 +289,6 @@ def _row_va(row: tuple[Any, ...]) -> Any:
     return row[1]
 
 
-def _json_cell(value: Any) -> str:
-    """JSON text for one row cell, safe for a TOML string on the next write.
-
-    ``msgspec`` refuses lone surrogates (carried by disk-derived names), and
-    the TOML writer would refuse them too; :func:`toml_safe` already maps
-    surrogates to U+FFFD for exactly this boundary.
-    """
-    return msgspec.json.encode(toml_safe(value)).decode("utf-8")
-
-
 # ---------------------------------------------------------------------------
 # Row builders
 # ---------------------------------------------------------------------------

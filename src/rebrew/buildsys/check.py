@@ -486,13 +486,6 @@ def _parse_ninja_compile_flags(ninja_text: str) -> list[tuple[str, str, list[str
     return out
 
 
-def _match_source_key(
-    source_path: Path, candidates: Iterable[str], root: Path | None
-) -> str | None:
-    """Find the key in *candidates* naming *source_path* (resolved path, then basename)."""
-    return _lookup_source_key(_source_key_index(candidates, root), source_path)
-
-
 #: ``(by_spelling, by_resolved, by_basename)``: first candidate key per token.
 _SourceKeyIndex = tuple[dict[str, tuple[int, str]], dict[str, tuple[int, str]], dict[str, str]]
 

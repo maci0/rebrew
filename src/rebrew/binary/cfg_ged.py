@@ -801,22 +801,6 @@ def _jump_target_off(insn: Any, base_va: int) -> int | None:
     return None
 
 
-def _add_edge(
-    edges: list[tuple[int, int, str]],
-    edge_set: set[tuple[int, int, str]],
-    edge: tuple[int, int, str],
-) -> None:
-    """Append *edge* to *edges* unless it is already there.
-
-    *edge_set* mirrors *edges* for membership; scanning the list itself made a
-    self-jump chain quadratic in the block count (a run of ``jmp $`` is one
-    block and one edge per 2 bytes, so a 32 KiB extent spent seconds).
-    """
-    if edge not in edge_set:
-        edge_set.add(edge)
-        edges.append(edge)
-
-
 def cfg_similarity(
     target_code: bytes,
     candidate_code: bytes,

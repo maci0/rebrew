@@ -7640,549 +7640,488 @@ class TestBenchBuildModeGate:
                 hits.append(f"{path}:{lineno}: {line.strip()}")
         return hits
 
-    def test_offenders_catch_doubled_and_split_optimized_flags(self, tmp_path: Path) -> None:
-        # Regression pins for shapes the old per-line ``-[OO]\b`` scan
-        # let through: ``-OO``, a flag split onto a continuation line,
-        # and a standard pin followed by an explicit ``-O`` (the pin
-        # does not undo the flag). A standard-pinned recipe and a
-        # commented-out one stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "python3 -OO -m cProfile -o x .venv/bin/rebrew status\n"
-            "python -O \\\n  tools/bench_hotpaths.py --json\n"
-            "env -u PYTHONOPTIMIZE python -O tools/bench_hotpaths.py\n"
-            "PYTHONOPTIMIZE=1 python tools/bench_perf10_matcher.py --json\n"
-            "PYTHONOPTIMIZE=0 hyperfine '.venv/bin/rebrew status'\n"
-            "# python -O tools/bench_hotpaths.py (comment, never runs)\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 4, offenders
-
-    def test_offenders_catch_exported_optimized_assignment(self, tmp_path: Path) -> None:
-        # Regression pin for the split-assignment shape: an exported
-        # optimized assignment on its own line sets the mode for every
-        # later figure line in the file, unseen by the per-line scan.
-        # A standard pin on the figure line itself wins for that
-        # command (``=0`` prefix or ``env -u``), and ``unset`` clears
-        # the inherited mode for the lines after it.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "export PYTHONOPTIMIZE=1\n"
-            "python tools/bench_hotpaths.py --json\n"
-            "PYTHONOPTIMIZE=0 python tools/bench_hotpaths.py --json\n"
-            "env -u PYTHONOPTIMIZE python tools/bench_hotpaths.py --json\n"
-            "unset PYTHONOPTIMIZE\n"
-            "python tools/bench_hotpaths.py --json\n"
-            "export PYTHONOPTIMIZE=0\n"
-            "python tools/bench_hotpaths.py --json\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 1, offenders
-
-    def test_offenders_catch_versioned_uv_and_timeit_spellings(self, tmp_path: Path) -> None:
-        # A versioned interpreter, a ``uv run`` prefix, and ``-m timeit``
-        # run the same optimized code as ``python -O`` bench: each must
-        # fail closed. A standard ``uv run`` bench stays clean (uv run
-        # alone selects no mode; the runner refuses -O itself).
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "python3.15 -O tools/bench_hotpaths.py --json\n"
-            ".venv/bin/python3.15 -O -m cProfile x .venv/bin/rebrew status\n"
-            "uv run python -O tools/bench_hotpaths.py --json\n"
-            "python -m timeit -s 'import rebrew.status' 'rebrew.status()'\n"
-            "PYTHONOPTIMIZE=1 python -m timeit -s x rebrew\n"
-            "uv run --frozen python tools/bench_hotpaths.py --json\n"
-            "PYTHONOPTIMIZE=0 python -m timeit -s x rebrew\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        # Four offend: explicit -O (x3) and PYTHONOPTIMIZE=1 timeit.
-        # A bare ``-m timeit`` with no -O and no optimized assignment
-        # inherits the ambient mode like any recipe (the profiling
-        # recipes gate pins it to standard); the
-        # uv-run standard bench and the PYTHONOPTIMIZE=0 timeit stay
-        # clean here too.
-        assert len(offenders) == 4, offenders
-
-    def test_offenders_catch_bare_timeit_under_optimized_flags(self, tmp_path: Path) -> None:
-        # ``python -O -m timeit 'pass'`` timed shipped code under -O
-        # while the figure shape required ``python -m timeit``
-        # adjacently, so an optimized flag, a path/versioned
-        # interpreter, or a ``uv run`` prefix each slipped through.
-        # Any timeit spelling now counts; standard-mode ones stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "python -O -m timeit 'pass'\n"
-            ".venv/bin/python -O -m timeit 'pass'\n"
-            "uv run python -O -m timeit 'pass'\n"
-            "python -m timeit 'pass'\n"
-            "PYTHONOPTIMIZE=0 python -m timeit 'pass'\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 3, offenders
-
-    def test_offenders_catch_slipcover_and_coverage_spellings(self, tmp_path: Path) -> None:
-        # Coverage counts are figures a floor gate reads: a bare
-        # slipcover/pytest spelling under -O strips asserts and
-        # undercounts shipped code with no runner refusal between
-        # recipe and figure (coverage_shards refuses only its own
-        # entry). Explicit -O and PYTHONOPTIMIZE=1 fail closed; a
-        # standard pin executed before the figure stays clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "python -O -m slipcover --json cov.json -m pytest\n"
-            "PYTHONOPTIMIZE=1 python -m slipcover --json cov.json -m pytest\n"
-            "uv run python -O -m slipcover --json cov.json -m pytest\n"
-            "PYTHONOPTIMIZE=1 python tools/coverage_shards.py --fail-under 85\n"
-            "env -u PYTHONOPTIMIZE python -m slipcover --json cov.json -m pytest\n"
-            "PYTHONOPTIMIZE=0 python tools/coverage_shards.py --fail-under 85\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 4, offenders
-
-    def test_offenders_catch_nonadjacent_optimized_flags(self, tmp_path: Path) -> None:
-        # ``-O`` after an unrelated flag (``-B``, ``-X dev``, a pin
-        # chain) ran optimized while the adjacent-only shape matched
-        # nothing: the flag need not sit next to the interpreter for
-        # the interpreter to strip asserts. Standard spellings and a
-        # lowercase ``-o`` output path stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "python -B -O tools/bench_hotpaths.py --json\n"
-            "python -X dev -O tools/bench_hotpaths.py --json\n"
-            "python -u -O -m cProfile x y\n"
-            ".venv/bin/python -B -O tools/bench_perf10_matcher.py --json\n"
-            "uv run --frozen python -B -O tools/bench_hotpaths.py --json\n"
-            "env -u PYTHONOPTIMIZE python -B -O tools/bench_hotpaths.py --json\n"
-            "python -B tools/bench_hotpaths.py --json\n"
-            "python -m cProfile -o out.prof x\n"
-            "uv run --frozen python tools/bench_hotpaths.py --json\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 6, offenders
-
-    def test_offenders_catch_new_bench_and_profiler_spellings(self, tmp_path: Path) -> None:
-        # A bench runner or profiler the closed name list never named
-        # (``bench_newthing.py``, ``-m py_spy``/``memray``/``scalene``/
-        # ``line_profiler``, ``pytest --benchmark-only``) timed shipped
-        # code under ``-O`` while matching no figure shape; an external
-        # profiler putting ``-O`` after ``--`` (``py-spy record --
-        # python -O``) put the flag after the figure token where the
-        # prefix scan never looks. Standard spellings stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "python -O tools/bench_newthing.py\n"
-            "python -O -m py_spy record -- x\n"
-            "py-spy record -- python -O x.py\n"
-            "PYTHONOPTIMIZE=1 py-spy record -- rebrew status\n"
-            "python -O -m pytest tests/ --benchmark-only\n"
-            "python -O -m memray run x.py\n"
-            "python -O -m scalene x.py\n"
-            "python -O -m line_profiler x.py\n"
-            "python tools/bench_newthing.py\n"
-            "py-spy record -- rebrew status\n"
-            "PYTHONOPTIMIZE=0 py-spy record -- rebrew status\n"
-            "python -m pytest tests/ --benchmark-only\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 8, offenders
-
-    def test_offenders_catch_wrapped_and_pyinstrument_spellings(self, tmp_path: Path) -> None:
-        # ``perf``/``hyperfine`` carry the timed command after the
-        # figure token (``perf stat -- python -O ...``,
-        # ``hyperfine 'python -B -O ...'``), so the prefix scan never
-        # saw the ``-O``; ``pyinstrument`` took the same figure with
-        # no runner refusal and matched no closed name. Standard
-        # perf/hyperfine recipes and prose naming ``-O`` stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "perf stat -- python -O tools/bench_hotpaths.py --json\n"
-            "perf stat -- python -O -m cProfile x.py\n"
-            "hyperfine 'python -O tools/bench_hotpaths.py'\n"
-            "hyperfine 'python -B -O tools/bench_hotpaths.py'\n"
-            "python -O -m pyinstrument x.py\n"
-            "pyinstrument -- python -O x.py\n"
-            "perf stat -e instructions:u -- rebrew status\n"
-            "hyperfine '.venv/bin/rebrew status'\n"
-            "hyperfine --runs 3 'rebrew status'  # -O strips asserts\n"
-            "perf record -o /tmp/perf.data -- .venv/bin/rebrew lint --json\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 6, offenders
-
-    def test_offenders_catch_no_separator_profiler_spellings(self, tmp_path: Path) -> None:
-        # External profilers name the timed command as first operand
-        # with no ``--`` separator (``memray run python -O x.py``,
-        # ``viztracer -o out.json python -O x.py``, ``pyinstrument -o
-        # out.html python -O x.py``): the ``--``-anchored tail scan
-        # never saw the ``-O`` and an optimized-mode figure stood in
-        # for shipped standard mode. ``viztracer`` joins the closed
-        # figure list (it matched nothing before). Standard
-        # spellings stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "viztracer --output_file out.json python -O x.py\n"
-            "viztracer python -O x.py\n"
-            "viztracer -- python -O x.py\n"
-            "pyinstrument -o out.html python -O x.py\n"
-            "memray run python -O x.py\n"
-            "scalene python -O x.py\n"
-            "line_profiler -o out.lprof python -O x.py\n"
-            "viztracer -o out.json python x.py\n"
-            "pyinstrument -o out.html python x.py\n"
-            "memray run python x.py\n"
-            "scalene python x.py\n"
-            "line_profiler -o out.lprof python x.py\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 7, offenders
-
-    def test_offenders_catch_wrong_mode_c_compile_times(self, tmp_path: Path) -> None:
-        # A timed compile of the shipped C helper at other than its
-        # shipped ``-O2`` (``compiler/unshare.py``) records a compile
-        # cost nobody ships: ``time cc -O0``/bare ``cc`` (``-O0`` by
-        # default)/``-Os``/``-O1`` sanitizer, ``hyperfine``/``perf``
-        # wrappers, ``-ftime-report``, and ``time make
-        # c-unoptimized-check`` all slipped the Python-only figure scan
-        # (no ``bench_``/``cProfile`` token). The plain gate recipes,
-        # ``make help`` text and shipped ``-O2`` timings stay clean; a
-        # later ``-O2`` wins over an earlier ``-O0`` (last flag applies).
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "time cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time cc src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
-            "time cc -Os src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
-            "time gcc -O1 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
-            "time make c-unoptimized-check\n"
-            "hyperfine 'cc -O0 src/rebrew/compiler/unshare_runner.c'\n"
-            "perf stat -- cc -O0 src/rebrew/compiler/unshare_runner.c\n"
-            "cc -O0 -ftime-report -c src/rebrew/compiler/unshare_runner.c\n"
-            "time cc -O2 -O0 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
-            "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time make c-optimized-check\n"
-            "hyperfine 'cc -O2 src/rebrew/compiler/unshare_runner.c'\n"
-            "cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "make c-unoptimized-check\n"
-            "cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time cc -O0 -O2 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 9, offenders
-
-    def test_offenders_catch_trailing_wrong_mode_c_flags(self, tmp_path: Path) -> None:
-        # The last ``-O`` token wins, so a trailing ``-O3``/``-Ofast``/
-        # ``-Og``/bare ``-O`` after a shipped ``-O2`` timed a compile
-        # cost nobody ships while the earlier ``-O2`` read clean; the
-        # wrong-mode scan named only ``0|1|s|z``. A backslash-escaped
-        # ``\time`` (bypassing the shell keyword) and a ``$(CC)``
-        # compiler spelling likewise slipped the timed-line match.
-        # Shipped ``-O2`` spellings in each wrapper stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "time cc -O2 -O3 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time cc -O2 -Ofast -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time cc -O2 -Og -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time cc -O2 -O -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time cc -O3 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time $(CC) -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time ${CC} -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "\\time cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "\\time -p cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time $(CC) -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time ${CC} -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "\\time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time -p cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 9, offenders
-
-    def test_offenders_catch_wrapped_wrong_mode_gate_targets(self, tmp_path: Path) -> None:
-        # A wrapper-first timing (``hyperfine 'make
-        # c-unoptimized-check'``, ``perf stat -- make
-        # c-sanitizer-check``) matched the ``hyperfine``/``perf``
-        # figure first, never the gate target, so the C-line
-        # classification (first figure token / ``cc`` + source) missed
-        # it and a wrong-mode compile cost read clean. The shipped
-        # ``c-optimized-check`` wrapper and the untimed gate runs
-        # stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "hyperfine --runs 1 'make c-unoptimized-check'\n"
-            "hyperfine --runs 1 make c-unoptimized-check\n"
-            "perf stat -e instructions:u -- make c-unoptimized-check\n"
-            "hyperfine 'make c-sanitizer-check'\n"
-            "hyperfine 'make c-optimized-check'\n"
-            "perf stat -- make c-optimized-check\n"
-            "make c-unoptimized-check\n"
-            "make c-sanitizer-check\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 4, offenders
-
-    def test_offenders_catch_nonnumeric_pythonoptimize_and_stdlib_profile(
-        self, tmp_path: Path
+    @pytest.mark.parametrize(
+        ("label", "probe_text", "expected"),
+        [
+            # Regression pins for shapes the old per-line ``-[OO]\b`` scan let through:
+            # ``-OO``, a flag split onto a continuation line, and a standard pin followed
+            # by an explicit ``-O`` (the pin does not undo the flag). A standard-pinned
+            # recipe and a commented-out one stay clean.
+            pytest.param(
+                "doubled_and_split_optimized_flags",
+                (
+                    "python3 -OO -m cProfile -o x .venv/bin/rebrew status\n"
+                    "python -O \\\n"
+                    "  tools/bench_hotpaths.py --json\n"
+                    "env -u PYTHONOPTIMIZE python -O tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=1 python tools/bench_perf10_matcher.py --json\n"
+                    "PYTHONOPTIMIZE=0 hyperfine '.venv/bin/rebrew status'\n"
+                    "# python -O tools/bench_hotpaths.py (comment, never runs)\n"
+                ),
+                4,
+            ),
+            # Regression pin for the split-assignment shape: an exported optimized
+            # assignment on its own line sets the mode for every later figure line in the
+            # file, unseen by the per-line scan. A standard pin on the figure line itself
+            # wins for that command (``=0`` prefix or ``env -u``), and ``unset`` clears
+            # the inherited mode for the lines after it.
+            pytest.param(
+                "exported_optimized_assignment",
+                (
+                    "export PYTHONOPTIMIZE=1\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "PYTHONOPTIMIZE=0 python tools/bench_hotpaths.py --json\n"
+                    "env -u PYTHONOPTIMIZE python tools/bench_hotpaths.py --json\n"
+                    "unset PYTHONOPTIMIZE\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "export PYTHONOPTIMIZE=0\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                ),
+                1,
+            ),
+            # A versioned interpreter, a ``uv run`` prefix, and ``-m timeit`` run the same
+            # optimized code as ``python -O`` bench: each must fail closed. A standard
+            # ``uv run`` bench stays clean (uv run alone selects no mode; the runner
+            # refuses -O itself).
+            pytest.param(
+                "versioned_uv_and_timeit_spellings",
+                (
+                    "python3.15 -O tools/bench_hotpaths.py --json\n"
+                    ".venv/bin/python3.15 -O -m cProfile x .venv/bin/rebrew status\n"
+                    "uv run python -O tools/bench_hotpaths.py --json\n"
+                    "python -m timeit -s 'import rebrew.status' 'rebrew.status()'\n"
+                    "PYTHONOPTIMIZE=1 python -m timeit -s x rebrew\n"
+                    "uv run --frozen python tools/bench_hotpaths.py --json\n"
+                    "PYTHONOPTIMIZE=0 python -m timeit -s x rebrew\n"
+                ),
+                4,
+            ),
+            # ``python -O -m timeit 'pass'`` timed shipped code under -O while the figure
+            # shape required ``python -m timeit`` adjacently, so an optimized flag, a
+            # path/versioned interpreter, or a ``uv run`` prefix each slipped through. Any
+            # timeit spelling now counts; standard-mode ones stay clean.
+            pytest.param(
+                "bare_timeit_under_optimized_flags",
+                (
+                    "python -O -m timeit 'pass'\n"
+                    ".venv/bin/python -O -m timeit 'pass'\n"
+                    "uv run python -O -m timeit 'pass'\n"
+                    "python -m timeit 'pass'\n"
+                    "PYTHONOPTIMIZE=0 python -m timeit 'pass'\n"
+                ),
+                3,
+            ),
+            # Coverage counts are figures a floor gate reads: a bare slipcover/pytest
+            # spelling under -O strips asserts and undercounts shipped code with no runner
+            # refusal between recipe and figure (coverage_shards refuses only its own
+            # entry). Explicit -O and PYTHONOPTIMIZE=1 fail closed; a standard pin
+            # executed before the figure stays clean.
+            pytest.param(
+                "slipcover_and_coverage_spellings",
+                (
+                    "python -O -m slipcover --json cov.json -m pytest\n"
+                    "PYTHONOPTIMIZE=1 python -m slipcover --json cov.json -m pytest\n"
+                    "uv run python -O -m slipcover --json cov.json -m pytest\n"
+                    "PYTHONOPTIMIZE=1 python tools/coverage_shards.py --fail-under 85\n"
+                    "env -u PYTHONOPTIMIZE python -m slipcover --json cov.json -m pytest\n"
+                    "PYTHONOPTIMIZE=0 python tools/coverage_shards.py --fail-under 85\n"
+                ),
+                4,
+            ),
+            # ``-O`` after an unrelated flag (``-B``, ``-X dev``, a pin chain) ran
+            # optimized while the adjacent-only shape matched nothing: the flag need not
+            # sit next to the interpreter for the interpreter to strip asserts. Standard
+            # spellings and a lowercase ``-o`` output path stay clean.
+            pytest.param(
+                "nonadjacent_optimized_flags",
+                (
+                    "python -B -O tools/bench_hotpaths.py --json\n"
+                    "python -X dev -O tools/bench_hotpaths.py --json\n"
+                    "python -u -O -m cProfile x y\n"
+                    ".venv/bin/python -B -O tools/bench_perf10_matcher.py --json\n"
+                    "uv run --frozen python -B -O tools/bench_hotpaths.py --json\n"
+                    "env -u PYTHONOPTIMIZE python -B -O tools/bench_hotpaths.py --json\n"
+                    "python -B tools/bench_hotpaths.py --json\n"
+                    "python -m cProfile -o out.prof x\n"
+                    "uv run --frozen python tools/bench_hotpaths.py --json\n"
+                ),
+                6,
+            ),
+            # A bench runner or profiler the closed name list never named
+            # (``bench_newthing.py``, ``-m py_spy``/``memray``/``scalene``/
+            # ``line_profiler``, ``pytest --benchmark-only``) timed shipped code under
+            # ``-O`` while matching no figure shape; an external profiler putting ``-O``
+            # after ``--`` (``py-spy record -- python -O``) put the flag after the figure
+            # token where the prefix scan never looks. Standard spellings stay clean.
+            pytest.param(
+                "new_bench_and_profiler_spellings",
+                (
+                    "python -O tools/bench_newthing.py\n"
+                    "python -O -m py_spy record -- x\n"
+                    "py-spy record -- python -O x.py\n"
+                    "PYTHONOPTIMIZE=1 py-spy record -- rebrew status\n"
+                    "python -O -m pytest tests/ --benchmark-only\n"
+                    "python -O -m memray run x.py\n"
+                    "python -O -m scalene x.py\n"
+                    "python -O -m line_profiler x.py\n"
+                    "python tools/bench_newthing.py\n"
+                    "py-spy record -- rebrew status\n"
+                    "PYTHONOPTIMIZE=0 py-spy record -- rebrew status\n"
+                    "python -m pytest tests/ --benchmark-only\n"
+                ),
+                8,
+            ),
+            # ``perf``/``hyperfine`` carry the timed command after the figure token
+            # (``perf stat -- python -O ...``, ``hyperfine 'python -B -O ...'``), so the
+            # prefix scan never saw the ``-O``; ``pyinstrument`` took the same figure with
+            # no runner refusal and matched no closed name. Standard perf/hyperfine
+            # recipes and prose naming ``-O`` stay clean.
+            pytest.param(
+                "wrapped_and_pyinstrument_spellings",
+                (
+                    "perf stat -- python -O tools/bench_hotpaths.py --json\n"
+                    "perf stat -- python -O -m cProfile x.py\n"
+                    "hyperfine 'python -O tools/bench_hotpaths.py'\n"
+                    "hyperfine 'python -B -O tools/bench_hotpaths.py'\n"
+                    "python -O -m pyinstrument x.py\n"
+                    "pyinstrument -- python -O x.py\n"
+                    "perf stat -e instructions:u -- rebrew status\n"
+                    "hyperfine '.venv/bin/rebrew status'\n"
+                    "hyperfine --runs 3 'rebrew status'  # -O strips asserts\n"
+                    "perf record -o /tmp/perf.data -- .venv/bin/rebrew lint --json\n"
+                ),
+                6,
+            ),
+            # External profilers name the timed command as first operand with no ``--``
+            # separator (``memray run python -O x.py``, ``viztracer -o out.json python -O
+            # x.py``, ``pyinstrument -o out.html python -O x.py``): the ``--``-anchored
+            # tail scan never saw the ``-O`` and an optimized-mode figure stood in for
+            # shipped standard mode. ``viztracer`` joins the closed figure list (it
+            # matched nothing before). Standard spellings stay clean.
+            pytest.param(
+                "no_separator_profiler_spellings",
+                (
+                    "viztracer --output_file out.json python -O x.py\n"
+                    "viztracer python -O x.py\n"
+                    "viztracer -- python -O x.py\n"
+                    "pyinstrument -o out.html python -O x.py\n"
+                    "memray run python -O x.py\n"
+                    "scalene python -O x.py\n"
+                    "line_profiler -o out.lprof python -O x.py\n"
+                    "viztracer -o out.json python x.py\n"
+                    "pyinstrument -o out.html python x.py\n"
+                    "memray run python x.py\n"
+                    "scalene python x.py\n"
+                    "line_profiler -o out.lprof python x.py\n"
+                ),
+                7,
+            ),
+            # A timed compile of the shipped C helper at other than its shipped ``-O2``
+            # (``compiler/unshare.py``) records a compile cost nobody ships: ``time cc
+            # -O0``/bare ``cc`` (``-O0`` by default)/``-Os``/``-O1`` sanitizer,
+            # ``hyperfine``/``perf`` wrappers, ``-ftime-report``, and ``time make
+            # c-unoptimized-check`` all slipped the Python-only figure scan (no
+            # ``bench_``/``cProfile`` token). The plain gate recipes, ``make help`` text
+            # and shipped ``-O2`` timings stay clean; a later ``-O2`` wins over an earlier
+            # ``-O0`` (last flag applies).
+            pytest.param(
+                "wrong_mode_c_compile_times",
+                (
+                    "time cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+                    "time cc -Os src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+                    "time gcc -O1 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+                    "time make c-unoptimized-check\n"
+                    "hyperfine 'cc -O0 src/rebrew/compiler/unshare_runner.c'\n"
+                    "perf stat -- cc -O0 src/rebrew/compiler/unshare_runner.c\n"
+                    "cc -O0 -ftime-report -c src/rebrew/compiler/unshare_runner.c\n"
+                    "time cc -O2 -O0 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+                    "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time make c-optimized-check\n"
+                    "hyperfine 'cc -O2 src/rebrew/compiler/unshare_runner.c'\n"
+                    "cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "make c-unoptimized-check\n"
+                    "cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O0 -O2 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
+                ),
+                9,
+            ),
+            # The last ``-O`` token wins, so a trailing ``-O3``/``-Ofast``/ ``-Og``/bare
+            # ``-O`` after a shipped ``-O2`` timed a compile cost nobody ships while the
+            # earlier ``-O2`` read clean; the wrong-mode scan named only ``0|1|s|z``. A
+            # backslash-escaped ``\time`` (bypassing the shell keyword) and a ``$(CC)``
+            # compiler spelling likewise slipped the timed-line match. Shipped ``-O2``
+            # spellings in each wrapper stay clean.
+            pytest.param(
+                "trailing_wrong_mode_c_flags",
+                (
+                    "time cc -O2 -O3 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -Ofast -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -Og -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -O -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O3 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time $(CC) -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time ${CC} -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "\\time cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "\\time -p cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time $(CC) -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time ${CC} -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "\\time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time -p cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                ),
+                9,
+            ),
+            # A wrapper-first timing (``hyperfine 'make c-unoptimized-check'``, ``perf
+            # stat -- make c-sanitizer-check``) matched the ``hyperfine``/``perf`` figure
+            # first, never the gate target, so the C-line classification (first figure
+            # token / ``cc`` + source) missed it and a wrong-mode compile cost read clean.
+            # The shipped ``c-optimized-check`` wrapper and the untimed gate runs stay
+            # clean.
+            pytest.param(
+                "wrapped_wrong_mode_gate_targets",
+                (
+                    "hyperfine --runs 1 'make c-unoptimized-check'\n"
+                    "hyperfine --runs 1 make c-unoptimized-check\n"
+                    "perf stat -e instructions:u -- make c-unoptimized-check\n"
+                    "hyperfine 'make c-sanitizer-check'\n"
+                    "hyperfine 'make c-optimized-check'\n"
+                    "perf stat -- make c-optimized-check\n"
+                    "make c-unoptimized-check\n"
+                    "make c-sanitizer-check\n"
+                ),
+                4,
+            ),
+            # CPython reads PYTHONOPTIMIZE with atoi: any non-empty value that is not
+            # exactly zeros (optional leading whitespace/sign, nothing trailing)
+            # optimizes. The old `=[1-9]` / `=0` shapes read
+            # `yes`/`false`/`0junk`/`0.5`/`0x0` as standard, so an ambient optimized
+            # assignment timed shipped code unseen. `00`/`+0`/`" 0"`/empty stay standard.
+            # The stdlib `-m profile` tracer takes the same figure with no runner refusal;
+            # an explicit `-O` before it must fail while the pinned form stays clean.
+            pytest.param(
+                "nonnumeric_pythonoptimize_and_stdlib_profile",
+                (
+                    "PYTHONOPTIMIZE=yes python tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=false python tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=0junk python tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=0.5 python tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=0 python tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=00 python tools/bench_hotpaths.py\n"
+                    "PYTHONOPTIMIZE=+0 python tools/bench_hotpaths.py\n"
+                    "python -O -m profile -o x.out y.py\n"
+                    ".venv/bin/python -O -m profile y.py\n"
+                    "env -u PYTHONOPTIMIZE python -m profile y.py\n"
+                    "PYTHONOPTIMIZE=0 python -m profile y.py\n"
+                    "python -m profile y.py\n"
+                ),
+                6,
+            ),
+            # Instrumentation changes the built code like -O does: a timed -O2 compile
+            # carrying sanitizers/coverage/-pg prices a build nobody ships (shipped helper
+            # flags: -O2 + fortify + hardening). The plain shipped -O2 compile stays
+            # clean.
+            pytest.param(
+                "instrumented_shipped_mode_c_times",
+                (
+                    "time cc -O2 -fsanitize=address -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 --coverage -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -pg -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "hyperfine 'cc -O2 -fsanitize=undefined src/rebrew/compiler/unshare_runner.c'\n"
+                    "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                ),
+                4,
+            ),
+            # Shipped MSVC mode is /O2 / CMAKE_BUILD_TYPE=Release (buildsys/cmake_tc
+            # defaults an omitted type to Release): a timed cl /Od, a trailing /Od after
+            # /O2, /GL or /Zi, a --config Debug build, or a REBREW_DEBUG_INFO=ON configure
+            # prices a build nobody ships. The shipped spellings, an untimed Debug build,
+            # and prose stay clean.
+            pytest.param(
+                "timed_msvc_and_cmake_wrong_mode",
+                (
+                    "time cl /Od src/rebrew/compiler/unshare_runner.c\n"
+                    "time cl src/rebrew/compiler/unshare_runner.c\n"
+                    "time cl /O2 /Od src/rebrew/compiler/unshare_runner.c\n"
+                    "time cl /O2 /GL src/rebrew/compiler/unshare_runner.c\n"
+                    "hyperfine 'cl /O2 /Zi src/rebrew/compiler/unshare_runner.c'\n"
+                    "time rebrew build driver cl -- /Od x.c\n"
+                    "time cmake --build build --config Debug\n"
+                    "time cmake --build build --config RelWithDebInfo\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO=ON && cmake --build build\n"
+                    "time cl /Od /O2 src/rebrew/compiler/unshare_runner.c\n"
+                    "time cl /O2 src/rebrew/compiler/unshare_runner.c\n"
+                    "time rebrew build driver cl -- /O2 x.c\n"
+                    "time cmake --build build --config Release\n"
+                    "time cmake --build build\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO=OFF && cmake --build build\n"
+                    "cmake --build build --config Debug\n"
+                    "the compile ran unoptimized at /Od (prose, no figure)\n"
+                ),
+                9,
+            ),
+            # Two respellings read clean: a timed configure+build named its mode by
+            # ``-DCMAKE_BUILD_TYPE=Debug`` (the --build-line scan never saw the configure)
+            # and a timed generic ``cc -O0 foo.c`` named no figure token and no shipped
+            # helper. Both price a build nobody ships (shipped: Release / -O2). Shipped
+            # spellings, an untimed Debug configure, and a later -DRelease override stay
+            # clean.
+            pytest.param(
+                "timed_cmake_type_and_generic_cc_wrong_mode",
+                (
+                    "time cmake -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build\n"
+                    "hyperfine 'cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build'\n"
+                    "time cmake -DCMAKE_BUILD_TYPE=MinSizeRel -B build\n"
+                    "time cc -O0 -c foo.c -o foo.o\n"
+                    "time cc -c foo.c -o foo.o\n"
+                    "time ccache cc -O3 -c foo.c -o foo.o\n"
+                    "time clang -Os -c foo.cpp -o foo.o\n"
+                    "time gcc -O2 -fsanitize=address -c foo.c -o foo.o\n"
+                    "time cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_BUILD_TYPE=Release\n"
+                    "time cc -O2 -c foo.c -o foo.o\n"
+                    "time cc -O0 -O2 -c foo.c -o foo.o\n"
+                    "cmake -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build\n"
+                    "cc -O0 -c foo.c -o foo.o\n"
+                ),
+                8,
+            ),
+            # Three respellings read clean: ``coverage run`` (bare or ``-m coverage run``)
+            # took the same figure as the pinned slipcover spelling with no runner refusal
+            # between recipe and number, ``g++``/``c++`` timed compiles named no C driver
+            # the scan knew, and ``-flto``/``-fcoverage-mapping`` at ``-O2`` changed the
+            # built code like a sanitizer. The Makefile's own ``g++ -O2`` objconv build
+            # line (untimed) and a pinned ``coverage run`` stay clean.
+            pytest.param(
+                "coverage_run_cpp_drivers_and_lto",
+                (
+                    "python -O -m coverage run -m pytest tests/\n"
+                    "PYTHONOPTIMIZE=1 python -m coverage run x.py\n"
+                    "coverage run python -O x.py\n"
+                    "python -O -m coverage run -m pytest tests/ --benchmark-only\n"
+                    "time g++ -O0 -c foo.cpp -o foo.o\n"
+                    "time c++ -O0 -c foo.cpp -o foo.o\n"
+                    "time g++ -O2 -fsanitize=address -c foo.cpp -o foo.o\n"
+                    "time cc -O2 -flto=auto -c foo.c -o foo.o\n"
+                    "time cc -O2 -fcoverage-mapping -c foo.c -o foo.o\n"
+                    "g++ -O2 -c foo.cpp -o foo.o\n"
+                    "PYTHONOPTIMIZE=0 python -m coverage run -m pytest tests/\n"
+                    "env -u PYTHONOPTIMIZE python -m coverage run x.py\n"
+                    "python -m coverage run x.py\n"
+                    "the local coverage run spent 290 s (prose, no mode)\n"
+                ),
+                9,
+            ),
+            # Two respellings read clean: a timed C++ compile named its source
+            # ``foo.cc``/``foo.C``/``foo.cxx``/``foo.cp``, which the ``\.c(?:pp)?\b``
+            # shape never matched (no boundary after ``c``/``cpp`` where the next char is
+            # ``c``/``x``/``p``), and a ``declare -x``/``typeset -x`` optimized export set
+            # the mode for later figure lines unseen by the ``export``-only tracking (a
+            # bare ``declare`` after them still inherits the exported optimized mode:
+            # reassignment keeps the export attribute). Shipped ``-O2`` spellings in each
+            # extension stay clean.
+            pytest.param(
+                "cpp_extensions_and_declare_export",
+                (
+                    "time cc -O0 -c foo.cc\n"
+                    "time cc -O0 -c foo.C\n"
+                    "time cc -O0 -c foo.cxx\n"
+                    "time cc -O0 -c foo.cp\n"
+                    "hyperfine 'cc -O0 -c foo.cc'\n"
+                    "time cc -O2 -c foo.cc\n"
+                    "time cc -O2 -c foo.C\n"
+                    "cc -O0 -c foo.cc\n"
+                    "declare -x PYTHONOPTIMIZE=1\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "typeset -x PYTHONOPTIMIZE=1\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                    "declare PYTHONOPTIMIZE=1\n"
+                    "python tools/bench_hotpaths.py --json\n"
+                ),
+                8,
+            ),
+            # Typed/boolean CMake spellings read clean: ``:STRING=Debug``,
+            # ``-DREBREW_DEBUG_INFO:BOOL=ON``/``=on``/``=true``, a quoted ``--config
+            # "Debug"``, and a ``$(CXX)`` timed compile each priced an unshipped build
+            # whole. Shipped spellings in the same shapes (typed Release, ``:BOOL=OFF``,
+            # quoted Release, a later ``=OFF`` override) stay clean.
+            pytest.param(
+                "typed_cmake_and_cxx_driver_spellings",
+                (
+                    "time cmake -B build -DCMAKE_BUILD_TYPE:STRING=Debug && cmake --build build\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO:BOOL=ON && cmake --build build\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO=on && cmake --build build\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO=true && cmake --build build\n"
+                    'time cmake --build build --config "Debug"\n'
+                    "time $(CXX) -O0 -c foo.cpp -o foo.o\n"
+                    "time ${CXX} -O3 -c foo.cpp -o foo.o\n"
+                    "time cmake -B build -DCMAKE_BUILD_TYPE:STRING=Release && cmake --build build\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO:BOOL=OFF && cmake --build build\n"
+                    "time cmake -B build -DREBREW_DEBUG_INFO=ON -DREBREW_DEBUG_INFO=OFF && cmake --build build\n"
+                    'time cmake --build build --config "Release"\n'
+                    "time $(CXX) -O2 -c foo.cpp -o foo.o\n"
+                ),
+                7,
+            ),
+            # Debug-info emission changes compile cost like -O does (the shipped helper
+            # builds -O2 with -s and no -g, compiler/ unshare.py; MSVC shipped mode is /O2
+            # without /Zi): a timed -O2 compile carrying -g/-g3/-ggdb/-gsplit-dwarf prices
+            # DWARF work the shipped build never pays, and the unix scan named no -g
+            # spelling at all while the MSVC scan named /Zi//Z7 but not /DEBUG (linker PDB
+            # emission) or /Fd. Plain shipped -O2 compiles (no -g) and prose naming
+            # -g/-DEBUG stay clean.
+            pytest.param(
+                "timed_debug_info_spellings",
+                (
+                    "time cc -O2 -g -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -g3 -c foo.c -o /tmp/x.o\n"
+                    "time cc -O2 -ggdb -c foo.c -o /tmp/x.o\n"
+                    "time cc -O2 -gsplit-dwarf -c foo.c -o /tmp/x.o\n"
+                    "hyperfine 'cc -O2 -g -c foo.c'\n"
+                    "time cl /O2 /DEBUG src/rebrew/compiler/unshare_runner.c\n"
+                    "time cl /O2 /DEBUG:FULL foo.c\n"
+                    "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+                    "time cc -O2 -c foo.c -o /tmp/foo.g.o\n"
+                    "time cl /O2 src/rebrew/compiler/unshare_runner.c\n"
+                    "the compile added -g debug info at /DEBUG (prose, no figure)\n"
+                ),
+                7,
+            ),
+            # A timed configure prices its CMAKE flags variable like its build type:
+            # release flags at ``-O0``, a typed ``:STRING=-O0``, a quoted
+            # ``"-O0 -g"`` and an MSVC ``/Od`` value all compile
+            # a mode nobody ships (Release defaults /O2; shipped helper is ``-O2``), while
+            # the scan named only CMAKE_BUILD_TYPE/REBREW_DEBUG_INFO. Only the last
+            # assignment per variable decides: a later shipped ``-O2``/``/O2``/empty reset
+            # clears an earlier wrong-mode one, linker flags and untimed configures stay
+            # clean.
+            pytest.param(
+                "timed_cmake_flags_wrong_mode",
+                (
+                    "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_CXX_FLAGS:STRING=-O0 && cmake --build build\n"
+                    'time cmake -B build -DCMAKE_C_FLAGS="-O0 -g" && cmake --build build\n'
+                    "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=/Od && cmake --build build\n"
+                    'time cmake -B build -DCMAKE_C_FLAGS_RELEASE="/O2 /Zi" && cmake --build build\n'
+                    "time cmake -B build -DCMAKE_CXX_FLAGS=-g && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 -DCMAKE_C_FLAGS_RELEASE=-O2 && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O2 && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=/O2 && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 -DCMAKE_C_FLAGS_RELEASE= && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_EXE_LINKER_FLAGS=-O0 && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build\n"
+                    "cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 && cmake --build build\n"
+                ),
+                6,
+            ),
+        ],
+    )
+    def test_offenders_catch_spellings(
+        self, tmp_path: Path, label: str, probe_text: str, expected: int
     ) -> None:
-        # CPython reads PYTHONOPTIMIZE with atoi: any non-empty value
-        # that is not exactly zeros (optional leading whitespace/sign,
-        # nothing trailing) optimizes. The old `=[1-9]` / `=0` shapes
-        # read `yes`/`false`/`0junk`/`0.5`/`0x0` as standard, so an
-        # ambient optimized assignment timed shipped code unseen.
-        # `00`/`+0`/`" 0"`/empty stay standard. The stdlib `-m profile`
-        # tracer takes the same figure with no runner refusal; an
-        # explicit `-O` before it must fail while the pinned form stays
-        # clean.
         probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "PYTHONOPTIMIZE=yes python tools/bench_hotpaths.py\n"
-            "PYTHONOPTIMIZE=false python tools/bench_hotpaths.py\n"
-            "PYTHONOPTIMIZE=0junk python tools/bench_hotpaths.py\n"
-            "PYTHONOPTIMIZE=0.5 python tools/bench_hotpaths.py\n"
-            "PYTHONOPTIMIZE=0 python tools/bench_hotpaths.py\n"
-            "PYTHONOPTIMIZE=00 python tools/bench_hotpaths.py\n"
-            "PYTHONOPTIMIZE=+0 python tools/bench_hotpaths.py\n"
-            "python -O -m profile -o x.out y.py\n"
-            ".venv/bin/python -O -m profile y.py\n"
-            "env -u PYTHONOPTIMIZE python -m profile y.py\n"
-            "PYTHONOPTIMIZE=0 python -m profile y.py\n"
-            "python -m profile y.py\n",
-            encoding="utf-8",
-        )
+        probe.write_text(probe_text, encoding="utf-8")
         offenders = self._offenders(probe)
-        assert len(offenders) == 6, offenders
-
-    def test_offenders_catch_instrumented_shipped_mode_c_times(self, tmp_path: Path) -> None:
-        # Instrumentation changes the built code like -O does: a timed
-        # -O2 compile carrying sanitizers/coverage/-pg prices a build
-        # nobody ships (shipped helper flags: -O2 + fortify +
-        # hardening). The plain shipped -O2 compile stays clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "time cc -O2 -fsanitize=address -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time cc -O2 --coverage -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time cc -O2 -pg -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "hyperfine 'cc -O2 -fsanitize=undefined src/rebrew/compiler/unshare_runner.c'\n"
-            "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 4, offenders
-
-    def test_offenders_catch_timed_msvc_and_cmake_wrong_mode(self, tmp_path: Path) -> None:
-        # Shipped MSVC mode is /O2 / CMAKE_BUILD_TYPE=Release
-        # (buildsys/cmake_tc defaults an omitted type to Release): a
-        # timed cl /Od, a trailing /Od after /O2, /GL or /Zi, a
-        # --config Debug build, or a REBREW_DEBUG_INFO=ON configure
-        # prices a build nobody ships. The shipped spellings, an
-        # untimed Debug build, and prose stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "time cl /Od src/rebrew/compiler/unshare_runner.c\n"
-            "time cl src/rebrew/compiler/unshare_runner.c\n"
-            "time cl /O2 /Od src/rebrew/compiler/unshare_runner.c\n"
-            "time cl /O2 /GL src/rebrew/compiler/unshare_runner.c\n"
-            "hyperfine 'cl /O2 /Zi src/rebrew/compiler/unshare_runner.c'\n"
-            "time rebrew build driver cl -- /Od x.c\n"
-            "time cmake --build build --config Debug\n"
-            "time cmake --build build --config RelWithDebInfo\n"
-            "time cmake -B build -DREBREW_DEBUG_INFO=ON && cmake --build build\n"
-            "time cl /Od /O2 src/rebrew/compiler/unshare_runner.c\n"
-            "time cl /O2 src/rebrew/compiler/unshare_runner.c\n"
-            "time rebrew build driver cl -- /O2 x.c\n"
-            "time cmake --build build --config Release\n"
-            "time cmake --build build\n"
-            "time cmake -B build -DREBREW_DEBUG_INFO=OFF && cmake --build build\n"
-            "cmake --build build --config Debug\n"
-            "the compile ran unoptimized at /Od (prose, no figure)\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 9, offenders
-
-    def test_offenders_catch_timed_cmake_type_and_generic_cc_wrong_mode(
-        self, tmp_path: Path
-    ) -> None:
-        # Two respellings read clean: a timed configure+build named
-        # its mode by ``-DCMAKE_BUILD_TYPE=Debug`` (the --build-line
-        # scan never saw the configure) and a timed generic
-        # ``cc -O0 foo.c`` named no figure token and no shipped
-        # helper. Both price a build nobody ships (shipped: Release
-        # / -O2). Shipped spellings, an untimed Debug configure, and
-        # a later -DRelease override stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "time cmake -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build\n"
-            "hyperfine 'cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build'\n"
-            "time cmake -DCMAKE_BUILD_TYPE=MinSizeRel -B build\n"
-            "time cc -O0 -c foo.c -o foo.o\n"
-            "time cc -c foo.c -o foo.o\n"
-            "time ccache cc -O3 -c foo.c -o foo.o\n"
-            "time clang -Os -c foo.cpp -o foo.o\n"
-            "time gcc -O2 -fsanitize=address -c foo.c -o foo.o\n"
-            "time cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build\n"
-            "time cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_BUILD_TYPE=Release\n"
-            "time cc -O2 -c foo.c -o foo.o\n"
-            "time cc -O0 -O2 -c foo.c -o foo.o\n"
-            "cmake -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build\n"
-            "cc -O0 -c foo.c -o foo.o\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 8, offenders
-
-    def test_offenders_catch_coverage_run_cpp_drivers_and_lto(self, tmp_path: Path) -> None:
-        # Three respellings read clean: ``coverage run`` (bare or
-        # ``-m coverage run``) took the same figure as the pinned
-        # slipcover spelling with no runner refusal between recipe
-        # and number, ``g++``/``c++`` timed compiles named no C
-        # driver the scan knew, and ``-flto``/``-fcoverage-mapping``
-        # at ``-O2`` changed the built code like a sanitizer. The
-        # Makefile's own ``g++ -O2`` objconv build line (untimed)
-        # and a pinned ``coverage run`` stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "python -O -m coverage run -m pytest tests/\n"
-            "PYTHONOPTIMIZE=1 python -m coverage run x.py\n"
-            "coverage run python -O x.py\n"
-            "python -O -m coverage run -m pytest tests/ --benchmark-only\n"
-            "time g++ -O0 -c foo.cpp -o foo.o\n"
-            "time c++ -O0 -c foo.cpp -o foo.o\n"
-            "time g++ -O2 -fsanitize=address -c foo.cpp -o foo.o\n"
-            "time cc -O2 -flto=auto -c foo.c -o foo.o\n"
-            "time cc -O2 -fcoverage-mapping -c foo.c -o foo.o\n"
-            "g++ -O2 -c foo.cpp -o foo.o\n"
-            "PYTHONOPTIMIZE=0 python -m coverage run -m pytest tests/\n"
-            "env -u PYTHONOPTIMIZE python -m coverage run x.py\n"
-            "python -m coverage run x.py\n"
-            "the local coverage run spent 290 s (prose, no mode)\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 9, offenders
-
-    def test_offenders_catch_cpp_extensions_and_declare_export(self, tmp_path: Path) -> None:
-        # Two respellings read clean: a timed C++ compile named its
-        # source ``foo.cc``/``foo.C``/``foo.cxx``/``foo.cp``, which the
-        # ``\.c(?:pp)?\b`` shape never matched (no boundary after
-        # ``c``/``cpp`` where the next char is ``c``/``x``/``p``), and
-        # a ``declare -x``/``typeset -x`` optimized export set the mode
-        # for later figure lines unseen by the ``export``-only tracking
-        # (a bare ``declare`` after them still inherits the exported
-        # optimized mode: reassignment keeps the export attribute).
-        # Shipped ``-O2`` spellings in each extension stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "time cc -O0 -c foo.cc\n"
-            "time cc -O0 -c foo.C\n"
-            "time cc -O0 -c foo.cxx\n"
-            "time cc -O0 -c foo.cp\n"
-            "hyperfine 'cc -O0 -c foo.cc'\n"
-            "time cc -O2 -c foo.cc\n"
-            "time cc -O2 -c foo.C\n"
-            "cc -O0 -c foo.cc\n"
-            "declare -x PYTHONOPTIMIZE=1\n"
-            "python tools/bench_hotpaths.py --json\n"
-            "typeset -x PYTHONOPTIMIZE=1\n"
-            "python tools/bench_hotpaths.py --json\n"
-            "declare PYTHONOPTIMIZE=1\n"
-            "python tools/bench_hotpaths.py --json\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 8, offenders
-
-    def test_offenders_catch_typed_cmake_and_cxx_driver_spellings(self, tmp_path: Path) -> None:
-        # Typed/boolean CMake spellings read clean: ``:STRING=Debug``,
-        # ``-DREBREW_DEBUG_INFO:BOOL=ON``/``=on``/``=true``, a quoted
-        # ``--config "Debug"``, and a ``$(CXX)`` timed compile each
-        # priced an unshipped build whole. Shipped spellings in the
-        # same shapes (typed Release, ``:BOOL=OFF``, quoted Release,
-        # a later ``=OFF`` override) stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "time cmake -B build -DCMAKE_BUILD_TYPE:STRING=Debug && cmake --build build\n"
-            "time cmake -B build -DREBREW_DEBUG_INFO:BOOL=ON && cmake --build build\n"
-            "time cmake -B build -DREBREW_DEBUG_INFO=on && cmake --build build\n"
-            "time cmake -B build -DREBREW_DEBUG_INFO=true && cmake --build build\n"
-            'time cmake --build build --config "Debug"\n'
-            "time $(CXX) -O0 -c foo.cpp -o foo.o\n"
-            "time ${CXX} -O3 -c foo.cpp -o foo.o\n"
-            "time cmake -B build -DCMAKE_BUILD_TYPE:STRING=Release && cmake --build build\n"
-            "time cmake -B build -DREBREW_DEBUG_INFO:BOOL=OFF && cmake --build build\n"
-            "time cmake -B build -DREBREW_DEBUG_INFO=ON -DREBREW_DEBUG_INFO=OFF && cmake --build build\n"
-            'time cmake --build build --config "Release"\n'
-            "time $(CXX) -O2 -c foo.cpp -o foo.o\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 7, offenders
-
-    def test_offenders_catch_timed_debug_info_spellings(self, tmp_path: Path) -> None:
-        # Debug-info emission changes compile cost like -O does (the
-        # shipped helper builds -O2 with -s and no -g, compiler/
-        # unshare.py; MSVC shipped mode is /O2 without /Zi): a timed
-        # -O2 compile carrying -g/-g3/-ggdb/-gsplit-dwarf prices DWARF
-        # work the shipped build never pays, and the unix scan named
-        # no -g spelling at all while the MSVC scan named /Zi//Z7 but
-        # not /DEBUG (linker PDB emission) or /Fd. Plain shipped -O2
-        # compiles (no -g) and prose naming -g/-DEBUG stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "time cc -O2 -g -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time cc -O2 -g3 -c foo.c -o /tmp/x.o\n"
-            "time cc -O2 -ggdb -c foo.c -o /tmp/x.o\n"
-            "time cc -O2 -gsplit-dwarf -c foo.c -o /tmp/x.o\n"
-            "hyperfine 'cc -O2 -g -c foo.c'\n"
-            "time cl /O2 /DEBUG src/rebrew/compiler/unshare_runner.c\n"
-            "time cl /O2 /DEBUG:FULL foo.c\n"
-            "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
-            "time cc -O2 -c foo.c -o /tmp/foo.g.o\n"
-            "time cl /O2 src/rebrew/compiler/unshare_runner.c\n"
-            "the compile added -g debug info at /DEBUG (prose, no figure)\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 7, offenders
-
-    def test_offenders_catch_timed_cmake_flags_wrong_mode(self, tmp_path: Path) -> None:
-        # A timed configure prices its CMAKE_<LANG>_FLAGS[_<CONFIG>]
-        # like its build type: ``-DCMAKE_C_FLAGS_RELEASE=-O0`` under
-        # Release, a typed ``:STRING=-O0``, a quoted ``"-O0 -g"`` and
-        # an MSVC ``/Od`` value all compile a mode nobody ships
-        # (Release defaults /O2; shipped helper is ``-O2``), while the
-        # scan named only CMAKE_BUILD_TYPE/REBREW_DEBUG_INFO. Only
-        # the last assignment per variable decides: a later shipped
-        # ``-O2``/``/O2``/empty reset clears an earlier wrong-mode
-        # one, linker flags and untimed configures stay clean.
-        probe = tmp_path / "probe.sh"
-        probe.write_text(
-            "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 && cmake --build build\n"
-            "time cmake -B build -DCMAKE_CXX_FLAGS:STRING=-O0 && cmake --build build\n"
-            'time cmake -B build -DCMAKE_C_FLAGS="-O0 -g" && cmake --build build\n'
-            "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=/Od && cmake --build build\n"
-            'time cmake -B build -DCMAKE_C_FLAGS_RELEASE="/O2 /Zi" && cmake --build build\n'
-            "time cmake -B build -DCMAKE_CXX_FLAGS=-g && cmake --build build\n"
-            "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 -DCMAKE_C_FLAGS_RELEASE=-O2 && cmake --build build\n"
-            "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O2 && cmake --build build\n"
-            "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=/O2 && cmake --build build\n"
-            "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 -DCMAKE_C_FLAGS_RELEASE= && cmake --build build\n"
-            "time cmake -B build -DCMAKE_EXE_LINKER_FLAGS=-O0 && cmake --build build\n"
-            "time cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build\n"
-            "cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 && cmake --build build\n",
-            encoding="utf-8",
-        )
-        offenders = self._offenders(probe)
-        assert len(offenders) == 6, offenders
+        assert len(offenders) == expected, (label, offenders)
 
     def test_offenders_catch_gnu_time_wrapped_optimized_figures(self, tmp_path: Path) -> None:
         # GNU time (``/usr/bin/time -v``) and a nested timer

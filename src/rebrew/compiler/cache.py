@@ -909,13 +909,6 @@ def _cached_include_specs(text: str) -> tuple[tuple[str, str], ...]:
     return result
 
 
-def _clear_include_specs_cache() -> None:
-    global _include_specs_chars
-    with _include_specs_lock:
-        _include_specs_memo.clear()
-        _include_specs_chars = 0
-
-
 def _iter_include_specs(text: str) -> Iterator[tuple[str, str]]:
     if "#" not in text and "??=" not in text and "%:" not in text:
         return
