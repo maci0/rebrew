@@ -1219,6 +1219,8 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
             if not isinstance(bound, int) or bound <= 0:
                 return 0
             width *= bound
+            if width > _MAX_ESTIMATED_BYTES:
+                return 0
         return width
     base, dimensions = array_type_shape(type_str)
     if "[" in type_str and not dimensions:

@@ -698,6 +698,12 @@ def abstract_pointer_array_dimensions(text: str) -> tuple[int | str | None, ...]
 #: the depth :func:`array_type_shape`'s fold allows itself: each one starts that fold over.
 _SIZEOF_TYPE_NESTING_MAX = 32
 
+#: Largest ``sizeof`` extent in the 32-bit model: the whole address space.
+#: Each bound folds within signed-int range, but the byte product can still
+#: pass this (``sizeof(int[2**30][2])``); such an object cannot exist, so
+#: its size is unknown, mirroring ``types.type_size``'s object cap.
+_MAX_SIZEOF_BYTES = 0xFFFFFFFF
+
 
 def _sizeof_type_size(type_text: str) -> int | None:
     """:func:`_measure_sizeof_type`, or None past :data:`_SIZEOF_TYPE_NESTING_MAX` nested ``sizeof`` types.
@@ -738,6 +744,8 @@ def _measure_sizeof_type(type_text: str) -> int | None:
             if not isinstance(bound, int) or bound < 0:
                 return None
             total *= bound
+            if total > _MAX_SIZEOF_BYTES:
+                return None
         return total
     if "[" in spelling:
         base, dimensions = array_type_shape(spelling)
@@ -751,6 +759,8 @@ def _measure_sizeof_type(type_text: str) -> int | None:
             if not isinstance(bound, int) or bound < 0:
                 return None
             total *= bound
+            if total > _MAX_SIZEOF_BYTES:
+                return None
         return total
     if "*" in spelling:
         return 4
@@ -785,6 +795,8 @@ def _sizeof_identifier_array(
     total = element
     for bound in bounds:
         total *= bound
+        if total > _MAX_SIZEOF_BYTES:
+            return None
     return total
 
 

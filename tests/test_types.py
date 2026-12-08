@@ -714,6 +714,22 @@ class TestStructSizes:
         assert s.fields == [("gap", "char[sizeof(char *[2])]", 0), ("tail", "int", 8)]
         assert s.size == 12
 
+    def test_sizeof_product_past_address_space_is_unknown(self) -> None:
+        """Each bound fits signed int, but the byte product exceeds 32 bits.
+
+        ``sizeof(int[2147483647][2])`` folded to 17179869176, past every
+        object in the 32-bit model, while ``type_size`` on the same array
+        spelling rejected it. The ``sizeof`` legs now cap the product the
+        same way; a product within the address space still folds.
+        """
+        from rebrew.c_syntax.types import type_size
+
+        assert type_size("char[sizeof(int[2147483647][2])]") is None
+        assert type_size("char[sizeof(char *[2147483647])]") is None
+        assert type_size("char[sizeof(int (*[2147483647]))]") is None
+        assert type_size("char[sizeof(wchar_t[2147483647][2])]") is None
+        assert type_size("char[sizeof(char[2147483647])]") == 2147483647
+
     def test_array_of_int_still_aligns_to_four(self) -> None:
         s = parse_structs("typedef struct { char c; int arr[2]; } S;")["S"]
         assert [f[2] for f in s.fields] == [0, 4]
