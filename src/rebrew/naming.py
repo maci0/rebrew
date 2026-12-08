@@ -60,6 +60,10 @@ _SANITIZE_NON_ALNUM_RE = re.compile(r"[^a-zA-Z0-9_]")
 _SANITIZE_MULTI_UNDERSCORE_RE = re.compile(r"_+")
 
 
+def _blocker_delta_text(delta: int | None) -> str:
+    return str(delta) if delta is not None else ""
+
+
 def avoid_windows_reserved(name: str) -> str:
     """Append ``_`` when *name* is a Windows reserved device basename.
 
@@ -334,9 +338,7 @@ def load_data(
                 "module": entry.module or "",
                 "kind": entry.kind or "",
                 "blocker": entry.blocker,
-                "blocker_delta": str(entry.blocker_delta)
-                if entry.blocker_delta is not None
-                else "",
+                "blocker_delta": _blocker_delta_text(entry.blocker_delta),
                 "symbol": entry.symbol,
                 "source": entry.source or "",
             }
@@ -369,9 +371,7 @@ def load_data(
                 "module": entry.module or "",
                 "kind": entry.kind or "",
                 "blocker": entry.blocker or "",
-                "blocker_delta": str(entry.blocker_delta)
-                if entry.blocker_delta is not None
-                else "",
+                "blocker_delta": _blocker_delta_text(entry.blocker_delta),
                 "symbol": entry.symbol,
                 "source": entry.source or "",
             }
@@ -394,7 +394,7 @@ def load_data(
             "module": entry.module or "",
             "kind": entry.kind,
             "blocker": entry.blocker or "",
-            "blocker_delta": str(entry.blocker_delta) if entry.blocker_delta is not None else "",
+            "blocker_delta": _blocker_delta_text(entry.blocker_delta),
             "symbol": entry.symbol,
             "source": entry.source or "",
         }

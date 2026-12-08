@@ -818,6 +818,15 @@ def _display_name(ann: SourceBinding, src: Path) -> str:
     return src.stem
 
 
+def _trusted_row(
+    trusted: Any, cfg: ProjectConfig, path: Path, ann: SourceBinding, sizes: dict[int, int]
+) -> tuple[str, int]:
+    if trusted is None:
+        return ann.status or "UNKNOWN", ann.size
+    verdict = trusted.verdict(cfg.root, path, ann.va)
+    return (verdict.status if verdict else "UNKNOWN"), sizes[ann.va]
+
+
 def _collect_functions(
     cfg: ProjectConfig,
     *,
@@ -887,15 +896,13 @@ def _collect_functions(
             if trusted is not None and ann.va not in sizes:
                 continue
             md = entries.get((ann.module, ann.va), {})
-            verdict = trusted.verdict(cfg.root, src, ann.va) if trusted is not None else None
+            status, size = _trusted_row(trusted, cfg, src, ann, sizes)
             functions.append(
                 {
                     "name": _display_name(ann, src),
                     "va": ann.va,
-                    "status": (verdict.status if verdict else "UNKNOWN")
-                    if trusted is not None
-                    else ann.status or "UNKNOWN",
-                    "size": sizes[ann.va] if trusted is not None else ann.size,
+                    "status": status,
+                    "size": size,
                     "cflags": ann.cflags,
                     "module": ann.module,
                     "file": rel_display_path(src, reversed_path),
@@ -918,15 +925,13 @@ def _collect_functions(
                 continue
             if trusted is not None and ann.va not in sizes:
                 continue
-            verdict = trusted.verdict(cfg.root, header, ann.va) if trusted is not None else None
+            status, size = _trusted_row(trusted, cfg, header, ann, sizes)
             functions.append(
                 {
                     "name": ann.symbol or ann.name or f"func_{ann.va:08x}",
                     "va": ann.va,
-                    "status": (verdict.status if verdict else "UNKNOWN")
-                    if trusted is not None
-                    else ann.status or "UNKNOWN",
-                    "size": sizes[ann.va] if trusted is not None else ann.size,
+                    "status": status,
+                    "size": size,
                     "cflags": ann.cflags,
                     "module": ann.module,
                     "file": rel_display_path(header, reversed_path),

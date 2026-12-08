@@ -305,6 +305,14 @@ def _json_cell(value: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _opt_nonneg_int(value: Any, *, absent: int | None) -> int | None:
+    # bool is an int subclass, so True would land as size=1; a non-int reads
+    # as *absent*, a negative clamps to 0.
+    if isinstance(value, bool) or not isinstance(value, int):
+        return absent
+    return max(0, value)
+
+
 def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]]:
     """Build the ``functions`` rows, skipping rows with no parseable VA.
 
@@ -326,29 +334,10 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
             continue
 
         va_start_text = str(fn.get("vaStart") or f"0x{va_int:08x}")
-        # bool is an int subclass, so True would land as size=1.
-        fn_size = fn.get("size")
-        if isinstance(fn_size, bool) or (fn_size is not None and not isinstance(fn_size, int)):
-            fn_size = None
-        elif isinstance(fn_size, int) and fn_size < 0:
-            fn_size = 0
-        file_off = fn.get("fileOffset")
-        if isinstance(file_off, bool) or (file_off is not None and not isinstance(file_off, int)):
-            file_off = None
-        elif isinstance(file_off, int) and file_off < 0:
-            file_off = 0
-        text_off = fn.get("textOffset")
-        if isinstance(text_off, bool) or (text_off is not None and not isinstance(text_off, int)):
-            text_off = None
-        elif isinstance(text_off, int) and text_off < 0:
-            text_off = 0
-        blocker_delta = fn.get("blockerDelta")
-        if isinstance(blocker_delta, bool) or (
-            blocker_delta is not None and not isinstance(blocker_delta, int)
-        ):
-            blocker_delta = None
-        elif isinstance(blocker_delta, int) and blocker_delta < 0:
-            blocker_delta = 0
+        fn_size = _opt_nonneg_int(fn.get("size"), absent=None)
+        file_off = _opt_nonneg_int(fn.get("fileOffset"), absent=None)
+        text_off = _opt_nonneg_int(fn.get("textOffset"), absent=None)
+        blocker_delta = _opt_nonneg_int(fn.get("blockerDelta"), absent=None)
         fn_marker = str(fn.get("markerType") or "FUNCTION")
         if fn_marker not in SYMBOL_KINDS:
             fn_marker = "FUNCTION"
@@ -411,11 +400,7 @@ def _global_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]
         if va_int < 0:
             bad_va += 1
             continue
-        g_size = g.get("size")
-        if isinstance(g_size, bool) or not isinstance(g_size, int):
-            g_size = _GLOBAL_DEFAULT_SIZE
-        elif g_size < 0:
-            g_size = 0
+        g_size = _opt_nonneg_int(g.get("size"), absent=_GLOBAL_DEFAULT_SIZE)
         g_status = str(g.get("status") or "").strip().upper()
         if g_status not in GLOBAL_DB_STATUSES:
             g_status = ""

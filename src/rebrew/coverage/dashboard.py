@@ -627,45 +627,47 @@ _FOLDED_GLOBALS: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], tuple[
 _FOLDED_HISTORY: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], Mapping[int, str]]] = {}
 
 
-def _folded_functions(snapshot: CoverageSnapshot) -> tuple[tuple[str, str], ...]:
-    """Folded ``(name, symbol)`` per function, built once per snapshot object."""
+def _cached_fold[T](
+    cache: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], T]],
+    snapshot: CoverageSnapshot,
+    build: Callable[[], T],
+) -> T:
     key = id(snapshot)
     with _FOLD_CACHE_LOCK:
-        hit = _FOLDED.get(key)
+        hit = cache.get(key)
         if hit is not None and hit[0]() is snapshot:
             return hit[1]
-    folded = tuple((_fold(fn.name), _fold(fn.symbol)) for fn in snapshot.code_functions)
+    folded = build()
     reference = weakref.ref(snapshot)
     with _FOLD_CACHE_LOCK:
         # Re-check: a peer may have stored this snapshot while the fold ran,
         # and wiping the whole dict would drop the other snapshots a live
         # dashboard is still serving.  Keep the newest entries instead.
-        raced = _FOLDED.get(key)
+        raced = cache.get(key)
         if raced is not None and raced[0]() is snapshot:
             return raced[1]
-        _FOLDED[key] = (reference, folded)
-        while len(_FOLDED) > 8:
-            del _FOLDED[next(iter(_FOLDED))]
+        cache[key] = (reference, folded)
+        while len(cache) > 8:
+            del cache[next(iter(cache))]
     return folded
+
+
+def _folded_functions(snapshot: CoverageSnapshot) -> tuple[tuple[str, str], ...]:
+    """Folded ``(name, symbol)`` per function, built once per snapshot object."""
+    return _cached_fold(
+        _FOLDED,
+        snapshot,
+        lambda: tuple((_fold(fn.name), _fold(fn.symbol)) for fn in snapshot.code_functions),
+    )
 
 
 def _folded_globals(snapshot: CoverageSnapshot) -> tuple[str, ...]:
     """Folded global names, built once per snapshot object."""
-    key = id(snapshot)
-    with _FOLD_CACHE_LOCK:
-        hit = _FOLDED_GLOBALS.get(key)
-        if hit is not None and hit[0]() is snapshot:
-            return hit[1]
-    folded = tuple(_fold(item.name) for item in snapshot.ordered_globals)
-    reference = weakref.ref(snapshot)
-    with _FOLD_CACHE_LOCK:
-        raced = _FOLDED_GLOBALS.get(key)
-        if raced is not None and raced[0]() is snapshot:
-            return raced[1]
-        _FOLDED_GLOBALS[key] = (reference, folded)
-        while len(_FOLDED_GLOBALS) > 8:
-            del _FOLDED_GLOBALS[next(iter(_FOLDED_GLOBALS))]
-    return folded
+    return _cached_fold(
+        _FOLDED_GLOBALS,
+        snapshot,
+        lambda: tuple(_fold(item.name) for item in snapshot.ordered_globals),
+    )
 
 
 def _folded_history_names(snapshot: CoverageSnapshot) -> Mapping[int, str]:
@@ -679,23 +681,13 @@ def _folded_history_names(snapshot: CoverageSnapshot) -> Mapping[int, str]:
     concurrent request thread that misses together, so a mutable return
     would let one request's write corrupt another's name lookup.
     """
-    key = id(snapshot)
-    with _FOLD_CACHE_LOCK:
-        hit = _FOLDED_HISTORY.get(key)
-        if hit is not None and hit[0]() is snapshot:
-            return hit[1]
-    folded: Mapping[int, str] = MappingProxyType(
-        {va: _fold(fn.name) for va, fn in snapshot.functions_by_va.items()}
+    return _cached_fold(
+        _FOLDED_HISTORY,
+        snapshot,
+        lambda: MappingProxyType(
+            {va: _fold(fn.name) for va, fn in snapshot.functions_by_va.items()}
+        ),
     )
-    reference = weakref.ref(snapshot)
-    with _FOLD_CACHE_LOCK:
-        raced = _FOLDED_HISTORY.get(key)
-        if raced is not None and raced[0]() is snapshot:
-            return raced[1]
-        _FOLDED_HISTORY[key] = (reference, folded)
-        while len(_FOLDED_HISTORY) > 8:
-            del _FOLDED_HISTORY[next(iter(_FOLDED_HISTORY))]
-    return folded
 
 
 #: The mapping one request reads, pinned for its duration.  ``bootstrap`` and

@@ -63,6 +63,19 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+_READER_PRAGMAS = (
+    "PRAGMA busy_timeout = 30000",
+    "PRAGMA cache_size = -65536",
+    "PRAGMA temp_store = MEMORY",
+    "PRAGMA mmap_size = 268435456",
+)
+
+
+def _apply_reader_pragmas(connection: sqlite3.Connection) -> None:
+    for pragma in _READER_PRAGMAS:
+        connection.execute(pragma)
+
+
 DATABASE_FILENAME = "rebrew-metadata.sqlite3"
 _SCHEMA_VERSION = 8
 #: Canonical-key CHECK on ``path``: exactly the shape the writer emits
@@ -568,7 +581,14 @@ def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
     _reject_extra_schema_objects(connection, location, 7)
 
 
-def _has_upgradable_schema(location: Path, version: int, ddl: str) -> bool:
+def _has_upgradable_schema(
+    location: Path,
+    version: int,
+    ddl: str,
+    *,
+    allowed: set[tuple[str, str]] | None = None,
+    with_root: bool | None = None,
+) -> bool:
     try:
         with contextlib.closing(
             sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
@@ -577,9 +597,15 @@ def _has_upgradable_schema(location: Path, version: int, ddl: str) -> bool:
                 return False
             if not _table_ddl_matches(connection, ddl):
                 return False
-            return not [
-                obj for obj in _schema_objects(connection) if obj not in _allowed_schema_objects()
-            ]
+            if [
+                obj
+                for obj in _schema_objects(connection)
+                if obj not in (allowed if allowed is not None else _allowed_schema_objects())
+            ]:
+                return False
+            return with_root is None or _indexes_match(
+                connection, _expected_indexes(with_root=with_root)
+            )
     except sqlite3.Error as exc:
         # A present-but-unreadable database is not "no upgrade path": the
         # caller re-raises its schema error, so name the probe failure here
@@ -595,39 +621,20 @@ def _is_upgradable_v5(location: Path) -> bool:
 
 def _is_upgradable_v6(location: Path) -> bool:
     """Whether *location* is a schema-v6 database eligible for the v7->v8 upgrade."""
-    try:
-        with contextlib.closing(
-            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
-        ) as connection:
-            if connection.execute("PRAGMA user_version").fetchone()[0] != 6:
-                return False
-            if not _table_ddl_matches(connection, _V6_DDL):
-                return False
-            if [obj for obj in _schema_objects(connection) if obj not in _allowed_v6_objects()]:
-                return False
-            return _indexes_match(connection, _expected_indexes(with_root=False))
-    except sqlite3.Error as exc:
-        logger.warning("metadata schema probe failed for %s (v6): %s", location, exc)
-        return False
+    return _has_upgradable_schema(
+        location, 6, _V6_DDL, allowed=_allowed_v6_objects(), with_root=False
+    )
 
 
 def _is_upgradable_v7(location: Path) -> bool:
     """Whether *location* is a schema-v7 database eligible for the v8 rebuild."""
-    try:
-        with contextlib.closing(
-            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
-        ) as connection:
-            if connection.execute("PRAGMA user_version").fetchone()[0] != 7:
-                return False
-            if not _table_ddl_matches(connection, _V6_DDL):
-                return False
-            allowed_v7 = _allowed_v6_objects() | {("index", _ROOT_INDEX_NAME)}
-            if [obj for obj in _schema_objects(connection) if obj not in allowed_v7]:
-                return False
-            return _indexes_match(connection, _expected_indexes(with_root=True))
-    except sqlite3.Error as exc:
-        logger.warning("metadata schema probe failed for %s (v7): %s", location, exc)
-        return False
+    return _has_upgradable_schema(
+        location,
+        7,
+        _V6_DDL,
+        allowed=_allowed_v6_objects() | {("index", _ROOT_INDEX_NAME)},
+        with_root=True,
+    )
 
 
 def _is_upgradable_v4(location: Path) -> bool:
@@ -813,10 +820,7 @@ class SqliteStore:
         connection = sqlite3.connect(self.location.as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
             try:
-                connection.execute("PRAGMA busy_timeout = 30000")
-                connection.execute("PRAGMA cache_size = -65536")
-                connection.execute("PRAGMA temp_store = MEMORY")
-                connection.execute("PRAGMA mmap_size = 268435456")
+                _apply_reader_pragmas(connection)
             except sqlite3.OperationalError as exc:
                 # A hot journal surfaces on the first cache_size PRAGMA too
                 # (it forces header recovery), before the schema check below
@@ -825,10 +829,7 @@ class SqliteStore:
                     raise
                 with self.transaction():
                     pass
-                connection.execute("PRAGMA busy_timeout = 30000")
-                connection.execute("PRAGMA cache_size = -65536")
-                connection.execute("PRAGMA temp_store = MEMORY")
-                connection.execute("PRAGMA mmap_size = 268435456")
+                _apply_reader_pragmas(connection)
             try:
                 if not _check_database_schema(connection, self.location, allow_unprovisioned=True):
                     connection.close()
