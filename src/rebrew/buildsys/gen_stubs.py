@@ -395,6 +395,12 @@ def _array_size_text(brackets: str) -> str:
         if n <= 0:
             return "1"
         total *= n
+        # Cap like estimate_type_size: a bound product past the 32-bit
+        # address space cannot be a placeable global; emitting it as the
+        # generated array size asks the compiler for an impossible object
+        # instead of the safe one-element placeholder.
+        if total > 0xFFFFFFFF:
+            return "1"
     return str(total)
 
 

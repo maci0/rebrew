@@ -382,7 +382,11 @@ def _now_ns() -> int:
 
     epoch = source_date_epoch()
     if epoch is not None:
-        return int(epoch) * 1_000_000_000
+        # Cap at int64 max: the epoch validator admits up to year 9999
+        # (253402300799 s), whose ns value overflows SQLite INTEGER and
+        # the float age conversion in backup_receipt_age. Saturating
+        # keeps the stamp ordered without inventing a new instant.
+        return min(int(epoch) * 1_000_000_000, 2**63 - 1)
     return time.time_ns()
 
 

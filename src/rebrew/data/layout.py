@@ -1119,6 +1119,11 @@ def _element_count_or_none(dimensions: Sequence[int | str | None]) -> int | None
         if n == 0:
             n = 1
         total *= n
+        # Cap like _element_count consumers expect: a product past the
+        # 32-bit address space is not a count `decl_n * elemsize` can
+        # price against a slot; read it as unknown (None).
+        if total > _MAX_ESTIMATED_BYTES:
+            return None
     return total
 
 
@@ -1681,6 +1686,8 @@ def _declared_element_count(suffix: str) -> int | None:
         if count is None:
             return None
         total *= count
+        if total > _MAX_ESTIMATED_BYTES:
+            return None
     return total
 
 

@@ -755,10 +755,23 @@ class SqliteStore:
         """Open a checked read-only connection, or return None before the first commit."""
         connection = sqlite3.connect(self.location.as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
-            connection.execute("PRAGMA busy_timeout = 30000")
-            connection.execute("PRAGMA cache_size = -65536")
-            connection.execute("PRAGMA temp_store = MEMORY")
-            connection.execute("PRAGMA mmap_size = 268435456")
+            try:
+                connection.execute("PRAGMA busy_timeout = 30000")
+                connection.execute("PRAGMA cache_size = -65536")
+                connection.execute("PRAGMA temp_store = MEMORY")
+                connection.execute("PRAGMA mmap_size = 268435456")
+            except sqlite3.OperationalError as exc:
+                # A hot journal surfaces on the first cache_size PRAGMA too
+                # (it forces header recovery), before the schema check below
+                # can rescue it; roll back through the write path here too.
+                if exc.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
+                    raise
+                with self.transaction():
+                    pass
+                connection.execute("PRAGMA busy_timeout = 30000")
+                connection.execute("PRAGMA cache_size = -65536")
+                connection.execute("PRAGMA temp_store = MEMORY")
+                connection.execute("PRAGMA mmap_size = 268435456")
             try:
                 if not _check_database_schema(connection, self.location, allow_unprovisioned=True):
                     connection.close()
@@ -1279,7 +1292,9 @@ def _now_ns() -> int:
 
     epoch = source_date_epoch()
     if epoch is not None:
-        return int(epoch) * 1_000_000_000
+        # Cap at int64 max like replication._now_ns: a year-9999 epoch
+        # in ns overflows the receipt's JSON consumers' float age.
+        return min(int(epoch) * 1_000_000_000, 2**63 - 1)
     return time.time_ns()
 
 
