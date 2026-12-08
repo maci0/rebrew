@@ -452,7 +452,11 @@ available. Pass the path printed by the backup command to restore that
 generation. Generations accumulate one per changed backup, so a scheduled
 backup should pass `--keep N` to retain only the newest N generations beside
 the canonical bundle (the just-published generation is always kept); without
-it the destination grows until the backup target fills. A TOML restore replaces each included collection. It preserves
+it the destination grows until the backup target fills. Retention never
+drops below the newest generation (library callers asking for `keep=0`
+keep one), and an attached prune verifies each kept generation against
+its manifest and names any that fail restore verification, so the sole
+pre-corruption fallback is never silently retained as if usable. A TOML restore replaces each included collection. It preserves
 destination-only drop-ins as `.before-restore` files and removes them from the
 active collection. A TOML backup copies while holding the project-config lock
 and every collection lock, so it never captures half of a collection write. A

@@ -491,6 +491,21 @@ class BinaryMatchingGA:
         self.env = env
         self.compile_timeout = compile_timeout
         self.collect_pairs_path = collect_pairs_path
+        if collect_pairs_path is not None:
+            # ``rebrew metadata backup`` only carries ``.rebrew/<name>.jsonl``
+            # corpora (see ``extra_durable_sources``); a corpus anywhere else
+            # rides nowhere and no later check can name it. Say so once here,
+            # while the operator still chooses the path.
+            path = Path(collect_pairs_path)
+            parts = path.parts
+            in_rebrew = ".rebrew" in parts and parts[-1].casefold().endswith(".jsonl")
+            if not in_rebrew:
+                log.warning(
+                    "--collect-pairs path %s is outside .rebrew/; "
+                    "rebrew metadata backup will not carry it — "
+                    "keep the corpus at .rebrew/<name>.jsonl or back it up separately",
+                    collect_pairs_path,
+                )
         self.pairs_count = 0
         # Content-addressed keys already present in collect_pairs_path (lazy).
         # Re-runs skip duplicates so the JSONL does not accumulate copies.

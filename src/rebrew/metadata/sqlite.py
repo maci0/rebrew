@@ -1523,7 +1523,14 @@ def _validate_extra(source: Path) -> None:
             or source.name.casefold() == "best.c"
             or source.name.casefold().endswith(".best.c")
             or ".corrupt" in source.name
-            or _PRUNE_SNAPSHOT_SUFFIX in source.name
+            or (
+                # A TOML/PGSQL prune snapshot is a logical document riding
+                # under ``.rebrew/prune-snapshots/``; a SQLite prune
+                # snapshot is a database file and falls through to the
+                # schema/integrity check below like a transfer snapshot.
+                _PRUNE_SNAPSHOT_SUFFIX in source.name
+                and not source.name.startswith(DATABASE_FILENAME)
+            )
         ):
             return
         check = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)
@@ -3317,9 +3324,22 @@ def prune_backup_generations(
     not count toward *keep*.  A generation that cannot be removed is
     logged and left in place — pruning is housekeeping after a backup
     that already succeeded.  Returns the removed paths, oldest first.
+
+    Retention floor: *keep* is clamped to at least 1 generation.  A
+    ``keep=0`` call through this library API would otherwise delete
+    every generation beside the canonical bundle, including the sole
+    pre-corruption point-in-time copy the docs tell operators to rely
+    on; the CLI already requires ``--keep >= 1``, this makes the
+    library agree instead of silently ratcheting retention to zero.
+    Kept generations are verified against their manifest before the
+    prune returns: with ``--keep 1`` the survivor is the only
+    fallback if the newest bundle proves corrupt, so a survivor that
+    fails ``verify_backup_bundle`` is named in a warning rather than
+    silently retained as if it were a usable restore point.
     """
     if keep < 0:
         raise ValueError(f"keep must be non-negative, got {keep}")
+    keep = max(keep, 1)
     import shutil
     import stat
 
@@ -3370,6 +3390,18 @@ def prune_backup_generations(
             logger.warning("could not prune backup generation %s: %s", stale, exc)
             continue
         removed.append(stale)
+    # The kept fallback generation(s) are the only restore points left
+    # if the newest bundle turns out corrupt; name any that cannot be
+    # verified instead of letting the prune report success over them.
+    for kept_gen in generations[:keep]:
+        try:
+            # SQLite generations are directories holding the DB file;
+            # ``verify_backup_bundle`` accepts either form.
+            verify_backup_bundle(kept_gen)
+        except Exception as exc:  # kept-gen drill must never fail a completed backup
+            logger.warning(
+                "kept backup generation %s failed restore verification: %s", kept_gen, exc
+            )
     return removed
 
 
