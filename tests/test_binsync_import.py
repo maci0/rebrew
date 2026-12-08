@@ -612,7 +612,10 @@ class TestBinsyncRoundTrip:
         assert result.exit_code == 0, result.output
         assert (src / "MyApiFunc.c").exists()
         text = (src / "MyApiFunc.c").read_text()
-        assert "__stdcall" in text or "MyApiFunc" in text
+        # Exact stub body from _stub_text: the BinSync prototype verbatim.
+        # `__stdcall in text or MyApiFunc in text` passed on the filename
+        # alone even if the prototype was dropped for a void stub.
+        assert text == "int __stdcall MyApiFunc(int a, int b) {}\n"
 
     def test_create_missing_refuses_injected_prototype(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

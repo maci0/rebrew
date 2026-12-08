@@ -394,9 +394,12 @@ def test_a_comment_line_end_toml_does_not_know_splits_no_record(separator: str) 
     # large store must fail here, not skip the parity check.
     assert split is not None
     assert {key: value for key, _raw, value in split[2]} == whole
-    assert lazydoc.segment_records(text) is None or "b" not in dict(
-        lazydoc.segment_records(text)[1]
-    )
+    segmented = lazydoc.segment_records(text)
+    # Unguarded: split_records succeeding above proves the text segments
+    # exactly, so segment_records must too; the `or ... is None` escape
+    # passed even if segmentation regressed to None for this store.
+    assert segmented is not None
+    assert "b" not in dict(segmented[1])
     assert lazydoc.loads(text) == whole
     seen: list[dict[str, Any]] = []
     doc = parse_roundtrip(text, validate=lambda plain: seen.append(dict(plain)))

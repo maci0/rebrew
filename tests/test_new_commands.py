@@ -188,8 +188,10 @@ class TestGapTraceHelpers:
             _masked_key(bytearray(b"\x12\x34"), True, "mov"),
             _masked_key(bytearray(b"\x90\x90"), False, "nop"),
         ]
-        assert all(isinstance(key, bytes) for key in keys)
-        assert len(set(keys)) >= 1
+        # Exact: branch operand blanked, reloc slot zeroed, plain bytes kept.
+        # A vacuous `len(set(keys)) >= 1` passed even if masking was dropped.
+        assert keys == [b"\x74\x00", b"\x00\x00", b"\x90\x90"]
+        assert all(type(key) is bytes for key in keys)
 
     @pytest.mark.parametrize(
         ("sections", "symbols", "expected"),

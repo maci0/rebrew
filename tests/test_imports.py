@@ -1140,12 +1140,14 @@ class TestParseFailureIsNotMemoized:
         old = target.stat()
         # The cache key leans on ctime_ns to catch this rewrite; on filesystems
         # with coarse ctime ticks a rewrite in the same tick is indistinguishable
-        # from no rewrite. Wait for the tick to advance, else skip explicitly.
-        for _ in range(500):
+        # from no rewrite. Sleep *between* utimes (not after an unchanged stat
+        # in the same tick, which spins 500x in one tick then skips): each
+        # iteration crosses a tick boundary before touching the file again.
+        for _ in range(50):
+            time.sleep(0.02)
             os.utime(target, None)
             if target.stat().st_ctime_ns != old.st_ctime_ns:
                 break
-            time.sleep(0.01)
         else:
             pytest.skip("filesystem ctime_ns does not advance")
         target.write_bytes(b"MZ" + b"\x01" * 64)
