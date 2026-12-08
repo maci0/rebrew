@@ -160,9 +160,13 @@ def _ratio(a: int, b: int) -> float:
         if a == 0 or b == 0:
             return 0.0
         try:
-            return a / b if a < b else b / a
+            ratio = a / b if a < b else b / a
         except OverflowError:
             return 0.0
+        # Unequal counts can still divide to 1.0 past 2**53
+        # ((2**54 - 1) / 2**54 rounds to 1.0): 1.0 is the equal-counts
+        # reading, so cap at the largest float below it.
+        return math.nextafter(1.0, 0.0) if ratio >= 1.0 else ratio
 
     def _clean(v: float) -> float | int:
         if isinstance(v, bool):
@@ -177,10 +181,13 @@ def _ratio(a: int, b: int) -> float:
     if a_f == 0 or b_f == 0:
         return 0.0
     try:
-        return min(a_f, b_f) / max(a_f, b_f)
+        ratio = min(a_f, b_f) / max(a_f, b_f)
     except OverflowError:
         # Huge ints past float range: the smaller share is ~0.
         return 0.0
+    # Same cap as the int lane: unequal sides dividing to 1.0 read as
+    # the equal-counts term this function reserves 1.0 for.
+    return math.nextafter(1.0, 0.0) if ratio >= 1.0 else ratio
 
 
 def similarity_score(

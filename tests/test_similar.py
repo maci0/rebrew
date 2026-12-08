@@ -342,6 +342,16 @@ class TestFindSimilarEdgeCases:
         assert _ratio(10**400, 1) == 0.0
         assert _ratio(True, 1) == 0.0
 
+    def test_ratio_unequal_huge_counts_do_not_read_as_equal(self) -> None:
+        import math
+
+        from rebrew.compare.similar import _ratio
+
+        # (2**54 - 1) / 2**54 rounds to 1.0 in float; 1.0 is reserved for
+        # equal counts, so an unequal pair caps below it instead.
+        assert _ratio(2**54 - 1, 2**54) == math.nextafter(1.0, 0.0)
+        assert _ratio(2**54, 2**54) == 1.0
+
     def test_ratio_negative_count_stays_in_unit_interval(self) -> None:
         from rebrew.compare.similar import _ratio
 
