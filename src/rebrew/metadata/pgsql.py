@@ -169,11 +169,9 @@ def _ensure_prefix_index(connection: Any) -> None:
             "FROM unnest(i.indclass) WITH ORDINALITY AS k(oid, ord) "
             "JOIN pg_opclass o ON o.oid = k.oid), "
             "pg_get_expr(i.indpred, i.indrelid), "
-            "(SELECT string_agg(pg_get_indexdef(i.indexrelid)) "
-            "FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
-            "WHERE i.indexrelid = to_regclass(%s)) "
+            "pg_get_indexdef(i.indexrelid) "
             "FROM pg_index i WHERE i.indrelid = to_regclass(%s) AND i.indexrelid = to_regclass(%s)",
-            (_TABLE, index_qualified, _TABLE, index_qualified),
+            (_TABLE, index_qualified),
         ).fetchone()
         if _index_row_ok(row, want_predicate, want_expr):
             continue
@@ -567,7 +565,7 @@ class PgsqlStore:
     def write_text(self, content: str) -> None:
         """Replace a document with rendered text, preserving its revision when unchanged."""
         with self.transaction(), self._connection() as connection:
-            self._row()
+            self._revision()
             connection.execute(
                 "INSERT INTO public.rebrew_metadata_documents AS current "
                 "(project, path, content, schema_version) VALUES (%s, %s, %s, 1) "
@@ -670,7 +668,7 @@ class PgsqlStore:
     def remove(self) -> None:
         """Delete this document without affecting other projects or documents."""
         with self.transaction(), self._connection() as connection:
-            self._row()
+            self._revision()
             connection.execute(
                 "DELETE FROM public.rebrew_metadata_documents WHERE project = %s AND path = %s",
                 (self.project, self.key),

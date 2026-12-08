@@ -2923,7 +2923,17 @@ def _msvc_asm_token_groups(masked: str) -> Iterator[list[tuple[str, int, int, in
     tree, data = parse_c_source(masked)
     tokens: list[tuple[str, int, int, int]] = []
     row = 0
-    stack = [tree.root_node]
+    # Error-free top-level declarations without ``_asm`` have balanced braces
+    # and cannot open an __asm statement; skipping them avoids tokenizing
+    # unrelated functions in large TUs.
+    stack = [
+        child
+        for child in reversed(tree.root_node.children)
+        if child.child_count == 0
+        or child.has_error
+        or child.type == "ERROR"
+        or b"_asm" in data[child.start_byte : child.end_byte]
+    ]
     while stack:
         node = stack.pop()
         kind = node.type
@@ -3080,6 +3090,8 @@ def mask_va_arg_types(source: str) -> str:
     calls = []
     while pending:
         node = pending.pop()
+        if b"va_arg" not in data[node.start_byte : node.end_byte]:
+            continue
         pending.extend(node.children)
         if node.type == "call_expression":
             calls.append(node)

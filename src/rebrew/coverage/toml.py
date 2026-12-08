@@ -280,7 +280,7 @@ def _rows_from(columns: tuple[str, ...], row: tuple[Any, ...]) -> dict[str, Any]
     """
     out = dict(zip(columns, row[1:], strict=True))
     for name in _JSON_COLUMNS:
-        if name in out:
+        if name in out and isinstance(out[name], str):
             out[name] = msgspec.json.decode(out[name])
     return out
 
@@ -373,9 +373,9 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
                 int(bool(fn.get("is_thunk", False))),
                 int(bool(fn.get("is_export", False))),
                 fn.get("sha256"),
-                _json_cell(fn.get("files", [])),
-                _json_cell(fn.get("detected_by", [])),
-                _json_cell(fn.get("size_by_tool", {})),
+                toml_safe(fn.get("files", [])),
+                toml_safe(fn.get("detected_by", [])),
+                toml_safe(fn.get("size_by_tool", {})),
                 text_off,
                 fn.get("blocker", ""),
                 blocker_delta,
@@ -425,13 +425,13 @@ def _global_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]
                 va_int,
                 str(g.get("name") or ""),
                 str(g.get("decl") or ""),
-                _json_cell(g.get("files", [])),
+                toml_safe(g.get("files", [])),
                 str(g.get("module") or g.get("origin") or ""),
                 g_size,
                 g_status,
-                _json_cell(g.get("owners", [])),
-                _json_cell(g.get("referenced_in", [])),
-                _json_cell(g.get("declared_in", g.get("files", []))),
+                toml_safe(g.get("owners", [])),
+                toml_safe(g.get("referenced_in", [])),
+                toml_safe(g.get("declared_in", g.get("files", []))),
                 str(g.get("storage_kind") or "object"),
                 str(g.get("backing") or ""),
             )
