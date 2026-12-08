@@ -468,11 +468,16 @@ def _split_definitions(
             content += eol
         rendered.append((plan, content))
 
-    remove_ranges = [extents[id(plan["span"])] for plan in plans]
-    remainder_raw = raw
-    for start, end in sorted(remove_ranges, reverse=True):
-        remainder_raw = remainder_raw[:start] + remainder_raw[end:]
-    remainder = remainder_raw.decode("utf-8", errors="surrogateescape")
+    remove_ranges = sorted(extents[id(plan["span"])] for plan in plans)
+    parts_rem: list[bytes] = []
+    pos = 0
+    for start, end in remove_ranges:
+        if start < pos:
+            continue
+        parts_rem.append(raw[pos:start])
+        pos = end
+    parts_rem.append(raw[pos:])
+    remainder = b"".join(parts_rem).decode("utf-8", errors="surrogateescape")
     leftover_functions = [span for span in functions if id(span) not in extents]
     drop_source = not leftover_functions and not stores
 

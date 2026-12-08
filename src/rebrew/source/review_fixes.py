@@ -92,13 +92,19 @@ def _tidy(root: Path, raw: bytes) -> dict[Path, tuple[bytes, bytes]]:
     changes = {}
     for path, file_edits in sorted(edits.items()):
         original = path.read_bytes()
-        result = original
-        previous = len(original) + 1
-        for start, length, text in sorted(file_edits, reverse=True):
-            if start == previous or start + length > min(previous, len(original)):
+        parts: list[bytes] = []
+        pos = 0
+        prev_start = -1
+        n_orig = len(original)
+        for start, length, text in sorted(file_edits):
+            if start < 0 or start == prev_start or start < pos or start + length > n_orig:
                 raise ValueError(f"{path}: overlapping or out-of-range Clang-Tidy replacements")
-            result = result[:start] + text + result[start + length :]
-            previous = start
+            parts.append(original[pos:start])
+            parts.append(text)
+            prev_start = start
+            pos = start + length
+        parts.append(original[pos:])
+        result = b"".join(parts)
         if original != result:
             changes[path] = original, result
     return changes

@@ -457,9 +457,16 @@ def _resolved_contract_sites(
             if not edits:
                 break
             raw = parsed.data
-            for start, end, replacement_bytes in sorted(edits, reverse=True):
-                raw = raw[:start] + replacement_bytes + raw[end:]
-            source = raw.decode("utf-8", errors="surrogateescape")
+            parts_td: list[bytes] = []
+            pos = 0
+            for start, end, replacement_bytes in sorted(edits):
+                if start < pos:
+                    continue
+                parts_td.append(raw[pos:start])
+                parts_td.append(replacement_bytes)
+                pos = end
+            parts_td.append(raw[pos:])
+            source = b"".join(parts_td).decode("utf-8", errors="surrogateescape")
         else:
             uncertain.add("typedef expansion depth")
         if uncertain:
@@ -823,8 +830,17 @@ def _definition_prototype(prototype: str, original: str) -> str:
         ident = identifiers[0]
         edits.append((ident.start_byte, ident.end_byte, name.encode("ascii")))
     raw = canonical.data
-    for start, end, replacement in sorted(edits, reverse=True):
-        raw = raw[:start] + replacement + raw[end:]
+    if edits:
+        parts_sig: list[bytes] = []
+        pos = 0
+        for start, end, replacement in sorted(edits):
+            if start < pos:
+                continue
+            parts_sig.append(raw[pos:start])
+            parts_sig.append(replacement)
+            pos = end
+        parts_sig.append(raw[pos:])
+        raw = b"".join(parts_sig)
     return raw.decode("utf-8", errors="surrogateescape").rstrip(";")
 
 
@@ -1078,8 +1094,18 @@ def _reconcile_contract(
     for path in sorted(set(edits) | set(affected)):
         text, encoding = texts[path]
         raw = text.encode("utf-8", errors="surrogateescape")
-        for start, end, replacement_bytes in sorted(edits.get(path, []), reverse=True):
-            raw = raw[:start] + replacement_bytes + raw[end:]
+        path_edits = edits.get(path, [])
+        if path_edits:
+            parts_rc: list[bytes] = []
+            pos = 0
+            for start, end, replacement_bytes in sorted(path_edits):
+                if start < pos:
+                    continue
+                parts_rc.append(raw[pos:start])
+                parts_rc.append(replacement_bytes)
+                pos = end
+            parts_rc.append(raw[pos:])
+            raw = b"".join(parts_rc)
         updated = raw.decode("utf-8", errors="surrogateescape")
         if path != header:
             include = Path(os.path.relpath(header, path.parent)).as_posix()

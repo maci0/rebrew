@@ -233,16 +233,40 @@ def pull_data(
             return ".bss"
         return section_name
 
+    _section_index_cache: dict[int, tuple[list[int], list[tuple[int, int, str]]]] = {}
+
     def _find_section(va: int, sections: list[Any]) -> str:
-        for section in sections:
-            sec_va = int(getattr(section, "va", 0))
-            sec_size = int(getattr(section, "size", 0))
-            sec_raw_size = int(getattr(section, "raw_size", 0))
-            span = max(sec_size, sec_raw_size)
-            if span <= 0:
-                continue
-            if sec_va <= va < sec_va + span:
-                return _canonical_section_name(str(getattr(section, "name", "")))
+        from bisect import bisect_right
+
+        key = id(sections)
+        cached = _section_index_cache.get(key)
+        if cached is None:
+            entries: list[tuple[int, int, str]] = []
+            for section in sections:
+                sec_va = int(getattr(section, "va", 0))
+                sec_size = int(getattr(section, "size", 0))
+                sec_raw_size = int(getattr(section, "raw_size", 0))
+                span = max(sec_size, sec_raw_size)
+                if span > 0:
+                    entries.append(
+                        (
+                            sec_va,
+                            sec_va + span,
+                            _canonical_section_name(str(getattr(section, "name", ""))),
+                        )
+                    )
+            entries.sort(key=lambda item: item[0])
+            cached = ([item[0] for item in entries], entries)
+            _section_index_cache[key] = cached
+        starts, entries = cached
+        idx = bisect_right(starts, va) - 1
+        while idx >= 0:
+            s_va, s_end, s_name = entries[idx]
+            if s_va <= va < s_end:
+                return s_name
+            if idx == 0 or entries[idx - 1][1] <= va:
+                break
+            idx -= 1
         return ""
 
     def _normalize_name(raw_name: str, fallback_addr: str) -> str:

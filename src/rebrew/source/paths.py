@@ -36,6 +36,15 @@ def rebase_includes(text: str, source_dir: Path, output_dir: Path) -> str:
         edits.append(
             (path.start_byte + 1, path.end_byte - 1, rebased.encode("utf-8", "surrogateescape"))
         )
-    for start, end, replacement in sorted(edits, reverse=True):
-        raw = raw[:start] + replacement + raw[end:]
-    return raw.decode("utf-8", errors="surrogateescape")
+    if not edits:
+        return raw.decode("utf-8", errors="surrogateescape")
+    parts: list[bytes] = []
+    pos = 0
+    for start, end, replacement in sorted(edits):
+        if start < pos:
+            continue
+        parts.append(raw[pos:start])
+        parts.append(replacement)
+        pos = end
+    parts.append(raw[pos:])
+    return b"".join(parts).decode("utf-8", errors="surrogateescape")
