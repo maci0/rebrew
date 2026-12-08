@@ -292,6 +292,7 @@ def load_metadata_collection(
     *,
     validate: Callable[[Any], Any] | None = None,
     roundtrip: bool = True,
+    clone: bool = True,
 ) -> dict[str, Any]:
     """Merge validated records, refusing duplicates rather than hiding durable state."""
     paths = metadata_paths(path)
@@ -307,6 +308,10 @@ def load_metadata_collection(
         if roundtrip:
             return _load_roundtrip(paths[0], description, validate)
         doc = load(paths[0])
+        if not clone:
+            if validate is not None:
+                validate(doc)
+            return doc
         # The parsed-member cache must not be handed out: callers (and the
         # validator callback in load_metadata_doc) retain or mutate the result.
         # Clone once before validate so load_metadata_doc skips a second copy.
@@ -692,10 +697,11 @@ class TomlStore:
         *,
         validate: Callable[[Any], Any] | None = None,
         roundtrip: bool = False,
+        clone: bool = True,
     ) -> dict[str, Any]:
         """Read the current document, validating every fragment and the combined view."""
         doc = load_metadata_collection(
-            self.path, description, validate=validate, roundtrip=roundtrip
+            self.path, description, validate=validate, roundtrip=roundtrip, clone=clone
         )
         if validate is not None and len(metadata_paths(self.path)) > 1:
             validate(doc)

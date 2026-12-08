@@ -504,12 +504,13 @@ def main(
     # metadata store or the scaffold, so each finding lands on the artifact it
     # describes and the per-file loop stays untouched.
     if cfg is not None:
+        raw_docs: dict[Path, tuple[Any, Exception | None]] = {}
         for artifact_result in (
-            *_check_W031_metadata_store(cfg),
+            *_check_W031_metadata_store(cfg, raw_docs=raw_docs),
             *_check_W031_source_provenance(cfg),
             *_check_W031_type_metadata(cfg),
             *_check_W036_stray_metadata_store(cfg),
-            *_check_W034_identity_paths(cfg),
+            *_check_W034_identity_paths(cfg, raw_docs=raw_docs),
             *_check_W035_unknown_modules(cfg),
             *_check_W038_data_row_overlap(cfg),
             *_check_W033_agent_scaffold(cfg),

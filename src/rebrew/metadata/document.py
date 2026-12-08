@@ -165,13 +165,17 @@ MetadataDocFingerprint = Fingerprint
 MetadataDocCache = dict[Path, tuple[MetadataDocFingerprint, dict[tuple[str, int], dict[str, Any]]]]
 
 
+_SLIM_OMIT_FIELDS: frozenset[str] = frozenset({"verification", "status_history"})
+_SLIM_DOC_CACHE: MetadataDocCache = {}
+
+
 def pop_metadata_doc_cache(
     cache: MetadataDocCache,
     path: Path,
 ) -> None:
     """Drop one entry from a metadata-doc cache under the shared lock.
 
-    Also retire the on-disk sidecar for *path*: writers pop after replacing
+    Also retire the on-disk sidecars for *path*: writers pop after replacing
     the store, and the next read must re-parse the new bytes rather than
     serve the sidecar written for the pre-write document when the new file
     lands in the same stat slot (a same-size in-place rewrite with a
@@ -181,11 +185,15 @@ def pop_metadata_doc_cache(
     """
     global _METADATA_DOC_PUBLISH_SEQ
     sidecar = _doc_cache_file(path)
+    slim_sidecar = _slim_doc_cache_file(path)
     with _METADATA_DOC_CACHE_LOCK:
         cache.pop(path, None)
+        _SLIM_DOC_CACHE.pop(path, None)
         _WRITTEN_DOC_CACHES.pop(sidecar, None)
+        _WRITTEN_DOC_CACHES.pop(slim_sidecar, None)
         _METADATA_DOC_PUBLISH_SEQ += 1
     sidecar.unlink(missing_ok=True)
+    slim_sidecar.unlink(missing_ok=True)
 
 
 def clear_metadata_doc_cache(
@@ -195,6 +203,7 @@ def clear_metadata_doc_cache(
     global _METADATA_DOC_PUBLISH_SEQ
     with _METADATA_DOC_CACHE_LOCK:
         cache.clear()
+        _SLIM_DOC_CACHE.clear()
         _METADATA_DOC_PUBLISH_SEQ += 1
 
 
@@ -211,6 +220,11 @@ def copy_file_index(
 def _doc_cache_file(path: Path) -> Path:
     """Parsed-document cache beside the project, not beside the locked store."""
     return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.json"
+
+
+def _slim_doc_cache_file(path: Path) -> Path:
+    """Inventory-only projection sidecar omitting verification/history blobs."""
+    return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.slim.json"
 
 
 _KNOWN_FIELDS_SORTED_CACHE: dict[frozenset[str], list[str]] = {}
@@ -282,6 +296,8 @@ def _read_doc_cache(
     fingerprint: Fingerprint,
     known_fields: frozenset[str] | None,
     digest: str | None = None,
+    *,
+    cache_path: Path | None = None,
 ) -> dict[tuple[str, int], dict[str, Any]] | None:
     """Return a previously parsed document, or None when the cache is absent or stale.
 
@@ -292,7 +308,8 @@ def _read_doc_cache(
     """
     if digest is None:
         return None
-    cache_path = _doc_cache_file(path)
+    if cache_path is None:
+        cache_path = _doc_cache_file(path)
     token = _fingerprint_token(fingerprint, known_fields, digest)
     with _METADATA_DOC_CACHE_LOCK:
         written = _WRITTEN_DOC_CACHES.get(cache_path)
@@ -330,6 +347,51 @@ def _read_doc_cache(
     return {(module, va): fields for module, va, fields in payload.rows}
 
 
+def _record_written_sidecar(cache_path: Path, token: list[Any]) -> None:
+    identity = _sidecar_identity(cache_path)
+    with _METADATA_DOC_CACHE_LOCK:
+        if identity is None:
+            _WRITTEN_DOC_CACHES.pop(cache_path, None)
+            return
+        _WRITTEN_DOC_CACHES[cache_path] = (identity, token)
+        _WRITTEN_DOC_CACHES.move_to_end(cache_path)
+        while len(_WRITTEN_DOC_CACHES) > _METADATA_DOC_CACHE_MAX:
+            _WRITTEN_DOC_CACHES.popitem(last=False)
+
+
+def _write_slim_doc_cache(
+    path: Path,
+    fingerprint: Fingerprint,
+    known_fields: frozenset[str] | None,
+    result: dict[tuple[str, int], dict[str, Any]],
+    digest: str | None = None,
+) -> None:
+    """Write the inventory-only slim projection sidecar for ``rebrew-functions.toml``."""
+    if digest is None or path.name != "rebrew-functions.toml":
+        return
+    slim_path = _slim_doc_cache_file(path)
+    token = _fingerprint_token(fingerprint, known_fields, digest)
+    omit = _SLIM_OMIT_FIELDS
+    slim_payload = {
+        "version": _DOC_CACHE_VERSION,
+        "fingerprint": token,
+        "rows": [
+            [module, va, {k: v for k, v in fields.items() if k not in omit}]
+            for (module, va), fields in result.items()
+        ],
+    }
+    try:
+        atomic_write_bytes(
+            slim_path,
+            msgspec.json.encode(slim_payload),
+            durable=False,
+        )
+    except OSError as exc:
+        logger.debug("slim metadata doc cache write skipped for %s: %s", slim_path, exc)
+        return
+    _record_written_sidecar(slim_path, token)
+
+
 def _write_doc_cache(
     path: Path,
     fingerprint: Fingerprint,
@@ -362,15 +424,32 @@ def _write_doc_cache(
     except OSError as exc:
         logger.debug("metadata doc cache write skipped for %s: %s", cache_path, exc)
         return
-    identity = _sidecar_identity(cache_path)
+    _record_written_sidecar(cache_path, token)
+    _write_slim_doc_cache(path, fingerprint, known_fields, result, digest)
+
+
+def _publish_doc_cache(
+    target_cache: MetadataDocCache,
+    path: Path,
+    cache_key: Fingerprint,
+    digest: str | None,
+    publish_seq: int,
+    result: dict[tuple[str, int], dict[str, Any]],
+) -> dict[tuple[str, int], dict[str, Any]]:
+    """Publish *result* into *target_cache* unless a fresher entry already landed."""
+    global _METADATA_DOC_PUBLISH_SEQ
     with _METADATA_DOC_CACHE_LOCK:
-        if identity is None:
-            _WRITTEN_DOC_CACHES.pop(cache_path, None)
-            return
-        _WRITTEN_DOC_CACHES[cache_path] = (identity, token)
-        _WRITTEN_DOC_CACHES.move_to_end(cache_path)
-        while len(_WRITTEN_DOC_CACHES) > _METADATA_DOC_CACHE_MAX:
-            _WRITTEN_DOC_CACHES.popitem(last=False)
+        cached = target_cache.get(path)
+        if cached is not None and cached[0] == cache_key and digest is not None:
+            return cached[1]
+        if cached is not None and publish_seq != _METADATA_DOC_PUBLISH_SEQ:
+            return cached[1]
+        if len(target_cache) >= _METADATA_DOC_CACHE_MAX and path not in target_cache:
+            oldest = next(iter(target_cache))
+            target_cache.pop(oldest, None)
+        target_cache[path] = (cache_key, result)
+        _METADATA_DOC_PUBLISH_SEQ += 1
+    return result
 
 
 def load_metadata_doc(
@@ -381,6 +460,7 @@ def load_metadata_doc(
     deepcopy: bool = True,
     known_fields: frozenset[str] | None = None,
     resolved: bool = False,
+    slim: bool = False,
 ) -> dict[tuple[str, int], dict[str, Any]]:
     """Parse a qualified-key store into ``{(module, va): fields}``.
 
@@ -400,8 +480,13 @@ def load_metadata_doc(
     copy so mutating overlays cannot corrupt the cache.  Read-only
     overlays (annotation finalize, skip checks) pass ``deepcopy=False``
     to avoid cloning the whole table once per source file.
+
+    When *slim* is True (``rebrew-functions.toml`` only), inventory-only
+    callers that never read ``verification``, ``binding_history``, or
+    ``status_history`` may be answered from the compact ``.slim.json``
+    projection sidecar (~6x smaller) unless the full table is already warm
+    in memory.
     """
-    global _METADATA_DOC_PUBLISH_SEQ
     if not resolved:
         path = path.resolve()
     version = metadata_format(path)
@@ -456,6 +541,7 @@ def load_metadata_doc(
     cache_key: Fingerprint = Fingerprint(
         current_fp + (((digest, fields_key),) if digest else ())  # type: ignore[operator]
     )
+    use_slim = slim and path.name == "rebrew-functions.toml"
     with _METADATA_DOC_CACHE_LOCK:
         publish_seq = _METADATA_DOC_PUBLISH_SEQ
         cached = cache.get(path)
@@ -463,55 +549,57 @@ def load_metadata_doc(
             # Deep copy: callers mutate the entries they get (merge overlays,
             # status promotion), and an aliased dict would corrupt the cache.
             return clone_plain(cached[1]) if deepcopy else cached[1]
-    result = _read_doc_cache(path, current_fp, known_fields, digest)
-    if result is None:
-        parsed: list[dict[tuple[str, int], dict[str, Any]]] = []
-
-        def validate(doc: Any) -> None:
-            # Only the last call's rows are kept (TOML also validates each fragment).
-            rows = parse_metadata_doc(
-                doc,
-                known_fields=known_fields,
-                source=str(path),
-                version=version,
-                deepcopy=False,
+        if use_slim:
+            slim_cached = _SLIM_DOC_CACHE.get(path)
+            if slim_cached is not None and slim_cached[0] == cache_key and digest is not None:
+                return clone_plain(slim_cached[1]) if deepcopy else slim_cached[1]
+    if use_slim:
+        slim_result = _read_doc_cache(
+            path,
+            current_fp,
+            known_fields,
+            digest,
+            cache_path=_slim_doc_cache_file(path),
+        )
+        if slim_result is not None:
+            published = _publish_doc_cache(
+                _SLIM_DOC_CACHE, path, cache_key, digest, publish_seq, slim_result
             )
-            parsed[:] = [rows]
+            return clone_plain(published) if deepcopy else published
+    result = _read_doc_cache(path, current_fp, known_fields, digest)
+    if result is not None:
+        published = _publish_doc_cache(cache, path, cache_key, digest, publish_seq, result)
+        if use_slim:
+            _write_slim_doc_cache(path, current_fp, known_fields, published, digest)
+        return clone_plain(published) if deepcopy else published
+    parsed: list[dict[tuple[str, int], dict[str, Any]]] = []
 
-        store.read(description, validate=validate)
-        result = parsed[0] if parsed else {}
-        # RoutedStore and SqliteStore parse fresh rows from text; a concrete
-        # store class declaring detaches_validated_rows=True (TomlStore) clones
-        # each member before calling validate on the final view. Check the
-        # concrete class dict so a subclass overriding read() stays protected.
-        if type(store) not in (RoutedStore, SqliteStore) and not type(store).__dict__.get(
-            "detaches_validated_rows", False
-        ):
-            result = clone_plain(result)
-        with _METADATA_DOC_CACHE_LOCK:
-            # Re-check: a writer may have invalidated (or another reader
-            # filled) while we parsed — prefer a fresher entry if one landed.
-            cached = cache.get(path)
-            if cached is not None and cached[0] == cache_key and digest is not None:
-                return clone_plain(cached[1]) if deepcopy else cached[1]
-            if cached is not None and publish_seq != _METADATA_DOC_PUBLISH_SEQ:
-                # A fresher entry landed while we parsed (writer + post-write
-                # reader): the store changed after our fingerprint snapshot.
-                # Publishing our stale parse would evict it, and the sidecar
-                # write below would regress the on-disk cache to pre-write
-                # rows, so serve the fresher entry instead.  A pre-existing
-                # stale entry (no publication since our snapshot) falls
-                # through: that is the same-stat rewrite this read parsed.
-                return clone_plain(cached[1]) if deepcopy else cached[1]
-            if len(cache) >= _METADATA_DOC_CACHE_MAX and path not in cache:
-                oldest = next(iter(cache))
-                cache.pop(oldest, None)
-            # Key the entry on the digest so the next same-stat rewrite misses.
-            cache[path] = (cache_key, result)
-            _METADATA_DOC_PUBLISH_SEQ += 1
+    def validate(doc: Any) -> None:
+        # Only the last call's rows are kept (TOML also validates each fragment).
+        rows = parse_metadata_doc(
+            doc,
+            known_fields=known_fields,
+            source=str(path),
+            version=version,
+            deepcopy=False,
+        )
+        parsed[:] = [rows]
+
+    store.read(description, validate=validate)
+    result = parsed[0] if parsed else {}
+    # RoutedStore and SqliteStore parse fresh rows from text; a concrete
+    # store class declaring detaches_validated_rows=True (TomlStore) clones
+    # each member before calling validate on the final view. Check the
+    # concrete class dict so a subclass overriding read() stays protected.
+    if type(store) not in (RoutedStore, SqliteStore) and not type(store).__dict__.get(
+        "detaches_validated_rows", False
+    ):
+        result = clone_plain(result)
+    published = _publish_doc_cache(cache, path, cache_key, digest, publish_seq, result)
+    if published is result:
         _write_doc_cache(path, current_fp, known_fields, result, digest)
     # Deep copy for the same reason as the cache-hit path above.
-    return clone_plain(result) if deepcopy else result
+    return clone_plain(published) if deepcopy else published
 
 
 def qualified_key(module: str | None, va: int) -> str:

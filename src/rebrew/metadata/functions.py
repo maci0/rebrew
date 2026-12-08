@@ -234,6 +234,7 @@ def load_metadata(
     directory: Path | str | Any,
     *,
     deepcopy: bool = True,
+    slim: bool = False,
 ) -> dict[tuple[str, int], dict[str, Any]]:
     """Load ``rebrew-functions.toml`` and its ``.d/*.toml`` fragments from *directory*.
 
@@ -250,9 +251,15 @@ def load_metadata(
     Pass ``deepcopy=False`` only for read-only consumers that must not
     mutate the returned mapping (or any nested entry dict).
 
+    When *slim* is True, inventory-only callers that never read
+    ``verification`` or ``status_history`` may be served from the compact
+    ``.slim.json`` projection sidecar unless the full table is already warm
+    in memory.
+
     Args:
         directory: The metadata root directory (``cfg.metadata_dir``), path string, or config.
         deepcopy: Isolate the returned mapping from the process cache.
+        slim: Allow reading the compact projection omitting ``verification``/``status_history``.
 
     """
     dir_path = resolve_metadata_dir(directory)
@@ -270,6 +277,7 @@ def load_metadata(
         deepcopy=deepcopy,
         known_fields=_KNOWN_METADATA_FIELDS,
         resolved=True,
+        slim=slim,
     )
 
 

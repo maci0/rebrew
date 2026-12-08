@@ -471,7 +471,34 @@ def check_W016_section(
 # ---------------------------------------------------------------------------
 
 
-def check_W031_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
+def _read_store_doc(
+    path: Path,
+    description: str,
+    raw_docs: dict[Path, tuple[Any, Exception | None]] | None,
+) -> tuple[Any, Exception | None]:
+    """Read a metadata store once (zero-clone) and optionally share across batch checks."""
+    if raw_docs is not None and path in raw_docs:
+        return raw_docs[path]
+    from rebrew.metadata.storage import metadata_store, read_metadata_readonly
+
+    store = metadata_store(path)
+    if not store.exists():
+        entry: tuple[Any, Exception | None] = (None, None)
+    else:
+        try:
+            entry = (read_metadata_readonly(store, description), None)
+        except (OSError, ValueError) as exc:
+            entry = (None, exc)
+    if raw_docs is not None:
+        raw_docs[path] = entry
+    return entry
+
+
+def check_W031_metadata_store(
+    cfg: ProjectConfig,
+    *,
+    raw_docs: dict[Path, tuple[Any, Exception | None]] | None = None,
+) -> list[LintResult]:
     """W031: the metadata TOMLs carry something a reader will not honour.
 
     Report unknown fields, invalid statuses or provenance, duplicate identities,
@@ -492,7 +519,6 @@ def check_W031_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
     )
     from rebrew.metadata.functions import PROVENANCE_TAGS, validate_metadata_field
     from rebrew.metadata.source_schema import validate_source_metadata
-    from rebrew.metadata.storage import metadata_store
     from rebrew.workspace.status import KNOWN_STATUSES
 
     results: list[LintResult] = []
@@ -503,16 +529,15 @@ def check_W031_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
         *,
         data_store: bool,
     ) -> None:
-        if not metadata_store(path).exists():
-            return
-        try:
-            doc = metadata_store(path).read("metadata lint")
-        except (OSError, ValueError) as exc:
+        doc, exc = _read_store_doc(path, "metadata lint", raw_docs)
+        if exc is not None:
             # Returning here would report a clean run over a store this check
             # could not read, losing every W031 finding it holds.
             res = LintResult(path)
             res.warning(1, "W031", f"store could not be parsed, contents unchecked: {exc}")
             results.append(res)
+            return
+        if doc is None:
             return
         if not isinstance(doc, dict):
             res = LintResult(path)
@@ -623,25 +648,27 @@ def check_W031_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
     return results
 
 
-def check_W034_identity_paths(cfg: ProjectConfig) -> list[LintResult]:
+def check_W034_identity_paths(
+    cfg: ProjectConfig,
+    *,
+    raw_docs: dict[Path, tuple[Any, Exception | None]] | None = None,
+) -> list[LintResult]:
     """W034: invalid stored file identities or a store that cannot be checked."""
     from rebrew.metadata.data import DATA_METADATA_FILENAME
     from rebrew.metadata.functions import validate_identity_file
-    from rebrew.metadata.storage import metadata_store
 
     results: list[LintResult] = []
     for filename in ("rebrew-functions.toml", DATA_METADATA_FILENAME):
         path = (Path(cfg.metadata_dir) / filename).resolve()
-        if not metadata_store(path).exists():
-            continue
-        try:
-            doc = metadata_store(path).read("metadata identity lint")
-        except (OSError, ValueError) as exc:
+        doc, exc = _read_store_doc(path, "metadata identity lint", raw_docs)
+        if exc is not None:
             # An unreadable store hides every W034 finding in it, which reads
             # as a clean run over identities this check never saw.
             res = LintResult(path)
             res.warning(1, "W034", f"store could not be parsed, identities unchecked: {exc}")
             results.append(res)
+            continue
+        if doc is None:
             continue
         if not isinstance(doc, dict):
             res = LintResult(path)

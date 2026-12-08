@@ -355,6 +355,13 @@ def metadata_store(
     return store
 
 
+def read_metadata_readonly(store: MetadataStore, description: str) -> dict[str, Any]:
+    """Read *store* without cloning cached TOML tables; callers must not mutate."""
+    if isinstance(store, (TomlStore, RoutedStore)):
+        return store.read(description, clone=False)
+    return store.read(description)
+
+
 @contextlib.contextmanager
 def pin_metadata_stores(stores: list[MetadataStore]) -> Generator[None]:
     """Keep owner APIs on the transaction's already-selected stores."""

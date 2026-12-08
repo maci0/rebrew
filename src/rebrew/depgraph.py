@@ -314,7 +314,7 @@ def build_graph(
     if function_entries is None and metadata_dir is not None:
         from rebrew.metadata.functions import load_metadata
 
-        function_entries = load_metadata(metadata_dir, deepcopy=False)
+        function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
 
     sources = iter_sources(reversed_dir, cfg, scanned=scanned)
     for cfile, annos in iter_source_bindings(

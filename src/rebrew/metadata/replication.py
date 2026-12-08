@@ -894,10 +894,19 @@ class RoutedStore:
         return record
 
     def read(
-        self, _description: str, *, validate: Validator | None = None, roundtrip: bool = False
+        self,
+        _description: str,
+        *,
+        validate: Validator | None = None,
+        roundtrip: bool = False,
+        clone: bool = True,
     ) -> dict[str, Any]:
         direct = self._untracked_store()
         if direct is not None:
+            if isinstance(direct, TomlStore):
+                return direct.read(
+                    _description, validate=validate, roundtrip=roundtrip, clone=clone
+                )
             return direct.read(_description, validate=validate, roundtrip=roundtrip)
         record = self._view()
         if record is None or record.deleted:

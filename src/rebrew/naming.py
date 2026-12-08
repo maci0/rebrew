@@ -308,7 +308,7 @@ def load_data(
     if metadata is None:
         from rebrew.metadata.functions import load_metadata
 
-        metadata = load_metadata(metadata_root, deepcopy=False)
+        metadata = load_metadata(metadata_root, deepcopy=False, slim=True)
     for cfile, entries in iter_source_bindings(
         iter_sources(src_dir, cfg, scanned=tree),
         target=module_name,
