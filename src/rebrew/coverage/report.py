@@ -840,6 +840,7 @@ def _collect_functions(
     *,
     trusted: Any = None,
     scanned: list[Path] | None = None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Return per-function rows (name, va, file, status, size, cflags, blocker) sorted by VA.
 
@@ -869,7 +870,9 @@ def _collect_functions(
         sizes = {int(item["va"]): int(item["size"]) for item in inventory}
     metadata_dir = getattr(cfg, "metadata_dir", None)
     entries: dict[tuple[str, int], dict[str, Any]] = {}
-    if isinstance(metadata_dir, Path):
+    if function_entries is not None:
+        entries = function_entries
+    elif isinstance(metadata_dir, Path):
         try:
             entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
         except (OSError, ValueError, KeyError) as exc:
@@ -1808,9 +1811,14 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     if metadata_dir is not None:
         from rebrew.metadata.functions import load_metadata
 
-        function_entries = load_metadata(metadata_dir, deepcopy=False)
+        try:
+            function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
+        except OSError, ValueError, KeyError:
+            function_entries = None
     report = collect_status(cfg, tree=scanned, trusted=trusted)
-    functions = _collect_functions(cfg, trusted=trusted, scanned=scanned)
+    functions = _collect_functions(
+        cfg, trusted=trusted, scanned=scanned, function_entries=function_entries
+    )
     target = _target_name(cfg)
 
     graph_html, adjacency, spilled_mermaid = _render_graph(
