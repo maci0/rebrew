@@ -219,8 +219,11 @@ def main() -> int:
             print(f"{WORKER_SCHEMA} differs from {SCHEMA}", file=sys.stderr)
             return 1
         return 0
-    WORKER_SCHEMA.write_text(rendered, encoding="utf-8")
-    SCHEMA.write_text(rendered, encoding="utf-8")
+    # newline="": LF bytes must stay LF on every platform; the default
+    # translates "\n" to CRLF on Windows, so a direct script run (outside a
+    # git checkout with eol=lf) would emit different bytes than the check.
+    WORKER_SCHEMA.write_text(rendered, encoding="utf-8", newline="")
+    SCHEMA.write_text(rendered, encoding="utf-8", newline="")
     return 0
 
 

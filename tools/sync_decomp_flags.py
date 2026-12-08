@@ -411,7 +411,9 @@ def main() -> None:
             print(f"\n{output_path} matches {source_desc}")
         else:
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(source, encoding="utf-8")
+            # newline="": LF bytes must stay LF on every platform; the
+            # default translates to CRLF on Windows.
+            output_path.write_text(source, encoding="utf-8", newline="")
             print(f"\nWrote {output_path}")
 
 

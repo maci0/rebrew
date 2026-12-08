@@ -2154,6 +2154,17 @@ class TestCiPins:
         # edit there can force fresh artifacts instead of blessing the last
         # build under the new checks.
         assert "tools/smoke_wheel_install.py" in build_inputs
+        # The checked-in generated surfaces ship in the archives (rendered
+        # skills under agent-skills/, the dispatch schema at
+        # src/rebrew/rebrew.schema.json, the decomp flag table), so an edit
+        # to their generators must refresh dist/ instead of leaving stale
+        # artifacts that build-repro then blesses.
+        for generator in (
+            "tools/gen_dispatch_schema.py",
+            "tools/render_skills.py",
+            "tools/sync_decomp_flags.py",
+        ):
+            assert generator in build_inputs, f"{generator} ships but is not a build input"
         # LICENSE.containerd ships in both archives (see the comment above
         # BUILD_INPUTS) but the doc loop above names only LICENSE; an edit
         # there changes the wheel/sdist bytes exactly as a LICENSE edit does.
@@ -2392,7 +2403,14 @@ class TestCiPins:
         assert 'archive="$$repro.tar"' in body
         # The second build has no .git of its own, so the epoch travels in
         # the environment; a different path, TZ and locale come with it.
-        assert "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=Asia/Tokyo LC_ALL=C.UTF-8" in body
+        # PYTHONHASHSEED=0 matches the first build's pin: without it the
+        # comparison pits a hash-seeded build against a random-seed one, so
+        # any hash-order leak false-fails the gate (or, if the first build
+        # happened to draw the same seed, silently passes).
+        assert (
+            "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=Asia/Tokyo LC_ALL=C.UTF-8 "
+            "PYTHONHASHSEED=0" in body
+        )
 
     def test_repro_refuses_a_dirty_tree(self) -> None:
         """A dirty tree makes the hash diff report a failure that is not one.

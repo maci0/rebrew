@@ -559,7 +559,10 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(payload)
     else:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(payload, encoding="utf-8")
+        # newline="": LF payload must stay LF on every platform (see
+        # tools/normalize_sdist.py); the default translates to CRLF on
+        # Windows, making the shipped BOM platform-dependent.
+        args.output.write_text(payload, encoding="utf-8", newline="")
         # Pin the mode like tools/normalize_sdist.py pins its artifacts:
         # write_text honours the caller's umask for a new file and keeps a
         # pre-existing file's mode, so `make sbom`'s umask 022 alone still
