@@ -57,7 +57,7 @@ def verify_data_bytes(
     when the link map does not name a matching symbol.
     """
     from rebrew.data.layout import data_symbol_size
-    from rebrew.metadata.data import _module_visible_in_scope, target_scope
+    from rebrew.metadata.data import module_visible_in_scope, target_scope
 
     scope = target_scope(cfg)
     db = load_data_document(metadata_path)
@@ -68,7 +68,7 @@ def verify_data_bytes(
     results: list[dict[str, Any]] = []
     row_meta: list[tuple[str, int, dict[str, Any]]] = []
     for module, va, fields in iter_data_symbols(db, section=None):
-        if not fields.get("name") or not _module_visible_in_scope(module, scope):
+        if not fields.get("name") or not module_visible_in_scope(module, scope):
             continue
         name = str(fields["name"])
         size = data_symbol_size(fields, arch=getattr(cfg, "arch", "x86_32"))
@@ -124,7 +124,7 @@ def verify_data_bytes(
         resolved = {}
         by_name: dict[tuple[str, str], list[tuple[str, int, dict[str, Any]]]] = {}
         for module, va, fields in iter_data_symbols(db, section=None):
-            if not _module_visible_in_scope(module, scope):
+            if not module_visible_in_scope(module, scope):
                 continue
             name = str(fields.get("name") or "")
             by_name.setdefault((module, name), []).append((module, va, fields))
@@ -258,7 +258,7 @@ def section_symbol_bytes(
     """
     from rebrew.data.layout import data_symbol_size
     from rebrew.formats.binary_loader import load_binary
-    from rebrew.metadata.data import _module_visible_in_scope, target_scope
+    from rebrew.metadata.data import module_visible_in_scope, target_scope
 
     scope = target_scope(cfg)
     db = load_data_document(metadata_path)
@@ -271,7 +271,7 @@ def section_symbol_bytes(
             continue
         if not val.get("name"):
             continue
-        if not _module_visible_in_scope(module, scope):
+        if not module_visible_in_scope(module, scope):
             continue
         size = data_symbol_size(
             val, arch=getattr(info, "arch", "") or getattr(cfg, "arch", "x86_32")

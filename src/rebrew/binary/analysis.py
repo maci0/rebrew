@@ -617,11 +617,12 @@ def _section_index_rows(
     shares it instead of scanning every section per call.
     """
     section_at_va(info, info.text_va or 0)
-    index: tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]] | None = getattr(
-        info, "_section_index", None
-    )
-    if index is not None:
-        return index
+    published: (
+        tuple[tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]], tuple[int, int]]
+        | None
+    ) = getattr(info, "_section_index", None)
+    if published is not None:
+        return published[0]
     ordered = tuple(sorted(info.sections.values(), key=lambda s: s.va))
     return (
         tuple(s.va for s in ordered),

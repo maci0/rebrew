@@ -39,7 +39,7 @@ lazy from rebrew.data.scan import (
     scan_globals,
     verify_bss_layout,
 )
-lazy from rebrew.metadata.data import _module_visible_in_scope, load_data_metadata, target_scope
+lazy from rebrew.metadata.data import load_data_metadata, module_visible_in_scope, target_scope
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import scan_files
 lazy from rebrew.utils import TerminalTable, atomic_write_text, floor_pct, untrusted_ident
@@ -927,7 +927,7 @@ def data_status(
     scope = target_scope(cfg)
     meaningful = generated = unnamed = 0
     for (module, va), fields in rows.items():
-        if not _module_visible_in_scope(module, scope):
+        if not module_visible_in_scope(module, scope):
             continue
         name = fields.get("name", "")
         if not isinstance(name, str):

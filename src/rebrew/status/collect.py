@@ -1604,9 +1604,9 @@ def collect_status(
     from rebrew.metadata.data import (
         DATA_STATUS_DISPLACED,
         DATA_STATUS_EXACT,
-        _module_visible_in_scope,
         data_status_bucket,
         load_data_metadata,
+        module_visible_in_scope,
         target_scope,
     )
 
@@ -1617,7 +1617,7 @@ def collect_status(
     embedded: list[tuple[int, int]] = []
     scope = target_scope(cfg)
     for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
-        if not _module_visible_in_scope(module, scope):
+        if not module_visible_in_scope(module, scope):
             continue
         if (
             trusted is None
