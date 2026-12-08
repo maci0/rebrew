@@ -115,6 +115,34 @@ class TestPeChecksum:
         assert result == (folded + 0xFFFFFFFF) & 0xFFFFFFFF
         assert result <= 0xFFFFFFFF
 
+    def test_checksum_matches_scalar_sum_at_odd_lengths(self) -> None:
+        """Every lane of the NumPy word sum equals the spec's scalar sum.
+
+        The implementation pads odd lengths with a zero byte before summing
+        ``<u2`` words; a pad or dtype drift changes only odd-length images,
+        which the even-length fixtures never touch. Pins the exact value
+        against an independent scalar recomputation at odd lengths,
+        checksum field zeroed, length term on the original length.
+        """
+        from rebrew.formats.pe_headers import _pe_checksum, pe_lfanew
+
+        def scalar(data: bytes) -> int:
+            lfanew = pe_lfanew(data)
+            tmp = bytearray(data)
+            if lfanew is not None and lfanew + 0x58 + 4 <= len(tmp):
+                tmp[lfanew + 0x58 : lfanew + 0x58 + 4] = bytes(4)
+            if len(tmp) & 1:
+                tmp.append(0)
+            total = sum(int.from_bytes(tmp[i : i + 2], "little") for i in range(0, len(tmp), 2))
+            while total >> 16:
+                total = (total & 0xFFFF) + (total >> 16)
+            return ((total & 0xFFFF) + len(data)) & 0xFFFFFFFF
+
+        rng = random.Random(7)
+        for extra in range(8):
+            data = _fixture() + bytes(rng.randrange(256) for _ in range(extra))
+            assert _pe_checksum(data) == scalar(data), f"extra={extra} len={len(data)}"
+
     def test_checksum_verifies_with_pefile(self) -> None:
         """pefile recomputes the checksum independently; its verifier must
         accept the value patch_pe_headers writes."""
