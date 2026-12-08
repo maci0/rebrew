@@ -3012,19 +3012,20 @@ measurement checkpoint; tests enforce the 13600-byte budget on every host.
 
 At the current checkpoint, gzip uses 11426 of 13600 budgeted body
 bytes, leaving 2174
-(zstd has 2476, br has 3657). With the measured response headers (617 shell, 649 `/app.js`)
-the two entry responses total 12692 bytes, 1908 under the 14600-byte window,
+(zstd has 2476, br has 3657). With the measured response headers (642 shell, 674 `/app.js`, each including the `Server-Timing` line)
+the two entry responses total 12742 bytes, 1858 under the 14600-byte window,
 the preloaded bootstrap rides past it, as below. Any shell or client growth
 has to come out of that remaining space, so trim copy before adding an asset.
 `test_cold_flight_fits_the_window_against_measured_headers` is the check that
 counts the real header block, so it is the one to read when the fixed-reserve
 proxy is at its edge.
 
-Every non-entry 200 answers `Server-Timing: route;dur=<ms>`, so the browser's
+Every 200 answers `Server-Timing: route;dur=<ms>`, so the browser's
 Network panel separates the query from the transfer and a slow route shows up
-before the access log does. The entry assets omit it: their cold flight
-is budgeted to the byte, and the value is a constant there. Gate:
-`TestServerTiming`.
+before the access log does. The entry assets carry it too (~25 B each,
+charged to the measured cold flight below): a near-constant route time that
+stops being near-constant is exactly the cold-flight regression the budget
+alone would not attribute. Gate: `TestServerTiming`.
 
 The September 28 response-framing comparison measured two per-response changes. `send_response` is overridden
 to send the status line, `Date` and `X-Request-Id` only, dropping the stdlib

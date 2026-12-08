@@ -3329,10 +3329,12 @@ class TestEncodingNegotiation:
 
 
 class TestServerTiming:
-    """``Server-Timing`` reports route cost on API responses, not entry assets.
+    """``Server-Timing`` reports route cost on every 200, entry assets included.
 
     The Network panel then separates the query from the transfer, and the
-    three cold-load assets keep the header bytes their window budget pays for.
+    cold-flight header budget is checked against the real header block
+    (``test_cold_flight_fits_the_window_against_measured_headers``), so the
+    entry assets' ~25 B each is paid from measured slack, not assumed away.
     """
 
     @staticmethod
@@ -3362,10 +3364,15 @@ class TestServerTiming:
         duration = float(timing.removeprefix("route;dur="))
         assert math.isfinite(duration)
         assert duration >= 0.0
-        # The shell and the content-hashed clients are on the congestion
-        # window budget: no extra header bytes there.
+        # The shell and the content-hashed client carry it too: a route
+        # regression on the cold flight (a slow ETag read, a compression
+        # miss) must show in the Network panel instead of reading as
+        # network latency.  Their bytes are charged to the measured
+        # initial-window flight, which still fits.
         for path in ("/", APP_JS_URL):
-            assert "Server-Timing" not in self._headers(dashboard, path), path
+            entry_timing = self._headers(dashboard, path)["Server-Timing"]
+            assert entry_timing.startswith("route;dur="), path
+            assert math.isfinite(float(entry_timing.removeprefix("route;dur="))), path
 
     def test_route_duration_tracks_the_query(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch

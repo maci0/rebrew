@@ -2066,14 +2066,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         encoding: _WireEncoding | None = None
-        entry_asset = False
         if status == 200:
             # Shell HTML and the static clients are immutable for a given
             # process: serve the lazily cached zstd/br/gzip blobs instead of
             # recompressing every request.
             accept = self.headers.get("Accept-Encoding", "")
             if body is _INDEX_HTML:
-                entry_asset = True
                 body_bytes, encoding = _precompressed_static(
                     accept,
                     zstd_blob=_index_html_zstd,
@@ -2082,7 +2080,6 @@ class _Handler(BaseHTTPRequestHandler):
                     raw=_INDEX_HTML_BYTES,
                 )
             elif body is _APP_JS_WIRE:
-                entry_asset = True
                 body_bytes, encoding = _precompressed_static(
                     accept,
                     zstd_blob=_app_js_zstd,
@@ -2139,11 +2136,12 @@ class _Handler(BaseHTTPRequestHandler):
         # cannot decode it.  Errors are no-store, but Vary costs nothing on
         # a one-off body and keeps the contract uniform.
         self.send_header("Vary", "Accept-Encoding")
-        if status == 200 and not entry_asset:
+        if status == 200:
             # Route cost, so the Network panel separates the query from
-            # the transfer.  The entry assets are excluded: their cold
-            # flight is budgeted against the initial congestion window
-            # and a constant reads the same in every request.
+            # the transfer.  The entry assets carry it too: their cold
+            # flight is measured against the real header block, and a
+            # near-constant route time that stops being near-constant
+            # is the cold-flight regression signal.
             route_ms = (time.perf_counter() - route_started) * 1000.0
             # Same guard as log_request: a non-finite or backwards clock
             # step must not emit ``dur=-1``/``nan``/``inf``, which the
