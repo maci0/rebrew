@@ -1179,7 +1179,8 @@ def collect_missing_bindings(
             continue
         path = cfg.root / stored.replace("\\", "/")
         # A valid definition outside the normal source walk is not missing.
-        if path.is_file():
+        is_file = path.is_file()
+        if is_file:
             symbols = symbols_by_path.get(path)
             if symbols is None:
                 definitions = function_signatures(read_source_text(path)[0])
@@ -1196,7 +1197,7 @@ def collect_missing_bindings(
                 name=str(row.get("symbol") or row.get("name") or f"FUN_{va:08x}"),
                 size=try_parse_int(row.get("size")) or 0,
                 filename=rel_display_path(path, cfg.reversed_dir),
-                description=f"Managed source {'definition' if path.is_file() else 'file'} missing: {stored}",
+                description=f"Managed source {'definition' if is_file else 'file'} missing: {stored}",
                 command=f"rebrew test 0x{va:08x}",
                 status="EXTRACT_ERROR",
                 blocker=str(row.get("blocker") or ""),

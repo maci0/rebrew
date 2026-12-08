@@ -341,7 +341,7 @@ def get_entry(directory: Path | str | Any, va: int, module: str) -> dict[str, An
 
     """
     entry = load_metadata(directory, deepcopy=False).get((unicodedata.normalize("NFC", module), va))
-    return copy.deepcopy(entry) if entry else {}
+    return clone_plain(entry) if entry else {}
 
 
 def _require_module(module: str) -> None:

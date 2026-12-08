@@ -15,7 +15,6 @@ import threading
 from typing import TYPE_CHECKING, Any
 lazy import bisect
 lazy import contextlib
-lazy import copy
 lazy import hashlib
 lazy import os
 lazy import unicodedata
@@ -51,7 +50,7 @@ lazy from rebrew.metadata.document import (
     stamp_format,
 )
 lazy from rebrew.metadata.storage import metadata_store, metadata_write_lock
-lazy from rebrew.utils import posix_child, resolved_path
+lazy from rebrew.utils import clone_plain, posix_child, resolved_path
 
 if TYPE_CHECKING:
     from rebrew.metadata.bindings import SourceBinding
@@ -639,7 +638,7 @@ def get_data_entry(directory: Path | str | Any, va: int, module: str) -> dict[st
 
     """
     dir_path = resolve_metadata_dir(directory)
-    path = (dir_path / DATA_METADATA_FILENAME).resolve()
+    path = resolved_path(dir_path / DATA_METADATA_FILENAME)
     cached = load_metadata_doc(
         path,
         _data_metadata_cache,
@@ -649,7 +648,7 @@ def get_data_entry(directory: Path | str | Any, va: int, module: str) -> dict[st
         resolved=True,
     )
     entry = cached.get((unicodedata.normalize("NFC", module), va))
-    return copy.deepcopy(entry) if entry is not None else {}
+    return clone_plain(entry) if entry is not None else {}
 
 
 def set_data_field(
