@@ -1662,7 +1662,7 @@ def _declares_body(node: Any, specifier: str) -> bool:
         node = node.child_by_field_name("type")
         if node is None:
             return False
-    return node.type == specifier and node.child_by_field_name("body") is not None
+    return bool(node.type == specifier and node.child_by_field_name("body") is not None)
 
 
 def _top_level_names(node: Any, raw: bytes) -> set[str]:
@@ -1712,10 +1712,12 @@ def _definition_is_valid(definition: str, name: str, entry: dict[str, object]) -
     if name in parse_structs(definition):
         # parse_structs also reports nested tags: `struct A { struct B ... }`
         # must not pass as B's definition and land A's layout.
-        return _declares_body(node, "struct_specifier") and name in _top_level_names(node, raw)
+        return bool(
+            _declares_body(node, "struct_specifier") and name in _top_level_names(node, raw)
+        )
     kind = _definition_kind(entry)
     if kind == "enum":
-        return _declares_body(node, "enum_specifier")
+        return bool(_declares_body(node, "enum_specifier"))
     if kind == "typedef":
         return bool(node.type == "type_definition")
     return False
