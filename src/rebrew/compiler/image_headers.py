@@ -49,7 +49,8 @@ class ImageHeaders:
     ) -> None:
         self.temp.cleanup()
 
-    def _image_id(self, image: str, backend: str) -> str:
+    @staticmethod
+    def _image_id(image: str, backend: str) -> str:
         identity = cached_image_digest(image, runtime=backend, refresh=True)
         if not identity:
             raise ValueError(f"cannot inspect compiler image {image}: no immutable id")

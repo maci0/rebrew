@@ -279,7 +279,8 @@ class PgsqlStore:
                 connection._rebrew_present_cache = cache
         return result
 
-    def _present_uncached(self, connection: Any) -> bool:
+    @staticmethod
+    def _present_uncached(connection: Any) -> bool:
         if connection.execute("SELECT to_regclass(%s)", (_TABLE,)).fetchone()[0] is None:
             return False
         columns = connection.execute(
@@ -366,7 +367,8 @@ class PgsqlStore:
         # validated here.
         return True
 
-    def _upgrade_schema(self, connection: Any) -> None:
+    @staticmethod
+    def _upgrade_schema(connection: Any) -> None:
         """Bring a pre-CHECK table up to ``_DDL`` plus the prefix index, in place.
 
         Runs inside the caller's transaction under the first-use advisory

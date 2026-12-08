@@ -719,7 +719,7 @@ class TomlStore:
             else:
                 atomic_write_locked(self.path, content)
 
-    def provisioned(self) -> bool:
+    def provisioned(self) -> bool:  # noqa: PLR6301
         """Return true for the TOML backend, even when this collection is absent."""
         return True
 

@@ -7,7 +7,7 @@ lazy import copy
 lazy from collections.abc import Iterable
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
-lazy from typing import Any, cast
+lazy from typing import Any
 
 from rebrew.metadata.functions import (
     FUNCTION_IDENTITY_FIELDS,
@@ -83,7 +83,7 @@ def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
     counterpart = event["counterpart_va"]
     if not isinstance(counterpart, int) or isinstance(counterpart, bool) or counterpart < 0:
         raise ValueError("binding history counterpart_va must be non-negative")
-    return cast("dict[str, Any]", event)
+    return event
 
 
 def validate_binding_history(value: Any) -> list[dict[str, Any]]:

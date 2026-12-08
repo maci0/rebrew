@@ -721,7 +721,8 @@ class BinaryMatchingGA:
             link_mode=link_mode,
         )
 
-    def _lru_get(self, table: dict[str, Any], key: str) -> Any | None:
+    @staticmethod
+    def _lru_get(table: dict[str, Any], key: str) -> Any | None:
         """Return *table[key]*, refreshing LRU order.  Caller holds ``_memo_lock``."""
         if key not in table:
             return None

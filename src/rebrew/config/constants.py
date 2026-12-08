@@ -453,7 +453,8 @@ class LinkConfig:
     subsystem_version: str | None = None  # e.g. "4.0"
     timestamp: int | None = None  # seconds since epoch, hex-accepting
 
-    def _version_pair(self, label: str, ver: str | None) -> tuple[int, int] | None:
+    @staticmethod
+    def _version_pair(label: str, ver: str | None) -> tuple[int, int] | None:
         """Parse a ``"N.N"`` version string into ``(major, minor)``, or None.
 
         Warns on malformed values (``"5"``, ``"abc"``) instead of silently

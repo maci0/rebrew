@@ -52,7 +52,7 @@ import os
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 lazy from collections.abc import Iterator
 
 import pytest
@@ -230,6 +230,7 @@ def _refuse_lief_bytes() -> None:
         return
 
     class _LiefGuardFinder(importlib.abc.MetaPathFinder):
+        @override
         def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
             if fullname != "lief":
                 return None
@@ -240,9 +241,11 @@ def _refuse_lief_bytes() -> None:
             orig_loader = spec.loader
 
             class _WrappingLoader(importlib.abc.Loader):
+                @override
                 def create_module(self, s: Any) -> Any:
                     return orig_loader.create_module(s)
 
+                @override
                 def exec_module(self, module: Any) -> None:
                     orig_loader.exec_module(module)
                     _wrap_lief_module(module)
