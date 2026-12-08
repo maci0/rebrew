@@ -5,6 +5,7 @@ or standalone ``struct { ... };`` definitions.
 """
 
 import logging
+from functools import lru_cache
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 lazy from typing import Any
@@ -15,17 +16,24 @@ lazy from rebrew.utils import detect_source_encoding
 logger = logging.getLogger(__name__)
 
 
-def _definition_blocks(
-    filepath: Path, *, strict: bool = False
-) -> Iterator[tuple[frozenset[str], str]]:
-    """Yield ``(kinds, text)`` for every type block in *filepath* in AST order.
+@lru_cache(maxsize=16)
+def _type_def_query_for_lang(lang: Any) -> Any:
+    from tree_sitter import Query
 
-    *kinds* names the extractors a block belongs to: ``struct`` for
-    :func:`extract_structs_from_file`, ``typedef`` for
-    :func:`extract_type_definitions`, and ``enum`` for
-    :func:`extract_enums_from_file`.  One walk classifies every block, so a
-    caller that needs all three views does not traverse the tree three times.
-    """
+    return Query(lang, "(type_definition) @d (struct_specifier) @d (enum_specifier) @d")
+
+
+def _type_def_query() -> Any:
+    """Return a cached tree-sitter query matching type/struct/enum definitions."""
+    pair = get_ts_parser()
+    assert pair is not None
+    return _type_def_query_for_lang(pair[1])
+
+
+def _iter_definition_nodes(
+    filepath: Path, *, strict: bool = False
+) -> Iterator[tuple[frozenset[str], str, Any, bytes]]:
+    """Yield ``(kinds, text, node, code_bytes)`` for every type block in *filepath* in AST order."""
     if get_ts_parser() is None:
         return
 
@@ -43,35 +51,26 @@ def _definition_blocks(
     encoding = detect_source_encoding(code_bytes)
     tree, _ = parse_c_source(code_bytes)
 
-    def balanced(text: bytes) -> bool:
-        """True when every ``{`` in *text* is closed.
+    from tree_sitter import QueryCursor
 
-        A span the tree closed early (error recovery) is exactly what Ghidra's
-        ``parse-c-structure`` rejects, so it is not a definition to hand over:
-        half a struct is a parse failure, not a partial answer.
-        """
-        return text.count(b"{") == text.count(b"}")
+    nodes = QueryCursor(_type_def_query()).captures(tree.root_node).get("d", ())
+    if len(nodes) > 1:
+        nodes = sorted(nodes, key=lambda n: (n.start_byte, -n.end_byte))
 
-    def usable(text: bytes) -> bool:
-        """True when Ghidra's ``parse-c-structure`` can read the span verbatim.
-
-        A NUL ends the payload the plugin hands its C parser, so a span
-        carrying one truncates there and the rest of the definition never
-        arrives.
-        """
-        return b"\x00" not in text
-
-    pending = [tree.root_node]
-    while pending:
-        node = pending.pop()
-        if node.type == "type_definition":
+    prev_end = -1
+    for node in nodes:
+        if node.start_byte < prev_end:
+            continue
+        prev_end = node.end_byte
+        ntype = node.type
+        if ntype == "type_definition":
             if node.has_error:
                 continue
             text = code_bytes[node.start_byte : node.end_byte]
-            if not usable(text):
+            if b"\x00" in text:
                 continue
             has_body = b"{" in text
-            if has_body and not balanced(text):
+            if has_body and text.count(b"{") != text.count(b"}"):
                 continue
             kinds = {"typedef"}
             if has_body and b"struct" in text:
@@ -80,8 +79,8 @@ def _definition_blocks(
                 kinds.add("enum")
             # Match read_source_text: undefined CP1252 bytes → U+FFFD,
             # not UnicodeDecodeError that skips the rest of the file.
-            yield frozenset(kinds), text.decode(encoding, errors="replace")
-        elif node.type in ("struct_specifier", "enum_specifier"):
+            yield frozenset(kinds), text.decode(encoding, errors="replace"), node, code_bytes
+        else:
             if node.has_error:
                 continue
             if node.parent and node.parent.type != "type_definition":
@@ -92,12 +91,47 @@ def _definition_blocks(
                     if next_sibling and next_sibling.type == ";":
                         end_byte = next_sibling.end_byte
                     span = code_bytes[node.start_byte : end_byte]
-                    if not balanced(span) or not usable(span):
+                    if span.count(b"{") != span.count(b"}") or b"\x00" in span:
                         continue
-                    kinds = {"struct", "typedef"} if node.type == "struct_specifier" else {"enum"}
-                    yield frozenset(kinds), span.decode(encoding, errors="replace")
-        else:
-            pending.extend(reversed(node.children))
+                    kinds = {"struct", "typedef"} if ntype == "struct_specifier" else {"enum"}
+                    yield (
+                        frozenset(kinds),
+                        span.decode(encoding, errors="replace"),
+                        node,
+                        code_bytes,
+                    )
+
+
+def _definition_blocks(
+    filepath: Path, *, strict: bool = False
+) -> Iterator[tuple[frozenset[str], str]]:
+    """Yield ``(kinds, text)`` for every type block in *filepath* in AST order.
+
+    *kinds* names the extractors a block belongs to: ``struct`` for
+    :func:`extract_structs_from_file`, ``typedef`` for
+    :func:`extract_type_definitions`, and ``enum`` for
+    :func:`extract_enums_from_file`.  One walk classifies every block, so a
+    caller that needs all three views does not traverse the tree three times.
+    """
+    for kinds, text, _node, _code_bytes in _iter_definition_nodes(filepath, strict=strict):
+        yield kinds, text
+
+
+def extract_named_structs_from_file(filepath: Path, *, strict: bool = False) -> dict[str, str]:
+    """Map typedef-struct names in *filepath* to their raw definition text in one parse."""
+    from rebrew.c_syntax.parser import node_text
+
+    out: dict[str, str] = {}
+    for kinds, definition, node, code_bytes in _iter_definition_nodes(filepath, strict=strict):
+        if "struct" not in kinds or node.type != "type_definition":
+            continue
+        specifier = node.child_by_field_name("type")
+        if specifier is None or specifier.type != "struct_specifier":
+            continue
+        for declarator in node.children_by_field_name("declarator"):
+            if declarator.type == "type_identifier":
+                out[node_text(declarator, code_bytes)] = definition
+    return out
 
 
 def _iter_definitions(
@@ -203,11 +237,18 @@ def replace_type_definition(source: str, name: str, definition: str) -> str:
     if candidate is None or not named(candidate, new_raw):
         raise ValueError(f"replacement does not define {name!r}")
     tree, raw = parse_c_source(source)
+    from tree_sitter import QueryCursor
+
     matches: list[tuple[int, int]] = []
-    pending = [tree.root_node]
-    while pending:
-        node = pending.pop()
+    nodes = QueryCursor(_type_def_query()).captures(tree.root_node).get("d", ())
+    if len(nodes) > 1:
+        nodes = sorted(nodes, key=lambda n: (n.start_byte, -n.end_byte))
+    prev_end = -1
+    for node in nodes:
+        if node.start_byte < prev_end:
+            continue
         if named(node, raw):
+            prev_end = node.end_byte
             end = node.end_byte
             if (
                 node.type != "type_definition"
@@ -216,8 +257,6 @@ def replace_type_definition(source: str, name: str, definition: str) -> str:
             ):
                 end = node.next_sibling.end_byte
             matches.append((int(node.start_byte), int(end)))
-        else:
-            pending.extend(reversed(node.children))
     if len(matches) != 1:
         raise ValueError(f"expected one definition of {name!r}, found {len(matches)}")
     start, end = matches[0]

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Any
 lazy from collections import Counter
 
 lazy from rebrew.c_syntax.parser import (
     find_declarator_identifier,
     find_function_name_in_node,
-    iter_c_nodes,
     mask_msvc_syntax,
     node_text,
     parse_c_source,
@@ -41,6 +41,23 @@ def _import_slot(node: Any, raw: bytes) -> int | None:
     return _number(node, raw) if dereferences == 1 else None
 
 
+@lru_cache(maxsize=16)
+def _operand_queries(language: Any) -> tuple[Any, Any, Any, Any, Any]:
+    """Return cached tree-sitter queries for operand and raw-string site scans."""
+    from tree_sitter import Query
+
+    return (
+        Query(language, "(function_definition) @f"),
+        Query(language, "[(parameter_declaration) (declaration)] @d"),
+        Query(language, "(call_expression) @c"),
+        Query(language, "(number_literal) @n"),
+        Query(
+            language,
+            "(cast_expression type: (_ declarator: (abstract_pointer_declarator)) value: (number_literal)) @c",
+        ),
+    )
+
+
 def rewrite_code_operands(
     text: str,
     targets: dict[str, dict[int, str]],
@@ -49,16 +66,26 @@ def rewrite_code_operands(
     skipped: set[str],
 ) -> tuple[str, list[dict[str, Any]]]:
     """Rewrite only eligible AST sites in uniquely identified function bodies."""
+    if not targets:
+        return text, []
+    from tree_sitter import QueryCursor
+
     tree, masked = parse_c_source(mask_msvc_syntax(text))
+    fn_q, decl_q, call_q, num_q, _ = _operand_queries(tree.language)
+    fn_nodes = QueryCursor(fn_q).captures(tree.root_node).get("f", ())
+    if len(fn_nodes) > 1:
+        fn_nodes = sorted(fn_nodes, key=lambda n: (n.start_byte, -n.end_byte))
     definitions = [
         (find_function_name_in_node(declarator, masked), node)
-        for node in iter_c_nodes(tree.root_node)
-        if node.type == "function_definition"
-        and (declarator := node.child_by_field_name("declarator"))
+        for node in fn_nodes
+        if (declarator := node.child_by_field_name("declarator"))
     ]
     counts = Counter(name for name, _ in definitions)
     edits: list[tuple[int, int, str]] = []
     report = []
+    decl_cursor = QueryCursor(decl_q)
+    site_cursor = QueryCursor(call_q if imports else num_q)
+    site_key = "c" if imports else "n"
     for name, definition in definitions:
         if not name or name in skipped or counts[name] != 1 or name not in targets:
             continue
@@ -67,17 +94,19 @@ def rewrite_code_operands(
             continue
         declared_locally = {
             find_declarator_identifier(declarator, masked)
-            for node in iter_c_nodes(definition)
-            if node.type in {"parameter_declaration", "declaration"}
+            for node in decl_cursor.captures(definition).get("d", ())
             for declarator in node.children_by_field_name("declarator")
         }
-        for node in iter_c_nodes(body):
-            if imports and node.type == "call_expression":
+        site_nodes = site_cursor.captures(body).get(site_key, ())
+        if len(site_nodes) > 1:
+            site_nodes = sorted(site_nodes, key=lambda n: (n.start_byte, -n.end_byte))
+        for node in site_nodes:
+            if imports:
                 designator = node.child_by_field_name("function")
                 address = _import_slot(designator, masked)
                 region = designator
                 cast = ""
-            elif not imports and node.type == "number_literal":
+            else:
                 parent = node.parent
                 if parent is None or parent.type not in {"argument_list", "cast_expression"}:
                     continue
@@ -86,10 +115,8 @@ def rewrite_code_operands(
                 address = _number(node, masked)
                 region = node
                 cast = "(int) " if parent.type == "argument_list" else ""
-            else:
-                continue
             symbol = targets[name].get(address) if address is not None else None
-            if symbol is None or symbol in declared_locally:
+            if symbol is None or region is None or symbol in declared_locally:
                 continue
             expression = f"{cast}{symbol}"
             edits.append((region.start_byte, region.end_byte, expression))
@@ -123,17 +150,27 @@ def _apply(text: str, edits: list[tuple[int, int, str]]) -> str:
 
 def raw_string_sites(text: str) -> list[tuple[int, int, int]]:
     """Find character/void pointer casts of integer addresses inside function bodies."""
+    if "*" not in text or "(" not in text:
+        return []
+    from tree_sitter import QueryCursor
+
     tree, raw = parse_c_source(mask_msvc_syntax(text))
+    fn_q, _decl_q, _call_q, _num_q, cast_q = _operand_queries(tree.language)
+    fn_nodes = QueryCursor(fn_q).captures(tree.root_node).get("f", ())
+    if len(fn_nodes) > 1:
+        fn_nodes = sorted(fn_nodes, key=lambda n: (n.start_byte, -n.end_byte))
+    cast_cursor = QueryCursor(cast_q)
     sites = []
-    for definition in iter_c_nodes(tree.root_node):
-        if definition.type != "function_definition" or definition.has_error:
+    for definition in fn_nodes:
+        if definition.has_error:
             continue
         body = definition.child_by_field_name("body")
-        if body is None:
+        if body is None or raw.find(b"*", body.start_byte, body.end_byte) < 0:
             continue
-        for node in iter_c_nodes(body):
-            if node.type != "cast_expression":
-                continue
+        casts = cast_cursor.captures(body).get("c", ())
+        if len(casts) > 1:
+            casts = sorted(casts, key=lambda n: n.start_byte)
+        for node in casts:
             kind = node.child_by_field_name("type")
             value = _number(node.child_by_field_name("value"), raw)
             if kind is None or value is None:

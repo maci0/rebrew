@@ -16,26 +16,11 @@ place between functions.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 lazy import struct
 lazy from collections.abc import Iterator
 
-# Each vtordisp function begins with `sub ecx, <byte>`.
-_VTOR_START_RE = re.compile(rb"\x2b\x49")
-
-# n.b. These regexes use positive lookahead to support overlapping matches —
-# checking only spots where `2B 49` occurs is faster than scanning the whole
-# code section for each shape.
-
-# vtordisp{byte, 0} -- 8 bytes
-_VTOR_RE = re.compile(rb"(?=\x2b\x49(.)\xe9(.{4}))", flags=re.S)
-
-# vtordisp{byte, dword} -- 14 bytes
-_VTOR_ADD_RE = re.compile(rb"(?=\x2b\x49(.)\x81\xc1(.{4})\xe9(.{4}))", flags=re.S)
-
-# vtordisp{byte, byte} - 11 bytes
-_VTOR_SUB_RE = re.compile(rb"(?=\x2b\x49(.)\x83\xe9(.)\xe9(.{4}))", flags=re.S)
+_VTOR_PREFIX = b"\x2b\x49"
 
 
 @dataclass(frozen=True)
@@ -56,31 +41,35 @@ class VtordispFunction:
 
 def find_vtordisps(code: bytes, base_addr: int = 0) -> Iterator[VtordispFunction]:
     """Yield every vtordisp thunk in *code* (``base_addr`` + offset = VA)."""
-    for start_match in _VTOR_START_RE.finditer(code):
-        start = start_match.start()
-        view = memoryview(code)[start:]
-        addr = base_addr + start
-
-        # (disp, addend, size, regex) checked in the same order as reccmp:
-        # the 14-byte shape must be tested before the 8-byte one or its
-        # prefix would match first.
-        for regex, unpackers, size, addend_of in (
-            (_VTOR_ADD_RE, ("<b", "<i", "<i"), 14, lambda g: g[1]),
-            (_VTOR_SUB_RE, ("<b", "<b", "<i"), 11, lambda g: -g[1]),
-            (_VTOR_RE, ("<b", "<i"), 8, lambda _g: 0),
-        ):
-            m = regex.match(view)
-            if m is None:
-                continue
-            groups = [
-                struct.unpack(fmt, bytes(m.group(i + 1)))[0] for i, fmt in enumerate(unpackers)
-            ]
-            jmp_rel = groups[-1]
-            yield VtordispFunction(
-                addr=addr,
-                disp=groups[0],
-                addend=addend_of(groups),
-                func_addr=addr + size + jmp_rel,
-                size=size,
-            )
+    n = len(code)
+    if n < 8:
+        return
+    unpack_add = struct.Struct("<b2xi1xi").unpack_from
+    unpack_sub = struct.Struct("<b2xb1xi").unpack_from
+    unpack_plain = struct.Struct("<b1xi").unpack_from
+    find = code.find
+    pos = 0
+    while (start := find(_VTOR_PREFIX, pos)) >= 0:
+        pos = start + 2
+        if start + 8 > n:
             break
+        b3 = code[start + 3]
+        # Checked in the same order as reccmp: the 14-byte shape before the 8-byte one.
+        if b3 == 0x81 and start + 14 <= n and code[start + 4] == 0xC1 and code[start + 9] == 0xE9:
+            disp, addend, jmp_rel = unpack_add(code, start + 2)
+            addr = base_addr + start
+            yield VtordispFunction(
+                addr=addr, disp=disp, addend=addend, func_addr=addr + 14 + jmp_rel, size=14
+            )
+        elif b3 == 0x83 and start + 11 <= n and code[start + 4] == 0xE9 and code[start + 6] == 0xE9:
+            disp, sub_imm, jmp_rel = unpack_sub(code, start + 2)
+            addr = base_addr + start
+            yield VtordispFunction(
+                addr=addr, disp=disp, addend=-sub_imm, func_addr=addr + 11 + jmp_rel, size=11
+            )
+        elif b3 == 0xE9:
+            disp, jmp_rel = unpack_plain(code, start + 2)
+            addr = base_addr + start
+            yield VtordispFunction(
+                addr=addr, disp=disp, addend=0, func_addr=addr + 8 + jmp_rel, size=8
+            )

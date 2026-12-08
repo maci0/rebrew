@@ -8,6 +8,7 @@ spellings it cannot size. Pure logic, no I/O.
 """
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 lazy import re
 lazy from collections.abc import Generator
 lazy from typing import Any
@@ -109,7 +110,7 @@ def type_size(
         return _PRIMITIVE_SIZES[text]
     # ``T (*)[N]`` is one pointer. The bracket is the array it addresses,
     # not a dimension of this object. ``T *[N]`` has no ``(*)``.
-    if _is_pointer_to_array(text):
+    if "(" in text and "[" in text and "*" in text and _is_pointer_to_array(text):
         return pointer_width
     if "[" in text or "(*" in text:
         from rebrew.c_syntax.parser import abstract_pointer_array_dimensions, array_type_shape
@@ -373,6 +374,37 @@ def _packing_after(text: str, current: int, stack: list[tuple[str, int]]) -> int
     return number if number is not None else current
 
 
+_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
+
+
+@lru_cache(maxsize=16)
+def _struct_queries(language: Any) -> tuple[Any, Any]:
+    """Return cached tree-sitter queries for struct specifiers with/without pack pragmas."""
+    from tree_sitter import Query
+
+    return (
+        Query(language, "(struct_specifier) @n"),
+        Query(language, "[(struct_specifier) (preproc_call)] @n"),
+    )
+
+
+def _extract_struct_fields(body: Any, source: bytes) -> tuple[list[tuple[str, str]], bool]:
+    """Extract parseable ``(field_name, spelling)`` pairs from a struct body once."""
+    fields: list[tuple[str, str]] = []
+    for decl in body.children:
+        dtype = decl.type
+        if dtype.startswith("preproc_") or dtype == "ERROR":
+            # Raw source has no selected target branch; subsequent offsets are unknown.
+            return fields, False
+        if dtype != "field_declaration":
+            continue
+        parsed = _parse_field(decl, source)
+        if parsed is None:
+            return fields, False
+        fields.append(parsed)
+    return fields, True
+
+
 def parse_structs(
     source_text: str,
     *,
@@ -396,83 +428,101 @@ def parse_structs(
     """
     if "struct" not in source_text:
         return {}
+    from tree_sitter import QueryCursor
+
     from rebrew.c_syntax.parser import parse_c_source
 
     tree, source = parse_c_source(source_text)
+    struct_only_q, struct_pack_q = _struct_queries(tree.language)
+    use_pack = not packed and "pack" in source_text
+    nodes = (
+        QueryCursor(struct_pack_q if use_pack else struct_only_q)
+        .captures(tree.root_node)
+        .get("n", ())
+    )
+    if len(nodes) > 1:
+        nodes = sorted(nodes, key=lambda n: (n.start_byte, -n.end_byte))
+
     bodies: dict[str, tuple[Any, int]] = {}
     packing = 8
     pack_stack: list[tuple[str, int]] = []
-
-    def collect(node: Any) -> Generator[Any]:
-        nonlocal packing
+    for node in nodes:
         if node.type == "preproc_call":
             packing = _packing_after(_field_text(node, source), packing, pack_stack)
-        if node.type == "struct_specifier":
-            body = next((c for c in node.children if c.type == "field_declaration_list"), None)
-            if body is not None:
-                parent = node.parent
-                name = ""
-                if parent is not None and parent.type == "type_definition":
-                    name = next(
-                        (
-                            _field_text(c, source)
-                            for c in parent.children
-                            if c.type == "type_identifier"
-                        ),
-                        "",
-                    )
-                if not name:
-                    name = _struct_name(node, source)
-                if name:
-                    bodies.setdefault(name, (body, 1 if packed else packing))
-        yield from node.children
-
-    walk_tree(tree.root_node, collect)
+            continue
+        body = next((c for c in node.children if c.type == "field_declaration_list"), None)
+        if body is None:
+            continue
+        parent = node.parent
+        name = ""
+        if parent is not None and parent.type == "type_definition":
+            name = next(
+                (_field_text(c, source) for c in parent.children if c.type == "type_identifier"),
+                "",
+            )
+        if not name:
+            name = _struct_name(node, source)
+        if name:
+            bodies.setdefault(name, (body, 1 if packed else packing))
     if not bodies:
         return {}
 
-    def signature(defs: dict[str, StructDef]) -> dict[str, tuple[int, bool, int, tuple[Any, ...]]]:
-        return {n: (d.size, d.complete, d.alignment, tuple(d.fields)) for n, d in defs.items()}
+    parsed_bodies: dict[str, tuple[list[tuple[str, str]], bool, int]] = {}
+    dependents: dict[str, set[str]] = {}
+    body_names = set(bodies)
+    find_idents = _IDENT_RE.findall
+    for name, (body, pack) in bodies.items():
+        raw_fields, raw_complete = _extract_struct_fields(body, source)
+        parsed_bodies[name] = (raw_fields, raw_complete, pack)
+        for _fname, spelling in raw_fields:
+            for token in find_idents(spelling):
+                if token in body_names:
+                    dependents.setdefault(token, set()).add(name)
 
     structs: dict[str, StructDef] = {}
+    dirty: set[str] = set(bodies)
     for _ in range(len(bodies) + 1):
-        updated = {
-            name: _build_struct(name, body, source, structs, pack, pointer_width=pointer_width)
-            for name, (body, pack) in bodies.items()
-        }
-        if signature(updated) == signature(structs):
-            structs = updated
+        if not dirty:
             break
-        structs = updated
+        changed: list[str] = []
+        next_updates: dict[str, StructDef] = {}
+        for name in dirty:
+            raw_fields, raw_complete, pack = parsed_bodies[name]
+            built = _build_struct_from_fields(
+                name, raw_fields, raw_complete, structs, pack, pointer_width=pointer_width
+            )
+            prev = structs.get(name)
+            if (
+                prev is None
+                or prev.size != built.size
+                or prev.complete != built.complete
+                or prev.alignment != built.alignment
+                or prev.fields != built.fields
+            ):
+                changed.append(name)
+            next_updates[name] = built
+        structs.update(next_updates)
+        if not changed:
+            break
+        dirty = {dep for src_name in changed for dep in dependents.get(src_name, ())}
     return structs
 
 
-def _build_struct(
+def _build_struct_from_fields(
     name: str,
-    body: Any,
-    source: bytes,
+    raw_fields: list[tuple[str, str]],
+    raw_complete: bool,
     known: dict[str, StructDef],
     pack: int,
     *,
     pointer_width: int = 4,
 ) -> StructDef:
-    """Lay out one struct_specifier body under its active packing cap."""
+    """Lay out one struct's pre-extracted fields under its active packing cap."""
     fields: list[tuple[str, str, int]] = []
     offset = 0
     max_align = 1
-    complete = True
-    for decl in body.children:
-        if decl.type.startswith("preproc_") or decl.type == "ERROR":
-            # Raw source has no selected target branch; subsequent offsets are unknown.
-            complete = False
-            break
-        if decl.type != "field_declaration":
-            continue
-        parsed = _parse_field(decl, source)
-        if parsed is None:
-            complete = False
-            break
-        field_name, spelling = parsed
+    complete = raw_complete
+    for field_name, spelling in raw_fields:
         size = type_size(spelling, known, pointer_width=pointer_width)
         if size is None:
             complete = False
@@ -491,6 +541,22 @@ def _build_struct(
     )
 
 
+def _build_struct(
+    name: str,
+    body: Any,
+    source: bytes,
+    known: dict[str, StructDef],
+    pack: int,
+    *,
+    pointer_width: int = 4,
+) -> StructDef:
+    """Lay out one struct_specifier body under its active packing cap."""
+    raw_fields, raw_complete = _extract_struct_fields(body, source)
+    return _build_struct_from_fields(
+        name, raw_fields, raw_complete, known, pack, pointer_width=pointer_width
+    )
+
+
 def _field_align(
     spelling: str,
     size: int,
@@ -506,14 +572,15 @@ def _field_align(
     text = " ".join(spelling.split())
     while text.startswith(("const ", "volatile ")):
         text = text.split(None, 1)[1].strip()
-    # A pointer to an array aligns as a pointer. The ``]`` is the pointee.
-    if _is_pointer_to_array(text):
-        return pointer_width
-    # The elements of ``T (*[N])`` and ``T (*[N])[M]`` align as pointers.
-    from rebrew.c_syntax.parser import abstract_pointer_array_dimensions
+    if "(" in text and "[" in text and "*" in text:
+        # A pointer to an array aligns as a pointer. The ``]`` is the pointee.
+        if _is_pointer_to_array(text):
+            return pointer_width
+        # The elements of ``T (*[N])`` and ``T (*[N])[M]`` align as pointers.
+        from rebrew.c_syntax.parser import abstract_pointer_array_dimensions
 
-    if abstract_pointer_array_dimensions(text):
-        return pointer_width
+        if abstract_pointer_array_dimensions(text):
+            return pointer_width
     if text.endswith("]"):
         base, _, _count = text[:-1].rpartition("[")
         base = base.strip()

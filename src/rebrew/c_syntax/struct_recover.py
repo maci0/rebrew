@@ -360,6 +360,11 @@ def _parse_offset_literal(text: str) -> int | None:
     return value if value >= 0 else None
 
 
+@lru_cache(maxsize=16)
+def _decl_query(language: Language) -> Query:
+    return Query(language, "[(declaration) (parameter_declaration)] @d")
+
+
 def pointer_element_widths(text: str) -> dict[str, int]:
     """Map pointer variables to their element width when the declared base
     type is a primitive (``short *a0`` → 2, ``char *s`` → 1).
@@ -369,17 +374,18 @@ def pointer_element_widths(text: str) -> dict[str, int]:
     ``a0 + N`` is N elements, not N bytes.  ``rebrew.c_syntax.name_decomp``
     uses this to rewrite array-index accesses and pointer arithmetic.
     """
+    if "*" not in text:
+        return {}
     tree, data = parse_c_source(mask_msvc_syntax(text))
+    nodes = QueryCursor(_decl_query(tree.language)).captures(tree.root_node).get("d", ())
+    if len(nodes) > 1:
+        nodes = sorted(nodes, key=lambda n: (n.start_byte, -n.end_byte))
     out: dict[str, int] = {}
-    stack = [tree.root_node]
-    while stack:
-        node = stack.pop()
-        if node.type in ("declaration", "parameter_declaration"):
-            for base, var in _single_pointer_decl_vars(node, data):
-                w = _declared_width(base)
-                if w is not None:
-                    out[var] = w
-        stack.extend(reversed(node.named_children))
+    for node in nodes:
+        for base, var in _single_pointer_decl_vars(node, data):
+            w = _declared_width(base)
+            if w is not None:
+                out[var] = w
     return out
 
 
@@ -793,25 +799,14 @@ def _field_line(offset: int, width: int) -> str:
 
 def existing_structs(sources: list[Path]) -> dict[str, str]:
     """Map existing struct name → raw definition text across *sources*."""
-    from rebrew.c_syntax.struct_parser import extract_structs_from_file
+    from rebrew.c_syntax.struct_parser import extract_named_structs_from_file
 
     out: dict[str, str] = {}
     for src in sources:
         try:
-            definitions = list(extract_structs_from_file(src, strict=True))
+            out.update(extract_named_structs_from_file(src, strict=True))
         except OSError as exc:
             raise ValueError(f"cannot read struct source {src}: {exc}") from exc
-        for definition in definitions:
-            tree, raw = parse_c_source(definition)
-            for node in tree.root_node.named_children:
-                if node.type != "type_definition" or node.has_error:
-                    continue
-                specifier = node.child_by_field_name("type")
-                if specifier is None or specifier.type != "struct_specifier":
-                    continue
-                for declarator in node.children_by_field_name("declarator"):
-                    if declarator.type == "type_identifier":
-                        out[node_text(declarator, raw)] = definition
     return out
 
 

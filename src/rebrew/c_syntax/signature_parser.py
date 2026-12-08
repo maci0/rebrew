@@ -11,6 +11,7 @@ qualifiers, and function-pointer parameters are stripped or simplified.
 
 import logging
 import re
+from functools import lru_cache
 lazy import unicodedata
 lazy from collections.abc import Generator, Iterator
 lazy from pathlib import Path
@@ -99,16 +100,20 @@ def _normalize_signature(sig: str) -> str:
     """Strip syntax that Ghidra's CParser does not accept (MSVC extensions, const/volatile, function pointers)."""
     from rebrew.c_syntax.parser import mask_msvc_syntax, node_text
 
-    sig = unicodedata.normalize("NFC", sig)
-    sig = sig.replace("\r", "")
+    if not sig.isascii():
+        sig = unicodedata.normalize("NFC", sig)
+    if "\r" in sig:
+        sig = sig.replace("\r", "")
     # Mask MSVC calling conventions / __declspec and project RBW_* macros with
     # same-length spaces before parsing so byte offsets and newlines stay aligned
     # (preserving newlines ensures ``//`` comments do not swallow subsequent code).
     masked = mask_msvc_syntax(sig)
-    masked = _RBW_RE.sub(lambda m: _NON_NEWLINE_RE.sub(" ", m.group(0)), masked)
+    if "RBW_" in masked:
+        masked = _RBW_RE.sub(lambda m: _NON_NEWLINE_RE.sub(" ", m.group(0)), masked)
 
     probe = masked.rstrip("; \n\t") + ";"
-    if get_ts_parser() is not None:
+    needs_ast = "//" in masked or "const" in masked or "volatile" in masked or masked.count("(") > 1
+    if needs_ast and get_ts_parser() is not None:
         tree, data = parse_c_source(probe)
         edits: list[tuple[int, int, str]] = []
         stack = [tree.root_node]
@@ -148,12 +153,29 @@ def _normalize_signature(sig: str) -> str:
             masked = b"".join(parts).decode("utf-8", errors="surrogateescape")
         else:
             masked = probe
+    else:
+        masked = probe
 
     masked = masked.replace("\n", " ")
-    sig = _PTR_NOSPACE_RE.sub(r"\1 *", masked)
+    sig = _PTR_NOSPACE_RE.sub(r"\1 *", masked) if "*" in masked else masked
     sig = sig.rstrip("; ")
-    sig = _MULTI_SPACE_RE.sub(" ", sig)
+    if "  " in sig:
+        sig = _MULTI_SPACE_RE.sub(" ", sig)
     return sig.strip()
+
+
+@lru_cache(maxsize=16)
+def _sig_queries_for_lang(lang: Any) -> tuple[Any, Any]:
+    from tree_sitter import Query
+
+    return Query(lang, "(function_definition) @f"), Query(lang, "(declaration) @d")
+
+
+def _sig_queries() -> tuple[Any, Any]:
+    """Return cached tree-sitter queries for function definitions and declarations."""
+    pair = get_ts_parser()
+    assert pair is not None
+    return _sig_queries_for_lang(pair[1])
 
 
 def _parse_source(filepath: Path) -> tuple[bytes, str, Any] | None:
@@ -175,24 +197,28 @@ def _parse_source(filepath: Path) -> tuple[bytes, str, Any] | None:
         return None
     encoding = detect_source_encoding(code_bytes)
     masked_str = mask_msvc_syntax(code_bytes.decode("utf-8", errors="surrogateescape"))
-    masked_str = _RBW_RE.sub(lambda m: _NON_NEWLINE_RE.sub(" ", m.group(0)), masked_str)
+    if "RBW_" in masked_str:
+        masked_str = _RBW_RE.sub(lambda m: _NON_NEWLINE_RE.sub(" ", m.group(0)), masked_str)
     tree, _ = parse_c_source(masked_str)
     return code_bytes, encoding, tree.root_node
 
 
 def _signatures_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[tuple[str, str]]:
     """Yield function-definition signatures from one ``_parse_source`` result."""
+    from tree_sitter import QueryCursor
+
     code_bytes, encoding, root = parsed
+    fn_query, _ = _sig_queries()
 
     def get_function_name(node: Any) -> Generator[Any, str | None, str | None]:
         if node.type == "function_declarator":
             for child in node.children:
                 if child.type == "identifier":
-                    return unicodedata.normalize(
-                        "NFC",
-                        code_bytes[child.start_byte : child.end_byte].decode(
-                            encoding, errors="replace"
-                        ),
+                    raw_name = code_bytes[child.start_byte : child.end_byte].decode(
+                        encoding, errors="replace"
+                    )
+                    return (
+                        raw_name if raw_name.isascii() else unicodedata.normalize("NFC", raw_name)
                     )
                 res = yield child
                 if res:
@@ -204,34 +230,35 @@ def _signatures_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[tuple[st
                     return res
         return None
 
-    # A stack in document order, not a recursion: a tree is one level per operator or declarator.
-    pending = [root]
-    while pending:
-        node = pending.pop()
-        if node.type == "function_definition":
-            compound_stmt = None
-            decl_node = None
+    nodes = QueryCursor(fn_query).captures(root).get("f", ())
+    if len(nodes) > 1:
+        nodes = sorted(nodes, key=lambda n: (n.start_byte, -n.end_byte))
+    prev_end = -1
+    for node in nodes:
+        if node.start_byte < prev_end:
+            continue
+        prev_end = node.end_byte
+        compound_stmt = None
+        decl_node = None
 
-            for child in node.children:
-                if child.type == "compound_statement":
-                    compound_stmt = child
-                elif child.type in ("function_declarator", "pointer_declarator", "declaration"):
-                    decl_node = child
+        for child in node.children:
+            if child.type == "compound_statement":
+                compound_stmt = child
+            elif child.type in ("function_declarator", "pointer_declarator", "declaration"):
+                decl_node = child
 
-            if not decl_node:
-                decl_node = node
+        if not decl_node:
+            decl_node = node
 
-            if compound_stmt:
-                sig_bytes = code_bytes[node.start_byte : compound_stmt.start_byte].strip()
-                # Match read_source_text: CP1252 holes (0x81/…) become U+FFFD
-                # instead of raising and dropping the whole file's signatures.
-                sig_str = sig_bytes.decode(encoding, errors="replace")
+        if compound_stmt:
+            sig_bytes = code_bytes[node.start_byte : compound_stmt.start_byte].strip()
+            # Match read_source_text: CP1252 holes (0x81/…) become U+FFFD
+            # instead of raising and dropping the whole file's signatures.
+            sig_str = sig_bytes.decode(encoding, errors="replace")
 
-                name = walk_tree(decl_node, get_function_name)
-                if name:
-                    yield name, _normalize_signature(sig_str)
-        else:
-            pending.extend(reversed(node.children))
+            name = walk_tree(decl_node, get_function_name)
+            if name:
+                yield name, _normalize_signature(sig_str)
 
 
 def extract_function_signatures(filepath: Path) -> Iterator[tuple[str, str]]:
@@ -248,7 +275,10 @@ def extract_function_signatures(filepath: Path) -> Iterator[tuple[str, str]]:
 
 def _prototypes_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[str]:
     """Yield prototype signatures from one ``_parse_source`` result."""
+    from tree_sitter import QueryCursor
+
     code_bytes, encoding, root = parsed
+    _, decl_query = _sig_queries()
 
     def _is_plain_prototype(node: Any) -> bool:
         """True when *node* is a declaration with a plain function
@@ -289,17 +319,17 @@ def _prototypes_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[str]:
 
         return walk_tree(node, chain)
 
-    pending = [root]
-    while pending:
-        node = pending.pop()
-        if node.type == "declaration" and _is_plain_prototype(node):
+    nodes = QueryCursor(decl_query).captures(root).get("d", ())
+    if len(nodes) > 1:
+        nodes = sorted(nodes, key=lambda n: (n.start_byte, -n.end_byte))
+    for node in nodes:
+        if _is_plain_prototype(node):
             text = (
                 code_bytes[node.start_byte : node.end_byte]
                 .decode(encoding, errors="replace")
                 .strip()
             )
             yield _normalize_signature(text)
-        pending.extend(reversed(getattr(node, "children", [])))
 
 
 def extract_function_prototypes(filepath: Path) -> Iterator[str]:

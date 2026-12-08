@@ -33,8 +33,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
-lazy from collections.abc import Generator
 lazy from pathlib import Path
 
 import typer
@@ -242,7 +242,22 @@ def _parse_cast_index_subscript(sub_node: Any, data: bytes) -> tuple[str, str, i
     return cast_info[0], node_text(val, data), index
 
 
-def _pointer_vars(text: str) -> set[str]:
+@lru_cache(maxsize=16)
+def _name_decomp_queries(language: Any) -> tuple[Any, Any]:
+    """Return cached tree-sitter queries for pointer evidence and simple assignments."""
+    from tree_sitter import Query
+
+    return (
+        Query(
+            language,
+            "[(declaration) (parameter_declaration) (cast_expression) "
+            "(subscript_expression) (field_expression)] @p",
+        ),
+        Query(language, "(assignment_expression) @a"),
+    )
+
+
+def _pointer_vars(text: str, *, parsed: tuple[Any, bytes] | None = None) -> set[str]:
     """Vars with evidence of being a pointer: ``T *var`` decls/params,
     ``(T *)var`` casts, ``*(T *)(var + N)`` / ``*(T *)&var + N`` cast-derefs,
     ``*(T *)&var[i]`` derefs, ``var->field``, or ``var[i]`` index uses.
@@ -251,16 +266,26 @@ def _pointer_vars(text: str) -> set[str]:
     ``var + N`` arithmetic has no such evidence and a bare ``var + N`` on it
     is integer math, not a member access.
     """
+    from tree_sitter import QueryCursor
+
     from rebrew.c_syntax.parser import mask_msvc_syntax, node_operator, node_text, parse_c_source
 
-    tree, data = parse_c_source(mask_msvc_syntax(text))
+    tree, data = parsed if parsed is not None else parse_c_source(mask_msvc_syntax(text))
+    root = tree.root_node
+    if not root.has_error:
+        ptr_q, _ = _name_decomp_queries(tree.language)
+        nodes: Any = QueryCursor(ptr_q).captures(root).get("p", ())
+    else:
+        nodes = []
+        stack = [root]
+        while stack:
+            n = stack.pop()
+            if n.type not in ("comment", "string_literal", "char_literal"):
+                nodes.append(n)
+                stack.extend(reversed(n.named_children))
     out: set[str] = set()
-    stack = [tree.root_node]
-    while stack:
-        node = stack.pop()
+    for node in nodes:
         kind = node.type
-        if kind in ("comment", "string_literal", "char_literal"):
-            continue
         if kind in ("declaration", "parameter_declaration"):
             for decl in node.children_by_field_name("declarator"):
                 if decl.type == "init_declarator":
@@ -320,7 +345,6 @@ def _pointer_vars(text: str) -> set[str]:
             arg = unwrap_parens(node.child_by_field_name("argument"))
             if arg is not None and arg.type == "identifier":
                 out.add(node_text(arg, data))
-        stack.extend(reversed(node.named_children))
     return out
 
 
@@ -404,26 +428,32 @@ def apply_known_names(
     (``a0 + 0x10`` where ``a0`` is never dereferenced as a pointer) is left
     alone, since a bare ``var + N`` is address arithmetic on an unknown base.
     """
+    if not definitions:
+        return NamingResult(code=text, applied=[])
+    layouts = struct_definitions_to_layouts(definitions, pointer_width=pointer_width)
+    if not layouts:
+        return NamingResult(code=text, applied=[])
+
+    from tree_sitter import QueryCursor
+
     from rebrew.c_syntax.parser import (
         mask_msvc_syntax,
         node_operator,
         node_text,
         parse_c_source,
-        walk_tree,
     )
     from rebrew.c_syntax.types import rewrite_param_type
 
-    layouts = struct_definitions_to_layouts(definitions, pointer_width=pointer_width)
+    masked = mask_msvc_syntax(text)
+    tree, masked_bytes = parse_c_source(masked)
     elem_widths = pointer_element_widths(text)
-    pointer_vars = _pointer_vars(text)
+    pointer_vars = _pointer_vars(text, parsed=(tree, masked_bytes))
 
     # Anonymous pointer vars → evidence offsets (temps excluded already).
     # Only vars with pointer evidence are rewritten: a bare ``int`` loop
     # counter used in ``var + N`` address arithmetic must not be renamed.
     parsed = parse_decomp_for_structs(text, cast_index=False)
 
-    masked = mask_msvc_syntax(text)
-    tree, _masked_bytes = parse_c_source(masked)
     raw_bytes = text.encode("utf-8", errors="surrogateescape")
 
     func_name, fn_params = _first_function_params(tree.root_node, raw_bytes)
@@ -434,19 +464,20 @@ def apply_known_names(
         ptr_params = {
             var for _idx, var, base, is_ptr in fn_params if is_ptr and _is_primitive_base(base)
         }
-        if ptr_params:
+        if ptr_params and "[" in text:
             uses_by_var: dict[str, list[tuple[str, int]]] = {}
             ident_counts: dict[str, int] = {}
             stack = [tree.root_node]
             while stack:
                 node = stack.pop()
-                if node.type in ("comment", "string_literal", "char_literal"):
+                ntype = node.type
+                if ntype in ("comment", "string_literal", "char_literal"):
                     continue
-                if node.type == "identifier":
+                if ntype == "identifier":
                     ident = node_text(node, raw_bytes)
                     if ident in ptr_params:
                         ident_counts[ident] = ident_counts.get(ident, 0) + 1
-                elif node.type == "subscript_expression":
+                elif ntype == "subscript_expression":
                     ci = _parse_cast_index_subscript(node, raw_bytes)
                     if ci is not None and ci[1] in ptr_params:
                         uses_by_var.setdefault(ci[1], []).append((ci[0], ci[2]))
@@ -470,14 +501,29 @@ def apply_known_names(
         if struct is not None:
             var_structs[var] = struct
 
+    if not var_structs:
+        return NamingResult(code=text, applied=[])
+
     # ``vN = a0;`` aliases inherit the match (path-compressed chains).
     alias_of: dict[str, str] = {}
-    stack = [tree.root_node]
-    while stack:
-        node = stack.pop()
-        if node.type in ("comment", "string_literal", "char_literal"):
-            continue
-        if node.type == "assignment_expression" and node_operator(node, raw_bytes) == "=":
+    root = tree.root_node
+    if not root.has_error:
+        _, assign_q = _name_decomp_queries(tree.language)
+        assign_nodes: Any = QueryCursor(assign_q).captures(root).get("a", ())
+        if len(assign_nodes) > 1:
+            assign_nodes = sorted(assign_nodes, key=lambda n: (n.start_byte, -n.end_byte))
+    else:
+        assign_nodes = []
+        stack = [root]
+        while stack:
+            n = stack.pop()
+            if n.type in ("comment", "string_literal", "char_literal"):
+                continue
+            if n.type == "assignment_expression":
+                assign_nodes.append(n)
+            stack.extend(reversed(n.named_children))
+    for node in assign_nodes:
+        if node_operator(node, raw_bytes) == "=":
             left = unwrap_parens(node.child_by_field_name("left"))
             right = unwrap_parens(node.child_by_field_name("right"))
             if (
@@ -487,7 +533,6 @@ def apply_known_names(
                 and right.type == "identifier"
             ):
                 alias_of.setdefault(node_text(left, raw_bytes), node_text(right, raw_bytes))
-        stack.extend(reversed(node.named_children))
     for alias in list(alias_of):
         path: list[str] = []
         cur = alias
@@ -499,9 +544,6 @@ def apply_known_names(
             for node_name in path:
                 var_structs[node_name] = src
 
-    if not var_structs:
-        return NamingResult(code=text, applied=[])
-
     applied: list[dict[str, Any]] = []
     for var, struct in sorted(var_structs.items()):
         entry = parsed.anonymous.get(var)
@@ -510,10 +552,13 @@ def apply_known_names(
 
     # Collect non-overlapping AST expression rewrites (outermost wins).
     edits: list[tuple[int, int, str]] = []
-
-    def _collect_rewrites(node: Any) -> Generator[Any]:
+    rewrite_stack = [root]
+    pop = rewrite_stack.pop
+    extend = rewrite_stack.extend
+    while rewrite_stack:
+        node = pop()
         if node.type in ("comment", "string_literal", "char_literal"):
-            return
+            continue
         replacement = _rewrite_expr_node(
             node,
             raw_bytes,
@@ -525,10 +570,8 @@ def apply_known_names(
         )
         if replacement is not None:
             edits.append((int(node.start_byte), int(node.end_byte), replacement))
-            return
-        yield from node.named_children
-
-    walk_tree(tree.root_node, _collect_rewrites)
+            continue
+        extend(reversed(node.named_children))
 
     if edits:
         parts: list[bytes] = []

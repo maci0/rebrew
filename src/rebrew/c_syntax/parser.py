@@ -64,6 +64,7 @@ _CC_PATTERN = re.compile(
     + r")\b"
 )
 _NON_NEWLINE_RE = re.compile(rb"[^\r\n]")
+_BLANK_NON_NEWLINE = bytes(b if b in (10, 13) else 32 for b in range(256))
 _CDECL_WORD_RE = re.compile(r"\b__cdecl\b")
 _PUNCT_SPACE_RE = re.compile(r"\s*([(),*\[\]])\s*")
 _PROTO_PUNCT_RE = re.compile(r"\s*([(),*])\s*")
@@ -284,8 +285,12 @@ def recovered_trees(tree: Any, parser_bytes: bytes) -> Iterator[tuple[Any, int, 
     blocks = top_level_blocks(parser_bytes, tree)
     if len(blocks) < 2:
         return
+    b_idx = 0
+    n_broken = len(broken)
     for start, end in blocks:
-        if any(start < stop and begin < end for begin, stop in broken):
+        while b_idx < n_broken and broken[b_idx][1] <= start:
+            b_idx += 1
+        if b_idx < n_broken and broken[b_idx][0] < end:
             yield parse_c_source(isolate(parser_bytes, start, end))[0], start, end
 
 
@@ -1312,15 +1317,21 @@ def mask_comments_and_literals(source: str) -> str:
         store_source_value("comments_literals_mask_memo", source, source)
         return source
     tree, data = parse_c_source(source)
+    from tree_sitter import Query, QueryCursor
+
+    query = getattr(_tls, "mask_comments_query", None)
+    if query is None:
+        query = Query(_get_parser()[1], "(comment) @m (string_literal) @m (char_literal) @m")
+        _tls.mask_comments_query = query
+    nodes = QueryCursor(query).captures(tree.root_node).get("m", ())
+    if not nodes:
+        store_source_value("comments_literals_mask_memo", source, source)
+        return source
     out = bytearray(data)
-    stack = [tree.root_node]
-    while stack:
-        node = stack.pop()
-        if node.type in ("comment", "string_literal", "char_literal"):
-            s, e = int(node.start_byte), int(node.end_byte)
-            out[s:e] = _NON_NEWLINE_RE.sub(b" ", data[s:e])
-            continue
-        stack.extend(node.children)
+    blank_table = _BLANK_NON_NEWLINE
+    for node in nodes:
+        s, e = node.start_byte, node.end_byte
+        out[s:e] = data[s:e].translate(blank_table)
     masked = bytes(out).decode("utf-8", errors="surrogateescape")
     store_source_value("comments_literals_mask_memo", source, masked)
     return masked
@@ -2070,13 +2081,14 @@ def function_definition_spans(source: str) -> list[tuple[str, int, int]]:
         pending = [tree.root_node]
         while pending:
             node = pending.pop()
-            if node.type != "function_definition":
+            ntype = node.type
+            if ntype == "function_definition":
+                declarator = node.child_by_field_name("declarator")
+                name = find_function_name_in_node(declarator, parsed) if declarator else None
+                if name:
+                    spans.append((name, node.start_byte, node.end_byte))
+            elif ntype in _FN_CONTAINER_TYPES:
                 pending.extend(reversed(node.named_children))
-                continue
-            declarator = node.child_by_field_name("declarator")
-            name = find_function_name_in_node(declarator, parsed) if declarator else None
-            if name:
-                spans.append((name, node.start_byte, node.end_byte))
     return sorted(set(spans), key=lambda item: item[1])
 
 
@@ -2464,9 +2476,20 @@ def _mask_variable_tree(
     for start, end in convention_spans:
         blanked[start:end] = b" " * (end - start)
     parser_bytes = bytes(blanked)
-    for start, end, replacement in reversed(edits):
-        raw = raw[:start] + replacement + raw[end:]
-        parser_bytes = parser_bytes[:start] + replacement + parser_bytes[end:]
+    if edits:
+        raw_parts: list[bytes] = []
+        parser_parts: list[bytes] = []
+        pos = 0
+        for start, end, replacement in edits:
+            raw_parts.append(raw[pos:start])
+            raw_parts.append(replacement)
+            parser_parts.append(parser_bytes[pos:start])
+            parser_parts.append(replacement)
+            pos = end
+        raw_parts.append(raw[pos:])
+        parser_parts.append(parser_bytes[pos:])
+        raw = b"".join(raw_parts)
+        parser_bytes = b"".join(parser_parts)
     tree, _ = parse_c_source(parser_bytes)
     parsed = (tree, raw)
     _store_variable_tree(source, parsed)
@@ -2745,7 +2768,7 @@ def find_extern_variables(
                 continue
             if kind == "function_definition" and (
                 (function_filter is not None and not function_filter(cur.start_point[0] + 1))
-                or b"extern" not in src_bytes[cur.start_byte : cur.end_byte]
+                or src_bytes.find(b"extern", cur.start_byte, cur.end_byte) < 0
             ):
                 continue
             pending.extend(reversed(cur.named_children))
@@ -2856,21 +2879,23 @@ def find_variable_roles(
         uses_add = uses.add
         while stack:
             item = stack_pop()
-            if isinstance(item, _BodyEnd):
-                body_depth -= 1
-                if function_uses is not None:
-                    function_uses.setdefault(item.line, set()).update(uses)
-                    item.previous_uses.update(uses)
-                    uses = item.previous_uses
-                    uses_add = uses.add
-                continue
-            if isinstance(item, _Shadow):
-                item.shadows.add(item.name)
+            if len(item) == 2:
+                if isinstance(item, _BodyEnd):
+                    body_depth -= 1
+                    if function_uses is not None:
+                        function_uses.setdefault(item.line, set()).update(uses)
+                        item.previous_uses.update(uses)
+                        uses = item.previous_uses
+                        uses_add = uses.add
+                else:
+                    item.shadows.add(item.name)
                 continue
             node, shadows, file_scope = item
             kind = node.type
             if kind == "identifier":
-                name = node_text(node, src)
+                name = src[node.start_byte : node.end_byte].decode(
+                    "utf-8", errors="surrogateescape"
+                )
                 if name not in shadows:
                     uses_add(name)
                     if global_uses is not None and body_depth == 0:
@@ -2879,15 +2904,21 @@ def find_variable_roles(
             if kind in _skip_leaf_kinds:
                 continue
             if kind == "declaration":
-                named = node.named_children
-                has_extern = any(
-                    c.type == "storage_class_specifier" and node_text(c, src) == "extern"
-                    for c in named
-                )
-                imported = any(
-                    child.type == "ms_declspec_modifier" and "dllimport" in node_text(child, src)
-                    for child in named
-                )
+                has_extern = False
+                imported = False
+                for child in node.named_children:
+                    ctype = child.type
+                    if (
+                        ctype == "storage_class_specifier"
+                        and child.end_byte - child.start_byte == 6
+                        and src[child.start_byte : child.end_byte] == b"extern"
+                    ):
+                        has_extern = True
+                    elif (
+                        ctype == "ms_declspec_modifier"
+                        and src.find(b"dllimport", child.start_byte, child.end_byte) >= 0
+                    ):
+                        imported = True
                 steps: list[tuple[Any, set[str], bool] | _Shadow] = []
                 for declarator in node.children_by_field_name("declarator"):
                     declarator_name = _variable_name(declarator, src)
@@ -2912,7 +2943,7 @@ def find_variable_roles(
                 continue
             if kind in {"compound_statement", "for_statement"}:
                 if node.named_child_count:
-                    local = set(shadows)
+                    local = shadows.copy()
                     for child in reversed(node.named_children):
                         stack_append((child, local, False))
                 continue
@@ -2924,7 +2955,7 @@ def find_variable_roles(
                 line = node.start_point[0] + 1
                 if function_filter is not None and not function_filter(line):
                     continue
-                local = set(shadows)
+                local = shadows.copy()
                 declarator = node.child_by_field_name("declarator")
                 if declarator is not None:
                     if function_lines is not None:
@@ -3305,9 +3336,9 @@ def mask_va_arg_types(source: str) -> str:
     calls = []
     while pending:
         node = pending.pop()
-        if b"va_arg" not in data[node.start_byte : node.end_byte]:
+        if data.find(b"va_arg", node.start_byte, node.end_byte) < 0:
             continue
-        pending.extend(node.children)
+        pending.extend(node.named_children)
         if node.type == "call_expression":
             calls.append(node)
     # Nested calls in a sizeof/type expression must be normalized before the
@@ -3577,48 +3608,53 @@ def pointer_cast_literals(source: str) -> list[PointerCastLiteral]:
 
     :raises ImportError: tree-sitter is unavailable.
     """
+    if "*" not in source or "(" not in source:
+        return []
     tree, parsed = parse_c_source(_mask_cc(source))
+    from tree_sitter import Query, QueryCursor
+
+    query = getattr(_tls, "pointer_cast_literal_query", None)
+    if query is None:
+        query = Query(
+            _get_parser()[1],
+            "(cast_expression type: (_ declarator: (abstract_pointer_declarator)) value: (number_literal) @val)",
+        )
+        _tls.pointer_cast_literal_query = query
+    cursor = QueryCursor(query)
     found: list[PointerCastLiteral] = []
 
-    def casts(body: Any, function: str) -> None:
-        # A stack, not a recursion: an expression chain is one tree level per operator.
-        stack = [body]
-        while stack:
-            node = stack.pop()
-            stack.extend(reversed(node.children))
-            if node.type != "cast_expression":
-                continue
-            kind = node.child_by_field_name("type")
-            value = node.child_by_field_name("value")
-            declarator = kind.child_by_field_name("declarator") if kind is not None else None
+    pending = [tree.root_node]
+    while pending:
+        node = pending.pop()
+        ntype = node.type
+        if ntype == "function_definition":
+            declarator = node.child_by_field_name("declarator")
+            body = node.child_by_field_name("body")
             if (
-                declarator is not None
-                and declarator.type == "abstract_pointer_declarator"
-                and value is not None
-                and value.type == "number_literal"
+                declarator is None
+                or body is None
+                or parsed.find(b"*", body.start_byte, body.end_byte) < 0
             ):
+                continue
+            name = find_function_name_in_node(declarator, parsed)
+            if not name:
+                continue
+            vals = cursor.captures(body).get("val")
+            if not vals:
+                continue
+            if len(vals) > 1:
+                vals = sorted(vals, key=lambda item: item.start_byte)
+            for value in vals:
                 try:
                     number = parse_c_integer_literal(node_text(value, parsed))
                 except ValueError:
                     number = None
                 if number is not None:
                     found.append(
-                        PointerCastLiteral(
-                            function, int(value.start_byte), int(value.end_byte), number
-                        )
+                        PointerCastLiteral(name, int(value.start_byte), int(value.end_byte), number)
                     )
-
-    pending = [tree.root_node]
-    while pending:
-        node = pending.pop()
-        if node.type == "function_definition":
-            declarator = node.child_by_field_name("declarator")
-            body = node.child_by_field_name("body")
-            name = find_function_name_in_node(declarator, parsed) if declarator else None
-            if name and body is not None:
-                casts(body, name)
-        else:
-            pending.extend(reversed(node.children))
+        elif ntype in _FN_CONTAINER_TYPES:
+            pending.extend(reversed(node.named_children))
     return found
 
 

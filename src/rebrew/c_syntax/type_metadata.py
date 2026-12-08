@@ -1,6 +1,7 @@
 """Stable type identities with target-specific compiler and native layout evidence."""
 
 import re
+from functools import lru_cache
 lazy import hashlib
 lazy import json
 lazy import shlex
@@ -48,15 +49,26 @@ _FIELDS = frozenset(
 _HASH_FIELDS = ("source_hash", "headers_hash", "context_hash", "binary_hash")
 
 
+@lru_cache(maxsize=16)
+def _struct_spec_query(language: Any) -> Any:
+    """Return a cached tree-sitter query matching struct specifiers."""
+    from tree_sitter import Query
+
+    return Query(language, "(struct_specifier) @s")
+
+
 def struct_definition_names(source: str) -> set[str]:
     """Find unique parseable struct definitions by their typedef or tag name."""
+    if "struct" not in source:
+        return set()
+    from tree_sitter import QueryCursor
+
     tree, raw = parse_c_source(mask_msvc_syntax(source))
     counts: dict[str, int] = {}
-    pending = [tree.root_node]
-    while pending:
-        node = pending.pop()
-        pending.extend(node.children)
-        if node.type != "struct_specifier" or node.child_by_field_name("body") is None:
+    for node in (
+        QueryCursor(_struct_spec_query(tree.language)).captures(tree.root_node).get("s", ())
+    ):
+        if node.child_by_field_name("body") is None:
             continue
         parent = node.parent
         name_nodes = [node.child_by_field_name("name")]
