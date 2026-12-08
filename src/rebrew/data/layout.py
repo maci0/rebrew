@@ -33,7 +33,7 @@ lazy from collections.abc import Iterator, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy from rebrew.c_syntax.types import array_declarator_brackets
+lazy from rebrew.c_syntax.types import array_declarator_brackets, unwrap_declarator
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.metadata.data import iter_data_symbols, load_data_document
@@ -608,27 +608,10 @@ def _analyze_var_declarator(declarator: Any, raw: bytes) -> tuple[str, bool, str
     if declarator is None or declares_function(declarator):
         return None
 
-    outer_array_count = 0
-    found_paren: Any = None
-    probe = declarator
-    while probe is not None:
-        if probe.type == "parenthesized_declarator":
-            found_paren = probe
-            break
-        if probe.type == "array_declarator":
-            outer_array_count += 1
-            probe = probe.child_by_field_name("declarator")
-        elif probe.type in ("function_declarator", "pointer_declarator"):
-            probe = probe.child_by_field_name("declarator")
-        else:
-            break
-
-    inner_target = declarator
-    if found_paren is not None:
-        inner_children = [c for c in found_paren.named_children if c.type != "comment"]
-        if len(inner_children) != 1:
-            return None
-        inner_target = inner_children[0]
+    unwrapped = unwrap_declarator(declarator)
+    if unwrapped is None:
+        return None
+    inner_target, found_paren, outer_array_count = unwrapped
 
     has_ptr = False
     cur = inner_target
@@ -772,42 +755,31 @@ def insert_definition(
         def_line += f" = {init_text}"
     def_line += ";"
 
-    extern_span = _find_matching_decl_span(text, name, is_array=is_array, extern=True)
-    if extern_span is not None:
-        start, end = extern_span
+    def _replace_span(span: tuple[int, int]) -> bool:
+        start, end = span
         indent_m = _INDENT_RE.match(text[start:])
         indent = indent_m.group(0) if indent_m else ""
         replacement = indent + def_line
         if text[start:end] != replacement and not dry_run:
             atomic_write_text(f, text[:start] + replacement + text[end:], encoding=encoding)
         return True
+
+    extern_span = _find_matching_decl_span(text, name, is_array=is_array, extern=True)
+    if extern_span is not None:
+        return _replace_span(extern_span)
 
     # Idempotent re-run: an existing definition (with initializer) must be
     # replaced in place — appending would leave two definitions of *name*.
     found = _find_definition(text, name)
     if found is not None:
         start, end, _typ, _sz = found
-        indent_m = _INDENT_RE.match(text[start:])
-        indent = indent_m.group(0) if indent_m else ""
-        replacement = indent + def_line
-        if text[start:end] == replacement:
-            return True
-        new_text = text[:start] + replacement + text[end:]
-        if not dry_run:
-            atomic_write_text(f, new_text, encoding=encoding)
-        return True
+        return _replace_span((start, end))
 
     # No-init pads / tentative defs (``unsigned char _dpad_N[K];``) are not
     # matched by ``_find_definition`` (it requires ``=``) — replace those too.
     existing_span = _find_matching_decl_span(text, name, is_array=is_array, extern=False)
     if existing_span is not None:
-        start, end = existing_span
-        indent_m = _INDENT_RE.match(text[start:])
-        indent = indent_m.group(0) if indent_m else ""
-        replacement = indent + def_line
-        if text[start:end] != replacement and not dry_run:
-            atomic_write_text(f, text[:start] + replacement + text[end:], encoding=encoding)
-        return True
+        return _replace_span(existing_span)
 
     lines = split_source_lines(text)
     lines.append(def_line)

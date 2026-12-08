@@ -3412,6 +3412,16 @@ def watch_files(
 #: clients cannot drift on which failures are worth another attempt.
 RETRYABLE_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
 
+#: Browser hardening headers both loopback HTTP servers (coverage dashboard,
+#: ops serve) send on every response, so neither can drift to a weaker set.
+SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+    ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"),
+    ("Strict-Transport-Security", "max-age=31536000"),
+)
+
 #: Base delay (seconds) for exponential backoff between retryable attempts,
 #: and the ceiling that keeps a long backoff bounded.
 RETRY_BACKOFF_BASE = 0.25

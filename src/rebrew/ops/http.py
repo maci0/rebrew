@@ -69,15 +69,9 @@ from rebrew.ops.core import (
     trace_id,
 )
 lazy from rebrew import telemetry
+lazy from rebrew.utils import SECURITY_HEADERS as _SECURITY_HEADERS
 lazy from rebrew.utils import fold_host
 
-_SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
-    ("X-Content-Type-Options", "nosniff"),
-    ("X-Frame-Options", "DENY"),
-    ("Referrer-Policy", "no-referrer"),
-    ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"),
-    ("Strict-Transport-Security", "max-age=31536000"),
-)
 _CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 #: The one JSON media type this server answers with, charset included (the
 #: dashboard and the overload reply spell it the same way).  Requests are

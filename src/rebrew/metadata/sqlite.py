@@ -40,6 +40,7 @@ __all__ = [
     "metadata_paths",
     "preserve_displaced",
     "preserve_prune_snapshot",
+    "preserve_sqlite_before_prune",
     "prune_backup_generations",
     "read_metadata_database_documents",
     "reading",
@@ -1728,6 +1729,23 @@ def preserve_prune_snapshot(root: Path, logical: Path, current: bytes) -> Path:
         if target.read_bytes() != current:
             raise MetadataStorageError(f"{target}: prune snapshot verification failed")
     return target
+
+
+def preserve_sqlite_before_prune(location: Path) -> Path:
+    """Snapshot the SQLite store at *location* beside it, rotated on a differing re-run.
+
+    ``<db>.before-prune`` beside the live database, so a mistaken prune is
+    recoverable and the copy rides in backup bundles.
+    """
+    from rebrew.utils import atomic_write_bytes
+
+    dest = location.with_name(location.name + _PRUNE_SNAPSHOT_SUFFIX)
+    previous = dest.read_bytes() if dest.is_file() else None
+    fresh_bytes = snapshot_metadata_database(location.parent, dest).read_bytes()
+    if previous is not None and previous != fresh_bytes:
+        rotate_preserved_copy(dest, previous)
+        atomic_write_bytes(dest, fresh_bytes, mode=0o444)
+    return dest
 
 
 def rotate_preserved_copy(target: Path, held: bytes) -> None:

@@ -444,24 +444,16 @@ def _snapshot_functions_store(meta_base: Path, project: Path | None = None) -> N
     from rebrew.metadata.sqlite import (
         DATABASE_FILENAME,
         preserve_prune_snapshot,
-        rotate_preserved_copy,
-        snapshot_metadata_database,
+        preserve_sqlite_before_prune,
     )
-    from rebrew.utils import atomic_write_bytes
 
     # No explicit root: resolve exactly as delete_entries_batch does
     # (walk up from the metadata dir), so snapshot and delete agree.
     store = metadata_store(meta_base / "rebrew-functions.toml")
     location = getattr(store, "location", None)
     if isinstance(location, Path) and location.name == DATABASE_FILENAME:
-        if not location.is_file():
-            return
-        dest = location.with_name(location.name + ".before-prune")
-        previous = dest.read_bytes() if dest.is_file() else None
-        fresh_bytes = snapshot_metadata_database(location.parent, dest).read_bytes()
-        if previous is not None and previous != fresh_bytes:
-            rotate_preserved_copy(dest, previous)
-            atomic_write_bytes(dest, fresh_bytes, mode=0o444)
+        if location.is_file():
+            preserve_sqlite_before_prune(location)
         return
     data = store.snapshot()
     if data is None:

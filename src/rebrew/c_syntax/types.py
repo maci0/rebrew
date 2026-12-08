@@ -202,6 +202,39 @@ def array_declarator_brackets(node: Any, source: bytes) -> str:
     return source[start:end].decode("utf-8", errors="surrogateescape")
 
 
+def unwrap_declarator(
+    declarator: Any,
+) -> tuple[Any, Any, int] | None:
+    """``(inner_target, found_paren, outer_array_count)`` for a declarator.
+
+    Walks outer array/function/pointer wrappers to a parenthesized
+    declarator (``(*name)[N]``) and unwraps its single inner child.
+    Returns ``None`` when that paren holds anything but one inner child.
+    ``outer_array_count`` counts array wrappers outside the paren.
+    """
+    outer_array_count = 0
+    found_paren: Any = None
+    probe = declarator
+    while probe is not None:
+        if probe.type == "parenthesized_declarator":
+            found_paren = probe
+            break
+        if probe.type == "array_declarator":
+            outer_array_count += 1
+            probe = probe.child_by_field_name("declarator")
+        elif probe.type in ("function_declarator", "pointer_declarator"):
+            probe = probe.child_by_field_name("declarator")
+        else:
+            break
+    inner_target = declarator
+    if found_paren is not None:
+        inner_children = [c for c in found_paren.named_children if c.type != "comment"]
+        if len(inner_children) != 1:
+            return None
+        inner_target = inner_children[0]
+    return inner_target, found_paren, outer_array_count
+
+
 def _array_bracket(node: Any, source: bytes) -> str | None:
     """The ``[N]`` that belongs to this array node, including a nested bound."""
     start = None

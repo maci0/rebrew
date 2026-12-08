@@ -49,7 +49,7 @@ lazy from collections.abc import Iterable, Iterator
 import typer
 
 from rebrew.c_syntax.parser import CALLING_CONVENTION  # noqa: F401 - preserve the existing module export
-lazy from rebrew.c_syntax.types import array_declarator_brackets
+lazy from rebrew.c_syntax.types import array_declarator_brackets, unwrap_declarator
 lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_print
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
@@ -503,22 +503,10 @@ def _parse_declaration_node(
     # Variable (scalar, plain array, or parenthesized pointer/function-pointer array).
     # Unwrap outer pointee wrappers (``(*table[2])[3]`` or ``(*cbs[4])(int)``) when
     # a ``parenthesized_declarator`` sits inside them.
-    inner_target = declarator
-    found_paren: typing.Any = None
-    probe = declarator
-    while probe is not None:
-        if probe.type == "parenthesized_declarator":
-            found_paren = probe
-            break
-        if probe.type in ("array_declarator", "function_declarator", "pointer_declarator"):
-            probe = probe.child_by_field_name("declarator")
-        else:
-            break
-    if found_paren is not None:
-        inner_children = [c for c in found_paren.named_children if c.type != "comment"]
-        if len(inner_children) != 1:
-            return None
-        inner_target = inner_children[0]
+    unwrapped = unwrap_declarator(declarator)
+    if unwrapped is None:
+        return None
+    inner_target, _found_paren, _outer_array_count = unwrapped
 
     stars = ""
     quals: list[str] = []

@@ -590,6 +590,28 @@ def _subscript_field(
     return var, name, elem, width
 
 
+def _cast_index_field(
+    node: Any,
+    data: bytes,
+    var_structs: dict[str, str],
+    layouts: dict[str, FieldLayout],
+    pointer_width: int,
+) -> tuple[str, str, str] | None:
+    """``(cast_type, var, field_name)`` for ``((T *)var)[idx]``, else None."""
+    ci = _parse_cast_index_subscript(node, data)
+    if ci is None:
+        return None
+    cast_type, var, index = ci
+    width = _CAST_INDEX_WIDTHS.get(" ".join(cast_type.split()))
+    struct = var_structs.get(var)
+    if pointer_width not in (4, 8) or width is None or struct is None:
+        return None
+    fld = layouts[struct].fields.get(index * width)
+    if fld is None:
+        return None
+    return cast_type, var, fld[0]
+
+
 def _rewrite_expr_node(
     node: Any,
     data: bytes,
@@ -608,15 +630,10 @@ def _rewrite_expr_node(
     if kind == "pointer_expression" and node_operator(node, data) == "&":
         inner = unwrap_parens(node.child_by_field_name("argument"))
         if inner is not None and inner.type == "subscript_expression":
-            ci = _parse_cast_index_subscript(inner, data)
-            if ci is not None:
-                cast_type, var, index = ci
-                width = _CAST_INDEX_WIDTHS.get(" ".join(cast_type.split()))
-                struct = var_structs.get(var)
-                if pointer_width in (4, 8) and width is not None and struct is not None:
-                    fld = layouts[struct].fields.get(index * width)
-                    if fld is not None:
-                        return f"({cast_type} *)&{var}->{fld[0]}"
+            cif = _cast_index_field(inner, data, var_structs, layouts, pointer_width)
+            if cif is not None:
+                cast_type, var, field_name = cif
+                return f"({cast_type} *)&{var}->{field_name}"
             sf = _subscript_field(inner, data, var_structs, layouts, elem_widths)
             if sf is not None:
                 var, name, elem, width = sf
@@ -679,15 +696,11 @@ def _rewrite_expr_node(
 
     # ``((T *)var)[idx]`` or bare ``var[idx]``
     if kind == "subscript_expression":
-        ci = _parse_cast_index_subscript(node, data)
-        if ci is not None:
-            cast_type, var, index = ci
-            width = _CAST_INDEX_WIDTHS.get(" ".join(cast_type.split()))
-            struct = var_structs.get(var)
-            if pointer_width in (4, 8) and width is not None and struct is not None:
-                fld = layouts[struct].fields.get(index * width)
-                if fld is not None:
-                    return f"*(({cast_type} *)&{var}->{fld[0]})"
+        cif = _cast_index_field(node, data, var_structs, layouts, pointer_width)
+        if cif is not None:
+            cast_type, var, field_name = cif
+            return f"*(({cast_type} *)&{var}->{field_name})"
+        if _parse_cast_index_subscript(node, data) is not None:
             return None
         sf = _subscript_field(node, data, var_structs, layouts, elem_widths)
         if sf is not None:

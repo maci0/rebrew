@@ -67,11 +67,9 @@ def snapshot_prune_targets(cfg: Any, store_names: Sequence[str]) -> list[Path]:
     from rebrew.metadata.sqlite import (
         DATABASE_FILENAME,
         preserve_prune_snapshot,
-        rotate_preserved_copy,
-        snapshot_metadata_database,
+        preserve_sqlite_before_prune,
     )
     from rebrew.metadata.storage import metadata_store
-    from rebrew.utils import atomic_write_bytes
 
     metadata_dir = Path(cfg.metadata_dir)
     root = Path(cfg.root)
@@ -84,13 +82,7 @@ def snapshot_prune_targets(cfg: Any, store_names: Sequence[str]) -> list[Path]:
             if not location.is_file() or location in seen_db:
                 continue
             seen_db.add(location)
-            dest = location.with_name(location.name + ".before-prune")
-            previous = dest.read_bytes() if dest.is_file() else None
-            fresh_bytes = snapshot_metadata_database(location.parent, dest).read_bytes()
-            if previous is not None and previous != fresh_bytes:
-                rotate_preserved_copy(dest, previous)
-                atomic_write_bytes(dest, fresh_bytes, mode=0o444)
-            taken.append(dest)
+            taken.append(preserve_sqlite_before_prune(location))
             continue
         data = store.snapshot()
         if data is None:

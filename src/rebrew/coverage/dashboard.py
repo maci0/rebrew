@@ -132,6 +132,9 @@ lazy from rebrew.coverage.toml import (
 lazy from rebrew.metadata.bindings import FUNCTION_KINDS as FUNCTION_KINDS
 lazy from rebrew.metadata.functions import canonical_status
 lazy from rebrew.utils import (
+    SECURITY_HEADERS as _SECURITY_HEADERS,
+)
+lazy from rebrew.utils import (
     escape_log_text,
     floor_pct,
     fold_host,
@@ -1607,16 +1610,6 @@ def _success_cache_control(path: str, query: dict[str, list[str]]) -> str:
 #: The CSP keeps CSS inline in the shell and JS same-origin at /app.js, and
 #: confines JSON fetching to same-origin; ``img-src 'self' data:`` allows the
 #: same-origin /favicon.svg mark, which stops a /favicon.ico 404 per load.
-_SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
-    ("X-Content-Type-Options", "nosniff"),
-    ("X-Frame-Options", "DENY"),
-    ("Referrer-Policy", "no-referrer"),
-    ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"),
-    ("Strict-Transport-Security", "max-age=31536000"),
-)
-#: Content-Security-Policy, sent after ``Cache-Control`` on every response.
-#: The inline boot guard is allowed by its exact hash rather than
-#: 'unsafe-inline'; the rest of the shell's JS is same-origin /app.js.
 _CSP = (
     f"default-src 'none'; script-src 'self' '{_BOOT_GUARD_HASH}'; "
     "style-src 'unsafe-inline'; "
