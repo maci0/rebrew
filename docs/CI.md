@@ -44,7 +44,7 @@ validation. `make test` requires Bun. Bare pytest skips dashboard scripts
 without Bun and skips HTML validation without Nu. See the
 [contributor bootstrap](../CONTRIBUTING.md#bootstrap-clean-clone).
 The pre-commit job installs `shellcheck`, `yamllint`, `clang-format`,
-`clang-tidy`, and Biome. It skips the Ruff and mypy hooks because lint runs those checks
+`clang-tidy`, and Biome. It skips the Ruff and ty hooks because lint runs those checks
 directly.
 
 ### Test and package gates
@@ -105,7 +105,7 @@ ID, expanding each matrix entry into its own check. The required contexts are
 
 | Job | Gate |
 |-----|------|
-| `lint` | ruff, ruff format, C format check, mypy, `uv audit` |
+| `lint` | ruff, ruff format, C format check, ty, `uv audit` |
 | `test` | the full suite on Python 3.15.2 with the coverage floor, fixture freshness, idempotency sweep, and W3C validation |
 | `platforms` | On Linux, macOS, and Windows, every Rebrew module imports and `rebrew ops serve` answers its release op. The test prints the startup probe report and checks successful supervision or a 501 `supervision-unavailable` refusal with the probe's detail (`tests/test_platforms.py`). |
 | `pre-commit` | hook parity, including shellcheck, yamllint and biome |

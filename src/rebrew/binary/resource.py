@@ -66,16 +66,18 @@ def compare(
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
 
+    recompiled_info: dict[str, Any] = {"present": a_bytes is not None, **a_info}
+    original_info: dict[str, Any] = {"present": b_bytes is not None, **b_info}
     report: dict[str, Any] = {
         "recompiled": str(recompiled),
         "original": str(original),
         "match": False,
-        "recompiled_rsrc": {"present": a_bytes is not None, **a_info},
-        "original_rsrc": {"present": b_bytes is not None, **b_info},
+        "recompiled_rsrc": recompiled_info,
+        "original_rsrc": original_info,
     }
     if a_bytes is not None and b_bytes is not None:
-        report["recompiled_rsrc"]["sha256"] = hashlib.sha256(a_bytes).hexdigest()
-        report["original_rsrc"]["sha256"] = hashlib.sha256(b_bytes).hexdigest()
+        recompiled_info["sha256"] = hashlib.sha256(a_bytes).hexdigest()
+        original_info["sha256"] = hashlib.sha256(b_bytes).hexdigest()
         report["match"] = a_bytes == b_bytes
         if not report["match"]:
             limit = min(len(a_bytes), len(b_bytes))
@@ -102,11 +104,11 @@ def compare(
             console.print("[red].rsrc sections differ:[/red]")
             console.print(
                 f"  recompiled: {len(a_bytes) if a_bytes else 'missing'} bytes"
-                f" ({report['recompiled_rsrc'].get('sha256', '')[:12]})"
+                f" ({recompiled_info.get('sha256', '')[:12]})"
             )
             console.print(
                 f"  original:   {len(b_bytes) if b_bytes else 'missing'} bytes"
-                f" ({report['original_rsrc'].get('sha256', '')[:12]})"
+                f" ({original_info.get('sha256', '')[:12]})"
             )
             if "first_diff_offset" in report:
                 console.print(

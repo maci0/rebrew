@@ -436,7 +436,7 @@ def main(
         stage = "postlink" if meta is not None else "input"
         final = bytes(patched) if meta is not None else original
         summary = residue_report(final, reference, bad, image_base)
-        measurements = {
+        measurements: dict[str, dict[str, Any]] = {
             stage: {"whole_file_equal": final == reference, "sections": summary["sections"]}
         }
         if meta is not None:
@@ -458,7 +458,7 @@ def main(
         console.print(f"baseline written ({untrusted_ident(new_baseline)})")
     if baseline:
         new_map = {f["name"]: f["bytes"] for f in summary["functions"]}
-        delta_rows = [
+        delta_rows: list[dict[str, Any]] = [
             {
                 "name": name,
                 "before": old_map.get(name, 0),
@@ -505,7 +505,7 @@ def main(
                 f"{_name_column(untrusted_ident(f['name']))} {f['bytes']:6d} {f['first_diff_va']:>10s}"
             )
     if "delta_vs_baseline" in summary:
-        d = summary["delta_vs_baseline"]
+        d: dict[str, Any] = summary["delta_vs_baseline"]
         if old_stage is None:
             console.print("Legacy baseline: measurement stage unknown")
         console.print(f"\n.text {d['text_before']} -> {d['text_after']} ({d['text_delta']:+d})")

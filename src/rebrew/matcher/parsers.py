@@ -537,12 +537,13 @@ def _parse_elf_symbol_bytes(
             # A call to a static function names the section symbol, so its
             # destination is only known relative to this function.
             sym = reloc.symbol
+            sym_section = sym.section if sym is not None else None
             local = (
                 sym.value - func_start
                 if sym is not None
                 and sym.type == lief.ELF.Symbol.TYPE.SECTION
-                and getattr(sym, "section", None) is not None
-                and sym.section.name == section.name
+                and sym_section is not None
+                and sym_section.name == section.name
                 else None
             )
             records.append(
@@ -628,9 +629,7 @@ def _parse_macho_symbol_bytes(
     if target_sym is None:
         return None, None
 
-    section = None
-    if hasattr(target_sym, "section") and target_sym.section is not None:
-        section = target_sym.section
+    section: lief.MachO.Section | None = getattr(target_sym, "section", None)
 
     if section is None:
         # Try __text section

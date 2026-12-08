@@ -29,6 +29,7 @@ depth with nested blocks/expressions.
 from __future__ import annotations
 
 from fuzz_harness import run_main
+from tree_sitter import Tree
 
 from rebrew.matcher.ast_engine import (
     clear_parse_tree_memo,
@@ -40,8 +41,8 @@ from rebrew.matcher.ast_engine import (
 _MAX_BYTES = 65536
 
 
-def _assert_tree(source: bytes, tree: object) -> None:
-    root = tree.root_node  # type: ignore[attr-defined]
+def _assert_tree(source: bytes, tree: Tree) -> None:
+    root = tree.root_node
     assert root is not None
     # Fully unparseable text can surface as a bare ERROR root, never a
     # different body's tree or a truncated span.

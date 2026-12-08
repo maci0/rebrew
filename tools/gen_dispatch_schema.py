@@ -26,7 +26,7 @@ lazy import argparse
 lazy import json
 lazy import sys
 lazy from collections.abc import Collection, Iterator
-lazy from dataclasses import MISSING, fields
+lazy from dataclasses import MISSING, fields, is_dataclass
 lazy from typing import Any, get_args, get_type_hints
 
 
@@ -122,6 +122,7 @@ def render(text: str) -> str:
     ):
         request = schema["ops"][op]["request"]
         model = ops.OPS[op].request
+        assert is_dataclass(model)
         hints = get_type_hints(model)
         request["properties"] = {name: json_schema(hint) for name, hint in hints.items()}
         request["required"] = [

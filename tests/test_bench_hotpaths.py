@@ -2,7 +2,7 @@
 
 import json
 import sys
-from typing import Any
+from typing import Any, cast
 lazy from pathlib import Path
 
 import pytest
@@ -1240,7 +1240,10 @@ class TestCompareVerdict:
                 "new_wall_samples": tight,
             },
         ):
-            assert bench.compare_verdict(1.0, tight, 0.5, fast, **kwargs) == "inconclusive"
+            assert (
+                bench.compare_verdict(1.0, tight, 0.5, fast, **cast("dict[str, Any]", kwargs))
+                == "inconclusive"
+            )
         # A CPU regression stays a regression even with bad wall sides:
         # the veto never talks a failing verdict down.
         assert (
@@ -1795,7 +1798,9 @@ class TestDelegatedRunnerFingerprints:
             # One minimal row carrying its pinned output (an empty table
             # now refuses as a verdict-less run).
             _name, _exp = next(iter(mod.EXPECTED.items()))
-            _digest = _exp["digest"] if isinstance(_exp, dict) else mod._output_sha256(tuple(_exp))
+            _digest = (
+                _exp["digest"] if isinstance(_exp, dict) else bench._output_sha256(tuple(_exp))
+            )
             mod.WORKLOADS[_name] = lambda _digest=_digest: {
                 "output_sha256": _digest,
                 "cpu_median_seconds": 0.001,

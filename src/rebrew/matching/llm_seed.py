@@ -1338,7 +1338,7 @@ def _load_response_json(resp: Any, *, deadline_s: float | None = None) -> Any:
     Direct callers with a body already in hand may omit it.
     """
     adapter = _CappedStreamAdapter(resp, deadline_s)
-    content = read_capped_body(adapter, _MAX_HTTP_BODY_BYTES)  # type: ignore[arg-type]
+    content = read_capped_body(adapter, _MAX_HTTP_BODY_BYTES)
     if content is None:
         cl_raw = adapter.headers.get("content-length", "")
         if declared_length_over_limit(cl_raw, _MAX_HTTP_BODY_BYTES):

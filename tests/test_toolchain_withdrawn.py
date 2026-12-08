@@ -56,7 +56,7 @@ def test_resolve_pkg_hook_prefers_a_pkg_override() -> None:
     current = object()
     pkg = types.SimpleNamespace(_hook_override=original)
     saved = sys.modules.get("rebrew.toolchain_detect")
-    sys.modules["rebrew.toolchain_detect"] = pkg  # type: ignore[assignment]
+    sys.modules["rebrew.toolchain_detect"] = pkg  # ty: ignore[invalid-assignment]
     try:
         assert resolve_pkg_hook(current, original, "_hook_override") is current
         override = object()

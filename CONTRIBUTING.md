@@ -46,7 +46,7 @@ build/coverage`); the full gates run in CI.
 | **cmake**, **binutils** (`objdump`) | | generated-toolchain tests (`tests/test_cmake_tc.py`, `tests/test_cmake_sources.py`), objdump COFF-parse test (`tests/test_objdiff_project.py`) | `make test`/`make coverage`/`make doctor` warn `SKIPPED-cmake`/`SKIPPED-objdump` and those tests skip; CI installs and probes both |
 | **objconv** (vendored `tools/objconv/objconv`, or `objconv` on PATH) | | OMF-to-COFF conversion tests (`tests/test_parsers_relocs_full.py`) | those tests skip on a fresh clone: `tools/objconv/` is gitignored, so clone [github.com/gitGNU/objconv](https://github.com/gitGNU/objconv), then from this repo run `mkdir -p tools/objconv && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct 2>/dev/null || echo 0) g++ -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection -ffile-prefix-map=$(pwd)=. -fdebug-prefix-map=$(pwd)=. -fmacro-prefix-map=$(pwd)=. -fno-ident -Wdate-time -Wl,--build-id=none <objconv-checkout>/src/objconv.cpp -o tools/objconv/objconv` (the `src/` is the objconv checkout's, not this repo's; see `.gitignore`; the flags mirror the shipped `unshare_runner` helper in `src/rebrew/compiler/unshare.py` so the vendored binary is hardened and path-free) or install `objconv` on PATH; CI skips without it too |
 | **vnu** (W3C validator) | `tools/ci_install_vnu.sh` | `tests/html_validate.py` validates the dashboard shell and reports | Local tests skip with a warning. CI runs them. `make vnu` needs `curl`, `tar`, and `java` and installs into `~/.cache/rebrew/vnu`. The launcher needs `java`. |
-| venv `prove` extra and `similarity` group | | `make mypy`, `make test`, `make coverage` | Bare `uv sync` omits them. Those targets fail and give the fix. `make test-one` warns. |
+| venv `prove` extra and `similarity` group | | `make types`, `make test`, `make coverage` | Bare `uv sync` omits them. Those targets fail and give the fix. `make test-one` warns. |
 
 `ensure-unshare-build` also probes `unshare --user --map-root-user true` (the
 probe CI runs after relaxing AppArmor's
@@ -73,7 +73,7 @@ Add dependencies with `make add-dep ADD_DEP_SPEC='<spec>'`, which runs
 `uv add --bounds major` to update `pyproject.toml` and `uv.lock` together
 (the major cap keeps the written floor inside the ceiling the metadata
 gate requires). Every dependency carries a floor and a major ceiling
-(`mypy<3`, `skills-ref<1` included); do not hand-write a tighter
+(`ty<2`, `skills-ref<1` included); do not hand-write a tighter
 sub-major ceiling. `make setup` and lockfile gates reject drift with `--locked`. Use
 `make add-dep ADD_DEP_SPEC='--dev pytest-timeout'` for the contributor group,
 or `ADD_DEP_SPEC='--group similarity <pkg>'` for the similarity group.

@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import logging
 import threading
+from typing import TYPE_CHECKING
 lazy from collections.abc import Callable
-lazy from typing import Any, Never, override
+lazy from typing import Any, Never, cast, override
 
 _WIN32_SIMPROCS: dict[str, type] | None = None  # lazily populated
 _SIMPROCS_LOCK = threading.Lock()
@@ -20,6 +21,10 @@ _SIMPROCS_LOCK = threading.Lock()
 _MEMCPY_MAX_LEN = 1024
 
 log = logging.getLogger(__name__)
+
+
+if TYPE_CHECKING:
+    from angr.state_plugins.heap.heap_brk import SimHeapBrk
 
 
 def _copy_length_or_none(solver: Any, n: Any) -> int | None:
@@ -296,7 +301,7 @@ def _build_win32_simprocs() -> dict[str, type]:
 
         @override
         def run(self, *args: Any, **kwargs: Any) -> Any:
-            ptr = self.state.heap.allocate(256)  # type: ignore[attr-defined]
+            ptr = cast("SimHeapBrk", self.state.heap).allocate(256)  # type: ignore[no-untyped-call]
             self.state.memory.store(ptr, claripy.BVV(0, 256 * 8))  # type: ignore[no-untyped-call]
             return ptr
 

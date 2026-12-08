@@ -889,7 +889,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         )
 
     @override
-    def log_message(self, fmt: str, *args: Any) -> None:  # (http.server API)
+    def log_message(self, format: str, *args: Any) -> None:  # (http.server API)
         """Drop the stdlib's default access line: ``log_request`` already logs it.
 
         ``BaseHTTPRequestHandler.log_request`` delegates here, so without
@@ -1124,7 +1124,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         from the status.  Authenticated answers keep the statuses and
         envelopes they already carried.
         """
-        peer = str(self.client_address[0]) if self.client_address else "-"
+        peer = str(self.client_address[0])
         if server._auth_throttled(peer):
             ops_binding("time", time).sleep(_AUTH_FAIL_DELAY_S)
             logger.warning(

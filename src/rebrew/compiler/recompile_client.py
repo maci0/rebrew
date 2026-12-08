@@ -20,7 +20,7 @@ import math
 import threading
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Literal, Protocol, get_args, runtime_checkable
+from typing import Any, Literal, Protocol, cast, get_args, runtime_checkable
 lazy import contextlib
 lazy import json
 lazy import os
@@ -1156,7 +1156,7 @@ def _accepts_feature(base_url: str, feature: str, client: HttpClient) -> bool:
             if exc.retryable:
                 # ``exc.kind`` reads through the base class's ``str | None``;
                 # a retryable probe failure always carries a real kind.
-                failure_kind: RecompileErrorKind = exc.kind or "network"  # type: ignore[assignment]
+                failure_kind = cast("RecompileErrorKind", exc.kind or "network")
                 failure: _FeatureFailure = (
                     str(exc),
                     failure_kind,

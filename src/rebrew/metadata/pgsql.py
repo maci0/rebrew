@@ -2,7 +2,7 @@
 
 import contextlib
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, LiteralString, cast
 lazy import hashlib
 lazy import tomllib
 lazy from collections.abc import Generator
@@ -86,7 +86,7 @@ _TAIL_INDEX_DDLS = tuple(
 # apart from the digest: the server hashes ``content`` (as ``_revision``
 # already does), so a remote lookup transfers only ``(path, digest)``
 # rows, never every matching document body to re-hash locally.
-_NAMED_DIGESTS_SQL = {
+_NAMED_DIGESTS_SQL: dict[int, LiteralString] = {
     17: (
         "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
         "FROM public.rebrew_metadata_documents "
@@ -645,7 +645,7 @@ class PgsqlStore:
                     connection.execute(_INDEX)
                     connection.execute(_ROOT_INDEX)
                     for ddl in _TAIL_INDEX_DDLS:
-                        connection.execute(ddl)
+                        connection.execute(cast("LiteralString", ddl))  # type: ignore[redundant-cast]
                     # Clear any connection-local schema validation after DDL.
                     cache = getattr(connection, "_rebrew_present_cache", None)
                     if isinstance(cache, dict):

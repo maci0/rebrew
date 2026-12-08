@@ -15,6 +15,7 @@ lazy import os
 lazy import unicodedata
 lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
+lazy from typing import cast
 
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.utils import is_library_header_name, path_is_relative_to, resolved_path
@@ -191,7 +192,7 @@ def _resolve_dir_and_cfg(
 ) -> tuple[Path, ProjectConfig | None]:
     if isinstance(directory, ProjectConfig) or hasattr(directory, "reversed_dir"):
         if cfg is None:
-            cfg = directory  # type: ignore[assignment]
+            cfg = cast("ProjectConfig", directory)
         target_dir = getattr(directory, "reversed_dir", "")
     else:
         target_dir = directory

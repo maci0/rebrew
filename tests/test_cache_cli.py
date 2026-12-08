@@ -45,7 +45,7 @@ class TestMibOrZero:
         from rebrew.compiler.cache import mib_or_zero
 
         for bad in (float("inf"), float("-inf"), float("nan")):
-            value = mib_or_zero(bad)  # type: ignore[arg-type]
+            value = mib_or_zero(bad)  # ty: ignore[invalid-argument-type]
             assert value == 0.0
             assert json.dumps({"size_limit_mib": value}, allow_nan=False)
         assert mib_or_zero(1024 * 1024) == 1.0

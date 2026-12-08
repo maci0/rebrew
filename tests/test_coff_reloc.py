@@ -357,7 +357,7 @@ def test_function_catalog_scan_is_marker_scoped(
         module="GAME",
         target_name="game",
     )
-    m = cr.build_name_to_va(cfg)  # type: ignore[arg-type]
+    m = cr.build_name_to_va(cfg)  # ty: ignore[invalid-argument-type]
 
     assert seen == ["GAME"], "scan must ask for the active target's marker only"
     assert m["shared_fn"] == 0x1000
@@ -694,7 +694,7 @@ def test_catalog_va_set_is_immutable_and_shared_safely() -> None:
     result = catalog_va_set(name_to_va)
     assert isinstance(result, frozenset)
     with pytest.raises(AttributeError):
-        result.add(0x9999)  # type: ignore[attr-defined]
+        result.add(0x9999)  # ty: ignore[missing-attribute]
     errors: list[BaseException] = []
 
     def work() -> None:

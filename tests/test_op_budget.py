@@ -106,7 +106,7 @@ def world(
     assert config.filestore is not None
     capture = fresh_analysis[1]["analysis_capture"]
     sources = {e["path"] for e in capture["entries"] if e.get("role") == "source"}
-    files = []
+    files: list[dict[str, Any]] = []
     for entry in capture["entries"]:
         if entry["kind"] != "file":
             continue

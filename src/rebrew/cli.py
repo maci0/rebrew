@@ -805,8 +805,8 @@ def _configure_rich_utils() -> None:
                     return
                 original_rich(self)
 
-            rich_show._rebrew_hook = True  # type: ignore[attr-defined]
-            _ru.rich_format_error = rich_show
+            rich_show.__dict__["_rebrew_hook"] = True
+            _ru.__dict__["rich_format_error"] = rich_show
 
 
 def _install_click_error_hook() -> None:
@@ -830,7 +830,7 @@ def _install_click_error_hook() -> None:
             else:
                 original(self, file=file)
 
-        show._rebrew_hook = True  # type: ignore[attr-defined]
+        show.__dict__["_rebrew_hook"] = True
         return show
 
     for click_exc, usage_exc in pairs:
@@ -858,7 +858,7 @@ def _install_click_error_hook() -> None:
                 _configure_rich_utils()
                 _orig(self, *args, **kwargs)
 
-            _init_with_rich_hook._rebrew_rich_init_hook = True  # type: ignore[attr-defined]
+            _init_with_rich_hook.__dict__["_rebrew_rich_init_hook"] = True
             _exc_any.__init__ = _init_with_rich_hook
 
 
@@ -1417,7 +1417,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
     """
     if getattr(cmd, "_rebrew_global_options", False):
         return cmd
-    cmd._rebrew_global_options = True  # type: ignore[attr-defined]
+    cmd.__dict__["_rebrew_global_options"] = True
     original_invoke = cmd.invoke
 
     def invoke(ctx: TyperContext) -> Any:
@@ -1450,7 +1450,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
             _configure_rich_utils()
             original_format_help(ctx, formatter)
 
-        _format_help_with_rich._rebrew_rich_help_hook = True  # type: ignore[attr-defined]
+        _format_help_with_rich.__dict__["_rebrew_rich_help_hook"] = True
         cmd.format_help = _format_help_with_rich  # type: ignore[method-assign]
     cmd.context_settings.setdefault("help_option_names", ["--help", "-h"])
     target_option = next(
@@ -1536,7 +1536,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                 _list_targets(ctx, argv[:-1])
 
         cmd.parse_args = parse_args  # type: ignore[method-assign]
-        cmd._rebrew_target_listing = True  # type: ignore[attr-defined]
+        cmd.__dict__["_rebrew_target_listing"] = True
     if not _declares(cmd, "--version"):
         cmd.params.append(copy.copy(_global_option("version")))
     if not _declares(cmd, "--verbose", "-v"):
@@ -1616,8 +1616,8 @@ class VersionedGroup(TyperGroup):
     """
 
     @override
-    def get_command(self, ctx: TyperContext, name: str) -> TyperBaseCommand | None:
-        cmd = super().get_command(ctx, name)
+    def get_command(self, ctx: TyperContext, cmd_name: str) -> TyperBaseCommand | None:
+        cmd = super().get_command(ctx, cmd_name)
         return None if cmd is None else add_global_options(cmd)
 
 

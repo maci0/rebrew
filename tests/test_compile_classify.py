@@ -504,7 +504,7 @@ class TestCompareResultInvariant:
         with pytest.raises(ValueError, match="contradicts status"):
             CompareResult(
                 matched=matched,
-                status=status,  # type: ignore[arg-type]  # parametrized Literal
+                status=status,  # ty: ignore[invalid-argument-type]  # parametrized Literal
                 match_percent=0.0,
                 delta=0,
                 obj_bytes=None,

@@ -169,7 +169,7 @@ only here:
 make setup  # installs pre-push hooks for make test and make idempotency-check
 make test-one T=tests/test_annotation_roundtrip.py  # edit-test loop: one file/nodeid (T=, FLAGS="-k ..." to narrow)
 make lint   # ruff check . + ruff format --check (make format for the formatter)
-make mypy   # checks the modules listed in pyproject.toml
+make types   # checks the modules listed in pyproject.toml
 make check  # pre-commit hooks with consistent terminal settings
 make all    # lint+test(+coverage floor)+cli-contract gates; make pr-check adds hooks, platforms, package gates
 ```
