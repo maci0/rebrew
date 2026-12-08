@@ -37,6 +37,7 @@ def test_configure_rich_utils_wraps_once_under_concurrency(
     # (each layer would re-enter _write_error for one error).
     import threading
 
+    from thread_util import join_all
     from typer import rich_utils as ru
 
     import rebrew.cli as cli
@@ -53,8 +54,7 @@ def test_configure_rich_utils_wraps_once_under_concurrency(
     threads = [threading.Thread(target=run) for _ in range(16)]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join()
+    join_all(threads)
     wrapped = ru.rich_format_error
     assert getattr(wrapped, "_rebrew_hook", False)
     depth = 0

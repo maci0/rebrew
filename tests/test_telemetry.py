@@ -551,7 +551,8 @@ def test_supervised_child_exports_its_span_under_the_calls_trace(
         process.join(WAIT_SECONDS)
         if process.exitcode is None:
             process.kill()
-            process.join()
+            process.join(WAIT_SECONDS)
+        assert process.exitcode is not None, "child process still running after kill"
     assert process.exitcode == 0
     assert message[0] == "reply"
     child = collector.named("rebrew.rename_identifier")

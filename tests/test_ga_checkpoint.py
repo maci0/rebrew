@@ -387,6 +387,8 @@ class TestGAConcurrentFitness:
         import threading
         import time
 
+        from thread_util import join_all
+
         from rebrew.matcher.core import Score
 
         def _score() -> Score:
@@ -418,12 +420,11 @@ class TestGAConcurrentFitness:
             return real_candidate(*a, **k)  # type: ignore[arg-type]
 
         ga_mod.score_candidate = _slow_candidate  # type: ignore[assignment]
+        threads = [threading.Thread(target=_worker) for _ in range(8)]
         try:
-            threads = [threading.Thread(target=_worker) for _ in range(8)]
             for t in threads:
                 t.start()
-            for t in threads:
-                t.join()
+            join_all(threads)
         finally:
             ga_mod.score_candidate = real_candidate  # type: ignore[assignment]
         assert errors == []

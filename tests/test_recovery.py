@@ -229,6 +229,8 @@ class TestPreserveDisplacedConcurrency:
         # displaced bytes or crash on the sidecar one of them rotated away.
         import threading
 
+        from thread_util import join_all
+
         from rebrew.matcher.solutions import record_ga_run
         from rebrew.metadata.sqlite import preserve_displaced
 
@@ -246,8 +248,7 @@ class TestPreserveDisplacedConcurrency:
         threads = [threading.Thread(target=_preserve, args=(value,)) for value in values]
         for thread in threads:
             thread.start()
-        for thread in threads:
-            thread.join()
+        join_all(threads)
         assert errors == []
         kept = {path.read_bytes() for path in tmp_path.iterdir() if path.name != dest.name}
         assert all(value in kept for value in values)
@@ -275,8 +276,7 @@ class TestPreserveDisplacedConcurrency:
         for thread in threads:
             thread.start()
         restore_ga_runs(backup, tmp_path)
-        for thread in threads:
-            thread.join()
+        join_all(threads)
         assert errors == []
         # A win recorded before the restore was displaced into the sidecar;
         # one recorded after landed on the restored log.  Either way it
@@ -294,6 +294,8 @@ class TestPreserveDisplacedConcurrency:
         # transaction they fail with "attempt to write a readonly
         # database" or rotate/write interleaved.
         import threading
+
+        from thread_util import join_all
 
         from rebrew.metadata.sqlite import preserve_sqlite_before_prune
 
@@ -313,8 +315,7 @@ class TestPreserveDisplacedConcurrency:
         threads = [threading.Thread(target=_snap) for _ in range(4)]
         for thread in threads:
             thread.start()
-        for thread in threads:
-            thread.join()
+        join_all(threads)
         assert errors == []
         dest = tmp_path / (DATABASE_FILENAME + ".before-prune")
         assert dest.is_file()
@@ -325,31 +326,42 @@ class TestPreserveDisplacedConcurrency:
         # generation overwrites the other's or fails verification.
         import threading
 
+        from thread_util import join_all
+
         other = tmp_path.parent / f"{tmp_path.name}-other"
-        other.mkdir()
-        _seed_log(tmp_path)
-        _seed_log(other)
+        # Beside tmp_path (so pytest cannot collect it as part of this
+        # test's tree), but removed afterwards: an uncleaned sibling
+        # leaks into the shared parent and its bare ``mkdir`` fails a
+        # rerun that reuses the name.
         handed_off = _off_tree(tmp_path, "shared-backup")
-        (tmp_path / ".rebrew" / "ga_runs.jsonl").write_text('{"v":"a"}\n' * 100, encoding="utf-8")
-        (other / ".rebrew" / "ga_runs.jsonl").write_text('{"v":"b"}\n' * 100, encoding="utf-8")
-        errors: list[BaseException] = []
+        try:
+            other.mkdir()
+            _seed_log(tmp_path)
+            _seed_log(other)
+            (tmp_path / ".rebrew" / "ga_runs.jsonl").write_text(
+                '{"v":"a"}\n' * 100, encoding="utf-8"
+            )
+            (other / ".rebrew" / "ga_runs.jsonl").write_text('{"v":"b"}\n' * 100, encoding="utf-8")
+            errors: list[BaseException] = []
 
-        def _backup(root: Path) -> None:
-            try:
-                for _ in range(5):
-                    backup_ga_runs(root, handed_off)
-            except BaseException as exc:
-                errors.append(exc)
+            def _backup(root: Path) -> None:
+                try:
+                    for _ in range(5):
+                        backup_ga_runs(root, handed_off)
+                except BaseException as exc:
+                    errors.append(exc)
 
-        threads = [threading.Thread(target=_backup, args=(root,)) for root in (tmp_path, other)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        assert errors == []
-        kept = b"".join(path.read_bytes() for path in handed_off.iterdir() if path.is_file())
-        assert b'"a"' in kept
-        assert b'"b"' in kept
+            threads = [threading.Thread(target=_backup, args=(root,)) for root in (tmp_path, other)]
+            for thread in threads:
+                thread.start()
+            join_all(threads)
+            assert errors == []
+            kept = b"".join(path.read_bytes() for path in handed_off.iterdir() if path.is_file())
+            assert b'"a"' in kept
+            assert b'"b"' in kept
+        finally:
+            shutil.rmtree(other, ignore_errors=True)
+            shutil.rmtree(handed_off, ignore_errors=True)
 
 
 class TestSqliteBackup:

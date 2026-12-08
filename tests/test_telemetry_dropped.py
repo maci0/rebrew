@@ -126,7 +126,8 @@ def test_close_does_not_hang_when_thread_dead_and_queue_full() -> None:
     exporter._export_failed = 0
     exporter._thread = threading.Thread(target=lambda: None)
     exporter._thread.start()
-    exporter._thread.join()
+    exporter._thread.join(timeout=5)
+    assert not exporter._thread.is_alive()
     exporter._queue.put(cast("Any", object()))
     exporter._queue.put(cast("Any", object()))
     closer = threading.Thread(target=exporter.close, daemon=True)

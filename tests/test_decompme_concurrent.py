@@ -19,6 +19,8 @@ def _payload() -> dict[str, Any]:
 
 
 def test_concurrent_check_upload_record_uploads_once(tmp_path: Path) -> None:
+    from thread_util import join_all
+
     digest = decompme.scratch_digest(_payload(), "https://decomp.me")
     uploads: list[str] = []
 
@@ -32,8 +34,7 @@ def test_concurrent_check_upload_record_uploads_once(tmp_path: Path) -> None:
     threads = [threading.Thread(target=_worker) for _ in range(5)]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join()
+    join_all(threads)
     assert uploads == ["slug1"]
     entry = decompme.recorded_upload(tmp_path, digest, "https://decomp.me")
     assert entry is not None and entry["slug"] == "slug1"

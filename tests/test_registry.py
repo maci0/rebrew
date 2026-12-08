@@ -1146,7 +1146,8 @@ class TestFlagSetRegistry:
         finally:
             lock.release()
         assert done.wait(5.0), "snapshot never returned after the lock was released"
-        reader.join()
+        reader.join(timeout=5)
+        assert not reader.is_alive(), "snapshot reader thread still running"
         assert returned[0] == ({"genprofile": []}, {"genprofile": {"quick": []}})
 
     def test_bad_provider_skipped(self, monkeypatch: pytest.MonkeyPatch) -> None:

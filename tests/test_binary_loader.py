@@ -1309,6 +1309,8 @@ class TestExtractorIdentityConcurrency:
         import sys
         import threading
 
+        from thread_util import join_all
+
         from rebrew.formats import binary_loader
 
         monkeypatch.setattr(binary_loader, "_extractor_digest", None)
@@ -1331,8 +1333,7 @@ class TestExtractorIdentityConcurrency:
             ]
             for thread in threads:
                 thread.start()
-            for thread in threads:
-                thread.join()
+            join_all(threads)
         finally:
             sys.setswitchinterval(old_interval)
 

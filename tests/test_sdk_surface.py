@@ -842,10 +842,14 @@ class TestGhidraClientInjection:
 
         class FakeMcpClient:
             def __init__(self) -> None:
-                self.calls: list[str] = []
+                self.calls: list[tuple[str, str | None]] = []
 
             def post(self, url: str, **kwargs: object) -> McpResponse:
-                self.calls.append(url)
+                payload = kwargs.get("json") or {}
+                params = payload.get("params") if isinstance(payload, dict) else None
+                name = params.get("name") if isinstance(params, dict) else None
+                method = payload.get("method") if isinstance(payload, dict) else None
+                self.calls.append((str(method), name if isinstance(name, str) else None))
                 return FakeResponse(ok_body)
 
             def delete(self, url: str, **kwargs: object) -> McpResponse:
@@ -862,7 +866,14 @@ class TestGhidraClientInjection:
         assert success == 1
         assert errors == 0
         assert (result.success, result.errors) == (1, 0)
-        assert len(fake.calls) >= 2  # init + command
+        # Exactly initialize -> initialized -> the one tools/call: a skipped
+        # init (or a duplicated/replayed command) must fail here, not hide
+        # behind a loose ``>= 2``.
+        assert fake.calls == [
+            ("initialize", None),
+            ("notifications/initialized", None),
+            ("tools/call", "create-function"),
+        ]
 
 
 class TestDocumentedLibrarySurface:

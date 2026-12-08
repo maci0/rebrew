@@ -207,6 +207,8 @@ def test_is_racy_stat_concurrent_step_never_certifies_fresh_file(
     """
     import threading
 
+    from thread_util import join_all
+
     from rebrew import utils
 
     real_wall, real_mono = time.time_ns, time.monotonic_ns
@@ -230,8 +232,7 @@ def test_is_racy_stat_concurrent_step_never_certifies_fresh_file(
     for thread in workers:
         thread.start()
     stepped.set()
-    for thread in workers:
-        thread.join()
+    join_all(workers)
     assert false_after_step == []
     anchor = utils._RACY_ANCHOR
     assert anchor is not None
@@ -2491,6 +2492,8 @@ class TestClipSpan:
         """
         import threading
 
+        from thread_util import join_all
+
         import rebrew.utils as utils
 
         starts = list(range(0, 9000, 2))
@@ -2511,8 +2514,7 @@ class TestClipSpan:
         threads = [threading.Thread(target=_work) for _ in range(16)]
         for thread in threads:
             thread.start()
-        for thread in threads:
-            thread.join()
+        join_all(threads)
         assert errors == []
         assert utils._MERGED_SPAN_NP_CHECKED is True
         try:
