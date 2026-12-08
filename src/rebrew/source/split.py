@@ -199,17 +199,28 @@ def _matching_rows(
     rel: str,
     definition: str,
 ) -> list[tuple[str, int, dict[str, Any]]]:
-    rows: list[tuple[str, int, dict[str, Any]]] = []
+    return _rows_by_label(entries, rel).get(definition, [])
+
+
+def _rows_by_label(
+    entries: dict[tuple[str, int], dict[str, Any]], rel: str
+) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
+    """Function rows for *rel* indexed by label; built once per split.
+
+    Lookup was a full entries scan per function definition (O(functions x
+    rows), each step re-normalizing the stored file and rebuilding the
+    label set); one pass here answers every definition.
+    """
+    by_label: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     for (module, va), entry in entries.items():
         kind = str(entry.get("kind") or "FUNCTION")
         if kind not in FUNCTION_KINDS:
             continue
         if not stored_file_matches(str(entry.get("file") or ""), rel):
             continue
-        if definition not in row_labels(entry):
-            continue
-        rows.append((module, va, entry))
-    return rows
+        for label in row_labels(entry):
+            by_label.setdefault(label, []).append((module, va, entry))
+    return by_label
 
 
 def _split_definitions(
@@ -240,6 +251,7 @@ def _split_definitions(
     functions = [span for span in spans if span.kind == "function"]
     stores = [span for span in spans if span.kind == "storage"]
     entries = load_metadata(meta, deepcopy=False)
+    by_label = _rows_by_label(entries, rel)
     eol = source_newline(text)
 
     selected: list[SourceSpan]
@@ -313,7 +325,7 @@ def _split_definitions(
         for span in functions:
             rows = [
                 row
-                for row in _matching_rows(entries, rel, span.name)
+                for row in by_label.get(span.name, [])
                 if not target_module_name or preset_module_key(row[0]) == target_module_name
             ]
             if rows:
@@ -372,7 +384,7 @@ def _split_definitions(
     seen_paths: dict[Path, str] = {}
     claimed: dict[tuple[str, int], str] = {}
     for span in selected:
-        rows = _matching_rows(entries, rel, span.name)
+        rows = list(by_label.get(span.name, []))
         if requested is not None:
             rows.sort(key=lambda item: item[1] != requested)
         if not rows:

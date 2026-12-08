@@ -64,6 +64,7 @@ lazy from rebrew.source.split import (
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
+    file_bytes_equal,
     preset_module_key,
     read_source_text,
     rel_display_path,
@@ -1408,16 +1409,17 @@ def _merge_include_inputs(
     from rebrew.source.organization import organization_configs
 
     config_path = cfg.root / "rebrew-project.toml"
+    config_present = config_path.is_file()
     before = (
-        config_path.read_bytes() if config_path.is_file() else None,
+        config_path.read_bytes() if config_present else None,
         path_identity_digest(config_path),
     )
     configurations = organization_configs(cfg)
-    after_config = (
-        config_path.read_bytes() if config_path.is_file() else None,
-        path_identity_digest(config_path),
-    )
-    if after_config != before:
+    if config_path.is_file() != config_present or (
+        before[0] is not None and not file_bytes_equal(config_path, before[0])
+    ):
+        raise ValueError("project config changed while loading targets")
+    if path_identity_digest(config_path) != before[1]:
         raise ValueError("project config changed while loading targets")
     matching = [c for c in configurations if c.target_name == cfg.target_name]
     if cfg.target_name and not matching:
@@ -1496,7 +1498,7 @@ def _merge_include_inputs(
             # Lexical entries were verified just above against the captured
             # bytes; re-reading them here repeated the closure read per header.
             # Non-lexical entries (selected sources) keep the byte check.
-            if path not in verified and path.read_bytes() != content:
+            if path not in verified and not file_bytes_equal(path, content):
                 raise ValueError(f"{path}: include changed while loading closure")
             key = str(resolved_path(path))
             digest = hashlib.sha256(content).hexdigest()
@@ -1555,8 +1557,9 @@ def _merge_definitions(
 
         try:
             config_path = cfg.root / "rebrew-project.toml"
+            config_present = config_path.is_file()
             config_before = (
-                config_path.read_bytes() if config_path.is_file() else None,
+                config_path.read_bytes() if config_present else None,
                 path_identity_digest(config_path),
             )
             (
@@ -1573,9 +1576,13 @@ def _merge_definitions(
             if any(transaction_inputs.get(k) != v for k, v in observed_inputs.items()):
                 raise ValueError("includes changed while planning merge")
             if (
-                config_path.read_bytes() if config_path.is_file() else None,
-                path_identity_digest(config_path),
-            ) != config_before:
+                config_path.is_file() != config_present
+                or (
+                    config_before[0] is not None
+                    and not file_bytes_equal(config_path, config_before[0])
+                )
+                or path_identity_digest(config_path) != config_before[1]
+            ):
                 raise ValueError("project config changed while planning merge")
             readings = {path.resolve(): read_source_text(path) for path in input_files}
             for path, (text, encoding) in readings.items():
