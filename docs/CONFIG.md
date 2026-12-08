@@ -791,16 +791,16 @@ rebrew receives.
   rather than in a retyped flag. A set-but-empty value reads as unset; a
   non-empty one must be an http(s) URL with a host, and
   `rebrew cfg effective` reports a malformed value.
-- `REBREW_PROJECTS_ROOT`: root directory scanned by `tools/audit_projects.py`  (default: parent of this install).
+- `REBREW_PROJECTS_ROOT`: root directory scanned by `tools/audit_projects.py` (default: parent of this install).
 - `REBREW_BIOME_DIR` / `REBREW_BUN_DIR` / `REBREW_VNU_DIR`: install
   destination for `tools/ci_install_biome.sh` / `tools/ci_install_bun.sh` /
-  `tools/ci_install_vnu.sh` (the explicit positional argument wins).
-  Defaults: `~/.cache/rebrew/biome` resp. `~/.cache/rebrew/bun` resp.
-  `~/.cache/rebrew/vnu`. The value must end in `/biome` resp. `/bun` resp.
-  `/vnu` and must not be `/` or `$HOME`; anything else is refused before
-  the script's `rm -rf` replacement. Only the CI/`make biome`/`make vnu`
-  installers read these (bun is CI-only; there is no `make bun` target);
-  the `rebrew` package binary never does.
+  `tools/ci_install_vnu.sh` (explicit positional argument wins). Defaults:
+  `~/.cache/rebrew/biome`, `~/.cache/rebrew/bun`, and `~/.cache/rebrew/vnu`
+  respectively. The value must end in `/biome`, `/bun`, or `/vnu` and must
+  not be `/` or `$HOME`; anything else is refused before the script's
+  `rm -rf` replacement. Only the CI/`make biome`/`make vnu` installers
+  read these (bun is CI-only; there is no `make bun` target); the `rebrew`
+  package binary never does.
 - `REBREW_LOG_LEVEL`: base log level for a run that passes no `-v` / `-q`:
   `debug`, `info`, `warning`, `error`, or `critical` (default: `warning`).  An
   explicit `-v` / `-q` outranks it.  An unknown name warns and keeps the

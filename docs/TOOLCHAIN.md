@@ -571,17 +571,16 @@ wrappers, the shared `base`) lives in the standalone **recompile-toolchains**
 checkout: the sibling repo (overridable via `REBREW_TOOLCHAINS_DIR`),
 and `rebrew toolchain build` and `rebrew toolchain vendor` read it from there.
 
-`rebrew toolchain list` is the inventory (`--json` adds each profile's image,
-runtime and flag style). Notes on the families documented here:
+`rebrew toolchain list` is the inventory (`--json` adds image, runtime, and
+flag style per profile). Notes on the families documented here:
 
 - `msvc-6.0`: image `rebrew/msvc:6.0-win32`, MSVC 6.0 under wine from the
   sha256-pinned archaic-msvc `msvc600` tarball, CL.EXE 12.00.8168.
-- The **MSVC 1.0–11.0 examples** ([matrix below](#the-msvc-10110-matrix)):
-  the table lists selected classic-line profiles;
-  the registry also includes variants such as `msvc-6.0-sp5-pp` and
-  newer profiles such as `msvc-12.0-u4`. Each image
-  `rebrew/msvc:<version>-<arch>` and its `rebrew toolchain vendor` source
-  tree use the same SHA-256-pinned source archive.
+- The **MSVC 1.0–11.0 examples** ([matrix below](#the-msvc-10110-matrix))
+  list selected classic-line profiles; the registry also includes variants
+  such as `msvc-6.0-sp5-pp` and newer profiles such as `msvc-12.0-u4`. Each
+  image `rebrew/msvc:<version>-<arch>` and its `rebrew toolchain vendor`
+  source tree use the same SHA-256-pinned source archive.
 - `msvc-1.52`: see [16-bit Windows NE builds](#16-bit-windows-ne-binaries-native-parsing--disassembly--byte-matching).
 - `delphi-1.0`: DOSBox; image `rebrew/delphi:1.0-win16`; a containerized
   compile produces a genuine NE 6.01 executable.
