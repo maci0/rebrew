@@ -208,6 +208,148 @@ class TestFindDispatchTables:
         assert len(tables) == 0
 
 
+class TestDispatchTableNumpyLanes:
+    """At/above 16 KiB the scan takes numpy lanes; below it, scalar slots.
+
+    The reference replays the documented slot rule (pointer into a code
+    range, NE far pointers rebased with segment 0 rejected) on the same
+    bytes. Boundary values (lo-1/lo/hi-1/hi), a short tail past the last
+    full slot, both endiannesses, every pointer width, and NE single- and
+    multi-range shapes must agree exactly -- a lane drift here invents or
+    drops dispatch-table entries in data analysis.
+    """
+
+    @staticmethod
+    def _flat(tables: list[DispatchTable], base_va: int, ptr_size: int) -> list[tuple[int, int]]:
+        return [
+            (t.va - base_va + j * ptr_size, e.target_va)
+            for t in tables
+            for j, e in enumerate(t.entries)
+        ]
+
+    def test_lanes_match_scalar_slot_rule_on_random_spans(self) -> None:
+        import random
+
+        rng = random.Random(11)
+        text_va, text_size = 0x1000, 0x400
+        for ptr_size, endian in ((2, "<"), (2, ">"), (4, "<"), (4, ">"), (8, "<"), (8, ">")):
+            top = 1 << (8 * ptr_size)
+            fmt = endian + {2: "H", 4: "I", 8: "Q"}[ptr_size]
+            # At/above the 16384-byte lane threshold, plus a short tail.
+            n_slots = 16384 // ptr_size + 17
+            vals = []
+            for _i in range(n_slots):
+                kind = rng.randrange(6)
+                if kind == 0:
+                    vals.append(text_va - 1)
+                elif kind == 1:
+                    vals.append(text_va)
+                elif kind == 2:
+                    vals.append(text_va + text_size - 1)
+                elif kind == 3:
+                    vals.append(text_va + text_size)
+                elif kind == 4:
+                    vals.append(rng.randrange(text_va, text_va + text_size))
+                else:
+                    vals.append(rng.randrange(top))
+            data = b"".join(struct.pack(fmt, v % top) for v in vals) + b"\xaa\xbb\xcc"
+            binary = b"\x00" * 16 + data
+            sections = {
+                ".text": {"va": text_va, "size": text_size, "file_offset": 0, "raw_size": 0},
+                ".data": {
+                    "va": 0x2000,
+                    "size": len(data),
+                    "file_offset": 16,
+                    "raw_size": len(data),
+                },
+            }
+            # Endianness comes from the image header/arch, not ptr_size.
+            from types import SimpleNamespace
+
+            info = SimpleNamespace(
+                format="elf",
+                arch="mips32" if endian == ">" else "x86",
+                endian="big" if endian == ">" else "little",
+                pointer_size=ptr_size,
+                ne_segments=(),
+            )
+            tables = find_dispatch_tables(
+                binary, sections, {}, min_entries=1, ptr_size=ptr_size, info=info
+            )
+            want = [
+                (i * ptr_size, v)
+                for i, v in enumerate(vals)
+                if text_va <= v % top < text_va + text_size
+            ]
+            assert self._flat(tables, 0x2000, ptr_size) == want, (ptr_size, endian)
+
+    def test_ne_lanes_match_scalar_rebase_on_random_spans(self) -> None:
+        from types import SimpleNamespace
+
+        from rebrew.formats.ne_loader import NeSegment
+
+        # (code segment indices, data index) -- single- and multi-range shapes.
+        for code_indices, data_index in (((1,), 2), ((1, 2), 3)):
+            segments = [
+                NeSegment(
+                    index=i,
+                    file_offset=0,
+                    length=0x100,
+                    flags=0,
+                    min_allocation=0x100,
+                    is_code=True,
+                )
+                for i in code_indices
+            ]
+            segments.append(
+                NeSegment(index=data_index, file_offset=0, length=0, flags=1, min_allocation=0)
+            )
+            code_ranges = [(s.base_va, s.base_va + 0x100) for s in segments[:-1]]
+            raw = [
+                (0x10, code_indices[0]),
+                (0xFF, code_indices[-1]),
+                (0x100, code_indices[0]),
+                (0x10, 0),
+                (0x10, data_index),
+                (0, 0),
+            ] * 900
+            data = b"".join(struct.pack("<HH", off, seg) for off, seg in raw) + b"\xaa"
+            data_va = segments[-1].base_va
+            sections = {
+                **{
+                    f"SEG{s.index}": {
+                        "va": s.base_va,
+                        "size": 0x100,
+                        "file_offset": 0,
+                        "raw_size": 0,
+                    }
+                    for s in segments[:-1]
+                },
+                f"SEG{data_index}": {
+                    "va": data_va,
+                    "size": len(data),
+                    "file_offset": 0,
+                    "raw_size": len(data),
+                },
+            }
+            info = SimpleNamespace(
+                format="ne",
+                arch="x86_16",
+                endian="little",
+                pointer_size=4,
+                ne_segments=segments,
+            )
+            tables = find_dispatch_tables(data, sections, {}, min_entries=1, ptr_size=4, info=info)
+            want = []
+            for i, (off, seg) in enumerate(raw):
+                if seg == 0:
+                    continue
+                rebased = ((seg - 1) << 16) | off
+                if any(lo <= rebased < hi for lo, hi in code_ranges):
+                    want.append((i * 4, rebased))
+            assert self._flat(tables, data_va, 4) == want, code_indices
+
+
 class TestNeDispatchTables:
     """find_dispatch_tables with an NE BinaryInfo finds far-pointer VMTs."""
 
