@@ -1009,8 +1009,12 @@ def _child_main(
                     outcome = ("reply", dict(reply))
             # Records/skip snapshot read inside the with: exiting it first
             # would lose the binding-conflict set the worker needs.
+            # Copy ``taken`` under the handler lock: the telemetry exporter
+            # thread keeps logging (queue-full/export warnings) while the
+            # main thread later pickles this outcome in ``send``.
             if outcome is not None:
-                outcome = (*outcome, skipped, records.taken)
+                with records.lock:
+                    outcome = (*outcome, skipped, list(records.taken))
     finally:
         stop_telemetry()
     if outcome is not None:
