@@ -455,6 +455,6 @@ def main(
         if output is None:
             sys.stdout.write(svg)
         else:
-            atomic_write_text(output, svg)
+            atomic_write_text(output, svg, encoding="utf-8")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         error_exit(str(exc))

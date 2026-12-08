@@ -670,3 +670,66 @@ class TestStoreSnapshot:
                 **{f"g_table_{i}": (16, "") for i in range(count)},
             }
         assert per_scan[0] == per_scan[1]
+
+
+def test_store_stamp_sanitizes_non_utf8_path_components(tmp_path: Path) -> None:
+    """A directory name with raw non-UTF-8 bytes must not poison the cache stamp.
+
+    ``metadata_fingerprint`` carries ``str(path)`` verbatim (surrogateescape
+    code points); the stamp feeds ``msgspec.json.encode`` at the cache
+    flush, which refuses lone surrogates. Sanitizing at the stamp keeps the
+    flush (and the whole scan) from crashing on a legal filename.
+    """
+    import os
+    import threading
+
+    import rebrew.data.scan as data_scan
+
+    root = Path(os.fsdecode(os.fsencode(tmp_path) + b"/caf\xe9"))
+    root.mkdir()
+    (root / "rebrew-functions.toml").write_bytes(b"")
+    (root / "rebrew-data.toml").write_bytes(b"")
+    (root / "rebrew-project.toml").write_bytes(b"")
+
+    stamp = data_scan._store_stamp(root)
+    for part in stamp:
+        part[0].encode("utf-8")
+
+    cover = {
+        "dir": root,
+        "stamp": stamp,
+        "files": {data_scan._path_key(root): [1, 2, 3, 4]},
+        "dirty": True,
+        "lock": threading.Lock(),
+    }
+    data_scan._flush_name_cover(cover)
+    assert cover["dirty"] is False
+
+
+def test_name_cover_flush_skips_unencodable_payload(tmp_path: Path) -> None:
+    """A ``fname`` carrying surrogateescape code points skips the cache write.
+
+    The flush is best-effort by contract: the scan result already stands,
+    so an unencodable payload leaves the record dirty instead of aborting
+    the command that computed it.
+    """
+    import threading
+
+    import rebrew.data.scan as data_scan
+
+    cache = {
+        "dir": tmp_path,
+        "stamp": data_scan._store_stamp(tmp_path),
+        "version": data_scan._ROLE_FACT_VERSION,
+        "identity": "game",
+        "files": {
+            "src/caf\udce9.c": {
+                "stamp": [1, 2, 3, 4],
+                "facts": {"apply": False, "fname": "src/caf\udce9.c", "header": False},
+            }
+        },
+        "dirty": True,
+        "lock": threading.Lock(),
+    }
+    data_scan._flush_role_cache(cache)
+    assert cache["dirty"] is True

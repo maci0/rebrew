@@ -12,7 +12,12 @@ lazy import msgspec
 lazy from rebrew.config import ProjectConfig, inventory_path_for
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.document import stamp_now
-lazy from rebrew.utils import atomic_write_text, file_lock, parse_int_literal
+lazy from rebrew.utils import (
+    atomic_write_text,
+    file_lock,
+    parse_int_literal,
+    replace_lone_surrogates,
+)
 lazy from rebrew.workspace.status import MATCHED_STATUSES, canonical_status
 
 
@@ -216,12 +221,15 @@ def repair_inventory_extents(
         binary_raw = cfg.target_binary.read_bytes()
         binary_hash = hashlib.sha256(binary_raw).hexdigest()
         inventory_hash = hashlib.sha256(raw).hexdigest()
+        # ``replace_lone_surrogates``: a non-UTF-8 path component arrives as
+        # surrogateescape code points that ``msgspec`` refuses; the digest
+        # only needs a stable spelling of the path, never a reopened one.
         digest = hashlib.sha256(
             msgspec.json.encode(
                 {
                     "target": cfg.target_name,
-                    "inventory": str(inventory.resolve()),
-                    "binary": str(cfg.target_binary.resolve()),
+                    "inventory": replace_lone_surrogates(str(inventory.resolve())),
+                    "binary": replace_lone_surrogates(str(cfg.target_binary.resolve())),
                     "inventory_hash": inventory_hash,
                     "binary_hash": binary_hash,
                     "updates": sorted(updates.items()),

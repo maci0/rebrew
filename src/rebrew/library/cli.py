@@ -139,7 +139,7 @@ def headers_cmd(
                     raise ValueError(f"library inventory header changed while preparing: {path}")
             for path, (before, output, _) in outputs.items():
                 if before != output:
-                    atomic_write_text(path, output)
+                    atomic_write_text(path, output, encoding="utf-8")
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
     items = [

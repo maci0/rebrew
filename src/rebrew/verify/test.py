@@ -1260,8 +1260,12 @@ def _store_disk_name_map(
     }
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(path, msgspec.json.encode(payload, order="sorted").decode("utf-8"))
-    except OSError as exc:
+        atomic_write_text(
+            path,
+            msgspec.json.encode(payload, order="sorted").decode("utf-8"),
+            encoding="utf-8",
+        )
+    except (OSError, UnicodeError) as exc:
         # A cache that silently fails to persist is rebuilt on every run;
         # log it so an unwritable cache dir is visible instead of a
         # mysterious always-cold test run.

@@ -35,7 +35,7 @@ lazy from rebrew.compiler.compile import extract_include_dirs
 lazy from rebrew.compiler.toolchain import ToolchainSpec
 lazy from rebrew.compiler.unshare import backend_identity
 lazy from rebrew.config import ConfigError, load_compile_cache_config, source_date_epoch
-lazy from rebrew.utils import atomic_write_bytes
+lazy from rebrew.utils import atomic_write_bytes, replace_lone_surrogates
 
 log = logging.getLogger(__name__)
 
@@ -190,14 +190,18 @@ def _snapshot(
         source.suffix,
         str(source.resolve().parent),
     )
+    # ``replace_lone_surrogates`` on every path string: a non-UTF-8 component
+    # arrives as surrogateescape code points that ``msgspec`` refuses, and
+    # this key only needs a stable spelling, never a reopened path.
     payload = {
-        "base": base,
-        "cwd": str(Path.cwd()),
-        "root": str(root.resolve()),
-        "argv": args,
+        "base": replace_lone_surrogates(base),
+        "cwd": replace_lone_surrogates(str(Path.cwd())),
+        "root": replace_lone_surrogates(str(root.resolve())),
+        "argv": [replace_lone_surrogates(arg) for arg in args],
         "spec": asdict(spec),
         "contents": {
-            path: hashlib.sha256(value).hexdigest() for path, value in sorted(contents.items())
+            replace_lone_surrogates(path): hashlib.sha256(value).hexdigest()
+            for path, value in sorted(contents.items())
         },
     }
     return (
@@ -308,7 +312,7 @@ def run_cached_cl(
                     stderr=stderr.getvalue(),
                 )
                 cache.put(key, msgspec.json.encode(saved_record))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, UnicodeError) as exc:
             # Cache write is best-effort (run succeeded), but a persistent
             # failure (read-only cache dir) silently disables caching for
             # every later compile — log it so the operator can tell

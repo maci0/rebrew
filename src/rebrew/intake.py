@@ -367,7 +367,7 @@ def classify_all(
         if prev_status != "STUB":
             continue
         if va not in existing_vas and not out.exists():
-            atomic_write_text(out, stub)
+            atomic_write_text(out, stub, encoding="utf-8")
             existing_vas.add(va)
             identity_rows.append(
                 {
@@ -959,6 +959,7 @@ def main(
             indent=2,
         ).decode("utf-8")
         + "\n",
+        encoding="utf-8",
     )
 
     # 5. document unmatched functions

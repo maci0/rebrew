@@ -773,7 +773,7 @@ def record_upload(
                 + "\n",
                 mode=_UPLOADS_FILE_MODE,
             )
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         log.warning("decomp.me upload ledger not written (%s); the next run will upload again", exc)
 
 

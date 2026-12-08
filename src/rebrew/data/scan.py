@@ -455,11 +455,19 @@ def _store_stamp(metadata_dir: Path) -> list[list[object]]:
     stamp: list[list[object]] = []
     for name in (METADATA_FILENAME, DATA_METADATA_FILENAME):
         for part in metadata_store(metadata_dir / name).fingerprint():
-            stamp.append(list(part))
+            # ``metadata_fingerprint`` carries ``str(path)`` verbatim: a
+            # non-UTF-8 directory name arrives as surrogateescape code
+            # points that ``msgspec`` refuses at the cache flush.  The stamp
+            # is an identity token compared for equality, never reopened, so
+            # sanitizing here (like ``_path_key``) is safe.
+            stamp.append([replace_lone_surrogates(part[0]), *part[1:]])
     root = walk_up_to_root(metadata_dir)
     if root is not None:
         stamp.append(
-            [str(root / "rebrew-project.toml"), _source_stamp(root / "rebrew-project.toml")]
+            [
+                replace_lone_surrogates(str(root / "rebrew-project.toml")),
+                _source_stamp(root / "rebrew-project.toml"),
+            ]
         )
     return stamp
 
@@ -560,7 +568,10 @@ def _flush_name_cover(cover: dict[str, Any]) -> None:
                 encoding="utf-8",
                 durable=False,
             )
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
+            # A stamp or ``fname`` carrying surrogateescape code points must
+            # not abort the scan that already finished; the cache is
+            # rebuildable, so record the skip and stay dirty.
             log.debug("name-map cover write skipped for %s: %s", cache_path, exc)
             return
         cover["dirty"] = False
@@ -740,7 +751,7 @@ def _flush_role_cache(cache: dict[str, Any]) -> None:
                 encoding="utf-8",
                 durable=False,
             )
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             log.debug("data-scan role cache write skipped for %s: %s", cache_path, exc)
             return
         cache["dirty"] = False

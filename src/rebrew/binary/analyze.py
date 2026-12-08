@@ -895,7 +895,7 @@ def main(
     if output is not None:
         from rebrew.utils import atomic_write_text
 
-        atomic_write_text(output, _render_markdown(dossier, fn_dossier))
+        atomic_write_text(output, _render_markdown(dossier, fn_dossier), encoding="utf-8")
         console.print(f"[green]Wrote {untrusted_ident(output)}[/green]")
         if fn_dossier is not None:
             console.print(f"[green]Included function drill for 0x{fn_dossier['va']:08x}[/green]")

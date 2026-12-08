@@ -609,7 +609,9 @@ def consolidate_source_metadata(
         source_raw = legacy.snapshot()
         digest = hashlib.sha256()
         for name, raw in ((function_path.name, function_raw), (source_path.name, source_raw)):
-            digest.update(name.encode())
+            # ``surrogateescape``: a non-UTF-8 filename must hash its raw
+            # bytes, not raise; valid UTF-8 names hash identically.
+            digest.update(name.encode("utf-8", errors="surrogateescape"))
             digest.update(b"\0missing\0" if raw is None else b"\0present\0" + raw)
         input_digest = digest.hexdigest()
         store = (

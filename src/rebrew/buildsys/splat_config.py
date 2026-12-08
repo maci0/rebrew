@@ -1646,7 +1646,7 @@ def _write_functions(cfg: Any, plan: ImportPlan, planned: list[SourceBinding]) -
             custom_name=ann.name,
         )
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(target_path, body)
+        atomic_write_text(target_path, body, encoding="utf-8")
         written.append(target_path.relative_to(cfg.root).as_posix())
         identity_rows.append(
             {
