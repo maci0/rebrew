@@ -108,12 +108,24 @@ class TestHttpProtocols:
     def test_httpx_response_satisfies_http_response(self) -> None:
         from rebrew.compiler.recompile_client import HttpResponse
 
-        assert isinstance(httpx.Response(200, content=b"\x90"), HttpResponse)
+        reply = httpx.Response(200, content=b"\x90", headers={"Content-Length": "1"})
+        assert isinstance(reply, HttpResponse)
+        assert reply.status_code == 200
+        assert reply.content == b"\x90"
+        assert reply.headers["content-length"] == "1"
+        assert isinstance(reply.text, str)
+        assert callable(reply.json)
 
     def test_existing_stand_in_satisfies_http_response(self) -> None:
         from rebrew.compiler.recompile_client import HttpResponse
 
-        assert isinstance(_Resp(200, json_body={"status": "ok"}), HttpResponse)
+        reply = _Resp(200, json_body={"status": "ok"}, content=b"OBJ", headers={"X-Test": "1"})
+        assert isinstance(reply, HttpResponse)
+        assert reply.status_code == 200
+        assert reply.content == b"OBJ"
+        assert reply.text == ""
+        assert reply.headers == {"X-Test": "1"}
+        assert reply.json() == {"status": "ok"}
 
     def test_reply_without_content_is_rejected(self) -> None:
         """``obj_bytes`` comes off ``.content``; a stand-in without it is a bug.
@@ -136,7 +148,10 @@ class TestHttpProtocols:
     def test_httpx_client_satisfies_http_client(self) -> None:
         from rebrew.compiler.recompile_client import HttpClient
 
-        assert isinstance(httpx.Client(), HttpClient)
+        client = httpx.Client()
+        assert isinstance(client, HttpClient)
+        assert callable(client.post)
+        assert callable(client.get)
 
 
 def _no_listing(url: str) -> _Resp | None:
@@ -275,7 +290,15 @@ class TestCompileSource:
         body = {"status": "error", "error_code": "toolchain_failure", "log": "syntax error"}
         _patch(monkeypatch, _Resp(200, json_body=body))
         res = compile_source("http://svc", "msvc-6.0", "bad", [])
-        assert not res.ok and "syntax error" in res.log
+        assert res.ok is False
+        assert res.log == "syntax error"
+        assert res.obj_bytes is None
+        assert res.execution is None
+        assert res.to_dict() == {
+            "ok": False,
+            "log": "syntax error",
+            "compiler_version": None,
+        }
 
     @pytest.mark.parametrize(
         "code",
@@ -1318,7 +1341,9 @@ class TestCompileViaRecompile:
         out, err = _compile_via_recompile(
             self._cfg(), src, [], tmp_path, "f.obj", "msvc-6.0", False
         )
-        assert out is None and "C2065" in err
+        assert out is None
+        assert err == "error C2065"
+        assert not (tmp_path / "f.obj").exists()
 
     @pytest.mark.parametrize(
         ("response", "message"),

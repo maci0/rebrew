@@ -300,14 +300,22 @@ class TestAnalyzeVerdict:
         EFFECTIVE — real bytes differ structurally."""
         # mov eax,ebx; ret  vs  mov eax,ecx; xor eax,eax; ret  (extra xor)
         result = nd.analyze(MOV_EAX_EBX + RET, MOV_EAX_ECX + XOR_EAX_EAX + RET, None, 0x1000)
-        assert result["verdict"].startswith("REGISTER")
-        assert not result["verdict"].startswith("EFFECTIVE")
+        assert result["verdict"] == "REGISTER (50% of delta)"
+        assert result["categories"]["register"]["bytes"] == 2
+        assert result["categories"]["structural"]["bytes"] == 2
+        assert (
+            "Control flow" in result["suggestion"] or "control flow" in result["suggestion"].lower()
+        )
 
     def test_equivalent_only_is_not_effective(self) -> None:
         """Instruction-selection swaps (lea vs mov) are equivalent, not
         register allocation — no EFFECTIVE verdict."""
         result = nd.analyze(LEA_EAX_ECX + RET, MOV_EAX_ECX + RET, None, 0x1000)
-        assert not result["verdict"].startswith("EFFECTIVE")
+        assert result["verdict"] == "EQUIVALENT (100% of delta)"
+        assert result["categories"]["equivalent"]["bytes"] == 3
+        assert result["categories"]["register"]["bytes"] == 0
+        assert result["categories"]["structural"]["bytes"] == 0
+        assert result["first_mismatch"]["category"] == "equivalent"
 
     def test_encoding_only_is_encoding_verdict(self) -> None:
         """A delta that is ENTIRELY encoding choice gets its own verdict —

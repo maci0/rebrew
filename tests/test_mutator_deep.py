@@ -234,9 +234,7 @@ class TestSwapIfElseDeep:
     def test_nested_if(self) -> None:
         src = "if (a) {\n  if (b) {\n    x = 1;\n  }\n} else {\n  x = 2;\n}"
         result = mut_swap_if_else(src, random.Random(42))
-        assert result is not None, "swap_if_else should succeed on nested if/else"
-        assert result != src
-        assert result.count("{") == result.count("}")
+        assert result == "if (!(a)) {\n  x = 2;\n} else {\n  if (b) {\n    x = 1;\n  }\n}"
 
 
 class TestReorderElseIfDeep:
@@ -304,10 +302,7 @@ class TestDeepAlias:
     def test_goto_to_return_present(self) -> None:
         src = "int f() {\n  goto ret_false;\nret_false:\n  return FALSE;\n}"
         result = mut_goto_to_return(src, random.Random(42))
-        assert result is not None
-        assert "return 0;" in result
-        assert "goto" not in result
-        assert "ret_false:" not in result
+        assert result == "int f() {\n  return 0;\n  return FALSE;\n}"
 
 
 # -------------------------------------------------------------------------
@@ -319,17 +314,14 @@ class TestTempVarDeep:
     def test_introduce_with_call(self) -> None:
         src = "int f() {\n  result = FuncA(a, b);\n  return result;\n}"
         result = mut_introduce_temp_for_call(src, random.Random(42))
-        assert result is not None
-        assert "BOOL tmp;" in result
-        assert "tmp = FuncA(a, b);" in result
-        assert "result = tmp;" in result
+        assert result == (
+            "int f() {\n    BOOL tmp;\n  tmp = FuncA(a, b);\n    result = tmp;\n  return result;\n}"
+        )
 
     def test_remove_temp_present(self) -> None:
         src = "int f() {\n  tmp = GetValue();\n  var = tmp;\n}"
         result = mut_remove_temp_var(src, random.Random(42))
-        assert result is not None
-        assert "var = GetValue();" in result
-        assert "tmp" not in result
+        assert result == "int f() {\n  var = GetValue();\n}"
 
 
 # -------------------------------------------------------------------------
@@ -441,15 +433,15 @@ class TestWhileNestedParens:
     def test_while_with_func_call_in_condition(self) -> None:
         src = "while (check(a, b)) {\n    x = x + 1;\n}"
         result = mut_while_to_dowhile(src, random.Random(42))
-        assert result is not None
-        assert "do" in result
-        assert "check(a, b)" in result
+        assert (
+            result == "if (check(a, b)) {\n    do {\n    x = x + 1;\n} while (check(a, b));\n    }"
+        )
 
     def test_duplicate_body_with_func_call_condition(self) -> None:
         src = "while (check(a)) {\n    x = x + 1;\n}"
         result = mut_duplicate_loop_body(src, random.Random(42))
-        assert result is not None
-        assert result.count("x + 1") >= 2
+        assert result == "while (check(a)) {\n    x = x + 1;\n    x = x + 1;\n}"
+        assert result.count("x + 1") == 2
 
 
 # -------------------------------------------------------------------------
