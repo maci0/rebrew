@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** `make format-check` passes on a clean tree again (`tests/test_coverage_shards.py` reformatted with the locked ruff), and the documented no-make `platforms` invocation in `CONTRIBUTING.md` now matches `make platforms`/CI: `--no-default-groups` plus the `SOURCE_DATE_EPOCH`/`TZ`/`LC_ALL`/`PYTHONDONTWRITEBYTECODE`/`PYTHONNOUSERSITE`/`BUILD_PATH_PREFIX_MAP` pins, so a native Windows/macOS contributor runs the same probe a Linux contributor's `make platforms` runs instead of a default-groups sync that resolves the sibling `../resembl` path dep.
 - **Fixed:** boolean-config and fsync documentation now match the code. `cfg set` refuses a non-boolean value for a guarded key at write time and the loader raises `ConfigError` at load (it does not warn and keep the default); `rebrew.utils._fsync_path` is promoted to `rebrew.utils.fsync_path` so cross-module references name a public symbol.
 
 ## [6.118.0] - 2026-12-08

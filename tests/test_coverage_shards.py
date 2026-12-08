@@ -455,9 +455,7 @@ def test_non_shard_junit_records_are_ignored(tmp_path: Path) -> None:
     )
     files = [tmp_path / "tests" / "test_alpha.py"]
     assert shards._shard_records(tmp_path) == []
-    assert junit_problems(tmp_path, tmp_path, files) == [
-        "no testcase ran from tests/test_alpha.py"
-    ]
+    assert junit_problems(tmp_path, tmp_path, files) == ["no testcase ran from tests/test_alpha.py"]
     assert recorded_weights(tmp_path, tmp_path) == {}
 
 

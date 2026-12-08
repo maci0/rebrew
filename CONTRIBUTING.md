@@ -14,8 +14,10 @@ uv selects Python from `.python-version`. The bootstrap below is a Linux
 x86_64 host (or WSL2 on Windows); the Makefile, bash helpers, and
 apt/pacman/dnf hints assume it. Native Windows/macOS contributors run only
 the CI `platforms` probe — the `make platforms` invocation without make
-(`PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1
-uv run --frozen python -m pytest tests/test_platforms.py -v -rP -rs
+(`SOURCE_DATE_EPOCH` from the commit, `TZ=UTC LC_ALL=C PYTHONHASHSEED=0
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 BUILD_PATH_PREFIX_MAP=<checkout>=.
+NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1
+uv run --frozen --no-default-groups python -m pytest tests/test_platforms.py -v -rP -rs
 --tb=short --durations=20
 --junitxml=build/coverage/junit-platforms.xml -p no:xdist`, after
 `mkdir -p build/coverage` / `New-Item -ItemType Directory -Force
