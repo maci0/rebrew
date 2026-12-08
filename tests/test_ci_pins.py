@@ -4104,6 +4104,24 @@ unshare() {
         assert "must be a path or nodeid, not a pytest option" in recipe
         assert "FLAGS=" in recipe
         assert recipe.index('case "$(T)" in') < recipe.index("pytest $(T)")
+        # A nonexistent path must fail before pytest with usage, not
+        # pytest's bare "file or directory not found" collection error.
+        assert "does not exist (checked" in recipe
+        assert "ls tests/test_*.py" in recipe
+        assert recipe.index("does not exist (checked") < recipe.index("pytest $(T)")
+
+    def test_all_warns_before_shipped_c_gates_skip(self) -> None:
+        """``make all`` must name a missing shipped-C tool before its gate skips.
+
+        The five C gates exit 0 with a SKIPPED line when their tool is
+        absent, and their skip lines defer to warn-* targets that
+        ``make check`` carries but ``all`` did not, so a clean ``make
+        all``/``make pr-check`` read as having run gates CI's lint job
+        installs the tools for. ``all`` carries the same warns.
+        """
+        prereqs = _makefile_prereqs("all")
+        for warn in ("warn-clang-format", "warn-clang-tidy", "warn-gcc", "warn-unshare-build"):
+            assert warn in prereqs, warn
 
     def test_clang_format_is_installed_before_make_check(self) -> None:
         """The lint job installs the C gates' tools; the pre-commit job must not.

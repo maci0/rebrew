@@ -241,8 +241,8 @@ help:
 		'  make gen-dispatch-schema-check # verify the checked-in dispatch schema matches the code (tests/test_ops.py also gates it)' \
 		'  make gen-skills         # regenerate .agents/skills/ from src/rebrew/agent-skills/' \
 		'  make gen-skills-check   # verify .agents/skills/ matches src/rebrew/agent-skills/' \
-		'  make gen-flags          # re-sync MSVC flag axes from decomp.me (maintainer; needs network, FLAGS_REF=<ref> required: no Commit: stamp is checked in)' \
-		'  make gen-flags-check    # report upstream flag-axis drift (maintainer; needs network, FLAGS_REF=<ref> required)' \
+		'  make gen-flags          # re-sync MSVC flag axes from decomp.me (maintainer; needs network; FLAGS_REF=<ref> required, no Commit: stamp is checked in)' \
+		'  make gen-flags-check    # report upstream flag-axis drift (maintainer; needs network; FLAGS_REF=<ref> required, no Commit: stamp is checked in)' \
 		'  make cycles-check       # tools/detect_cycles.py (also in pre-commit / make check)' \
 		'  make layering-check     # tools/check_layering.py (also in pre-commit / make check)' \
 		'  make idempotency-check  # tools/check_idempotency.py' \
@@ -916,6 +916,17 @@ test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-cla
 	    echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
 	    echo "Pass pytest options with FLAGS=..., e.g. FLAGS=\"-k roundtrip\"."; \
 	    exit 1 ;; \
+	esac; \
+	t_only=$$(printf '%s' "$(T)" | cut -d: -f1); \
+	case "$$t_only" in \
+	  */*|*.py) \
+	    if [ ! -e "$$t_only" ]; then \
+	      echo "ERROR: make test-one T='$(T)' does not exist (checked '$$t_only')."; \
+	      echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
+	      echo "       make test-one T=tests/test_dashboard.py::TestSummaryRequests"; \
+	      echo "Find tests with: ls tests/test_*.py, or narrow with FLAGS=\"-k <expr>\"."; \
+	      exit 1; \
+	    fi ;; \
 	esac
 	mkdir -p build/coverage
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
@@ -1693,7 +1704,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # the sole owner of the shipped-C compile modes (-O0 syntax, -O2 shipped,
 # ASan/UBSan): CI's lint job runs each once and `test` builds the helper at
 # runtime, so no other target repeats them (`check` intentionally omits them).
-all: format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
+all: warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
 # Mirror CI locally. `sdist-check` and `build-repro` depend on the
 # dist/rebrew.buildinfo file rule. `smoke-wheel` installs the built wheel,
