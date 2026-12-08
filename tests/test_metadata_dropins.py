@@ -627,6 +627,35 @@ def test_raw_reads_reuse_parsing_without_sharing_mutations(
         store.read("test")
 
 
+def test_clone_false_reads_do_not_alias_the_parsed_cache(tmp_path: Path) -> None:
+    """Concurrent clone=False readers each own their nested tables."""
+    from rebrew.metadata import files
+
+    path = tmp_path / "rebrew-functions.toml"
+    path.write_text('format = 3\n["GAME.0x1000"]\nname = "before"\nsize = 8\n')
+    files.clear_parsed_members()
+    store = files.TomlStore(path, tmp_path)
+    first = store.read("test", clone=False)
+    second = store.read("test", clone=False)
+    assert first is not second
+    assert first["GAME.0x1000"] is not second["GAME.0x1000"]
+    first["GAME.0x1000"]["name"] = "mutated"
+    assert second["GAME.0x1000"]["name"] == "before"
+
+    def _mutate_and_reread(tag: str) -> str:
+        for _ in range(50):
+            own = store.read("test", clone=False)
+            own["GAME.0x1000"]["name"] = tag
+            fresh = store.read("test", clone=False)
+            assert fresh["GAME.0x1000"]["name"] == "before"
+        return tag
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert set(pool.map(_mutate_and_reread, [f"w{i}" for i in range(8)])) == {
+            f"w{i}" for i in range(8)
+        }
+
+
 def test_remove_rollback_failure_does_not_mask_original_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

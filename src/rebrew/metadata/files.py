@@ -218,7 +218,11 @@ def _load_member(path: Path, raw: bytes | None = None) -> dict[str, Any]:
 
 
 def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[str, Any]:
-    """Reuse parsed input; callers receive copies and still run every validator."""
+    """Reuse parsed input; callers receive copies and still run every validator.
+
+    The cached parse is never handed out: concurrent readers validating or
+    mutating their own copy must not race mutation of the shared cache entry.
+    """
     # Same-size rewrite inside one stat tick shares this fingerprint, and an
     # aged file's stat cannot tell a rewrite with a restored mtime from the
     # bytes the cached parse was made from.  Hash the content on every read
@@ -232,9 +236,13 @@ def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[s
     key = (path, fingerprint, content)
     cached = _PARSED_MEMBERS.get(key)
     if cached is not None:
-        return cached
+        return clone_plain(cached)
     document = _load_member(path, raw)
-    return _PARSED_MEMBERS.replace_where(key, document, lambda k: k[0] == path)
+    retained = _PARSED_MEMBERS.replace_where(key, document, lambda k: k[0] == path)
+    # ``replace_where`` returns the retained object (ours, or a peer's when a
+    # concurrent parse won).  Hand out a copy either way so the caller can
+    # never mutate the cache entry another thread is validating through.
+    return clone_plain(retained)
 
 
 def _load_roundtrip(
@@ -312,13 +320,11 @@ def load_metadata_collection(
             if validate is not None:
                 validate(doc)
             return doc
-        # The parsed-member cache must not be handed out: callers (and the
-        # validator callback in load_metadata_doc) retain or mutate the result.
-        # Clone once before validate so load_metadata_doc skips a second copy.
-        plain: dict[str, Any] = clone_plain(doc)
+        # ``_parsed_member`` already returned an owned copy, so validating it
+        # directly lets load_metadata_doc skip a second copy.
         if validate is not None:
-            validate(plain)
-        return plain
+            validate(doc)
+        return doc
     # For split .d/ collections (len(paths) > 1), write_metadata_collection
     # diffs the merged mapping against original_records and lazily opens only
     # modified drop-ins via _roundtrip_member; eager tomlkit.parse on every
@@ -328,7 +334,7 @@ def load_metadata_collection(
     for member in paths:
         stat = member.stat()
         fingerprint = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
-        doc = clone_plain(_parsed_member(member, fingerprint))
+        doc = _parsed_member(member, fingerprint)
         if validate is not None:
             validate(doc)
         for container in ("definitions", "files", "types"):

@@ -476,7 +476,7 @@ def _read_store_doc(
     description: str,
     raw_docs: dict[Path, tuple[Any, Exception | None]] | None,
 ) -> tuple[Any, Exception | None]:
-    """Read a metadata store once (zero-clone) and optionally share across batch checks."""
+    """Read a metadata store once and optionally share across batch checks."""
     if raw_docs is not None and path in raw_docs:
         return raw_docs[path]
     from rebrew.metadata.storage import metadata_store, read_metadata_readonly

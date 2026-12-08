@@ -950,7 +950,7 @@ class SqliteStore:
         *,
         validate: Callable[[Any], Any] | None = None,
         roundtrip: bool = False,
-        clone: bool = True,
+        clone: bool = True,  # noqa: ARG002 - protocol parity; cache hits always clone
     ) -> dict[str, Any]:
         """Read a committed document without creating a missing database."""
         if not roundtrip:
@@ -977,7 +977,10 @@ class SqliteStore:
                                 if hit is not None:
                                     _SQLITE_PARSED_DOCS.move_to_end(cache_key)
                             if hit is not None:
-                                doc = clone_plain(hit) if clone else hit
+                                # Never hand out the cached parse: a
+                                # concurrent reader mutating its copy must
+                                # not corrupt the entry others validate.
+                                doc = clone_plain(hit)
                                 if validate is not None:
                                     validate(doc)
                                 return doc
@@ -997,12 +1000,21 @@ class SqliteStore:
                     f"{self.location}: invalid {description} for {self.key}: {exc}"
                 ) from exc
             if cache_key is not None:
+                retained = parsed
                 with _SQLITE_PARSED_LOCK:
-                    _SQLITE_PARSED_DOCS[cache_key] = parsed
+                    existing = _SQLITE_PARSED_DOCS.get(cache_key)
+                    if existing is None:
+                        _SQLITE_PARSED_DOCS[cache_key] = parsed
+                    else:
+                        retained = existing
                     _SQLITE_PARSED_DOCS.move_to_end(cache_key)
                     while len(_SQLITE_PARSED_DOCS) > _SQLITE_PARSED_DOCS_MAX:
                         _SQLITE_PARSED_DOCS.popitem(last=False)
-            doc = clone_plain(parsed) if (clone and cache_key is not None) else parsed
+                # Hand out a copy of the retained parse; ``parsed`` itself
+                # stays cache-owned when it won the race to be stored.
+                doc = clone_plain(retained)
+            else:
+                doc = parsed
             if validate is not None:
                 validate(doc)
             return doc
