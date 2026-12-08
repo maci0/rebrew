@@ -1094,9 +1094,16 @@ class OpsHandler(BaseHTTPRequestHandler):
     def _complete_idempotency(
         self, status: int, body: bytes, headers: Mapping[str, str] | None
     ) -> None:
-        """Publish this call's reply to its idempotency entry, once."""
+        """Publish this call's reply to its idempotency entry, once.
+
+        A 499 ``caller-gone`` is abandoned, not published: the retry after a
+        dropped connection is what the key exists for, so it runs the op.
+        """
         claim = getattr(self, "_idempotency_claim", None)
         if claim is None:
+            return
+        if status == 499:
+            self._abandon_idempotency()
             return
         _key, entry = claim
         server = typing.cast("OpsServer", self.server)

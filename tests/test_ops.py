@@ -8702,6 +8702,63 @@ class TestCallerOpTable:
                 serving.join(WAIT_SECONDS)
         assert calls == 2
 
+    def test_a_retry_after_the_caller_left_runs_the_op(self) -> None:
+        """A key whose first call ended 499 caller-gone is not replayed: the retry runs.
+
+        The retry the key exists for follows a dropped connection, and a
+        dropped connection is what cancels the first call with 499.
+        """
+        from rebrew.ops import OpsServer, WorkerConfig
+        from rebrew.ops.core import CANCELLATION_VAR, OpsError, error_body
+
+        calls = 0
+        started = threading.Event()
+
+        def answer(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                return 200, b'{"ran": true}'
+            started.set()
+            cancellation = CANCELLATION_VAR.get()
+            assert cancellation is not None
+            try:
+                while True:
+                    cancellation.check()
+                    threading.Event().wait(0.01)
+            except OpsError as exc:
+                return exc.status, error_body(exc.code, str(exc), exc.status, op=name)
+
+        with OpsServer(
+            ("127.0.0.1", 0), WorkerConfig(), TOKEN, 2, ops={"engine.echo"}, answer=answer
+        ) as server:
+            serving = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            serving.start()
+            port = server.server_address[1]
+            headers = {
+                "Authorization": f"Bearer {TOKEN}",
+                "Content-Type": "application/json",
+                "Idempotency-Key": "call-1",
+            }
+            try:
+                first = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+                first.request("POST", "/engine.echo", body=b"{}", headers=headers)
+                assert started.wait(WAIT_SECONDS)
+                first.close()
+                retry = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+                try:
+                    retry.request("POST", "/engine.echo", body=b"{}", headers=headers)
+                    response = retry.getresponse()
+                    assert (response.status, response.read()) == (200, b'{"ran": true}')
+                finally:
+                    retry.close()
+            finally:
+                server.shutdown()
+                serving.join(WAIT_SECONDS)
+        assert calls == 2
+
     def test_idempotency_ledger_stays_bounded_over_many_keys(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
