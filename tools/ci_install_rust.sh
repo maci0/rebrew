@@ -28,6 +28,19 @@ RUST_VERSION="1.99.1"
 export RUSTUP_TOOLCHAIN="${RUST_VERSION}"
 export RUSTUP_AUTO_INSTALL=0
 
+# Drop ambient cargo/rustc knobs that $HOME/.cargo/config.toml or the
+# calling shell could otherwise inject into the toolchain install and
+# the pin check below (same family tools/ci_uv_sync.sh drops before
+# `uv sync` builds python-flirt): RUSTFLAGS/RUSTC_WRAPPER would change
+# the rustc the pin verdict names. Pin empty, not merely unset, so a
+# ~/.cargo/config.toml [build] entry cannot back in through the
+# CARGO_HOME fallback (ci_uv_sync.sh posture; tests/test_ci_pins.py
+# holds the helper to it).
+export RUSTFLAGS=
+export RUSTC_WRAPPER=
+export RUSTC_WORKSPACE_WRAPPER=
+unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC CARGO_HOME
+
 MAX_ATTEMPTS=3
 RETRY_BASE_DELAY_SECONDS=5
 

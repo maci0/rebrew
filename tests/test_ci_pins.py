@@ -1415,7 +1415,7 @@ class TestCiPins:
         # A missing curl/tar/java fails every attempt identically, so the loop
         # would name a dead mirror for a host that cannot fetch at all.
         assert "not on PATH, so vnu cannot be installed" in text
-        assert text.index("not on PATH, so vnu cannot be installed") < text.index("curl --proto")
+        assert text.index("not on PATH, so vnu cannot be installed") < text.index("curl --disable --proto")
         # The digest is checked before the archive is unpacked, and the
         # version after, so a mismatch never leaves a usable install behind.
         assert text.index('got="$(sha256_of') < text.index("tar --no-same-owner")
@@ -1563,7 +1563,7 @@ class TestCiPins:
         # A missing curl fails every attempt identically, so the loop would
         # name a dead mirror for a host that cannot fetch at all.
         assert "not on PATH, so biome cannot be installed" in text
-        assert text.index("not on PATH, so biome cannot be installed") < text.index("curl --proto")
+        assert text.index("not on PATH, so biome cannot be installed") < text.index("curl --disable --proto")
         # The digest is checked before the binary is installed, and the
         # version after, so a mismatch never leaves a usable install behind.
         assert text.index('got="$(sha256_of') < text.index("chmod +x")
@@ -1678,6 +1678,46 @@ class TestCiPins:
         scrub = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP PYTHONNOUSERSITE=1"
         assert scrub in text
         assert text.index(scrub) < text.index('python3 - "${archive}"')
+
+    def test_download_helpers_ignore_ambient_curl_config(self) -> None:
+        """Verified downloads must not inherit a local curlrc.
+
+        ``~/.curlrc`` (or ``$CURL_HOME``/``$XDG_CONFIG_HOME/curlrc``) can
+        redirect, proxy, or add headers to the pinned fetch while the
+        digest check still names the pin, so every helper fetch runs
+        ``curl --disable`` under a scrubbed config-home env.
+        """
+        fetch = "env -u CURL_HOME -u XDG_CONFIG_HOME curl --disable --proto '=https'"
+        for helper in (
+            "tools/ci_install_biome.sh",
+            "tools/ci_install_bun.sh",
+            "tools/ci_install_vnu.sh",
+        ):
+            text = (ROOT / helper).read_text(encoding="utf-8")
+            assert fetch in text, helper
+
+    def test_rust_installer_drops_ambient_cargo_knobs(self) -> None:
+        """The pin install must not inherit ambient rustc flags.
+
+        ``RUSTFLAGS``/``RUSTC_WRAPPER`` (or a dropped ``CARGO_HOME``
+        falling back to ``~/.cargo/config.toml``) would change the
+        compiler the pin verdict names, the same leak
+        ``tools/ci_uv_sync.sh`` already cuts before ``uv sync``.
+        """
+        text = (ROOT / "tools" / "ci_install_rust.sh").read_text(encoding="utf-8")
+        for pinned_empty in ("RUSTFLAGS=", "RUSTC_WRAPPER=", "RUSTC_WORKSPACE_WRAPPER="):
+            assert f"export {pinned_empty}" in text, pinned_empty
+        unset_line = next(line for line in text.splitlines() if line.startswith("unset CARGO_"))
+        for dropped in (
+            "CARGO_ENCODED_RUSTFLAGS",
+            "CARGO_BUILD_TARGET",
+            "CARGO_TARGET_DIR",
+            "CARGO_INCREMENTAL",
+            "RUSTC",
+            "RUSTDOC",
+            "CARGO_HOME",
+        ):
+            assert dropped in unset_line, dropped
 
     def test_biome_helper_refuses_non_linux_x64_host(self, tmp_path: Path) -> None:
         """The linux-x64 pin cannot exec on macOS/ARM64/Windows hosts.
