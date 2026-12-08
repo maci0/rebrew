@@ -3474,6 +3474,14 @@ class TestEnvIntSpellings:
 
 
 class TestSourceDateEpoch:
+    def test_pinned_now_ns_pins_and_caps(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.config import pinned_now_ns
+
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1700000000")
+        assert pinned_now_ns() == 1700000000 * 1_000_000_000
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "253402300799")
+        assert pinned_now_ns() == 2**63 - 1
+
     def test_unset_and_boundaries(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.config import source_date_epoch
 

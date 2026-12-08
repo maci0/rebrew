@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 lazy import hashlib
 lazy import json
 lazy import socket
-lazy import time
 lazy import uuid
 lazy from collections.abc import Callable, Generator, Iterator
 lazy from pathlib import Path
@@ -388,16 +387,9 @@ def now_ns() -> int:
     ``sqlite`` use it too; the receipt-age reader stays on the real wall
     clock, so a pinned receipt honestly reads old rather than fresh.
     """
-    from rebrew.config import source_date_epoch
+    from rebrew.config import pinned_now_ns
 
-    epoch = source_date_epoch()
-    if epoch is not None:
-        # Cap at int64 max: the epoch validator admits up to year 9999
-        # (253402300799 s), whose ns value overflows SQLite INTEGER and
-        # the float age conversion in backup_receipt_age. Saturating
-        # keeps the stamp ordered without inventing a new instant.
-        return min(int(epoch) * 1_000_000_000, 2**63 - 1)
-    return time.time_ns()
+    return pinned_now_ns()
 
 
 def _new_node(scope: str) -> str:

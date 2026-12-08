@@ -359,6 +359,9 @@ from rebrew.config.env import (
     pe_runner_override as pe_runner_override,
 )
 from rebrew.config.env import (
+    pinned_now_ns as pinned_now_ns,
+)
+from rebrew.config.env import (
     project_endpoint_allowed as project_endpoint_allowed,
 )
 from rebrew.config.env import (
@@ -593,6 +596,7 @@ __all__ = [
     "parse_env_log_level",
     "pe_runner_name",
     "pe_runner_override",
+    "pinned_now_ns",
     "profile_flags_style",
     "project_default_target",
     "project_endpoint_allowed",
