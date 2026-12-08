@@ -97,7 +97,8 @@ class TestDisassembleToNasm:
     def test_verify_roundtrip(self) -> None:
         src, _ = disassemble_to_nasm(_CODE, 0x1000)
         passed, msg = verify_roundtrip(src, _CODE)
-        assert passed, msg
+        assert passed is True, msg
+        assert msg == f"PASS: {len(_CODE)} bytes identical"
 
 
 class TestGenerateInlineC:

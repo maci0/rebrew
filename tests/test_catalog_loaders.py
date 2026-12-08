@@ -236,7 +236,13 @@ class TestScanReversedDirLibraryHeaders:
             metadata_dir=tmp_path, module="SERVER", source_ext=".c", reversed_dir=src
         )
         entries = scan_reversed_dir(src, cfg=cfg)
-        assert any(e.va == 0x1000 and e.kind == "LIBRARY" for e in entries)
+        got = [e for e in entries if e.va == 0x1000]
+        # Exactly one LIBRARY row, carrying the store's identity — not
+        # merely "some entry at this VA with this kind" (a duplicate or a
+        # FUNCTION-kind row for the same VA would pass `any(...)`).
+        assert len(got) == 1
+        assert got[0].kind == "LIBRARY"
+        assert got[0].symbol == "_fflush"
 
     def test_library_rows_load_without_header(self, tmp_path: Path) -> None:
         """A migrated library row names a header that no longer exists."""
@@ -424,7 +430,20 @@ class TestScanReversedDirStoreReads:
             return 97.5
 
         def similarity_checker(_cfg: Any) -> Any:
-            return lambda entry: current_similarity(_cfg, entry)
+            # Match the real _SimilarityChecker protocol: scan_reversed_dir
+            # uses it as a context manager (`with similarity_checker(cfg)
+            # as check`), and a bare callable stub diverged from it.
+            class _StubChecker:
+                def __enter__(self) -> Any:
+                    return self
+
+                def __exit__(self, *exc: object) -> None:
+                    return None
+
+                def __call__(self, entry: dict[str, Any]) -> float:
+                    return current_similarity(_cfg, entry)
+
+            return _StubChecker()
 
         monkeypatch.setattr(verify_hash, "similarity_checker", similarity_checker)
         assert [e.similarity for e in scan_reversed_dir(src, cfg=cfg)] == [97.5]

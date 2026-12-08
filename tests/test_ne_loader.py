@@ -181,17 +181,32 @@ class TestLoadNeBinary:
 
         Borland layout: ``[index\x00]`` marker, then content (real cases: code
         at offset 0x0997, and a segment whose functions start past 0x1700).
+        The segment-table flag (0x00) alone would make this pass, so the
+        claim is pinned where it actually lives: the deep
+        ``probe_is_code`` pass (a whole-segment search for an ``enter``
+        prologue that reaches ``ret``) and function enumeration finding
+        exactly the late ``enter`` function.  Dropping the deep pass, or
+        capping the prologue scan at the near window, fails here even
+        though the flag still reads as code.
         """
         from rebrew.formats.binary_loader import load_binary
+        from rebrew.formats.ne_loader import enumerate_ne_functions
 
         marker = b"\x01\x00"  # Borland segment index marker for SEG1
         prelude = b"\x00" * 700
         function = bytes.fromhex("c8 00 00 00 90 90 90 90 90 90 90 90 c3")
-        raw = make_ne(segments=[(marker + prelude + function, 0x00)])
+        segment = marker + prelude + function
+        assert probe_is_code(segment, 0, len(segment), index=1) is True
+        # Same bytes as pure data: no prologue, no ret — the deep pass
+        # must not invent code from the prelude alone.
+        assert probe_is_code(marker + prelude, 0, 2 + len(prelude), index=1) is False
+        raw = make_ne(segments=[(segment, 0x00)])
         p = tmp_path / "late.ne"
         p.write_bytes(raw)
         info = load_binary(p)
-        assert info.sections["SEG1"].is_code_section
+        assert info.sections["SEG1"].is_code_section is True
+        funcs = enumerate_ne_functions(info)
+        assert [(f.offset, f.size) for f in funcs] == [(702, len(function))]
 
     def test_binary_info_shape(self, tmp_path: Path) -> None:
         from rebrew.formats.binary_loader import load_binary
@@ -324,8 +339,11 @@ class TestEnumerateFunctions:
         p.write_bytes(raw)
         info = load_binary(p)
         funcs = enumerate_ne_functions(info)
-        # re-anchored on base_va: the VA number itself is not the claim
-        assert any(f.va == info.ne_segments[0].base_va for f in funcs), [hex(f.va) for f in funcs]
+        # re-anchored on base_va: the VA number itself is not the claim.
+        # Exact (offset, size) pairs: the markerless entry at 0 (12 bytes,
+        # to its ret) and the push-bp function after 4 NOPs at 16 (21
+        # bytes).  A stray extra/wrong-size function passes `any(...)`.
+        assert [(f.offset, f.size) for f in funcs] == [(0, len(entry)), (16, len(_CODE))]
 
     def test_segment_past_eof_clamps_raw_size(self, tmp_path: Path) -> None:
         """Regression: a corrupt segment-table entry pointing past EOF made

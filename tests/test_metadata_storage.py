@@ -1028,7 +1028,10 @@ class TestReadingSession:
         with pytest.raises(RuntimeError, match="abort"), reading():
             get_entry(tmp_path, 0x1000, "GAME")
             raise RuntimeError("abort")
-        assert kept
+        # The read must actually have opened the store (a get_entry that
+        # short-circuited without connecting would leave `kept` empty and
+        # the closed-check loop below vacuous).
+        assert len(kept) >= 1
         for connection in kept:
             with pytest.raises(sqlite3.ProgrammingError, match="closed"):
                 connection.execute("SELECT 1")
