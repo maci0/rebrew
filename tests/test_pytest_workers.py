@@ -196,6 +196,25 @@ class TestMissingExtrasWarning:
         assert "SKIPPED-similarity:" in out
         assert "SKIPPED-prove:" not in out
 
+    def test_binsync_file_names_declib_skip(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # ``test_binsync_cli.py`` importorskip("declib") at module scope
+        # collects zero tests without the extra, so ``-rs`` shows nothing;
+        # the plugin names the gate, as it does for prove.
+        monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+        monkeypatch.setattr(
+            "pytest_ansi_env._missing_extras",
+            lambda: [
+                ("angr", "'prove' extra (angr)"),
+                ("declib", "'binsync' extra (declib)"),
+            ],
+        )
+        _warn_missing_test_extras(self._config(["tests/test_binsync_cli.py"]))
+        out = capsys.readouterr().out
+        assert "SKIPPED-binsync:" in out
+        assert "SKIPPED-prove:" not in out
+
     def test_unrelated_single_file_stays_silent(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
