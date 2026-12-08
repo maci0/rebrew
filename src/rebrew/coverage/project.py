@@ -88,6 +88,9 @@ class _Project:
     view: ProjectCoverageView | None = None
     checked_at: float = 0.0
     lock: Any = field(default_factory=threading.RLock)
+    #: Resolved root, filled on first full check. The 250ms fast path then
+    #: needs no ``Path.resolve()`` (a filesystem walk) per poll.
+    resolved_root: Path | None = None
 
 
 _PROJECTS: OrderedDict[Path, _Project] = OrderedDict()
@@ -271,6 +274,28 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
     poll, without replacing successful siblings with a stale whole-project export.
     The view remains immutable and is reused by identity when nothing changed.
     """
+    # Fast path first: a poll inside the window must not pay a resolve()
+    # walk. The dict is keyed by the resolved root, so probe by root
+    # spelling: an already-resolved root hits its own entry; a relative
+    # or symlinked spelling misses and takes the slow path below, which
+    # resolves once and re-keys.
+    with _LOCK:
+        state = _PROJECTS.get(root)
+        if state is None:
+            # A relative spelling of a cached root: match by absolute
+            # spelling before paying for resolve().
+            state = _PROJECTS.get(root.absolute())
+        if state is not None and state.resolved_root is not None:
+            _PROJECTS.move_to_end(state.resolved_root)
+    if (
+        state is not None
+        and state.resolved_root is not None
+        and state.config_key != (0, 0, 0, 0)
+        and not refresh
+        and time.monotonic() - state.checked_at < _POLL_INTERVAL
+    ):
+        assert state.view is not None
+        return state.view
     root = root.resolve()
     with _LOCK:
         state = _PROJECTS.get(root)
@@ -281,6 +306,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
         while len(_PROJECTS) > _MAX_PROJECTS:
             _PROJECTS.popitem(last=False)
     with state.lock:
+        state.resolved_root = root
         stamp = time.monotonic()
         if (
             state.config_key != (0, 0, 0, 0)

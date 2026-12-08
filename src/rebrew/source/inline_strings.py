@@ -1034,7 +1034,7 @@ def inline_raw_addresses(
     from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
     from rebrew.metadata.data import load_data_metadata
     from rebrew.source.discovery import iter_sources_and_headers
-    from rebrew.utils import detect_source_encoding, parse_c_integer_literal
+    from rebrew.utils import detect_source_encoding, parse_c_integer_literal, resolved_path
     from rebrew.workspace import read_config, targets_table
 
     root = cfg.root.resolve()
@@ -1042,11 +1042,11 @@ def inline_raw_addresses(
     roots: set[Path] = set()
     for name in targets_table(read_config(root)):
         target_cfg = cfg if name == cfg.target_name else load_config(root, target=name)
-        roots.add(target_cfg.reversed_dir.resolve())
+        roots.add(resolved_path(target_cfg.reversed_dir))
         if target_cfg.shared_dir is not None and target_cfg.shared_dir.is_dir():
-            roots.add(target_cfg.shared_dir.resolve())
-        source_paths.update(path.resolve() for path in iter_sources_and_headers(target_cfg))
-    sources = sorted({p.resolve() for p in files})
+            roots.add(resolved_path(target_cfg.shared_dir))
+        source_paths.update(resolved_path(path) for path in iter_sources_and_headers(target_cfg))
+    sources = sorted({resolved_path(p) for p in files})
     if not sources or any(
         path not in source_paths or not path.is_relative_to(root) for path in sources
     ):
@@ -1296,10 +1296,14 @@ def main(
     if files:
         # By path, as --raw-addresses selects: a base name also matches the
         # same file name in another directory of the target or shared tree.
-        wanted = {p.resolve() for p in files}
+        # resolved_path memoizes on lstat identity; Path.resolve() re-walks
+        # every component per file.
+        from rebrew.utils import resolved_path
+
+        wanted = {resolved_path(p) for p in files}
         # Resolve each scanned file once: re-resolving in the filter and again
         # for the unmatched set cost two extra filesystem walks per file.
-        resolved_targets = [(f, f.resolve()) for f in targets]
+        resolved_targets = [(f, resolved_path(f)) for f in targets]
         targets = [f for f, resolved in resolved_targets if resolved in wanted]
         unmatched = wanted - {resolved for _, resolved in resolved_targets}
         if unmatched:
