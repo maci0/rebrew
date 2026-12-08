@@ -3654,6 +3654,11 @@ def parse_int_literal(text: str, *, base: int = 10) -> int:
     :func:`parse_c_integer_literal` instead. Python's ``int(s, 0)`` rejects
     octal literals spelled like ``010``.
     """
+    if base == 10 and text.isascii() and text.isdigit():
+        try:
+            return int(text)
+        except ValueError:
+            raise ValueError(f"not a base-10 integer: {text!r}") from None
     stripped = text.strip()
     sign = -1 if stripped.startswith("-") else 1
     s = stripped[1:] if stripped.startswith(("+", "-")) else stripped
@@ -3673,6 +3678,11 @@ def parse_decimal_int(text: str) -> int:
     address.  Underscores and non-ASCII digits are rejected as in
     :func:`parse_int_literal`.  A leading ``+``/``-`` sign is accepted.
     """
+    if text.isascii() and text.isdigit():
+        try:
+            return int(text)
+        except ValueError:
+            raise ValueError(f"not a base-10 integer: {text!r}") from None
     stripped = text.strip()
     sign = -1 if stripped.startswith("-") else 1
     digits = stripped[1:] if stripped.startswith(("+", "-")) else stripped
@@ -3687,14 +3697,27 @@ def try_parse_int(value: Any, *, base: int = 10) -> int | None:
     that want a fallback use this instead of a ``try``/``except`` around
     ``int()``.
     """
+    kind = type(value)
+    if kind is int:
+        return int(value)
+    if value is None or kind is bool:
+        return None
+    if kind is str:
+        if base == 10 and value.isascii() and value.isdigit():
+            try:
+                return int(value)
+            except ValueError:
+                return None
+        try:
+            return parse_int_literal(value, base=base)
+        except ValueError:
+            return None
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value
     if isinstance(value, float):
         return int(value) if math.isfinite(value) and value.is_integer() else None
-    if value is None:
-        return None
     try:
         return parse_int_literal(str(value), base=base)
     except ValueError:

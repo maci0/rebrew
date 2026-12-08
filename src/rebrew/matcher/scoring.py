@@ -364,11 +364,53 @@ def _normalize_and_mnems_x86_32(
         return _normalize_reloc_non_x86(code, cs_arch, cs_mode), mnems
     md_det = get_cs(cs_arch, cs_mode, detail=True)
     out = bytearray(code)
+    out_len = len(out)
     mnems = []
+    append_mnem = mnems.append
+    prefixes = _PREFIX_BYTES
+    zero4 = _ZERO4
+    push_min = _PUSH_IMM_MIN
+    ff_modrm = _FF_ABS32_MODRM
+    mov_modrm = _MOV_ABS32_MODRM
     for addr, size, mnem, _op in md.disasm_lite(code, 0):
-        mnems.append(mnem)
-        if size >= 5:
-            _zero_reloc_fields_raw(addr, size, code[addr : addr + size], out, md_det)
+        append_mnem(mnem)
+        if size < 5:
+            continue
+        op0 = code[addr]
+        if op0 not in prefixes:
+            if op0 in (0xE8, 0xE9, 0xA0, 0xA1, 0xA2, 0xA3):
+                pos = addr + 1
+                if pos + 4 <= out_len:
+                    out[pos : pos + 4] = zero4
+                elif pos < out_len:
+                    out[pos:] = b"\x00" * (out_len - pos)
+                continue
+            if op0 == 0x68 or 0xB8 <= op0 <= 0xBF:
+                pos = addr + 1
+                if pos + 4 <= out_len and int.from_bytes(code[pos : pos + 4], "little") > push_min:
+                    out[pos : pos + 4] = zero4
+                continue
+            if (op0 == 0x83 and code[addr + 1] == 0x3D) or (
+                op0 == 0x0F and (code[addr + 1] & 0xF0) == 0x80
+            ):
+                if size >= 6:
+                    pos = addr + 2
+                    if pos + 4 <= out_len:
+                        out[pos : pos + 4] = zero4
+                    elif pos < out_len:
+                        out[pos:] = b"\x00" * (out_len - pos)
+                continue
+            if size >= 6 and (
+                (op0 == 0xFF and code[addr + 1] in ff_modrm)
+                or (op0 in (0x8B, 0x89) and code[addr + 1] in mov_modrm)
+            ):
+                pos = addr + 2
+                if pos + 4 <= out_len:
+                    out[pos : pos + 4] = zero4
+                elif pos < out_len:
+                    out[pos:] = b"\x00" * (out_len - pos)
+                continue
+        _zero_reloc_fields_raw(addr, size, code[addr : addr + size], out, md_det)
     return bytes(out), mnems
 
 

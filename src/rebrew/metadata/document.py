@@ -621,6 +621,19 @@ def canonical_va_key(va: Any) -> Any:
     in verify-cache TOML and JSON verify reports; qualified TOML ``MODULE.0xVA``
     keys go through :func:`parse_metadata_key` instead.
     """
+    if type(va) is str:
+        if va.startswith("0x"):
+            try:
+                return int(va, 16)
+            except ValueError:
+                pass
+        s = va.strip()
+        if s[:2].lower() == "0x":
+            try:
+                return int(s, 16)
+            except ValueError:
+                return s
+        return va
     if isinstance(va, int):
         return va
     if isinstance(va, str):
