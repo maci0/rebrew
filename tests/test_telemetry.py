@@ -287,8 +287,8 @@ def test_compile_request_carries_a_child_traceparent(
         def __enter__(self) -> Self:
             return self
 
-        def __exit__(self, *exc: object) -> bool:
-            return False
+        def __exit__(self, *exc: object) -> None:
+            return None
 
         def post(self, url: str, json: Any = None, headers: Any = None, **_: Any) -> _Resp:
             sent.append(dict(headers or {}))
@@ -482,7 +482,8 @@ def _child_run(config: Any, request: Any) -> dict[str, Any]:
 
 
 def _child_answer(config: Any, name: str, run: Any, request: Any) -> dict[str, Any]:
-    return run(config, request)
+    result: dict[str, Any] = run(config, request)
+    return result
 
 
 def test_supervised_child_exports_its_span_under_the_calls_trace(
@@ -649,8 +650,8 @@ def test_compile_reads_export_client_spans_under_the_caller(
         def __enter__(self) -> Self:
             return self
 
-        def __exit__(self, *exc: object) -> bool:
-            return False
+        def __exit__(self, *exc: object) -> None:
+            return None
 
         def post(self, url: str, json: Any = None, headers: Any = None, **_: Any) -> _Resp:
             return _Resp({"status": "ok", "artifact_url": "/api/v1/artifacts/x.obj"})

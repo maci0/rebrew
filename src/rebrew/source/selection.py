@@ -118,13 +118,13 @@ def collect_target_sources(
     for src in source_files:
         resolved = src if src in compiled_modules else resolved_path(src)
         mods = compiled_modules.get(resolved)
-        dmods: set[str] | None = None
+        src_dmods: set[str] | None = None
         if data_modules_by_rel:
             relative = identity_file(resolved, metadata_root)
-            dmods = data_modules_by_rel.get(relative)
+            src_dmods = data_modules_by_rel.get(relative)
         else:
             relative = ""
-        if not mods and not dmods:
+        if not mods and not src_dmods:
             # An anchor that resolved to no live row still names a module: a
             # leftover of another target's claim must not join this build as a
             # shared helper, or it drags that target's unbound callees in.
@@ -160,7 +160,7 @@ def collect_target_sources(
             else:
                 foreign.append(resolved)
             continue
-        if (mods and target_key in mods) or (dmods and target_key in dmods):
+        if (mods and target_key in mods) or (src_dmods and target_key in src_dmods):
             own.append(resolved)
         else:
             foreign.append(resolved)

@@ -26,7 +26,7 @@ from rebrew.coverage.toml import (
     snapshot_from_document,
 )
 from rebrew.errors import RebrewError
-lazy from rebrew.catalog.pipeline import build_catalog_data
+lazy from rebrew.catalog.pipeline import build_catalog_data as build_catalog_data
 lazy from rebrew.coverage.db import import_verify_rows
 lazy from rebrew.data.ownership import ownership_inputs
 lazy from rebrew.formats.binary_loader import load_binary
@@ -39,7 +39,7 @@ lazy from rebrew.metadata.storage import (
     metadata_store,
     project_metadata_stores,
 )
-lazy from rebrew.source.discovery import scan_files
+lazy from rebrew.source.discovery import scan_files as scan_files
 lazy from rebrew.utils import stat_identity
 lazy from rebrew.verify.cache import CACHE_FILENAME, cache_path_for
 lazy from rebrew.workspace import read_config, targets_table

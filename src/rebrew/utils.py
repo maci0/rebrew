@@ -216,7 +216,7 @@ _BIDI_FORMAT_CHARS = frozenset(
 _BIDI_FORMAT_TABLE = {ord(char): None for char in _BIDI_FORMAT_CHARS}
 
 
-def _compact_char_class(chars: str) -> str:
+def _compact_char_class(chars: str | frozenset[str]) -> str:
     """Compress sorted codepoints into regex character ranges (e.g. U+E0020-U+E007F)."""
     codes = sorted({ord(ch) for ch in chars})
     parts: list[str] = []

@@ -94,7 +94,8 @@ def validate_binding_history(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise ValueError("binding_history must be an array")
     checked: list[dict[str, Any]] = [_check_event(event, normalize=True) for event in value]
-    return clone_plain(checked)
+    cloned: list[dict[str, Any]] = clone_plain(checked)
+    return cloned
 
 
 def _resolved_root(resolved_roots: dict[Path, Path], root: Path) -> Path:

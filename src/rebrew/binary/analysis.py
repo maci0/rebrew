@@ -37,9 +37,11 @@ lazy import capstone
 lazy from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import (
     capstone_config_for,
-    capstone_handle as capstone_handle,
     iat_slot_vas,
     va_to_file_offset,
+)
+lazy from rebrew.formats.binary_loader import (
+    capstone_handle as capstone_handle,
 )
 lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo, section_at_va
 

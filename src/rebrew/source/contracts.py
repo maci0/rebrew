@@ -12,11 +12,13 @@ lazy from typing import Any
 lazy from rebrew.c_syntax.parser import (
     array_type_shape,
     declares_function,
-    find_extern_variables,
     prototype_name_span,
     prototype_type_key,
     replace_function_prototype,
     type_from_declaration,
+)
+lazy from rebrew.c_syntax.parser import (
+    find_extern_variables as find_extern_variables,
 )
 lazy from rebrew.c_syntax.types import type_size
 lazy from rebrew.compiler.cache import scan_include_closure
@@ -34,7 +36,9 @@ lazy from rebrew.metadata.storage import (
 lazy from rebrew.source.c_rename import (
     ParsedSource,
     declarator_name,
-    non_external_function_declarations,
+)
+lazy from rebrew.source.c_rename import (
+    non_external_function_declarations as non_external_function_declarations,
 )
 lazy from rebrew.source.rename_ops import FileChange, RenamePlan, SourceEdit, apply_rename_plan
 lazy from rebrew.source.rewrite_gate import reviewed_link_check, rewrite_diff
