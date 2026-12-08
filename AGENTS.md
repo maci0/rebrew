@@ -4,7 +4,7 @@ Edit by hand; never overwrite from `src/rebrew/AGENTS.md.template` (see [generat
 
 Rebrew (`src/rebrew/`) compares compiled C against native game functions for byte matches. `make doctor` before `make setup` ([bootstrap](CONTRIBUTING.md#bootstrap-clean-clone)); `make help` lists targets.
 
-**Never:** weaken ruff/mypy gates or lower `COV_FLOOR` (raise only; keep Makefile/pyproject in step); hand-edit managed metadata (`rebrew-functions.toml`/`rebrew-data.toml`, mode 0444 — write only via `rebrew.metadata.functions`/`data`); write `STATUS` in C; import another module's `_name`; add a `rebrew-<command>` console script (only `rebrew` ships).
+**Never:** weaken ruff/mypy gates or lower `COV_FLOOR` (raise only; keep Makefile/pyproject in step); hand-edit managed metadata (mode 0444 — write only via `rebrew.metadata.functions`/`data`); write `STATUS` in C; import another module's `_name`; add a `rebrew-<command>` console script (only `rebrew` ships).
 
 ## Compiler Profiles
 
@@ -69,14 +69,14 @@ Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`; see Never). Reg
 
 ## Test Patterns
 
-Do not add fixtures to `tests/conftest.py` (its only fixture is `compiling_ops_in_process`, for supervised ops). Load `pytest_ansi_env`, `source_util`, `typer_command_cache`, `reply_paths`, and `hypothesis_profile` via `addopts`. Use `tmp_path` and inline helpers. Group tests by class, prefix helpers with `_`, annotate tests `-> None`, mock config with `SimpleNamespace`, and type config parameters as `Any`.
+Do not add fixtures to `tests/conftest.py` (its only fixture is `compiling_ops_in_process`, for supervised ops). Load `pytest_ansi_env`, `source_util`, `typer_command_cache`, `reply_paths`, and `hypothesis_profile` via `addopts`. Use `tmp_path` and inline helpers. Group tests by class, prefix helpers with `_`, annotate tests `-> None` (ANN is per-file-ignored under `tests/` in `pyproject.toml`; 106 unannotated test functions in 9 files predate the convention — do not extend them), mock config with `SimpleNamespace`, and type config parameters as `Any`.
 
 Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binaries. `html_validate.py` runs W3C Nu against the dashboard shell and generated report pages, skipping when unavailable. Module- and session-scoped fixtures run once per xdist worker. Build expensive fixtures (analysis, wheel, rootfs) once per session under a file lock with `session_cache.build_once`. Copy before writing.
 
 ## Key Architectural Rules
 
 - **Config-driven**: read `rebrew-project.toml`; never hardcode paths
-- **ADRs**: settled decisions in `docs/adr/NNN-short-title.md` (Nygard; listed in `docs/adr/README.md`). Statuses: `Accepted` / `Amended by NNN` / `Superseded by NNN`. Use **RFCs** (`docs/rfc/NNN-short-title.md`) for undecided proposals. Never label one a proposed ADR. Record small fixes in `CHANGELOG.md`.
+- **ADRs/PRDs/RFCs**: settled decisions in `docs/adr/NNN-short-title.md` (Nygard; listed in `docs/adr/README.md`). Statuses: `Accepted` / `Amended by NNN` / `Superseded by NNN`. Requirements (what and why) in `docs/prd/`; undecided proposals as RFCs (`docs/rfc/NNN-short-title.md`), never a proposed ADR. Record small fixes in `CHANGELOG.md`.
 - Make every tool safe to rerun.
 - **Source discovery**: `iter_sources` / `iter_library_headers` / `source_glob` from `source/discovery.py`; batch annotations via `iter_source_bindings` in `metadata/bindings.py`. When sharing a tree (`status`/`todo`), call `scan_files` once and pass `scanned=` / `tree=` through every view. `catalog` walks separately per invocation.
 - **Declarative registration**: toolchains, decompiler backends, CLI commands, mutations, flag sets, library presets, metadata backends, detectors, loaders, MSVC version tables, cache backends, discoverers via `rebrew.registry` entry-point groups (+ `REBREW_TOOLCHAIN_OVERLAY_DIR` / `REBREW_SKILLS_DIR`). Conflict policy: toolchains → `RegistryError` on duplicate; CLI plugin name clashes → warn+skip; tuning groups (`flag_sets`, `library_presets`, `msvc_versions`) extend/override; other optional groups skip broken/duplicate with a warning. `refresh_all()` for long-lived processes (CLI command groups are mounted once and not refreshed); snapshot and publish rules: [Registry snapshots](docs/DEVELOPMENT.md#registry-snapshots). Adding a component must not require editing host source
