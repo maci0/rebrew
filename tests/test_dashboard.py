@@ -1091,7 +1091,7 @@ class TestHandle:
         assert '<label for="hq">Search name, address, or status</label>' in body
         assert "try another query" in body
         # Without JS the shell must not sit on "Loading coverage…" forever.
-        assert "<noscript><style>#boot-status { display: none; }</style></noscript>" in body
+        assert "<noscript><style>#boot-status{display:none}</style></noscript>" in body
         assert '<noscript><p id="no-script">The dashboard needs JavaScript' in body
         assert 'role="status" aria-live="polite"' in body
         # Each empty state is its own polite live region (WCAG 4.1.3): a
@@ -2953,7 +2953,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11161), ("br", 9963), ("gzip", None)],
+        [("zstd", 11152), ("br", 9962), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

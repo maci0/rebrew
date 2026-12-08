@@ -1216,7 +1216,7 @@ __STATUS_FORCED__
   }
   tbody tr { content-visibility: auto; contain-intrinsic-size: auto 2.2rem; }
 </style>
-<noscript><style>#boot-status { display: none; }</style></noscript>
+<noscript><style>#boot-status{display:none}</style></noscript>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -1869,8 +1869,12 @@ _BODY_WS_RE = re.compile(r">\s*\n\s*<")
 _first_body_ws = _BODY_WS_RE.search(INDEX_HTML, _style_end)
 assert _first_body_ws is not None  # the template breaks lines after the style
 _body_start = _first_body_ws.start() + 1
+# The head segment outside the style pays the same break tax: its inter-tag
+# newlines sit before _style_start, outside the body squeeze's span, so
+# squeeze them here too. The style segment itself is whitespace-significant
+# (descendant combinators), so it keeps squeeze_css's joined copy.
 INDEX_HTML = (
-    INDEX_HTML[:_style_start]
+    _BODY_WS_RE.sub("><", INDEX_HTML[:_style_start])
     + squeeze_css(
         " ".join(
             line.strip()
@@ -1878,8 +1882,7 @@ INDEX_HTML = (
             if line.strip()
         )
     )
-    + INDEX_HTML[_style_end:_body_start]
-    + _BODY_WS_RE.sub("><", INDEX_HTML[_body_start:])
+    + _BODY_WS_RE.sub("><", INDEX_HTML[_style_end:])
 )
 del _style_start, _style_end, _body_start, _first_body_ws
 INDEX_HTML_BYTES = INDEX_HTML.encode("utf-8")
