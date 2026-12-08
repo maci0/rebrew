@@ -453,6 +453,7 @@ def main(argv: list[str] | None = None) -> int:
                 for name, row in results.items()
             },
             outputs=dict(EXPECTED_DIGEST),
+            require_timing=True,
         )
     except ValueError as exc:
         parser.error(str(exc))

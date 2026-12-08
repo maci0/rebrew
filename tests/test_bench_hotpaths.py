@@ -1123,12 +1123,21 @@ class TestValidateCurrentRows:
         wall = [3.9, 4.0, 4.1, 4.2]
         with pytest.raises(ValueError, match="sample counts differ"):
             bench.validate_current_rows({"w": row}, rows={"w": (2.0, [1.9, 2.0, 2.1], 4.05, wall)})
-        # Clean paired rows and fully absent timing (fingerprint test
-        # doubles) still pass.
+        # Clean paired rows pass. A fully absent timing tuple (a
+        # fingerprint test double) passes only the pairing checks;
+        # the sufficiency rule below refuses it for real reports.
         bench.validate_current_rows(
             {"w": row}, rows={"w": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
         )
         bench.validate_current_rows({"w": row}, rows={"w": (None, None, None, None)})
+        # A timing-free row carries nothing to verdict on: a real
+        # report must carry paired samples for every workload.
+        with pytest.raises(ValueError, match="carries no timing samples"):
+            bench.validate_current_rows(
+                {"w": row},
+                rows={"w": (None, None, None, None)},
+                require_timing=True,
+            )
 
     def test_refuses_mismatched_and_malformed_current_rows(self) -> None:
         # A measured workload missing from ``rows`` raised a bare KeyError
@@ -1204,6 +1213,9 @@ class TestCompareVerdict:
         )
         # Wall shift exactly at both wall spreads (0.4) vetoes nothing,
         # as the CPU boundary does; just above both spreads it vetoes.
+        # A wall *rise* at the spread boundary is not a wall-confirmed
+        # speedup either: unverified wall movement downgrades the
+        # would-be speedup to inconclusive, never a pass.
         assert (
             bench.compare_verdict(
                 1.0,
@@ -1215,7 +1227,7 @@ class TestCompareVerdict:
                 new_wall_median=1.75,
                 new_wall_samples=[1.4, 1.75, 2.1],
             )
-            == "speedup"
+            == "inconclusive"
         )
         assert (
             bench.compare_verdict(
@@ -1339,7 +1351,9 @@ class TestCompareVerdict:
             )
             == "inconclusive"
         )
-        # A wall shift inside either wall spread vetoes nothing.
+        # A wall shift inside either wall spread vetoes nothing in
+        # the regression direction, but a would-be speedup still
+        # needs wall time to clear its spreads downward.
         # Wall samples must pair physically with the CPU samples
         # (wall >= cpu per pair, within read-order jitter); the wide
         # spreads below keep that pairing while shifting +20%.
@@ -1353,6 +1367,40 @@ class TestCompareVerdict:
                 old_wall_samples=[1.0, 1.0, 1.5],
                 new_wall_median=1.2,
                 new_wall_samples=[1.2, 1.2, 1.8],
+            )
+            == "inconclusive"
+        )
+
+    def test_flat_wall_credits_no_cpu_speedup(self) -> None:
+        # Planted sleep-for-work swap: CPU halved tight, wall flat
+        # tight (busy time replaced by waiting). Users feel no gain,
+        # so the verdict must not read speedup.
+        tight = [0.99, 1.0, 1.01]
+        fast = [0.495, 0.5, 0.505]
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight,
+                0.5,
+                fast,
+                old_wall_median=1.0,
+                old_wall_samples=tight,
+                new_wall_median=1.0,
+                new_wall_samples=tight,
+            )
+            == "inconclusive"
+        )
+        # Wall halved alongside CPU still credits the speedup.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight,
+                0.5,
+                fast,
+                old_wall_median=1.0,
+                old_wall_samples=tight,
+                new_wall_median=0.5,
+                new_wall_samples=fast,
             )
             == "speedup"
         )

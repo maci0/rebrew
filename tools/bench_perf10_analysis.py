@@ -360,6 +360,7 @@ def main() -> int:
                 for name, row in results.items()
             },
             outputs={name: _output_sha256(tuple(exp)) for name, exp in EXPECTED.items()},
+            require_timing=True,
         )
     except ValueError as exc:
         parser.error(str(exc))

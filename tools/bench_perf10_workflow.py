@@ -584,6 +584,7 @@ def main(argv: list[str] | None = None) -> int:
                 for name, row in results.items()
             },
             outputs={name: exp["digest"] for name, exp in EXPECTED.items()},
+            require_timing=True,
         )
     except ValueError as exc:
         parser.error(str(exc))

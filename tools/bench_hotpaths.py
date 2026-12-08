@@ -133,7 +133,10 @@ def compare_verdict(
     never upgrades an inconclusive or CPU-regressing verdict, and
     unverifiable wall figures (short, non-positive, non-finite, bool,
     median not recomputed) fail closed to ``inconclusive`` for a
-    would-be speedup, never to a pass.
+    would-be speedup, never to a pass. Symmetrically, a CPU speedup
+    is credited only when wall time also clears its spreads
+    downward: CPU halved on flat wall time is work swapped for
+    waiting, not a gain users feel.
     """
     # Unsized samples (``None``, a bare number) decide nothing: the
     # length check below would raise instead of failing closed.
@@ -213,6 +216,14 @@ def compare_verdict(
     # nothing — matching the CPU boundary it mirrors.
     if wall_shift > 0 and wall_shift > wall_old_spread and wall_shift > wall_new_spread:
         return "regression"
+    if cpu_verdict == "speedup" and not (
+        wall_shift < 0 and -wall_shift > wall_old_spread and -wall_shift > wall_new_spread
+    ):
+        # Wall-verified figures are present, yet wall time did not
+        # clear its own spreads downward: CPU fell while users feel
+        # no gain (work swapped for waiting, or moved off the waited
+        # path). Credit no speedup the wall clock cannot see.
+        return "inconclusive"
     return cpu_verdict
 
 
@@ -1655,6 +1666,7 @@ def validate_current_rows(
     *,
     rows: dict[str, Any],
     outputs: dict[str, Any] | None = None,
+    require_timing: bool = False,
 ) -> None:
     """Refuse current rows that cannot verdict or become baselines.
 
@@ -1674,6 +1686,11 @@ def validate_current_rows(
     without its wall pair likewise decides nothing (the wall veto
     cannot run), so it is refused rather than left to read inconclusive.
     *outputs*, when given, maps each name to its pinned ``output_sha256``.
+    *require_timing* additionally refuses a row carrying no timing
+    figures at all: real runners pass it so a workload whose timing
+    silently vanished (an emptied ``measure`` result) fails instead
+    of reporting a rate-free row a gate reads as a pass. Default off
+    keeps fingerprint test doubles (timing-free rows) validatable.
 
     An empty *results* is refused: a run that measured no workload
     carries no verdict, and ``compare_exit_code([])`` reads 0, so an
@@ -1713,6 +1730,11 @@ def validate_current_rows(
             ) from exc
         cpu_present = cpu_median is not None or cpu_samples is not None
         wall_present = wall_median is not None or wall_samples is not None
+        if require_timing and not cpu_present and not wall_present:
+            raise ValueError(
+                f"{name}: workload carries no timing samples;"
+                " refusing to report a rate-free row a gate would read as a pass"
+            )
         if cpu_present != wall_present:
             raise ValueError(
                 f"{name}: cpu/wall figures present unpaired"

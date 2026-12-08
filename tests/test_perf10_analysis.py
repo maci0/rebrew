@@ -126,7 +126,17 @@ def _once(
         if reset is not None:
             reset()
         fn()
-    return {"cache_state": cache_state}
+    # Paired samples like the real ``measure``: a timing-free row is
+    # refused by ``main``'s current-row validation and cannot stand
+    # in for a measured row here.
+    samples = [0.01] * (runs + 1)
+    return {
+        "cache_state": cache_state,
+        "cpu_median_seconds": 0.01,
+        "cpu_samples": samples,
+        "wall_median_seconds": 0.01,
+        "wall_samples": list(samples),
+    }
 
 
 class TestBenchmarkInputs:

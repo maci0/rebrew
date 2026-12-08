@@ -461,6 +461,7 @@ def main() -> int:
                         timing["wall_samples"],
                     )
                 },
+                require_timing=True,
             )
         except ValueError as exc:
             parser.error(str(exc))

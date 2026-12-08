@@ -484,6 +484,7 @@ def main() -> int:
                 )
                 for name, row in report["workloads"].items()
             },
+            require_timing=True,
         )
     except ValueError as exc:
         parser.error(str(exc))

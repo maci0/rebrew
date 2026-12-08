@@ -435,6 +435,7 @@ def main() -> int:
                 )
                 for name, row in results.items()
             },
+            require_timing=True,
         )
     except ValueError as exc:
         parser.error(str(exc))
