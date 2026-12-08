@@ -160,16 +160,19 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
     while pos < len(window) and _looks_like_name_string(window, pos):
         pos += 1 + window[pos]
 
-    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+    from rebrew.formats.binary_loader import capstone_handle
+
+    md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
 
     # Near pass: the first code anchor within 128 bytes after the name, the
     # rule every existing verdict rests on. A miss here falls through to the
     # deep pass instead of deciding the segment is data.
     for i in range(pos, min(pos + 128, len(window))):
         if window[i] in _CODE_ANCHORS:
-            decoded = list(md.disasm(window[i:], 0))
+            decoded = list(md.disasm_lite(window[i:], 0))
             if len(decoded) >= 5 and any(
-                j.mnemonic in ("call", "jmp", "ret", "retf", "loop", "jcxz", "int") for j in decoded
+                mnem in ("call", "jmp", "ret", "retf", "loop", "jcxz", "int")
+                for _, _, mnem, _ in decoded
             ):
                 return True
             break
@@ -338,8 +341,10 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
     """
     import capstone
 
+    from rebrew.formats.binary_loader import capstone_handle
+
     data = info.data
-    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+    md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
     funcs: list[NeFunction] = []
     seeds = ne_entry_seeds(data, info.ne_header) if info.ne_header else set()
     seeded_vas: set[int] = set()
@@ -425,9 +430,6 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
     # candidate is a false prolog (mid-function push bp) and the outer span
     # stands.
     funcs.sort(key=lambda f: (f.va, f.size))
-    import capstone as _cs
-
-    _md = _cs.Cs(_cs.CS_ARCH_X86, _cs.CS_MODE_16)
     deduped: list[NeFunction] = []
     for f in funcs:
         if deduped and f.va < deduped[-1].va + deduped[-1].size:
@@ -438,8 +440,8 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                 seg_off = info.ne_segments[prev.segment - 1].file_offset
                 body = data[seg_off + prev.offset : seg_off + prev.offset + new_size]
                 last_mnem = ""
-                for insn in _md.disasm(body, prev.va):
-                    last_mnem = insn.mnemonic
+                for _, _, mnem, _ in md.disasm_lite(body, prev.va):
+                    last_mnem = mnem
                 if last_mnem in ("ret", "retf", "retn", "jmp"):
                     prev.size = new_size
                     deduped.append(f)

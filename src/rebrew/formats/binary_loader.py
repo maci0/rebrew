@@ -1243,6 +1243,26 @@ def function_extent_from_disasm(
     return function_extent_from_bytes(info, data, va, with_kind=with_kind)
 
 
+def capstone_handle(cs_arch: int, cs_mode: int, *, detail: bool = False) -> Any:
+    """Return a cached thread-local ``capstone.Cs`` instance for ``(cs_arch, cs_mode, detail)``."""
+    import capstone
+
+    cache = getattr(_extent_disassemblers, "cache", None)
+    if cache is None:
+        cache = {}
+        _extent_disassemblers.cache = cache
+    key = (cs_arch, cs_mode, detail)
+    md = cache.get(key)
+    if md is None:
+        md = capstone.Cs(cs_arch, cs_mode)
+        if detail:
+            md.detail = True
+        cache[key] = md
+        while len(cache) > 16:
+            cache.pop(next(iter(cache)))
+    return md
+
+
 def function_extent_from_bytes(
     info: BinaryInfo,
     data: bytes,
@@ -1259,18 +1279,7 @@ def function_extent_from_bytes(
     import capstone
 
     def _disassembler(cs_arch: int, cs_mode: int) -> capstone.Cs:
-        cache = getattr(_extent_disassemblers, "cache", None)
-        if cache is None:
-            cache = {}
-            _extent_disassemblers.cache = cache
-        key = (cs_arch, cs_mode)
-        md = cache.get(key)
-        if md is None:
-            md = capstone.Cs(cs_arch, cs_mode)
-            cache[key] = md
-            while len(cache) > 16:
-                cache.pop(next(iter(cache)))
-        return md
+        return capstone_handle(cs_arch, cs_mode, detail=(cs_arch == capstone.CS_ARCH_X86))
 
     # The disassembler arch/mode
     # comes from the shared arch/endianness table; the function-end
@@ -1288,8 +1297,6 @@ def function_extent_from_bytes(
     ) -> int | tuple[int, str] | None:
         offset = 0
         forward_target = va
-        if cs_arch == capstone.CS_ARCH_X86:
-            md.detail = True
         for insn in md.disasm(data, va):
             mnem = insn.mnemonic
             if (

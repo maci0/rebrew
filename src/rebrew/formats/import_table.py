@@ -437,15 +437,14 @@ def _disasm_x86_plt_stubs(
     import capstone
     from capstone.x86 import X86_INS_JMP, X86_OP_MEM, X86_REG_EBX, X86_REG_RIP
 
-    from rebrew.formats.binary_loader import capstone_config_for
+    from rebrew.formats.binary_loader import capstone_config_for, capstone_handle
 
     if info.arch:
         cs_arch, cs_mode = capstone_config_for(info)
     else:
         cs_arch = capstone.CS_ARCH_X86
         cs_mode = capstone.CS_MODE_64 if info.pointer_size == 8 else capstone.CS_MODE_32
-    cs = capstone.Cs(cs_arch, cs_mode)
-    cs.detail = True
+    cs = capstone_handle(cs_arch, cs_mode, detail=True)
     stubs: dict[int, int] = {}
     endbr_va: int | None = None
     endbr_end = 0
@@ -484,7 +483,6 @@ def _disasm_mips_plt_stubs(
     valid_slots: set[int],
 ) -> dict[int, int]:
     """Disassemble a MIPS ``.MIPS.stubs`` / ``.plt`` section for GOT slot targets."""
-    import capstone
     from capstone.mips import (
         MIPS_INS_ADDIU,
         MIPS_INS_JALR,
@@ -497,11 +495,10 @@ def _disasm_mips_plt_stubs(
         MIPS_REG_GP,
     )
 
-    from rebrew.formats.binary_loader import capstone_config_for
+    from rebrew.formats.binary_loader import capstone_config_for, capstone_handle
 
     cs_arch, cs_mode = capstone_config_for(info)
-    cs = capstone.Cs(cs_arch, cs_mode)
-    cs.detail = True
+    cs = capstone_handle(cs_arch, cs_mode, detail=True)
     gp_val = _elf_gp_value(binary_path, info)
     stubs: dict[int, int] = {}
     hi_regs: dict[int, tuple[int, int]] = {}
