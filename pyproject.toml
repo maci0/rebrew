@@ -498,6 +498,7 @@ files = [
     "src/rebrew",
     "tools",
     "tests/pytest_ansi_env.py",
+    "tests/test_json_purity.py",
     "tests/test_alignment.py",
     "tests/test_catalog_registry_build.py",
     "tests/test_cli_help_copy.py",

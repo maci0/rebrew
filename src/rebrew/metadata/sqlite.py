@@ -980,7 +980,7 @@ class SqliteStore:
                                 # Never hand out the cached parse: a
                                 # concurrent reader mutating its copy must
                                 # not corrupt the entry others validate.
-                                doc = clone_plain(hit)
+                                doc = cast("dict[str, Any]", clone_plain(hit))
                                 if validate is not None:
                                     validate(doc)
                                 return doc
@@ -1012,7 +1012,7 @@ class SqliteStore:
                         _SQLITE_PARSED_DOCS.popitem(last=False)
                 # Hand out a copy of the retained parse; ``parsed`` itself
                 # stays cache-owned when it won the race to be stored.
-                doc = clone_plain(retained)
+                doc = cast("dict[str, Any]", clone_plain(retained))
             else:
                 doc = parsed
             if validate is not None:

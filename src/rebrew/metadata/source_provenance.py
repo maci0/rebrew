@@ -402,7 +402,7 @@ def rename_source_provenance(
         doc = store.setdefault("source", {"definitions": {}, "files": {}})
         definitions = doc["definitions"]
         changed = False
-        if move:
+        if move and resolved_move is not None:
             old_relative = resolved_move[0].relative_to(directory).as_posix()
             new_relative = resolved_move[1].relative_to(directory).as_posix()
             files = doc["files"]
@@ -449,7 +449,7 @@ def rename_source_provenance(
                 del definitions[relative]
                 definitions[new_relative] = records
                 changed = True
-        if move and not edits:
+        if move and not edits and resolved_move is not None:
             # A pure move keeps the definitions and their hashes; only the
             # path key changes.  Without this the documented evidence stays
             # filed under a path nobody reads any more.

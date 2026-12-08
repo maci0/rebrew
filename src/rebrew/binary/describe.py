@@ -171,10 +171,11 @@ def _build_lookup(
         try:
             # try_parse_int, not bare int(): a float size (12.9) must read
             # as malformed here, not truncate to a 12-byte range.
-            va = try_parse_int(f["va"])
-            size = try_parse_int(f["size"])
-            if va is None or size is None:
+            parsed_va = try_parse_int(f["va"])
+            parsed_size = try_parse_int(f["size"])
+            if parsed_va is None or parsed_size is None:
                 raise ValueError(f"malformed va/size: {f!r}")
+            va, size = parsed_va, parsed_size
             name = str(f["name"])
         except TypeError, ValueError, KeyError:
             # ``cached_function_list`` already warns when the file cannot be

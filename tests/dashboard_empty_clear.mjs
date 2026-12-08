@@ -25,7 +25,10 @@ installDom((id) => {
 			},
 			set(value) {
 				html = value;
-				if (document.activeElement && kids.includes(document.activeElement.id)) {
+				if (
+					document.activeElement &&
+					kids.includes(document.activeElement.id)
+				) {
 					document.activeElement = document.body;
 				}
 			},

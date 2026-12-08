@@ -7,7 +7,7 @@ lazy import os
 lazy import tomllib
 lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
-lazy from typing import Any
+lazy from typing import Any, cast
 
 lazy import tomlkit
 lazy from tomlkit import TOMLDocument
@@ -236,13 +236,13 @@ def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[s
     key = (path, fingerprint, content)
     cached = _PARSED_MEMBERS.get(key)
     if cached is not None:
-        return clone_plain(cached)
+        return cast("dict[str, Any]", clone_plain(cached))
     document = _load_member(path, raw)
     retained = _PARSED_MEMBERS.replace_where(key, document, lambda k: k[0] == path)
     # ``replace_where`` returns the retained object (ours, or a peer's when a
     # concurrent parse won).  Hand out a copy either way so the caller can
     # never mutate the cache entry another thread is validating through.
-    return clone_plain(retained)
+    return cast("dict[str, Any]", clone_plain(retained))
 
 
 def _load_roundtrip(
