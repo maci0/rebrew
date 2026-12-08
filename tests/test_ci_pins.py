@@ -7105,6 +7105,15 @@ class TestBenchBuildModeGate:
     # though an earlier ``-O2`` stands on the line.
     _C_ANY_MODE = re.compile(r"(?:^|[\s'\"])-O(?:0|1|2|3|s|z|fast|g)?(?=[\s'\"]|$)")
     _C_SHIPPED_MODE = re.compile(r"(?:^|[\s'\"])-O2(?=[\s'\"]|$)")
+    # Instrumentation/debug-info spellings beyond ``-O`` that change
+    # the built code: sanitizers, coverage/profiling flags, LTO, and
+    # ``-g*`` debug-info emission (gcc/clang ``-g``, ``-g3``,
+    # ``-ggdb``, ``-gsplit-dwarf``; ``-g0``/``-g1`` also cost time the
+    # shipped ``-O2`` + ``-s`` helper never pays). The anchor keeps
+    # output paths such as ``-o foo.g.o`` clean.
+    _C_INSTRUMENTED = re.compile(
+        r"-fsanitize(?:=|\s|$)|--coverage\b|-fprofile\b|-ftest-coverage\b|-fcoverage-mapping\b|-flto(?:=|\s|$)|-finstrument-functions\b|(?:^|[\s\"'])-pg(?=[\s\"']|$)|(?:^|[\s\"'])-g[A-Za-z0-9-]*(?=[\s'\"]|$)"
+    )
     # A command taking a figure: shell ``time``, ``perf``, ``hyperfine``
     # or the compiler's own ``-ftime-*`` report. Shared by the unix-C
     # scan below and the MSVC/CMake timed-compile scan.
@@ -7117,7 +7126,9 @@ class TestBenchBuildModeGate:
     # (``/Zi``/``/Z7``) changes the generated code like a wrong ``-O``.
     _MSVC_OPT = re.compile(r"/(?:Od|Ox|O1|O2)(?=[\s\"']|$)")
     _MSVC_SHIPPED_OPT = re.compile(r"/O2(?=[\s\"']|$)")
-    _MSVC_EXTRA_MODE = re.compile(r"/(?:GL|Zi|Z7)(?=[\s\"']|$)")
+    _MSVC_EXTRA_MODE = re.compile(
+        r"/(?:GL|Zi|Z7|DEBUG(?::[A-Za-z]+)?)(?=[\s\"']|$)|/Fd\S*(?=[\s\"']|$)"
+    )
     # Explicit ``-O``/``-OO`` (also bundled, e.g. ``-iO``): a ``-[OO]\b``
     # shape never matches ``-OO`` (no boundary between the two O's), so
     # match any short-flag token carrying a capital O. Lowercase ``-o``
@@ -7271,11 +7282,7 @@ class TestBenchBuildModeGate:
                     not _modes
                     or not _shipped
                     or _modes[-1].start() != _shipped[-1].start()
-                    or re.search(
-                        r"-fsanitize(?:=|\s|$)|--coverage\b|-fprofile\b|-ftest-coverage\b|-fcoverage-mapping\b|-flto(?:=|\s|$)|-finstrument-functions\b|(?:^|[\s\"'])-pg(?=[\s\"']|$)",
-                        _seg,
-                    )
-                    is not None
+                    or self._C_INSTRUMENTED.search(_seg) is not None
                 )
                 if _bad:
                     hits.append(f"{path}:{lineno}: {line.strip()}")
@@ -7358,10 +7365,7 @@ class TestBenchBuildModeGate:
                     # at any -O, -pg, --coverage/-fprofile-*,
                     # -finstrument-functions, -ftest-coverage fail
                     # closed; the plain shipped -O2 stays clean.
-                    if re.search(
-                        r"-fsanitize(?:=|\s|$)|--coverage\b|-fprofile\b|-ftest-coverage\b|-fcoverage-mapping\b|-flto(?:=|\s|$)|-finstrument-functions\b|(?:^|[\s\"'])-pg(?=[\s\"']|$)",
-                        _seg,
-                    ):
+                    if self._C_INSTRUMENTED.search(_seg):
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
                 continue
@@ -7926,6 +7930,33 @@ class TestBenchBuildModeGate:
             "time cmake -B build -DREBREW_DEBUG_INFO=ON -DREBREW_DEBUG_INFO=OFF && cmake --build build\n"
             'time cmake --build build --config "Release"\n'
             "time $(CXX) -O2 -c foo.cpp -o foo.o\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 7, offenders
+
+    def test_offenders_catch_timed_debug_info_spellings(self, tmp_path: Path) -> None:
+        # Debug-info emission changes compile cost like -O does (the
+        # shipped helper builds -O2 with -s and no -g, compiler/
+        # unshare.py; MSVC shipped mode is /O2 without /Zi): a timed
+        # -O2 compile carrying -g/-g3/-ggdb/-gsplit-dwarf prices DWARF
+        # work the shipped build never pays, and the unix scan named
+        # no -g spelling at all while the MSVC scan named /Zi//Z7 but
+        # not /DEBUG (linker PDB emission) or /Fd. Plain shipped -O2
+        # compiles (no -g) and prose naming -g/-DEBUG stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time cc -O2 -g -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time cc -O2 -g3 -c foo.c -o /tmp/x.o\n"
+            "time cc -O2 -ggdb -c foo.c -o /tmp/x.o\n"
+            "time cc -O2 -gsplit-dwarf -c foo.c -o /tmp/x.o\n"
+            "hyperfine 'cc -O2 -g -c foo.c'\n"
+            "time cl /O2 /DEBUG src/rebrew/compiler/unshare_runner.c\n"
+            "time cl /O2 /DEBUG:FULL foo.c\n"
+            "time cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
+            "time cc -O2 -c foo.c -o /tmp/foo.g.o\n"
+            "time cl /O2 src/rebrew/compiler/unshare_runner.c\n"
+            "the compile added -g debug info at /DEBUG (prose, no figure)\n",
             encoding="utf-8",
         )
         offenders = self._offenders(probe)
