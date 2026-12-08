@@ -204,13 +204,12 @@ def _build_import_directory(
             blob += entry
         name_rva = base + len(blob)
         blob += dll_name.encode("ascii") + b"\x00"
-        # Fill the INT and IAT arrays.
+        # INT and IAT arrays hold the same hint/name RVAs.
         for i, rva in enumerate(hint_rvas):
             struct.pack_into(entry_fmt, blob, int_rva - base + thunk_size * i, rva)
             struct.pack_into(entry_fmt, blob, iat_rva - base + thunk_size * i, rva)
         desc_entries.append((int_rva, name_rva, iat_rva))
 
-    # Fill the descriptor table.
     for i, (int_rva, name_rva, iat_rva) in enumerate(desc_entries):
         off = desc_start + 20 * i
         struct.pack_into("<IIIII", blob, off, int_rva, 0, 0, name_rva, iat_rva)

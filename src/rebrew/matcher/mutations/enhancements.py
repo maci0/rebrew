@@ -162,11 +162,9 @@ def mut_inject_block_register(s: str, rng: random.Random) -> str | None:
     b_source = encode_source(s)
     tree = parse_c_ast(b_source)
 
-    # Wrap a loop body in a register block.
     cursor = query_cursor(_QUERY_LOOP_BODY_BLOCK)
     loop_matches = cursor.matches(tree.root_node)
 
-    # Wrap 2-4 adjacent expression_statements in a block.
     cursor2 = query_cursor(QUERY_ADJACENT_EXPR_STMTS)
     adj_matches = cursor2.matches(tree.root_node)
 

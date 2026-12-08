@@ -42,6 +42,7 @@ lazy from rebrew.matcher.mutations.runtime import (
     cap_bytes,
     capture,
     case_value_text,
+    decode_changed,
     find_function_body_insert_pos,
     first_caps,
     operand_bytes,
@@ -185,9 +186,7 @@ def mut_scope_variable(s: str, rng: random.Random) -> str | None:
     d1_text = b_source[d1.start_byte : d1.end_byte]
     next_text = b_source[next_stmt.start_byte : next_stmt.end_byte]
 
-    # Wrap both in a bare block
     replacement = b"{\n        " + d1_text + b"\n        " + next_text + b"\n    }"
-
     result = b_source[: d1.start_byte] + replacement + b_source[next_stmt.end_byte :]
     return decode_source(result)
 
@@ -209,11 +208,7 @@ def mut_array_to_ptr_arith(s: str, rng: random.Random) -> str | None:
         deref = b"*(" + arr + b" + " + idx + b")"
         return b"(" + deref + b")" if under_postfix(captures["expr"]) else deref
 
-    res = apply_query_once(b_source, QUERY_ARRAY_INDEX, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_ARRAY_INDEX, _repl, rng), s)
 
 
 def mut_ptr_arith_to_array(s: str, rng: random.Random) -> str | None:
@@ -225,11 +220,7 @@ def mut_ptr_arith_to_array(s: str, rng: random.Random) -> str | None:
         idx = cap_bytes(b_source, captures, "idx")
         return ptr + b"[" + idx + b"]"
 
-    res = apply_query_once(b_source, QUERY_DEREF_PTR_ADD, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_DEREF_PTR_ADD, _repl, rng), s)
 
 
 def mut_decouple_index_math(s: str, rng: random.Random) -> str | None:
@@ -337,11 +328,7 @@ def mut_cast_to_bitmask(s: str, rng: random.Random) -> str | None:
             return cap_bytes(b_source, captures, "expr")
         return b"((" + val + b") & " + mask + b")"
 
-    res = apply_query_once(b_source, QUERY_BYTE_CAST, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_BYTE_CAST, _repl, rng), s)
 
 
 # --- Register pressure fuzzing ---

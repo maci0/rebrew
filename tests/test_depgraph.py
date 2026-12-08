@@ -339,7 +339,6 @@ class TestRenderers:
         assert "graph LR" in result
         assert "FuncA" in result
         assert "FuncB" in result
-        # Verify edge structure
         assert "n_FuncA_" in result
         assert "n_FuncB_" in result
         assert "classDef exact" in result

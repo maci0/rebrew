@@ -552,7 +552,6 @@ class TestBssFix:
         assert "// SECTION:" not in content
         assert "// NOTE:" not in content
 
-        # Verify the write to rebrew-data.toml
         from rebrew.metadata.data import get_data_entry
 
         entry_1 = get_data_entry(tmp_path, 0x1010, "GAME")

@@ -385,7 +385,6 @@ class TestUpdateCflagsAnnotation:
         f = self._make_source(tmp_path)
         changed = update_cflags_annotation(f, "/O1 /Gz")
         assert changed is True
-        # Verify metadata was written
         metadata_toml = tmp_path / "rebrew-functions.toml"
         assert metadata_toml.exists()
         content = metadata_toml.read_text(encoding="utf-8")

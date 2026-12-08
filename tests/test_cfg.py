@@ -163,7 +163,6 @@ class TestAddTarget:
         targets["client.exe"] = tgt
         save_toml(doc, path)
 
-        # Verify
         doc2, _ = load_toml(root)
         assert "client.exe" in doc2["targets"]
         assert doc2["targets"]["client.exe"]["arch"] == "x86_32"
@@ -569,7 +568,6 @@ class TestCLIAddRemoveTarget:
         assert "Added" in result.output
         assert (tmp_path / "src" / "client.exe").is_dir()
         assert (tmp_path / "bin" / "client.exe").is_dir()
-        # Verify TOML was updated
         doc, _ = load_toml(tmp_path)
         assert "client.exe" in doc["targets"]
 

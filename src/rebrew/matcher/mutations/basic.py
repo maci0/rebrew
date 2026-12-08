@@ -98,6 +98,7 @@ lazy from rebrew.matcher.mutations.runtime import (
     cap_bytes,
     capture,
     commute_operands,
+    decode_changed,
     find_function_body_insert_pos,
     first_caps,
     operand_bytes,
@@ -341,11 +342,7 @@ def mut_add_cast(s: str, rng: random.Random) -> str | None:
 
         return cast + ident
 
-    res = apply_query_once(b_source, QUERY_RHS_IDENT, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_RHS_IDENT, _repl, rng), s)
 
 
 def mut_remove_cast(s: str, rng: random.Random) -> str | None:
@@ -374,11 +371,7 @@ def mut_toggle_volatile(s: str, rng: random.Random) -> str | None:
 
         return decl
 
-    res = apply_query_once(b_source, QUERY_DECLARATION, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_DECLARATION, _repl, rng), s)
 
 
 def mut_volatile_access(s: str, rng: random.Random) -> str | None:
@@ -403,11 +396,7 @@ def mut_volatile_access(s: str, rng: random.Random) -> str | None:
             return expr.replace(b"volatile ", b"", 1)
         return expr.replace(ty, b"volatile " + ty, 1)
 
-    res = apply_query_once(b_source, QUERY_VOLATILE_ACCESS, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_VOLATILE_ACCESS, _repl, rng), s)
 
 
 def mut_add_register_keyword(s: str, rng: random.Random) -> str | None:
@@ -420,11 +409,7 @@ def mut_add_register_keyword(s: str, rng: random.Random) -> str | None:
             return b"register " + decl
         return decl
 
-    res = apply_query_once(b_source, QUERY_DECLARATION, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_DECLARATION, _repl, rng), s)
 
 
 def mut_remove_register_keyword(s: str, rng: random.Random) -> str | None:
@@ -437,11 +422,7 @@ def mut_remove_register_keyword(s: str, rng: random.Random) -> str | None:
             return decl.replace(b"register ", b"")
         return decl
 
-    res = apply_query_once(b_source, QUERY_DECLARATION, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_DECLARATION, _repl, rng), s)
 
 
 def mut_if_false_to_bitand(s: str, rng: random.Random) -> str | None:
@@ -589,11 +570,7 @@ def mut_toggle_signedness(s: str, rng: random.Random) -> str | None:
             return decl.replace(b"unsigned ", b"")
         return b"unsigned " + decl
 
-    res = apply_query_once(b_source, QUERY_DECLARATION, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, QUERY_DECLARATION, _repl, rng), s)
 
 
 def _swap_decl_pair(s: str, query: ts.Query | LazyQuery, rng: random.Random) -> str | None:

@@ -40,6 +40,7 @@ __all__ = [
     "capture",
     "case_value_text",
     "commute_operands",
+    "decode_changed",
     "find_function_body_insert_pos",
     "first_caps",
     "get_target_range",
@@ -65,6 +66,14 @@ def capture(match_or_captures: Any, name: str) -> Any:
         match_or_captures[1] if not isinstance(match_or_captures, dict) else match_or_captures
     )
     return captures.get(name)
+
+
+def decode_changed(result: bytes | bytearray | None, original: str) -> str | None:
+    """Decode *result*, returning ``None`` when missing or unchanged."""
+    if not result:
+        return None
+    decoded = decode_source(bytes(result))
+    return decoded if decoded != original else None
 
 
 # Return unchanged source after this many unsuccessful mutation attempts.
@@ -343,8 +352,4 @@ def commute_operands(
             return cap_bytes(b_source, captures, "expr")
         return right + b" " + op_str + b" " + left
 
-    res = apply_query_once(b_source, query, _repl, rng)
-    if not res:
-        return None
-    res_str = decode_source(res)
-    return res_str if res_str != s else None
+    return decode_changed(apply_query_once(b_source, query, _repl, rng), s)
