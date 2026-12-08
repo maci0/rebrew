@@ -181,6 +181,7 @@
 - **Breaking:** `rebrew.todo.collectors.caller_boost` is removed; import `caller_boost` from `rebrew.todo.models`, which defines it.
 - **Fixed:** `TestRawCompilerCacheKey.test_compiler_sees_only_keyed_environment` expects the `TZ=UTC0` that every compiler run now carries beside `LC_ALL=C`.
 - **Breaking:** `rebrew.ops.core.EXITS` and `rebrew.ops.http.EXITS` are removed; import `EXITS` from `rebrew.errors`, which defines it.
+- **Fixed:** `rebrew.metadata.storage` re-exports `TomlStore` explicitly, so `metadata.document`'s import of it type-checks.
 
 ## [6.118.0] - 2026-12-08
 
