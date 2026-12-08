@@ -591,6 +591,8 @@ jobs:
           unset GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH
           unset GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS
           unset LDFLAGS CXXFLAGS CCACHE_DISABLE
+          unset RUSTFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
+          unset CARGO_BUILD_TARGET CARGO_TARGET_DIR
           export BUILD_PATH_PREFIX_MAP="$PWD=."
           uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev \
             python -m pytest tests/test_platforms.py -v -rP -rs \
