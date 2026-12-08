@@ -697,6 +697,18 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "--compare cannot be combined with --bench" in capsys.readouterr().err
 
+    def test_duplicate_bench_selection_refused(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A repeated --bench collapses in the results dict: the report
+        # carried fewer results than cases requested and exited 0.
+        first = next(iter(bench._BENCHES))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--bench", first, "--bench", first])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "duplicate --bench" in capsys.readouterr().err
+
     def test_ga_scoring_rejects_constant_score_shortcut(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -357,6 +357,7 @@ def main() -> int:
                 fingerprint=fingerprint,
                 workload_names=(args.case,),
                 rows=rows,
+                outputs={args.case: EXPECTED_DIGEST[args.case]},
             )
         except ValueError as exc:
             parser.error(str(exc))
@@ -457,6 +458,7 @@ def main() -> int:
                         timing["wall_samples"],
                     )
                 },
+                outputs={args.case: EXPECTED_DIGEST[args.case]},
                 require_timing=True,
             )
         except ValueError as exc:

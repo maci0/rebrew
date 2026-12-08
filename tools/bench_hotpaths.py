@@ -1079,15 +1079,16 @@ def bench_binary_similarity() -> dict[str, Any]:
     sink: list[Any] = []
 
     def run() -> None:
-        m = score_matrix(sigs_a, sigs_b)
-        assert m.shape == (600, 600)
-        sink.append(m)
+        sink.append(score_matrix(sigs_a, sigs_b))
 
     row = measure(run, repeat=5)
     # A zero/constant matrix has the right shape while timing no scoring.
     # Require non-trivial values on every timed run (warm-up + 5 samples).
+    # Shape is pinned here, outside the window: an assert inside ``run``
+    # charged harness checking to every timed sample.
     assert len(sink) == 6, "every timed run must repeat the scoring"
     for m in sink:
+        assert m.shape == (600, 600), "score_matrix returned wrong shape"
         assert float(m.max()) > 0 and float(m.mean()) > 1.0, "score_matrix returned no scores"
         assert len({round(float(v), 6) for v in m.ravel()[::997]}) > 10, (
             "score_matrix returned a constant matrix"
@@ -2122,6 +2123,14 @@ def main() -> int:
     parser.add_argument("--bench", action="append", choices=sorted(_BENCHES))
     args = parser.parse_args()
     refuse_optimized_mode(parser, BUILD_MODE)
+    if args.bench and len(args.bench) != len(set(args.bench)):
+        # A repeated name collapses in the results dict: the report carries
+        # fewer results than cases requested, so a reader counting cases
+        # against rows sees a short table pass. Refuse, as the perf10
+        # runners refuse duplicate workload names.
+        parser.error(
+            "duplicate --bench selection; refusing a short report (fewer results than cases)"
+        )
     if args.compare and args.bench:
         # A subset ``--compare`` verdicts only the named workloads and
         # exits 0 over regressions in every unselected one (reproduced:

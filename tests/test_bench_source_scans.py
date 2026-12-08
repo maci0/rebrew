@@ -311,6 +311,51 @@ def test_main_compare_refuses_other_build_mode(
     assert "same build mode" in capsys.readouterr().err
 
 
+def test_main_compare_refuses_wrong_output_before_timing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A baseline whose output proof differs from the pin must refuse
+    # before timing anything, as the perf10 runners do; without the pin
+    # the shared validator skipped it and the refusal came only after a
+    # full timed run.
+    import hashlib
+    import json as json_mod
+    import platform
+
+    _fp = hashlib.sha256()
+    _fp.update(Path(scans.__file__).read_bytes())
+    _fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
+    baseline = {
+        "case": "struct_scan",
+        "build_mode": scans.BUILD_MODE,
+        "python": sys.version,
+        "platform": platform.platform(),
+        "native_threads": 1,
+        "hash_randomization": scans.HASH_RANDOMIZATION,
+        "hash_seed": scans.HASH_SEED,
+        "clock": scans.CLOCK,
+        "child_cpu_counted": scans._child_cpu_counted(),
+        "output_sha256": "0" * 64,
+        "runner_sha256": _fp.hexdigest(),
+        "cpu_seconds": 0.001,
+        "wall_seconds": 0.001,
+        "cpu_samples": [0.001, 0.001, 0.001],
+        "wall_samples": [0.001, 0.001, 0.001],
+    }
+    report = tmp_path / "before.json"
+    report.write_text(json_mod.dumps(baseline))
+
+    def _boom(case: str, directory: Path) -> Any:
+        raise AssertionError("workload timed despite refused baseline")
+
+    monkeypatch.setattr(scans, "workload", _boom)
+    monkeypatch.setattr("sys.argv", ["bench", "struct_scan", "--compare", str(report)])
+    with pytest.raises(SystemExit) as exc:
+        scans.main()
+    assert exc.value.code == 2
+    assert "output_sha256 differs" in capsys.readouterr().err
+
+
 def test_main_compare_exits_nonzero_on_planted_slowdown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
