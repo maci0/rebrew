@@ -55,6 +55,7 @@ import statistics
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -299,10 +300,38 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     weights: dict[Path, float] = {}
     for record in _timing_records(out_dir):
         try:
-            age_s = time.time() - record.stat().st_mtime
-        except OSError as error:
+            tree = ET.parse(record)
+        except (OSError, ET.ParseError) as error:
             print(f"coverage_shards.py: unreadable {record.name}: {error}", file=sys.stderr)
             continue
+        # Age from the record's own ``timestamp`` when present: a CI
+        # restore (download-artifact) resets mtime to restore time, so
+        # mtime alone reads a months-old upload as fresh on every run.
+        # Fall back to mtime only when no parseable timestamp exists.
+        age_s: float | None = None
+        for suite in tree.iter("testsuite"):
+            raw_ts = suite.get("timestamp")
+            if not raw_ts:
+                continue
+            try:
+                # Python 3.11+ accepts ``Z`` directly.
+                stamp = datetime.fromisoformat(raw_ts)
+            except ValueError:
+                continue
+            if stamp.tzinfo is None:
+                continue
+            age_s = time.time() - stamp.timestamp()
+            # A future timestamp is corrupt/host-clock-skew, not fresh
+            # evidence: distrust it like a stale record.
+            if age_s < 0:
+                age_s = TIMING_MAX_AGE_S + 1
+            break
+        if age_s is None:
+            try:
+                age_s = time.time() - record.stat().st_mtime
+            except OSError as error:
+                print(f"coverage_shards.py: unreadable {record.name}: {error}", file=sys.stderr)
+                continue
         if age_s > TIMING_MAX_AGE_S:
             print(
                 f"coverage_shards.py: stale {record.name}: "
@@ -310,11 +339,6 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
                 " ignored, its files fall back to the median load",
                 file=sys.stderr,
             )
-            continue
-        try:
-            tree = ET.parse(record)
-        except (OSError, ET.ParseError) as error:
-            print(f"coverage_shards.py: unreadable {record.name}: {error}", file=sys.stderr)
             continue
         dropped = 0
         for case in tree.iter("testcase"):

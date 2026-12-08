@@ -486,6 +486,24 @@ def test_recorded_weights_ignore_stale_record(
     assert weights == {tmp_path / "tests" / "test_alpha.py": 3.0}
 
 
+def test_recorded_weights_ignore_stale_content_timestamp(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A CI restore resets mtime to restore time, so a record whose
+    # content timestamp is stale must still read as stale (named,
+    # no reuse) even though its mtime is fresh.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "junit-0.xml").write_text(
+        '<testsuites><testsuite timestamp="2020-01-01T00:00:00+00:00">'
+        '<testcase classname="tests.test_alpha" name="test_a" time="600"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    assert recorded_weights(tmp_path, tmp_path) == {}
+    assert "stale junit-0.xml" in capsys.readouterr().err
+
+
 def test_recorded_weights_ignore_unreadable_record(tmp_path: Path) -> None:
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
