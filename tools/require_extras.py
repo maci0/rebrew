@@ -125,11 +125,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     level = "WARNING" if soft else "ERROR"
     rc = 0 if soft else 1
 
-    # Without the sibling checkout the suggested `uv sync` cannot succeed:
-    # uv resolves the `../resembl` path dep even for a plain sync and dies
-    # with a raw "Distribution not found" naming neither cause nor fix
-    # (the same trap the `audit` preflight documents). Name the clone
-    # before the fix in every failure branch when it is missing.
+    # Without the sibling checkout the suggested full sync (`make setup`:
+    # `--all-extras --group similarity`) cannot succeed: the similarity
+    # group resolves the `../resembl` path dep. A default-groups sync
+    # needs no sibling, but it also installs neither group this probe
+    # checks, so name the clone before the fix in every failure branch.
     sibling_missing = not (Path(resembl_dir) / "pyproject.toml").is_file()
     clone_hint = (
         f"sibling resembl checkout missing at {resembl_dir}; "

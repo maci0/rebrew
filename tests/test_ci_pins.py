@@ -57,7 +57,7 @@ def _makefile_prereqs(target: str) -> set[str]:
 
 # Prereqs that transitively reach ensure-uv.  setup/build/sbom/add-dep pin
 # the uv version as well, so they route through warn-uv-version instead.
-_UV_PREFLIGHTS = {"ensure-uv", "warn-uv-version", "ensure-resembl"}
+_UV_PREFLIGHTS = {"ensure-uv", "warn-uv-version", "ensure-resembl", "warn-resembl"}
 
 
 def _makefile_uv_targets() -> set[str]:
@@ -3128,12 +3128,15 @@ unshare() {
         )
 
     def test_project_uv_targets_preflight_resembl(self) -> None:
-        """A project ``uv run`` without ``../resembl`` must name the clone fix.
+        """Hard ``ensure-resembl`` only where the similarity group resolves.
 
-        ``ensure-resembl`` was gated only on ``setup``/``audit``, so a fresh
-        clone's first ``make lint`` or ``make test-one`` died inside uv
-        (path-dep resolution, leaving a half-created default-groups
-        ``.venv``) naming neither the sibling nor ``make clone-resembl``.
+        ``ensure-resembl`` was first gated only on ``setup``/``audit``, then
+        on every project ``uv run``. The blanket gate was wrong: a clean
+        archive without ``../resembl`` syncs and runs ``pytest``/``ruff``
+        fine (default groups never resolve the path dep), so day-to-day
+        targets carry the soft ``warn-resembl`` like a missing nasm in
+        ``test-one``. Their recipes pass ``--no-default-groups`` so uv
+        cannot half-create a venv against the missing sibling either.
         Artifact targets run ``--no-project``/``--no-sources`` and stay
         sibling-free by construction. The venv probes (``ensure-extras``,
         ``ensure-test-extras``, ``warn-test-extras``) run ``--no-sync`` over an
@@ -3152,13 +3155,26 @@ unshare() {
             "warn-test-extras",
             "warn-uv-version",
         }
-        for target in sorted(_makefile_uv_targets() - sibling_free):
+        hard_gated = {"setup", "audit", "mypy", "test", "coverage", "release-check"}
+        soft_gated = _makefile_uv_targets() - sibling_free - hard_gated
+        text = MAKEFILE.read_text(encoding="utf-8")
+        recipe = text.split("\nwarn-resembl: ensure-uv\n", 1)[1].split("\n\n", 1)[0]
+        assert "SKIPPED-resembl" in recipe and "exit 1" not in recipe, (
+            "warn-resembl must warn, never fail the default-group loop"
+        )
+        for target in sorted(hard_gated):
             assert "ensure-resembl" in _makefile_prereqs(target), (
-                f"make {target} runs project uv without ensure-resembl"
+                f"make {target} resolves the similarity group without ensure-resembl"
             )
+            assert "warn-resembl" not in _makefile_prereqs(target), target
+        for target in sorted(soft_gated):
+            prereqs = _makefile_prereqs(target)
+            assert "warn-resembl" in prereqs, f"make {target} runs project uv without warn-resembl"
+            assert "ensure-resembl" not in prereqs, target
         for target in sorted(sibling_free):
             if target in _makefile_uv_targets():
                 assert "ensure-resembl" not in _makefile_prereqs(target), target
+                assert "warn-resembl" not in _makefile_prereqs(target), target
 
     def test_uv_pin_fails_on_version_drift(self) -> None:
         """warn-uv-version must exit 1 on a mismatch, not warn and ship.
