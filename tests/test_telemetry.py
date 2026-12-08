@@ -61,7 +61,7 @@ class _Collector:
             for found in self.spans:
                 if found["name"] == name:
                     return found
-            time.sleep(0.05)
+            time.sleep(0.005)
         raise AssertionError(f"no span {name!r}; saw {[s['name'] for s in self.spans]}")
 
 
@@ -354,7 +354,7 @@ def _serving(tmp_path: Path, endpoint: str) -> Generator[int]:
                 http.client.HTTPConnection("127.0.0.1", port, timeout=1).connect()
                 break
             except OSError:
-                time.sleep(0.1)
+                time.sleep(0.005)
         yield port
     finally:
         process.terminate()

@@ -28,7 +28,6 @@ lazy from rebrew.utils import (
     is_racy_stat,
     parse_int_literal,
     preset_module_key,
-    read_json_text,
     sha256_file,
 )
 
@@ -61,6 +60,12 @@ def clear_structure_json_cache() -> None:
         _function_by_va_cache.clear()
 
 
+def _read_json_bytes(path: Path) -> bytes | memoryview:
+    """Read raw JSON bytes from *path*, stripping a leading UTF-8 BOM if present."""
+    raw = path.read_bytes()
+    return memoryview(raw)[3:] if raw.startswith(b"\xef\xbb\xbf") else raw
+
+
 def _structure_json(path: Path) -> list[Any]:
     """Decoded ``function_structure.json`` payload for *path*, once per revision.
 
@@ -80,8 +85,8 @@ def _structure_json(path: Path) -> list[Any]:
         cached = _structure_json_cache.get(key)
     if cached is not None and cached[0] == fp:
         return cached[2]
-    text = read_json_text(path)
-    data = msgspec.json.decode(text)
+    payload = _read_json_bytes(path)
+    data = msgspec.json.decode(payload)
     if not isinstance(data, list):
         raise ValueError(
             f"Corrupt structure JSON at {path}: Expected a JSON array, got {type(data).__name__}"
@@ -93,7 +98,7 @@ def _structure_json(path: Path) -> list[Any]:
     # fresh ``FunctionEntry`` objects; the list itself stays a plain list
     # because a nested row inside a row is not a supported shape here.
     data = [MappingProxyType(row) if isinstance(row, dict) else row for row in data]
-    cost = len(text)
+    cost = len(payload)
     with _structure_json_cache_lock:
         stale = _structure_json_cache.pop(key, None)
         if stale is not None:
@@ -201,7 +206,7 @@ def load_ghidra_data_labels(src_dir: Path | None) -> dict[int, GhidraDataLabel]:
         return {}
 
     try:
-        entries = msgspec.json.decode(read_json_text(path))
+        entries = msgspec.json.decode(_read_json_bytes(path))
         if not isinstance(entries, list):
             warnings.warn(
                 f"Ignoring corrupt Ghidra data labels at {path}: expected JSON array, got {type(entries).__name__}",

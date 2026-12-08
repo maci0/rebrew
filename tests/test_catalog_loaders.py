@@ -60,14 +60,14 @@ class TestLoadFunctionStructure:
         """The decoded payload is memoized: a second load reads the file once total."""
         p = tmp_path / "function_structure.json"
         p.write_text(json.dumps([{"va": "0x10001000", "size": 64, "name": "a"}]), encoding="utf-8")
-        real_read = Path.read_text
+        real_read = Path.read_bytes
         reads: list[Path] = []
 
-        def counting_read(self: Path, *a: Any, **kw: Any) -> str:
+        def counting_read(self: Path, *a: Any, **kw: Any) -> bytes:
             reads.append(self)
             return real_read(self, *a, **kw)
 
-        monkeypatch.setattr(Path, "read_text", counting_read)
+        monkeypatch.setattr(Path, "read_bytes", counting_read)
         assert len(load_function_structure(p)) == 1
         assert len(load_function_structure(p)) == 1
         assert reads == [p]
