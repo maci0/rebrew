@@ -41,9 +41,9 @@ def _tree(root: Path, name: str = "lib") -> Path:
 
 
 def _replace(manifest: Path, before: str, after: str) -> None:
-    text = manifest.read_text()
+    text = manifest.read_text(encoding="utf-8")
     assert before in text
-    manifest.write_text(text.replace(before, after))
+    manifest.write_text(text.replace(before, after), encoding="utf-8")
 
 
 class TestVendor:

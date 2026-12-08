@@ -274,6 +274,7 @@ class TestCommentScanWork:
             @property
             def named_children(self) -> list[Any]:
                 pytest.fail("comment filtering walked the Python AST")
+                return []  # unreachable; satisfies property-getter return
 
         monkeypatch.setattr(
             "rebrew.metadata.anchors.comment_nodes",

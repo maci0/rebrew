@@ -361,7 +361,7 @@ class TestTypeCLI:
             # unshare cannot same-path mount a temporary source beneath private /tmp.
             assert source.parent != workdir
             assert workdir.is_dir()
-            text = source.read_text()
+            text = source.read_text(encoding="utf-8")
             assert "sizeof(struct ITEM) == 4" in text
             assert "offsetof(struct ITEM, value) == 0" in text
             assert config.defines == ["GOLD"]

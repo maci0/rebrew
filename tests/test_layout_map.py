@@ -256,7 +256,7 @@ def _pe_with_null_and_forwarder_exports() -> bytes:
     struct.pack_into("<I", ed, 36, 0x2000 + ords_off)
     for i, rva in enumerate([0x1000, 0, fwd_rva]):
         struct.pack_into("<I", ed, funcs_off + 4 * i, rva)
-    for i, _name in enumerate(names):
+    for i in range(len(names)):
         struct.pack_into(
             "<I",
             ed,

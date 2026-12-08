@@ -783,9 +783,9 @@ def _replicated_documents(root: Path) -> list[Path]:
 
 def _rewrite(path: Path, old: str, new: str) -> None:
     path.chmod(0o644)
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert old in text
-    path.write_text(text.replace(old, new, 1))
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
 class TestStateFormat:

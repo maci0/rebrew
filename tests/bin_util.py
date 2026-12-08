@@ -696,7 +696,7 @@ def _make_dynamic_elf(
 
     # One GOT slot per symbol, and the relocation that resolves it there.
     rel = bytearray()
-    for index, (_symbol, _library, _version) in enumerate(imported_symbols):
+    for index in range(len(imported_symbols)):
         rel += struct.pack("<II", image_base + got_offset + 4 * index, (index + 1) << 8 | 7)
 
     def _va(offset: int) -> int:

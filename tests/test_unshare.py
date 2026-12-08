@@ -52,7 +52,7 @@ def _fake_execution(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[dic
     calls: list[dict[str, Any]] = []
 
     def command(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        profile = json.loads(Path(args[1]).read_text())
+        profile = json.loads(Path(args[1]).read_text(encoding="utf-8"))
         calls.append(profile)
         return subprocess.CompletedProcess(args, 0, "compiled", "")
 
@@ -852,7 +852,7 @@ class TestExecutionBackendConfig:
             commands.append(args)
             if "run" in args:
                 if "--cidfile" in args:
-                    Path(args[args.index("--cidfile") + 1]).write_text("c" * 64)
+                    Path(args[args.index("--cidfile") + 1]).write_text("c" * 64, encoding="utf-8")
                 raise subprocess.TimeoutExpired(args, 1)
             return subprocess.CompletedProcess(args, 0, "", "")
 
@@ -1889,7 +1889,7 @@ def test_wineprefix_seed_uses_native_runner_and_waits(
     calls = []
 
     def command(args, **kwargs):
-        profile = json.loads(Path(args[1]).read_text())
+        profile = json.loads(Path(args[1]).read_text(encoding="utf-8"))
         calls.append(profile)
         assert profile["process"]["args"] == [
             "/bin/sh",

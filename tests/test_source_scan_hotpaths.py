@@ -55,6 +55,7 @@ class TestTraversalBudgets:
             @property
             def children(self) -> Any:
                 pytest.fail("signature traversal requested punctuation nodes")
+                return None  # unreachable; satisfies property-getter return
 
         monkeypatch.setattr(
             c_parser,

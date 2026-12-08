@@ -792,7 +792,7 @@ class TestRunToolchain:
 
         prefix = "--security-opt=seccomp="
         option = next(arg for arg in docker_hardening_args(backend="sbx") if arg.startswith(prefix))
-        profile = json.loads(Path(option.removeprefix(prefix)).read_text())
+        profile = json.loads(Path(option.removeprefix(prefix)).read_text(encoding="utf-8"))
         rules = {
             name: rule
             for rule in profile["syscalls"]
@@ -840,7 +840,7 @@ class TestRunToolchain:
             if cmd[1] == "image":
                 return _FakeProc(0, f"rebrew/msvc@{image_id}\n" if has_image else "", "")
             if cmd[1] == "run":
-                Path(cmd[cmd.index("--cidfile") + 1]).write_text(container_id)
+                Path(cmd[cmd.index("--cidfile") + 1]).write_text(container_id, encoding="utf-8")
             return _FakeProc(0, "", "")
 
         monkeypatch.setattr(tc, "run_process_group", run)
@@ -887,7 +887,7 @@ class TestRunToolchain:
             calls.append(cmd)
             if cmd[1] == "run":
                 if task_state is not None:
-                    Path(cmd[cmd.index("--cidfile") + 1]).write_text(container_id)
+                    Path(cmd[cmd.index("--cidfile") + 1]).write_text(container_id, encoding="utf-8")
                 return _FakeProc(1, "", "compiler or shim diagnostic")
             return _FakeProc(0, task_state or "", "")
 
@@ -956,7 +956,7 @@ class TestRunToolchain:
                 if run_outcome == "failed-before-create":
                     raise FileNotFoundError("runtime unavailable")
                 receipt = Path(cmd[cmd.index("--cidfile") + 1])
-                receipt.write_text(cid)
+                receipt.write_text(cid, encoding="utf-8")
                 if run_outcome == "timed-out":
                     raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
             if cmd[1:3] == ["container", "inspect"]:

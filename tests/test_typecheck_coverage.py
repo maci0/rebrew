@@ -160,6 +160,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_xrefs.py",
         "test_archives.py",
         "test_bench_source_scans.py",
+        "test_bench_optimized_refusal.py",
         "test_cache_json_limits.py",
         "test_c_statement_macros.py",
         "test_coverage_input_compat.py",

@@ -767,7 +767,7 @@ def _ne_with_modules(tmp_path: Path, modules: list[str]) -> Path:
     struct.pack_into("<H", raw, 0x100 + 0x04, 0)  # entry table offset
     struct.pack_into("<H", raw, 0x100 + 0x06, 0)  # entry table length
     modtab = bytearray()
-    for i, _m in enumerate(modules):
+    for i in range(len(modules)):
         off = sum(1 + len(x) for x in modules[:i])
         modtab += struct.pack("<H", off)
     p = tmp_path / "app.ne"

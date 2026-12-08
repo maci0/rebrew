@@ -361,6 +361,12 @@ select = [
     "E231", "E241", "E242", "E251", "E252",
     "E261", "E262", "E265", "E266", "E271", "E272", "E273", "E274", "E275",
     "E301", "E302", "E303", "E304", "E305", "E306", "E502",
+    # Tree-clean under the project config (verified with
+    # `ruff check --select S604,S611,S612,PERF402 .`): subprocess
+    # shell=True, SQL injection via partitioning, and
+    # manual dict-copy loop are real-defect gates; S603/S607/S404 still
+    # fire on the project's subprocess call sites and stay off.
+    "S604", "S611", "S612", "PERF402",
 ]
 # E501: formatter owns wrapping (line-length=100).  B008: Typer Option/Argument
 # defaults are intentional function calls in signatures.
@@ -381,7 +387,7 @@ ignore = ["E501", "B008"]
 # drop an entry as tests/ comes clean, mirroring the mypy allowlist ratchet.
     "tests/**" = [
     "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG001", "ARG002", "ARG005",
-    "FURB148", "N812", "N814", "N817", "PLR0904", "PLW1510", "PLW1514", "PTH108", "PT006", "PT011", "PT012", "PT017", "PT019", "PT030", "RUF043", "RUF066", "RUF029", "RUF059", "RUF069", "S311", "TC002", "PLR0402", "PLR6301",
+    "N812", "N814", "N817", "PLR0904", "PLW1510", "PTH108", "PT006", "PT011", "PT012", "PT017", "PT019", "PT030", "RUF043", "RUF029", "RUF059", "RUF069", "S311", "TC002", "PLR0402", "PLR6301",
     # D102/INP001 verified zero-finding on src/+tools/ this pass; tests/
     # fires (undocumented test methods, namespace-package layout), so
     # waive tests/ here and drop each entry as tests/ comes clean,
@@ -733,6 +739,7 @@ files = [
     "tests/test_xrefs.py",
     "tests/test_archives.py",
     "tests/test_bench_source_scans.py",
+    "tests/test_bench_optimized_refusal.py",
     "tests/test_cache_json_limits.py",
     "tests/test_c_statement_macros.py",
     "tests/test_coverage_input_compat.py",

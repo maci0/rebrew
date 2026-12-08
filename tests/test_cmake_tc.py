@@ -186,11 +186,11 @@ class TestFileLock:
             # Held inside the context: a competing non-blocking flock on a
             # fresh fd must fail, pinning that file_lock actually locks
             # (existence alone passes for a no-op context manager).
-            with open(lock_path) as probe, pytest.raises(OSError):
+            with open(lock_path, encoding="utf-8") as probe, pytest.raises(OSError):
                 fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
         # After the context exits the handle must be gone: a non-blocking
         # flock on a fresh fd must succeed (no leaked exclusive holder).
-        with open(lock_path) as probe:
+        with open(lock_path, encoding="utf-8") as probe:
             fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
             fcntl.flock(probe, fcntl.LOCK_UN)
         with file_lock(lock_path):
@@ -202,7 +202,7 @@ class TestFileLock:
         lock_path = tmp_path / ".lock"
         with (
             file_lock(lock_path),
-            open(lock_path) as other,
+            open(lock_path, encoding="utf-8") as other,
             pytest.raises(OSError),
         ):
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -951,7 +951,9 @@ def test_unshare_bridge_keeps_paths_and_tool(
     def run(spec, args, **kwargs):
         calls.append((spec, args, kwargs))
         rewritten = Path(args[-1][3:].replace("\\", "/"))
-        assert cmake_tc._to_w(str(tmp_path / "source file.c")) in rewritten.read_text()
+        assert cmake_tc._to_w(str(tmp_path / "source file.c")) in rewritten.read_text(
+            encoding="utf-8"
+        )
         return SimpleNamespace(returncode=3, stdout="ok\r\n", stderr="")
 
     monkeypatch.setattr(toolchain, "run_toolchain", run)

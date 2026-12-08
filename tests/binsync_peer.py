@@ -95,7 +95,13 @@ def main() -> None:
     if command == "load":
         result = load(state_dir, md5, user)
     elif command == "edit":
-        result = edit(state_dir, md5, user, sys.argv[5], json.loads(Path(sys.argv[6]).read_text()))
+        result = edit(
+            state_dir,
+            md5,
+            user,
+            sys.argv[5],
+            json.loads(Path(sys.argv[6]).read_text(encoding="utf-8")),
+        )
     else:
         raise SystemExit(f"unknown command {command!r}")
     print(json.dumps(result, sort_keys=True))

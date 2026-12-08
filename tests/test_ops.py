@@ -509,7 +509,7 @@ def _killed_by_another(_config: WorkerConfig, _request: Any) -> Mapping[str, Any
 
 def _oom_score_view(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
     """A supervised child's ``oom_score_adj``."""
-    return {"source": Path("/proc/self/oom_score_adj").read_text().strip()}
+    return {"source": Path("/proc/self/oom_score_adj").read_text(encoding="utf-8").strip()}
 
 
 def _environment_view(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
@@ -4240,17 +4240,20 @@ class TestReconstructionOps:
         if os.environ.get("REBREW_TEST_OOM_SCORE_WRITABLE") != "1":
             try:
                 Path("/proc/self/oom_score_adj").write_text(
-                    Path("/proc/self/oom_score_adj").read_text().strip(), encoding="utf-8"
+                    Path("/proc/self/oom_score_adj").read_text(encoding="utf-8").strip(),
+                    encoding="utf-8",
                 )
             except OSError:
                 pytest.skip("oom_score_adj is not writable in this environment")
-        worker = Path("/proc/self/oom_score_adj").read_text().strip()
+        worker = Path("/proc/self/oom_score_adj").read_text(encoding="utf-8").strip()
         config, request, _inventory = _tail_call_project(tmp_path)
         op = OPS["rebrew.skeleton"]
         monkeypatch.setitem(OPS, "rebrew.skeleton", dataclasses.replace(op, run=_oom_score_view))
         child = _call(config, "rebrew.skeleton", request)["source"]
         assert int(child) == CHILD_OOM_SCORE_ADJ == 1000
-        assert Path("/proc/self/oom_score_adj").read_text().strip() == worker != child
+        assert (
+            Path("/proc/self/oom_score_adj").read_text(encoding="utf-8").strip() == worker != child
+        )
 
     def test_a_supervised_child_sees_only_the_allowed_environment(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -5019,10 +5022,10 @@ def _sleeping_python(directory: Path) -> Path:
 
 def _child_pid(path: Path) -> int:
     deadline = time.monotonic() + WAIT_SECONDS
-    while not path.is_file() or not path.read_text().strip():
+    while not path.is_file() or not path.read_text(encoding="utf-8").strip():
         assert time.monotonic() < deadline, "the child command never started"
         time.sleep(0.005)
-    return int(path.read_text())
+    return int(path.read_text(encoding="utf-8"))
 
 
 def _deadline_once_the_child_runs(monkeypatch: pytest.MonkeyPatch, pid_file: Path) -> None:
@@ -5038,7 +5041,9 @@ def _deadline_once_the_child_runs(monkeypatch: pytest.MonkeyPatch, pid_file: Pat
     real_check = ops.Cancellation.check
 
     def check(self: Any) -> None:
-        if self._refusal is not None or (pid_file.is_file() and pid_file.read_text().strip()):
+        if self._refusal is not None or (
+            pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip()
+        ):
             real_check(self)
 
     monkeypatch.setattr(ops.Cancellation, "check", check)
@@ -5072,7 +5077,7 @@ _VERIFY_BODY = b'{"project_dir":".","source":"src/add.c"}'
 def _running(pid: int) -> bool:
     """Whether process *pid* exists and has not exited (a zombie has)."""
     try:
-        state = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0]
+        state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rpartition(")")[2].split()[0]
     except FileNotFoundError:
         return False
     return state not in {"Z", "X"}
@@ -5850,7 +5855,10 @@ class TestOpDeadlines:
             while True:
                 try:
                     state = (
-                        Path(f"/proc/{grandchild}/stat").read_text().rsplit(")", 1)[1].split()[0]
+                        Path(f"/proc/{grandchild}/stat")
+                        .read_text(encoding="utf-8")
+                        .rsplit(")", 1)[1]
+                        .split()[0]
                     )
                 except FileNotFoundError, ProcessLookupError:
                     break  # ESRCH: it exited between the open and the read

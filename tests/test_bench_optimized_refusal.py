@@ -1,7 +1,7 @@
 """Every benchmark runner refuses an optimized (``-O``) interpreter."""
 
 import sys
-from typing import Any
+lazy from types import ModuleType
 
 import pytest
 
@@ -15,7 +15,7 @@ from tools import (
     bench_source_scans,
 )
 
-_RUNNERS: list[tuple[Any, bool, list[str]]] = [
+_RUNNERS: list[tuple[ModuleType, bool, list[str]]] = [
     (bench_hotpaths, False, ["--json"]),
     (bench_perf10_analysis, False, ["--json"]),
     (bench_perf10_formats, False, ["--json"]),
@@ -34,7 +34,7 @@ _RUNNERS: list[tuple[Any, bool, list[str]]] = [
     ],
 )
 def test_main_refuses_optimized_mode(
-    module: Any,
+    module: ModuleType,
     takes_argv: bool,
     argv: list[str],
     monkeypatch: pytest.MonkeyPatch,

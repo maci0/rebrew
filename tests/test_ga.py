@@ -3681,7 +3681,7 @@ class TestRunOneStubGaPersistsFlags:
         validated: list[str] = []
 
         def _cmp(cfg: Any, path: Path, *a: Any, **k: Any) -> SimpleNamespace:
-            validated.append(Path(path).read_text())
+            validated.append(Path(path).read_text(encoding="utf-8"))
             return SimpleNamespace(matched=True, status="EXACT", message="")
 
         monkeypatch.setattr(M, "BinaryMatchingGA", _fake_ga(champion))

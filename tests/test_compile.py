@@ -2482,7 +2482,7 @@ class TestPinnedImageExecution:
         from rebrew.compiler.compile import precompile_batch
 
         def edit(header: Path) -> None:
-            header.write_text("new header\n")
+            header.write_text("new header\n", encoding="utf-8")
 
         header, cfg, entries = self._batch_staging_case(tmp_path, monkeypatch, edit)
         assert precompile_batch(cfg, entries, cache=_RejectingCache()) == {}
@@ -2498,7 +2498,7 @@ class TestPinnedImageExecution:
 
         def edit(header: Path) -> None:
             before = header.stat()
-            header.write_text("new\n")
+            header.write_text("new\n", encoding="utf-8")
             os.utime(header, ns=(before.st_atime_ns, before.st_mtime_ns))
             after = header.stat()
             assert (after.st_mtime_ns, after.st_size, after.st_ino) == (

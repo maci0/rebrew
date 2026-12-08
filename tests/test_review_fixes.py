@@ -37,7 +37,8 @@ def _write_tidy(
                     }
                 ],
             }
-        )
+        ),
+        encoding="utf-8",
     )
 
 

@@ -15,7 +15,7 @@ def _assert_grandchild_killed(pidfile: Path) -> None:
     A missing or empty *pidfile* means the group kill landed before the
     grandchild recorded itself, so it is already dead.
     """
-    text = pidfile.read_text() if pidfile.exists() else ""
+    text = pidfile.read_text(encoding="utf-8") if pidfile.exists() else ""
     if not text.strip():
         return
     pid = int(text)
@@ -23,7 +23,7 @@ def _assert_grandchild_killed(pidfile: Path) -> None:
 
     def _alive() -> bool:
         try:
-            return stat.read_text().rsplit(") ", 1)[1][0] != "Z"
+            return stat.read_text(encoding="utf-8").rsplit(") ", 1)[1][0] != "Z"
         except FileNotFoundError, ProcessLookupError:
             return False
 
