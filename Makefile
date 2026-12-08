@@ -1493,11 +1493,12 @@ c-fast:
 	fi
 	@$(MAKE) --no-print-directory test-one T="$(C_FAST_TEST)" FLAGS="$(C_FAST_FLAGS)"
 
-# Per-source compile cost: CPU (child rusage) + wall at -O0 and -O2 to
-# a temp dir (tools/c_compile_cost.py installs nothing). Without a
-# baseline it prints the table and refreshes build/c-compile-baseline.json;
-# with C_COMPILE_BASELINE=<file> it fails on >25% CPU growth per source
-# (new/removed sources listed only). Warns and skips without
+# Per-source compile cost: median CPU (child rusage) + wall over 5
+# compiles at -O0 and -O2 to a temp dir (tools/c_compile_cost.py
+# installs nothing). Without a baseline it prints the table and
+# refreshes build/c-compile-baseline.json; with
+# C_COMPILE_BASELINE=<file> it fails on >25% median CPU growth per
+# source (new/removed sources listed only). Warns and skips without
 # cc/pkg-config/json-c, like the other native gates.
 C_COMPILE_BASELINE ?=
 c-compile-cost: warn-resembl ensure-uv

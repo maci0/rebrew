@@ -2,10 +2,14 @@
 
 Measures each shipped ``src/**/*.c`` at ``-O0`` and ``-O2`` with child
 CPU time (``resource.getrusage(RUSAGE_CHILDREN)`` deltas) primary and
-wall time beside it, compiling to a temp dir (installs nothing).
-``--check BASELINE`` fails when any source's CPU time grows by more
-than ``--max-growth`` (default 25%) over the baseline record for the
-same mode; new/removed sources are listed, not blocked. Without
+wall time beside it, compiling to a temp dir (installs nothing). Each
+(source, mode) is compiled ``_SAMPLES`` times and its median CPU time
+is the row figure beside every sample, so one quantized or preempted
+compile cannot move the verdict by itself (a single -O2 sample on an
+unchanged tree read +22% here, against a 25% budget).
+``--check BASELINE`` fails when any source's median CPU time grows by
+more than ``--max-growth`` (default 25%) over the baseline record for
+the same mode; new/removed sources are listed, not blocked. Without
 ``--check`` it prints the table (JSON with ``--json``). The baseline
 schema mirrors the bench runners' rows (source, mode, cpu seconds).
 """
@@ -14,9 +18,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import resource
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -25,6 +31,9 @@ from pathlib import Path
 from typing import Any
 
 _ROOT = Path(__file__).resolve().parent.parent
+# Compiles per (source, mode); the median decides, so a single outlier
+# cannot fail an unchanged build against the growth budget.
+_SAMPLES = 5
 _ENV_STRIP = (
     "CPATH",
     "C_INCLUDE_PATH",
@@ -78,7 +87,20 @@ def shipped_sources() -> list[Path]:
     return sorted(_ROOT.glob("src/**/*.c"))
 
 
-def measure(source: Path, mode: str, tmp: Path) -> dict[str, Any]:
+def cpu_median(row: dict[str, Any]) -> float:
+    """Median CPU figure of a row, recomputed from its samples when kept.
+
+    Rows written before samples were kept carry only the median figure;
+    a stored figure that disagrees with kept samples decides nothing,
+    so the check refuses it rather than verdict on an invented number.
+    """
+    samples = row.get("cpu_samples_seconds")
+    if isinstance(samples, list) and samples:
+        return float(statistics.median(samples))
+    return float(row["cpu_seconds"])
+
+
+def measure(source: Path, mode: str, tmp: Path, *, sample: int = 0) -> dict[str, Any]:
     cc = shutil.which("cc")
     if cc is None:
         raise SystemExit("c_compile_cost: cc not on PATH")
@@ -89,7 +111,7 @@ def measure(source: Path, mode: str, tmp: Path) -> dict[str, Any]:
         raise SystemExit("c_compile_cost: pkg-config json-c missing (install libjson-c-dev)")
     env = {k: v for k, v in os.environ.items() if k not in _ENV_STRIP}
     env.update({"LC_ALL": "C", "TZ": "UTC"})
-    obj = tmp / f"{source.stem}-{mode}.o"
+    obj = tmp / f"{source.stem}-{mode}-{sample}.o"
     rel = source.relative_to(_ROOT).as_posix()
     cmd = [
         cc,
@@ -125,13 +147,68 @@ def collect() -> list[dict[str, Any]]:
         tmp = Path(raw)
         for source in shipped_sources():
             for mode in ("-O0", "-O2"):
-                rows.append(measure(source, mode, tmp))
+                samples = [measure(source, mode, tmp, sample=i) for i in range(_SAMPLES)]
+                cpu = [float(s["cpu_seconds"]) for s in samples]
+                wall = [float(s["wall_seconds"]) for s in samples]
+                rows.append(
+                    {
+                        "source": samples[0]["source"],
+                        "mode": mode,
+                        "cpu_seconds": round(statistics.median(cpu), 6),
+                        "wall_seconds": round(statistics.median(wall), 6),
+                        "cpu_samples_seconds": [round(s, 6) for s in cpu],
+                        "wall_samples_seconds": [round(s, 6) for s in wall],
+                        "object_bytes": samples[-1]["object_bytes"],
+                    }
+                )
     return rows
 
 
-def growth_report(rows: list[dict[str, Any]], baseline: list[dict[str, Any]]) -> list[str]:
-    base = {(r["source"], r["mode"]): float(r["cpu_seconds"]) for r in baseline}
-    current = {(r["source"], r["mode"]): float(r["cpu_seconds"]) for r in rows}
+def _row_index(rows: list[dict[str, Any]], label: str) -> dict[tuple[str, str], float]:
+    """``{(source, mode): median cpu}``; refuse a row that cannot verdict.
+
+    A duplicated (source, mode) row or a non-positive/non-finite figure
+    used to read as a plain dict overwrite (last wins) or a silent
+    no-growth pass (``base > 0`` guard), so a truncated or hand-edited
+    baseline passed any regression. Refuse it whole instead.
+    """
+    index: dict[tuple[str, str], float] = {}
+    for row in rows:
+        key = (str(row["source"]), str(row["mode"]))
+        if key in index:
+            raise ValueError(f"{label}: duplicate row for {key[0]} @ {key[1]}")
+        samples = row.get("cpu_samples_seconds")
+        if samples is not None:
+            if (
+                not isinstance(samples, list)
+                or not samples
+                or any(
+                    not isinstance(s, int | float)
+                    or isinstance(s, bool)
+                    or not math.isfinite(s)
+                    or s <= 0
+                    for s in samples
+                )
+            ):
+                raise ValueError(f"{label}: {key[0]} @ {key[1]} carries unusable samples")
+            stored = float(row["cpu_seconds"])
+            if stored != statistics.median(samples):
+                raise ValueError(
+                    f"{label}: {key[0]} @ {key[1]} samples do not recompute its median"
+                    f" ({stored!r}); refusing to verdict against an unverifiable baseline"
+                )
+        value = cpu_median(row)
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{label}: {key[0]} @ {key[1]} cpu figure is not positive ({value!r})")
+        index[key] = value
+    return index
+
+
+def growth_report(
+    rows: list[dict[str, Any]], baseline: list[dict[str, Any]], *, max_growth: float = 0.25
+) -> list[str]:
+    base = _row_index(baseline, "baseline")
+    current = _row_index(rows, "current run")
     problems: list[str] = []
     for key in sorted(set(base) | set(current)):
         if key not in base:
@@ -140,7 +217,7 @@ def growth_report(rows: list[dict[str, Any]], baseline: list[dict[str, Any]]) ->
         if key not in current:
             problems.append(f"removed: {key[0]} @ {key[1]} (listed, not blocked)")
             continue
-        if base[key] > 0 and current[key] > base[key] * 1.25:
+        if current[key] > base[key] * (1 + max_growth):
             pct = (current[key] / base[key] - 1) * 100
             problems.append(
                 f"growth: {key[0]} @ {key[1]} cpu {base[key]:.3f}s -> {current[key]:.3f}s (+{pct:.1f}%)"
@@ -156,13 +233,25 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="emit one JSON document")
     parser.add_argument("--check", type=Path, default=None, help="baseline JSON to compare against")
     parser.add_argument("--output", type=Path, default=None, help="write rows JSON here")
+    parser.add_argument(
+        "--max-growth",
+        type=float,
+        default=0.25,
+        help="fail on median CPU growth over the baseline by more than this fraction (default 0.25)",
+    )
     args = parser.parse_args()
+    if not math.isfinite(args.max_growth) or args.max_growth < 0:
+        parser.error("--max-growth must be a finite non-negative fraction")
     rows = collect()
     if args.output is not None:
         args.output.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
     if args.check is not None:
-        baseline = json.loads(args.check.read_text(encoding="utf-8"))
-        problems = growth_report(rows, baseline)
+        try:
+            baseline = json.loads(args.check.read_text(encoding="utf-8"))
+            problems = growth_report(rows, baseline, max_growth=args.max_growth)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, KeyError) as exc:
+            print(f"c-compile-cost: cannot check baseline {args.check}: {exc}", file=sys.stderr)
+            return 2
         blocked = [p for p in problems if p.startswith("growth:")]
         listed = [p for p in problems if not p.startswith("growth:")]
         for line in listed:
@@ -171,7 +260,7 @@ def main() -> int:
             for line in blocked:
                 print(line, file=sys.stderr)
             return 1
-        print("c-compile-cost: within 25% CPU budget vs baseline")
+        print(f"c-compile-cost: within {args.max_growth * 100:g}% CPU budget vs baseline")
         return 0
     if args.json:
         print(json.dumps(rows, indent=2))
