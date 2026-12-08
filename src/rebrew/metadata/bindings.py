@@ -1080,6 +1080,7 @@ def _annotations_from_metadata(
     anchored_prototypes: dict[str, str] | None = None,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_rows: list[tuple[str, int, dict[str, Any]]] | None = None,
+    include_evidence: bool = True,
 ) -> list[SourceBinding]:
     """Build source bindings from canonical rows for this file.
 
@@ -1098,13 +1099,15 @@ def _annotations_from_metadata(
         prototypes_needed=prototypes_needed,
         anchored_prototypes=anchored_prototypes,
         function_entries=function_entries,
+        include_evidence=include_evidence,
     )
     results.extend(
         _data_annotations_from_metadata(
             filepath, target_name, base_dir, metadata_dir, rows=preloaded_data_rows
         )
     )
-    results.sort(key=lambda ann: ann.va)
+    if len(results) > 1:
+        results.sort(key=lambda ann: ann.va)
     return results
 
 
@@ -1744,6 +1747,10 @@ def source_bindings(
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_rows: list[tuple[str, int, dict[str, Any]]] | None = None,
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    syntax: Any = None,
+    check_forbidden_comments: bool = True,
+    include_evidence: bool = True,
+    resolved_metadata_dir: Path | None = None,
 ) -> list[SourceBinding]:
     """Join the pre-read source's address bindings with both metadata stores.
 
@@ -1753,21 +1760,26 @@ def source_bindings(
     this file's rows from ``data_rows_for_path`` over that store.  Each one
     omitted is read here, which resolves and fingerprints its store again.
     """
-    from rebrew.config import address_comments_for_file
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import apply_metadata_entry, load_metadata, resolve_metadata_dir
 
-    syntax = address_comments_for_file(filepath, module=target_name, project_root=project_root)
+    if syntax is None:
+        from rebrew.config import address_comments_for_file
 
-    if metadata_dir is not None:
+        syntax = address_comments_for_file(filepath, module=target_name, project_root=project_root)
+
+    if resolved_metadata_dir is not None:
+        metadata_dir = resolved_metadata_dir
+    elif metadata_dir is not None:
         metadata_dir = resolve_metadata_dir(metadata_dir)
 
-    forbidden = metadata_comments(text, syntax=syntax)
-    if forbidden:
-        line, forbidden_key = forbidden[0]
-        raise SourceRefusal(
-            f"{filepath}:{line}: {forbidden_key} is not a source field; use dedicated metadata"
-        )
+    if check_forbidden_comments:
+        forbidden = metadata_comments(text, syntax=syntax)
+        if forbidden:
+            line, forbidden_key = forbidden[0]
+            raise SourceRefusal(
+                f"{filepath}:{line}: {forbidden_key} is not a source field; use dedicated metadata"
+            )
     try:
         anchors = parse_address_anchors(text, syntax=syntax)
     except ValueError as exc:
@@ -1780,6 +1792,7 @@ def source_bindings(
             filepath,
             index=data_file_index(metadata_dir, copy=False, data_entries=data_entries),
         )
+    prototypes_needed = with_prototypes and syntax.style != "delphi"
     rows = _annotations_from_metadata(
         filepath,
         target_name,
@@ -1787,17 +1800,24 @@ def source_bindings(
         metadata_dir,
         text=text,
         project_root=project_root,
-        prototypes_needed=with_prototypes and syntax.style != "delphi",
-        anchored_prototypes={
-            anchor.name: anchor.prototype for anchor in anchors if anchor.kind == "FUNCTION"
-        },
+        prototypes_needed=prototypes_needed,
+        anchored_prototypes=(
+            {anchor.name: anchor.prototype for anchor in anchors if anchor.kind == "FUNCTION"}
+            if prototypes_needed and anchors
+            else None
+        ),
         function_entries=function_entries,
         preloaded_data_rows=preloaded_data_rows,
+        include_evidence=include_evidence,
     )
-    indexed = {(preset_module_key(a.module), a.va, a.is_data): a for a in rows}
+    if not anchors:
+        return rows
+    indexed: dict[tuple[str, int, bool], SourceBinding] = {}
     data_rows: dict[tuple[str, int], list[SourceBinding]] = {}
     for row in rows:
-        if row.is_data:
+        row_is_data = row.kind in DATA_KINDS
+        indexed[(preset_module_key(row.module), row.va, row_is_data)] = row
+        if row_is_data:
             data_rows.setdefault((row.module, row.va), []).append(row)
     functions: dict[tuple[str, int], dict[str, Any]] | None = function_entries
     target = preset_module_key(target_name) if target_name else ""
@@ -1808,22 +1828,17 @@ def source_bindings(
     # Share one data snapshot between anchor lookup and binding overlay.
     function_claims: dict[tuple[str, int, bool], str] = {}
     skipped: set[tuple[str, int, bool]] = set()
+    history_funcs: tuple[Any, Any, Any, Any] | None = None
     for anchor in anchors:
-        if target and preset_module_key(anchor.module) != target:
+        mod_key = preset_module_key(anchor.module)
+        if target and mod_key != target:
             continue
         is_data = anchor.kind == "DATA"
-        key = (preset_module_key(anchor.module), anchor.va, is_data)
+        key = (mod_key, anchor.va, is_data)
         stored: dict[str, Any] = {}
         stored_module = anchor.module
         history_root: Path | None = None
         if not is_data and metadata_dir is not None:
-            from rebrew.metadata.binding_history import (
-                historical_source_anchor,
-                retired_binding,
-                retired_source_elsewhere,
-                validated_history,
-            )
-
             if functions is None:
                 functions = load_metadata(metadata_dir, deepcopy=False)
             stored = functions.get((anchor.module, anchor.va), {})
@@ -1837,57 +1852,67 @@ def source_bindings(
                     stored_module, stored = matches[0]
             # One validation per anchor: the predicates below each re-validated
             # (and deepcopied) the same history up to three more times.
-            stored_history = validated_history(stored) if stored.get("binding_history") else []
-            if stored_history:
-                if binding_project_root is None:
-                    binding_project_root = _binding_project_root(metadata_dir)
-                history_root = binding_project_root
-                if historical_source_anchor(
-                    stored,
-                    filepath,
-                    anchor.name,
-                    metadata_dir,
-                    history_root,
-                    validated=stored_history,
-                ):
-                    continue
-                if retired_source_elsewhere(
-                    stored,
-                    anchor.name,
-                    filepath,
-                    metadata_dir,
-                    history_root,
-                    validated=stored_history,
-                ):
-                    # The claim moved: a reorganised tree keeps the old file beside
-                    # the new one, and its anchors describe history, not a conflict.
-                    continue
-            if retired_binding(stored, validated=stored_history):
-                if history_root is not None and retired_source_elsewhere(
-                    stored,
-                    anchor.name,
-                    filepath,
-                    metadata_dir,
-                    history_root,
-                    validated=stored_history,
-                ):
-                    # The claim moved on; this file is its leftover. Nothing to
-                    # report on every scan of a reorganised tree.
-                    continue
-                # A retired binding with a remaining ADDRESS comment is stale
-                # source, not a scan-fatal condition: another target, another
-                # module or a rebind may own the file. Skip this anchor and keep
-                # the rest of the tree scannable instead of failing every
-                # compile with an unrelated row's history.
-                logger.warning(
-                    "%s:%s: anchor for %s 0x%x points at a retired source binding; "
-                    "skipping this anchor (rebind the row or remove the file)",
-                    filepath,
-                    anchor.line,
-                    anchor.module,
-                    anchor.va,
-                )
-                continue
+            if stored and stored.get("binding_history"):
+                if history_funcs is None:
+                    from rebrew.metadata.binding_history import (
+                        historical_source_anchor,
+                        retired_binding,
+                        retired_source_elsewhere,
+                        validated_history,
+                    )
+
+                    history_funcs = (
+                        historical_source_anchor,
+                        retired_binding,
+                        retired_source_elsewhere,
+                        validated_history,
+                    )
+                (
+                    historical_source_anchor,
+                    retired_binding,
+                    retired_source_elsewhere,
+                    validated_history,
+                ) = history_funcs
+                stored_history = validated_history(stored)
+                if stored_history:
+                    if binding_project_root is None:
+                        binding_project_root = _binding_project_root(metadata_dir)
+                    history_root = binding_project_root
+                    if historical_source_anchor(
+                        stored,
+                        filepath,
+                        anchor.name,
+                        metadata_dir,
+                        history_root,
+                        validated=stored_history,
+                    ):
+                        continue
+                    if retired_source_elsewhere(
+                        stored,
+                        anchor.name,
+                        filepath,
+                        metadata_dir,
+                        history_root,
+                        validated=stored_history,
+                    ):
+                        # The claim moved: a reorganised tree keeps the old file beside
+                        # the new one, and its anchors describe history, not a conflict.
+                        continue
+                    if retired_binding(stored, validated=stored_history):
+                        # A retired binding with a remaining ADDRESS comment is stale
+                        # source, not a scan-fatal condition: another target, another
+                        # module or a rebind may own the file. Skip this anchor and keep
+                        # the rest of the tree scannable instead of failing every
+                        # compile with an unrelated row's history.
+                        logger.warning(
+                            "%s:%s: anchor for %s 0x%x points at a retired source binding; "
+                            "skipping this anchor (rebind the row or remove the file)",
+                            filepath,
+                            anchor.line,
+                            anchor.module,
+                            anchor.va,
+                        )
+                        continue
         if not is_data:
             claimed_name = function_claims.setdefault(key, anchor.name)
             if claimed_name != anchor.name:

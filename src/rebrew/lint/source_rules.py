@@ -1264,8 +1264,6 @@ def lint_file(
     lines = split_source_lines(text)
     result.lines = lines
 
-    from rebrew.config import address_comments_for_file
-
     directory = metadata_directory or (cfg.metadata_dir if cfg else filepath.parent)
     resolved_file = resolved_path(filepath)
     resolved_dir = (
@@ -1275,20 +1273,26 @@ def lint_file(
         parent_dir = resolved_file.parent
         syntax = address_syntax_cache.get(parent_dir)
         if syntax is None:
+            from rebrew.config import address_comments_for_file
+
             syntax = address_comments_for_file(filepath, project_root=getattr(cfg, "root", None))
             address_syntax_cache[parent_dir] = syntax
     else:
+        from rebrew.config import address_comments_for_file
+
         syntax = address_comments_for_file(filepath, project_root=getattr(cfg, "root", None))
-    for line, key in metadata_comments(text, syntax=syntax):
+    forbidden_comments = metadata_comments(text, syntax=syntax)
+    for line, key in forbidden_comments:
         result.error(
             line, "E024", f"{key} belongs in metadata; source accepts ADDRESS anchors only"
         )
-    from rebrew.metadata.source_provenance import load_source_files
 
     relative = rel_display_path(resolved_file, resolved_dir)
     if preloaded_source_files is not None:
         supported = relative in preloaded_source_files
     else:
+        from rebrew.metadata.source_provenance import load_source_files
+
         supported = any(record.file == relative for record in load_source_files(directory))
     if supported:
         result.kind_counts["SUPPORT"] += 1
@@ -1300,11 +1304,20 @@ def lint_file(
 
         file_data_rows: list[tuple[str, int, dict[str, Any]]] | None = None
         if preloaded_data_index is not None:
-            from rebrew.metadata.data import data_rows_for_path
+            if (
+                relative.isascii()
+                and not relative.startswith("/")
+                and not relative.startswith("..")
+                and "\\" not in relative
+                and relative not in preloaded_data_index
+            ):
+                file_data_rows = []
+            else:
+                from rebrew.metadata.data import data_rows_for_path
 
-            file_data_rows = data_rows_for_path(
-                resolved_dir, resolved_file, index=preloaded_data_index
-            )
+                file_data_rows = data_rows_for_path(
+                    resolved_dir, resolved_file, index=preloaded_data_index
+                )
 
         # Lint reports a record its source disagrees with; reads skip it.
         with strict_bindings():
@@ -1319,6 +1332,10 @@ def lint_file(
                 function_entries=preloaded_metadata,
                 preloaded_data_rows=file_data_rows,
                 data_entries=preloaded_data_metadata,
+                syntax=syntax,
+                check_forbidden_comments=bool(forbidden_comments),
+                include_evidence=False,
+                resolved_metadata_dir=resolved_metadata_dir,
             )
         definition_lines: dict[str, int] = {}
         needs_def_lines = False
