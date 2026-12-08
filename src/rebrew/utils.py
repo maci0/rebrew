@@ -771,7 +771,7 @@ def floor_pct(part: float, whole: float, decimals: int = 1) -> float:
     Progress and match figures must not round up: to nearest, 2809 of 2810
     matched reads "100.0%" with one function still unmatched.
     """
-    if not whole:
+    if not whole or isinstance(part, bool) or isinstance(whole, bool):
         return 0.0
     # Reject non-finite floats without letting math.isfinite raise
     # OverflowError on huge ints (e.g. byte counts > 2**1024 from a

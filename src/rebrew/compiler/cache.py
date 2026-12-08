@@ -143,6 +143,8 @@ def mib_or_zero(byte_count: int) -> float:
     hand-built store carries a size past float max; a stats report must not
     crash on the value it exists to display.
     """
+    if byte_count <= 0:
+        return 0.0
     try:
         return round(byte_count / BYTES_PER_MIB, 2)
     except OverflowError:

@@ -213,7 +213,13 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
     alt: list[str] = []
 
     def bar(y: int, label: str, detail: str, count: int, total: int, color: str) -> None:
-        if not 0 <= count <= total:
+        if (
+            isinstance(count, bool)
+            or isinstance(total, bool)
+            or not isinstance(count, int)
+            or not isinstance(total, int)
+            or not 0 <= count <= total
+        ):
             raise ValueError(f"Inconsistent metric counts for {label}")
         percent = (1000 * count // total) / 10 if total else None
         alt.append(

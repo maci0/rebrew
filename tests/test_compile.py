@@ -1558,6 +1558,10 @@ class TestLinkedShell:
         # Window beyond the DLL end → truncated slice (SIZE_MISMATCH path).
         assert extract_linked_slice(dll, 0x1000, 0, 99) == b"ABCDEF"
         assert extract_linked_slice(dll, 0x1000, 99, 3) == b""
+        # Negative pad (function precedes section) must not wrap to earlier
+        # bytes via Python negative indexing.
+        assert extract_linked_slice(dll, 0x1000, -1, 3) == b""
+        assert extract_linked_slice(dll, 0, -1, 3) == b""
 
     def test_section_for_va(self) -> None:
         from rebrew.compiler.compile import _section_for_va

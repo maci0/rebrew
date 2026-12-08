@@ -2269,6 +2269,13 @@ class TestFloorPct:
         # saturate like the float-overflow path instead of crashing.
         assert floor_pct(10**500, 10**100) == 1000000.0
 
+    def test_bool_counts_are_not_percents(self) -> None:
+        # JSON true/false in a hand-edited cache must not read as 1/100 or
+        # invert the ratio (50/True == 5000%).
+        assert floor_pct(True, 100) == 0.0
+        assert floor_pct(50, True) == 0.0
+        assert floor_pct(True, True) == 0.0
+
 
 class TestReadCappedBody:
     def test_closes_response_on_declared_over_limit(self) -> None:

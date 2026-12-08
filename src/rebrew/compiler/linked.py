@@ -52,7 +52,11 @@ def linked_pad_size(fn_rva: int, section_rva: int) -> int:
 
 def extract_linked_slice(dll_bytes: bytes, text_raw_offset: int, pad: int, size: int) -> bytes:
     """Slice *size* bytes of the linked DLL at the padded function offset."""
+    if pad < 0 or size <= 0:
+        return b""
     start = text_raw_offset + pad
+    if start < 0:
+        return b""
     return dll_bytes[start : start + size]
 
 

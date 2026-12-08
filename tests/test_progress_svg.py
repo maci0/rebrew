@@ -104,7 +104,10 @@ def test_progress_retains_a_target_without_reference_text() -> None:
     assert "C function matches · 0 / 1 functions" in svg
 
 
-@pytest.mark.parametrize("count,total", [(101, 100), (-1, 100), (0, -1)])
+@pytest.mark.parametrize(
+    "count,total",
+    [(101, 100), (-1, 100), (0, -1), (float("inf"), float("inf")), (True, 100), (1.5, 3.0)],
+)
 def test_progress_rejects_invalid_byte_accounting(count: int, total: int) -> None:
     target = {
         "functions": {"total": 1},
