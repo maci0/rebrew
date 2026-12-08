@@ -804,6 +804,21 @@ def floor_pct(part: float, whole: float, decimals: int = 1) -> float:
     if isinstance(decimals, bool) or not isinstance(decimals, int):
         return 0.0
     decimals = max(0, min(decimals, 6))
+    # Integral counts floor exactly in integers: the float path's inner
+    # round(..., 6) cannot tell a share one scaled ulp below the next
+    # tenth from exact at large denominators (3000/3000001 is
+    # 0.09999996...%, floored 0.0, but the float product rounds up to
+    # 0.1).  A share above 100% floors the same way; only a quotient
+    # past float range saturates, like the float-overflow path below.
+    if isinstance(part, int) and isinstance(whole, int):
+        scaled_units = (100 * part * 10**decimals) // whole
+        try:
+            result_int: float = scaled_units / float(10**decimals)
+            return result_int
+        except OverflowError:
+            # The exact percent is past float range: saturate like the
+            # float-overflow path below instead of raising.
+            return float(10**6)
     scale = float(10**decimals)
     # Divide first: 100 * part overflows near float max. The inner round
     # absorbs float error (57.3 * 10 = 572.99...).

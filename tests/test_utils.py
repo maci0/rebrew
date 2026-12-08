@@ -2241,6 +2241,13 @@ class TestFloorPct:
     def test_exact_decimal_survives_float_error(self) -> None:
         assert floor_pct(573, 1000) == 57.3  # 57.3 * 10 is 572.999... in binary
 
+    def test_large_denominator_never_rounds_up_to_next_tenth(self) -> None:
+        # 3000/3000001 = 0.09999996...%: the float product 100*ratio*10
+        # rounds to 1.0, so flooring in floats read 0.1. Exact integer
+        # counts floor to 0.0.
+        assert floor_pct(3000, 3000001) == 0.0
+        assert floor_pct(1334002, 2000003) == 66.6
+
     def test_zero_whole(self) -> None:
         assert floor_pct(5, 0) == 0.0
 
