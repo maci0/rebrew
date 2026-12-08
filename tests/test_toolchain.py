@@ -2280,8 +2280,29 @@ class TestSmokePrintGoldens:
             masked = bytearray(obj)
             masked[4:8] = b"\x00" * 4
             assert payload == {"goldens": {name: hashlib.sha256(masked).hexdigest()}}
+        elif fixture is not None and not print_goldens:
+            # --fixture without --print-goldens is a usage error, not a
+            # smoke result: pin the exact JSON error envelope. The old
+            # `"error" in payload or "FAIL" ...` passed for any error
+            # payload, including a wrong message/kind.
+            # cli_payload maps the clispec envelope to its legacy view.
+            assert payload == {
+                "error": "--fixture requires a named toolchain and --print-goldens",
+                "code": 2,
+            }, payload
         else:
-            assert "error" in payload or "FAIL" in payload["goldens"][name]
+            # No fixture with --print-goldens: the named overlay has no
+            # golden entry, so smoke must FAIL naming the missing fixture
+            # (not silently skip or print a hash).
+            recipe = fixture or name
+            assert payload == {
+                "goldens": {
+                    name: (
+                        f"FAIL (no smoke fixture for {recipe!r}; "
+                        "use --fixture with --print-goldens)"
+                    )
+                }
+            }, payload
         assert before == _SMOKE_GOLDEN
 
     @pytest.mark.parametrize("missing_runner", [False, True])

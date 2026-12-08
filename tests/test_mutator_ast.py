@@ -151,8 +151,11 @@ def test_mut_ast_return_to_goto() -> None:
     source = "int foo() { if (a) { return 0; } return 1; }"
     rng = random.Random(42)
     res = mut_return_to_goto(source, rng)
-    assert "goto ret_false;" in res
-    assert "ret_false:" in res
+    # Exact: substring checks alone would pass output keeping `return 0;`
+    # inside the if (no goto rewiring) or missing the trailing return 1.
+    assert res == (
+        "int foo() { if (a) { goto ret_false; } return 1; ret_false:\n    return 0;\n}"
+    ), res
 
 
 def test_mut_ast_goto_to_return() -> None:
@@ -336,15 +339,15 @@ def test_mut_ast_duplicate_loop_body() -> None:
     source = "int main() { while (a < 5) { a++; } }"
     rng = random.Random(42)
     res = mut_duplicate_loop_body(source, rng)
-    assert res is not None
-    assert "{\n    a++;\n    a++;\n}" in res
+    # Exact: substring `a++;` count also holds for identity.
+    assert res == "int main() { while (a < 5) {\n    a++;\n    a++;\n} }", res
 
 
 def test_mut_ast_fold_constant_add() -> None:
     source = "int main() { x = x + 1; x = x + 2; }"
     rng = random.Random(42)
     res = mut_fold_constant_add(source, rng)
-    assert "x = x + 3;" in res, res
+    assert res == "int main() { x = x + 3; }", res
 
 
 def test_mut_ast_unfold_constant_add() -> None:
@@ -380,89 +383,80 @@ def test_mut_ast_split_cmp_chain() -> None:
     source = "int main() { if (a && b) { return; } }"
     rng = random.Random(42)
     res = mut_split_and_condition(source, rng)
-    assert res is not None
-    # The Phase-3 splitter emits a multi-line nested if.
-    assert "if (a) {" in res and "if (b)" in res and "return;" in res
+    # Exact: `if (b)` / `return;` substrings also hold for identity.
+    assert res == "int main() { if (a) {\n        if (b) { return; }\n    } }", res
 
 
 def test_mut_ast_merge_cmp_chain() -> None:
     source = "int main() { if (a) { if (b) { return; } } }"
     rng = random.Random(42)
     res = mut_merge_nested_ifs(source, rng)
-    assert res is not None
-    assert "if ((a) && (b))" in res
+    assert res == "int main() { if ((a) && (b)) { return; } }", res
 
 
 def test_mut_ast_combine_ptr_arith() -> None:
     source = "int main() { p = p + 2; p = p + 3; }"
     rng = random.Random(42)
     res = mut_combine_ptr_arith(source, rng)
-    assert res is not None
-    assert "p = p + 5;" in res
+    assert res == "int main() { p = p + 5; }", res
 
 
 def test_mut_ast_split_ptr_arith() -> None:
     source = "int main() { p = p + 5; }"
     rng = random.Random(42)
     res = mut_split_ptr_arith(source, rng)
-    assert res is not None
-    assert "p = p + 2; p = p + 3;" in res
+    assert res == "int main() { p = p + 2; p = p + 3; }", res
 
 
 def test_mut_ast_change_param_order() -> None:
     source = "void foo(int a, int b) {}"
     rng = random.Random(42)
     res = mut_change_param_order(source, rng)
-    assert res is not None
-    assert "void foo(int b, int a)" in res
+    assert res == "void foo(int b, int a) {}", res
 
 
 def test_mut_ast_toggle_calling_convention() -> None:
     source = "int __cdecl main() {}"
     rng = random.Random(42)
     res = mut_toggle_calling_convention(source, rng)
-    assert res is not None
-    assert "int __stdcall main() {}" in res
+    assert res == "int __stdcall main() {}", res
 
 
 def test_mut_ast_toggle_char_signedness() -> None:
     source = "unsigned char x;"
     rng = random.Random(42)
     res = mut_toggle_char_signedness(source, rng)
-    assert res is not None
-    assert "signed char x;" in res
+    assert res == "signed char x;", res
 
 
 def test_mut_ast_comparison_boundary() -> None:
     source = "if (x > 0) {}"
     rng = random.Random(42)
     res = mut_comparison_boundary(source, rng)
-    assert res is not None
-    assert "if (x >= 1)" in res
+    assert res == "if (x >= 1) {}", res
 
 
 def test_mut_ast_insert_noop_block() -> None:
     source = "int main() { x = 1; }"
     rng = random.Random(42)
     res = mut_insert_noop_block(source, rng)
-    assert res is not None
-    assert "if (0) {}" in res
+    assert res == "int main() { if (0) {} x = 1; }", res
 
 
 def test_mut_ast_introduce_local_alias() -> None:
     source = "int main() { x = y; }"
     rng = random.Random(42)
     res = mut_introduce_local_alias(source, rng)
-    assert res is not None
-    assert "_alias_y" in res
+    # Exact: `_alias_y in res` alone would pass a decl-only mutation
+    # that never rewires `x = y` to use the alias.
+    assert res == "int main() { int _alias_y = y; x = _alias_y; }", res
 
 
 def test_mut_ast_reorder_declarations() -> None:
     source = "int main() { int a; int b; }"
     rng = random.Random(42)
     res = mut_reorder_declarations(source, rng)
-    assert res is not None
-    assert "int b" in res[: res.index("int a")]
+    assert res == "int main() { int b; int a; }", res
 
 
 from rebrew.matcher.ast_engine import parse_c_ast, replace_node  # noqa: E402

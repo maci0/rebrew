@@ -2776,7 +2776,14 @@ class TestCiPins:
         # setuptools pin must be read from pyproject.toml, not hardcoded —
         # otherwise bumping build-system.requires leaves a lying buildinfo.
         assert "setuptools=80.10.2" not in text
-        assert r"setuptools==\(" in text or "setuptools==" in text
+        # The pin is read from pyproject at build time via this exact sed
+        # (repeated in buildinfo, constraints check, and release gate).
+        # The old `or "setuptools=="` fallback passed on the comment
+        # `setuptools= is parsed ... requires = ["setuptools==…"]` even
+        # if every sed extraction were deleted and the buildinfo lied.
+        assert text.count(r"setuptools==\(") >= 2, (
+            "setuptools pin must be extracted from pyproject in build + gate"
+        )
         assert "python-version=" in text
         assert "source-commit=" in text
         assert "source-dirty=" in text

@@ -101,17 +101,20 @@ class TestInjectBlockRegister:
     def test_wrap_loop_body(self) -> None:
         src = "void f() {\n    while (x) {\n        a = 1;\n    }\n}"
         res = mut_inject_block_register(src, _rng())
-        assert res is not None
-        assert "register int _reg_" in res
-        assert "a = 1;" in res
+        # Exact output: `a = 1;` is in src too, so substring-only asserts
+        # would pass an identity (return-src) mutator.
+        assert res == (
+            "void f() {\n    while (x) {\n        register int _reg_81;\n"
+            "        a = 1;\n    \n    }\n}"
+        ), res
 
     def test_wrap_adjacent_stmts(self) -> None:
         src = "void f() {\n    a = 1;\n    b = 2;\n}"
         res = mut_inject_block_register(src, _rng())
-        assert res is not None
-        assert "register int _reg_" in res
-        assert "a = 1;" in res
-        assert "b = 2;" in res
+        assert res == (
+            "void f() {\n    {\n        register int _reg_81;\n"
+            "        a = 1;\n        b = 2;\n    }\n}"
+        ), res
 
     def test_no_duplicate_reg_name(self) -> None:
         # Force a specific RNG seed where _reg_N collides
@@ -142,8 +145,9 @@ class TestRetypeLocalEquiv:
     def test_retypes_local(self, decl: str, expected: str) -> None:
         src = f"void f() {{\n    {decl}\n    count = 0;\n}}"
         res = mut_retype_local_equiv(src, _rng())
-        assert res is not None
-        assert expected in res
+        # Exact output: `expected in res` alone also holds for an identity
+        # result on the register case partial retype; pin old type removal.
+        assert res == f"void f() {{\n    {expected};\n    count = 0;\n}}", res
 
     def test_unsupported_type_no_match(self) -> None:
         src = "void f() {\n    HANDLE h;\n    h = 0;\n}"
@@ -160,14 +164,13 @@ class TestZeroToBitand:
     def test_forward(self) -> None:
         src = "void f() {\n    x = 0;\n}"
         res = mut_zero_to_bitand(src, _rng())
-        assert res is not None
-        assert "x &= 0;" in res
+        # Exact output: "x = 0;" substring check on reverse would pass identity.
+        assert res == "void f() {\n    x &= 0;\n}", res
 
     def test_reverse(self) -> None:
         src = "void f() {\n    x &= 0;\n}"
         res = mut_zero_to_bitand(src, _rng())
-        assert res is not None
-        assert "x = 0;" in res
+        assert res == "void f() {\n    x = 0;\n}", res
 
     def test_skips_for_init(self) -> None:
         src = "void f() {\n    for (i = 0; i < 10; i++) {\n        a = 1;\n    }\n}"
@@ -207,9 +210,11 @@ class TestInjectDummyRegisters:
     def test_injects_register_int(self) -> None:
         src = "int foo(int a, int b) {\n    return a + b;\n}"
         res = mut_inject_dummy_registers(src, random.Random(42))
-        assert res is not None
-        assert "register int _dummy_reg_" in res
-        assert "= 0;" in res
+        # Exact output: substring asserts would pass a mutator that
+        # returned src unchanged (no dummy register injected).
+        assert res == (
+            "int foo(int a, int b) {\n    register int _dummy_reg_94 = 0;\n    return a + b;\n}"
+        ), res
 
     def test_injects_1_to_3_declarations(self) -> None:
         src = "int foo(int a) {\n    return a;\n}"
