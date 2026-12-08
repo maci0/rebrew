@@ -1091,7 +1091,9 @@ def postlink_rewritten_checker(
         # spans agree; otherwise the conservative answer is "not rewritten".
         if text_layout_differs(raw_info, built_info):
             return False
-        return raw_bytes[raw_off : raw_off + size] != built_bytes[built_off : built_off + size]
+        return bool(
+            raw_bytes[raw_off : raw_off + size] != built_bytes[built_off : built_off + size]
+        )
 
     return rewritten
 

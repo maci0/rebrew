@@ -89,10 +89,12 @@ class TestCatalogCli:
         """
         _patch(monkeypatch, tmp_path)
 
-        class _Entry(dict):
+        class _Entry(dict[str, object]):
             @property
-            def va(self) -> int:  # type: ignore[override]
-                return int(self["va"])
+            def va(self) -> int:
+                value = self["va"]
+                assert isinstance(value, int)
+                return value
 
             @property
             def similarity(self) -> object:
@@ -104,7 +106,7 @@ class TestCatalogCli:
             _Entry(va=0x3000, similarity=10**400),
             _Entry(va=0x4000, similarity=True),
         ]
-        data = {
+        data: dict[str, dict[str, dict[str, object]]] = {
             "functions": {
                 "0x00001000": {},
                 "0x00002000": {},

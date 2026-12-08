@@ -279,6 +279,7 @@ def test_replay_rechecks_inputs_after_staging(
     project: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project.invoke()
+    project.output.read_bytes()
     assert project.cache.count == 1
     restore = cmake_cache.atomic_write_bytes
 

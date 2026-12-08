@@ -34,7 +34,9 @@ lazy from typing import Any
 # invocation); pytest and ``python -m`` already put it there.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools.bench_hotpaths import CLOCK, _child_cpu_counted, _cpu_total_ns, _cpu_wall_paired
+from tools.bench_hotpaths import CLOCK as CLOCK
+from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
+from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired
 
 SEED = 20260629
 REPEAT = 9

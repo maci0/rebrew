@@ -108,6 +108,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
         "build_mode": bench.BUILD_MODE,
         "native_threads": 1,
         "child_cpu_counted": bench._child_cpu_counted(),
+        "clock": bench.CLOCK,
         "platform": _platform.platform(),
         "python": sys.version,
         "workloads": {"archive_members": _row(), "omf16_relocs": _row()},

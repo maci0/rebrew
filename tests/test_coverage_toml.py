@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, ClassVar, cast
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Mapping
 
 import pytest
 
@@ -1232,7 +1232,7 @@ class TestMemo:
 
         monkeypatch.setattr(coverage_toml, "_read_document", slow)
 
-        def load() -> dict[str, CoverageSnapshot]:
+        def load() -> Mapping[str, CoverageSnapshot]:
             start.wait()
             return load_all_coverage_from(tmp_path / "db")
 

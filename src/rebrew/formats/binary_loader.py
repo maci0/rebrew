@@ -1687,7 +1687,7 @@ def _elf_is_64(identity_class: Any) -> bool:
     cls = type(identity_class)
     if hasattr(cls, "ELF64"):
         elfclass64 = cls.ELF64
-    return identity_class == elfclass64
+    return bool(identity_class == elfclass64)
 
 
 def _elf_arch(machine_type: Any, identity_class: Any, identity_data: Any = None) -> str:

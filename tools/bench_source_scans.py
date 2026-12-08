@@ -25,7 +25,9 @@ lazy from typing import Any
 # sys.path when this file runs as ``python tools/<name>.py`` (the documented
 # invocation); pytest and ``python -m`` already put it there.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-lazy from tools.bench_hotpaths import CLOCK, _child_cpu_counted, measure
+lazy from tools.bench_hotpaths import CLOCK as CLOCK
+lazy from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
+lazy from tools.bench_hotpaths import measure
 
 # One BLAS thread: ``process_time_ns`` sums every thread, so a spinning
 # worker on a loaded host inflates the CPU figure. Forced here and printed

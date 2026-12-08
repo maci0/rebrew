@@ -856,5 +856,9 @@ module = [
     "resembl.*",  # sibling-checkout path dep (see `similarity` group); no stubs
     "yaml",
     "yaml.*",  # PyYAML ships no type information / py.typed
+    "psycopg",
+    "psycopg.*",  # pgsql extra; absent from the bare dev sync, so the TYPE_CHECKING Connection import must not fail the gate (CI syncs --all-extras)
+    "angr",
+    "angr.*",  # prove extra; absent from the bare dev sync, same contract as psycopg (CI syncs --all-extras)
 ]
 ignore_missing_imports = true
