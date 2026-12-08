@@ -2096,6 +2096,16 @@ def converge_layout(
             f = _obj_to_source(obj, root, src_dir)
             if f is None:
                 continue
+            # Retry safety: a source written after its object was built
+            # already carries this build's pad adjustment. Re-applying the
+            # same delta would grow the pad again, so a rerun (crash-retry,
+            # double-click) before the next build must skip the TU. A rebuild
+            # makes the object newer than the source and re-arms measuring.
+            try:
+                if f.stat().st_mtime_ns > obj.stat().st_mtime_ns:
+                    continue
+            except OSError:
+                pass
             text, encoding = read_source_text(f)
             pad_info = _find_dlead_pad(text)
             old_size = pad_info[3] if pad_info else 0

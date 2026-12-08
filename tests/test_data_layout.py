@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -2159,6 +2160,59 @@ def test_converge_layout_rerun_updates_existing_pad_idempotent(
     r3 = dl.converge_layout(tmp_path, tmp_path / "m.toml", orig, src, rounds=1, target="server.dll")
     assert len(r3["adjustments"]) == 0
     assert f.read_text(encoding="utf-8") == content2
+
+
+def test_converge_layout_rerun_without_rebuild_is_noop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rerun against the same (stale) object must not re-apply the delta.
+
+    converge adjusts the pad by delta measured from the build output; running
+    it again before rebuilding would add the same delta a second time. The
+    source written by run 1 is newer than its object, so run 2 skips the TU.
+    """
+    from rebrew.data import layout as dl
+
+    src = tmp_path / "src"
+    src.mkdir()
+    f = src / "a.c"
+    write_source(
+        f,
+        "// Header\n/* ADDRESS: SERVER 0x10027000 */\nint g_a = 1;\n",
+        encoding="utf-8",
+        metadata_fields={"SERVER.0x10027000": {"kind": "FUNCTION"}},
+    )
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "server.dll").write_bytes(b"MZ")
+    orig = tmp_path / "orig.dll"
+    orig.write_bytes(b"\x00" * 0x80)
+    obj = tmp_path / "a.obj"
+    obj.write_bytes(b"\x00")
+    # Object newer than the untouched source (as after a build), both pinned
+    # in the past: run 1's write stamps the source "now", past both.
+    _past = 1_000_000_000
+    os.utime(f, (_past, _past))
+    os.utime(obj, (_past + 2, _past + 2))
+    data_base = 0x10027000
+    monkeypatch.setattr(dl, "layout_geometry", lambda p, target=None: (data_base, 0x1000, 0x1000))
+    monkeypatch.setattr(dl, "data_raw_from_binary", lambda p: b"\xab" * 0x80)
+    monkeypatch.setattr(dl, "_converge_target", lambda root, target: "server.dll")
+    monkeypatch.setattr(dl, "built_data_va", lambda d: data_base)
+    monkeypatch.setattr(dl, "link_objects", lambda root, target=None: [obj])
+    monkeypatch.setattr(dl, "_obj_to_source", lambda o, root, src_dir: f)
+    monkeypatch.setattr(dl, "data_symbols", lambda m, module=None: {"g_a": data_base + 0x20})
+    monkeypatch.setattr(dl, "obj_data_symbol_offsets", lambda o: (0x10, {"g_a": 0}))
+
+    r1 = dl.converge_layout(tmp_path, tmp_path / "m.toml", orig, src, rounds=1, target="server.dll")
+    assert len(r1["adjustments"]) == 1
+    after_first = f.read_text(encoding="utf-8")
+    assert "unsigned char _dlead_a[32] = " in after_first
+
+    # Identical rerun (crash-retry / double-run before rebuilding): no-op.
+    r2 = dl.converge_layout(tmp_path, tmp_path / "m.toml", orig, src, rounds=1, target="server.dll")
+    assert r2["adjustments"] == []
+    assert f.read_text(encoding="utf-8") == after_first
 
 
 def test_converge_layout_shrinks_to_zero_removes_pad(
