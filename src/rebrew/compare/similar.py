@@ -168,12 +168,12 @@ def _ratio(a: int, b: int) -> float:
         # reading, so cap at the largest float below it.
         return math.nextafter(1.0, 0.0) if ratio >= 1.0 else ratio
 
-    def _clean(v: float) -> float | int:
-        if isinstance(v, bool):
-            return 0
-        if isinstance(v, float) and not math.isfinite(v):
-            return 0
-        return max(v, 0)
+    def _clean(v: float) -> float:
+        # Mirror ``clean_count`` (the vectorised lane's reading): a
+        # non-numeric count (a string/None from a corrupt signature)
+        # reads as zero instead of raising TypeError out of ``max``,
+        # and a numeric string counts the way ``clean_count`` counts it.
+        return clean_count(v)
 
     a_f, b_f = _clean(a), _clean(b)
     if a_f == b_f:

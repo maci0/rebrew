@@ -342,6 +342,16 @@ class TestFindSimilarEdgeCases:
         assert _ratio(10**400, 1) == 0.0
         assert _ratio(True, 1) == 0.0
 
+    def test_ratio_non_numeric_count_reads_like_vector_lane(self) -> None:
+        from rebrew.compare.similar import _ratio
+
+        # A corrupt signature's string/None count used to raise TypeError
+        # out of the scalar lane while the vector lane read it via
+        # ``clean_count``; both lanes now agree.
+        assert _ratio("5", 10) == 0.5  # type: ignore[arg-type]
+        assert _ratio(None, 0) == 1.0  # type: ignore[arg-type]
+        assert _ratio("x", 1) == 0.0  # type: ignore[arg-type]
+
     def test_ratio_unequal_huge_counts_do_not_read_as_equal(self) -> None:
         import math
 

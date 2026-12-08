@@ -364,7 +364,17 @@ def cluster_functions(
             # low (0.57 * 100 == 56.999..., 0.29 * 100 == 28.999...),
             # understating confidence by a full point. Non-finite parts
             # read as 0.0 through ``floor_places`` instead of raising.
-            hundredths = round(floor_places(score, 2) * 100) + round(floor_places(boost, 2) * 100)
+            # Exact integer hundredths from the floored decimal, never
+            # ``round(floored * 100)`` on the float product: past ~1e306
+            # that product is inf and ``round`` raises OverflowError.
+            from decimal import Decimal
+            from fractions import Fraction
+
+            def _hundredths(value: float) -> int:
+                scaled = Fraction(Decimal(repr(floor_places(value, 2)))) * 100
+                return scaled.numerator // scaled.denominator
+
+            hundredths = _hundredths(score) + _hundredths(boost)
             score = min(hundredths, 100) / 100
             evidence.extend(call_evidence)
 
