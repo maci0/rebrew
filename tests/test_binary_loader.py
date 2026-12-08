@@ -155,6 +155,55 @@ class TestBinaryInfo:
         info = BinaryInfo(path=Path("/tmp/test"), format="pe")
         assert info.sections == {}
 
+    def test_section_index_publishes_atomically(self) -> None:
+        """Concurrent rebuilds never pair a new key with a stale index."""
+        import threading
+
+        from rebrew.formats.binary_model import section_at_va
+
+        def _section(va: int) -> SectionInfo:
+            return SectionInfo(name=".data", va=va, size=0x100, file_offset=va, raw_size=0x100)
+
+        info = BinaryInfo(path=Path("/tmp/test"), format="pe", sections={".data": _section(0x2000)})
+        stop = threading.Event()
+        errors: list[str] = []
+
+        def _mutate() -> None:
+            while not stop.is_set():
+                info.sections = {".data": _section(0x9000)}
+                info.sections = {".data": _section(0x2000)}
+
+        def _read() -> None:
+            try:
+                while not stop.is_set():
+                    published = info._section_index
+                    if published is not None:
+                        index, _key = published
+                        starts, _ends, rows = index
+                        if tuple(s.va for s in rows) != starts:
+                            errors.append("torn index")
+                            return
+            except Exception as exc:
+                errors.append(repr(exc))
+
+        threads = [
+            threading.Thread(target=_mutate),
+            *[threading.Thread(target=_read) for _ in range(4)],
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            for _ in range(2000):
+                section_at_va(info, 0x2050)
+        finally:
+            stop.set()
+            for thread in threads:
+                thread.join(timeout=10)
+        assert errors == []
+        info.sections = {".data": _section(0x2000)}
+        assert section_at_va(info, 0x2050) is info.sections[".data"]
+        assert section_at_va(info, 0x9050) is None
+
 
 # -------------------------------------------------------------------------
 # extract_bytes_at_va

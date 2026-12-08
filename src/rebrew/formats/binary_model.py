@@ -124,11 +124,17 @@ class BinaryInfo:
     _data: bytes | None = field(default=None, repr=False)
 
     # Sorted section index for binary-search lookups (``section_at_va``):
-    # ``(starts, ends, sections)`` built once per ``sections`` identity.
-    _section_index: tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]] | None = field(
-        default=None, repr=False
-    )
-    _section_index_key: tuple[int, int] | None = field(default=None, repr=False)
+    # ``((starts, ends, sections), key)`` built once per ``sections``
+    # identity.  Key and index publish as one tuple store: two fields would
+    # tear under concurrent workers sharing this cached instance (new key,
+    # stale index), answering from a replaced section map.
+    _section_index: (
+        tuple[
+            tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]],
+            tuple[int, int],
+        ]
+        | None
+    ) = field(default=None, repr=False)
 
     # Filled by ``load_binary`` for cache invalidation.  Inode is required:
     # a same-size rename-over (``atomic_write_bytes``, ``cp -p`` + ``mv``)
@@ -214,17 +220,21 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
     # and length (``sections[".text"].size = 0``) changes extents in place,
     # so the walk below reads each candidate's current extent rather than a
     # snapshot, and a replaced object rebuilds the index (identity check).
+    # One tuple field holds key+index so a concurrent rebuild cannot tear
+    # the pair (new key over a stale index) on this shared instance.
     key = (id(sections), len(sections))
-    index = getattr(info, "_section_index", None)
-    if index is None or getattr(info, "_section_index_key", None) != key:
+    published = getattr(info, "_section_index", None)
+    if published is None or published[1] != key:
         ordered: tuple[SectionInfo, ...] = tuple(sorted(sections.values(), key=lambda s: s.va))
-        index = (
+        built = (
             tuple(s.va for s in ordered),
             tuple(s.va + (s.size or s.raw_size) for s in ordered),
             ordered,
         )
-        info._section_index = index
-        info._section_index_key = key
+        info._section_index = (built, key)
+        index = built
+    else:
+        index = published[0]
     starts, _ends, rows = index
     # Overlapping sections (``.inner`` nested in ``.text``): the old linear
     # scan returned the first containing section in mapping order, so walk
@@ -248,13 +258,13 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
             refreshed: tuple[SectionInfo, ...] = tuple(
                 sorted(sections.values(), key=lambda s: s.va)
             )
-            index = (
+            built = (
                 tuple(s.va for s in refreshed),
                 tuple(s.va + (s.size or s.raw_size) for s in refreshed),
                 refreshed,
             )
-            info._section_index = index
-            info._section_index_key = key
+            info._section_index = (built, key)
+            index = built
             starts, _ends, rows = index
             at = bisect_right(starts, va) - 1
             continue
