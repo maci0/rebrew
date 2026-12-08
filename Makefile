@@ -144,7 +144,7 @@ ifneq ($(filter build sdist-check build-repro verify-dist smoke-wheel pr-check d
 BUILD_INPUT_DIRS := $(shell find src -type d \
 	-not -path '*/__pycache__*' -not -path '*.egg-info*' | LC_ALL=C sort)
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
-	.python-version rust-toolchain.toml tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_install_vnu.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
+	.python-version rust-toolchain.toml tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_install_vnu.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tools/c_compile_cost.py tools/c-compile-baseline.json .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
 	cmake/toolchain-msvc-6.0-docker.cmake cmake/toolchain-rebrew-msvc.cmake cmake/rules-rebrew-msvc.cmake \
 	.gitattributes \
 	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
@@ -1496,16 +1496,21 @@ c-fast:
 # Per-source compile cost: median CPU (child rusage) + wall over 5
 # compiles at -O0 and -O2 to a temp dir (tools/c_compile_cost.py
 # installs nothing). The checked-in baseline
-# (tools/c-compile-baseline.json, measured with the CI runner's gcc)
+# (tools/c-compile-baseline.json, measured with the CI runner's gcc;
+# never under gitignored build/, so --check exits 2 on a clean
+# checkout only if the file is deleted)
 # is the gate: it fails on >25% median CPU growth per source.
-# `C_COMPILE_REFRESH=1` regenerates that checked-in file in place;
-# CI then diffs it, so a refresh can never launder its own baseline
-# in the same run that checks it. C_COMPILE_BASELINE=<file>
-# overrides the checked-in baseline. New/removed sources are listed
-# only. Warns and skips without cc/pkg-config/json-c, like the other
-# native gates. `build/` is gitignored, so a baseline refreshed only
-# there could never be committed and the budget would block nothing.
+# `C_COMPILE_REFRESH=1` regenerates that checked-in file in place
+# for a reviewable baseline update (commit the diff);
+# CI then refreshes and diffs it, so a refresh can never launder
+# its own baseline in the same run that checks it.
+# C_COMPILE_BASELINE=<file> overrides the checked-in baseline.
+# New/removed sources are listed only. Warns and skips without
+# cc/pkg-config/json-c, like the other native gates. `build/` is
+# gitignored, so a baseline refreshed only there could never be
+# committed and the budget would block nothing.
 C_COMPILE_BASELINE ?= tools/c-compile-baseline.json
+C_COMPILE_REFRESH ?=
 c-compile-cost: warn-resembl ensure-uv
 	@set -eu; \
 	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
@@ -2220,7 +2225,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # the sole owner of the shipped-C compile modes (-O0 unoptimized, -O2 shipped,
 # ASan/UBSan): CI's lint job runs each once and `test` builds the helper at
 # runtime, so no other target repeats them (`check` intentionally omits them).
-all: ensure-local-gates warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build warn-biome format-check biome-format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
+all: ensure-local-gates warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build warn-biome format-check biome-format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-compile-cost lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
 # `all`/`pr-check` claim full local CI verification, but clang-format,
 # clang-tidy, gcc+pkg-config/json-c, cc+pkg-config/json-c and biome each

@@ -6071,7 +6071,11 @@ unshare() {
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         assert "make c-compile-cost C_COMPILE_REFRESH=1" in lint_job
         assert "git diff --exit-code -- tools/c-compile-baseline.json" in lint_job
-        assert "build/c-compile-baseline.json" not in lint_job
+        assert (
+            "build/c-compile-baseline.json" not in lint_job
+            and "build/c-compile-baseline.json" not in text
+        )
+        assert "c-compile-cost" in _makefile_prereqs("all")
 
     def test_c_unoptimized_check_runs_in_the_lint_job(self) -> None:
         """The -O0 gate must run in CI, not only under local `make all`.
