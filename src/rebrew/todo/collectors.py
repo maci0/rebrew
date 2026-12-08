@@ -1166,7 +1166,11 @@ def collect_missing_bindings(
     items: list[TodoItem] = []
     # Derived symbols for one existing file stay fixed for this collect.
     symbols_by_path: dict[Path, set[str]] = {}
-    entries = metadata if metadata is not None else load_metadata(cfg.metadata_dir, deepcopy=False)
+    entries = (
+        metadata
+        if metadata is not None
+        else load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+    )
     for (module, va), row in entries.items():
         stored = str(row.get("file") or "")
         if (

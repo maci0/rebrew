@@ -602,7 +602,9 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
-    function_entries = load_metadata(metadata_dir, deepcopy=False) if metadata_dir else None
+    function_entries = (
+        load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir else None
+    )
     data_entries = load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir else None
     for cfile in iter_sources(src_path, cfg):
         rel_name = rel_display_path(cfile, src_path)

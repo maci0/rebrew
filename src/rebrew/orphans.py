@@ -151,7 +151,7 @@ def find_orphans(
     target_module_name = target_module(cfg)
     fn_orphans = [
         (module, va, "rebrew-functions.toml")
-        for (module, va) in sorted(load_metadata(cfg.metadata_dir, deepcopy=False))
+        for (module, va) in sorted(load_metadata(cfg.metadata_dir, deepcopy=False, slim=True))
         if (
             not target_module_name
             or preset_module_key(module) == preset_module_key(target_module_name)
