@@ -152,7 +152,7 @@ def order_sources(
     if metadata_dir is not None:
         from rebrew.metadata.functions import load_metadata
 
-        function_entries = load_metadata(metadata_dir, deepcopy=False)
+        function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     known: list[tuple[int, Path]] = []
     unknown: list[Path] = []
     excluded: list[str] = []

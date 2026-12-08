@@ -297,8 +297,10 @@ def write_coff_object(
 
     sym_entries: list[bytes] = []
     long_names: list[bytes] = []
+    strtab_offset = 4
 
     def _name_field(name: str) -> bytes:
+        nonlocal strtab_offset
         # ``errors="replace"`` would write U+FFFD over a character that is not
         # Unicode, renaming the symbol so the object no longer names the function.
         try:
@@ -307,8 +309,11 @@ def write_coff_object(
             raise ValueError(f"symbol name {name!r} is not valid Unicode") from exc
         if len(raw) <= 8:
             return raw.ljust(8, b"\x00")
-        long_names.append(raw + b"\x00")
-        return struct.pack("<II", 0, 4 + sum(len(n) for n in long_names[:-1]))
+        entry = raw + b"\x00"
+        offset = strtab_offset
+        long_names.append(entry)
+        strtab_offset += len(entry)
+        return struct.pack("<II", 0, offset)
 
     for name, offset in symbols:
         # COFF symbol: Name[8] Value(4) Section(2) Type(2) Class(1) Aux(1).
@@ -316,7 +321,7 @@ def write_coff_object(
         sym_entries.append(
             _name_field(name) + struct.pack("<IHHBB", offset, 1, 0x20, _IMAGE_SYM_CLASS_EXTERNAL, 0)
         )
-    string_table = struct.pack("<I", 4 + sum(len(n) for n in long_names)) + b"".join(long_names)
+    string_table = struct.pack("<I", strtab_offset) + b"".join(long_names)
 
     sym_offset = raw_offset + len(body)
     n_syms = len(sym_entries)

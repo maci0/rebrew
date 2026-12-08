@@ -261,14 +261,17 @@ def _import_signature(meta_imports: Iterable[ImportMeta]) -> list[tuple[str, lis
     return sig
 
 
-def _built_import_signature(raw: bytes) -> list[tuple[str, list[str]]]:
-    pe = _pe(raw)
+def _pe_import_signature(pe: Any) -> list[tuple[str, list[str]]]:
     sig: list[tuple[str, list[str]]] = []
     for imp in pe.imports:
         names = sorted(str(e.name) if e.name else f"#{e.ordinal}" for e in imp.entries)
         sig.append((str(imp.name), names))
     sig.sort()  # descriptor order is linker-hash-driven — compare as a set
     return sig
+
+
+def _built_import_signature(raw: bytes) -> list[tuple[str, list[str]]]:
+    return _pe_import_signature(_pe(raw))
 
 
 def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> FixerReport:
@@ -282,13 +285,16 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
     regions verbatim (from the text metadata).
     """
     report = FixerReport(name="imports", changed=False)
-    sig_b = _built_import_signature(bytes(built))
+    pe_b = _pe(bytes(built))
+    sig_b = _pe_import_signature(pe_b)
     sig_r = _import_signature(meta.imports)
     if sig_b != sig_r:
+        _map_b = dict(sig_b)
+        _map_r = dict(sig_r)
         _entry_diff = {}
-        for _d in sorted({d for d, _ in sig_b} | {d for d, _ in sig_r}):
-            _eb = dict(sig_b).get(_d, [])
-            _er = dict(sig_r).get(_d, [])
+        for _d in sorted(_map_b.keys() | _map_r.keys()):
+            _eb = _map_b.get(_d, [])
+            _er = _map_r.get(_d, [])
             _only_b = sorted(set(_eb) - set(_er))
             _only_r = sorted(set(_er) - set(_eb))
             if _only_b or _only_r:
@@ -297,7 +303,6 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
             f"import sets differ — refusing to copy bookkeeping (entries={_entry_diff})"
         )
 
-    pe_b = _pe(bytes(built))
     import lief
 
     def data_dir(pe: lief.PE.Binary, kind: lief.PE.DataDirectory.TYPES) -> tuple[int, int]:

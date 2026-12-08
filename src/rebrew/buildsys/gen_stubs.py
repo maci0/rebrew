@@ -963,6 +963,120 @@ def collect_conditional_callable_aliases(src_dir: Path) -> set[str]:
     return aliases
 
 
+def collect_source_facts(
+    src_dir: Path,
+    *,
+    collect_written: bool = True,
+) -> tuple[dict[str, dict[str, typing.Any]], set[str], set[str], set[str]]:
+    """Collect extern info, called symbols, conditional aliases, and written symbols in one pass.
+
+    Returns ``(extern_info, called, conditional_aliases, written_symbols)``.
+    Matches calling :func:`collect_extern_info`, :func:`collect_called_symbols`,
+    :func:`collect_conditional_callable_aliases`, and :func:`collect_written_symbols`
+    separately, but walks and parses each ``.c`` file only once.
+    """
+    from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source
+
+    externs: dict[str, dict[str, typing.Any]] = {}
+    deferred: dict[str, dict[str, typing.Any]] = {}
+    called: set[str] = set()
+    aliases: set[str] = set()
+    raw_writes: set[tuple[str, bool]] = set()
+    cond_kinds = frozenset({"preproc_if", "preproc_ifdef", "preproc_elif", "preproc_else"})
+
+    for _src_file, text in _stripped_sources(src_dir):
+        masked = mask_msvc_syntax(text)
+        masked = _DECLSPEC_RE.sub(lambda m: " " * len(m.group(0)), masked)
+        tree, _masked_bytes = parse_c_source(masked)
+        raw = text.encode("utf-8", errors="surrogateescape")
+        has_define = "define" in text
+        file_called: set[str] = set()
+        file_cond_defs: list[tuple[str, str]] = []
+
+        # Stack entries: (node, at_file_scope, in_conditional, check_decls)
+        stack: list[tuple[typing.Any, bool, bool, bool]] = [(tree.root_node, True, False, True)]
+        while stack:
+            node, at_file_scope, conditional, check_decls = stack.pop()
+            kind = node.type
+            if kind == "call_expression":
+                fn = node.child_by_field_name("function")
+                if fn is not None and fn.type == "identifier":
+                    file_called.add(node_text(fn, raw))
+            elif collect_written and kind in ("assignment_expression", "update_expression"):
+                lhs = (
+                    node.child_by_field_name("left")
+                    if kind == "assignment_expression"
+                    else node.child_by_field_name("argument")
+                )
+                if lhs is not None:
+                    target = _write_target(lhs, raw)
+                    if target is not None:
+                        raw_writes.add(target)
+            elif has_define and conditional and kind == "preproc_def":
+                name_node = node.child_by_field_name("name")
+                val_node = node.child_by_field_name("value")
+                if name_node is not None and val_node is not None:
+                    source_name = node_text(name_node, raw)
+                    target_val = node_text(val_node, raw).strip()
+                    if is_safe_c_ident(target_val):
+                        file_cond_defs.append((source_name, target_val))
+            elif check_decls and kind == "declaration" and not node.has_error:
+                storages = {
+                    node_text(c, raw)
+                    for c in node.named_children
+                    if c.type == "storage_class_specifier"
+                }
+                has_extern = "extern" in storages
+                has_skip = bool(storages & {"static", "register"})
+                decl_text = node_text(node, raw).rstrip("; ").strip()
+                if has_extern:
+                    info = parse_extern_decl(decl_text)
+                    if info and info["name"] not in externs:
+                        externs[info["name"]] = info
+                elif (
+                    at_file_scope
+                    and not has_skip
+                    and not any(
+                        c.type == "init_declarator"
+                        for c in node.children_by_field_name("declarator")
+                    )
+                ):
+                    info = parse_extern_decl(decl_text)
+                    if info and info["name"] not in externs and info["name"] not in deferred:
+                        deferred[info["name"]] = info
+                # Still descend into declaration initializers for calls / writes.
+                check_decls = False
+            elif kind == "type_definition":
+                check_decls = False
+
+            child_scope = at_file_scope and kind in _FILE_SCOPE_CONTAINERS
+            child_cond = conditional or kind in cond_kinds
+            child_check_decls = check_decls and (
+                child_scope or raw.find(b"extern", node.start_byte, node.end_byte) >= 0
+            )
+            for child in reversed(node.named_children):
+                stack.append((child, child_scope, child_cond, child_check_decls))
+
+        called.update(file_called)
+        for source_name, target_val in file_cond_defs:
+            if source_name in file_called:
+                aliases.add(target_val)
+
+    for name, info in deferred.items():
+        externs.setdefault(name, info)
+
+    written: set[str] = set()
+    if collect_written:
+        for name, is_pointee in raw_writes:
+            info = externs.get(name)
+            if not (info and info.get("is_func")):
+                pointee_store = is_pointee and not (info and info.get("is_array"))
+                if not (pointee_store and info and "*" in str(info.get("type", ""))):
+                    written.add(name)
+
+    return externs, called, aliases, written
+
+
 _KNOWN_TYPES = {
     "ENT": "int",
     "Record*": "int*",
@@ -2032,6 +2146,7 @@ def main(
                     raise ValueError("selected symbols must be distinct across options")
                 wanted_data = set(update_data_symbol)
                 target_resolved = target.resolve()
+                resolved_files: dict[str, Path] = {}
                 rows_by_name: dict[str, list[tuple[tuple[str, int], dict[str, typing.Any]]]] = {}
                 for key, row in load_data_metadata(metadata_dir, deepcopy=False).items():
                     row_name = row.get("name")
@@ -2039,10 +2154,14 @@ def main(
                         continue
                     stored_file = row.get("file")
                     if isinstance(stored_file, str) and stored_file:
-                        row_path = Path(stored_file)
-                        if not row_path.is_absolute():
-                            row_path = metadata_dir / row_path
-                        if row_path.resolve() != target_resolved:
+                        resolved_row = resolved_files.get(stored_file)
+                        if resolved_row is None:
+                            row_path = Path(stored_file)
+                            if not row_path.is_absolute():
+                                row_path = metadata_dir / row_path
+                            resolved_row = row_path.resolve()
+                            resolved_files[stored_file] = resolved_row
+                        if resolved_row != target_resolved:
                             continue
                     rows_by_name.setdefault(row_name, []).append((key, row))
                 defined = _defined_symbols(content)
@@ -2190,16 +2309,14 @@ def main(
     src = (root / source_dir) if source_dir is not None else root / "src"
     if not src.is_dir():
         error_exit(f"source directory not found: {src}", json_mode=json_output)
-    extern_info = collect_extern_info(src)
-    called = collect_called_symbols(src)
-    conditional_aliases = collect_conditional_callable_aliases(src)
-
     # The reference section decides storage, and a caller store rules out
     # read-only storage. Writes reached only through &symbol or a callee are
     # not visible in the source scan.
     ranges = section_ranges(root / reference) if reference is not None else None
     rdata_symbols = collect_rdata_symbols(metadata_dir, module, ranges)
-    written_symbols = collect_written_symbols(src, extern_info)
+    extern_info, called, conditional_aliases, written_symbols = collect_source_facts(
+        src, collect_written=bool(rdata_symbols)
+    )
     const_symbols = rdata_symbols - written_symbols
 
     footer_text = read_source_text(footer)[0] if footer is not None else ""

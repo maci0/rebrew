@@ -1983,7 +1983,7 @@ def fix_ownership(
                 original[tu] = read_source_text(tu)
     try:
         for tu, names in removals.items():
-            text, encoding = read_source_text(tu)
+            text, encoding = original[tu] if tu in original else read_source_text(tu)
             # Pass-one text is pass-zero text: ``definitions_by_tu`` spans
             # computed against ``source_text`` stay valid through this pass.
             tu_definitions = definitions_by_tu.get(tu) or _definitions_in_text(text)
@@ -2013,12 +2013,16 @@ def fix_ownership(
             if not dry_run:
                 atomic_write_text(tu, text, encoding=encoding)
         for tu, lines in additions.items():
-            pass_text, _pass_encoding = original.get(tu, read_source_text(tu))
+            pass_text, pass_encoding = original[tu] if tu in original else read_source_text(tu)
             # Pass-two lookups see the un-appended prefix (see below), which
             # is the pass-zero text: one parse serves every name.
             tu_definitions = definitions_by_tu.get(tu) or _definitions_in_text(pass_text)
             tu_decl_infos = _decl_infos_in_text(pass_text)
-            text, encoding = read_source_text(tu)
+            text, encoding = (
+                read_source_text(tu)
+                if (tu in removals and not dry_run)
+                else (pass_text, pass_encoding)
+            )
             text = text.rstrip("\n") + "\n"
             appended: list[str] = []
             for name, line, moved_definition in lines:

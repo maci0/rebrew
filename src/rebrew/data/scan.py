@@ -835,7 +835,12 @@ def _collect_scan_file_facts(
             + data_rows
         )
     )
-    if not stored_modules and not is_header and cfile.resolve() in inactive_sources:
+    if (
+        not stored_modules
+        and not is_header
+        and inactive_sources
+        and cfile.resolve() in inactive_sources
+    ):
         return {"apply": False}
     try:
         visible = _source_visible_to_target(text, cfg, stored_modules)
@@ -868,19 +873,30 @@ def _collect_scan_file_facts(
                 anchored_data_names.add(binding.name)
         else:
             function_modules[binding.name].add(binding.module)
-    by_line = {line: name for name, line in find_c_function_definitions(text)}
 
-    def function_visible(
-        line: int,
-        *,
-        names: dict[int, str] = by_line,
-        modules_by_name: dict[str, set[str]] = function_modules,
-    ) -> bool:
-        modules = modules_by_name.get(names.get(line, ""), set())
-        return cfg is None or not modules or any(module_visible_to_target(m, cfg) for m in modules)
+    has_hidden_function = cfg is not None and any(
+        modules and not any(module_visible_to_target(m, cfg) for m in modules)
+        for modules in function_modules.values()
+    )
+    function_filter_cb: Any = None
+    if has_hidden_function:
+        by_line = {line: name for name, line in find_c_function_definitions(text)}
+
+        def function_visible(
+            line: int,
+            *,
+            names: dict[int, str] = by_line,
+            modules_by_name: dict[str, set[str]] = function_modules,
+        ) -> bool:
+            modules = modules_by_name.get(names.get(line, ""), set())
+            return (
+                cfg is None or not modules or any(module_visible_to_target(m, cfg) for m in modules)
+            )
+
+        function_filter_cb = function_visible
 
     parsed_vars = find_extern_variables(
-        text, include_definitions=True, function_filter=function_visible
+        text, include_definitions=True, function_filter=function_filter_cb
     )
 
     def variable_visible(
@@ -901,7 +917,7 @@ def _collect_scan_file_facts(
     roles: tuple[set[str], set[str], set[str]] | None = None
     if record_roles:
         roles = find_variable_roles(
-            text, function_filter=function_visible, variable_filter=variable_visible
+            text, function_filter=function_filter_cb, variable_filter=variable_visible
         )
         file_roles[fname] = roles
 
