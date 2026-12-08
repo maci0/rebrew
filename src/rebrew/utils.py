@@ -1366,7 +1366,7 @@ def _is_absolute_runtime_path(runtime: str) -> bool:
     Recognize both POSIX and Windows absolute spellings so config
     validation gives the same result on either platform.
     """
-    if "/" in runtime and runtime.startswith("/"):
+    if runtime.startswith("/"):
         return True
     if ("/" in runtime or "\\" in runtime) and (
         runtime.startswith("\\\\")
@@ -1389,7 +1389,9 @@ def posix_child(text: str, root: str) -> str | None:
     # a relative spelling returns None and the caller walks.
     if not _host_absolute(text) or not _host_absolute(root):
         return None
-    if os.path.normcase(text) == os.path.normcase(root):
+    if text == root:
+        return ""
+    if os.name != "posix" and os.path.normcase(text) == os.path.normcase(root):
         return ""
     # Slice the original spelling only.  normcase can change length (macOS
     # NFD), so a folded prefix match would cut the child at the wrong
@@ -1397,13 +1399,16 @@ def posix_child(text: str, root: str) -> str | None:
     # The separator is the one the path uses, not the host's: a Windows path
     # compared on a POSIX host (a config exported elsewhere, a test) still
     # slices, and the child comes back with forward slashes either way.
+    if not text.startswith(root):
+        return None
+    root_len = len(root)
     if root.endswith(("/", "\\")):
-        prefix = root
-        return text[len(prefix) :].replace("\\", "/") if text.startswith(prefix) else None
-    for sep in ("/", "\\"):
-        if text.startswith(root + sep):
-            return text[len(root) + 1 :].replace("\\", "/")
-    return None
+        tail = text[root_len:]
+    elif len(text) > root_len and text[root_len] in ("/", "\\"):
+        tail = text[root_len + 1 :]
+    else:
+        return None
+    return tail.replace("\\", "/") if "\\" in tail else tail
 
 
 def xdg_cache_home() -> Path:

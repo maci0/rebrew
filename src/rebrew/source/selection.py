@@ -4,7 +4,10 @@ lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.function_providers import bind_compiled_source
+lazy from rebrew.function_providers import (
+    compiled_source_binder_context,
+    resolve_compiled_source_location,
+)
 lazy from rebrew.metadata.bindings import SourceBinding, iter_source_bindings
 lazy from rebrew.metadata.functions import identity_file, load_metadata
 lazy from rebrew.source.discovery import iter_sources
@@ -35,9 +38,7 @@ def collect_target_sources(
     # Library providers are project-root relative; FUNCTION rows use metadata-relative
     # paths. Retain every module's bindings
     # before deciding a body is an unannotated helper shared by all targets.
-    from rebrew.metadata.binding_history import historical_source_files
-
-    retired_sources: set[Path] = set()
+    retired_sources: set[Path] | None = None
     library_entries: dict[Path, list[SourceBinding]] = {}
     # ``metadata_dir`` probes the ancestors for the store on every access, and
     # the loop below visits every source in the tree.
@@ -48,13 +49,14 @@ def collect_target_sources(
     function_entries = load_metadata(metadata_dir, deepcopy=False)
     compiled_suffixes = frozenset({".c", ".cpp", ".cc", ".cxx"})
     compiled_kinds = frozenset({"FUNCTION", "LIBRARY"})
+    binder_root, binder_meta_base, binder_rev_dir, real_parents, base_facts = (
+        compiled_source_binder_context(cfg, metadata_dir=metadata_dir)
+    )
     # Cache (is_library, stored) -> (resolved_source, rel_filepath): thousands
     # of functions share the same translation units, so resolving and statting
     # once per unique file avoids tens of thousands of realpath/lstat calls.
     resolved_cache: dict[tuple[bool, str], tuple[Path, str]] = {}
     for (module, va), row in function_entries.items():
-        if row.get("binding_history"):
-            retired_sources.update(historical_source_files(row, metadata_dir, cfg.root))
         kind = row.get("kind")
         if kind not in compiled_kinds:
             continue
@@ -67,26 +69,28 @@ def collect_target_sources(
         cache_key = (kind == "LIBRARY", stored)
         cached_loc = resolved_cache.get(cache_key)
         if cached_loc is None:
-            bound = bind_compiled_source(
-                cfg,
-                SourceBinding(module=module, va=va, kind=str(kind)),
-                row,
-                metadata_dir=metadata_dir,
+            source, rel_filepath = resolve_compiled_source_location(
+                stored,
+                str(kind),
+                root=binder_root,
+                metadata_base=binder_meta_base,
+                reversed_dir=binder_rev_dir,
+                real_parents=real_parents,
+                base_facts=base_facts,
             )
-            source = resolved_path(cfg.reversed_dir / bound.filepath)
             if not source.is_file():
                 raise ValueError(f"compiled source is missing: {source}")
-            resolved_cache[cache_key] = (source, bound.filepath)
+            resolved_cache[cache_key] = (source, rel_filepath)
         else:
             source, rel_filepath = cached_loc
-            bound = SourceBinding(
-                module=module,
-                va=va,
-                kind=str(kind),
-                filepath=rel_filepath,
-                symbol=str(row.get("symbol") or ""),
-                status=str(row.get("status") or "STUB"),
-            )
+        bound = SourceBinding(
+            module=module,
+            va=va,
+            kind=str(kind),
+            filepath=rel_filepath,
+            symbol=str(row.get("symbol") or ""),
+            status=str(row.get("status") or "STUB"),
+        )
         library_entries.setdefault(source, []).append(bound)
     # One store read for the whole tree: probing it per unbound source made the
     # walk stat and glob the metadata collection once per file. Loaded only
@@ -108,7 +112,7 @@ def collect_target_sources(
         )
     )
     for src in source_files:
-        resolved = resolved_path(src)
+        resolved = src if src in library_entries else resolved_path(src)
         anns = list(bindings_by_src.get(src, ()))
         anns.extend(library_entries.get(resolved, ()))
         if not anns:
@@ -128,9 +132,17 @@ def collect_target_sources(
                 for record in load_source_files(metadata_dir):
                     support_modules.setdefault(record.file, set()).add(record.module)
             modules = support_modules.get(relative, set())
-            if not modules and resolved in retired_sources:
-                foreign.append(resolved)
-            elif not modules or target_key in modules:
+            if not modules:
+                if retired_sources is None:
+                    from rebrew.metadata.binding_history import historical_source_paths
+
+                    retired_sources = historical_source_paths(
+                        function_entries, metadata_dir, cfg.root
+                    )
+                if resolved in retired_sources:
+                    foreign.append(resolved)
+                    continue
+            if not modules or target_key in modules:
                 own.append(resolved)
             else:
                 foreign.append(resolved)

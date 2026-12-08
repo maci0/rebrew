@@ -206,6 +206,59 @@ def _bind_compiled_row(
     return entry
 
 
+def resolve_compiled_source_location(
+    stored: str,
+    kind: str,
+    *,
+    root: Path,
+    metadata_base: Path,
+    reversed_dir: Path,
+    real_parents: dict[str, bool],
+    base_facts: dict[Path, tuple[bool, str | None, str]],
+) -> tuple[Path, str]:
+    """Return ``(resolved_source_path, display_filepath)`` for a compiled row.
+
+    Matches :func:`bind_compiled_source` + ``resolved_path(cfg.reversed_dir / filepath)``
+    while avoiding repeated ``Path.resolve()`` walks on plain non-symlink paths.
+    """
+    validate_identity_file(stored)
+    norm = stored if "\\" not in stored else stored.replace("\\", "/")
+    base = root if kind == "LIBRARY" else metadata_base
+    inside, prefix, base_text = base_facts[base]
+    source_text = _join_under(base_text, norm)
+    if (
+        not inside
+        or os.path.islink(source_text)  # noqa: PTH114
+        or not _parent_is_real(os.path.dirname(source_text), real_parents)  # noqa: PTH120
+    ):
+        source = (base / norm).resolve()
+        if not source.is_relative_to(root):
+            raise ValueError(f"function source {stored!r} escapes the project")
+        return source, rel_display_path(source, reversed_dir)
+    if prefix is not None and norm.startswith(prefix) and _plain_relative(norm):
+        rel = norm.removeprefix(prefix)
+    else:
+        rel = rel_display_path(Path(source_text), reversed_dir)
+    return Path(source_text), rel
+
+
+def compiled_source_binder_context(
+    cfg: ProjectConfig,
+    *,
+    metadata_dir: Path | None = None,
+) -> tuple[Path, Path, Path, dict[str, bool], dict[Path, tuple[bool, str | None, str]]]:
+    """Precompute resolved roots and base facts once for batch compiled-source binding."""
+    m_dir = Path(metadata_dir) if metadata_dir is not None else Path(cfg.metadata_dir)
+    root = Path(getattr(cfg, "root", m_dir)).resolve()
+    reversed_dir = Path(cfg.reversed_dir)
+    real_parents: dict[str, bool] = {}
+    base_facts = {
+        m_dir: _base_binding_facts(root, m_dir, reversed_dir),
+        root: _base_binding_facts(root, root, reversed_dir),
+    }
+    return root, m_dir, reversed_dir, real_parents, base_facts
+
+
 def compiled_source_annotations(
     cfg: ProjectConfig,
     *,
@@ -226,14 +279,10 @@ def compiled_source_annotations(
             return []
         metadata = load_metadata(metadata_dir, deepcopy=False)
     target_module_name = preset_module_key(target_module(cfg))
-    root = Path(getattr(cfg, "root", cfg.metadata_dir)).resolve()
-    metadata_base = Path(cfg.metadata_dir)
-    reversed_dir = Path(cfg.reversed_dir)
-    real_parents: dict[str, bool] = {}
-    base_facts = {
-        metadata_base: _base_binding_facts(root, metadata_base, reversed_dir),
-        root: _base_binding_facts(root, root, reversed_dir),
-    }
+    root, metadata_base, reversed_dir, real_parents, base_facts = compiled_source_binder_context(
+        cfg
+    )
+    filepath_cache: dict[tuple[bool, str], str] = {}
     results: list[SourceBinding] = []
     for (module, va), entry in metadata.items():
         if preset_module_key(module) != target_module_name:
@@ -254,18 +303,26 @@ def compiled_source_annotations(
             kind=str(kind),
         )
         apply_metadata_entry(annotation, entry)
-        results.append(
-            _bind_compiled_row(
-                cfg,
-                annotation,
-                entry,
-                root=root,
-                metadata_base=metadata_base,
-                reversed_dir=reversed_dir,
-                real_parents=real_parents,
-                base_facts=base_facts,
-            )
+        cache_key = (kind == "LIBRARY", stored)
+        cached_rel = filepath_cache.get(cache_key)
+        if cached_rel is not None:
+            annotation.filepath = cached_rel
+            annotation.symbol = str(entry.get("symbol") or annotation.symbol)
+            annotation.status = str(entry.get("status") or "STUB")
+            results.append(annotation)
+            continue
+        bound = _bind_compiled_row(
+            cfg,
+            annotation,
+            entry,
+            root=root,
+            metadata_base=metadata_base,
+            reversed_dir=reversed_dir,
+            real_parents=real_parents,
+            base_facts=base_facts,
         )
+        filepath_cache[cache_key] = bound.filepath
+        results.append(bound)
     return results
 
 

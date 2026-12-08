@@ -29,7 +29,7 @@ lazy from rebrew.metadata.document import (
 )
 lazy from rebrew.metadata.lazydoc import peek
 lazy from rebrew.metadata.storage import input_digest, metadata_store, metadata_write_lock
-lazy from rebrew.utils import is_safe_c_ident, preset_module_key, within_char_limit
+lazy from rebrew.utils import is_safe_c_ident, preset_module_key, resolved_path, within_char_limit
 
 # History stores only the claim and its measurement, never another copy of history.
 _PREVIOUS_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS) | {
@@ -121,7 +121,7 @@ def historical_source_files(
         claim = event["previous"]
         if claim.get("file"):
             root = project_root if claim.get("kind") == "LIBRARY" else metadata_dir
-            paths.add((root / validate_identity_file(claim["file"])).resolve())
+            paths.add(resolved_path(root / validate_identity_file(claim["file"])))
     return paths
 
 
