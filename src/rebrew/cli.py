@@ -1412,32 +1412,69 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
     if target_option is not None and not getattr(cmd, "_rebrew_target_listing", False):
         original_parse_args = cmd.parse_args
 
+        def _list_targets(ctx: TyperContext, remaining: list[str]) -> NoReturn:
+            values, _, _ = cmd.make_parser(ctx).parse_args(args=remaining)
+            json_mode = _json_mode_from_choice(ctx, bool(values.get("json_output")))
+            root = values.get("root")
+            cfg = require_config(root=Path(root) if root else None, json_mode=json_mode)
+            names = list(cfg.all_targets) or [cfg.target_name]
+            if json_mode:
+                json_print(
+                    {
+                        "items": names,
+                        "total": len(names),
+                        "default_target": cfg.target_name,
+                    }
+                )
+            else:
+                console.print("Configured targets:")
+                for name in names:
+                    suffix = " (default)" if name == cfg.target_name else ""
+                    console.print(f"  {untrusted_text(name)}{suffix}")
+            ctx.exit(EXIT_OK)
+
+        def _bare_target_index(argv: list[str]) -> int | None:
+            # Click hands ``--target --json`` the value ``--json``; only a
+            # trailing bare ``--target`` otherwise lists targets. Treat a
+            # bare ``--target``/``-t`` before another declared option the
+            # same, so ``status --target --json`` mirrors the documented
+            # final form instead of naming a target ``--json``. Eager
+            # ``--help``/``--version`` keep their existing priority.
+            spellings: set[str] = set()
+            value_options: set[str] = set()
+            for param in cmd.params:
+                if not isinstance(param, TyperOption):
+                    continue
+                param_spellings = {opt for opt in (*param.opts, *param.secondary_opts) if opt}
+                spellings |= param_spellings
+                if not param.is_flag and not param.count:
+                    value_options |= param_spellings
+            eager = {"--help", "-h", "--version", "-V"}
+            tokens = iter(enumerate(argv))
+            for index, token in tokens:
+                if token == "--":  # noqa: S105 -- argv terminator, not a credential
+                    return None
+                if token in value_options:
+                    if token in target_option.opts:
+                        following = argv[index + 1] if index + 1 < len(argv) else None
+                        if following is not None and (
+                            following == "--" or (following in spellings and following not in eager)
+                        ):
+                            return index
+                    next(tokens, None)
+            return None
+
         def parse_args(ctx: TyperContext, args: list[str]) -> list[str]:
             argv = list(args)
+            bare_index = None if ctx.resilient_parsing else _bare_target_index(argv)
+            if bare_index is not None:
+                _list_targets(ctx, argv[:bare_index] + argv[bare_index + 1 :])
             try:
                 return original_parse_args(ctx, args)
             except BadOptionUsage as exc:
                 if exc.option_name not in target_option.opts:
                     raise
-                values, _, _ = cmd.make_parser(ctx).parse_args(args=argv[:-1])
-                json_mode = _json_mode_from_choice(ctx, bool(values.get("json_output")))
-                root = values.get("root")
-                cfg = require_config(root=Path(root) if root else None, json_mode=json_mode)
-                names = list(cfg.all_targets) or [cfg.target_name]
-                if json_mode:
-                    json_print(
-                        {
-                            "items": names,
-                            "total": len(names),
-                            "default_target": cfg.target_name,
-                        }
-                    )
-                else:
-                    console.print("Configured targets:")
-                    for name in names:
-                        suffix = " (default)" if name == cfg.target_name else ""
-                        console.print(f"  {untrusted_text(name)}{suffix}")
-                ctx.exit(EXIT_OK)
+                _list_targets(ctx, argv[:-1])
 
         cmd.parse_args = parse_args  # type: ignore[method-assign]
         cmd._rebrew_target_listing = True  # type: ignore[attr-defined]

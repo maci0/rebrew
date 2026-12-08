@@ -92,6 +92,10 @@ class _RootGroup(VersionedGroup):
 
 def _accept_output_format(value: str) -> str:
     """Keep a root format of auto, text, or json."""
+    # Click passes the glued value of ``-o=json`` verbatim (``=json``);
+    # strip one leading ``=`` like the long attached form and
+    # ``_validate_root_output`` already do.
+    value = value.removeprefix("=")
     if value not in _OUTPUT_FORMATS:
         raise typer.BadParameter("must be auto, text, or json")
     return value
@@ -333,7 +337,9 @@ _ROOT_FLAGS = frozenset(
     {"--version", "-V", "--verbose", "--quiet", "-q", "--no-input", "--no-color"}
 )
 _ROOT_VALUE_OPTIONS = frozenset({"--output", "-o"})
-_ATTACHED_OUTPUT_OPTIONS = frozenset(f"-o{choice}" for choice in _OUTPUT_FORMATS)
+_ATTACHED_OUTPUT_OPTIONS = frozenset(
+    {f"-o{choice}" for choice in _OUTPUT_FORMATS} | {f"-o={choice}" for choice in _OUTPUT_FORMATS}
+)
 
 
 def _inline_root_option(token: str) -> bool:
