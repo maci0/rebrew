@@ -379,6 +379,14 @@ def _package_source_fingerprint() -> tuple[tuple[str, int, int, int, int, str], 
         entries.append((str(path), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content))
     fingerprint = tuple(sorted(entries))
     with _PACKAGE_FP_LOCK:
+        # Never overwrite a fresher peer's entry: a walk that started before
+        # a peer's publish holds an older snapshot, and storing it under its
+        # start timestamp would serve stale identity (or force re-walks).
+        # Stamping with the start instant is conservative: a slow walk's
+        # entry simply expires sooner.
+        cached_fp, cached_at = _PACKAGE_FP_MEMO
+        if cached_fp is not None and cached_at > now:
+            return cached_fp
         _PACKAGE_FP_MEMO = (fingerprint, now)
     return fingerprint
 

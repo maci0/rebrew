@@ -2701,6 +2701,34 @@ class TestCompareLogicHashMembership:
         assert verify_hash._compare_logic_hash() != old
         assert resolved == [package, package]
 
+    def test_slow_walk_does_not_overwrite_fresher_peer(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A walk started before a peer's publish must not clobber it."""
+        import rebrew
+        from rebrew.verify import hash as verify_hash
+
+        package = tmp_path / "__init__.py"
+        package.write_text("# peer\n", encoding="utf-8")
+        monkeypatch.setattr(rebrew, "__file__", str(package))
+        monkeypatch.setattr(verify_hash, "_COMPARE_LOGIC_MEMO", None)
+        fresh = (("fresh",), 2.0)
+        monkeypatch.setattr(verify_hash, "_PACKAGE_FP_MEMO", (None, 0.0))
+        # Our walk starts at t=1.0; the peer publishes at t=2.0 mid-walk.
+        clock = iter((1.0,))
+        monkeypatch.setattr(verify_hash, "time", SimpleNamespace(monotonic=clock.__next__))
+        real_stat = Path.stat
+
+        def stat_after_peer(self: Path, **kwargs: Any) -> Any:
+            if self == package:
+                monkeypatch.setattr(verify_hash, "_PACKAGE_FP_MEMO", fresh)
+            return real_stat(self, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", stat_after_peer)
+        result = verify_hash._package_source_fingerprint()
+        assert result == fresh[0]
+        assert fresh == verify_hash._PACKAGE_FP_MEMO
+
 
 class TestNonUtf8PathText:
     """Path text that is not valid UTF-8 still has to hash.
