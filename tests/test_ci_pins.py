@@ -2083,6 +2083,10 @@ class TestCiPins:
         assert "unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONOPTIMIZE GIT_DIR" in recipe, (
             "cli-contract:"
         )
+        # Bare names only: dash/busybox `unset` has no `-u` option (that is
+        # `env -u`); a `-u` token fails the gate on POSIX-sh hosts with
+        # "bad variable name" before any check runs.
+        assert " -u " not in recipe.split("unset ", 1)[1].split(";", 1)[0], "cli-contract:"
         import yaml
 
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
