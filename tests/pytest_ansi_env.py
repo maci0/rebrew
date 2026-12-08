@@ -69,12 +69,34 @@ os.environ["REBREW_OPS_STRICT_REPLIES"] = "1"
 os.environ["TERM"] = "dumb"
 os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
+# ``python -O`` / ``PYTHONOPTIMIZE=1`` strips every ``assert`` from the
+# suite (and ``__debug__``-guarded production checks): a green run checks
+# nothing. Refuse it here, where every gate loads this plugin, instead of
+# letting `make test`, `make coverage` or a bare `uv run pytest` pass
+# vacuously. ``--collect-only`` stays allowed: listing names no result.
 _SERIAL_FLAGS = frozenset({"--collect-only", "--pdb", "--trace"})
 
 #: Match the young-generation GC threshold used by ``rebrew.app.main``.
 #: In a full ``-n auto`` run, the threshold and freeze reduced user-space
 #: instructions from 2,437 G to 2,380 G. The freeze alone took 2,391 G.
 _GC_YOUNG_THRESHOLD = 20_000
+
+
+def pytest_configure(config: Any) -> None:
+    """Refuse an optimized (`-O`) run: its asserts are stripped, so green is vacuous."""
+    import sys
+
+    if sys.flags.optimize and "--collect-only" not in (config.invocation_params.args or ()):
+        pytest.exit(
+            "ERROR: refusing to run tests under python -O (asserts stripped;"
+            " re-run without -O / PYTHONOPTIMIZE)",
+            returncode=2,
+        )
+    _refuse_lief_bytes()
+    _warn_missing_test_extras(config)
+    os.environ["NO_COLOR"] = "1"
+    os.environ["TERM"] = "dumb"
+    os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
 
 def pytest_collection_finish() -> None:
@@ -285,15 +307,6 @@ _GATED_FILES: dict[str, frozenset[str]] = {
     ),
     "resembl": frozenset({"test_scoring", "test_verify_extended"}),
 }
-
-
-def pytest_configure(config: Any) -> None:
-    """Re-assert guards if an earlier plugin cleared them."""
-    _refuse_lief_bytes()
-    _warn_missing_test_extras(config)
-    os.environ["NO_COLOR"] = "1"
-    os.environ["TERM"] = "dumb"
-    os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
 
 def _explicit_workers(args: list[str]) -> bool:

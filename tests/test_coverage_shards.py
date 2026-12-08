@@ -9,6 +9,7 @@ lazy from pathlib import Path
 
 import pytest
 
+import tools.coverage_shards as shards
 from tools.coverage_shards import (
     MERGE_TIMEOUT_S,
     SHARD_TIMEOUT_S,
@@ -440,6 +441,24 @@ def test_junit_problems_pass_when_every_file_ran_once(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert junit_problems(tmp_path, tmp_path, [tmp_path / "tests" / "test_alpha.py"]) == []
+
+
+def test_non_shard_junit_records_are_ignored(tmp_path: Path) -> None:
+    # `make test-one` writes junit-test-one.xml into build/coverage/:
+    # it must neither prove a coverage file ran nor weight its shard,
+    # or a single-file run stands in for the full gate.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    case = '<testcase classname="tests.test_alpha" name="test_a" time="9"/>'
+    (tmp_path / "junit-test-one.xml").write_text(
+        f"<testsuites><testsuite>{case}</testsuite></testsuites>", encoding="utf-8"
+    )
+    files = [tmp_path / "tests" / "test_alpha.py"]
+    assert shards._shard_records(tmp_path) == []
+    assert junit_problems(tmp_path, tmp_path, files) == [
+        "no testcase ran from tests/test_alpha.py"
+    ]
+    assert recorded_weights(tmp_path, tmp_path) == {}
 
 
 def test_main_balances_from_separate_timings_dir_without_clearing_it(

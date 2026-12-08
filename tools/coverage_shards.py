@@ -200,6 +200,21 @@ def _resolve_classname(root: Path, classname: str) -> Path | None:
     return None
 
 
+def _shard_records(out_dir: Path) -> list[Path]:
+    """Shard junit records only: ``junit-<digits>.xml``.
+
+    ``make test-one`` writes ``junit-test-one.xml`` into the same
+    ``build/coverage/`` directory; counting it here mixed a single-file
+    run's times into shard weights and proved this gate's files ran
+    from a record this gate never wrote.
+    """
+    return sorted(
+        record
+        for record in out_dir.glob("junit-*.xml")
+        if record.stem.removeprefix("junit-").isdigit()
+    )
+
+
 def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     """Per-file seconds summed from the previous run's ``junit-*.xml``.
 
@@ -215,7 +230,7 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     case carrying no time must not be credited as a measured zero load.
     """
     weights: dict[Path, float] = {}
-    for record in sorted(out_dir.glob("junit-*.xml")):
+    for record in _shard_records(out_dir):
         try:
             tree = ET.parse(record)
         except (OSError, ET.ParseError) as error:
@@ -265,7 +280,7 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
     problems: list[str] = []
     seen: dict[tuple[str, str], str] = {}
     covered: set[Path] = set()
-    for record in sorted(out_dir.glob("junit-*.xml")):
+    for record in _shard_records(out_dir):
         try:
             tree = ET.parse(record)
         except (OSError, ET.ParseError) as error:
@@ -325,7 +340,7 @@ def main() -> int:
     for stale in out_dir.glob("shard-*"):
         stale.unlink()
     if timings_dir == out_dir:
-        for stale in out_dir.glob("junit-*.xml"):
+        for stale in _shard_records(out_dir):
             stale.unlink()
     files = discover_test_files(root / "tests")
     shards = partition(files, args.shards, weights or None)
