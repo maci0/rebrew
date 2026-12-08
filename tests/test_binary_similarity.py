@@ -347,6 +347,66 @@ class TestAggregateSimilarity:
             assert got.shape == want.shape
             assert np.array_equal(got, want)
 
+    def test_blocked_table_lanes_match_scalar_with_cleaned_counts(self) -> None:
+        """Blocked rows through the distinct-pair table keep scalar bits.
+
+        ``score_matrix`` combines two lane splits the targeted tests cover
+        separately: row blocking at ``_SCORE_BLOCK_CELLS`` cells and the
+        ``_count_agreement`` distinct-pair gather at
+        ``_COUNT_TABLE_MIN_CELLS`` cells.  A 120x100 matrix crosses both
+        splits, and its first rows carry the counts ``_clean_count``
+        zeroes (huge int past float range, inf/nan, bool, negative) in
+        both histogram and call/branch lanes, so a drift in cleaning,
+        scaling, blocking or the gather that only shows past a split
+        fails here lane for lane against the scalar form (cleaned counts,
+        per-row scale, ``_ratio``), not through the final aggregate.
+        """
+        import math
+
+        import numpy as np
+
+        from rebrew.binary.similarity import _clean_count
+        from rebrew.compare.similar import _ratio
+
+        def scalar(sa: dict, sb: dict) -> float:
+            ha = {m: _clean_count(c) for m, c in sa["histogram"].items()}
+            hb = {m: _clean_count(c) for m, c in sb["histogram"].items()}
+            for hist in (ha, hb):
+                if hist:
+                    scale = max(hist.values())
+                    if scale > 0:
+                        for m in hist:
+                            hist[m] /= scale
+            dot = sum(ha.get(m, 0.0) * hb.get(m, 0.0) for m in ha.keys() | hb.keys())
+            na = math.sqrt(sum(v * v for v in ha.values()))
+            nb = math.sqrt(sum(v * v for v in hb.values()))
+            cos = dot / (na * nb) if na > 0 and nb > 0 else 0.0
+            cos = min(1.0, max(0.0, cos))
+            return round(
+                0.6 * cos * 100.0
+                + 0.2 * _ratio(_clean_count(sa["calls"]), _clean_count(sb["calls"])) * 100.0
+                + 0.2 * _ratio(_clean_count(sa["branches"]), _clean_count(sb["branches"])) * 100.0,
+                6,
+            )
+
+        vals = [0, 1, 2, 5]
+        pool = [
+            _sig(
+                {"mov": vals[i % 4], "ret": vals[(i + 1) % 4]},
+                calls=vals[i % 4],
+                branches=vals[(i + 2) % 4],
+            )
+            for i in range(120)
+        ]
+        pool[0] = _sig({"mov": 10**400}, calls=float("nan"), branches=1)
+        pool[1] = _sig({"mov": 1e308, "ret": 1e308}, calls=1, branches=float("inf"))
+        pool[2] = _sig({"mov": True, "ret": -5}, calls=-5, branches=2)
+        pool[3] = _sig({"mov": 1.0}, calls=10**400, branches=0)
+        got = score_matrix(pool, pool[:100])
+        want = np.array([[scalar(x, y) for y in pool[:100]] for x in pool], dtype=float)
+        assert got.shape == want.shape
+        assert np.array_equal(got, want)
+
     def test_undecodable_skipped(self) -> None:
         a = [
             _fn(0x1000, 100, "f1", MOV_RET),
