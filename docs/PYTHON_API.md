@@ -32,7 +32,8 @@ for name, spec in sorted(TOOLCHAINS.items()):
 `spec.withdrawn` explains why compiling with that profile raises
 `CompilerNotOffered` with `error_code="compiler_withdrawn"`.
 
-`list_toolchains()` returns one dictionary per profile, including `origin`.
+`list_toolchains()` returns one dictionary per profile, including `origin`
+and `withdrawn` (`None` when offered, else the reason string).
 Each row repeats the same Docker availability flag under `docker`.
 `rebrew toolchain list --json` returns this shape (the default page is every
 row; `--offset`/`--limit`/`--fields` page and project it, and `items` and
@@ -107,7 +108,7 @@ from rebrew.compiler.recompile_client import compile_source
 
 
 class _Reply:
-    """Satisfies rebrew.compiler.recompile_client.HttpResponse."""
+    """Satisfies both HttpResponse protocols (including decompme's close())."""
 
     def __init__(self, status_code, *, json_body=None, content=b"", text="", headers=None):
         self.status_code = status_code
@@ -120,6 +121,9 @@ class _Reply:
         if self._json is None:
             raise ValueError("not json")
         return self._json
+
+    def close(self):
+        pass
 
 
 class FakeService:

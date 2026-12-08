@@ -173,7 +173,7 @@ class ToolchainSpec:
         Derived from the image repository basename (``rebrew/msvc:…`` ->
         ``msvc``) so the folder layout and the image tag can never drift.
         Host-only specs have no repository to derive from: fall back to the
-        name.
+        full name verbatim, which is not a toolchain/ directory.
         """
         if self.image and ":" in self.image:
             repo = self.image.rsplit(":", 1)[0]
