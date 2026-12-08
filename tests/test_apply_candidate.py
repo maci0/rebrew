@@ -1680,7 +1680,11 @@ def test_no_reply_names_a_path_of_the_engines_host(
             else _target_request(entries, op)
         )
         status, raw = dispatch(config, op, request)
-    assert status in (200, 422), raw
+    # Pin which: only verify_function turns a toolchain rejection into a
+    # 422 refusal; verify_target/build report it as a 200 verdict row.
+    # Accepting either status let a rejection silently flip refusal/verdict
+    # while this test still passed.
+    assert status == (422 if failure is not None and op == "rebrew.verify_function" else 200), raw
     roots = {str(root) for root in (tmp_path, tmp_path.resolve(), config.workspace)}
 
     def carrying(value: Any, where: str) -> list[str]:

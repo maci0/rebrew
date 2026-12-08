@@ -812,9 +812,10 @@ class TestBinsyncCatalogSync:
         assert result.exit_code == 0, result.output
         assert (outdir / "functions" / "10001000.toml").exists()
         assert (outdir / "functions" / "10002000.toml").exists()
-        # Catalog-only gets no rebrew provenance comment; name is raw.
+        # Catalog-only gets no rebrew provenance comment; name is the raw
+        # inventory name verbatim (export keeps ``list_name`` undecorated).
         func = _load_func(outdir / "functions" / "10002000.toml")
-        assert func.name in ("bar_func", "_bar_func")
+        assert func.name == "bar_func"
         comments_path = outdir / "comments.toml"
         comments = _load_artifacts(comments_path, "comment") if comments_path.exists() else []
         assert not any(c.func_addr == 0x10002000 for c in comments)

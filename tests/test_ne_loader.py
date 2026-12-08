@@ -451,6 +451,10 @@ def test_enumerate_ne_functions_invariants(body: bytes) -> None:
     ]
 
     funcs = enumerate_ne_functions(info)
+    # Non-vacuity: the appended prolog+ret guarantees a hit; an empty
+    # sweep (regression returning []) otherwise passed every invariant
+    # below without executing an iteration.
+    assert funcs, "sweep found no functions despite the appended prolog+ret"
     previous: NeFunction | None = None
     for func in funcs:
         assert func.name == f"sub_{func.va:05x}"
