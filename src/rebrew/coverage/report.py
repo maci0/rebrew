@@ -1574,6 +1574,7 @@ def _render_graph(
     *,
     trusted: Any = None,
     scanned: list[Path] | None = None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> tuple[str, str | None, str | None]:
     """Render graph.html, optional adjacency.txt, and optional spilled Mermaid.
 
@@ -1600,11 +1601,12 @@ def _render_graph(
             None,
         )
     try:
-        nodes, edges, dispatch_edges = (
-            build_graph(Path(reversed_dir), cfg=cfg, scanned=scanned)
-            if scanned is not None
-            else build_graph(Path(reversed_dir), cfg=cfg)
-        )
+        bg_kwargs: dict[str, Any] = {}
+        if scanned is not None:
+            bg_kwargs["scanned"] = scanned
+        if function_entries is not None:
+            bg_kwargs["function_entries"] = function_entries
+        nodes, edges, dispatch_edges = build_graph(Path(reversed_dir), cfg=cfg, **bg_kwargs)
         if trusted is not None:
             from rebrew.catalog.loaders import scan_reversed_dir, trusted_function_list
 
@@ -1788,11 +1790,19 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
         reversed_path = Path(reversed_dir)
         if reversed_path.exists():
             scanned = scan_files(reversed_path)
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None
+    metadata_dir = getattr(cfg, "metadata_dir", None)
+    if metadata_dir is not None:
+        from rebrew.metadata.functions import load_metadata
+
+        function_entries = load_metadata(metadata_dir, deepcopy=False)
     report = collect_status(cfg, tree=scanned, trusted=trusted)
     functions = _collect_functions(cfg, trusted=trusted, scanned=scanned)
     target = _target_name(cfg)
 
-    graph_html, adjacency, spilled_mermaid = _render_graph(cfg, trusted=trusted, scanned=scanned)
+    graph_html, adjacency, spilled_mermaid = _render_graph(
+        cfg, trusted=trusted, scanned=scanned, function_entries=function_entries
+    )
     # Each renderer declares its output content kinds (SiteDataKind),
     # read from its renderer: the function index lists names, addresses, files,
     # statuses, flags and blocker notes; the strings pages list each string's

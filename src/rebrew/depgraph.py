@@ -246,6 +246,7 @@ def build_graph(
     dispatch_tables: list[Any] | None = None,
     *,
     scanned: list[Path] | None = None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> tuple[dict[str, NodeInfo], list[tuple[str, str]], list[tuple[str, str]]]:
     """Build a call graph from reversed source files.
 
@@ -265,6 +266,8 @@ def build_graph(
             entry function target via dispatch edges.
         scanned: Optional pre-walked file list from
             :func:`rebrew.source.discovery.scan_files` to share across passes.
+        function_entries: Optional preloaded function metadata map to avoid
+            re-reading ``rebrew-functions.toml``.
 
     Returns a ``(nodes, edges, dispatch_edges)`` tuple: *nodes* maps
     node keys to ``NodeInfo`` (``status``, ``va`` — ``None`` when unknown —
@@ -298,8 +301,7 @@ def build_graph(
     metadata_dir = cfg.metadata_dir if cfg else None
     target = target_module(cfg)
     project_root = getattr(cfg, "root", None)
-    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None
-    if metadata_dir is not None:
+    if function_entries is None and metadata_dir is not None:
         from rebrew.metadata.functions import load_metadata
 
         function_entries = load_metadata(metadata_dir, deepcopy=False)

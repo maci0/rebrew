@@ -25,7 +25,6 @@ lazy import typing
 lazy import unicodedata
 lazy from collections.abc import Callable
 lazy from datetime import UTC, datetime
-lazy from itertools import chain
 
 lazy import tomlkit
 
@@ -461,7 +460,10 @@ def validate_provenance_table(key: str, value: Any) -> Any:
         raise ValueError(f"{key} must be a table")
     if key == "origins":
         for field, origin in value.items():
-            if not isinstance(field, str) or field not in _ORIGIN_FIELDS:
+            if not isinstance(field, str) or (
+                field not in _ORIGIN_FIELDS
+                and not any(field in rules for rules in SYNC_FIELD_RULES.values())
+            ):
                 raise ValueError(f"unknown origin field {field!r}")
             if not isinstance(origin, dict) or any(
                 not isinstance(k, str) or not isinstance(v, str) for k, v in origin.items()
@@ -1765,114 +1767,165 @@ def merge_into_binding(ann: SourceBinding, directory: Path | str | Any) -> Sourc
 _BINDING_ATOMIC_TYPES = frozenset({str, int, float, bool, bytes, type(None)})
 
 
+def _copy_flat_or_clone(value: dict[Any, Any], *, deep_fallback: bool) -> dict[Any, Any]:
+    """Fast shallow copy for plain dicts of atomic values (or nested flat string dicts)."""
+    if type(value) is dict:
+        all_atomic = True
+        for k, v in value.items():
+            if type(k) not in _BINDING_ATOMIC_TYPES or type(v) not in _BINDING_ATOMIC_TYPES:
+                all_atomic = False
+                break
+        if all_atomic:
+            return value.copy()
+        if not deep_fallback:
+            out: dict[Any, Any] = {}
+            for k, v in value.items():
+                if type(v) is dict:
+                    flat = True
+                    for sk, sv in v.items():
+                        if type(sk) is not str or type(sv) is not str:
+                            flat = False
+                            break
+                    out[k] = v.copy() if flat else clone_plain(v)
+                else:
+                    out[k] = clone_plain(v)
+            return out
+    return copy.deepcopy(value) if deep_fallback else clone_plain(value)
+
+
 def apply_metadata_entry(ann: SourceBinding, entry: dict[str, Any]) -> None:
     """Overlay one ``{field: value}`` metadata *entry* onto *ann* in place.
 
     Used by :func:`merge_into_binding` and the binding loaders, which can load
     a store once and apply its rows to multiple definitions.
     """
-    for field in ("origins", "verification"):
-        value = entry.get(field)
-        if isinstance(value, dict):
-            if type(value) is dict and _BINDING_ATOMIC_TYPES.issuperset(
-                map(type, chain(value, value.values()))
-            ):
-                setattr(ann, field, value.copy())
-            elif field == "verification":
-                setattr(ann, field, copy.deepcopy(value))
-            else:
-                setattr(ann, field, clone_plain(value))
+    origins = entry.get("origins")
+    if isinstance(origins, dict):
+        ann.origins = _copy_flat_or_clone(origins, deep_fallback=False)
 
-    if "size" in entry:
-        try:
-            ann.size = as_metadata_int(entry["size"])
-        except (ValueError, TypeError) as exc:
-            # Leaving ann.size at 0 makes every later size comparison read the
-            # extent as genuinely unknown, and the run classifies the function
-            # MISSING_SIZE with nothing saying a value was dropped.
-            logger.warning(
-                "rebrew-functions.toml size for %s[0x%x] is not an integer (%r: %s); "
-                "leaving the annotation's own size",
-                getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
-                getattr(ann, "va", 0) or 0,
-                entry["size"],
-                exc,
-            )
+    verification = entry.get("verification")
+    if isinstance(verification, dict):
+        ann.verification = _copy_flat_or_clone(verification, deep_fallback=True)
 
-    if "cflags" in entry:
-        ann.cflags = str(entry["cflags"])
+    raw_size = entry.get("size")
+    if raw_size is not None or "size" in entry:
+        if type(raw_size) is int:
+            ann.size = raw_size
+        else:
+            try:
+                ann.size = as_metadata_int(raw_size)
+            except (ValueError, TypeError) as exc:
+                # Leaving ann.size at 0 makes every later size comparison read the
+                # extent as genuinely unknown, and the run classifies the function
+                # MISSING_SIZE with nothing saying a value was dropped.
+                logger.warning(
+                    "rebrew-functions.toml size for %s[0x%x] is not an integer (%r: %s); "
+                    "leaving the annotation's own size",
+                    getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                    getattr(ann, "va", 0) or 0,
+                    raw_size,
+                    exc,
+                )
 
-    if "toolchain" in entry:
-        ann.toolchain = str(entry["toolchain"])
+    cflags = entry.get("cflags")
+    if cflags is not None or "cflags" in entry:
+        ann.cflags = cflags if type(cflags) is str else str(cflags)
 
-    if "status" in entry:
-        ann.status = canonical_status(str(entry["status"]))
+    toolchain = entry.get("toolchain")
+    if toolchain is not None or "toolchain" in entry:
+        ann.toolchain = toolchain if type(toolchain) is str else str(toolchain)
 
-    if "blocker" in entry:
-        ann.blocker = str(entry["blocker"])
+    status = entry.get("status")
+    if status is not None or "status" in entry:
+        if type(status) is str and status in KNOWN_STATUSES:
+            ann.status = status
+        else:
+            ann.status = canonical_status(str(status))
+
+    blocker = entry.get("blocker")
+    if blocker is not None or "blocker" in entry:
+        ann.blocker = blocker if type(blocker) is str else str(blocker)
 
     if "blocker_delta" in entry:
         raw = entry["blocker_delta"]
-        try:
-            ann.blocker_delta = as_metadata_int(raw)
-        except (ValueError, TypeError) as exc:
-            # Dropping the delta unrecorded makes prove classify the function
-            # as undocumented, with nothing in the run saying a value was lost.
-            logger.warning(
-                "rebrew-functions.toml blocker_delta for %s[0x%x] is not an integer (%r: %s); "
-                "the annotation carries no delta",
-                getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
-                getattr(ann, "va", 0) or 0,
-                raw,
-                exc,
-            )
-            ann.blocker_delta = None
+        if type(raw) is int:
+            ann.blocker_delta = raw
+        else:
+            try:
+                ann.blocker_delta = as_metadata_int(raw)
+            except (ValueError, TypeError) as exc:
+                # Dropping the delta unrecorded makes prove classify the function
+                # as undocumented, with nothing in the run saying a value was lost.
+                logger.warning(
+                    "rebrew-functions.toml blocker_delta for %s[0x%x] is not an integer (%r: %s); "
+                    "the annotation carries no delta",
+                    getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                    getattr(ann, "va", 0) or 0,
+                    raw,
+                    exc,
+                )
+                ann.blocker_delta = None
 
-    if "note" in entry:
-        ann.note = str(entry["note"])
+    note = entry.get("note")
+    if note is not None or "note" in entry:
+        ann.note = note if type(note) is str else str(note)
 
-    if "ghidra" in entry:
-        ann.ghidra = str(entry["ghidra"])
+    ghidra = entry.get("ghidra")
+    if ghidra is not None or "ghidra" in entry:
+        ann.ghidra = ghidra if type(ghidra) is str else str(ghidra)
 
     if "analysis" in entry and not ann.note:
-        ann.note = str(entry["analysis"])
+        analysis = entry["analysis"]
+        ann.note = analysis if type(analysis) is str else str(analysis)
 
     # METADATA_FIELD_TYPES admits str | int | bool; str() keeps the value comparable
     # to the raw entry, and the SKIP check reads the falsy spellings itself.
-    if "skip" in entry:
-        ann.skip = str(entry["skip"])
+    skip = entry.get("skip")
+    if skip is not None or "skip" in entry:
+        ann.skip = skip if type(skip) is str else str(skip)
 
-    if "globals" in entry:
-        raw_g = entry["globals"]
+    raw_g = entry.get("globals")
+    if raw_g is not None:
         if isinstance(raw_g, list):
-            ann.globals_list = [str(g) for g in raw_g]
+            ann.globals_list = [g if type(g) is str else str(g) for g in raw_g]
         elif isinstance(raw_g, str):
             ann.globals_list = [g.strip() for g in raw_g.split(",") if g.strip()]
 
-    if "locals" in entry:
-        raw_locals = entry["locals"]
-        if isinstance(raw_locals, dict):
-            ann.locals = {str(k): clone_plain(v) for k, v in raw_locals.items()}
+    raw_locals = entry.get("locals")
+    if isinstance(raw_locals, dict):
+        ann.locals = {
+            k if type(k) is str else str(k): clone_plain(v) for k, v in raw_locals.items()
+        }
 
-    if "comments" in entry:
-        raw_comments = entry["comments"]
-        if isinstance(raw_comments, dict):
-            ann.comments = {str(k): clone_plain(v) for k, v in raw_comments.items()}
+    raw_comments = entry.get("comments")
+    if isinstance(raw_comments, dict):
+        ann.comments = {
+            k if type(k) is str else str(k): clone_plain(v) for k, v in raw_comments.items()
+        }
 
-    for field in ("source", "struct", "callers"):
-        if field in entry:
-            setattr(ann, field, str(entry[field]))
+    src_val = entry.get("source")
+    if src_val is not None or "source" in entry:
+        ann.source = src_val if type(src_val) is str else str(src_val)
 
-    if "prove_constraints" in entry:
-        raw_pc = entry["prove_constraints"]
-        if isinstance(raw_pc, dict):
-            ann.prove_constraints = clone_plain(raw_pc)
+    struct_val = entry.get("struct")
+    if struct_val is not None or "struct" in entry:
+        ann.struct = struct_val if type(struct_val) is str else str(struct_val)
 
-    if "updated_by" in entry:
-        ann.updated_by = str(entry["updated_by"])
+    callers_val = entry.get("callers")
+    if callers_val is not None or "callers" in entry:
+        ann.callers = callers_val if type(callers_val) is str else str(callers_val)
 
-    if "updated_at" in entry:
-        ann.updated_at = str(entry["updated_at"])
+    raw_pc = entry.get("prove_constraints")
+    if isinstance(raw_pc, dict):
+        ann.prove_constraints = clone_plain(raw_pc)
+
+    updated_by = entry.get("updated_by")
+    if updated_by is not None or "updated_by" in entry:
+        ann.updated_by = updated_by if type(updated_by) is str else str(updated_by)
+
+    updated_at = entry.get("updated_at")
+    if updated_at is not None or "updated_at" in entry:
+        ann.updated_at = updated_at if type(updated_at) is str else str(updated_at)
 
 
 #: Marks a GA run with a register-allocation or instruction-encoding residual.
