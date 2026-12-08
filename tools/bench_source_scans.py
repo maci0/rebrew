@@ -346,6 +346,14 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as directory:
         run = workload(args.case, Path(directory))
         first = run()
+        # Pin the first run itself, not only timed repeats against it: a
+        # workload emptied on every run (first included) otherwise sinks
+        # ``[]``/``""`` consistently, hashes it, and reads as a speedup
+        # over a real baseline. Every case returns a non-empty result
+        # (see tests/test_bench_source_scans.py exact-shape pins).
+        assert first is not None and first != [], (
+            f"{args.case}: workload returned no result; refusing to time an empty path"
+        )
         output = json.dumps(first, sort_keys=True, default=_serialize).encode()
         # Sink every run so timed repeats themselves are verified: checking
         # one extra run after measure verified none of them, so a workload

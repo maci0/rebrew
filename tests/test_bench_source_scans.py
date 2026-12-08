@@ -176,6 +176,20 @@ def test_struct_scan_run_clears_parse_memo_itself(tmp_path: Path) -> None:
 
 
 class TestMainSink:
+    def test_main_rejects_workload_empty_on_every_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Emptied on the first run too: repeats matching ``first`` proved
+        # nothing when ``first`` itself was never pinned, and the empty
+        # hash compared equal against itself as a speedup.
+        def _empty_workload(case: str, root: Path) -> Any:
+            return list
+
+        monkeypatch.setattr(scans, "workload", _empty_workload)
+        monkeypatch.setattr("sys.argv", ["bench", "parse_cache"])
+        with pytest.raises(AssertionError, match="returned no result"):
+            scans.main()
+
     def test_main_rejects_emptied_timed_repeats(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
