@@ -443,7 +443,15 @@ class TestRunCatalog:
         assert payload["registry"] == 1
         assert payload["text_size"] == 0
         assert payload["warning"].startswith("target binary missing")
-        assert not list((root / "db").glob("*")) if (root / "db").exists() else True
+        # No coverage artifact anywhere under the project root: guarding on
+        # a legacy `db/` dir (which no longer exists) passed vacuously even
+        # if run_catalog started writing data_*.json / coverage-*.toml.
+        written = {
+            path.name
+            for path in root.rglob("*")
+            if path.is_file() and path.name.startswith(("data_", "coverage-"))
+        }
+        assert not written, f"run_catalog wrote coverage artifacts: {sorted(written)}"
 
     def test_missing_binary_keeps_existing_ghidra_labels(self, tmp_path: Path) -> None:
         """Sections are empty without a binary, so an existing labels file is

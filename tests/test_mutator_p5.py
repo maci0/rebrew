@@ -245,12 +245,17 @@ class TestInjectDummyRegisters:
 
     def test_skips_if_name_collision(self) -> None:
         src = "int foo() {\n    register int _dummy_reg_42 = 0;\n    return 0;\n}"
-        # Should still work — just picks different names
+        # Seed 42 draws _dummy_reg_94 (no collision with the existing
+        # _dummy_reg_42), so the mutation applies; a production change that
+        # returned None or re-emitted _dummy_reg_42 must fail here, not pass
+        # through the old either/or guard.
         res = mut_inject_dummy_registers(src, random.Random(42))
-        # Either None (all names collided) or valid with different names
-        if res is None:
-            return  # all names collided — acceptable
-        assert res.count("_dummy_reg_") >= 2  # at least original + 1 new
+        assert res == (
+            "int foo() {\n"
+            "    register int _dummy_reg_94 = 0;\n"
+            "    register int _dummy_reg_42 = 0;\n"
+            "    return 0;\n}"
+        )
 
     def test_no_function_returns_none(self) -> None:
         src = "int x = 5;"

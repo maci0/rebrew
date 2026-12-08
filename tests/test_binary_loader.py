@@ -837,8 +837,34 @@ class TestMalformedInputRobustness:
                 info = load_binary(p)
             except ValueError, FileNotFoundError:
                 return
+            # Accepted random bytes must still honour the BinaryInfo
+            # contract: a loader fabricating a section or address from
+            # zeroed/forged header bytes (negative size, offset past EOF,
+            # text shortcut disagreeing with the section table) passes a
+            # bare isinstance/_ check and must fail here.
             assert isinstance(info, BinaryInfo)
-            _ = info.sections
+            assert info.path == p
+            assert isinstance(info.format, str) and info.format
+            assert info.endian in ("", "little", "big")
+            assert info.pointer_size in (0, 4, 8)
+            assert info.image_base >= 0
+            assert info.text_size >= 0
+            assert isinstance(info.sections, dict)
+            for name, section in info.sections.items():
+                assert isinstance(name, str) and name
+                assert section.name == name
+                assert section.va >= 0
+                assert section.size >= 0
+                assert section.raw_size >= 0
+                assert section.file_offset >= 0
+                assert section.file_offset + section.raw_size <= max(len(data), 1) or (
+                    section.raw_size == 0
+                )
+            if info.text_size:
+                assert any(
+                    section.va == info.text_va and section.size >= info.text_size
+                    for section in info.sections.values()
+                ), "text shortcut disagrees with the section table"
 
         _probe()
 
