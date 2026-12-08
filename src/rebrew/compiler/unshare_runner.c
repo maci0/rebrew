@@ -31,11 +31,15 @@
 static pid_t child_pid = -1;
 static volatile sig_atomic_t interrupted;
 static void fail(const char *s) {
-  fprintf(stderr, "rebrew-unshare: %s: %s\n", s, strerror(errno));
+  if (fprintf(stderr, "rebrew-unshare: %s: %s\n", s, strerror(errno)) < 0) {
+    _exit(125);
+  }
   exit(125);
 }
 static void reject(const char *s) {
-  fprintf(stderr, "rebrew-unshare: unsupported/invalid %s\n", s);
+  if (fprintf(stderr, "rebrew-unshare: unsupported/invalid %s\n", s) < 0) {
+    _exit(125);
+  }
   exit(125);
 }
 static json_object *field(json_object *o, const char *k) {
@@ -417,7 +421,10 @@ static void do_mount(json_object *m, int rootfd) {
     for (char *part = strtok_r(copy, "/", &save); part;
          part = strtok_r(NULL, "/", &save)) {
       char parent[PATH_MAX];
-      snprintf(parent, sizeof(parent), "%s", partial[0] ? partial : "/");
+      if (snprintf(parent, sizeof(parent), "%s", partial[0] ? partial : "/") >=
+          (int)sizeof(parent)) {
+        reject("mount target path");
+      }
       if (strlen(partial) + strlen(part) + 2 >= sizeof(partial)) {
         reject("mount target size");
       }
@@ -529,8 +536,11 @@ static void default_devices(int rootfd) {
     }
     close(out);
     char src[64], dst[96];
-    snprintf(src, sizeof(src), "/dev/%s", names[i]);
-    snprintf(dst, sizeof(dst), "/proc/self/fd/%d/%s", fd, names[i]);
+    if (snprintf(src, sizeof(src), "/dev/%s", names[i]) >= (int)sizeof(src) ||
+        snprintf(dst, sizeof(dst), "/proc/self/fd/%d/%s", fd, names[i]) >=
+            (int)sizeof(dst)) {
+      fail("device path");
+    }
     if (mount(src, dst, NULL, MS_BIND, NULL)) {
       fail("device bind");
     }
@@ -688,8 +698,10 @@ static void serve(json_object *cfg, int channel) {
   char **env = strings(field(p, "env")), **session = strings(field(p, "args"));
   int status = finish(start(session, env, strfield(p, "cwd"), 1, 2));
   if (status) {
-    fprintf(stderr, "rebrew-unshare: session start exited with status %d\n",
-            status);
+    if (fprintf(stderr, "rebrew-unshare: session start exited with status %d\n",
+                status) < 0) {
+      _exit(125);
+    }
     exit(125);
   }
   free(session);
@@ -863,7 +875,10 @@ static int run(json_object *cfg, const char *config_path, int channel) {
   *slash = 0;
   const char *root = strfield(field(cfg, "root"), "path");
   if (root[0] == '/') {
-    snprintf(candidate, sizeof(candidate), "%s", root);
+    if (snprintf(candidate, sizeof(candidate), "%s", root) >=
+        (int)sizeof(candidate)) {
+      reject("root path size");
+    }
   } else if (snprintf(candidate, sizeof(candidate), "%s/%s", cfg_real, root) >=
              (int)sizeof(candidate)) {
     reject("root path size");
@@ -912,16 +927,25 @@ static int run(json_object *cfg, const char *config_path, int channel) {
   close(go[0]);
   close(ready[1]);
   close(parentfd);
-  signal(SIGTERM, stop_child);
-  signal(SIGINT, stop_child);
-  signal(SIGPIPE, SIG_IGN);
+  if (signal(SIGTERM, stop_child) == SIG_ERR ||
+      signal(SIGINT, stop_child) == SIG_ERR ||
+      signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+    fail("signal handler");
+  }
   const char *maps[] = {"uid_map", "gid_map"};
   char path[128], value[128];
-  snprintf(path, sizeof(path), "/proc/%d/setgroups", child_pid);
+  if (snprintf(path, sizeof(path), "/proc/%d/setgroups", child_pid) >=
+      (int)sizeof(path)) {
+    fail("setgroups path");
+  }
   write_file(path, "deny");
   for (int i = 0; i < 2; i++) {
-    snprintf(path, sizeof(path), "/proc/%d/%s", child_pid, maps[i]);
-    snprintf(value, sizeof(value), "1000 %u 1\n", i ? getgid() : getuid());
+    if (snprintf(path, sizeof(path), "/proc/%d/%s", child_pid, maps[i]) >=
+            (int)sizeof(path) ||
+        snprintf(value, sizeof(value), "1000 %u 1\n",
+                 i ? getgid() : getuid()) >= (int)sizeof(value)) {
+      fail("id map path");
+    }
     write_file(path, value);
   }
   write_all(go[1], "G", 1);
@@ -949,7 +973,9 @@ int main(int argc, char **argv) {
     }
     channel = (int)fd;
   } else if (argc != 2) {
-    fprintf(stderr, "usage: rebrew-unshare [--serve FD] CONFIG\n");
+    if (fprintf(stderr, "usage: rebrew-unshare [--serve FD] CONFIG\n") < 0) {
+      _exit(125);
+    }
     return 125;
   }
   if (channel < 0) {

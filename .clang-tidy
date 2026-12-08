@@ -25,8 +25,7 @@
 # misc-overloaded-operator, misc-unconventional-assign-operator,
 # misc-use-anonymous-namespace, cppcoreguidelines-avoid-goto and
 # cppcoreguidelines-avoid-c-arrays verified zero-finding (2026-12).
-# cert-*-c tail (except cert-dcl37-c/_GNU_SOURCE and cert-err33-c unchecked
-# fprintf returns, still firing) and the readability-* tail below verified
+# cert-*-c tail (except cert-dcl37-c/_GNU_SOURCE, still firing) verified
 # zero-finding with clang-tidy --checks=<check> on this file: a CERT C
 # defect or these readability defects must not merge unseen. Checks that
 # still fire (readability-magic-numbers/-isolate-declaration/
@@ -70,7 +69,7 @@ Checks: >
   readability-simplify-boolean-expr,
   readability-named-parameter,
   readability-braces-around-statements,
-  cert-*-c,-cert-dcl37-c,-cert-err33-c,
+  cert-*-c,-cert-dcl37-c,
   misc-confusable-identifiers,
   misc-definitions-in-headers,
   misc-misleading-bidirectional,

@@ -299,9 +299,7 @@ class TestRelocWidthMask:
                 for off in valid:
                     for i in range(off, min(off + width, len(base))):
                         mask[i] = True
-                expected = sum(
-                    1 for i in range(len(base)) if mask[i] or mutated[i] == base[i]
-                )
+                expected = sum(1 for i in range(len(base)) if mask[i] or mutated[i] == base[i])
                 assert expected == want_count, (width, flip)
                 assert count == expected, (width, flip)
                 assert matched is want_matched, (width, flip)

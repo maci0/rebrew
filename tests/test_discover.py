@@ -1249,8 +1249,7 @@ class TestRunProvidersStartedFutures:
         pool = ThreadPoolExecutor(max_workers=2)
         try:
             started = {
-                name: pool.submit(providers[name], binary)
-                for name in ("rizin aaa", "rizin aa;aap")
+                name: pool.submit(providers[name], binary) for name in ("rizin aaa", "rizin aa;aap")
             }
             d = Discovery()
             out = _run_providers(names, binary, d, providers=providers, started=started)
