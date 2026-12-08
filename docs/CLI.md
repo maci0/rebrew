@@ -7206,7 +7206,7 @@ rebrew cfg target add CLIENT --binary original/client.dll --dry-run
 | --- | --- | --- | --- |
 | `NAME` | str | required | Target name (e.g. 'mygame') |
 | `--binary` / `-b` | path | required | Path to the original binary |
-| `--arch` / `-a` | str | none | Architecture: xtensa, x86_16, x86_32, x86_64, arm32, arm64, mips32, mips64, ppc32, ppc64, sh2 (auto-detected if omitted) |
+| `--arch` / `-a` | str | none | Architecture: xtensa, x86_16, x86_32, x86_64, arm32, arm64, mips32, mips64, ppc32, ppc64, sh2, alpha, alpha64, ia64 (auto-detected if omitted) |
 | `--format` / `-f` | pe / elf / macho / ne / mz | none | Binary format: pe, elf, macho, ne, mz (auto-detected if omitted) |
 | `--modules` | str | none | Comma-separated module list (inherits from project or defaults to GAME) |
 | `--source-ext` | str | none | Source file extension (e.g. .c, .cpp). Auto-detected from binary if omitted |

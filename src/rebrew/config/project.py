@@ -144,8 +144,8 @@ class ProjectConfig:
 
     # --- target fields ---
     target_binary: Path = field(default_factory=lambda: Path())
-    binary_format: str = "pe"  # "pe", "elf", "macho"
-    arch: str = "x86_32"  # "x86_32", "x86_64", etc.
+    binary_format: str = "pe"  # "pe", "elf", "macho", "ne", "mz" (see KNOWN_FORMATS)
+    arch: str = "x86_32"  # any ARCH_PRESETS key, e.g. "x86_32", "x86_64"
 
     # --- per-target sources ---
     reversed_dir: Path = field(default_factory=lambda: Path())

@@ -632,8 +632,10 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
 
     Args:
         path: Path to the binary file.
-        fmt: Format hint -- ``"pe"``, ``"elf"``, ``"macho"``, or ``"auto"``
-             (LIEF auto-detects from file headers).
+        fmt: Format hint -- ``"pe"``, ``"elf"``, ``"macho"``, ``"ne"``,
+             ``"mz"``, or ``"auto"``. NE and MZ files are parsed natively
+             (16-bit); the rest go through LIEF, which auto-detects from
+             file headers under ``"auto"``.
 
     Raises:
         FileNotFoundError: If the file does not exist.

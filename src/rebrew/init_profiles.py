@@ -41,7 +41,7 @@ jobs = {default_jobs}              # default parallelism for verify/batch/GA
 [targets."{target_name}"]
 binary = "original/{binary_name}"
 format = "__TARGET_FORMAT__"               # pe | elf | macho | ne | mz
-arch = "__TARGET_ARCH__"               # x86_16 | x86_32 | x86_64 | arm32 | arm64
+arch = "__TARGET_ARCH__"               # any ARCH_PRESETS key: x86_16, x86_32, x86_64, arm32, arm64, mips32, mips64, ppc32, ppc64, sh2, xtensa, alpha, alpha64, ia64
 reversed_dir = "src/{target_name}"   # directory containing reversed .c files
 bin_dir = "bin/{target_name}"        # directory for extracted .bin files
 source_ext = ".c"                      # source file extension (.c, .cpp, etc.)
