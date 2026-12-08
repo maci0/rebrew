@@ -169,8 +169,11 @@ class TestAllMutations:
         return None if it can't apply).
         """
         failures: list[str] = []
+        applied = 0
         # Non-vacuity: an emptied ALL_MUTATIONS left `failures` empty and
-        # the final assert passed without running any mutation.
+        # the final assert passed without running any mutation; likewise
+        # every mutation returning None (a broken dispatch) would pass
+        # the type/unchanged checks without exercising any rewrite.
         assert ALL_MUTATIONS, "ALL_MUTATIONS is empty"
         for m in ALL_MUTATIONS:
             try:
@@ -179,11 +182,13 @@ class TestAllMutations:
                     f"{m.__name__} returned {type(result)}"
                 )
                 if result is not None:
+                    applied += 1
                     assert result != FULL_SOURCE, (
                         f"{m.__name__} returned the input unchanged (should return None if it can't apply)"
                     )
             except Exception as exc:
                 failures.append(f"{m.__name__}: {exc!r}")
+        assert applied >= 1, "no mutation applied to FULL_SOURCE; rewrite checks were vacuous"
         assert not failures, "Mutations raised exceptions:\n" + "\n".join(failures)
 
 

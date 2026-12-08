@@ -899,8 +899,11 @@ def test_elf_defined_symbols_preserve_extents_without_rizin(tmp_path: Path, monk
     if not cc:
         pytest.skip("needs a C compiler")
     source = tmp_path / "symbols.c"
+    # printf forces a PLT stub; without it this binary has no .plt and
+    # the PLT-exclusion assert below never runs.
     source.write_text(
-        "__attribute__((noinline)) int checksum(int a) { return a * 17 + 3; }\nint main(void) { return checksum(2); }\n"
+        "#include <stdio.h>\n__attribute__((noinline)) int checksum(int a) { return a * 17 + 3; }\n"
+        'int main(void) { printf("%d", checksum(2)); return 0; }\n'
     )
     binary = tmp_path / "symbols"
     subprocess.run([cc, "-O0", "-no-pie", "-o", str(binary), str(source)], check=True)
@@ -917,10 +920,10 @@ def test_elf_defined_symbols_preserve_extents_without_rizin(tmp_path: Path, monk
     found = {name: (va, size) for va, size, name in discover.discover_functions(binary).functions}
     assert {name: found.get(name) for name in expected} == expected
     plt = elf.get_section(".plt")
-    if plt is not None:
-        assert not any(
-            plt.virtual_address <= va < plt.virtual_address + plt.size for va, _ in found.values()
-        )
+    assert plt is not None, "printf call must produce a .plt section"
+    assert not any(
+        plt.virtual_address <= va < plt.virtual_address + plt.size for va, _ in found.values()
+    )
 
 
 def test_a_stripped_x64_pe_is_discovered_from_its_pdata(tmp_path: Path) -> None:

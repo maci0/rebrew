@@ -245,6 +245,10 @@ class TestRichHeader:
 
     @settings(max_examples=300, deadline=None)
     @given(st.integers(min_value=0, max_value=len(CL_EXE_RICH) - 1), st.binary(min_size=1))
+    # Offset past the key (88) with filler that cannot hit the marker:
+    # pins the unchanged-decode branch so it fires on every run, not
+    # only when a random draw lands there.
+    @example(90, b"\x00")
     def test_real_stub_mutation_fuzz(self, offset: int, noise: bytes) -> None:
         blob = CL_EXE_RICH[:offset] + noise + CL_EXE_RICH[offset + len(noise) :]
         parts = _rich_header_parts_from_dos_stub(blob)

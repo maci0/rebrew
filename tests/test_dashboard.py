@@ -6813,9 +6813,16 @@ class TestHumanReadableContract:
         """
         block = _coverage_note_block()
         sentence = _sentence_containing(block, "carries an `ETag`")
-        for path in dashboard_module._KNOWN_ROUTES:
-            if not dashboard.response_etag(path).startswith("W/"):
-                assert path in sentence, path
+        strong = {
+            path
+            for path in dashboard_module._KNOWN_ROUTES
+            if not dashboard.response_etag(path).startswith("W/")
+        }
+        # Non-vacuity: exact set, so a response_etag regression making
+        # every tag weak (or strong) cannot pass by checking nothing.
+        assert strong == {"/", "/app.js", "/views.js", "/favicon.svg", "/og.svg"}, strong
+        for path in strong:
+            assert path in sentence, path
 
     def test_human_summary_names_every_immutable_url(self) -> None:
         """The Cache-Control sentence names every ``?v=`` URL served immutable.
