@@ -2,7 +2,7 @@
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
-	warn-yamllint warn-biome biome-format-check warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check \
+	warn-yamllint warn-biome biome-format-check warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-fast \
 	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git warn-git warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains \
 	vnu biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
@@ -265,6 +265,7 @@ help:
 		'  make c-unoptimized-check  # cc -O0 compile every shipped C source to a temp object (warns and skips without cc/json-c)' \
 		'  make c-optimized-check    # cc -O2 shipped-mode compile of every shipped C source, link+usage run of the unshare helper (warns and skips without cc/json-c)' \
 		'  make c-sanitizer-check  # ASan/UBSan compile of every shipped C source, usage run of the unshare helper (warns and skips without gcc/pkg-config/json-c)' \
+		'  make c-fast             # edit loop: -O0 compile/link+usage smoke of shipped C to a temp dir, then one test (default tests/test_unshare.py -k compiler_exit_125_preserved); installs nothing' \
 		'  make mypy               # mypy (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
@@ -1415,6 +1416,38 @@ clang-tidy-check:
 # inject fortify, whose #warning is not -Werror here (no -Werror=cpp).
 # Warns and skips without cc/pkg-config/json-c, like the other native
 # gates; CI's test job installs them, so the check is blocking there.
+# Edit loop (`make c-fast`): compile every shipped C source at -O0 to a
+# temp object (same recipe as c-unoptimized-check), link+usage-run the
+# one shipped binary at -O0 in that temp dir, and run one named test
+# (T=, default the compiler_exit_125_preserved test). Installs nothing: the cached
+# -O2 helper and every other output stay untouched, and an empty output
+# directory stays empty. -O2/-O1 gates stay in `make all`/CI; this loop
+# is the fast -O0 answer, never a shipped-mode figure.
+C_FAST_TEST ?= tests/test_unshare.py
+C_FAST_FLAGS ?= -k compiler_exit_125_preserved
+c-fast:
+	@$(MAKE) --no-print-directory c-unoptimized-check
+	@set -eu; \
+	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
+	    && pkg-config --exists json-c; then \
+	  tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	    -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	    -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE \
+	    LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
+	    cc -O0 -U_FORTIFY_SOURCE -std=c11 -Wall -Wextra -Werror \
+	    -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. \
+	    src/rebrew/compiler/unshare_runner.c -o "$$tmp/runner" \
+	    $$(pkg-config --cflags --libs json-c); \
+	  out=$$("$$tmp/runner" 2>&1) && rc=0 || rc=$$?; \
+	  printf '%s\n' "$$out"; \
+	  [ "$$rc" -eq 125 ] || { echo "ERROR: -O0 helper usage run exited $$rc, want 125" >&2; exit 1; }; \
+	  case "$$out" in *"usage: rebrew-unshare"*) ;; *) echo "ERROR: -O0 helper usage run did not print usage" >&2; exit 1 ;; esac; \
+	else \
+	  echo "SKIPPED-c-fast-link: cc/pkg-config/json-c not available; -O0 link smoke skipped (see warn-unshare-build; CI installs them)"; \
+	fi
+	@$(MAKE) --no-print-directory test-one T="$(C_FAST_TEST)" FLAGS="$(C_FAST_FLAGS)"
+
 c-unoptimized-check:
 	@set -eu; \
 	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \

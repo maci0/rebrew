@@ -5867,6 +5867,25 @@ unshare() {
             for name in shipped:
                 assert name not in recipe, f"{name} hard-coded in {target}"
 
+    def test_c_fast_edit_loop_is_wired_unoptimized(self) -> None:
+        # The edit loop for shipped C is ``make c-fast``: -O0 compile of
+        # every shipped source (recipe reused from c-unoptimized-check),
+        # one -O0 link+usage smoke in a temp dir, one named test. It
+        # must stay discoverable (help line + .PHONY) and install
+        # nothing: no cp into the tree, no -O2/-O1, no helper-cache path.
+        text = MAKEFILE.read_text(encoding="utf-8")
+        phony = text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
+        assert "c-fast" in phony
+        assert "make c-fast" in text.split("\nhelp:", 1)[1].split("\n\n", 1)[0]
+        recipe = text.split("\nc-fast:", 1)[1].split("\nc-unoptimized-check:", 1)[0]
+        assert "c-unoptimized-check" in recipe
+        assert "test-one" in recipe
+        assert "cc -O0" in recipe
+        assert "mktemp -d" in recipe
+        assert " -O1" not in recipe and " -O2" not in recipe, recipe
+        assert "cp " not in recipe and "install " not in recipe, recipe
+        assert "compiler/cache" not in recipe
+
     def test_c_unoptimized_check_runs_in_the_lint_job(self) -> None:
         """The -O0 gate must run in CI, not only under local `make all`.
 
@@ -7330,6 +7349,11 @@ class TestBenchBuildModeGate:
     _TIMED = re.compile(
         r"(?:^|[\s`;(]|command\s+)(?:\\?time(?:\s+-p)?\s+|/usr/bin/time(?:\s+-p)?\s+)"
         r"|\bperf\s+(?:stat|record)\b|\bhyperfine\b|-ftime-(?:report|trace)"
+        # ``sh -c 'time cc …'`` runs the timed command inside a nested
+        # shell: the quote before ``time`` is no command boundary the
+        # shape above accepts, so the nested figure read clean. A
+        # quote before the keyword opens that nested command.
+        r"|(?:^|[\s`;(]|command\s+|['\"])(?:\\?time(?:\s+-p)?\s+|/usr/bin/time(?:\s+-p)?\s+)"
     )
     # MSVC optimization tokens: the last one on the command wins, and
     # whole-program optimization (``/GL``) or embedded debug info
@@ -7544,7 +7568,32 @@ class TestBenchBuildModeGate:
                 continue
             figure = self._FIGURE.search(line)
             if figure is None:
-                continue
+                # A timed plain unix-cc compile names no figure token
+                # (``time cc -O0 foo.c``) and no shipped-helper name:
+                # the timed-cc scan above classified only lines whose
+                # ``_cl`` was set (an MSVC ``cl`` match on the line),
+                # so a plain timed wrong-mode compile read clean and
+                # its cost could stand in for the shipped ``-O2``
+                # build. Treat any timed cc/gcc/clang line naming a C
+                # source as a figure, then classify it below.
+                if (
+                    self._TIMED.search(line) is not None
+                    and re.search(
+                        r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b)",
+                        line,
+                    )
+                    is not None
+                    and re.search(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)", line) is not None
+                ):
+                    figure = re.search(r"\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b", line)
+                    if figure is None:
+                        figure = re.search(
+                            r"\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b", line
+                        )
+                    if figure is None:
+                        continue
+                else:
+                    continue
             # Wrong-mode C compile carrying a figure: a timed
             # ``cc -O0``/``-Os``/``-O1`` (or bare ``cc``, which defaults
             # to ``-O0``) over ``unshare_runner`` / the unoptimized gates
@@ -8312,6 +8361,39 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 3, offenders
+
+    def test_offenders_catch_timed_plain_cc_wrong_mode(self, tmp_path: Path) -> None:
+        # A timed plain unix-cc compile names no figure token and no
+        # shipped-helper name: ``time cc -O0 foo.c`` priced a build
+        # nobody ships (default ``-O0``, shipped ``-O2``) while the
+        # scan anchored only on MSVC ``cl`` lines and the helper name,
+        # so its cost could stand in for shipped-mode compile cost.
+        # The last ``-O`` token decides; missing, sanitizer, debug-info
+        # and LTO spellings fail; a nested-shell ``time`` counts; an
+        # untimed compile and prose stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time cc -O0 -c foo.c\n"
+            "time cc -c foo.c\n"
+            "time gcc -Os -c foo.c\n"
+            "time clang -O1 -c foo.c\n"
+            "time g++ -O0 -c foo.cpp\n"
+            "time $(CC) -O0 -c foo.c\n"
+            "perf stat -e instructions:u -- cc -O0 -c foo.c\n"
+            "hyperfine 'cc -O3 -c foo.c'\n"
+            "time cc -O2 -fsanitize=address -c foo.c\n"
+            "time cc -O2 -g -c foo.c\n"
+            "time cc -O2 -flto -c foo.c\n"
+            "time cc -O2 -O0 -c foo.c\n"
+            "sh -c 'time cc -O0 -c foo.c'\n"
+            "time cc -O2 -c foo.c\n"
+            "time cc -O0 -O2 -c foo.c\n"
+            "cc -O0 -c foo.c\n"
+            "It takes time to compile foo.c at -O0.\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 13, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
