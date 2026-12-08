@@ -1530,7 +1530,11 @@ def _descriptor_progress() -> Callable[[int, int], None] | None:
     if value is None:
         return None
     try:
-        fd = int(value)
+        # Strict decimal, like the cfg-effective validator: bare int()
+        # reads "1_0"/non-ASCII digits as a descriptor nobody named.
+        from rebrew.utils import parse_decimal_int
+
+        fd = parse_decimal_int(value)
         os.fstat(fd)
     except ValueError, OverflowError, OSError:
         error_exit(f"{DISPATCH_PROGRESS_FD_ENV} must name an open file descriptor, got {value!r}")

@@ -1416,8 +1416,18 @@ class OpsHandler(BaseHTTPRequestHandler):
         try:
             if not lengths:
                 raise ValueError
-            length = int(lengths[0])
-            if any(int(value) != length for value in lengths[1:]) or length < 0:
+            # Strict decimal digits only: bare int() reads "1_0", "+10",
+            # or non-ASCII digits as the same length, so a smuggled
+            # duplicate spelling varied the body bound while comparing
+            # equal. HTTP field values arrive stripped of OWS already.
+            parsed_lengths: list[int] = []
+            for raw_length in lengths:
+                text = raw_length.strip()
+                if not text or not text.isascii() or not text.isdigit():
+                    raise ValueError
+                parsed_lengths.append(int(text))
+            length = parsed_lengths[0]
+            if any(value != length for value in parsed_lengths[1:]) or length < 0:
                 raise ValueError
         except ValueError, IndexError:
             self._refuse(INVALID_REQUEST, "Content-Length is required", 411)

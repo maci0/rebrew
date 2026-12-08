@@ -6915,8 +6915,19 @@ class TestHttpTransport:
             (["2", "2"], 400),
             (["2", "5"], 411),
             (["x"], 411),
+            (["1_0"], 411),
+            (["+2"], 411),
+            (["2", "١٢"], 411),
         ],
-        ids=["negative", "identical-duplicate", "differing-duplicate", "non-numeric"],
+        ids=[
+            "negative",
+            "identical-duplicate",
+            "differing-duplicate",
+            "non-numeric",
+            "underscore",
+            "signed",
+            "non-ascii-duplicate",
+        ],
     )
     def test_malformed_content_length_is_refused_before_reading_body(
         self, slot_free_server: tuple[int, Path], lengths: list[str], expected: int
