@@ -31,7 +31,9 @@
 				"noNonoctalDecimalEscape": "error",
 				"noVoidElementsWithChildren": "error",
 				"noSelfAssign": "error",
-				"useExhaustiveDependencies": "error"
+				"useExhaustiveDependencies": "error",
+				"useUniqueElementIds": "error",
+				"noUnusedLabels": "error"
 			},
 			"complexity": {
 				"useOptionalChain": "error",
@@ -103,7 +105,8 @@
 				"useExponentiationOperator": "error",
 				"noInferrableTypes": "error",
 				"useExportType": "error",
-				"useShorthandFunctionType": "error"
+				"useShorthandFunctionType": "error",
+				"noDescendingSpecificity": "error"
 			},
 			"suspicious": {
 				"noVar": "error",

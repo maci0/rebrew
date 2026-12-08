@@ -367,6 +367,13 @@ select = [
     # manual dict-copy loop are real-defect gates; S603/S607/S404 still
     # fire on the project's subprocess call sites and stay off.
     "S604", "S611", "S612", "PERF402",
+    # Tree-clean under the project config (verified with
+    # `ruff check --select S310,S608,S307,RET503 .`): url-open without
+    # allowlist validation, SQL string built by formatting, eval on
+    # untrusted input, and implicit None return are real-defect gates;
+    # S603/S607/S404 still fire on the project's subprocess call sites
+    # and stay off.
+    "S310", "S608", "S307", "RET503",
 ]
 # E501: formatter owns wrapping (line-length=100).  B008: Typer Option/Argument
 # defaults are intentional function calls in signatures.
