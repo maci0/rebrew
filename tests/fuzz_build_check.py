@@ -21,13 +21,10 @@ codemodel-v2-1.json,target-1.json,flags.make}.
 
 from __future__ import annotations
 
-import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-import atheris  # type: ignore[import-untyped]
+from fuzz_harness import run_main
 
 from rebrew.buildsys.check import (
     parse_cmake_file_api,
@@ -90,5 +87,4 @@ def TestOneInput(data: bytes) -> None:
 
 
 if __name__ == "__main__":
-    atheris.Setup(sys.argv, TestOneInput)
-    atheris.Fuzz()
+    run_main(TestOneInput)

@@ -15,13 +15,10 @@ shapes, never production traffic).
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-import atheris  # type: ignore[import-untyped]
+from fuzz_harness import run_main
 
 from rebrew.formats.archives import parse_archive, stock_lib_valid
 from rebrew.formats.binary_loader import object_arch
@@ -84,5 +81,4 @@ def TestOneInput(data: bytes) -> None:
 
 
 if __name__ == "__main__":
-    atheris.Setup(sys.argv, TestOneInput)
-    atheris.Fuzz()
+    run_main(TestOneInput)

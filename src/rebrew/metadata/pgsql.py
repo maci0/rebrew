@@ -436,12 +436,10 @@ class PgsqlStore:
         except Exception as exc:
             raise MetadataStorageError("unsupported PostgreSQL metadata schema") from exc
         _ensure_prefix_index(connection)
-        try:
-            cache = getattr(connection, "_rebrew_present_cache", None)
-            if isinstance(cache, dict):
+        cache = getattr(connection, "_rebrew_present_cache", None)
+        if isinstance(cache, dict):
+            with contextlib.suppress(AttributeError, TypeError):
                 cache.pop(id(connection), None)
-        except AttributeError, TypeError:
-            pass
 
     def _row(self) -> tuple[str, int] | None:
         with self._connection() as connection:
@@ -649,12 +647,10 @@ class PgsqlStore:
                     for ddl in _TAIL_INDEX_DDLS:
                         connection.execute(ddl)
                     # Clear any connection-local schema validation after DDL.
-                    try:
-                        cache = getattr(connection, "_rebrew_present_cache", None)
-                        if isinstance(cache, dict):
+                    cache = getattr(connection, "_rebrew_present_cache", None)
+                    if isinstance(cache, dict):
+                        with contextlib.suppress(AttributeError, TypeError):
                             cache.pop(id(connection), None)
-                    except AttributeError, TypeError:
-                        pass
                 lock = int.from_bytes(
                     hashlib.sha256(self.project.encode("utf-8")).digest()[:8], "big", signed=True
                 )

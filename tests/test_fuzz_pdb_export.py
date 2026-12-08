@@ -12,11 +12,10 @@ type sizes, deterministic re-parse) execute over generated inputs.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fuzz_harness import load_run_one_input
 from fuzz_seeds import run_seed_corpus
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -24,19 +23,7 @@ from hypothesis import strategies as st
 if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
     from fuzz_pdb_export import run_one_input as _run_one_input
 else:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    _spec = importlib.util.spec_from_file_location(
-        "fuzz_pdb_export", Path(__file__).with_name("fuzz_pdb_export.py")
-    )
-    assert _spec is not None and _spec.loader is not None
-    _fuzz_module = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(_fuzz_module)
-    _run_one_input = _fuzz_module.run_one_input
-
-
-def _drive(data: bytes) -> None:
-    """Drive the shared harness body (typed for mypy, plain at runtime)."""
-    _run_one_input(data)
+    _run_one_input = load_run_one_input("fuzz_pdb_export")
 
 
 _SEEDS = tuple(sorted((Path(__file__).parent / "fixtures" / "pdb_export").glob("*")))
@@ -95,23 +82,23 @@ def _type_spellings(draw: st.DrawFn) -> bytes:
 @given(_mutated_images())
 def test_generated_images(data: bytes) -> None:  # type: ignore[misc]
     """Mutated seeds: hostile records read as ``none`` or a bounded identity."""
-    _drive(data)
+    _run_one_input(data)
 
 
 @settings(max_examples=100, deadline=None)
 @given(_type_spellings())
 def test_generated_type_spellings(data: bytes) -> None:  # type: ignore[misc]
     """Generated spellings: untyped or 32-bit-bounded, never raising."""
-    _drive(data)
+    _run_one_input(data)
 
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(max_size=1024))
 def test_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes: both surfaces hold their invariants."""
-    _drive(data)
+    _run_one_input(data)
 
 
 def test_seed_corpus_passes() -> None:
     """Every committed seed runs clean through the harness."""
-    run_seed_corpus("pdb_export", _drive, glob="*", prefix=b"\x00")
+    run_seed_corpus("pdb_export", _run_one_input, glob="*", prefix=b"\x00")

@@ -33,28 +33,12 @@ PE32, ELF32 x86/MIPS/ARM, NE and plain MZ never production traffic).
 
 from __future__ import annotations
 
-import sys
 import tempfile
 import warnings
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-try:
-    import atheris  # type: ignore[import-untyped]
-except ImportError:  # Hypothesis twin import in a fuzz-less env (bare pytest)
-
-    class _MissingAtheris:
-        @staticmethod
-        def Setup(*_args: object) -> None:
-            raise ImportError("atheris is required to fuzz; install --group fuzz")
-
-        @staticmethod
-        def Fuzz() -> None:
-            raise ImportError("atheris is required to fuzz; install --group fuzz")
-
-    atheris = _MissingAtheris()
+from fuzz_harness import run_main
 
 from rebrew.formats.binary_loader import (
     UnsupportedBinaryFormat,
@@ -258,5 +242,4 @@ def TestOneInput(data: bytes) -> None:
 
 
 if __name__ == "__main__":
-    atheris.Setup(sys.argv, TestOneInput)
-    atheris.Fuzz()
+    run_main(TestOneInput)

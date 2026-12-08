@@ -12,30 +12,17 @@ clipped to the buffer) execute over generated inputs.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fuzz_harness import load_run_one_input
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
     from fuzz_residue import run_one_input as _run_one_input
 else:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    _spec = importlib.util.spec_from_file_location(
-        "fuzz_residue", Path(__file__).with_name("fuzz_residue.py")
-    )
-    assert _spec is not None and _spec.loader is not None
-    _fuzz_module = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(_fuzz_module)
-    _run_one_input = _fuzz_module.run_one_input
-
-
-def _drive(data: bytes) -> None:
-    """Drive the shared harness body (typed for mypy, plain at runtime)."""
-    _run_one_input(data)
+    _run_one_input = load_run_one_input("fuzz_residue")
 
 
 _FIXTURES = Path(__file__).parent / "fixtures" / "residue"
@@ -85,28 +72,28 @@ def _mutated_selectors(draw: st.DrawFn) -> bytes:
 @given(_mutated_pairs())
 def test_generated_pairs(data: bytes) -> None:  # type: ignore[misc]
     """Mutated pairs: ``ResidueError`` only, accepted reports tile exactly."""
-    _drive(data)
+    _run_one_input(data)
 
 
 @settings(max_examples=50, deadline=None)
 @given(_mutated_selectors())
 def test_generated_selectors(data: bytes) -> None:  # type: ignore[misc]
     """Mutated baselines/sections: documented errors, clipped extents."""
-    _drive(data)
+    _run_one_input(data)
 
 
 @settings(max_examples=50, deadline=None)
 @given(st.binary(max_size=1024))
 def test_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes: never raise beyond ``ResidueError``/decode paths."""
-    _drive(data)
+    _run_one_input(data)
 
 
 def test_seed_corpus_passes() -> None:
     """Every committed seed runs clean through the harness (each view)."""
     for seed in _SEEDS:
         assert seed, "residue seed corpus must not be empty"
-    _drive(b"".join(_SEEDS))
-    _drive(b"B" + _BASELINE)
-    _drive(b"S" + _SEEDS[0])
-    _drive(b"S" + _SEEDS[1])
+    _run_one_input(b"".join(_SEEDS))
+    _run_one_input(b"B" + _BASELINE)
+    _run_one_input(b"S" + _SEEDS[0])
+    _run_one_input(b"S" + _SEEDS[1])

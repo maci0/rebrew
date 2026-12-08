@@ -27,14 +27,10 @@ from __future__ import annotations
 
 import base64
 import json
-import sys
 from dataclasses import fields, is_dataclass
-from pathlib import Path
 from typing import Any, cast
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-import atheris  # type: ignore[import-untyped]
+from fuzz_harness import run_main
 
 from rebrew.ops import OPS, OpsError, WorkerConfig, dispatch, parse_request
 from rebrew.ops.named_snapshot import unique_json_object
@@ -131,5 +127,4 @@ def TestOneInput(data: bytes) -> None:
 
 
 if __name__ == "__main__":
-    atheris.Setup(sys.argv, TestOneInput)
-    atheris.Fuzz()
+    run_main(TestOneInput)

@@ -1,0 +1,69 @@
+"""Bootstrap shared by the Atheris harnesses and their Hypothesis twins.
+
+Importing this module puts ``src/`` and ``tests/`` on ``sys.path`` (script
+runs of ``tests/fuzz_*.py`` have neither) and binds ``atheris`` to the real
+module or to a shim whose entry points refuse: the Hypothesis twins load
+harnesses by file location in a fuzz-less env, where the coverage-guided
+entry point must stay unavailable rather than silently pass.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+lazy from collections.abc import Callable
+
+_HERE = Path(__file__).resolve().parent
+_ROOT = _HERE.parent
+for _rel in ("src", "tests"):
+    _entry = str(_ROOT / _rel)
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
+
+if TYPE_CHECKING:  # avoid importing atheris in the ordinary pytest run
+    import atheris as _atheris  # type: ignore[import-untyped]
+else:
+    try:
+        import atheris as _atheris  # type: ignore[import-untyped]
+    except ImportError:
+
+        class _MissingAtheris:
+            @staticmethod
+            def Setup(*_args: object) -> None:
+                raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+            @staticmethod
+            def Fuzz() -> None:
+                raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+        _atheris = _MissingAtheris()  # type: ignore[assignment]
+
+
+def run_main(test_one_input: Callable[[bytes], None]) -> None:
+    """Coverage-guided entry point: ``atheris.Setup`` + ``Fuzz``."""
+    _atheris.Setup(sys.argv, test_one_input)
+    _atheris.Fuzz()
+
+
+def load_harness(stem: str) -> Any:
+    """Load ``tests/<stem>.py`` by file location; return its module.
+
+    The twins execute the harness as a module so its top-level
+    ``atheris`` binds the missing-shim, never a real atheris import in
+    the ordinary pytest run.
+    """
+    spec = importlib.util.spec_from_file_location(stem, _HERE / f"{stem}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_run_one_input(stem: str) -> Callable[[bytes], None]:
+    """The harness body ``run_one_input`` the Hypothesis twins drive."""
+    return load_harness(stem).run_one_input  # type: ignore[no-any-return]
+
+
+atheris = _atheris
