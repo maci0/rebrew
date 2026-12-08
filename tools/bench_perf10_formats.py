@@ -41,6 +41,8 @@ lazy from typing import Any
 # invocation); pytest and ``python -m`` already put it there.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SEED = 20261029
 _SAMPLES = 9
@@ -231,9 +233,9 @@ def _measure(
             if reset is not None:
                 reset()
             w0 = time.perf_counter_ns()
-            c0 = time.process_time_ns()
+            c0 = _cpu_total_ns()
             fn()
-            sample_cpu += (time.process_time_ns() - c0) / 1e9
+            sample_cpu += (_cpu_total_ns() - c0) / 1e9
             sample_wall += (time.perf_counter_ns() - w0) / 1e9
         cpu.append(sample_cpu)
         wall.append(sample_wall)
@@ -248,6 +250,7 @@ def _measure(
         or wall_median <= 0
         or not all(math.isfinite(s) and s > 0 for s in cpu)
         or not all(math.isfinite(s) and s > 0 for s in wall)
+        or not _cpu_wall_paired(cpu, wall)
     ):
         raise RuntimeError(
             f"non-positive or non-finite timed median (cpu={cpu_median!r}, wall={wall_median!r}); "

@@ -40,6 +40,8 @@ lazy from typing import Any
 # invocation); pytest and ``python -m`` already put it there.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired
+
 # One BLAS thread: process_time sums every thread's CPU, and spinning workers
 # on a loaded host inflate it.  Set before numpy is first imported.
 for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
@@ -319,12 +321,12 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
     wall: list[int] = []
     timed_results: list[Any] = []
     for _ in range(SAMPLES):
-        c0, w0 = time.process_time_ns(), time.perf_counter_ns()
+        c0, w0 = _cpu_total_ns(), time.perf_counter_ns()
         # Sink raw only: canonicalizing inside the window charged harness
         # json/sha256 over up to 1.5M pairs to the timed sample, so a
         # kernel regression sank under digest speed. Digest check after.
         timed_results.append(run())
-        c1, w1 = time.process_time_ns(), time.perf_counter_ns()
+        c1, w1 = _cpu_total_ns(), time.perf_counter_ns()
         cpu.append(c1 - c0)
         wall.append(w1 - w0)
     assert len(timed_results) == SAMPLES, f"{wl['name']}: every timed run must produce output"
@@ -349,6 +351,7 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
         or not all(s > 0 for s in wall)
         or cpu_median != statistics.median(cpu)
         or wall_median != statistics.median(wall)
+        or not _cpu_wall_paired([s / 1e9 for s in cpu], [s / 1e9 for s in wall])
     ):
         raise RuntimeError(
             f"{wl['name']}: non-positive CPU/wall median (cpu={cpu_median!r}, wall={wall_median!r}); "

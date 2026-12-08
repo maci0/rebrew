@@ -25,6 +25,61 @@ class TestMeasurement:
         assert result["cpu_seconds"] == 20 / 1e9
         assert result["wall_seconds"] == 2000 / 1e9
 
+    def test_measure_counts_reaped_child_cpu(self) -> None:
+        # Work handed to a child process is invisible to
+        # process_time_ns alone: the child burned ~150ms CPU while
+        # the parent read ~0 (reproduced). The primary clock must
+        # include reaped-child CPU or off-process work reads as a
+        # speedup; the wall veto alone cannot see CPU-vs-CPU moves.
+        import subprocess
+        import sys
+
+        child = "import time; t=time.process_time()\nwhile time.process_time()-t<0.15: pass"
+        result = bench.measure(
+            lambda: subprocess.run([sys.executable, "-c", child], check=True, capture_output=True),
+            repeat=3,
+        )
+        assert result["cpu_seconds"] > 0.1
+        assert result["cpu_seconds"] <= result["wall_seconds"] * 1.01 + 0.001
+
+    def test_wall_below_cpu_pair_is_refused(self) -> None:
+        # wall < cpu (outside read-order jitter) describes no physical
+        # run on a single-thread budget: a speedup over such pairs
+        # must fail closed, and validators must refuse the baseline.
+        import platform as _platform
+
+        tight_old = [0.99, 1.0, 1.01]
+        tight_new = [0.495, 0.5, 0.505]
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight_old,
+                0.5,
+                tight_new,
+                old_wall_median=0.5,
+                old_wall_samples=[0.49, 0.5, 0.51],
+                new_wall_median=0.6,
+                new_wall_samples=[0.59, 0.6, 0.61],
+            )
+            == "inconclusive"
+        )
+        assert bench._cpu_wall_paired([1.0, 1.0, 1.0], [1.0, 1.0, 1.0])
+        assert not bench._cpu_wall_paired([2.0, 2.0, 2.0], [1.0, 1.0, 1.0])
+        with pytest.raises(ValueError, match="wall < cpu"):
+            bench.validate_compare_baseline(
+                {
+                    "benchmark_sha256": "fp",
+                    "build_mode": bench.BUILD_MODE,
+                    "native_threads": 1,
+                    "platform": _platform.platform(),
+                    "python": sys.version,
+                    "workloads": {"unit": {}},
+                },
+                fingerprint="fp",
+                workload_names=("unit",),
+                rows={"unit": (2.0, [1.9, 2.0, 2.1], 1.0, [0.9, 1.0, 1.1])},
+            )
+
     def test_measure_refuses_negative_median(self, monkeypatch: pytest.MonkeyPatch) -> None:
         cpu = iter([100, 0])
         wall = iter([0, 10])
@@ -954,6 +1009,9 @@ class TestCompareVerdict:
             == "inconclusive"
         )
         # A wall shift inside either wall spread vetoes nothing.
+        # Wall samples must pair physically with the CPU samples
+        # (wall >= cpu per pair, within read-order jitter); the wide
+        # spreads below keep that pairing while shifting +20%.
         assert (
             bench.compare_verdict(
                 1.0,
@@ -961,9 +1019,9 @@ class TestCompareVerdict:
                 0.5,
                 [0.495, 0.5, 0.505],
                 old_wall_median=1.0,
-                old_wall_samples=[0.5, 1.0, 1.5],
+                old_wall_samples=[1.0, 1.0, 1.5],
                 new_wall_median=1.2,
-                new_wall_samples=[0.6, 1.2, 1.8],
+                new_wall_samples=[1.2, 1.2, 1.8],
             )
             == "speedup"
         )

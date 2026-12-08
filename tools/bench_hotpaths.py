@@ -167,6 +167,13 @@ def compare_verdict(
         new_wall_median, new_wall_samples
     ):
         return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
+    # A pair with wall < cpu describes no physical run on this
+    # single-thread budget: refuse the veto's inputs and fail a
+    # would-be speedup closed rather than crediting impossible pairs.
+    if not _cpu_wall_paired(old_samples, old_wall_samples) or not _cpu_wall_paired(
+        new_samples, new_wall_samples
+    ):
+        return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
     if cpu_verdict == "regression":
         return "regression"
     wall_shift = (new_wall_median - old_wall_median) / old_wall_median
@@ -198,6 +205,57 @@ def compare_exit_code(verdicts: Any) -> int:
     return 1 if any(v == "regression" for v in verdict_list) else 0
 
 
+def _cpu_total_ns() -> int:
+    """Process CPU plus reaped-child CPU, in ns.
+
+    ``time.process_time_ns`` omits child processes: work handed to a
+    subprocess or compiler driver reads near zero on the primary clock
+    while its wall time stays, so moving work off-process read as a
+    speedup. ``RUSAGE_CHILDREN`` charges children this process has
+    waited for (``subprocess.run`` does), summed beside the self count.
+    On platforms without ``resource`` the self count alone is used:
+    callers must not claim child work was counted there.
+    """
+    total = time.process_time_ns()
+    try:
+        import resource
+
+        children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    except ImportError, OSError, ValueError, AttributeError:
+        return total
+    return total + int((children.ru_utime + children.ru_stime) * 1e9)
+
+
+def _cpu_wall_paired(cpu_samples: Any, wall_samples: Any) -> bool:
+    """True when every paired sample pair is physical: 0 < cpu <= wall (+jitter).
+
+    CPU time summed over threads cannot exceed wall time on a
+    single-thread budget, and no pair can be negative. A hand-edited
+    or truncated report pairing a CPU sample with a smaller wall
+    sample describes no run that happened; verdicts over it decide
+    nothing. Tolerance is read-order jitter only: the CPU total is
+    read after the wall start and the wall end after the CPU end, so
+    a genuine single-threaded pair can exceed wall by microseconds
+    (measured 60us on a 160ms child run). 1ms + 1% absorbs that and
+    rusage quantization without admitting a paired sample whose wall
+    is a different run's (those differ by far more than 1%).
+    """
+    if not isinstance(cpu_samples, list) or not isinstance(wall_samples, list):
+        return False
+    if len(cpu_samples) != len(wall_samples):
+        return False
+    return all(
+        isinstance(c, int | float)
+        and not isinstance(c, bool)
+        and isinstance(w, int | float)
+        and not isinstance(w, bool)
+        and math.isfinite(c)
+        and math.isfinite(w)
+        and 0 < c <= w * 1.01 + 0.001
+        for c, w in zip(cpu_samples, wall_samples, strict=True)
+    )
+
+
 def measure(
     fn: Callable[[], Any],
     repeat: int = 7,
@@ -216,9 +274,9 @@ def measure(
         if reset is not None:
             reset()
         w0 = time.perf_counter_ns()
-        c0 = time.process_time_ns()
+        c0 = _cpu_total_ns()
         fn()
-        cpu.append((time.process_time_ns() - c0) / 1e9)
+        cpu.append((_cpu_total_ns() - c0) / 1e9)
         wall.append((time.perf_counter_ns() - w0) / 1e9)
     cpu_median = statistics.median(cpu)
     wall_median = statistics.median(wall)
@@ -229,6 +287,7 @@ def measure(
         or wall_median <= 0
         or not all(math.isfinite(s) and s > 0 for s in cpu)
         or not all(math.isfinite(s) and s > 0 for s in wall)
+        or not _cpu_wall_paired(cpu, wall)
     ):
         raise RuntimeError(
             f"non-positive or non-finite timed median (cpu={cpu_median!r}, wall={wall_median!r}); "
@@ -1463,10 +1522,10 @@ def validate_current_rows(
         if (
             isinstance(cpu_samples, list)
             and isinstance(wall_samples, list)
-            and len(cpu_samples) != len(wall_samples)
+            and not _cpu_wall_paired(cpu_samples, wall_samples)
         ):
             raise ValueError(
-                f"{name}: cpu/wall sample counts differ"
+                f"{name}: cpu/wall sample counts differ or wall < cpu"
                 f" ({len(cpu_samples)} != {len(wall_samples)});"
                 " refusing to report a rate"
             )
@@ -1606,10 +1665,10 @@ def validate_compare_baseline(
         if (
             isinstance(cpu_samples, list)
             and isinstance(wall_samples, list)
-            and len(cpu_samples) != len(wall_samples)
+            and not _cpu_wall_paired(cpu_samples, wall_samples)
         ):
             raise ValueError(
-                f"{name}: baseline CPU/wall sample counts differ"
+                f"{name}: baseline CPU/wall sample counts differ or wall < cpu"
                 f" ({len(cpu_samples)} != {len(wall_samples)});"
                 " refusing to compare against an unverifiable baseline"
             )
@@ -1800,9 +1859,9 @@ def main() -> int:
                     f"{name}: baseline wall carries too few samples "
                     f"({len(wall_samples)} < {MIN_COMPARE_SAMPLES}); re-measure the baseline"
                 )
-            if len(samples) != len(wall_samples):
+            if len(samples) != len(wall_samples) or not _cpu_wall_paired(samples, wall_samples):
                 parser.error(
-                    f"{name}: baseline CPU/wall sample counts differ "
+                    f"{name}: baseline CPU/wall sample counts differ or wall < cpu "
                     f"({len(samples)} != {len(wall_samples)})"
                 )
     revision = subprocess.run(
@@ -1866,9 +1925,13 @@ def main() -> int:
                 )
         _cpu_n = row.get("cpu_samples")
         _wall_n = row.get("wall_samples")
-        if isinstance(_cpu_n, list) and isinstance(_wall_n, list) and len(_cpu_n) != len(_wall_n):
+        if (
+            isinstance(_cpu_n, list)
+            and isinstance(_wall_n, list)
+            and not _cpu_wall_paired(_cpu_n, _wall_n)
+        ):
             parser.error(
-                f"{name}: CPU/wall sample counts differ "
+                f"{name}: CPU/wall sample counts differ or wall < cpu "
                 f"({len(_cpu_n)} != {len(_wall_n)}); refusing to report a rate"
             )
         for clock, samples_key in (
