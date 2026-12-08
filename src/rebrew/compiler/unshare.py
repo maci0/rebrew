@@ -272,6 +272,7 @@ def _helper(root: Path) -> Path:
                 "TZ": "UTC",
                 "LC_ALL": "C",
                 "ZERO_AR_DATE": "1",
+                "BUILD_PATH_PREFIX_MAP": str(Path.cwd()) + "=.",
             }
         )
         # ``-D_FORTIFY_SOURCE=2`` needs ``-O``: glibc turns fortify without
@@ -299,6 +300,8 @@ def _helper(root: Path) -> Path:
                 "-ffile-prefix-map=" + str(Path.cwd()) + "=.",
                 "-fdebug-prefix-map=" + str(_SOURCE.parent) + "=.",
                 "-fdebug-prefix-map=" + str(Path.cwd()) + "=.",
+                "-fmacro-prefix-map=" + str(_SOURCE.parent) + "=.",
+                "-fmacro-prefix-map=" + str(Path.cwd()) + "=.",
                 "-fno-ident",
                 "-Wdate-time",
                 # The binary carries no build-id: a GNU build-id is a hash of

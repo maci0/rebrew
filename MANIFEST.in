@@ -29,6 +29,17 @@ prune src/rebrew.egg-info
 # [project] license-files.
 include CHANGELOG.md
 include SECURITY.md
+# Build-environment record: dist/rebrew.buildinfo hashes uv.lock and
+# build-constraints.txt and names the interpreter/Rust pins, but none of
+# the four shipped in the sdist, so a consumer holding only the release
+# artifacts could not recompute those lines or attempt a faithful rebuild
+# from the sdist alone.  Carrying them makes the sdist self-describing;
+# pip still resolves ranges from pyproject.toml (the lock is an audit and
+# rebuild input, not a pip input), so this changes no install behavior.
+include uv.lock
+include build-constraints.txt
+include .python-version
+include rust-toolchain.toml
 global-exclude *.py[cod]
 global-exclude __pycache__
 global-exclude .coverage

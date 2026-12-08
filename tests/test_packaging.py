@@ -2060,6 +2060,17 @@ class TestSdistManifest:
         assert "global-exclude .env.*" in text
         for doc in ("CHANGELOG.md", "SECURITY.md"):
             assert f"include {doc}" in text, doc
+        # Build-environment record: buildinfo hashes uv.lock and
+        # build-constraints.txt; the sdist must carry them (and the
+        # interpreter/Rust pins buildinfo names) so the hashes are
+        # recomputable from the release artifacts alone.
+        for record in (
+            "uv.lock",
+            "build-constraints.txt",
+            ".python-version",
+            "rust-toolchain.toml",
+        ):
+            assert f"include {record}" in text, record
 
     def test_built_sdist_omits_dev_trees_and_egg_info_residue(
         self, tmp_path: Path, uv_cache_dir: str
@@ -2126,6 +2137,25 @@ class TestSdistManifest:
         assert any(n.endswith("/NOTICE") for n in names)
         assert any(n.endswith("/CHANGELOG.md") for n in names)
         assert any(n.endswith("/SECURITY.md") for n in names)
+        # The build-environment record buildinfo hashes must ship in the
+        # sdist, byte-identical to the checkout files.
+        import hashlib
+
+        for record in (
+            "uv.lock",
+            "build-constraints.txt",
+            ".python-version",
+            "rust-toolchain.toml",
+        ):
+            member = next(n for n in names if n.endswith("/" + record))
+            with tarfile.open(sdist) as tf:
+                raw = tf.extractfile(member)
+                assert raw is not None
+                shipped = raw.read()
+            assert (
+                hashlib.sha256(shipped).hexdigest()
+                == hashlib.sha256((ROOT / record).read_bytes()).hexdigest()
+            ), record
         # Normalization must ensure all files have mode 0644 (no spurious executable bits).
         from tools.normalize_sdist import normalize
 

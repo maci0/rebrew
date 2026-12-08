@@ -594,7 +594,7 @@ warn-objconv:
 	@set -eu; \
 	if ! command -v objconv >/dev/null 2>&1 && [ ! -x tools/objconv/objconv ]; then \
 	  echo "SKIPPED-objconv: objconv not on PATH and no vendored tools/objconv/objconv (OMF-to-COFF tests skip; tests/test_parsers_relocs_full.py)"; \
-	  echo "Build it: clone github.com/gitGNU/objconv, then mkdir -p tools/objconv && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=\$$(git log -1 --pretty=%ct 2>/dev/null || echo 0) g++ -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection -ffile-prefix-map=\$$(pwd)=. -fdebug-prefix-map=\$$(pwd)=. -fno-ident -Wdate-time -Wl,--build-id=none <objconv-checkout>/src/objconv.cpp -o tools/objconv/objconv"; \
+	  echo "Build it: clone github.com/gitGNU/objconv, then mkdir -p tools/objconv && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=\$$(git log -1 --pretty=%ct 2>/dev/null || echo 0) g++ -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection -ffile-prefix-map=\$$(pwd)=. -fdebug-prefix-map=\$$(pwd)=. -fmacro-prefix-map=\$$(pwd)=. -fno-ident -Wdate-time -Wl,--build-id=none <objconv-checkout>/src/objconv.cpp -o tools/objconv/objconv"; \
 	  echo "Or install objconv on PATH. See CONTRIBUTING.md prerequisites."; \
 	fi
 
@@ -1122,10 +1122,10 @@ c-optimized-check:
 	    if [ "$$c_src" = "src/rebrew/compiler/unshare_runner.c" ]; then \
 	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
-	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
 	        cc -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
 	        -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
-	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. \
+	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. \
 	        -fno-ident -Wdate-time -Wl,--build-id=none -s -std=c11 \
 	        "$$c_src" -o "$$tmp/runner" \
 	        $$(pkg-config --cflags --libs json-c); \
@@ -1136,9 +1136,9 @@ c-optimized-check:
 	    else \
 	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
-	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
 	        cc -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection \
-	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. \
+	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. \
 	        -fno-ident -Wdate-time -std=c11 -c \
 	        "$$c_src" -o "$$tmp/$$(basename "$$c_src" .c).o" \
 	        $$(pkg-config --cflags json-c); \
@@ -1178,12 +1178,12 @@ c-sanitizer-check:
 	    if [ "$$c_src" = "src/rebrew/compiler/unshare_runner.c" ]; then \
 	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
-	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
 	        gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 \
 	        -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
 	        -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
 	        -fno-ident -Wdate-time -Wl,--build-id=none \
-	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. \
+	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. \
 	        "$$c_src" -o "$$tmp/runner" \
 	        $$(pkg-config --cflags --libs json-c); \
 	      out=$$(ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$$tmp/runner" 2>&1) \
@@ -1195,12 +1195,12 @@ c-sanitizer-check:
 	    else \
 	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
-	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
 	        gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 \
 	        -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
 	        -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
 	        -fno-ident -Wdate-time -Wl,--build-id=none \
-	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -c \
+	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. -c \
 	        "$$c_src" -o "$$tmp/$$(basename "$$c_src" .c).o" \
 	        $$(pkg-config --cflags json-c); \
 	    fi; \
