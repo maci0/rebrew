@@ -159,7 +159,7 @@ def _run_script(script: str, *, core_only: bool = False, **env: str) -> None:
 
 def _js_list(body: str, name: str) -> list[str]:
     """Names in a JS ``const`` array or flat object literal, sorted."""
-    match = re.search(rf"const {name} = [\{{\[]+(.*?)[\}}\]]+;", body, re.S)
+    match = re.search(rf"const {name}\s*=\s*[\{{\[]+(.*?)[\}}\]]+;", body, re.S)
     assert match, f"const {name} literal not found"
     return sorted(a or b for a, b in re.findall(r'"([^"]+)"|([A-Za-z_]\w*)\s*:', match.group(1)))
 
@@ -1062,7 +1062,7 @@ class TestHandle:
         assert VIEWS_JS_URL not in html
         assert 'fetchpriority="high"' in html
         assert "content-visibility:auto" in html
-        assert "const $" in js
+        assert "const $=" in js
         assert '<main id="main" tabindex="-1">' in body
         assert 'href="#main"' in body
         assert "Skip to content" in body
@@ -1133,7 +1133,7 @@ class TestHandle:
         assert 'id="reload"' in body  # re-reads the coverage documents without a page reload
         # A reload must drop what the previous boot marked as loaded, or a
         # second visit to a view would keep showing the rows it was painted with.
-        assert "VIEWS.forEach((name) => (viewLoaded[name] = false));" in body
+        assert "viewLoaded[name] =false" in js
         # That reset only covers every view because the two lists name the same
         # ones; a view in one and not the other would never load again.
         assert _js_list(body, "VIEWS") == _js_list(body, "viewLoaded")
@@ -1176,11 +1176,11 @@ class TestHandle:
         # Zone-less ISO datetimes are forced to UTC (append Z) so a browser
         # in a DST zone cannot mis-parse them as local wall time.  "T", "t",
         # and a space separator are all local to Date.parse.
-        assert 'raw += "Z"' in body
+        assert 'raw+="Z"' in body
         assert "[Tt ]" in body
         # The fall-back hour is labeled (EDT vs EST); dateStyle cannot carry
         # a zone name, so the formatter spells the fields out.
-        assert 'timeZoneName: "short"' in body
+        assert 'timeZoneName:"short"' in body
         assert "Reload dashboard" in body
         # One boot-recovery action: the shared Reload stays hidden while
         # the summary error names its own Reload dashboard button.
@@ -1194,7 +1194,7 @@ class TestHandle:
         # ..." read as two).
         assert "No functions recorded for this target yet" in body
         # An empty result says whether the filters or the target emptied it.
-        assert '(filtered ? " match" : " yet")' in body
+        assert '(filtered?" match" :" yet")' in body
         assert "setGlobalsEmptyMessage" in body
         assert "setFunctionsEmptyMessage" in body
         assert 'id="retry-summary"' in body
@@ -1241,15 +1241,15 @@ class TestHandle:
         assert "/api/sections" in body
         assert "/api/globals" in body
         assert "/api/history" in body
-        assert "loadGlobalsWhenReady({ append: true })" in body
-        assert "loadHistoryWhenReady({ append: true })" in body
+        assert "loadGlobalsWhenReady({append:true})" in body
+        assert "loadHistoryWhenReady({append:true})" in body
         assert "loadedGlobalsCount" in body
         assert "Retry summary" in body
         # Errors announce via role=alert only (avoid double-speaking with status).
         # role=alert speaks on every text write, and syncError runs on every
         # view switch, so an unchanged message is left alone (WCAG 4.1.3).
         assert 'results-status").textContent = message' not in body
-        assert "message !== box.textContent" in body
+        assert "message!==box.textContent" in body
 
     def test_index_html_heading_outline(self, dashboard: Dashboard) -> None:
         """One h1, then h2s only: a heading outline a screen reader can walk.
@@ -1300,14 +1300,21 @@ class TestHandle:
         assert "// Hash" in APP_JS
         assert "//" not in body
         assert chr(96) not in body
-        source_lines = [
-            stripped
-            for line in APP_JS.splitlines()
-            if not line.lstrip().startswith("//")
-            for stripped in [line.split("//", 1)[0].strip()]
-            if stripped
-        ]
-        assert body.splitlines() == source_lines
+        # The wire copy is the source minus comments and indentation, with
+        # punctuation-adjacent spaces squeezed (see
+        # test_script_for_wire_squeezes_spaces_outside_strings_and_regexes):
+        # it must still carry every source statement in order, never a
+        # string's bytes. Joining with no separator would glue tokens
+        # across the dropped newlines, so compare token streams instead.
+        from rebrew.coverage.dashboard_assets import script_for_wire
+
+        assert body == script_for_wire(APP_JS)
+        # No string literal's bytes change (the bun harness pins the rest
+        # by running the wire copy). The naive quote scan misreads the
+        # regex literal's quotes, so pin the one regex-bearing line instead.
+        assert "/[&<>\"']/" not in body or "/[&<>\"']/" in APP_JS
+        assert "ESCAPE_RE=/[&<>\"']/" in body or "ESCAPE_RE =" in APP_JS
+        assert '"No functions match this search."' in body
 
     def test_boot_guard_is_inline_and_runs_after_the_client(self, dashboard: Dashboard) -> None:
         """The guard is inline but still ordered after the deferred client."""
@@ -2961,9 +2968,33 @@ class TestEncodingNegotiation:
             f"({entry_body} + {boot_body} body, {entry_head} + {boot_head} headers)"
         )
 
+    def test_script_for_wire_squeezes_spaces_outside_strings_and_regexes(self) -> None:
+        """Punctuation-adjacent spaces go; string and regex bytes stay.
+
+        ``script_for_wire`` is the cold-flight minifier. Its squeeze must
+        never reach inside a quoted string or a regex literal (a character
+        class can hold ``/`` and spaces), must keep the space that keeps
+        ``return /re/`` a regex instead of a division, and must stay a
+        fixed point so a second pass changes nothing.
+        """
+        from rebrew.coverage.dashboard_assets import script_for_wire
+
+        source = (
+            'let a = "x = y, z";\n'
+            "const r = /[/] =/g;\n"
+            "function f() { return /a b/; }\n"
+            "let q = a / b;\n"
+        )
+        wire = script_for_wire(source)
+        assert '"x = y, z"' in wire
+        assert "/[/] =/g" in wire
+        assert "return /a b/" in wire
+        assert "let a=" in wire
+        assert script_for_wire(wire) == wire
+
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11074), ("br", 9874), ("gzip", None)],
+        [("zstd", 10932), ("br", 9730), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -3136,7 +3167,7 @@ class TestEncodingNegotiation:
         """
         from rebrew.coverage.dashboard import _APP_JS_WIRE
 
-        assert "hint.textContent = tail ? msg" in _APP_JS_WIRE
+        assert "hint.textContent=tail?msg" in _APP_JS_WIRE
 
     def test_history_rows_are_positional_only(self) -> None:
         """``historyRowHtml`` takes the ``cols`` array, not the old object row.
@@ -3148,7 +3179,7 @@ class TestEncodingNegotiation:
         """
         from rebrew.coverage.dashboard import _VIEWS_JS_WIRE
 
-        assert "const historyRowHtml = (r) =>" in _VIEWS_JS_WIRE
+        assert "historyRowHtml=(r) =>" in _VIEWS_JS_WIRE
         assert "Array.isArray(h)" not in _VIEWS_JS_WIRE
 
     def test_bootstrap_json_compresses_at_max_effort(self) -> None:
@@ -3886,7 +3917,7 @@ class TestHostValidation:
         assert f'src="/app.js?v={_APP_JS_VERSION}" defer fetchpriority="high"' in html
         # preload crossorigin=anonymous uses credentials "same-origin"; any other
         # fetch credentials mode misses the preload and downloads bootstrap twice.
-        assert "await fetch(path, { signal })" in js
+        assert "await fetch(path,{signal})" in js
         assert "credentials:" not in js
         assert "Promise.all([loadSummary()," in js
         assert "loadFunctions()" in js

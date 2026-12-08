@@ -1302,6 +1302,66 @@ __STATUS_FORCED__
 APP_JS = APP_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
 
 
+def _squeeze_script_spaces(source: str) -> str:
+    """Drop spaces a tokenizer never needs, outside strings and regex literals.
+
+    Runs on the comment-stripped, dedented copy. A space goes only when a
+    punctuation neighbor on either side separates the tokens already, so
+    ``a = b`` shrinks but ``return x``, ``typeof x`` and ``a instanceof b``
+    keep theirs. String contents pass through byte for byte. A ``/`` opens
+    a regex literal only where an operand cannot precede it (after an
+    operator or opener, never after an identifier, number, ``)`` or ``]``,
+    which make it division); inside a character class a ``/`` is content.
+    Newlines stay: they are what ASI needs where a statement has no ``;``.
+    """
+    out: list[str] = []
+    prev = ""
+    mode = ""
+    index = 0
+    while index < len(source):
+        char = source[index]
+        if mode:
+            out.append(char)
+            if char == "\\" and index + 1 < len(source):
+                out.append(source[index + 1])
+                index += 2
+                continue
+            if mode == "regex" and char == "[":
+                mode = "class"
+            elif mode == "class" and char == "]":
+                mode = "regex"
+            elif char == mode or (mode == "regex" and char == "/"):
+                mode = ""
+                prev = char
+            index += 1
+            continue
+        if char in "'\"":
+            # A quote right after ``return``/``typeof`` still opens a string;
+            # only a quote after an operand is a string too, so every quote
+            # outside a regex opens one here.
+            mode = char
+        elif char == "/" and not (prev.isalnum() or prev in "_$)]"):
+            mode = "regex"
+        elif char == " ":
+            nxt = source[index + 1] if index + 1 < len(source) else ""
+            if prev in "(,=:[!&|?{;+-*%<>^~" or nxt in "),;}]":
+                index += 1
+                continue
+            if (prev.isalnum() or prev in "_$") and nxt in "+-*%=<>!&|?:.,":
+                # Not ``/``: after a keyword (``return /re/``) it opens a
+                # regex, and the space is the separation that says so.
+                index += 1
+                continue
+            if prev in "+-*/%=<>!&|?:." and nxt and (nxt.isalnum() or nxt in "_$'\"/"):
+                index += 1
+                continue
+        out.append(char)
+        if not char.isspace():
+            prev = char
+        index += 1
+    return "".join(out)
+
+
 def script_for_wire(source: str) -> str:
     """Drop comments and leading whitespace from a script every cold load downloads.
 
@@ -1315,7 +1375,10 @@ def script_for_wire(source: str) -> str:
     dedented; that stays safe only while the client has no template
     literal (a backtick would make leading space part of a string), which
     is why a backtick refuses the transform instead of silently changing
-    a string's bytes.
+    a string's bytes. Spaces next to punctuation go the same way (see
+    ``_squeeze_script_spaces``), and so does the newline after a line
+    ending in ``;``, ``{`` or ``,``: the statement or block already ended
+    there, so ASI never needed it. Newlines elsewhere stay.
     """
     kept: list[str] = []
     for line in source.splitlines():
@@ -1326,12 +1389,17 @@ def script_for_wire(source: str) -> str:
         # Blank separators between functions are source layout only; the
         # wire copy joins statements with newlines it already carries.
         if dedented:
-            kept.append(dedented)
+            kept.append(_squeeze_script_spaces(dedented))
     if chr(96) in "\n".join(kept):
         raise ValueError("script_for_wire: template literal would make dedenting unsafe")
+    wire = kept[0] if kept else ""
+    for line in kept[1:]:
+        if not wire.endswith((";", "{", ",")):
+            wire += "\n"
+        wire += line
     if source.endswith("\n"):
-        return "\n".join(kept) + "\n"
-    return "\n".join(kept)
+        return wire + "\n"
+    return wire
 
 
 VIEWS_JS = """
