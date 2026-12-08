@@ -9515,6 +9515,14 @@ def test_record_request_huge_finite_latency_saturates_ns_finite(tmp_path: Path) 
         metrics, _buckets, per_op = server.metrics_snapshot()
         assert metrics["latency_ms_total"] == sys.float_info.max
         assert per_op["/ping"]["latency_ms"] == sys.float_info.max
+        # A negative sum is corrupt the same way: a negative total/mean
+        # must not reach the scrape.
+        server._latency_ns_total = -5_000_000
+        server._per_op["/ping"]["latency_ns"] = -5_000_000
+        metrics, _buckets, per_op = server.metrics_snapshot()
+        assert metrics["latency_ms_total"] == 0.0
+        assert metrics["latency_ms_avg"] == 0.0
+        assert per_op["/ping"]["latency_ms"] == 0.0
     finally:
         server.server_close()
 

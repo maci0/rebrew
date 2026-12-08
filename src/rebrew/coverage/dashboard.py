@@ -362,11 +362,15 @@ def _latency_ms_from_ns(ns: float) -> float:
 
     ``huge_int / 1_000_000`` raises ``OverflowError`` (a corrupt or
     test-built total past float max): the snapshot reads the largest
-    finite ms instead of crashing the health probe.
+    finite ms instead of crashing the health probe. A negative sum is
+    corrupt the same way (samples are clamped non-negative before they
+    accumulate): it reads as 0.0 instead of a negative total/mean.
     """
     if isinstance(ns, float) and not math.isfinite(ns):
         return sys.float_info.max if ns > 0 else 0.0
     try:
+        if ns <= 0:
+            return 0.0
         return ns / 1_000_000
     except OverflowError:
         return sys.float_info.max if ns > 0 else 0.0
@@ -377,8 +381,8 @@ def _finite_latency_ms(value: Any) -> float:
     if isinstance(value, float):
         if value == float("inf"):
             return sys.float_info.max
-        return value if math.isfinite(value) else 0.0
-    if isinstance(value, int):
+        return value if math.isfinite(value) and value > 0 else 0.0
+    if isinstance(value, int) and not isinstance(value, bool):
         return _latency_ms_from_ns(value * 1_000_000)
     return 0.0
 

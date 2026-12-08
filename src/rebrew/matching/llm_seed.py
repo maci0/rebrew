@@ -416,7 +416,7 @@ def _clean_duration(value: float) -> float:
     negative span into the spend summary, where ``:.1f`` would print it
     verbatim and a merged total would stay poisoned.
     """
-    return value if math.isfinite(value) and value >= 0 else 0.0
+    return value if not isinstance(value, bool) and math.isfinite(value) and value >= 0 else 0.0
 
 
 def seed_usage_total() -> SeedUsage | None:

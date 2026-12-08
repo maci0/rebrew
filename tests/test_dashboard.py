@@ -5097,6 +5097,18 @@ class TestSlowRequestLine:
             assert totals["per_route"]["/unknown"]["latency_ms_total"] == round(
                 sys.float_info.max, 1
             )
+            # Negative sums and a bool legacy total are corrupt too:
+            # they read as unmeasured 0.0, not a negative mean or 1.0ms.
+            _Handler._latency_ns_total = -5_000_000
+            _Handler._per_route["/unknown"]["latency_ns_total"] = -5_000_000
+            totals = served_totals()
+            assert totals["latency_ms_total"] == 0.0
+            assert totals["latency_ms_avg"] == 0.0
+            assert totals["per_route"]["/unknown"]["latency_ms_total"] == 0.0
+            del _Handler._per_route["/unknown"]["latency_ns_total"]
+            _Handler._per_route["/unknown"]["latency_ms_total"] = True
+            totals = served_totals()
+            assert totals["per_route"]["/unknown"]["latency_ms_total"] == 0.0
         finally:
             _Handler.reset_served_totals()
 

@@ -2082,8 +2082,9 @@ class TestSeedUsage:
 
     def test_nonfinite_duration_reads_as_zero(self) -> None:
         """A patched/exotic clock must not poison the spend summary."""
-        from rebrew.matching.llm_seed import _record_attempt
+        from rebrew.matching.llm_seed import _clean_duration, _record_attempt
 
+        assert _clean_duration(True) == 0.0  # bool is not a duration
         _record_attempt("m", float("inf"), billed_ceiling=1)
         _record_attempt("m", float("nan"), billed_ceiling=1)
         usage = seed_usage_total()
