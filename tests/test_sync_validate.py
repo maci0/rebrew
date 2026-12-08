@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Self
 
 from rebrew.config import load_config
 from rebrew.ghidra.commands import resolve_program_path, validate_program_path
@@ -12,7 +12,7 @@ class _FakeClient:
     def __init__(self, timeout: float) -> None:
         _ = timeout
 
-    def __enter__(self) -> _FakeClient:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:

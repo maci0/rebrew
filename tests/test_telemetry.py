@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from typing import Any, override
+from typing import Any, Self, override
 lazy from collections.abc import Generator, Iterator
 lazy from pathlib import Path
 
@@ -284,7 +284,7 @@ def test_compile_request_carries_a_child_traceparent(
     sent: list[dict[str, str]] = []
 
     class Client:
-        def __enter__(self) -> Client:
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *exc: object) -> bool:
@@ -632,7 +632,7 @@ def test_compile_reads_export_client_spans_under_the_caller(
             return
 
     class Client:
-        def __enter__(self) -> Client:
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *exc: object) -> bool:

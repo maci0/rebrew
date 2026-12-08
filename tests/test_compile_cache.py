@@ -1,6 +1,7 @@
 """Tests for rebrew.compiler.cache — CompileCache, key builder, module-level registry."""
 
 import hashlib
+import math
 import os
 import sqlite3
 from pathlib import Path
@@ -2462,7 +2463,7 @@ class TestCacheDegradation:
     def test_corrupt_entry_degrades_to_miss(self, tmp_path: Path) -> None:
         """An entry whose stored value fails validation is a plain miss."""
         cache = CompileCache(tmp_path / "cc")
-        cache._cache.set("bad", 3.14)  # non-bytes payload → type-guarded miss
+        cache._cache.set("bad", math.pi)  # non-bytes payload → type-guarded miss
         assert cache.get("bad") is None
         cache.close()
 

@@ -346,7 +346,7 @@ ignore = ["E501", "B008"]
 # drop an entry as tests/ comes clean, mirroring the mypy allowlist ratchet.
 "tests/**" = [
     "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG001", "ARG002", "ARG005", "ASYNC401", "B903", "D415",
-    "FURB148", "FURB152", "N812", "N814", "N817", "PLR0904", "PLW1510", "PLW1514", "PTH108", "PT006", "PT011", "PT012", "PT017", "PT019", "PT030", "PYI036", "RUF043", "RUF066", "RUF027", "RUF029", "RUF059", "RUF069", "S324", "TC002", "PYI034", "PLR0402", "RUF075",
+    "FURB148", "N812", "N814", "N817", "PLR0904", "PLW1510", "PLW1514", "PTH108", "PT006", "PT011", "PT012", "PT017", "PT019", "PT030", "PYI036", "RUF043", "RUF066", "RUF029", "RUF059", "RUF069", "S324", "TC002", "PLR0402", "RUF075",
 ]
 # B901 waived only where step generators feed walk_tree: their
 # `return <value>` is the StopIteration payload the trampoline reads as the

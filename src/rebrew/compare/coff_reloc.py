@@ -882,7 +882,7 @@ def _validate_rel32(
         return False
     pc = section_va + offset + _rel32_pc_bias(reloc_table)
     expected = (target_va + addend - pc) & 0xFFFFFFFF
-    return actual == expected
+    return bool(actual == expected)
 
 
 _CATALOG_VA_SET_LOCK = threading.Lock()

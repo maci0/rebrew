@@ -8,7 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Self
 from unittest.mock import MagicMock, patch
 lazy from collections.abc import Iterator
 
@@ -2055,7 +2055,7 @@ class TestBackendState:
                 self._lookups = 0
                 self.all_looked_up = threading.Event()
 
-            def __enter__(self) -> ObservedLock:
+            def __enter__(self) -> Self:
                 with self._count_lock:
                     self._lookups += 1
                     if self._lookups == 4:

@@ -1,6 +1,6 @@
 """Build source fixtures with address anchors and explicit canonical metadata."""
 
-from typing import Any, SupportsIndex, override
+from typing import Any, Self, SupportsIndex, override
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
@@ -171,7 +171,7 @@ class SourceFixture(str):
 
     metadata_fields: dict[str, dict[str, Any]]
 
-    def __new__(cls, text: str, metadata_fields: dict[str, dict[str, Any]]) -> SourceFixture:
+    def __new__(cls, text: str, metadata_fields: dict[str, dict[str, Any]]) -> Self:
         instance = super().__new__(cls, text)
         instance.metadata_fields = metadata_fields
         return instance

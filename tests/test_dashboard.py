@@ -4561,7 +4561,8 @@ class TestLifecycleLines:
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
-            result = CliRunner().invoke(app, [str(port) if a == "{port}" else a for a in args])
+            marker = "{port}"  # noqa: RUF027 -- placeholder compared verbatim, not an f-string
+            result = CliRunner().invoke(app, [str(port) if a == marker else a for a in args])
             taken = "already in use" in str(result.output)
             if not taken or attempt == attempts - 1:
                 return result, port

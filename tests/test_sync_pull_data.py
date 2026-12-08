@@ -4,7 +4,7 @@ import json
 import re
 import sys
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Self
 
 from rebrew.ghidra.commands import pull_data
 
@@ -14,7 +14,7 @@ class _FakeClient:
         self.timeout = timeout
         self.trust_env = trust_env
 
-    def __enter__(self) -> _FakeClient:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:

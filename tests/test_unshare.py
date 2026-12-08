@@ -12,7 +12,7 @@ import subprocess
 import tarfile
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import pytest
 from session_cache import build_once
@@ -2164,7 +2164,7 @@ class TestAnswerReceiveTimeout:
         calls: list[float | None] = []
 
         class _WedgedSocket:
-            def __enter__(self) -> _WedgedSocket:
+            def __enter__(self) -> Self:
                 return self
 
             def __exit__(self, *args: Any) -> None:

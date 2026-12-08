@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Self
 
 import pytest
 from cli_json import cli_payload
@@ -124,7 +125,7 @@ class TestFetchXrefContext:
             def __init__(self, timeout: float = 30.0, trust_env: bool = False) -> None:
                 pass
 
-            def __enter__(self) -> _FakeClient:
+            def __enter__(self) -> Self:
                 return self
 
             def __exit__(self, *a: object) -> None:
@@ -200,7 +201,7 @@ class TestFetchXrefContext:
             def __init__(self, timeout: float = 30.0, trust_env: bool = False) -> None:
                 pass
 
-            def __enter__(self) -> _FakeClient:
+            def __enter__(self) -> Self:
                 return self
 
             def __exit__(self, *a: object) -> None:

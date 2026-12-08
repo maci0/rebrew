@@ -1013,8 +1013,11 @@ def _child_main(
             # thread keeps logging (queue-full/export warnings) while the
             # main thread later pickles this outcome in ``send``.
             if outcome is not None:
-                with records.lock:
+                records.acquire()
+                try:
                     outcome = (*outcome, skipped, list(records.taken))
+                finally:
+                    records.release()
     finally:
         stop_telemetry()
     if outcome is not None:

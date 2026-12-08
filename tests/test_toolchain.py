@@ -7,7 +7,7 @@ import logging
 import re
 import subprocess
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self
 lazy from collections.abc import Callable, Generator, Iterator
 
 import pytest
@@ -51,7 +51,7 @@ class _DownloadResponse:
         self._chunks = chunks or (b"payload",)
         self._error = error
 
-    def __enter__(self) -> _DownloadResponse:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *args: object) -> None:

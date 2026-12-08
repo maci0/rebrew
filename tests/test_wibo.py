@@ -5,6 +5,7 @@ import json
 import stat
 import sys
 from types import SimpleNamespace
+from typing import Self
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
@@ -43,7 +44,7 @@ class _FakeHTTPResponse:
     def iter_bytes(self) -> Iterator[bytes]:
         yield self.content
 
-    def __enter__(self) -> _FakeHTTPResponse:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *args: object) -> None:

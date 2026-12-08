@@ -44,7 +44,7 @@ _PREVIOUS_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS) | {
 }
 
 
-def _check_event(event: Any, *, normalize: bool) -> dict[str, Any]:
+def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
     if not isinstance(event, dict) or set(event) != {
         "action",
         "reason",

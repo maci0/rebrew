@@ -3,7 +3,7 @@
 import json
 import logging
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Self
 
 import httpx
 import pytest
@@ -1042,7 +1042,7 @@ class _FakeClient:
         #: ``Mcp-Session-Id`` of every DELETE (session termination).
         self.deleted: list[str] = []
 
-    def __enter__(self) -> _FakeClient:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc: object) -> bool:
