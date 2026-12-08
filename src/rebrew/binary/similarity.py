@@ -389,7 +389,12 @@ def aggregate_similarity(
         )
 
     low: list[dict[str, Any]] = []
-    order = np.argsort(best_scores)
+    # Stable: equal scores keep inventory order, as a scalar
+    # ``sorted(range(n), key=scores.__getitem__)`` oracle does. The
+    # default introsort is unstable, so tied rows surfaced in an
+    # n-dependent order (a327 before a2 at n=500) that no scalar
+    # reference produces and that shifts across numpy builds.
+    order = np.argsort(best_scores, kind="stable")
     for i in order[:low_count]:
         j = int(best_idx[i])
         va, size, name = meta_a[i]

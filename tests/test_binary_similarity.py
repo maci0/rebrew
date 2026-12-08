@@ -242,6 +242,25 @@ class TestAggregateSimilarity:
         assert r["low"][0]["name"] == "f2"
         assert r["low"][0]["matches"] == {"va": "0x00002000", "size": 10, "name": "g1"}
 
+    def test_low_list_tied_scores_keep_inventory_order(self) -> None:
+        """Tied scores in ``low`` keep inventory order, as the scalar oracle does.
+
+        Two near-identical rows score 100; the remaining 498 diverged rows
+        tie at one score. At n=500 the default unstable ``argsort`` put
+        a327 first among the ties; a scalar
+        ``sorted(range(n), key=scores.__getitem__)`` (stable) puts a2
+        first. The low list is reported output, so equal scores must not
+        reorder by sort internals.
+        """
+        a = [
+            _fn(0x1000, 16, "a0", MOV_RET),
+            _fn(0x1010, 16, "a1", MOV_RET),
+        ] + [_fn(0x1020 + i * 0x10, 16, f"a{i + 2}", _SYSENTER) for i in range(498)]
+        b = [_fn(0x2000, 16, "b0", MOV_RET)]
+        r = aggregate_similarity(a, b, low_count=6)
+        assert [entry["name"] for entry in r["low"]] == [f"a{i}" for i in range(2, 8)]
+        assert all(entry["score"] == r["low"][0]["score"] for entry in r["low"])
+
     def test_negative_size_skipped(self) -> None:
         # A negative byte size is not a weight: it made the byte-weighted
         # overall 0.0 and the bucket bytes negative while mean stayed 100.
@@ -672,7 +691,9 @@ class TestAggregateSimilarity:
                 want_count = int((want_scores < 60.0).sum())
             assert bucket["count"] == want_count, label
         # Low list: lowest scores first, each naming the oracle best match.
-        order = np.argsort(want_scores)
+        # Stable order, matching aggregate_similarity: tied scores keep
+        # inventory order (the unstable default reorders ties by n).
+        order = np.argsort(want_scores, kind="stable")
         for entry, i in zip(got["low"], order[:10], strict=True):
             assert entry["va"] == f"0x{funcs_a[int(i)]['va']:08x}"
             assert entry["matches"]["va"] == f"0x{funcs_b[int(want_idx[i])]['va']:08x}"
