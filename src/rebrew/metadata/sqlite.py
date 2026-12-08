@@ -246,15 +246,51 @@ def _allowed_schema_objects() -> set[tuple[str, str]]:
     }
 
 
+def _table_ddl_matches(connection: sqlite3.Connection, expected_ddl: str) -> bool:
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
+    ).fetchone()
+    return row is not None and " ".join(str(row[0]).split()) == expected_ddl
+
+
+def _schema_objects(connection: sqlite3.Connection) -> list[tuple[str, str]]:
+    # ``substr`` compares the prefix literally; ``NOT LIKE 'sqlite_%'`` would
+    # filter out decoys such as ``sqliteXevil`` (``_`` is a wildcard).
+    return connection.execute(
+        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
+    ).fetchall()
+
+
+def _indexes_match(connection: sqlite3.Connection, expected: dict[str, str]) -> bool:
+    indexes = {
+        str(name): " ".join(str(sql).split())
+        for name, sql in connection.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type='index'"
+        ).fetchall()
+    }
+    return all(indexes.get(name) == ddl for name, ddl in expected.items())
+
+
+def _expected_indexes(*, with_root: bool) -> dict[str, str]:
+    expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
+    if with_root:
+        expected[_ROOT_INDEX_NAME] = _ROOT_INDEX_DDL
+    return expected
+
+
+def _allowed_v6_objects() -> set[tuple[str, str]]:
+    return {
+        ("table", "metadata_documents"),
+        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
+        ("index", "sqlite_autoindex_metadata_documents_1"),
+    }
+
+
 def _reject_extra_schema_objects(
     connection: sqlite3.Connection, location: Path, version: int
 ) -> None:
-    # ``NOT LIKE 'sqlite_%'`` would filter out decoys such as ``sqliteXevil``
-    # (``_`` is a wildcard), letting a hand-added object pass this check;
-    # compare the prefix literally instead.
-    objects = connection.execute(
-        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-    ).fetchall()
+    # ``_schema_objects`` compares the prefix literally (see there).
+    objects = _schema_objects(connection)
     if [obj for obj in objects if obj not in _allowed_schema_objects()]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
 
@@ -276,21 +312,10 @@ def _check_database_schema(
             return False
     if version != _SCHEMA_VERSION:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
-    row = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-    ).fetchone()
-    if row is None or " ".join(str(row[0]).split()) != _EXPECTED_DDL:
+    if not _table_ddl_matches(connection, _EXPECTED_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     _reject_extra_schema_objects(connection, location, version)
-    indexes = {
-        str(name): " ".join(str(sql).split())
-        for name, sql in connection.execute(
-            "SELECT name, sql FROM sqlite_master WHERE type='index'"
-        ).fetchall()
-    }
-    expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
-    expected[_ROOT_INDEX_NAME] = _ROOT_INDEX_DDL
-    if any(indexes.get(name) != ddl for name, ddl in expected.items()):
+    if not _indexes_match(connection, _expected_indexes(with_root=True)):
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     trigger = connection.execute(
         "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
@@ -371,10 +396,7 @@ def _upgrade_v2_schema(connection: sqlite3.Connection, location: Path) -> None:
     After adding the indexes it chains into ``_upgrade_v3_schema`` in the
     same transaction, so a v2 database lands directly on the v6 DDL.
     """
-    row = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-    ).fetchone()
-    if row is None or " ".join(str(row[0]).split()) != _V3_DDL:
+    if not _table_ddl_matches(connection, _V3_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 2")
     extra = connection.execute(
         "SELECT type, name FROM sqlite_master "
@@ -419,10 +441,7 @@ def _rebuild_metadata_schema(
     # would run unchecked.
     if backup_table not in _BACKUP_TABLES:
         raise MetadataStorageError(f"{location}: unknown metadata backup table {backup_table!r}")
-    row = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-    ).fetchone()
-    if row is None or " ".join(str(row[0]).split()) != from_ddl:
+    if not _table_ddl_matches(connection, from_ddl):
         raise MetadataStorageError(f"{location}: unsupported metadata schema {from_version}")
     _reject_extra_schema_objects(connection, location, from_version)
     connection.execute(f"ALTER TABLE metadata_documents RENAME TO {backup_table}")
@@ -514,29 +533,11 @@ def _upgrade_v5_schema(connection: sqlite3.Connection, location: Path) -> None:
 
 def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
     """Add the root-level partial index to a schema-v6 database, then upgrade to v8."""
-    row = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-    ).fetchone()
-    if row is None or " ".join(str(row[0]).split()) != _V6_DDL:
+    if not _table_ddl_matches(connection, _V6_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
-    objects = connection.execute(
-        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-    ).fetchall()
-    allowed_v6 = {
-        ("table", "metadata_documents"),
-        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-        ("index", "sqlite_autoindex_metadata_documents_1"),
-    }
-    if [obj for obj in objects if obj not in allowed_v6]:
+    if [obj for obj in _schema_objects(connection) if obj not in _allowed_v6_objects()]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
-    indexes = {
-        str(name): " ".join(str(sql).split())
-        for name, sql in connection.execute(
-            "SELECT name, sql FROM sqlite_master WHERE type='index'"
-        ).fetchall()
-    }
-    expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
-    if any(indexes.get(name) != ddl for name, ddl in expected.items()):
+    if not _indexes_match(connection, _expected_indexes(with_root=False)):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
     connection.execute(_ROOT_INDEX_DDL)
     connection.execute("PRAGMA user_version = 7")
@@ -545,31 +546,12 @@ def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
 
 def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
     """Rebuild a schema-v7 database under schema v8 with inline ``content_sha256``."""
-    row = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-    ).fetchone()
-    if row is None or " ".join(str(row[0]).split()) != _V6_DDL:
+    if not _table_ddl_matches(connection, _V6_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 7")
-    objects = connection.execute(
-        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-    ).fetchall()
-    allowed_v7 = {
-        ("table", "metadata_documents"),
-        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-        ("index", _ROOT_INDEX_NAME),
-        ("index", "sqlite_autoindex_metadata_documents_1"),
-    }
-    if [obj for obj in objects if obj not in allowed_v7]:
+    allowed_v7 = _allowed_v6_objects() | {("index", _ROOT_INDEX_NAME)}
+    if [obj for obj in _schema_objects(connection) if obj not in allowed_v7]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema 7")
-    indexes = {
-        str(name): " ".join(str(sql).split())
-        for name, sql in connection.execute(
-            "SELECT name, sql FROM sqlite_master WHERE type='index'"
-        ).fetchall()
-    }
-    expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
-    expected[_ROOT_INDEX_NAME] = _ROOT_INDEX_DDL
-    if any(indexes.get(name) != ddl for name, ddl in expected.items()):
+    if not _indexes_match(connection, _expected_indexes(with_root=True)):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 7")
     _rebuild_metadata_schema(
         connection,
@@ -593,15 +575,11 @@ def _has_upgradable_schema(location: Path, version: int, ddl: str) -> bool:
         ) as connection:
             if connection.execute("PRAGMA user_version").fetchone()[0] != version:
                 return False
-            row = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-            ).fetchone()
-            if row is None or " ".join(str(row[0]).split()) != ddl:
+            if not _table_ddl_matches(connection, ddl):
                 return False
-            objects = connection.execute(
-                "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-            ).fetchall()
-            return not [obj for obj in objects if obj not in _allowed_schema_objects()]
+            return not [
+                obj for obj in _schema_objects(connection) if obj not in _allowed_schema_objects()
+            ]
     except sqlite3.Error as exc:
         # A present-but-unreadable database is not "no upgrade path": the
         # caller re-raises its schema error, so name the probe failure here
@@ -623,29 +601,11 @@ def _is_upgradable_v6(location: Path) -> bool:
         ) as connection:
             if connection.execute("PRAGMA user_version").fetchone()[0] != 6:
                 return False
-            row = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-            ).fetchone()
-            if row is None or " ".join(str(row[0]).split()) != _V6_DDL:
+            if not _table_ddl_matches(connection, _V6_DDL):
                 return False
-            objects = connection.execute(
-                "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-            ).fetchall()
-            allowed_v6 = {
-                ("table", "metadata_documents"),
-                *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-                ("index", "sqlite_autoindex_metadata_documents_1"),
-            }
-            if [obj for obj in objects if obj not in allowed_v6]:
+            if [obj for obj in _schema_objects(connection) if obj not in _allowed_v6_objects()]:
                 return False
-            indexes = {
-                str(name): " ".join(str(sql).split())
-                for name, sql in connection.execute(
-                    "SELECT name, sql FROM sqlite_master WHERE type='index'"
-                ).fetchall()
-            }
-            expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
-            return all(indexes.get(name) == ddl for name, ddl in expected.items())
+            return _indexes_match(connection, _expected_indexes(with_root=False))
     except sqlite3.Error as exc:
         logger.warning("metadata schema probe failed for %s (v6): %s", location, exc)
         return False
@@ -659,31 +619,12 @@ def _is_upgradable_v7(location: Path) -> bool:
         ) as connection:
             if connection.execute("PRAGMA user_version").fetchone()[0] != 7:
                 return False
-            row = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-            ).fetchone()
-            if row is None or " ".join(str(row[0]).split()) != _V6_DDL:
+            if not _table_ddl_matches(connection, _V6_DDL):
                 return False
-            objects = connection.execute(
-                "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-            ).fetchall()
-            allowed_v7 = {
-                ("table", "metadata_documents"),
-                *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-                ("index", _ROOT_INDEX_NAME),
-                ("index", "sqlite_autoindex_metadata_documents_1"),
-            }
-            if [obj for obj in objects if obj not in allowed_v7]:
+            allowed_v7 = _allowed_v6_objects() | {("index", _ROOT_INDEX_NAME)}
+            if [obj for obj in _schema_objects(connection) if obj not in allowed_v7]:
                 return False
-            indexes = {
-                str(name): " ".join(str(sql).split())
-                for name, sql in connection.execute(
-                    "SELECT name, sql FROM sqlite_master WHERE type='index'"
-                ).fetchall()
-            }
-            expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
-            expected[_ROOT_INDEX_NAME] = _ROOT_INDEX_DDL
-            return all(indexes.get(name) == ddl for name, ddl in expected.items())
+            return _indexes_match(connection, _expected_indexes(with_root=True))
     except sqlite3.Error as exc:
         logger.warning("metadata schema probe failed for %s (v7): %s", location, exc)
         return False

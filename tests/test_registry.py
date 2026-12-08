@@ -2490,7 +2490,7 @@ class TestConcurrentEntryPoints:
                 def __enter__(self) -> Any:
                     return iter(entries)
 
-                def __exit__(self, *args: Any) -> bool:
+                def __exit__(self, *args: object) -> bool:
                     return False
 
             return _Ctx()

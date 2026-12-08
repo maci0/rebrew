@@ -160,7 +160,7 @@ def mib_or_zero(byte_count: int) -> float:
         return 0.0
     try:
         return (int(byte_count) * 100 // BYTES_PER_MIB) / 100
-    except (OverflowError, ValueError):
+    except OverflowError, ValueError:
         return 0.0
 
 

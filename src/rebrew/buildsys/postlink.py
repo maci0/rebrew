@@ -350,31 +350,23 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
                     if hits.size:
                         cand_offs.extend(scan_start + align + idx * 4 for idx in hits.tolist())
                 cand_offs.sort()
-                for off in cand_offs:
-                    if off >= scan_end:
-                        continue
-                    v = struct.unpack_from("<I", built, off)[0]
-                    slot = v - img_base
-                    if slot not in remap:
-                        continue
-                    if built[off - 2] != 0xFF or built[off - 1] not in (0x15, 0x25):
-                        skipped += 1
-                        continue
-                    struct.pack_into("<I", built, off, remap[slot] + img_base)
-                    moved += 1
+                candidates: Iterable[int] = cand_offs
             else:
-                for off in range(scan_start, scan_end):
-                    v = struct.unpack_from("<I", built, off)[0]
-                    slot = v - img_base
-                    if slot not in remap:
-                        continue
-                    # Rewrite only remapped slot addresses preceded by FF 15 (indirect
-                    # call) or FF 25 (indirect jump) in the x86 byte stream.
-                    if built[off - 2] != 0xFF or built[off - 1] not in (0x15, 0x25):
-                        skipped += 1
-                        continue
-                    struct.pack_into("<I", built, off, remap[slot] + img_base)
-                    moved += 1
+                candidates = range(scan_start, scan_end)
+            for off in candidates:
+                if off >= scan_end:
+                    continue
+                v = struct.unpack_from("<I", built, off)[0]
+                slot = v - img_base
+                if slot not in remap:
+                    continue
+                # Rewrite only remapped slot addresses preceded by FF 15 (indirect
+                # call) or FF 25 (indirect jump) in the x86 byte stream.
+                if built[off - 2] != 0xFF or built[off - 1] not in (0x15, 0x25):
+                    skipped += 1
+                    continue
+                struct.pack_into("<I", built, off, remap[slot] + img_base)
+                moved += 1
         report.stats["slot_operands_rewritten"] = moved
         report.stats["slot_operands_skipped"] = skipped
         report.changed = report.changed or moved > 0
