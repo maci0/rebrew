@@ -1817,6 +1817,8 @@ class TestDataMove:
         [
             ("0x1000", "0x2000", "already holds"),
             ("0x3000", "0x3004", "no data row"),
+            # An empty source aimed at an occupied address is a typo, not a replay.
+            ("0x3000", "0x2000", "no data row"),
             ("0x1000", "0x1000", "same"),
         ],
     )

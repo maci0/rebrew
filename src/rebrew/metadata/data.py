@@ -980,23 +980,8 @@ def move_data_entry(
         index = build_metadata_key_index(doc)
         old_key = index.get((module, old_va))
         new_key = index.get((module, new_va))
-        # Converge a replayed move: the row already sits at new_va and its
-        # source slot is empty, so the first run landed.  A distinct row
-        # still occupying new_va is the refusal below, not a replay.
-        if (
-            (old_key is None or old_key not in doc)
-            and new_key is not None
-            and new_key in doc
-            and isinstance(doc[new_key], dict)
-        ):
-            landed = doc[new_key]
-            return {
-                "module": module,
-                "from": f"0x{old_va:x}",
-                "to": f"0x{new_va:x}",
-                "name": landed.get("name"),
-                "status_was": landed.get("status"),
-            }
+        # Nothing records the address a row moved from, so a replayed move
+        # cannot be told from a mistyped old_va aimed at an occupied address.
         if old_key is None or old_key not in doc:
             raise ValueError(f"no data row at {module}.0x{old_va:x}")
         if new_key is not None and new_key in doc:

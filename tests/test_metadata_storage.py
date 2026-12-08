@@ -1213,7 +1213,7 @@ class TestBackendIntegration:
             move_data_entry(tmp_path, "GAME", 0x4000, 0x5000, dry_run=dry_run)
         assert database.read_bytes() == old
 
-    def test_data_move_replay_converges_without_rewriting(self, tmp_path: Path) -> None:
+    def test_data_move_replay_is_refused_without_rewriting(self, tmp_path: Path) -> None:
         from rebrew.metadata.data import move_data_entry, set_data_fields_batch
 
         _project(tmp_path, "sqlite")
@@ -1231,10 +1231,9 @@ class TestBackendIntegration:
         assert first["to"] == "0x5000"
         database = tmp_path / DATABASE_FILENAME
         before = database.read_bytes()
-        replay = move_data_entry(tmp_path, "GAME", 0x4000, 0x5000)
-        assert replay["from"] == "0x4000"
-        assert replay["to"] == "0x5000"
-        assert replay["name"] == "g_count"
+        # Nothing records where the row at 0x5000 came from: a replay is a typo.
+        with pytest.raises(ValueError, match="no data row"):
+            move_data_entry(tmp_path, "GAME", 0x4000, 0x5000)
         assert database.read_bytes() == before
         assert get_data_entry(tmp_path, 0x5000, "GAME")["name"] == "g_count"
         with pytest.raises(ValueError, match="no data row"):

@@ -4240,7 +4240,9 @@ compared the reference bytes at the old address, and the next
 `rebrew verify --data` measures the new one. The row is stamped
 `updated_by = "data"`. Refused, with nothing written: equal addresses, no row
 at `OLD_VA`, a row already at `NEW_VA`, and a row whose `file` still carries an
-ADDRESS anchor for `OLD_VA` (update or remove that anchor first). The
+ADDRESS anchor for `OLD_VA` (update or remove that anchor first). A rerun
+after the move landed is refused as "no data row" too: nothing records the
+address a row moved from. The
 move checks addresses only: `rebrew lint` W038 reports an extent that now
 overlaps another row. JSON: `{dry_run, moved: {module, from, to, name, status_was}}`.
 
