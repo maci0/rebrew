@@ -1017,6 +1017,12 @@ def validate_compare_baseline(
             + ", ".join(dropped)
             + " (a dropped or renamed scenario must not pass silently)"
         )
+    for name in sorted(current_names):
+        if name not in rows:
+            raise ValueError(
+                f"{name}: baseline row is not a workload object; "
+                "refusing to compare against an unverifiable baseline"
+            )
     for name, (cpu_median, cpu_samples, wall_median, wall_samples) in rows.items():
         for label, median, samples in (
             ("CPU", cpu_median, cpu_samples),

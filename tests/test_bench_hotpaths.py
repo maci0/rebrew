@@ -524,6 +524,14 @@ class TestSharedCompareValidator:
                 before, fingerprint="fp", workload_names=("unit",), rows=rows
             )
 
+    def test_refuses_row_missing_from_rows(self) -> None:
+        before, rows = self._baseline()
+        rows.clear()
+        with pytest.raises(ValueError, match="not a workload object"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit",), rows=rows
+            )
+
     def test_refuses_samples_not_recomputing_median(self) -> None:
         before, rows = self._baseline()
         rows["unit"] = (9.0, [2.0], 4.0, [4.0])

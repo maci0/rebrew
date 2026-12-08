@@ -374,7 +374,7 @@ def main() -> int:
             validate_compare_baseline(
                 before,
                 fingerprint=fingerprint,
-                workload_names=("archive_warm", "omf16"),
+                workload_names=("archive_members", "omf16_relocs"),
                 rows=rows,
             )
         except ValueError as exc:
