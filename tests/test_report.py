@@ -1342,6 +1342,11 @@ class TestChromeTokens:
         assert "pre.mermaid{" in graph
         assert ".mermaid-scroll{" in graph
         assert ".table-scroll" not in graph
+        # The graph body renders no h3, note, or code element (its failure
+        # placeholder takes the note stylesheet), so those rules go too.
+        assert "h3{" not in graph
+        assert ".note{" not in graph
+        assert "code{" not in graph
 
     def test_plain_table_and_note_stylesheets_drop_unmatched_rules(self) -> None:
         """Strings/imports and note pages carry only rules their body matches.
@@ -1359,6 +1364,7 @@ class TestChromeTokens:
 
         plain_table = _stylesheet(plain_table=True)
         assert ".cards" not in plain_table
+        assert "h3{" not in plain_table
         assert ".legend" not in plain_table
         assert ".s-EXACT" not in plain_table
         assert "table{" in plain_table
@@ -1367,6 +1373,7 @@ class TestChromeTokens:
         assert ".note{" in plain_table
 
         note_only = _stylesheet(note_only=True)
+        assert "h3{" not in note_only
         assert ".cards" not in note_only
         assert "table{" not in note_only
         assert ".pager{" not in note_only
@@ -1380,6 +1387,8 @@ class TestChromeTokens:
 
         continuation = _stylesheet(continuation=True)
         assert ".cards" not in continuation
+        assert "h3{" not in continuation
+        assert ".note{" not in continuation
         assert ".legend" in continuation
         assert ".s-EXACT" in continuation
 
@@ -1397,8 +1406,7 @@ class TestChromeTokens:
         reveal, and the 2.75rem touch-target floor (WCAG 2.5.8) must
         survive in the graph, plain-table, note-only, and continuation
         variants alike; ``_stylesheet`` also fails the build on any
-        unclassified selector loss, and the graph variant keeps the
-        ``code`` half of the ``td.mono,code`` comma list.
+        unclassified selector loss.
         """
         from rebrew.coverage.report import _stylesheet
 
@@ -1413,7 +1421,6 @@ class TestChromeTokens:
             assert ":focus-visible{outline:3px solid" in variant
             assert ".skip-link:focus-visible{" in variant
             assert "min-height:2.75rem" in variant
-        assert "code{" in variants[1]
 
     def test_legend_stacks_on_narrow_viewports_on_both_surfaces(self) -> None:
         """At phone width the status reference is one column on both shells.

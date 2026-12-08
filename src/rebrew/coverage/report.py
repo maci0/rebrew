@@ -212,7 +212,10 @@ _CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 #: table, card, legend, or pager, so carrying those rules in its head paid
 #: ~1.3 KB raw (~0.5 KB gzip) on every load for rules that can never match.
 #: Kept out of the graph page's stylesheet by :func:`_stylesheet`'s
-#: ``graph_only`` path; every other page keeps the full stylesheet.
+#: ``graph_only`` path; every other page keeps the full stylesheet.  The
+#: graph body renders no ``h3``, ``.note``, or ``code`` either (its failure
+#: placeholder takes the note stylesheet, not this one), so the ``code``
+#: half of the shared ``td.mono,code`` rule drops with the ``td.`` half.
 _TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
     ".cards",
     ".card",
@@ -224,6 +227,9 @@ _TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
     "caption",
     "tr:last-child",
     "td",
+    "code",
+    "h3",
+    ".note",
     ".legend",
     ".s-",
     ".st",
@@ -236,7 +242,7 @@ _TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
 #: 429 gzip B on every such page (measured: full 1733 vs plain-table
 #: 1304 gzip).  Dropped comma-aware by :func:`_stylesheet`'s ``plain_table``
 #: path.  Index pages keep them: their body carries cards and the legend.
-_PLAIN_TABLE_DROP_PREFIXES: tuple[str, ...] = (".cards", ".card", ".legend", ".s-", ".st")
+_PLAIN_TABLE_DROP_PREFIXES: tuple[str, ...] = (".cards", ".card", ".legend", ".s-", ".st", "h3")
 
 #: Selector prefixes a note page matches none of (heading + note only):
 #: the full stylesheet paid 810 gzip B there for table, card, legend,
@@ -259,9 +265,11 @@ _NOTE_DROP_PREFIXES: tuple[str, ...] = (
 
 #: Selector prefixes index continuation pages match none of: cards ride
 #: page 1 only (``index_body.html.j2``), so pages 2+ paid 99 gzip B for
-#: ``.cards``/``.card`` rules.  The legend and status marks stay: every
-#: continuation page carries them.
-_INDEX_CONTINUATION_DROP_PREFIXES: tuple[str, ...] = (".cards", ".card")
+#: ``.cards``/``.card`` rules.  The same page-1-only body carries the
+#: over-account and empty ``.note`` paragraphs and the NE-cards ``h3``,
+#: so continuation pages match none of those either (256 raw B more).
+#: The legend and status marks stay: every continuation page carries them.
+_INDEX_CONTINUATION_DROP_PREFIXES: tuple[str, ...] = (".cards", ".card", ".note", "h3")
 
 #: Selector fragments only ``graph.html`` can match: every other report page
 #: renders no ``pre.mermaid`` block or ``.mermaid-scroll`` region, yet the
@@ -421,9 +429,8 @@ def _drop_table_only_rules(css: str) -> str:
     Works on the squeezed stylesheet, where rules are ``selector{body}``
     with no nested braces except inside ``@media`` blocks. Comma lists
     keep their surviving alternatives, like :func:`_drop_prefix_rules`:
-    ``td.mono,code`` drops only its ``td.`` half, so the graph page keeps
-    the ``code`` styling its adjacency-link sentence uses instead of
-    losing the whole shared rule to a prefix match on its first part.
+    ``td.mono,code`` loses both halves here because the graph body renders
+    no table cell and no ``code`` element.
     """
 
     def _keep(selector: str) -> str | None:

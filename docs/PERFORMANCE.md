@@ -3150,10 +3150,12 @@ Measured on synthetic payloads (raw HTML / gzip-9, `mtime=0`):
 | 2000 imports | 187344 / 12352 | 28614 / 3593 (8 pages) |
 | 900-node call graph | 119060 / 16025 | 8026 / 2585 (`callgraph.mmd` is 101956 bytes, gzip 13064) |
 
-`graph.html` inlines a trimmed stylesheet (2,735 B raw / 941 B gzip, against
-the full 5,352 / 1,724): its body has no table, card, legend, or pager, so
-those rules never match there and are dropped for that page only. Every
-other page keeps the full stylesheet.
+`graph.html` inlines a trimmed stylesheet (2,339 B raw / 856 B gzip, against
+the full 5,352 / 1,724): its body has no table, card, legend, pager, `h3`,
+note, or `code` element, so those rules never match there and are dropped
+for that page only; the plain-table, note-only, and index-continuation
+variants likewise drop the `h3` (and, on continuation pages, `.note`) rules
+their bodies never match. Every other page keeps the full stylesheet.
 
 A rebuild deletes owned pages and `.gz`/`.zst` sidecars it did not write,
 so a static server cannot keep serving the previous body under the same
