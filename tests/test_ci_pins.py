@@ -4653,10 +4653,10 @@ unshare() {
         # as a profiling command, so match the invocation shape only.
         recipe = re.compile(
             r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*"
-            r"\s+(?:-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument)"
-            r"|.*(?:bench_|cProfile|py[-_]spy|memray|scalene|line_profiler|pyinstrument|slipcover|\.venv/bin/rebrew|--benchmark))"
-            r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?(?:python3?(?:\.\d+)*|py[-_]spy)\s+"
-            r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|pyinstrument|slipcover|\.venv/bin/rebrew|--benchmark)"
+            r"\s+(?:-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer)"
+            r"|.*(?:bench_|cProfile|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|slipcover|\.venv/bin/rebrew|--benchmark))"
+            r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?(?:python3?(?:\.\d+)*|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer)\s+"
+            r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|slipcover|\.venv/bin/rebrew|--benchmark)"
         )
         # Silent-mix recipes: a timed/profiled command whose figure a
         # gate or record takes, with no fail-closed runner in between.
@@ -4676,15 +4676,18 @@ unshare() {
             r"|`?perf\s+(?:stat|record)\b[^\n]*?\bon\s+`?rebrew\b"
             r"|`?perf\s+(?:stat|record)\s+-[A-Za-z]*r\s+\d+`?[^\n]*,\s*same\s+host:"
             r"|\bhyperfine\b[^`]*?(?:rebrew|python)"
-            r"|-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument)\b"
+            r"|-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer)\b"
             # External sampling profilers and pytest benchmark runs
             # take the same figure with no runner refusal between
             # recipe and figure, so an ambient ``PYTHONOPTIMIZE=1``
             # silently optimizes them like ``perf`` above; they must
             # pin standard mode on the line. ``py-spy`` is the binary
             # spelling (``py_spy`` the module), ``--benchmark-only``
-            # the pytest-benchmark spelling.
-            r"|\bpy[-_]spy\b[^`\n]*?(?:rebrew|python)"
+            # the pytest-benchmark spelling. ``viztracer`` joins the
+            # profiler list: it times the command named after its
+            # flags (``viztracer -o out.json python x.py`` or with
+            # ``--``), so an ambient export silently strips asserts.
+            r"|\b(?:py[-_]spy|viztracer|memray|scalene|line_profiler|pyinstrument)\b[^`\n]*?(?:rebrew|python)"
             r"|\b(?:python3?(?:\.\d+)*\s+-m\s+pytest|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*\s+-m\s+pytest|pytest)\b[^`\n]*?--benchmark(?:-only)?\b"
             # Bare slipcover only: ``tools/coverage_shards.py`` refuses
             # ``-O`` for its own entry (like the bench runners), so its
@@ -6302,7 +6305,7 @@ class TestBenchBuildModeGate:
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
             if not re.match(
-                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|perf\s+(?:stat|record)|hyperfine)\b",
+                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|perf\s+(?:stat|record)|hyperfine)\b",
                 line[figure.start() :],
             ):
                 sep = -1
@@ -6311,19 +6314,24 @@ class TestBenchBuildModeGate:
             if sep >= 0 and self._EXPLICIT_OPT_TAIL.search(line[sep:]):
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
-            if (
-                sep >= 0
-                and re.match(
-                    r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument)\b",
-                    line[figure.start() :],
-                )
-                and (
-                    self._EXPLICIT_OPT.search(line[sep:])
-                    or self._OPT_BEFORE_FIGURE.search(line[sep:])
-                )
+            if re.match(
+                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer)\b",
+                line[figure.start() :],
             ):
-                hits.append(f"{path}:{lineno}: {line.strip()}")
-                continue
+                # External profilers name the timed command as their
+                # first operand, with or without ``--`` (``memray run
+                # python -O x.py``, ``viztracer -o out.json python -O
+                # x.py``, ``pyinstrument -o out.html python -O x.py``:
+                # only scalene/py-spy/viztracer spellings take ``--``,
+                # the rest take the command positionally). The tail
+                # scan from ``--`` never saw the no-separator forms.
+                _tail_from = sep if sep >= 0 else figure.start()
+                if self._EXPLICIT_OPT_TAIL.search(line[_tail_from:]) or (
+                    self._EXPLICIT_OPT.search(line[_tail_from:])
+                    or self._OPT_BEFORE_FIGURE.search(line[_tail_from:])
+                ):
+                    hits.append(f"{path}:{lineno}: {line.strip()}")
+                    continue
             assign = self._OPT_ASSIGN.search(line)
             if assign is not None:
                 pin = self._STANDARD_PIN.search(line, assign.end())
@@ -6485,6 +6493,34 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 6, offenders
+
+    def test_offenders_catch_no_separator_profiler_spellings(self, tmp_path: Path) -> None:
+        # External profilers name the timed command as first operand
+        # with no ``--`` separator (``memray run python -O x.py``,
+        # ``viztracer -o out.json python -O x.py``, ``pyinstrument -o
+        # out.html python -O x.py``): the ``--``-anchored tail scan
+        # never saw the ``-O`` and an optimized-mode figure stood in
+        # for shipped standard mode. ``viztracer`` joins the closed
+        # figure list (it matched nothing before). Standard
+        # spellings stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "viztracer --output_file out.json python -O x.py\n"
+            "viztracer python -O x.py\n"
+            "viztracer -- python -O x.py\n"
+            "pyinstrument -o out.html python -O x.py\n"
+            "memray run python -O x.py\n"
+            "scalene python -O x.py\n"
+            "line_profiler -o out.lprof python -O x.py\n"
+            "viztracer -o out.json python x.py\n"
+            "pyinstrument -o out.html python x.py\n"
+            "memray run python x.py\n"
+            "scalene python x.py\n"
+            "line_profiler -o out.lprof python x.py\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 7, offenders
 
     def test_offenders_catch_wrong_mode_c_compile_times(self, tmp_path: Path) -> None:
         # A timed compile of the shipped C helper at other than its
