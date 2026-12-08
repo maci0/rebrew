@@ -8,7 +8,18 @@
 # without a retry of its own. A retry cannot install wrong bytes: uv.lock
 # records every artifact's hash, and --locked refuses a lock that has drifted
 # from pyproject.toml, on every attempt.
+#
+# Every sync runs on the managed Python .python-version pins: without
+# --managed-python/--python, `uv sync` takes the first interpreter it
+# discovers (an activated venv, a parent checkout's .venv, or the system
+# python), so the venv that builds python-flirt and runs shipped code
+# drifts with the host while Makefile/CI `uv run` lines all pin 3.15.2.
+# Passing the flags here keeps every caller (make setup, CI, smoke-wheel)
+# on the one interpreter buildinfo records. Callers' own UV_* scrub keeps
+# ambient UV_PYTHON from overriding the pin.
 set -euo pipefail
+
+PYTHON_PIN="$(cat "$(dirname "$0")/../.python-version")"
 
 # Never let rustup fetch a toolchain mid-sync: `uv sync` builds
 # python-flirt from its sdist with cargo, and the rustup proxy otherwise
@@ -24,7 +35,7 @@ MAX_ATTEMPTS=3
 RETRY_BASE_DELAY_SECONDS=5
 
 for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
-  if uv sync "$@"; then
+  if uv sync --managed-python --python "${PYTHON_PIN}" "$@"; then
     exit 0
   fi
   if ((attempt == MAX_ATTEMPTS)); then

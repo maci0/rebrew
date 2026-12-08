@@ -5100,12 +5100,13 @@ class TestCiUvSync:
     def test_a_failed_sync_is_retried_after_a_growing_pause(self, tmp_path: Path) -> None:
         result, calls = self._run(tmp_path, failures=2)
         assert result.returncode == 0, result.stderr
+        pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
         assert calls.read_text(encoding="utf-8").splitlines() == [
-            "uv sync --locked --all-extras",
+            f"uv sync --managed-python --python {pin} --locked --all-extras",
             "sleep 5",
-            "uv sync --locked --all-extras",
+            f"uv sync --managed-python --python {pin} --locked --all-extras",
             "sleep 10",
-            "uv sync --locked --all-extras",
+            f"uv sync --managed-python --python {pin} --locked --all-extras",
         ]
 
     def test_a_sync_failing_every_attempt_fails_the_step(self, tmp_path: Path) -> None:
