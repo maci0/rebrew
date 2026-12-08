@@ -367,7 +367,7 @@ def _save(
             _LOADED[(str(store.location), str(store.path), fingerprint)] = (dict(records), node)
 
 
-def _now_ns() -> int:
+def now_ns() -> int:
     """Wall-clock nanoseconds, pinned when ``SOURCE_DATE_EPOCH`` is set.
 
     The journal's ``updated_at_ns`` is the one stamp in a replicated write
@@ -375,7 +375,7 @@ def _now_ns() -> int:
     stamps go through ``stamp_now`` (which honors the epoch) while this
     integer went straight to ``time.time_ns()``, so a seeded replay under
     one epoch still differed in every journal record.  Callers fence with
-    ``max(_now_ns(), prior + 1)``, so a pinned epoch keeps per-record
+    ``max(now_ns(), prior + 1)``, so a pinned epoch keeps per-record
     monotonicity without inventing a new clock.  Backup receipts in
     ``sqlite`` use it too; the receipt-age reader stays on the real wall
     clock, so a pinned receipt honestly reads old rather than fresh.
@@ -430,7 +430,7 @@ def _observed(store: MetadataStore, recorded: _Record | None) -> _Record | None:
     clock[node] = clock.get(node, 0) + 1
     return _Record(
         clock,
-        max(_now_ns(), recorded.updated_at_ns + 1),
+        max(now_ns(), recorded.updated_at_ns + 1),
         content,
         not exists,
     )
@@ -570,7 +570,7 @@ class _Session:
         clock[self.node] = clock.get(self.node, 0) + 1
         self.records[key] = _Record(
             clock,
-            max(_now_ns(), prior.updated_at_ns + 1) if prior else _now_ns(),
+            max(now_ns(), prior.updated_at_ns + 1) if prior else now_ns(),
             content or "",
             deleted,
         )
@@ -626,7 +626,7 @@ class _Session:
             self.node = self.node or _new_node(self.scope)
             clock[self.node] = clock.get(self.node, 0) + 1
             newest = max((c.updated_at_ns for c in candidates), default=0)
-            self.records[key] = _Record(clock, max(_now_ns(), newest + 1), text or "", text is None)
+            self.records[key] = _Record(clock, max(now_ns(), newest + 1), text or "", text is None)
             self.changed.add(key)
 
     def diverged(self) -> dict[str, list[str]]:

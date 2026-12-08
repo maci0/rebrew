@@ -1917,7 +1917,7 @@ def option_default(value: Any, default: Any) -> Any:
 
         toolchain_dir = option_default(toolchain_dir, None)
 
-    See docs/DEVELOPMENT.md ("Typer quirks") for the full convention.
+    See docs/DEVELOPMENT.md ("Typer behavior in tests") for the full convention.
     """
     from typer.models import OptionInfo
 

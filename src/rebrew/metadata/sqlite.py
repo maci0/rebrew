@@ -1410,14 +1410,14 @@ BACKUP_RECEIPT_STALE_SECONDS = 7 * 24 * 60 * 60
 
 
 def _now_ns() -> int:
-    """The shared pinned clock (``replication._now_ns``), imported lazily.
+    """The shared pinned clock (``replication.now_ns``), imported lazily.
 
     ``replication`` imports this module at top level, so the import cannot
     move to module scope here without a cycle.  Writer-only:
     :func:`backup_receipt_age` stays on the real wall clock, so a
     pinned-epoch receipt reads as old rather than fresh.
     """
-    from rebrew.metadata.replication import _now_ns as _shared_now_ns
+    from rebrew.metadata.replication import now_ns as _shared_now_ns
 
     return _shared_now_ns()
 
