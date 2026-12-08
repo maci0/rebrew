@@ -870,8 +870,9 @@ Evidence: guild-rebrew/.scratch/goal20/asm-context-audit.json and
 names-integration-lint-{server,goldtl,gold}-scoped.json. SERVER findings are
 vfs_AddFile and vfs_fwrite; neither has an identity row or appears in the
 existing raw server map. GOLDTL also has fill helpers without standalone
-identities. Existing block-fill evidence lives in docs/msvc6-allocator.md
-(Finding 19); source comments and historical matches are evidence to review,
+identities. Existing block-fill evidence lives in guild-rebrew
+`docs/msvc6-allocator.md` (Finding 19); source comments and historical matches
+are evidence to review,
 not fresh verification or permission to suppress a whole file.
 
 ## Explicit binding of unbound function references (2026-10-10)
