@@ -659,20 +659,23 @@ def collect_new_functions(
 
     binary_info = load_target_binary(cfg)
 
+    import heapq
+
     items: list[TodoItem] = []
     # Largest first: the lane is ranked by affected extent, so the cap keeps
-    # the 50 largest candidates, not the first 50 by address.
-    for func in sorted(ghidra_funcs, key=lambda f: (-f.size, f.va)):
-        if len(items) >= 50:
-            break
+    # the 50 largest eligible candidates, not the first 50 by address.
+    eligible = [
+        func
+        for func in ghidra_funcs
+        if func.va not in existing
+        and func.va not in iat_set
+        and func.va not in pseudo_vas
+        and (func.name or f"FUN_{func.va:08x}") not in ignored
+    ]
+    for func in heapq.nsmallest(50, eligible, key=lambda f: (-f.size, f.va)):
         va = func.va
         size = func.size
         name = func.name or f"FUN_{va:08x}"
-
-        if va in existing or va in iat_set or name in ignored:
-            continue
-        if va in pseudo_vas:
-            continue
         lib = _library_match(va, size)
         if lib:
             # Not new work, but not done either: no library_*.h attributes it

@@ -2973,13 +2973,18 @@ def mask_msvc_syntax(source: str) -> str:
         return cached
     masked = _mask_cc(source)
     if any(keyword in masked for keyword in _ASM_KEYWORDS):
-        data = masked.encode("utf-8", errors="surrogateescape")
-        out = bytearray(data)
+        data: bytes | None = None
+        out: bytearray | None = None
         for group in _msvc_asm_token_groups(masked):
             for node_kind, node_start, node_end, _row in group:
                 if node_kind != "comment":
+                    if out is None:
+                        data = masked.encode("utf-8", errors="surrogateescape")
+                        out = bytearray(data)
+                    assert data is not None
                     out[node_start:node_end] = _NON_NEWLINE_RE.sub(b" ", data[node_start:node_end])
-        masked = bytes(out).decode("utf-8", errors="surrogateescape")
+        if out is not None:
+            masked = bytes(out).decode("utf-8", errors="surrogateescape")
     # Definition hashes and the asm-dump lint mask the texts the definition
     # scans already masked; the asm token walk is the cost.
     store_source_value("msvc_mask_memo", source, masked)
@@ -3013,11 +3018,21 @@ def mask_old_style_parameters(source: str) -> str:
     if not spans:
         return source
     out = bytearray(data)
+    spans.sort()
     for start, end in spans:
         out[start:end] = _NON_NEWLINE_RE.sub(b" ", data[start:end])
-    for comment in comment_nodes(tree):
-        if any(start < comment.end_byte and comment.start_byte < end for start, end in spans):
-            out[comment.start_byte : comment.end_byte] = data[comment.start_byte : comment.end_byte]
+    if b"/*" in data or b"//" in data:
+        # Two-pointer overlap check over sorted spans and sorted comment_nodes:
+        # O(comments + spans) instead of O(comments * spans).
+        s_idx = 0
+        n_spans = len(spans)
+        for comment in comment_nodes(tree):
+            c_start = comment.start_byte
+            c_end = comment.end_byte
+            while s_idx < n_spans and spans[s_idx][1] <= c_start:
+                s_idx += 1
+            if s_idx < n_spans and spans[s_idx][0] < c_end:
+                out[c_start:c_end] = data[c_start:c_end]
     return bytes(out).decode("utf-8", errors="surrogateescape")
 
 
@@ -3035,7 +3050,7 @@ def mask_va_arg_types(source: str) -> str:
     if "va_arg" not in source:
         return source
     tree, data = parse_c_source(source)
-    masked = bytearray(data)
+    masked: bytearray | None = None
     pending = [tree.root_node]
     calls = []
     while pending:
@@ -3060,7 +3075,8 @@ def mask_va_arg_types(source: str) -> str:
         if len(commas) != 1:
             continue
         start, end = commas[0].end_byte, args.children[-1].start_byte
-        probe = b"(" + bytes(masked[start:end]) + b")0;"
+        slice_bytes = bytes(masked[start:end]) if masked is not None else data[start:end]
+        probe = b"(" + slice_bytes + b")0;"
         cast_tree, _ = parse_c_source(probe)
         statements = cast_tree.root_node.named_children
         if cast_tree.root_node.has_error or len(statements) != 1:
@@ -3075,8 +3091,12 @@ def mask_va_arg_types(source: str) -> str:
         type_node = expressions[0].child_by_field_name("type")
         if type_node is None:
             continue
+        if masked is None:
+            masked = bytearray(data)
         masked[start:end] = _NON_NEWLINE_RE.sub(b" ", data[start:end])
         masked[start + type_node.start_byte - 1] = ord("0")
+    if masked is None:
+        return source
     return masked.decode("utf-8", errors="surrogateescape")
 
 

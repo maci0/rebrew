@@ -211,23 +211,21 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
     else:
         tree, src = parse_c_source(source)
         comments = [(node.start_byte, node.end_byte) for node in comment_nodes(tree)]
-        masked = bytearray(src)
+        masked = None
         declarations = None
     pattern = _anchor_pattern(syntax.regex)
-    pending: list[tuple[str, int, int]] = []
+    pending: list[tuple[str, int, int, int, int]] = []
     # Comment spans come back in source order (sorted query, or the Delphi
     # scan). Advance the line on every span, skipped ones included, so a later
     # address is not counted from a cursor past its start.
     line_cursor = 0
     line_number = 1
-    for start_byte, end_byte in comments:
+    for comment_idx, (start_byte, end_byte) in enumerate(comments):
         line_number += src.count(b"\n", line_cursor, start_byte)
         line_cursor = start_byte
         comment = src[start_byte:end_byte].decode("utf-8", errors="surrogateescape")
         if comment.startswith("//"):
             comment = comment.removesuffix("\r")
-        if syntax.style != "delphi":
-            masked[start_byte:end_byte] = src[start_byte:end_byte].translate(_COMMENT_MASK)
         body = comment_body(comment)
         match = pattern.fullmatch(body) if len(body) <= ADDRESS_COMMENT_BODY_MAX_CHARS else None
         if match is None and not body.startswith("ADDRESS:"):
@@ -252,26 +250,64 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
             or _VA_RE.fullmatch(address) is None
         ):
             raise ValueError(f"line {line}: expected module and hexadecimal va captures")
-        pending.append((unicodedata.normalize("NFC", module), int(address, 16), line))
+        pending.append(
+            (unicodedata.normalize("NFC", module), int(address, 16), line, end_byte, comment_idx)
+        )
     if not pending:
         return []
     if declarations is None:
         declarations = _declarations(source)
-    # masked is UTF-8 bytes with comments masked to spaces (newlines kept);
-    # decode with surrogateescape to preserve byte positions, then split on
-    # \n only: splitlines() would also break on U+2028/U+2029 inside a C
-    # string literal, shifting every later line number.
-    lines = split_source_lines(bytes(masked).decode("utf-8", errors="surrogateescape"))
     result: list[AddressAnchor] = []
-    for module, va, line in pending:
-        following = line
-        while following < len(lines) and not lines[following].strip():
-            following += 1
-        choices = declarations.get(following + 1, [])
-        if len(choices) != 1:
+    if masked is not None:
+        # Delphi path: masked is already built by pascal_syntax.
+        lines = split_source_lines(bytes(masked).decode("utf-8", errors="surrogateescape"))
+        for module, va, line, _end_byte, _cidx in pending:
+            following = line
+            while following < len(lines) and not lines[following].strip():
+                following += 1
+            choices = declarations.get(following + 1, [])
+            if len(choices) != 1:
+                raise ValueError(f"line {line}: address must precede exactly one declaration")
+            name, kind, prototype = choices[0]
+            result.append(AddressAnchor(module, va, line, following + 1, name, kind, prototype))
+        return result
+
+    # C path: scan forward in src from each anchor's end_byte, skipping
+    # subsequent comment spans without copying or splitting the entire file.
+    src_len = len(src)
+    num_comments = len(comments)
+    for module, va, line, end_byte, comment_idx in pending:
+        # Advance past the anchor's own line.
+        nl = src.find(b"\n", end_byte)
+        if nl < 0:
+            raise ValueError(f"line {line}: address must precede exactly one declaration")
+        pos = nl + 1
+        target_line = line + 1
+        cidx = comment_idx + 1
+        found_line: int | None = None
+        while pos < src_len:
+            while cidx < num_comments and comments[cidx][1] <= pos:
+                cidx += 1
+            if cidx < num_comments and comments[cidx][0] <= pos:
+                c_end = comments[cidx][1]
+                target_line += src.count(b"\n", pos, c_end)
+                pos = c_end
+                cidx += 1
+                continue
+            b = src[pos]
+            if b == 10:  # '\n'
+                target_line += 1
+                pos += 1
+            elif b in (32, 9, 13, 11, 12):  # ASCII whitespace
+                pos += 1
+            else:
+                found_line = target_line
+                break
+        choices = declarations.get(found_line, []) if found_line is not None else []
+        if len(choices) != 1 or found_line is None:
             raise ValueError(f"line {line}: address must precede exactly one declaration")
         name, kind, prototype = choices[0]
-        result.append(AddressAnchor(module, va, line, following + 1, name, kind, prototype))
+        result.append(AddressAnchor(module, va, line, found_line, name, kind, prototype))
     return result
 
 

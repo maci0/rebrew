@@ -1019,8 +1019,40 @@ class SqliteStore:
 
     def digest(self) -> str | None:
         """Hash the logical document used by reviewed edits."""
-        content = self.snapshot()
-        return hashlib.sha256(content).hexdigest() if content is not None else None
+        with self._reader() as (connection, stat, cache):
+            if connection is None:
+                return None
+            if cache is not None and stat is not None:
+                version = (
+                    int(connection.execute("PRAGMA data_version").fetchone()[0]),
+                    stat.st_mtime_ns,
+                    stat.st_ctime_ns,
+                    stat.st_size,
+                )
+                cache_map = cast("dict[str, Any]", cache)
+                cache_key = "\0digest:" + self.key
+                cached = cache_map.get(cache_key)
+                if cached is not None and cached[0] == version:
+                    return cast("str | None", cached[1])
+                row = connection.execute(
+                    "SELECT content FROM metadata_documents WHERE path = ?", (self.key,)
+                ).fetchone()
+                if row is None:
+                    result: str | None = None
+                elif not isinstance(row[0], str):
+                    raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
+                else:
+                    result = hashlib.sha256(row[0].encode("utf-8")).hexdigest()
+                cache_map[cache_key] = (version, result)
+                return result
+            row = connection.execute(
+                "SELECT content FROM metadata_documents WHERE path = ?", (self.key,)
+            ).fetchone()
+            if row is None:
+                return None
+            if not isinstance(row[0], str):
+                raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
+            return hashlib.sha256(row[0].encode("utf-8")).hexdigest()
 
     @contextlib.contextmanager
     def transaction(self) -> Generator[None]:
@@ -1142,9 +1174,14 @@ class SqliteStore:
                 )
                 params = ()
             elif recursive:
+                # ``prefix`` sorts strictly before ``prefix + "/"`` under BINARY
+                # collation, so UNION ALL preserves ORDER BY path without a
+                # MULTI-INDEX OR temp B-tree.
                 query = (
                     "SELECT path FROM metadata_documents WHERE path = ? "
-                    "OR (path >= ? AND path < ?) ORDER BY path"
+                    "UNION ALL "
+                    "SELECT path FROM (SELECT path FROM metadata_documents "
+                    "WHERE path >= ? AND path < ? ORDER BY path)"
                 )
                 params = (prefix, *under)
             else:
