@@ -603,12 +603,23 @@ class TestMaterializeConstant:
         assert quick_validate(out)
 
     def test_width_follows_the_literal(self) -> None:
+        # Anchored declaration line, not a type substring: "int _mk_" also
+        # matches the tail of "unsigned int _mk_", so a width regression
+        # passed the old checks.  The _mk_ suffix is rng-drawn; pin the
+        # type, the literal, and the use together.
+        import re
+
         small = mut_materialize_constant("int f(int x) {\n    return x & 0xff;\n}\n", _rng())
-        assert small is not None and "unsigned char _mk_" in small
+        assert small is not None
+        assert re.search(r"(?m)^    unsigned char _mk_\d+ = 0xff;\n    return x & _mk_\d+;$", small)
         mid = mut_materialize_constant("int f(int x) {\n    return x & 0xffff;\n}\n", _rng())
-        assert mid is not None and "unsigned short _mk_" in mid
+        assert mid is not None
+        assert re.search(
+            r"(?m)^    unsigned short _mk_\d+ = 0xffff;\n    return x & _mk_\d+;$", mid
+        )
         wide = mut_materialize_constant("int f(int x) {\n    return x & 0x10000;\n}\n", _rng())
-        assert wide is not None and "int _mk_" in wide
+        assert wide is not None
+        assert re.search(r"(?m)^    int _mk_\d+ = 0x10000;\n    return x & _mk_\d+;$", wide)
 
     def test_skips_case_labels(self) -> None:
         src = "int f(int x) {\n    switch (x) { case 0x10: return 2; }\n    return 0;\n}\n"

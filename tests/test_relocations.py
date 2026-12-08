@@ -75,7 +75,13 @@ class TestRelocationSpans:
             lief.PE.RelocationEntry(4, kinds.HIGHLOW if unsupported_first else kinds.HIGH)
         )
         binary.write(info.path)
-        with pytest.raises(ValueError, match="conflicting PE relocation"):
+        # Exact site: a map keyed only by the first entry (or reporting
+        # the conflict at the wrong RVA) raised a similar message and
+        # passed the old substring check.
+        with pytest.raises(
+            ValueError,
+            match=rf"conflicting PE relocation types at {info.image_base + 0x1004:#x}",
+        ):
             relocation_spans(load_binary(info.path))
 
     def test_no_fixups_is_an_empty_map(self) -> None:

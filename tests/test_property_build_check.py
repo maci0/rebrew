@@ -172,6 +172,34 @@ def test_cmake_file_api_rejects_non_list_and_bool_fields(idx: Any) -> None:  # t
         assert all(isinstance(tok, str) for tok in tokens)
 
 
+def test_cmake_file_api_reads_a_well_formed_reply() -> None:
+    """Pinned happy path: the arbitrary-JSON property above returns early on
+    ``None``, so without this a parser rejecting every reply (including a
+    valid one) would pass vacuously."""
+    with tempfile.TemporaryDirectory() as td:
+        root = _reply_tree(
+            _case_dir(Path(td)),
+            {
+                "index-1.json": {
+                    "objects": [
+                        {
+                            "kind": "codemodel",
+                            "version": {"major": 2},
+                            "jsonFile": "codemodel-v2-1.json",
+                        }
+                    ]
+                },
+                "codemodel-v2-1.json": _codemodel([{"jsonFile": "target-1.json"}]),
+                "target-1.json": _GOOD_TARGET,
+            },
+        )
+        result = parse_cmake_file_api(root)
+    assert result is not None
+    assert result["sources"] == {"src/a.c": {"/O2", "/Gd"}}
+    assert result["order"] == ["src/a.c"]
+    assert result["source_root"] == Path("/src")
+
+
 @settings(max_examples=200, deadline=None)
 @given(st.text(max_size=512))
 def test_text_parsers_survive_arbitrary_text(text: str) -> None:  # type: ignore[misc]

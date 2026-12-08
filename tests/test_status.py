@@ -1211,6 +1211,7 @@ class TestVerifyCacheHelpers:
         cfg = self._cfg(tmp_path)
         info = load_verify_info(cfg, sources=[])
         assert info is not None and not info.stale
+        assert (info.passed, info.failed, info.total) == (1, 0, 1)
         update_field(tmp_path, 0x1, "cflags", "/Od", "T")
         cache_mtime = (tmp_path / ".rebrew" / "verify_cache.toml").stat().st_mtime_ns
         os.utime(tmp_path / "rebrew-functions.toml", ns=(cache_mtime + 1, cache_mtime + 1))
@@ -1220,7 +1221,11 @@ class TestVerifyCacheHelpers:
 
         monkeypatch.setattr("rebrew.status.collect.iter_sources", no_rescan)
         info = load_verify_info(cfg, sources=[])
+        # Stale must keep the cached verdicts readable: a summary that
+        # flagged stale but dropped the entries (or returned None) would
+        # pass a bare ``is not None and stale`` check.
         assert info is not None and info.stale
+        assert (info.passed, info.failed, info.total) == (1, 0, 1)
 
     def test_source_rewrite_with_restored_mtime_marks_summary_stale(self, tmp_path: Path) -> None:
         """Change time, not only mtime, decides whether the summary is current."""

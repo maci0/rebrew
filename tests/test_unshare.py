@@ -229,7 +229,12 @@ class TestUnshareProfile:
         result = unshare.run_unshare(
             _IMAGE_ID, [], entrypoint=None, workdir=tmp_path, mounts=[], env={}, timeout=5
         )
+        # Exit 125 alone is also the helper's setup-failure code; the
+        # compiler's own stdout must survive untouched to prove this 125
+        # came from the compiler, not from a setup error reclassified.
         assert result.returncode == 125
+        assert result.stdout == "compiler failed"
+        assert result.stderr == ""
 
     def test_invalid_pin_precedes_preparation(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def unexpected() -> None:

@@ -15,6 +15,7 @@ import re
 import tempfile
 from pathlib import Path
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -118,7 +119,9 @@ def test_inline_string_uses_writes_compilable_source(name: str, payload: bytes) 
     """
     result = get_ts_parser()
     if result is None:
-        return
+        # A missing tree-sitter backend is a visible skip, not a pass: as a
+        # silent return every example passed while checking nothing.
+        pytest.skip("tree-sitter unavailable")
     parser, _ = result
 
     safe = re.sub(r"[^A-Za-z0-9_]", "_", name) or "s"
