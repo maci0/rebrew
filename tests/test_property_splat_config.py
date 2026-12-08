@@ -17,7 +17,6 @@ config is then checked against the invariants the importer relies on.
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -332,6 +331,11 @@ def _assert_model_invariants(cfg: SplatConfig) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(scope="module")
+def work_dir(tmp_path_factory: pytest.TempPathFactory) -> str:
+    return str(tmp_path_factory.mktemp("splat_config_fuzz"))
+
+
 @settings(max_examples=250, deadline=None)
 @given(text=_config_text())
 # Two equal subsegments: the invariant must locate the hit by identity, since
@@ -341,21 +345,20 @@ def _assert_model_invariants(cfg: SplatConfig) -> None:
     "  - name: \n    start: 0x0\n    vram: 0x0\n    subsegments:\n      - [0x0]\n"
     "      - [0x0]\n  - [0x0]\n  - name: \n    start: 0x1"
 )
-def test_arbitrary_config_text_is_rejected_or_modelled(text: str) -> None:
+def test_arbitrary_config_text_is_rejected_or_modelled(work_dir: str, text: str) -> None:
     """Any config text either raises ``ValueError`` naming the problem or
     returns a model that satisfies every importer invariant — never a
     ``KeyError``, ``IndexError`` or ``TypeError`` from re-typing a value."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        try:
-            cfg = _parse(tmpdir, text)
-        except ValueError:
-            return
-        _assert_model_invariants(cfg)
+    try:
+        cfg = _parse(work_dir, text)
+    except ValueError:
+        return
+    _assert_model_invariants(cfg)
 
 
 @settings(max_examples=250, deadline=None)
 @given(text=_valid_config_text())
-def test_well_formed_config_reaches_the_model(text: str) -> None:
+def test_well_formed_config_reaches_the_model(work_dir: str, text: str) -> None:
     """Configs that pass the required-field gate must survive the round into
     a model.  Only unsupported values (a non-PE platform, a non-integer
     address) may stop them, and those stop with ``ValueError``.
@@ -365,17 +368,16 @@ def test_well_formed_config_reaches_the_model(text: str) -> None:
     never reaching ``_assert_model_invariants``.  The seed test after
     it pins a known-good config to an exact model.
     """
-    with tempfile.TemporaryDirectory() as tmpdir:
-        try:
-            cfg = _parse(tmpdir, text)
-        except ValueError as exc:
-            # Every rejection must say what was wrong, not just fail.
-            assert str(exc)
-            return
-        _assert_model_invariants(cfg)
+    try:
+        cfg = _parse(work_dir, text)
+    except ValueError as exc:
+        # Every rejection must say what was wrong, not just fail.
+        assert str(exc)
+        return
+    _assert_model_invariants(cfg)
 
 
-def test_known_good_config_reaches_the_model() -> None:
+def test_known_good_config_reaches_the_model(work_dir: str) -> None:
     """Anchor for the vacuous-reject path above: this exact config is
     known-good (supported platform/compiler, integer address, one named
     segment) and must parse to exact field values, not merely raise a
@@ -389,8 +391,7 @@ def test_known_good_config_reaches_the_model() -> None:
         "  - name: .text\n"
         "    start: 0x1000\n"
     )
-    with tempfile.TemporaryDirectory() as tmpdir:
-        cfg = _parse(tmpdir, text)
+    cfg = _parse(work_dir, text)
     _assert_model_invariants(cfg)
     assert cfg.platform == SUPPORTED_PLATFORM
     assert cfg.target_path is not None and cfg.target_path.name == "game.z64"
@@ -402,17 +403,17 @@ def test_known_good_config_reaches_the_model() -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(blob=st.binary(max_size=512))
-def test_non_utf8_config_bytes_are_rejected_cleanly(blob: bytes) -> None:
+def test_non_utf8_config_bytes_are_rejected_cleanly(work_dir: str, blob: bytes) -> None:
     """A config file that is not UTF-8 (a Latin-1 splat config, a truncated
     download) surfaces as ``ValueError``, not a ``UnicodeDecodeError``."""
     assume(blob != b"")
-    with tempfile.TemporaryDirectory() as tmpdir, pytest.raises(ValueError):
-        _parse(tmpdir, blob)
+    with pytest.raises(ValueError):
+        _parse(work_dir, blob)
 
 
 @settings(max_examples=100, deadline=None)
 @given(missing_key=st.sampled_from(["target_path", "platform", "compiler"]))
-def test_a_missing_required_option_is_named(missing_key: str) -> None:
+def test_a_missing_required_option_is_named(work_dir: str, missing_key: str) -> None:
     """The three required options are genuinely required: dropping one is a
     ``ValueError`` that names it, so the import fails at the config, not
     later with an ``AttributeError``."""
@@ -425,6 +426,6 @@ def test_a_missing_required_option_is_named(missing_key: str) -> None:
     text = "\n".join(
         ["options:", *options.values(), "segments:", "  - name: .text", "    start: 0x1000"]
     )
-    with tempfile.TemporaryDirectory() as tmpdir, pytest.raises(ValueError) as ei:
-        _parse(tmpdir, text)
+    with pytest.raises(ValueError) as ei:
+        _parse(work_dir, text)
     assert missing_key in str(ei.value)

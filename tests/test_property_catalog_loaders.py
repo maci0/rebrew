@@ -9,10 +9,9 @@ or a silently mis-typed field.
 
 import itertools
 import json
-import tempfile
 import warnings
-from pathlib import Path
 from typing import Any
+lazy from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -75,6 +74,12 @@ _bad_label_entry = st.builds(
 _case_counter = itertools.count()
 
 
+@pytest.fixture(scope="module")
+def work_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Shared module scratch root; each example gets a fresh numbered subdir."""
+    return tmp_path_factory.mktemp("catalog_loaders_fuzz")
+
+
 def _case_dir(root: Path) -> Path:
     d = root / f"case{next(_case_counter)}"
     d.mkdir()
@@ -89,19 +94,20 @@ def _write_json(directory: Path, name: str, payload: Any) -> Path:
 
 @settings(max_examples=200, deadline=None)
 @given(st.lists(st.one_of(_entry, _bad_label_entry), max_size=8))
-def test_ghidra_data_labels_survive_arbitrary_json(entries: list[dict[str, Any]]) -> None:  # type: ignore[misc]
+def test_ghidra_data_labels_survive_arbitrary_json(
+    work_dir: Path, entries: list[dict[str, Any]]
+) -> None:  # type: ignore[misc]
     """Every surviving entry is a fully typed label; nothing raises.
 
     A non-string ``label`` previously reached ``_classify_ghidra_label`` and
     raised ``AttributeError`` on ``.lower()``.
     """
-    with tempfile.TemporaryDirectory() as td:
-        src = _case_dir(Path(td))
-        _write_json(src, "ghidra_data_labels.json", entries)
+    src = _case_dir(work_dir)
+    _write_json(src, "ghidra_data_labels.json", entries)
 
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            labels = load_ghidra_data_labels(src)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        labels = load_ghidra_data_labels(src)
 
     for va, gdl in labels.items():
         assert isinstance(gdl, GhidraDataLabel)
@@ -115,20 +121,21 @@ def test_ghidra_data_labels_survive_arbitrary_json(entries: list[dict[str, Any]]
 
 @settings(max_examples=200, deadline=None)
 @given(st.lists(_bad_label_entry, min_size=1, max_size=8))
-def test_ghidra_data_labels_reject_non_string_label(entries: list[dict[str, Any]]) -> None:  # type: ignore[misc]
+def test_ghidra_data_labels_reject_non_string_label(
+    work_dir: Path, entries: list[dict[str, Any]]
+) -> None:  # type: ignore[misc]
     """A loadable row whose ``label`` is not a string is dropped, not a crash.
 
     ``GhidraDataLabel.from_dict`` promised ``label: str`` while passing the raw
     JSON value through, so ``_classify_ghidra_label`` raised ``AttributeError``
     on ``.lower()`` for a hand-edited or half-written export.
     """
-    with tempfile.TemporaryDirectory() as td:
-        src = _case_dir(Path(td))
-        _write_json(src, "ghidra_data_labels.json", entries)
+    src = _case_dir(work_dir)
+    _write_json(src, "ghidra_data_labels.json", entries)
 
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            labels = load_ghidra_data_labels(src)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        labels = load_ghidra_data_labels(src)
 
     # Every row here is loadable (va > 0, size > 0) but carries a
     # non-string label, so `_coerce_str` must drop it to "" (never
@@ -166,16 +173,17 @@ def test_ghidra_data_labels_reject_non_string_label(entries: list[dict[str, Any]
 
 @settings(max_examples=200, deadline=None)
 @given(st.lists(_entry, max_size=8))
-def test_function_structure_survive_arbitrary_json(entries: list[dict[str, Any]]) -> None:  # type: ignore[misc]
+def test_function_structure_survive_arbitrary_json(
+    work_dir: Path, entries: list[dict[str, Any]]
+) -> None:  # type: ignore[misc]
     """Decodable entries are fully typed; unusable ones raise the documented ValueError."""
-    with tempfile.TemporaryDirectory() as td:
-        path = _write_json(_case_dir(Path(td)), "function_structure.json", entries)
-        try:
-            loaded = load_function_structure(path)
-        except ValueError:
-            # A corrupt document, or an entry with no usable va/size: the
-            # documented contract, which cached_function_list handles.
-            return
+    path = _write_json(_case_dir(work_dir), "function_structure.json", entries)
+    try:
+        loaded = load_function_structure(path)
+    except ValueError:
+        # A corrupt document, or an entry with no usable va/size: the
+        # documented contract, which cached_function_list handles.
+        return
     for entry in loaded:
         assert isinstance(entry, FunctionEntry)
         assert isinstance(entry.va, int) and isinstance(entry.size, int)

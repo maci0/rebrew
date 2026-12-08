@@ -19,10 +19,10 @@ from __future__ import annotations
 
 import itertools
 import json
-import tempfile
 from pathlib import Path
 from typing import Any
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -51,6 +51,12 @@ _JSON_VALUE = st.recursive(
 )
 
 _case_counter = itertools.count()
+
+
+@pytest.fixture(scope="module")
+def work_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Shared module scratch root; each example gets a fresh numbered subdir."""
+    return tmp_path_factory.mktemp("build_check_fuzz")
 
 
 def _case_dir(root: Path) -> Path:
@@ -84,7 +90,7 @@ _GOOD_TARGET = _target(
 
 @settings(max_examples=200, deadline=None)
 @given(_JSON_VALUE)
-def test_compile_commands_survive_arbitrary_json(payload: Any) -> None:  # type: ignore[misc]
+def test_compile_commands_survive_arbitrary_json(work_dir: Path, payload: Any) -> None:  # type: ignore[misc]
     """Invalid JSON / non-list roots give ``None``; entries keep their shape.
 
     A list root carrying a well-formed entry must yield that entry with
@@ -92,11 +98,10 @@ def test_compile_commands_survive_arbitrary_json(payload: Any) -> None:  # type:
     dropped every entry (or returned ``[]``/``None`` for valid input)
     would pass vacuously below.
     """
-    with tempfile.TemporaryDirectory() as td:
-        root = _case_dir(Path(td))
-        raw = payload if isinstance(payload, str) else json.dumps(payload)
-        (root / "compile_commands.json").write_text(raw, encoding="utf-8")
-        entries = parse_compile_commands(root)
+    root = _case_dir(work_dir)
+    raw = payload if isinstance(payload, str) else json.dumps(payload)
+    (root / "compile_commands.json").write_text(raw, encoding="utf-8")
+    entries = parse_compile_commands(root)
     if entries is None:
         # None is only the absent/unreadable/non-list outcome.
         assert not (isinstance(payload, list) and payload), payload
@@ -116,18 +121,19 @@ def test_compile_commands_survive_arbitrary_json(payload: Any) -> None:  # type:
 
 @settings(max_examples=200, deadline=None)
 @given(_JSON_VALUE, _JSON_VALUE)
-def test_cmake_file_api_survive_arbitrary_json(index_doc: Any, codemodel: Any) -> None:  # type: ignore[misc]
+def test_cmake_file_api_survive_arbitrary_json(
+    work_dir: Path, index_doc: Any, codemodel: Any
+) -> None:  # type: ignore[misc]
     """Any JSON in the reply files yields ``None`` or a well-typed result, never a crash."""
-    with tempfile.TemporaryDirectory() as td:
-        root = _reply_tree(
-            _case_dir(Path(td)),
-            {
-                "index-1.json": index_doc,
-                "codemodel-v2-1.json": codemodel,
-                "target-1.json": _GOOD_TARGET,
-            },
-        )
-        result = parse_cmake_file_api(root)
+    root = _reply_tree(
+        _case_dir(work_dir),
+        {
+            "index-1.json": index_doc,
+            "codemodel-v2-1.json": codemodel,
+            "target-1.json": _GOOD_TARGET,
+        },
+    )
+    result = parse_cmake_file_api(root)
     if result is None:
         return
     assert result["source_root"] is None or isinstance(result["source_root"], Path)
@@ -139,21 +145,20 @@ def test_cmake_file_api_survive_arbitrary_json(index_doc: Any, codemodel: Any) -
 
 @settings(max_examples=200, deadline=None)
 @given(st.one_of(st.integers(-2, 3), st.booleans(), st.text(max_size=8), st.none()))
-def test_cmake_file_api_rejects_non_list_and_bool_fields(idx: Any) -> None:  # type: ignore[misc]
+def test_cmake_file_api_rejects_non_list_and_bool_fields(work_dir: Path, idx: Any) -> None:  # type: ignore[misc]
     """Scalar ``objects``/``targets``/``sources``/fragments and bool indices are dropped."""
-    with tempfile.TemporaryDirectory() as td:
-        root = _reply_tree(
-            _case_dir(Path(td)),
-            {
-                "index-1.json": {"objects": idx},
-                "codemodel-v2-1.json": _codemodel([{"jsonFile": "target-1.json"}]),
-                "target-1.json": _target(
-                    [{"path": "src/a.c", "compileGroupIndex": idx}],
-                    [{"compileCommandFragments": idx}],
-                ),
-            },
-        )
-        result = parse_cmake_file_api(root)
+    root = _reply_tree(
+        _case_dir(work_dir),
+        {
+            "index-1.json": {"objects": idx},
+            "codemodel-v2-1.json": _codemodel([{"jsonFile": "target-1.json"}]),
+            "target-1.json": _target(
+                [{"path": "src/a.c", "compileGroupIndex": idx}],
+                [{"compileCommandFragments": idx}],
+            ),
+        },
+    )
+    result = parse_cmake_file_api(root)
     if result is None:
         return
     # A bool index must not alias group 1 (or 0): the source is dropped.
@@ -172,28 +177,27 @@ def test_cmake_file_api_rejects_non_list_and_bool_fields(idx: Any) -> None:  # t
         assert all(isinstance(tok, str) for tok in tokens)
 
 
-def test_cmake_file_api_reads_a_well_formed_reply() -> None:
+def test_cmake_file_api_reads_a_well_formed_reply(work_dir: Path) -> None:
     """Pinned happy path: the arbitrary-JSON property above returns early on
     ``None``, so without this a parser rejecting every reply (including a
     valid one) would pass vacuously."""
-    with tempfile.TemporaryDirectory() as td:
-        root = _reply_tree(
-            _case_dir(Path(td)),
-            {
-                "index-1.json": {
-                    "objects": [
-                        {
-                            "kind": "codemodel",
-                            "version": {"major": 2},
-                            "jsonFile": "codemodel-v2-1.json",
-                        }
-                    ]
-                },
-                "codemodel-v2-1.json": _codemodel([{"jsonFile": "target-1.json"}]),
-                "target-1.json": _GOOD_TARGET,
+    root = _reply_tree(
+        _case_dir(work_dir),
+        {
+            "index-1.json": {
+                "objects": [
+                    {
+                        "kind": "codemodel",
+                        "version": {"major": 2},
+                        "jsonFile": "codemodel-v2-1.json",
+                    }
+                ]
             },
-        )
-        result = parse_cmake_file_api(root)
+            "codemodel-v2-1.json": _codemodel([{"jsonFile": "target-1.json"}]),
+            "target-1.json": _GOOD_TARGET,
+        },
+    )
+    result = parse_cmake_file_api(root)
     assert result is not None
     assert result["sources"] == {"src/a.c": {"/O2", "/Gd"}}
     assert result["order"] == ["src/a.c"]

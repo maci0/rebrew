@@ -20,11 +20,15 @@ records, and raw log bytes, and assert:
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 import math
+import os
 import threading
 from typing import Any
+lazy from pathlib import Path
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -278,19 +282,36 @@ def test_entry_from_record_field_memo_races_once(monkeypatch: Any) -> None:
     assert len(calls) <= 1
 
 
+@pytest.fixture(scope="module")
+def ga_fuzz_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("ga_runs_fuzz")
+
+
+@pytest.fixture(scope="module")
+def no_fsync() -> Any:
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(os, "fsync", lambda _fd: None)
+        yield
+
+
+_ga_case_counter = itertools.count()
+
+
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.binary(max_size=1024))
-def test_arbitrary_log_bytes_never_raise(tmp_path_factory: Any, data: bytes) -> None:  # type: ignore[misc]
+def test_arbitrary_log_bytes_never_raise(ga_fuzz_dir: Path, data: bytes) -> None:  # type: ignore[misc]
     """Raw log bytes — torn writes, garbage, empty — are skipped, never crash."""
-    path = tmp_path_factory.mktemp("ga_runs_fuzz") / "ga_runs.jsonl"
+    path = ga_fuzz_dir / f"raw_{next(_ga_case_counter)}.jsonl"
     path.write_bytes(data)
     entries = load_solutions_file(path)
     assert isinstance(entries, list)
     for entry in entries:
         _assert_well_typed(entry)
-    # Non-vacuity: arbitrary bytes may yield no entries, leaving the shape
-    # loop above vacuous. A planted well-formed win must survive exactly.
-    planted_path = tmp_path_factory.mktemp("ga_runs_planted") / "ga_runs.jsonl"
+
+
+def test_planted_win_survives_malformed_lines(ga_fuzz_dir: Path) -> None:
+    """Non-vacuity anchor for ``test_arbitrary_log_bytes_never_raise``."""
+    planted_path = ga_fuzz_dir / "ga_runs_planted.jsonl"
     planted_path.write_text(
         '{"symbol": "_f", "cflags": "/O2", "size": 4, "source_file": "src/f.c",'
         ' "target": "MAIN", "score": 1.5, "generations": 2, "solved_at": "",'
@@ -308,10 +329,10 @@ def test_arbitrary_log_bytes_never_raise(tmp_path_factory: Any, data: bytes) -> 
     st.lists(st.dictionaries(st.sampled_from(_RECORD_KEYS), _json_value, max_size=6), max_size=8)
 )
 def test_jsonl_of_records_never_raises(  # type: ignore[misc]
-    tmp_path_factory: Any, records: list[dict[str, Any]]
+    ga_fuzz_dir: Path, records: list[dict[str, Any]]
 ) -> None:
     """A JSONL log of arbitrary records loads; winners are well-typed and deduped."""
-    path = tmp_path_factory.mktemp("ga_runs_fuzz") / "ga_runs.jsonl"
+    path = ga_fuzz_dir / f"recs_{next(_ga_case_counter)}.jsonl"
     lines = [json.dumps(rec, default=str) if not isinstance(rec, str) else rec for rec in records]
     # Inject malformed lines between records.
     lines.insert(0, "not json at all {{{")
@@ -349,9 +370,9 @@ def _win_record(draw: st.DrawFn) -> dict[str, Any]:  # type: ignore[misc]
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.lists(_win_record(), min_size=1, max_size=6))
-def test_newest_win_per_key_wins(tmp_path_factory: Any, records: list[dict[str, Any]]) -> None:  # type: ignore[misc]
+def test_newest_win_per_key_wins(ga_fuzz_dir: Path, records: list[dict[str, Any]]) -> None:  # type: ignore[misc]
     """Dedup keeps the last record per (target, symbol), in sorted key order."""
-    path = tmp_path_factory.mktemp("ga_runs_fuzz") / "ga_runs.jsonl"
+    path = ga_fuzz_dir / f"newest_{next(_ga_case_counter)}.jsonl"
     path.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
     entries = load_solutions_file(path)
     latest: dict[tuple[str, str], dict[str, Any]] = {}
@@ -364,9 +385,10 @@ def test_newest_win_per_key_wins(tmp_path_factory: Any, records: list[dict[str, 
         assert entry.size == latest[(entry.target, entry.symbol)]["size"]
 
 
+@pytest.mark.usefixtures("no_fsync")
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(_win_record())
-def test_write_then_read_round_trips(tmp_path_factory: Any, rec: dict[str, Any]) -> None:  # type: ignore[misc]
+def test_write_then_read_round_trips(ga_fuzz_dir: Path, rec: dict[str, Any]) -> None:  # type: ignore[misc]
     """Pair assertion across the persistence boundary: a written win reads back.
 
     One record per example: ``record_ga_run`` drops a repeat of the previous
@@ -376,8 +398,8 @@ def test_write_then_read_round_trips(tmp_path_factory: Any, rec: dict[str, Any])
     """
     from rebrew.matcher.solutions import record_ga_run
 
-    root = tmp_path_factory.mktemp("ga_runs_fuzz")
-    (root / ".rebrew").mkdir()
+    root = ga_fuzz_dir / f"rt_{next(_ga_case_counter)}"
+    (root / ".rebrew").mkdir(parents=True)
     record_ga_run(
         root,
         target=rec["target"],
