@@ -6598,9 +6598,10 @@ class TestBenchBuildModeGate:
             # ships, so such a figure cannot stand in for shipped-mode
             # compile cost. Only a timed line counts, so the plain
             # untimed recipes and prose stay clean.
+            _cl = None
             if self._TIMED.search(line):
                 _cl = re.search(r"(?:\bcl(?:\.exe)?\b|build\s+driver\s+cl\b)", line)
-                _cmake = re.search(r"\bcmake\b[^|;&]*--build\b", line)
+                _cmake = re.search(r"\bcmake\b[^|;&]*(?:--build\b|-DCMAKE_BUILD_TYPE\s*=)", line)
                 _msvc_line = False
                 if _cl is not None and re.search(r"\.c(?:pp)?\b", line[_cl.start() :]):
                     _msvc_line = True
@@ -6619,8 +6620,17 @@ class TestBenchBuildModeGate:
                     _msvc_line = True
                     _config = re.search(r"--config(?:=|\s+)([A-Za-z]+)", line)
                     _debug_info = re.search(r"REBREW_DEBUG_INFO\s*=\s*(ON|OFF)\b", line)
-                    if (_config is not None and _config.group(1) != "Release") or (
-                        _debug_info is not None and _debug_info.group(1) == "ON"
+                    # A timed configure+build prices the configure's
+                    # build type, not the ``--build`` line's: the
+                    # ``--build``-anchored scan never saw
+                    # ``-DCMAKE_BUILD_TYPE=Debug``, so its compile
+                    # cost read as shipped Release. Last assignment
+                    # wins (a later -D overrides an earlier one).
+                    _types = re.findall(r"-DCMAKE_BUILD_TYPE\s*=\s*([A-Za-z]+)", line)
+                    if (
+                        (_config is not None and _config.group(1) != "Release")
+                        or (_types and _types[-1] != "Release")
+                        or (_debug_info is not None and _debug_info.group(1) == "ON")
                     ):
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
@@ -6630,6 +6640,38 @@ class TestBenchBuildModeGate:
                     # below instead of re-failing it for naming no
                     # ``cc``/``gcc``/``clang`` driver.
                     continue
+            # A timed generic unix-cc C compile names no figure token
+            # (``time cc -O0 foo.c``): classify it before the figure
+            # early-continue below, which otherwise read it clean.
+            # Shipped mode is -O2 (compiler/unshare.py,
+            # buildsys/cmake_tc Release default), so a timed C
+            # compile whose last -O token is not exactly -O2, or
+            # which carries sanitizers/coverage, prices a build
+            # nobody ships. A shipped-mode timed compile continues
+            # past the Python scans exactly like an MSVC line.
+            _cc_any = re.search(r"(?:\b(?:cc|gcc|clang|ccache)\b|\$\{?CC\b|\$\([^)]*\bCC\b)", line)
+            if (
+                self._TIMED.search(line) is not None
+                and _cc_any is not None
+                and re.search(r"\.c(?:pp)?\b", line) is not None
+                and _cl is None
+            ):
+                _seg = line[_cc_any.start() :]
+                _modes = list(self._C_ANY_MODE.finditer(_seg))
+                _shipped = list(self._C_SHIPPED_MODE.finditer(_seg))
+                _bad = (
+                    not _modes
+                    or not _shipped
+                    or _modes[-1].start() != _shipped[-1].start()
+                    or re.search(
+                        r"-fsanitize(?:=|\s|$)|--coverage\b|-fprofile\b|-ftest-coverage\b|-finstrument-functions\b|(?:^|[\s\"'])-pg(?=[\s\"']|$)",
+                        _seg,
+                    )
+                    is not None
+                )
+                if _bad:
+                    hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
             figure = self._FIGURE.search(line)
             if figure is None:
                 continue
@@ -6649,6 +6691,19 @@ class TestBenchBuildModeGate:
             _cfig = figure.group(0)
             _is_c_line = (
                 _cfig.startswith(("unshare_runner", "c-"))
+                # Any timed unix-cc compile of a C source, not only
+                # the shipped helper: downstream C compiles at the
+                # shipped /O2/Release defaults (buildsys/cmake_tc),
+                # so a timed ``cc -O0 foo.c`` (no figure token, no
+                # helper name) priced a build nobody ships while
+                # reading clean. Only a timed line with a real
+                # driver here counts; the cc scan below still
+                # requires the last -O token to be exactly -O2.
+                or (
+                    self._TIMED.search(line) is not None
+                    and re.search(r"\b(?:cc|gcc|clang|ccache)\b|\$\{?CC\b", line) is not None
+                    and re.search(r"\.c(?:pp)?\b", line) is not None
+                )
                 or (
                     re.search(r"\bunshare_runner\b", line) is not None
                     and re.search(r"\b(?:cc|gcc|clang)\b", line) is not None
@@ -7114,6 +7169,37 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 9, offenders
+
+    def test_offenders_catch_timed_cmake_type_and_generic_cc_wrong_mode(
+        self, tmp_path: Path
+    ) -> None:
+        # Two respellings read clean: a timed configure+build named
+        # its mode by ``-DCMAKE_BUILD_TYPE=Debug`` (the --build-line
+        # scan never saw the configure) and a timed generic
+        # ``cc -O0 foo.c`` named no figure token and no shipped
+        # helper. Both price a build nobody ships (shipped: Release
+        # / -O2). Shipped spellings, an untimed Debug configure, and
+        # a later -DRelease override stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time cmake -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build\n"
+            "hyperfine 'cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build'\n"
+            "time cmake -DCMAKE_BUILD_TYPE=MinSizeRel -B build\n"
+            "time cc -O0 -c foo.c -o foo.o\n"
+            "time cc -c foo.c -o foo.o\n"
+            "time ccache cc -O3 -c foo.c -o foo.o\n"
+            "time clang -Os -c foo.cpp -o foo.o\n"
+            "time gcc -O2 -fsanitize=address -c foo.c -o foo.o\n"
+            "time cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build\n"
+            "time cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_BUILD_TYPE=Release\n"
+            "time cc -O2 -c foo.c -o foo.o\n"
+            "time cc -O0 -O2 -c foo.c -o foo.o\n"
+            "cmake -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build\n"
+            "cc -O0 -c foo.c -o foo.o\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 8, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
