@@ -326,7 +326,9 @@ class TestTimestampIso:
         assert payload["entry_point"] == MINI_PE_IMAGE_BASE + 0x1000
         assert payload["size"] == 1000 and payload["bits"] == 32
         assert payload["sections"] == [] and payload["exports"] == []
-        assert payload["security_score"] == {"enabled": 2, "total": 11}
+        # ``bound_image`` is unknown on this fake (no data directories), so
+        # the denominator is the ten measured word items, not eleven.
+        assert payload["security_score"] == {"enabled": 2, "total": 10}
 
 
 class TestResourceCount:
@@ -410,8 +412,15 @@ class TestSecurityChecklist:
         assert score == {"enabled": 2, "total": 11}
 
     def test_score_excludes_unknown_items(self) -> None:
+        # No DllCharacteristics word and no directories: every item is
+        # unknown, so the score is over zero measured items, not a 0/11
+        # that reads as fully unhardened.
         checklist = _security(_fake_pe(optional_header=SimpleNamespace()))
-        assert _security_score(checklist) == {"enabled": 0, "total": 11}
+        assert _security_score(checklist) == {"enabled": 0, "total": 0}
+        # Word known (both inverted items enabled on a zero word), bound
+        # unknown: denominator is the ten measured items.
+        half = _security(_fake_pe(optional_header=SimpleNamespace(dll_characteristics=0)))
+        assert _security_score(half) == {"enabled": 2, "total": 10}
 
     def test_score_counts_true_items(self) -> None:
         directories = [SimpleNamespace(type="BOUND_IMPORT", size=8)]

@@ -152,9 +152,6 @@ _SECURITY_ITEMS: tuple[tuple[str, int, str, bool], ...] = (
     ("seh", _DLL_NO_SEH, "NO_SEH", True),
 )
 
-#: Checklist size: the ten DllCharacteristics items plus ``bound_image``.
-_SECURITY_ITEM_COUNT = len(_SECURITY_ITEMS) + 1
-
 #: The bound-import directory type name the checklist reads.
 _BOUND_IMPORT_DIRECTORY = "BOUND_IMPORT"
 
@@ -962,11 +959,25 @@ def _bound_import_size(pe: Any) -> int | None:
 
 
 def _security_score(security: dict[str, object]) -> dict[str, int]:
-    """Enabled count over the checklist's fixed size, unknowns excluded."""
-    enabled = sum(
-        1 for item in security.values() if isinstance(item, dict) and item.get("enabled") is True
-    )
-    return {"enabled": enabled, "total": _SECURITY_ITEM_COUNT}
+    """Enabled count over known items only; unknowns are excluded, not scored as off.
+
+    An item whose source value LIEF could not expose carries ``enabled=None``
+    (see :func:`_security`). Counting it in the denominator reads an
+    unreadable PE as fully unhardened (0/11) and a half-readable one as
+    weaker than its known mitigations are (the two inverted items enabled
+    on a zero DllCharacteristics word read 2/11 with ``bound_image``
+    unknown, not 2/10). The denominator is the known-item count, so the
+    ratio is over what was actually measured; all-unknown reads 0/0.
+    """
+    enabled = 0
+    known = 0
+    for item in security.values():
+        if not isinstance(item, dict) or item.get("enabled") is None:
+            continue
+        known += 1
+        if item.get("enabled") is True:
+            enabled += 1
+    return {"enabled": enabled, "total": known}
 
 
 def _load_config(pe: Any) -> Any | None:
