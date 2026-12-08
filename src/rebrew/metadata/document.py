@@ -201,6 +201,23 @@ def _doc_cache_file(path: Path) -> Path:
     return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.json"
 
 
+_KNOWN_FIELDS_SORTED_CACHE: dict[frozenset[str], list[str]] = {}
+_DOC_CACHE_PAYLOAD_TYPE: Any = None
+
+
+def _doc_cache_payload_type() -> Any:
+    global _DOC_CACHE_PAYLOAD_TYPE
+    if _DOC_CACHE_PAYLOAD_TYPE is None:
+
+        class _DocCachePayload(msgspec.Struct):
+            version: int
+            fingerprint: list[Any]
+            rows: list[tuple[str, int, dict[str, Any]]]
+
+        _DOC_CACHE_PAYLOAD_TYPE = _DocCachePayload
+    return _DOC_CACHE_PAYLOAD_TYPE
+
+
 def _fingerprint_token(
     fingerprint: Fingerprint,
     known_fields: frozenset[str] | None,
@@ -208,9 +225,16 @@ def _fingerprint_token(
 ) -> list[Any]:
     # The digest rides beside the stat parts so a same-stat rewrite of an
     # aged store changes the token even when no fingerprint part moved.
+    fields_list: list[str] | None = None
+    if known_fields is not None:
+        fields_list = _KNOWN_FIELDS_SORTED_CACHE.get(known_fields)
+        if fields_list is None:
+            fields_list = sorted(known_fields)
+            if len(_KNOWN_FIELDS_SORTED_CACHE) < 64:
+                _KNOWN_FIELDS_SORTED_CACHE[known_fields] = fields_list
     return [
         [list(part) for part in fingerprint],
-        sorted(known_fields) if known_fields is not None else None,
+        fields_list,
         digest,
     ]
 
@@ -258,38 +282,18 @@ def _read_doc_cache(
         raw = cache_path.read_bytes()
         if raw.startswith(b"\xef\xbb\xbf"):
             raw = raw[3:]
-        payload = msgspec.json.decode(raw)
+        payload = msgspec.json.decode(raw, type=_doc_cache_payload_type())
     except FileNotFoundError:
         return None
-    except (OSError, ValueError, TypeError) as exc:
+    except (OSError, ValueError, TypeError, msgspec.DecodeError) as exc:
         # A present-but-unreadable sidecar is not a cold cache: every read
         # would re-parse the TOML and re-try the sidecar, invisible to the
         # operator.  Name it once per failure, like the verify cache does.
         logger.warning("ignoring unreadable metadata doc cache %s: %s", cache_path, exc)
         return None
-    if (
-        not isinstance(payload, dict)
-        or payload.get("version") != _DOC_CACHE_VERSION
-        or payload.get("fingerprint") != token
-    ):
+    if payload.version != _DOC_CACHE_VERSION or payload.fingerprint != token:
         return None
-    rows = payload.get("rows")
-    if not isinstance(rows, list):
-        return None
-    result: dict[tuple[str, int], dict[str, Any]] = {}
-    for row in rows:
-        if not isinstance(row, list) or len(row) != 3:
-            return None
-        module, va, fields = row
-        if (
-            not isinstance(module, str)
-            or isinstance(va, bool)
-            or not isinstance(va, int)
-            or not isinstance(fields, dict)
-        ):
-            return None
-        result[(module, va)] = fields
-    return result
+    return {(module, va): fields for module, va, fields in payload.rows}
 
 
 def _write_doc_cache(

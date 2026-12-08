@@ -145,6 +145,11 @@ def metadata_bytes(path: Path) -> bytes | None:
 
 def metadata_digest(path: Path) -> str | None:
     """Hash every file and its name; ``None`` means the whole store is absent."""
+    paths = metadata_paths(path)
+    if not paths:
+        return None
+    if paths == (path,):
+        return sha256_file(path)
     content = metadata_bytes(path)
     return hashlib.sha256(content).hexdigest() if content is not None else None
 

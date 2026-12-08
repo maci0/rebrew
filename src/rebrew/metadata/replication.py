@@ -859,24 +859,29 @@ class RoutedStore:
             validate(doc)
         return doc
 
-    def exists(self) -> bool:
+    def _untracked_store(self) -> MetadataStore | None:
+        """Return the active read backend directly when *self.key* has no replication state."""
         session: _Session | None = getattr(_ACTIVE, "sessions", {}).get(self.root)
         if session is not None and self.key in session.changed:
-            return not session.records[self.key].deleted
+            return None
         local, _ = _load(TomlStore(self.root / JOURNAL_PATH, self.root))
-        if self.key not in local:
+        if self.key in local:
+            return None
 
-            def probe(store: MetadataStore, records: dict[str, _Record]) -> bool | None:
-                if self.key in records:
-                    return None
-                receipts = self._other_receipts(store.name, local)
-                if any(self.key in replica for replica in receipts.values()):
-                    return None
-                return store.exists()
+        def probe(store: MetadataStore, records: dict[str, _Record]) -> MetadataStore | None:
+            if self.key in records:
+                return None
+            receipts = self._other_receipts(store.name, local)
+            if any(self.key in replica for replica in receipts.values()):
+                return None
+            return store
 
-            fast = self._read_from(probe, local)
-            if fast is not None:
-                return fast
+        return self._read_from(probe, local)
+
+    def exists(self) -> bool:
+        direct = self._untracked_store()
+        if direct is not None:
+            return direct.exists()
         record = self._view()
         return record is not None and not record.deleted
 
@@ -885,10 +890,16 @@ class RoutedStore:
         return record.content.encode("utf-8") if record is not None and not record.deleted else None
 
     def digest(self) -> str | None:
+        direct = self._untracked_store()
+        if direct is not None:
+            return direct.digest()
         record = self._view()
         return record.content_sha256 if record is not None and not record.deleted else None
 
     def fingerprint(self) -> Fingerprint:
+        direct = self._untracked_store()
+        if direct is not None:
+            return direct.fingerprint()
         record = self._view()
         if record is None or record.deleted:
             return ()

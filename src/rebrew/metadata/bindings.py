@@ -960,7 +960,7 @@ def _relative_posix(path: Path, base: Path) -> str:
 
     child = posix_child(os.fspath(path), os.fspath(base))
     rel = (child or ".") if child is not None else os.path.relpath(path, base).replace(os.sep, "/")
-    return unicodedata.normalize("NFC", rel)
+    return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
 
 
 def function_rows_for_file(
