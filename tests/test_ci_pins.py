@@ -4444,8 +4444,9 @@ unshare() {
         # yamllint-config hook names the file and runs yamllint with it as
         # config; this pin fails if the pattern or the -c run drops out.
         yml_hook = text.split("- id: yamllint-config\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^\.yamllint\.yml$" in yml_hook, (
+        assert r"files: ^(Makefile|\.yamllint\.yml)$" in yml_hook, (
             "yamllint-config hook files must name .yamllint.yml (the rule set lives there)"
+            " and Makefile (make check's SKIPPED-yaml scanners read the recipes there)"
         )
         assert "yamllint --strict -c .yamllint.yml .yamllint.yml" in yml_hook, (
             "yamllint-config must run yamllint with the config as config, on itself"
@@ -4731,8 +4732,13 @@ unshare() {
         # breaking its own file must not pass every local hook while
         # only CI's lint job catches it after push. Headers match too:
         # clang-tidy reads the headers a shipped source includes, so a
-        # header-only edit must re-judge the includers.
-        assert hook["files"] == r"^(\.(clang-format|clang-tidy)|src/.*\.(c|h))$", hook["files"]
+        # header-only edit must re-judge the includers. Makefile matches
+        # too: the gates' own recipes live there, so a recipe-only edit
+        # that loosened a flag or widened the set must re-run the gates
+        # instead of passing the commit stage untouched.
+        assert hook["files"] == r"^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h))$", hook[
+            "files"
+        ]
         assert hook["pass_filenames"] is False
 
     def test_profiling_recipes_use_shipped_standard_mode(self) -> None:

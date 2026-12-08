@@ -325,7 +325,7 @@ repos:
           exec yamllint --strict -c .yamllint.yml .yamllint.yml' --
         language: system
         pass_filenames: false
-        files: ^\.yamllint\.yml$
+        files: ^(Makefile|\.yamllint\.yml)$
 
       # Dashboard interaction tests are the repo's only JS; biome is the
       # de-facto linter/formatter for that tree. Same skip-if-absent shape
@@ -401,15 +401,17 @@ repos:
       # file (or broke tidy) passed every local hook while CI's lint job
       # caught it after push. Headers match too: clang-tidy reads the
       # headers a shipped source includes, so a header-only edit must
-      # re-judge the includers instead of triggering nothing. pass_filenames
-      # stays false: both targets re-derive the whole shipped set themselves.
+      # re-judge the includers instead of triggering nothing. Makefile
+      # matches too: the gates' own recipes live there, so a recipe-only
+      # edit must re-run them. pass_filenames stays false: both targets
+      # re-derive the whole shipped set themselves.
       - id: clang-config
         name: Clang config (.clang-format/.clang-tidy) and shipped C
         entry: >-
           bash -c 'make --no-print-directory clang-format-check && make --no-print-directory clang-tidy-check' --
         language: system
         pass_filenames: false
-        files: ^(\.(clang-format|clang-tidy)|src/.*\.(c|h))$
+        files: ^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h))$
 
       - id: validate-skill-commands
         name: Validate SKILL.md command lines
