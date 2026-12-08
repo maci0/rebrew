@@ -606,6 +606,7 @@ class TestBuiltinManifest:
                 errors.append(exc)
 
         threads = [threading.Thread(target=fetch) for _ in range(4)]
+        published: Any = None
         try:
             for thread in threads:
                 thread.start()
@@ -616,6 +617,9 @@ class TestBuiltinManifest:
             assert ready, f"racers never contended: attempted={attempted} composing={composing}"
             release.set()
             join_all(threads)
+            # Pin what the race itself published before the finally evicts it;
+            # a no-publish race must fail here, not pass on the restored entry.
+            published = builtins_mod.__dict__.get(attr)
         finally:
             release.set()
             builtins_mod._domain_app = original  # type: ignore[misc]
@@ -632,11 +636,7 @@ class TestBuiltinManifest:
         assert not errors, errors
         assert composes == [domain]
         assert len({id(app) for app in seen}) == 1
-        # The race published seen[0]; the finally above restored any prior
-        # cache entry, so check identity against the restored entry when
-        # there was one, else against the published app before eviction.
-        published = builtins_mod.__dict__.get(attr)
-        assert published is seen[0] or published is cached_app
+        assert published is seen[0], "race did not publish the app it returned"
 
 
 class _Probe:

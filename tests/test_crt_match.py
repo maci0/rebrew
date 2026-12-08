@@ -604,7 +604,7 @@ class TestCrtMatchCli:
         result = CliRunner().invoke(app, ["--index", "--json"])
         assert result.exit_code == 0
         data = cli_payload(result)
-        assert data["count"] >= 2  # function entry + filename entry
+        assert data["count"] == 2  # function entry + filename entry, exactly
         assert all(e["module"] == "MSVCRT" for e in data["entries"])
 
     def test_missing_va_and_all_errors(
