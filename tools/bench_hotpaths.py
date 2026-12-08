@@ -419,6 +419,121 @@ def compare_verdict_for_rows(
     )
 
 
+def timing_rows(
+    rows_map: dict[str, Any], extractor: Callable[[dict[str, Any]], tuple[Any, Any, Any, Any]]
+) -> dict[str, tuple[Any, Any, Any, Any]]:
+    """``{name: (cpu_median, cpu_samples, wall_median, wall_samples)}`` for dict rows."""
+    return {name: extractor(row) for name, row in rows_map.items() if isinstance(row, dict)}
+
+
+def runner_fingerprint(own: Path) -> str:
+    """Hash a perf10 runner file plus this module: verdict rules are part of the work."""
+    fp = hashlib.sha256()
+    fp.update(own.read_bytes())
+    fp.update(Path(__file__).read_bytes())
+    return fp.hexdigest()
+
+
+def load_compare_baseline(
+    parser: argparse.ArgumentParser,
+    compare: Path,
+    *,
+    fingerprint: str,
+    workload_names: Any,
+    extract: Callable[[dict[str, Any]], tuple[Any, Any, Any, Any]],
+    outputs: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Read *compare* and validate it; return its workload rows, or ``parser.error``."""
+    try:
+        before = json.loads(compare.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        parser.error(f"cannot read comparison baseline {compare}: {exc}")
+    saved = before.get("workloads") if isinstance(before, dict) else None
+    try:
+        validate_compare_baseline(
+            before,
+            fingerprint=fingerprint,
+            workload_names=workload_names,
+            rows=timing_rows(saved if isinstance(saved, dict) else {}, extract),
+            outputs=outputs,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+    return saved or {}
+
+
+def validate_current(
+    parser: argparse.ArgumentParser,
+    results: dict[str, Any],
+    *,
+    extract: Callable[[dict[str, Any]], tuple[Any, Any, Any, Any]],
+    outputs: dict[str, Any] | None = None,
+) -> None:
+    """``validate_current_rows`` with *extract*, surfacing refusals as usage errors."""
+    try:
+        validate_current_rows(
+            results,
+            rows=timing_rows(results, extract),
+            outputs=outputs,
+            require_timing=True,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+
+
+def apply_compare_verdicts(
+    parser: argparse.ArgumentParser,
+    saved: dict[str, Any],
+    results: dict[str, Any],
+    *,
+    cpu_median: Callable[[dict[str, Any]], Any],
+    verdict_keys: tuple[str, str, str, str],
+) -> None:
+    """Stamp ``speedup``/``verdict`` on *results* from *saved*; refuse output drift."""
+    for name, row in results.items():
+        if saved[name].get("output_sha256") != row.get("output_sha256"):
+            parser.error(
+                f"{name}: baseline output_sha256 differs from this run"
+                f" ({saved[name].get('output_sha256')!r} != {row.get('output_sha256')!r});"
+                " refusing to compare timings of different work"
+            )
+        _verdict = compare_verdict_for_rows(
+            saved[name],
+            row,
+            cpu_median=verdict_keys[0],
+            cpu_samples=verdict_keys[1],
+            wall_median=verdict_keys[2],
+            wall_samples=verdict_keys[3],
+        )
+        row["verdict"] = _verdict
+        if _verdict == "speedup":
+            row["speedup"] = cpu_median(saved[name]) / cpu_median(row)
+
+
+def check_timed_medians(
+    cpu: list[float], wall: list[float], *, label: str = "", message: str | None = None
+) -> tuple[float, float]:
+    """Median-check *cpu*/*wall* samples; refuse a non-positive or non-finite rate."""
+    cpu_median = statistics.median(cpu)
+    wall_median = statistics.median(wall)
+    if (
+        not math.isfinite(cpu_median)
+        or cpu_median <= 0
+        or not math.isfinite(wall_median)
+        or wall_median <= 0
+        or not all(math.isfinite(s) and s > 0 for s in cpu)
+        or not all(math.isfinite(s) and s > 0 for s in wall)
+        or not _cpu_wall_paired(cpu, wall)
+    ):
+        prefix = f"{label}: " if label else ""
+        raise RuntimeError(
+            message
+            or f"{prefix}non-positive or non-finite timed median (cpu={cpu_median!r}, wall={wall_median!r}); "
+            "refusing to report a rate"
+        )
+    return cpu_median, wall_median
+
+
 # Probed once: ``resource`` exists on POSIX, not on Windows. A missing
 # counter must not read as a measured zero-child run beside reports
 # claiming the same clock, so the fallback warns once (to stderr, keeping
@@ -577,21 +692,7 @@ def measure(
             fn()
             cpu.append((_cpu_total_ns() - c0) / 1e9)
             wall.append((time.perf_counter_ns() - w0) / 1e9)
-    cpu_median = statistics.median(cpu)
-    wall_median = statistics.median(wall)
-    if (
-        not math.isfinite(cpu_median)
-        or cpu_median <= 0
-        or not math.isfinite(wall_median)
-        or wall_median <= 0
-        or not all(math.isfinite(s) and s > 0 for s in cpu)
-        or not all(math.isfinite(s) and s > 0 for s in wall)
-        or not _cpu_wall_paired(cpu, wall)
-    ):
-        raise RuntimeError(
-            f"non-positive or non-finite timed median (cpu={cpu_median!r}, wall={wall_median!r}); "
-            "refusing to report a rate"
-        )
+    cpu_median, wall_median = check_timed_medians(cpu, wall)
     return {
         "cpu_seconds": cpu_median,
         "wall_seconds": wall_median,

@@ -527,84 +527,49 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args(argv)
     refuse_optimized_mode(parser, BUILD_MODE)
-    from tools.bench_hotpaths import compare_exit_code, compare_verdict_for_rows
+    from tools.bench_hotpaths import (
+        apply_compare_verdicts,
+        compare_exit_code,
+        load_compare_baseline,
+        runner_fingerprint,
+        validate_current,
+    )
 
-    # ``compare_verdict``/``validate_compare_baseline`` come from bench_hotpaths:
-    # hashing only this file would accept a baseline timed under a different
-    # timed region or verdict rule as the same workload.
-    _fp = hashlib.sha256()
-    _fp.update(Path(__file__).read_bytes())
-    _fp.update(Path(__file__).with_name("bench_hotpaths.py").read_bytes())
-    fingerprint = _fp.hexdigest()
-    saved: dict[str, Any] | None = None
-    if args.compare:
-        from tools.bench_hotpaths import validate_compare_baseline
-
-        try:
-            before = json.loads(args.compare.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            parser.error(f"cannot read comparison baseline {args.compare}: {exc}")
-        saved = before.get("workloads") if isinstance(before, dict) else None
-        rows = {
-            name: (
-                row.get("cpu_median_seconds"),
-                row.get("cpu_samples"),
-                row.get("wall_median_seconds"),
-                row.get("wall_samples"),
-            )
-            for name, row in (saved or {}).items()
-            if isinstance(row, dict)
-        }
-        try:
-            validate_compare_baseline(
-                before,
-                fingerprint=fingerprint,
-                workload_names=WORKLOADS,
-                rows=rows,
-                outputs={name: exp["digest"] for name, exp in EXPECTED.items()},
-            )
-        except ValueError as exc:
-            parser.error(str(exc))
-    results = {name: fn() for name, fn in WORKLOADS.items()}
-    from tools.bench_hotpaths import validate_current_rows
-
-    try:
-        validate_current_rows(
-            results,
-            rows={
-                name: (
-                    row.get("cpu_median_seconds"),
-                    row.get("cpu_samples"),
-                    row.get("wall_median_seconds"),
-                    row.get("wall_samples"),
-                )
-                for name, row in results.items()
-            },
-            outputs={name: exp["digest"] for name, exp in EXPECTED.items()},
-            require_timing=True,
+    fingerprint = runner_fingerprint(Path(__file__))
+    outputs = {name: exp["digest"] for name, exp in EXPECTED.items()}
+    extract = lambda row: (  # noqa: E731
+        row.get("cpu_median_seconds"),
+        row.get("cpu_samples"),
+        row.get("wall_median_seconds"),
+        row.get("wall_samples"),
+    )
+    saved = (
+        load_compare_baseline(
+            parser,
+            args.compare,
+            fingerprint=fingerprint,
+            workload_names=WORKLOADS,
+            extract=extract,
+            outputs=outputs,
         )
-    except ValueError as exc:
-        parser.error(str(exc))
+        if args.compare
+        else None
+    )
+    results = {name: fn() for name, fn in WORKLOADS.items()}
+    validate_current(parser, results, extract=extract, outputs=outputs)
     if saved is not None:
-        for name, row in results.items():
-            if saved[name].get("output_sha256") != row.get("output_sha256"):
-                parser.error(
-                    f"{name}: baseline output_sha256 differs from this run"
-                    f" ({saved[name].get('output_sha256')!r} != {row.get('output_sha256')!r});"
-                    " refusing to compare timings of different work"
-                )
-            row["speedup"] = saved[name]["cpu_median_seconds"] / row["cpu_median_seconds"]
-            _verdict = compare_verdict_for_rows(
-                saved[name],
-                row,
-                cpu_median="cpu_median_seconds",
-                cpu_samples="cpu_samples",
-                wall_median="wall_median_seconds",
-                wall_samples="wall_samples",
-            )
-            row["verdict"] = _verdict
-            if _verdict != "speedup":
-                del row["speedup"]
+        apply_compare_verdicts(
+            parser,
+            saved,
+            results,
+            cpu_median=lambda row: row["cpu_median_seconds"],
+            verdict_keys=(
+                "cpu_median_seconds",
+                "cpu_samples",
+                "wall_median_seconds",
+                "wall_samples",
+            ),
+        )
     document = {
         "benchmark_sha256": fingerprint,
         "seed": SEED,

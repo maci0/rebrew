@@ -1779,79 +1779,53 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="hashed wrong source bytes"):
             bench.bench_verify_cached()
 
-    def test_verify_cached_resets_include_closure_memo(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("module_name", "reset_name", "bench_name"),
+        [
+            pytest.param(
+                "rebrew.compiler.cache",
+                "clear_include_closure_memo",
+                "bench_verify_cached",
+                id="verify_cached-include_closure",
+            ),
+            pytest.param(
+                "rebrew.catalog.loaders",
+                "clear_structure_json_cache",
+                "bench_catalog_grid",
+                id="catalog_grid-structure",
+            ),
+            pytest.param(
+                "rebrew.matcher.scoring",
+                "clear_register_mask_plans",
+                "bench_ga_scoring",
+                id="ga_scoring-register_mask",
+            ),
+            pytest.param(
+                "rebrew.matcher.ast_engine",
+                "clear_parse_tree_memo",
+                "bench_mutation_apply",
+                id="mutation_apply-parse",
+            ),
+        ],
+    )
+    def test_cold_workload_resets_memo_per_sample(
+        self, monkeypatch: pytest.MonkeyPatch, module_name: str, reset_name: str, bench_name: str
     ) -> None:
-        # With only the source memo reset, samples decayed across repeats
-        # (0.47s, 0.11s, 0.066s) as include-closure hits replaced scans:
-        # the median timed memo hits, not the fingerprint work. The reset
-        # must drop the closure memo before every timed sample.
-        import rebrew.compiler.cache as cache_mod
+        # Without a per-sample reset the warm-up fills the memo and every
+        # timed sample hits it, timing no cold work (e.g. verify_cached
+        # decayed 0.47s/0.11s/0.066s as closure hits replaced scans).
+        import importlib
 
+        module = importlib.import_module(module_name)
         calls = {"n": 0}
-        orig = cache_mod.clear_include_closure_memo
+        orig = getattr(module, reset_name)
 
         def counting() -> None:
             calls["n"] += 1
             orig()
 
-        monkeypatch.setattr(cache_mod, "clear_include_closure_memo", counting)
-        bench.bench_verify_cached()
-        assert calls["n"] == 5
-
-    def test_catalog_grid_resets_structure_memo(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # catalog_grid timed the real catalog pipeline repeatedly in one
-        # process with no reset: the structure/function-list fingerprint
-        # memos (and parse/source-text/metadata memos) filled by the
-        # warm-up served every timed sample, so a regression in the cold
-        # read/scan path read as flat. The reset must drop them before
-        # every timed sample, as the sibling cold workloads do.
-        import rebrew.catalog.loaders as loaders_mod
-
-        calls = {"n": 0}
-        orig = loaders_mod.clear_structure_json_cache
-
-        def counting() -> None:
-            calls["n"] += 1
-            orig()
-
-        monkeypatch.setattr(loaders_mod, "clear_structure_json_cache", counting)
-        bench.bench_catalog_grid()
-        assert calls["n"] == 5
-
-    def test_ga_scoring_resets_register_mask_plans(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # The warm-up filled the register-mask plan memo for all 400
-        # candidates; without a per-sample reset every timed sample hit
-        # it and timed no plan build, while production scores each
-        # candidate cold (diff_structural already resets for this).
-        import rebrew.matcher.scoring as scoring_mod
-
-        calls = {"n": 0}
-        orig = scoring_mod.clear_register_mask_plans
-
-        def counting() -> None:
-            calls["n"] += 1
-            orig()
-
-        monkeypatch.setattr(scoring_mod, "clear_register_mask_plans", counting)
-        bench.bench_ga_scoring()
-        assert calls["n"] == 5
-
-    def test_mutation_apply_resets_parse_memo(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Without a reset every sample replays the warm-up's memoized
-        # trees for the unchanged seed body (the review's memoized-result
-        # pattern); the parse memo must drop before every timed sample.
-        import rebrew.matcher.ast_engine as ast_mod
-
-        calls = {"n": 0}
-        orig = ast_mod.clear_parse_tree_memo
-
-        def counting() -> None:
-            calls["n"] += 1
-            orig()
-
-        monkeypatch.setattr(ast_mod, "clear_parse_tree_memo", counting)
-        bench.bench_mutation_apply()
+        monkeypatch.setattr(module, reset_name, counting)
+        getattr(bench, bench_name)()
         assert calls["n"] == 5
 
     def test_verify_cached_rejects_canned_header_fingerprints(

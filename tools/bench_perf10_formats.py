@@ -24,11 +24,9 @@ from pathlib import Path
 lazy import argparse
 lazy import hashlib
 lazy import json
-lazy import math
 lazy import os
 lazy import platform
 lazy import random
-lazy import statistics
 lazy import struct
 lazy import sys
 lazy import tempfile
@@ -47,8 +45,8 @@ from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 from tools.bench_hotpaths import (
     _cpu_total_ns,
-    _cpu_wall_paired,
     _GcFrozen,
+    check_timed_medians,
     git_provenance,
     refuse_optimized_mode,
 )
@@ -263,23 +261,7 @@ def _measure(
                 sample_wall += (time.perf_counter_ns() - w0) / 1e9
             cpu.append(sample_cpu)
             wall.append(sample_wall)
-    # A zero/non-finite median means the workload did no work or the clock
-    # failed; a ratio over it reads as infinite. Refuse, as bench_hotpaths does.
-    cpu_median = statistics.median(cpu)
-    wall_median = statistics.median(wall)
-    if (
-        not math.isfinite(cpu_median)
-        or cpu_median <= 0
-        or not math.isfinite(wall_median)
-        or wall_median <= 0
-        or not all(math.isfinite(s) and s > 0 for s in cpu)
-        or not all(math.isfinite(s) and s > 0 for s in wall)
-        or not _cpu_wall_paired(cpu, wall)
-    ):
-        raise RuntimeError(
-            f"non-positive or non-finite timed median (cpu={cpu_median!r}, wall={wall_median!r}); "
-            "refusing to report a rate"
-        )
+    cpu_median, wall_median = check_timed_medians(cpu, wall)
     return {
         "cpu_median_seconds": cpu_median,
         "wall_median_seconds": wall_median,
@@ -391,44 +373,33 @@ def main() -> int:
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
     refuse_optimized_mode(parser, BUILD_MODE)
-    from tools.bench_hotpaths import compare_exit_code, compare_verdict_for_rows
+    from tools.bench_hotpaths import (
+        apply_compare_verdicts,
+        compare_exit_code,
+        load_compare_baseline,
+        runner_fingerprint,
+        validate_current,
+    )
 
-    # ``compare_verdict``/``validate_compare_baseline`` come from bench_hotpaths:
-    # hashing only this file would accept a baseline timed under a different
-    # timed region or verdict rule as the same workload.
-    _fp = hashlib.sha256()
-    _fp.update(Path(__file__).read_bytes())
-    _fp.update(Path(__file__).with_name("bench_hotpaths.py").read_bytes())
-    fingerprint = _fp.hexdigest()
-    saved: dict[str, Any] | None = None
-    if args.compare:
-        from tools.bench_hotpaths import validate_compare_baseline
-
-        try:
-            before = json.loads(args.compare.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            parser.error(f"cannot read comparison baseline {args.compare}: {exc}")
-        saved = before.get("workloads") if isinstance(before, dict) else None
-        rows = {
-            name: (
-                row.get("cpu_median_seconds"),
-                row.get("cpu_samples_seconds"),
-                row.get("wall_median_seconds"),
-                row.get("wall_samples_seconds"),
-            )
-            for name, row in (saved or {}).items()
-            if isinstance(row, dict)
-        }
-        try:
-            validate_compare_baseline(
-                before,
-                fingerprint=fingerprint,
-                workload_names=WORKLOAD_NAMES,
-                rows=rows,
-                outputs=dict(EXPECTED_DIGEST),
-            )
-        except ValueError as exc:
-            parser.error(str(exc))
+    fingerprint = runner_fingerprint(Path(__file__))
+    extract = lambda row: (  # noqa: E731
+        row.get("cpu_median_seconds"),
+        row.get("cpu_samples_seconds"),
+        row.get("wall_median_seconds"),
+        row.get("wall_samples_seconds"),
+    )
+    saved = (
+        load_compare_baseline(
+            parser,
+            args.compare,
+            fingerprint=fingerprint,
+            workload_names=WORKLOAD_NAMES,
+            extract=extract,
+            outputs=dict(EXPECTED_DIGEST),
+        )
+        if args.compare
+        else None
+    )
     scratch = _REPO_ROOT / ".scratch"
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch, prefix="bench-perf10-formats-") as tmp:
@@ -447,45 +418,20 @@ def main() -> int:
                 " refusing a short or misnamed report"
             )
         results = {w["workload"]: w for w in _rows}
-    from tools.bench_hotpaths import validate_current_rows
-
-    try:
-        validate_current_rows(
-            results,
-            rows={
-                name: (
-                    row.get("cpu_median_seconds"),
-                    row.get("cpu_samples_seconds"),
-                    row.get("wall_median_seconds"),
-                    row.get("wall_samples_seconds"),
-                )
-                for name, row in results.items()
-            },
-            outputs=dict(EXPECTED_DIGEST),
-            require_timing=True,
-        )
-    except ValueError as exc:
-        parser.error(str(exc))
+    validate_current(parser, results, extract=extract, outputs=dict(EXPECTED_DIGEST))
     if saved is not None:
-        for name, row in results.items():
-            if saved[name].get("output_sha256") != row.get("output_sha256"):
-                parser.error(
-                    f"{name}: baseline output_sha256 differs from this run"
-                    f" ({saved[name].get('output_sha256')!r} != {row.get('output_sha256')!r});"
-                    " refusing to compare timings of different work"
-                )
-            row["speedup"] = saved[name]["cpu_median_seconds"] / row["cpu_median_seconds"]
-            _verdict = compare_verdict_for_rows(
-                saved[name],
-                row,
-                cpu_median="cpu_median_seconds",
-                cpu_samples="cpu_samples_seconds",
-                wall_median="wall_median_seconds",
-                wall_samples="wall_samples_seconds",
-            )
-            row["verdict"] = _verdict
-            if _verdict != "speedup":
-                del row["speedup"]
+        apply_compare_verdicts(
+            parser,
+            saved,
+            results,
+            cpu_median=lambda row: row["cpu_median_seconds"],
+            verdict_keys=(
+                "cpu_median_seconds",
+                "cpu_samples_seconds",
+                "wall_median_seconds",
+                "wall_samples_seconds",
+            ),
+        )
     report = {
         "benchmark": "bench_perf10_formats",
         "benchmark_sha256": fingerprint,
