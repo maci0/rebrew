@@ -55,6 +55,9 @@ RETRY_BASE_DELAY_SECONDS=5
 
 for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
   if uv sync --managed-python --python "${PYTHON_PIN}" "$@"; then
+    # Name the attempt count: bare exit 0 left a retried sync reading as
+    # a clean first try, so a growing retry rate stayed invisible.
+    echo "uv sync succeeded (attempt ${attempt}/${MAX_ATTEMPTS})" >&2
     exit 0
   fi
   if ((attempt == MAX_ATTEMPTS)); then

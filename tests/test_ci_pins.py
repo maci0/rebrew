@@ -6159,6 +6159,9 @@ class TestCiUvSync:
     def test_a_failed_sync_is_retried_after_a_growing_pause(self, tmp_path: Path) -> None:
         result, calls = self._run(tmp_path, failures=2)
         assert result.returncode == 0, result.stderr
+        # Success names the attempt count: bare exit 0 left a retried
+        # sync reading as a clean first try.
+        assert "uv sync succeeded (attempt 3/3)" in result.stderr
         pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
         assert calls.read_text(encoding="utf-8").splitlines() == [
             f"uv sync --managed-python --python {pin} --locked --all-extras",
