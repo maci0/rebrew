@@ -853,34 +853,9 @@ function bindControls() {
     }
     restoreFocus(["show-more", "retry-functions", "results", "main"]);
   };
-  $("show-more-globals").onclick = async () => {
-    retryGlobalsAppend = true;
-    const btn = $("show-more-globals");
-    const label = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = "Loading more globals…";
-    try {
-      await loadGlobalsWhenReady({ append: true });
-    } finally {
-      btn.disabled = false;
-      if (btn.textContent === "Loading more globals…") btn.textContent = label;
-    }
-    restoreFocus(["show-more-globals", "retry-view", "globals-results", "main"]);
-  };
-  $("show-more-history").onclick = async () => {
-    retryHistoryAppend = true;
-    const btn = $("show-more-history");
-    const label = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = "Loading more history…";
-    try {
-      await loadHistoryWhenReady({ append: true });
-    } finally {
-      btn.disabled = false;
-      if (btn.textContent === "Loading more history…") btn.textContent = label;
-    }
-    restoreFocus(["show-more-history", "retry-view", "history-results", "main"]);
-  };
+  // The Globals/History Show more buttons ride the lazy /views.js chunk
+  // with their panels (bound there): a Functions-only cold visit never
+  // pays for them, and the core binds only what the shell carries.
   $("cards").onclick = (ev) => {
     const btn = ev.target.closest("button[data-status]");
     if (!btn) return;
@@ -992,11 +967,13 @@ async function init() {
     // "Showing N functions" (or an empty state) speaking beside "No readable
     // targets".  filter-actions is hidden with the controls it drives.
     VIEWS.forEach((name) => ($("view-" + name).hidden = true));
+    // The lazy panels' inners ride /views.js, so they may not exist yet;
+    // a missing node is already hidden (it has not been injected).
     ["results-hint", "globals-hint", "history-hint", "sections-hint",
      "empty-fn", "empty-sections", "empty-gq", "empty-hq",
-     "filter-actions"].forEach((id) => { $(id).hidden = true; });
+     "filter-actions"].forEach((id) => { const el = $(id); if (el) el.hidden = true; });
     ["show-more-wrap", "globals-show-more-wrap", "history-show-more-wrap"]
-      .forEach((id) => { $(id).hidden = true; });
+      .forEach((id) => { const el = $(id); if (el) el.hidden = true; });
     $("cards").innerHTML = "";
     $("target").innerHTML = "";
     $("target").disabled = true;
@@ -1363,39 +1340,9 @@ __STATUS_FORCED__
 <button type="button" class="btn" id="show-more">Show more functions</button>
 </div>
 </div>
-<div id="view-sections" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-sections" hidden>
-<h2 class="visually-hidden">Sections</h2>
-<p id="sections-hint" hidden></p>
-<div id="empty-sections" hidden><span id="sections-empty" role="status">No section stats for this target yet. Check the target binary, then Reload.</span> <span><button type="button" id="empty-r-sections" class="link-button">Reload</button>.</span></div>
-<div id="sections-results" class="table-scroll" tabindex="0" role="region"
-  aria-label="Section results" aria-busy="false" hidden>
-
-</div>
-</div>
-<div id="view-globals" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-globals" hidden>
-<h2 class="visually-hidden">Globals</h2>
-<p id="globals-hint" hidden></p>
-<div id="empty-gq" hidden><span id="globals-empty" role="status"></span> <span id="empty-gq-action"></span></div>
-<div id="globals-results" class="table-scroll" tabindex="0" role="region"
-  aria-label="Global results" aria-busy="false" hidden>
-
-</div>
-<div id="globals-show-more-wrap" hidden>
-<button type="button" class="btn" id="show-more-globals">Show more globals</button>
-</div>
-</div>
-<div id="view-history" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-history" hidden>
-<h2 class="visually-hidden">Status history</h2>
-<p id="history-hint" hidden></p>
-<div id="empty-hq" hidden><span id="history-empty" role="status">No status changes recorded for this target yet. Comparisons record history, then Reload.</span> <span id="empty-hq-action"></span></div>
-<div id="history-results" class="table-scroll" tabindex="0" role="region"
-  aria-label="History results" aria-busy="false" hidden>
-
-</div>
-<div id="history-show-more-wrap" hidden>
-<button type="button" class="btn" id="show-more-history">Show more history</button>
-</div>
-</div>
+<div id="view-sections" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-sections" hidden></div>
+<div id="view-globals" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-globals" hidden></div>
+<div id="view-history" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-history" hidden></div>
 </main>
 <script src="__APP_JS_URL__" defer fetchpriority="high"></script>
 <script>__BOOT_GUARD_JS__</script>
@@ -1461,6 +1408,56 @@ function ensureLazyTable(hostId) {
   const host = $(hostId);
   if (host && !host.querySelector("table")) host.innerHTML = LAZY_TABLES[hostId];
 }
+// The lazy panels' shells (heading, hint, empty state, results region,
+// Show more) ride this chunk with their tables: the shell carries only
+// the empty hidden view-* stubs syncViewChrome toggles, so a
+// Functions-only cold visit downloads none of this markup (194 B zstd).
+// ensureLazyPanels runs at loader entry, with the table injection, and
+// binds the Show more buttons the core no longer binds. Idempotent: a
+// panel already injected (a second import, or the harness stub) is left
+// alone, but its Show more binding is (re)made, since onclick assignment
+// is idempotent too.
+const LAZY_PANELS = {
+  "view-sections": "<h2 class='visually-hidden'>Sections</h2><p id='sections-hint' hidden></p><div id='empty-sections' hidden><span id='sections-empty' role='status'>No section stats for this target yet. Check the target binary, then Reload.</span> <span><button type='button' id='empty-r-sections' class='link-button'>Reload</button>.</span></div><div id='sections-results' class='table-scroll' tabindex='0' role='region' aria-label='Section results' aria-busy='false' hidden></div>",
+  "view-globals": "<h2 class='visually-hidden'>Globals</h2><p id='globals-hint' hidden></p><div id='empty-gq' hidden><span id='globals-empty' role='status'></span> <span id='empty-gq-action'></span></div><div id='globals-results' class='table-scroll' tabindex='0' role='region' aria-label='Global results' aria-busy='false' hidden></div><div id='globals-show-more-wrap' hidden><button type='button' class='btn' id='show-more-globals'>Show more globals</button></div>",
+  "view-history": "<h2 class='visually-hidden'>Status history</h2><p id='history-hint' hidden></p><div id='empty-hq' hidden><span id='history-empty' role='status'>No status changes recorded for this target yet. Comparisons record history, then Reload.</span> <span id='empty-hq-action'></span></div><div id='history-results' class='table-scroll' tabindex='0' role='region' aria-label='History results' aria-busy='false' hidden></div><div id='history-show-more-wrap' hidden><button type='button' class='btn' id='show-more-history'>Show more history</button></div>",
+};
+function ensureLazyPanels() {
+  for (const id of ["view-sections", "view-globals", "view-history"]) {
+    const host = $(id);
+    if (host && !host.querySelector("#" + id.slice(5) + "-results")) host.innerHTML = LAZY_PANELS[id];
+  }
+  const globalsBtn = $("show-more-globals");
+  if (globalsBtn) globalsBtn.onclick = async () => {
+    retryGlobalsAppend = true;
+    const btn = $("show-more-globals");
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Loading more globals…";
+    try {
+      await loadGlobalsWhenReady({ append: true });
+    } finally {
+      btn.disabled = false;
+      if (btn.textContent === "Loading more globals…") btn.textContent = label;
+    }
+    restoreFocus(["show-more-globals", "retry-view", "globals-results", "main"]);
+  };
+  const historyBtn = $("show-more-history");
+  if (historyBtn) historyBtn.onclick = async () => {
+    retryHistoryAppend = true;
+    const btn = $("show-more-history");
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Loading more history…";
+    try {
+      await loadHistoryWhenReady({ append: true });
+    } finally {
+      btn.disabled = false;
+      if (btn.textContent === "Loading more history…") btn.textContent = label;
+    }
+    restoreFocus(["show-more-history", "retry-view", "history-results", "main"]);
+  };
+}
 function formatWhen(value) {
   if (!value) return "";
   // Zone-less date-times are stored in UTC.
@@ -1493,7 +1490,7 @@ const sectionRowHtml = (r) => {
     + esc(r[13] ?? 0) + "</td></tr>";
 };
 function renderSections(data) {
-  ensureLazyTable("sections-results");
+  ensureLazyPanels(); ensureLazyTable("sections-results");
   const rows = data.sections || [];
   const body = $("sections-rows").querySelector("tbody");
   body.innerHTML = rows.map(sectionRowHtml).join("");
@@ -1544,7 +1541,7 @@ function setGlobalsEmptyMessage() {
   }
 }
 function renderGlobals(data, options) {
-  ensureLazyTable("globals-results");
+  ensureLazyPanels(); ensureLazyTable("globals-results");
   const append = !!(options && options.append);
   const body = $("globals-rows").querySelector("tbody");
   const rows = data.globals || [];
@@ -1583,7 +1580,7 @@ const historyRowHtml = (r) => {
     + "<td>" + esc(formatWhen(r[4])) + "</td></tr>";
 };
 function renderHistory(data, options) {
-  ensureLazyTable("history-results");
+  ensureLazyPanels(); ensureLazyTable("history-results");
   const append = !!(options && options.append);
   const body = $("history-rows").querySelector("tbody");
   const rows = data.history || [];
@@ -1616,7 +1613,7 @@ function renderHistory(data, options) {
   });
 }
 async function loadSections() {
-  ensureLazyTable("sections-results");
+  ensureLazyPanels(); ensureLazyTable("sections-results");
   const t = $("target").value; if (!t) return;
   const seq = ++viewSeq;
   if (viewController) viewController.abort();
@@ -1642,7 +1639,7 @@ async function loadSections() {
   }
 }
 async function loadGlobals(options) {
-  ensureLazyTable("globals-results");
+  ensureLazyPanels(); ensureLazyTable("globals-results");
   const grow = !!(options && options.append && viewLoaded.globals);
   clearTimeout(globalsSearchTimer);
   const t = $("target").value; if (!t) return;
@@ -1691,7 +1688,7 @@ async function loadGlobals(options) {
   }
 }
 async function loadHistory(options) {
-  ensureLazyTable("history-results");
+  ensureLazyPanels(); ensureLazyTable("history-results");
   const grow = !!(options && options.append);
   clearTimeout(historySearchTimer);
   const t = $("target").value; if (!t) return;

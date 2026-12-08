@@ -1099,34 +1099,30 @@ class TestHandle:
         # span carries plain text only; its Clear/Reload control is the
         # sibling action line inside the hidden wrapper, never focusable
         # content inside the live region itself.
-        for empty_id in (
-            "empty-state",
-            "sections-empty",
-            "globals-empty",
-            "history-empty",
-            "no-targets",
-        ):
+        # The lazy empty states ride /views.js (body includes it); their
+        # markup uses single-quoted attributes there, so the lazy ids are
+        # asserted in that form, the shell ids in double-quoted form.
+        for empty_id in ("empty-state", "no-targets"):
             assert f'id="{empty_id}" role="status"' in body, empty_id
-        for wrapper_id in (
-            "empty-fn",
-            "empty-sections",
-            "empty-gq",
-            "empty-hq",
-            "empty-targets",
-            "boot-action",
-        ):
+        for empty_id in ("sections-empty", "globals-empty", "history-empty"):
+            assert f"id='{empty_id}' role='status'" in body, empty_id
+        for wrapper_id in ("empty-fn", "empty-targets", "boot-action"):
             assert f'id="{wrapper_id}" hidden' in body, wrapper_id
+        for wrapper_id in ("empty-sections", "empty-gq", "empty-hq"):
+            assert f"id='{wrapper_id}' hidden" in body, wrapper_id
         assert 'id="boot-status" role="status"' in body
-        assert body.count('class="link-button"') == 2  # static Reloads: sections, no-targets
+        # Static (in-markup) Reloads: sections (lazy chunk) + no-targets (shell).
+        assert 'id="empty-r-targets" class="link-button"' in body
+        assert "id='empty-r-sections' class='link-button'" in body
         assert "function announceEmpty" in body
         assert 'id="dashboard-error" role="alert" hidden' in body
         assert '<caption class="visually-hidden">' in body
         assert body.count('scope="col"') >= 7
         assert 'aria-label="Function results"' in body
-        assert 'aria-label="Section results"' in body
-        assert 'aria-label="Global results"' in body
-        assert 'aria-label="History results"' in body
-        assert body.count('aria-busy="false"') == 5
+        assert "aria-label='Section results'" in body
+        assert "aria-label='Global results'" in body
+        assert "aria-label='History results'" in body
+        assert body.count('aria-busy="false"') + body.count("aria-busy='false'") == 5
         assert 'aria-selected="true"' in body
         assert 'role="tablist"' in body
         # APG tabs: panels contain focusable tables, so they are not tab stops.
@@ -1172,10 +1168,10 @@ class TestHandle:
         assert "class=value" in body
         assert 'id="clear-filters"' in body
         assert 'id="show-more"' in body
-        assert 'id="show-more-globals"' in body
-        assert 'id="show-more-history"' in body
-        assert 'id="globals-hint"' in body
-        assert 'id="history-hint"' in body
+        assert "id='show-more-globals'" in body
+        assert "id='show-more-history'" in body
+        assert "id='globals-hint'" in body
+        assert "id='history-hint'" in body
         assert "formatWhen" in body
         # Zone-less ISO datetimes are forced to UTC (append Z) so a browser
         # in a DST zone cannot mis-parse them as local wall time.  "T", "t",
@@ -1226,8 +1222,8 @@ class TestHandle:
         assert "display stops at" in body
         assert "Old status" in body and "New status" in body
         assert body.index('id="results"') < body.index('id="show-more-wrap"')
-        assert body.index('id="globals-results"') < body.index('id="globals-show-more-wrap"')
-        assert body.index('id="history-results"') < body.index('id="history-show-more-wrap"')
+        assert body.index("id='globals-results'") < body.index("id='globals-show-more-wrap'")
+        assert body.index("id='history-results'") < body.index("id='history-show-more-wrap'")
         assert 'clear-filters").disabled' in body
         assert (
             "share of .text bytes in byte-matched functions and identified libraries "
@@ -1263,6 +1259,7 @@ class TestHandle:
         reaches none of it (WCAG 1.3.1, 2.4.6).
         """
         _, _, html = dashboard.handle("GET", "/", {})
+        _, _, views_js = dashboard.handle("GET", VIEWS_JS_URL, {})
         outline = [
             (int(level), re.sub(r"<[^>]+>", "", text).strip())
             for level, text in re.findall(r"<h([1-6])[^>]*>(.*?)</h\1>", html, re.S)
@@ -1270,13 +1267,21 @@ class TestHandle:
         assert [text for level, text in outline if level == 1] == ["0x Rebrew coverage"]
         assert [level for level, _ in outline[1:]] == [2] * (len(outline) - 1)
         # Every view panel is named, so switching tabs does not move the reader
-        # out of the outline.
-        for view in ("Functions", "Sections", "Globals", "Status history"):
-            assert f'<h2 class="visually-hidden">{view}</h2>' in html
-            panel = re.search(
-                rf'id="view-\w+"[^>]*>\s*<h2 class="visually-hidden">{view}</h2>', html
-            )
-            assert panel is not None, view
+        # out of the outline. The Functions heading rides the shell; the
+        # lazy panels' headings ride /views.js with their inners, injected
+        # on first load, so they are asserted there and the shell keeps
+        # only the empty hidden view-* stubs.
+        assert '<h2 class="visually-hidden">Functions</h2>' in html
+        assert re.search(
+            r'id="view-functions"[^>]*>\s*<h2 class="visually-hidden">Functions</h2>', html
+        )
+        for stub, view in (
+            ("sections", "Sections"),
+            ("globals", "Globals"),
+            ("history", "Status history"),
+        ):
+            assert f"<h2 class='visually-hidden'>{view}</h2>" in views_js
+            assert f'id="view-{stub}"' in html
         # The card row survives a tab switch, so its heading names what the
         # numbers count: functions, whichever view is open below them.
         assert '<h2 id="summary-heading">Function coverage</h2>' in html
@@ -2941,7 +2946,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11524), ("gzip", None)],
+        [("zstd", 11292), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
