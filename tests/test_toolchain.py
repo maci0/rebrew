@@ -1928,7 +1928,9 @@ class TestToolchainSources:
 
         monkeypatch.setattr("rebrew.toolchain_cli._download_pinned_url", download)
         result = CliRunner().invoke(umbrella, ["toolchain", "check-updates", "--json"])
-        assert result.exit_code == 0, result.output
+        # Drift is an actionable finding: exit 1 after the report, so a shell
+        # caller gates on the exit code without parsing the JSON.
+        assert result.exit_code == 1, result.output
         actual = hashlib.sha256(payload).hexdigest()[:12]
         assert cli_payload(result) == {
             "toolchains": {

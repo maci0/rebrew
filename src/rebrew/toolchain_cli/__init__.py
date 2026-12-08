@@ -964,7 +964,11 @@ def build_cmd(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew toolchain check-updates --json\n\n"
-        "Reports upstream drift in pinned sources without changing pins or compiler trees."
+        "Reports upstream drift in pinned sources without changing pins or compiler trees.\n\n"
+        "[bold]Exit codes:[/bold] 0 when every pin is current or static-never "
+        "republished (no drift, no check failure, no unpinned source); 1 when "
+        "any pin drifted, failed its check, or is unpinned (same finding the "
+        "nightly toolchain-sync gate reads from the JSON)."
     ),
 )
 def check_updates_cmd(
@@ -976,6 +980,11 @@ def check_updates_cmd(
     host-vendored ``pinned_sources()`` subset: the image profiles build from
     the remaining pins, so a moving upstream there must drift-report too.
     GitHub-codeload sources (archaic-msvc, archaic-toolchains): compares the live head (the pinned branch's, or the default branch's for a pin that names a commit; GitHub API, no download) against the commit the pin was taken from.  A source whose URL names a ref upstream can republish in place (a moving release tag such as `Last-CI-build` or `latest`, a branch-named release, or a codeload `refs/tags/` ref) is re-downloaded and re-hashed.  Immutable release assets (decomp.me, archive.org) are reported as static.
+
+    Exits 1 (EXIT_MISMATCH, no JSON error envelope) when any row is drifted,
+    check-failed or unpinned, after printing the full report/exit summary: a
+    shell caller must not need to parse the report to learn the verdict. The
+    JSON payload is unchanged.
     """
     import tempfile
 
@@ -1028,8 +1037,14 @@ def check_updates_cmd(
         rows[name] = status
         if status.startswith("DRIFTED"):
             drifted.append(name)
+    # Any non-current/non-static row (drift, check failure, unpinned) is an
+    # actionable finding for a shell caller: exit 1 after the report so
+    # `rebrew toolchain check-updates` alone gates, without parsing JSON.
+    ok = not any(status not in (STATUS_CURRENT, STATUS_STATIC_ASSET) for status in rows.values())
     if json_output:
         json_print({"toolchains": rows, "drifted": drifted})
+        if not ok:
+            raise typer.Exit(code=EXIT_MISMATCH)
         return
     for name, status in rows.items():
         color = (
@@ -1045,6 +1060,8 @@ def check_updates_cmd(
             + " — 'rebrew toolchain update <name>' prints the new pin for"
             " recompile-toolchains' sources.json[/red]"
         )
+    if not ok:
+        raise typer.Exit(code=EXIT_MISMATCH)
 
 
 @app.command(

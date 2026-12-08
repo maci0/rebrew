@@ -190,12 +190,22 @@ class TestCiPins:
         """
         pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
         assert _uv_env_defaults()["python-version"] == pin
+        # The pre-commit entries carry the pin literally (eight sites):
+        # they run the gate tools directly, outside the Makefile's
+        # PYTHON_PIN. A bump of .python-version alone left them on the
+        # old patch — same interpreter drift the uv-env guard exists to
+        # stop, with no test noticing.
         hooks = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         spelled = re.findall(r"--python (\S+)", hooks)
         assert spelled, "pre-commit hooks lost their --python pin"
         assert set(spelled) == {pin}, (
             f".pre-commit-config.yaml pins --python {sorted(set(spelled))}, "
             f".python-version pins {pin}"
+        )
+        pins = re.findall(r"--managed-python\s+--python\s+(\S+)", hooks)
+        assert pins, "no managed-python pins scanned in .pre-commit-config.yaml"
+        assert set(pins) == {pin}, (
+            f".pre-commit-config.yaml pins {sorted(set(pins))}, .python-version is {pin}"
         )
 
     def test_resembl_ref_aligned(self) -> None:
@@ -3798,9 +3808,12 @@ unshare() {
         assert "stages: [manual]" not in hook
         assert "pass_filenames: false" in hook
         # The validator's argparse takes no positional arguments, so a hook
-        # that passed filenames would fail on every run.
+        # that passed filenames would fail on every run. The entry carries
+        # the full ambient scrub (see the header): pin its tail, not the
+        # long `env -u` list, which test_python_gate_entries_pin_standard_mode
+        # counts per `uv run`.
         assert re.search(
-            r"(?m)^\s*entry: >-\s*\n\s*env -u PYTHONOPTIMIZE uv run --frozen --managed-python\s*\n\s*--python 3\.15\.2 python tools/validate_skill_commands\.py\s*$",
+            r"RELOCATABLE uv run --frozen --managed-python\s*\n\s*--python 3\.15\.2 python tools/validate_skill_commands\.py",
             hook,
         )
         config = yaml.safe_load(text)
@@ -3831,7 +3844,10 @@ unshare() {
         assert r"files: ^pyproject\.toml$" in hook, (
             "ruff-config hook files must name pyproject.toml ([tool.ruff] lives there)"
         )
-        assert "ruff check" in hook and "ruff format --check" in hook, (
+        # The ambient scrub wraps the entry; compare on whitespace-folded
+        # text so the wrapped `ruff` / `format` split still reads as one command.
+        folded = " ".join(hook.split())
+        assert "ruff check" in folded and "ruff format --check" in folded, (
             "ruff-config must run both commands the lint job runs, on the config itself"
         )
 
@@ -4252,7 +4268,25 @@ unshare() {
         for entry in entries:
             if "make " in entry or "make --" in entry:
                 continue  # Makefile recipes scrub their own env.
-            assert "env -u PYTHONOPTIMIZE" in entry, entry
+            assert "-u PYTHONOPTIMIZE" in entry, entry
+        # Direct `uv run` entries (ruff/agentskills included: uv itself
+        # reads the ambient knobs) carry the Makefile's full ambient
+        # scrub, not only PYTHONOPTIMIZE: an exported UV_CACHE_DIR to a
+        # dead path or UV_INDEX_URL away from the lock breaks/shadows a
+        # direct `pre-commit run` while `make check` stays green. Every
+        # `uv run` invocation in the entry must sit behind an `env -u`
+        # scrub naming UV_CACHE_DIR and PYTHONPATH.
+        uv_entries = [
+            hook["entry"]
+            for repo in config["repos"]
+            for hook in repo.get("hooks", [])
+            if "uv run" in hook.get("entry", "")
+        ]
+        assert uv_entries, "no uv entries scanned in .pre-commit-config.yaml"
+        for entry in uv_entries:
+            assert entry.count("uv run") == entry.count("-u UV_CACHE_DIR"), entry
+            assert entry.count("uv run") == entry.count("-u PYTHONPATH"), entry
+            assert entry.count("uv run") == entry.count("-u PYTHONOPTIMIZE"), entry
         sync = SYNC_YML.read_text(encoding="utf-8")
         for line in sync.splitlines():
             if "uv run" in line and "rebrew" in line:
@@ -5146,6 +5180,9 @@ class TestToolchainSync:
         drift = sync.rsplit("name: Check toolchain source drift\n", 1)[1]
         assert drift.count('--argjson ok "$ok"') == 2, drift
         assert '"static (' not in drift.split("ok='", 1)[1].split("'", 1)[1], drift
+        # check-updates exits 1 on drift/failure; the gate re-checks the
+        # JSON below, so the capture must not die under set -e first.
+        assert "check-updates --json || true" in drift, drift
 
     def test_drift_gate_names_the_failing_sources(self) -> None:
         """A red nightly must say which source failed, not just exit 1."""
