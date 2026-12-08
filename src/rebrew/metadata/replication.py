@@ -1,10 +1,9 @@
 """Ordered reads, durable multi-backend writes and causal replica reconciliation."""
 
 import contextlib
-import functools
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 lazy import hashlib
 lazy import json
@@ -170,14 +169,28 @@ class _Record:
     updated_at_ns: int
     content: str
     deleted: bool
+    # Guards the lazy hash writes below: ``_LOADED``/``_VIEWS`` hand the same
+    # instance to concurrent handler threads, and a bare ``cached_property``
+    # is an unsynchronized check-then-set on a free-threaded interpreter.
+    _hash_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
-    @functools.cached_property
+    @property
     def content_sha256(self) -> str:
-        return _content_sha256(self.content)
+        with self._hash_lock:
+            cached = self.__dict__.get("content_sha256")
+            if cached is None:
+                cached = _content_sha256(self.content)
+                self.__dict__["content_sha256"] = cached
+            return cached
 
-    @functools.cached_property
+    @property
     def digest(self) -> str:
-        return _digest(self.content, self.deleted)
+        with self._hash_lock:
+            cached = self.__dict__.get("digest")
+            if cached is None:
+                cached = _digest(self.content, self.deleted)
+                self.__dict__["digest"] = cached
+            return cached
 
 
 #: Parsed journal and state documents by store fingerprint.  Each one carries a

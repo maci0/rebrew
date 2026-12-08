@@ -1118,3 +1118,31 @@ class TestRecordWiseDigest:
         reordered = "# a comment\n" + _large_store(_LARGE_STORE_RECORDS, reverse=True)
         assert reordered != _large_store(_LARGE_STORE_RECORDS)
         assert _digest(reordered) == _LARGE_STORE_DIGEST
+
+    def test_record_hashes_are_safe_under_concurrent_reads(self) -> None:
+        import threading
+
+        from rebrew.metadata.replication import _content_sha256, _digest, _Record
+
+        content = 'note = "' + "x" * 50_000 + '"\n'
+        record = _Record({"node:x": 1}, 7, content, False)
+        expected = (_content_sha256(content), _digest(content, False))
+        seen: list[tuple[str, str]] = []
+        errors: list[BaseException] = []
+        barrier = threading.Barrier(8)
+
+        def read() -> None:
+            try:
+                barrier.wait(timeout=10)
+                for _ in range(20):
+                    seen.append((record.content_sha256, record.digest))
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=read) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        assert errors == []
+        assert seen and set(seen) == {expected}
