@@ -437,7 +437,6 @@ def test_ops_serve_answers_its_release_op_and_a_supervised_op(tmp_path: Path) ->
         )
         # The worker probed this host at start the way this does: the same answer.
         supervision = supervise.capabilities()
-        print(f"this host's supervision: {supervision}")
         op = OPS["rebrew.rename_identifier"]
         assert op.ceilings is not None
         refusal = supervision.refusal(op.ceilings, op.commands)

@@ -147,6 +147,8 @@ class TestCheckTargetBinary:
         cfg = _make_cfg(tmp_path)
         result = check_target_binary(cfg)
         assert result.status == FAIL
+        assert result.message.startswith("Failed to load: ")
+        assert result.fix is not None and "format" in result.fix
 
 
 class TestCheckArchFormat:

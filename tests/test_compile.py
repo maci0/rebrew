@@ -712,9 +712,6 @@ class TestCompileErrorExcerpt:
         )
         assert result.status == "COMPILE_ERROR"
         body = result.message.split("COMPILE_ERROR: ", 1)[-1]
-        assert "error: /nologo: linker input file not found" in body or (
-            "error: /MT: linker input file not found" in body
-        )
         assert "error: /MT: linker input file not found" in body
         assert not body.startswith("file or directory")
         assert "has been updated" not in result.message

@@ -3301,7 +3301,16 @@ class TestEnvKnobValidators:
         assert not env_knob_errors({"REBREW_RECOMPILE_ATTRIBUTION": good})
         monkeypatch.setenv("REBREW_REMOTE_COMPILES", "/tmp/ledger")
         monkeypatch.setenv("REBREW_RECOMPILE_ATTRIBUTION", good)
-        assert current_remote_compiles() is not None
+        compiles = current_remote_compiles()
+        assert compiles is not None
+        assert str(compiles.ledger) == "/tmp/ledger"
+        assert compiles.attribution is not None
+        assert (
+            compiles.attribution.org,
+            compiles.attribution.project,
+            compiles.attribution.user,
+            compiles.attribution.job,
+        ) == ("o", "p", "u", "j")
         monkeypatch.setenv("REBREW_RECOMPILE_ATTRIBUTION", '{"org": "o"}')
         with pytest.raises(ConfigError, match="REBREW_RECOMPILE_ATTRIBUTION"):
             current_remote_compiles()
