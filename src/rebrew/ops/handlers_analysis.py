@@ -564,7 +564,7 @@ def binary_function_digests(config: WorkerConfig, req: FunctionDigestsRequest) -
     or one whose every byte is a fixup, fails the whole call.
     """
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
-    from rebrew.formats.relocations import relocation_spans
+    from rebrew.formats.relocations import relocation_spans, spans_in_range
     from rebrew.matcher.scoring import normalize_with_reloc_offsets
 
     if not 1 <= len(req.functions) <= ops_binding("DIGEST_MAX_FUNCTIONS", DIGEST_MAX_FUNCTIONS):
@@ -582,19 +582,14 @@ def binary_function_digests(config: WorkerConfig, req: FunctionDigestsRequest) -
             spans = relocation_spans(info)
         except NotImplementedError as exc:
             raise invalid_request(bounded(str(exc))) from None
+        starts = [address for address, _width in spans]
         identities = []
         for extent in req.functions:
             va, size = extent.va, extent.size
             code = extract_bytes_at_va(info, va, size, trim_padding=False)
             if code is None or len(code) != size:
                 raise invalid_request("function digest extent is not file backed")
-            masked = sorted(
-                {
-                    offset - va
-                    for address, width in spans
-                    for offset in range(max(va, address), min(va + size, address + width))
-                }
-            )
+            masked = spans_in_range(spans, starts, va, size)
             if len(masked) == size:
                 raise invalid_request("function has no unmasked bytes")
             normalized = normalize_with_reloc_offsets(code, masked, pointer_size=1)

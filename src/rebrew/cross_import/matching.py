@@ -520,12 +520,13 @@ def same_va_preview_rows(
                 }
             )
         return rows, hashlib.sha256(b"").hexdigest()
-    from rebrew.formats.relocations import relocation_spans
+    from rebrew.formats.relocations import relocation_spans, spans_in_range
 
     try:
         spans = relocation_spans(dst_info)
     except NotImplementedError, ValueError:
         spans = []
+    span_starts = [address for address, _width in spans]
     for va in sorted(set(vas)):
         src_va = source_vas.get(va, va)
         src_code = src_bytes.get(src_va)
@@ -564,13 +565,7 @@ def same_va_preview_rows(
             verdict = "exact"
             message = "byte-identical at the same VA"
         else:
-            offsets = sorted(
-                {
-                    off - va
-                    for address, width in spans
-                    for off in range(max(va, address), min(va + size, address + width))
-                }
-            )
+            offsets = spans_in_range(spans, span_starts, va, size)
             if (
                 spans
                 and offsets

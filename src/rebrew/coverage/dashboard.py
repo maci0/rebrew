@@ -587,6 +587,9 @@ _FOLD_CACHE_LOCK = threading.Lock()
 _FOLDED: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], tuple[tuple[str, str], ...]]] = {}
 _FOLDED_GLOBALS: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], tuple[str, ...]]] = {}
 _FOLDED_HISTORY: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], Mapping[int, str]]] = {}
+_FOLDED_HISTORY_STATUS: dict[
+    int, tuple[weakref.ReferenceType[CoverageSnapshot], tuple[str, ...]]
+] = {}
 
 
 def _cached_fold[T](
@@ -648,6 +651,25 @@ def _folded_history_names(snapshot: CoverageSnapshot) -> Mapping[int, str]:
         snapshot,
         lambda: MappingProxyType(
             {va: _fold(fn.name) for va, fn in snapshot.functions_by_va.items()}
+        ),
+    )
+
+
+def _folded_history_status(snapshot: CoverageSnapshot) -> tuple[str, ...]:
+    """Folded ``"old new"`` status text per history row, built once per snapshot.
+
+    The history search matches against the same joined string the query
+    loop used to refold per request; caching it per snapshot matches the
+    function/global folds above.
+    """
+    return _cached_fold(
+        _FOLDED_HISTORY_STATUS,
+        snapshot,
+        lambda: tuple(
+            _fold(_history_text(row.get("old_status")))
+            + " "
+            + _fold(_history_text(row.get("new_status")))
+            for row in snapshot.history
         ),
     )
 
@@ -1028,17 +1050,16 @@ class Dashboard:
             needle = _fold(q)
             wanted_va = _va_query(q)
             folded_names = _folded_history_names(snapshot)
+            folded_status = _folded_history_status(snapshot)
             rows = tuple(
                 row
-                for row in all_rows
+                for index, row in enumerate(all_rows)
                 if _folded_match(
                     needle,
                     wanted_va,
                     va := _history_va(row),
                     folded_names.get(va, ""),
-                    _fold(_history_text(row.get("old_status")))
-                    + " "
-                    + _fold(_history_text(row.get("new_status"))),
+                    folded_status[index],
                 )
             )
         else:
