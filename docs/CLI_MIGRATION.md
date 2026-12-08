@@ -90,7 +90,6 @@ Entries with explicit operations appear below.
 | `import-splat` | `rebrew source import-splat` |
 | `types` | `rebrew types check` |
 | `types apply-type` | `rebrew types apply` |
-| `extract` | `rebrew binary extract` |
 | `extract list` | `rebrew binary extract list` |
 | `extract show` | `rebrew binary extract show` |
 | `extract batch` | `rebrew binary extract batch` |
@@ -102,7 +101,6 @@ Entries with explicit operations appear below.
 | `cfg set-cflags` | `rebrew cfg module set-cflags` |
 | `cfg set-compiler` | `rebrew cfg target set-compiler` |
 | `cfg detect-crt` | `rebrew cfg detect-crt show` |
-| `resource` | `rebrew binary resource` |
 | `resource compare` | `rebrew binary resource compare` |
 | `resource extract` | `rebrew binary resource extract` |
 | `library rm` | `rebrew library remove` |
