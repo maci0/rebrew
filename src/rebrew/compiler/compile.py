@@ -1088,7 +1088,11 @@ class RemoteCompiles:
     def begin(self) -> str:
         """Append a recompile call about to be sent; its id goes to :meth:`record`."""
         call = secrets.token_hex(8)
-        self._append(f"+ {call}\n")
+        # Same lock pair as record/close: a begin racing close must either
+        # land before the rename (and be counted) or fail after it, never
+        # open the pre-rename inode and write a line nobody reads.
+        with _REMOTE_LEDGER_LOCK, _ledger_append_lock(self.ledger):
+            self._append(f"+ {call}\n")
         return call
 
     def record(self, call: str, *, outcome: RemoteOutcome, wait_ms: int) -> None:
@@ -1139,14 +1143,21 @@ class RemoteCompiles:
         error path, a finally block) returns the same totals.
         """
         closed = self.ledger.with_name(f"{self.ledger.name}.closed")
-        if not self.ledger.exists() and closed.exists():
+        # Hold the append locks across the rename: record/begin take the
+        # same pair, so a writer either lands its line before the rename
+        # (counted in the totals below) or opens after it and fails on the
+        # missing ledger. Without the lock a record could pass its
+        # already-ended check, then write into the renamed inode after the
+        # totals were read — a billed call silently dropped from the reply.
+        with _REMOTE_LEDGER_LOCK, _ledger_append_lock(self.ledger):
+            if not self.ledger.exists() and closed.exists():
+                return _ledger_totals(closed.read_text(encoding="ascii"))
+            # ``os.replace``, not ``Path.rename``: rename refuses an existing
+            # destination on Windows (a recreated ledger closed twice raises
+            # ``FileExistsError`` there, and silently discards the first
+            # ledger's totals on POSIX). Replace makes both hosts agree.
+            os.replace(self.ledger, closed)
             return _ledger_totals(closed.read_text(encoding="ascii"))
-        # ``os.replace``, not ``Path.rename``: rename refuses an existing
-        # destination on Windows (a recreated ledger closed twice raises
-        # ``FileExistsError`` there, and silently discards the first
-        # ledger's totals on POSIX). Replace makes both hosts agree.
-        os.replace(self.ledger, closed)
-        return _ledger_totals(closed.read_text(encoding="ascii"))
 
     def totals(self) -> dict[str, int]:
         """``{"count", "billed_undelivered", "unsettled", "wait_ms"}`` over every recorded call.
@@ -1357,6 +1368,12 @@ def _close_recompile_client() -> None:
         clients = [*_recompile_clients.values(), *_recompile_retired]
         _recompile_clients.clear()
         _recompile_retired.clear()
+        # In-flight holds are keyed by ``id(client)``: dropping the clients
+        # without their counts leaves stale entries a future client whose
+        # ``id`` the allocator reuses would inherit, so eviction would
+        # defer its close as if still held (or a release would drain a
+        # phantom hold). Clear them with the registries, under the lock.
+        _recompile_inflight.clear()
     with contextlib.ExitStack() as cleanup:
         for client in clients:
             cleanup.callback(client.close)

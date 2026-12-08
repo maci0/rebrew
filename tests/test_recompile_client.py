@@ -2410,6 +2410,55 @@ class TestCountedOnlyWhenStored:
             _compile_via_recompile(cfg, src, ["/c"], tmp_path, "f.obj", "msvc-6.0", False)
         assert len(released) == 1
 
+    def test_close_waits_for_an_inflight_record(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Close must not rename the ledger under a record mid-check.
+
+        ``record`` holds the append locks across its already-ended check
+        and append; ``close`` taking the same locks means the rename waits
+        until that line has landed, so the billed call is in the totals
+        instead of being written into the renamed inode after they were
+        read (or lost when the path vanished).
+        """
+        import threading
+
+        from rebrew.compiler.compile import RemoteCompiles
+
+        ledger = tmp_path / "ledger"
+        ledger.touch()
+        remote = RemoteCompiles(ledger)
+        call = remote.begin()
+
+        paused = threading.Event()
+        release = threading.Event()
+        real_has_end = compile_mod._ledger_has_end
+
+        def slow_has_end(path: Path, call_id: str) -> bool:
+            paused.set()
+            assert release.wait(5)
+            return real_has_end(path, call_id)
+
+        monkeypatch.setattr(compile_mod, "_ledger_has_end", slow_has_end)
+        recorder = threading.Thread(
+            target=lambda: remote.record(call, outcome="verdict", wait_ms=7)
+        )
+        recorder.start()
+        assert paused.wait(5)
+
+        closed: list[dict[str, int]] = []
+        closer = threading.Thread(target=lambda: closed.append(remote.close()))
+        closer.start()
+        closer.join(0.5)
+        assert closer.is_alive()  # blocked on the recorder's append lock
+        assert closed == []
+
+        release.set()
+        recorder.join(5)
+        closer.join(5)
+        assert not recorder.is_alive() and not closer.is_alive()
+        assert closed == [{"count": 1, "billed_undelivered": 0, "unsettled": 0, "wait_ms": 7}]
+
     def test_close_replay_returns_same_totals(self, tmp_path: Path) -> None:
         from rebrew.compiler.compile import RemoteCompiles
 
