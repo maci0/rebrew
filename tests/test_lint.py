@@ -146,6 +146,10 @@ class TestMissingFields:
         )
         f = _write_c(tmp_path, "foo.c", content)
         result = lint_file(f)
+        # Positive control: a file with no anchor must error, so the
+        # absence of E005 below cannot pass on an unparsed/empty result.
+        assert lint_file(_write_c(tmp_path, "noanchor.c", "int foo(void) { return 0; }\n")).errors
+        assert result.passed, result.errors
         assert not any((c == "E005" for _, c, _ in result.errors))
 
     def test_missing_size_no_error(self, tmp_path: Path) -> None:
@@ -156,6 +160,8 @@ class TestMissingFields:
         )
         f = _write_c(tmp_path, "foo.c", content)
         result = lint_file(f)
+        assert lint_file(_write_c(tmp_path, "noanchor.c", "int foo(void) { return 0; }\n")).errors
+        assert result.passed, result.errors
         assert not any((c == "E007" for _, c, _ in result.errors))
 
     def test_missing_cflags_no_config(self, tmp_path: Path) -> None:
@@ -175,6 +181,10 @@ class TestMissingFields:
         f = _write_c(tmp_path, "foo.c", content)
         cfg = _make_cfg(cflags="/O2", root=tmp_path)
         result = lint_file(f, cfg=cfg)
+        # Paired positive control: same fixture without cfg warns W018
+        # (test_missing_cflags_no_config), so lint did parse this file.
+        assert any((c == "W018" for _, c, _ in lint_file(f).warnings))
+        assert result.passed, result.errors
         assert not any((c == "W018" for _, c, _ in result.warnings))
 
 
@@ -212,12 +222,18 @@ class TestConfigMarkerValidation:
         )
         f = _write_c(tmp_path, "foo.c", content)
         result = lint_file(f)
+        assert lint_file(_write_c(tmp_path, "noanchor.c", "int foo(void) { return 0; }\n")).errors
+        assert result.passed, result.errors
         assert not any((c == "E006" for _, c, _ in result.errors))
 
     def test_valid_function_with_cfg_no_errors(self, tmp_path: Path) -> None:
         cfg = _make_cfg(root=tmp_path)
         f = _write_c(tmp_path, "bit_reverse.c", VALID_HEADER)
         result = lint_file(f, cfg=cfg)
+        # Control: without any anchor the same linter errors, so the clean
+        # result below is a parsed pass, not an empty sweep.
+        assert lint_file(_write_c(tmp_path, "noanchor.c", "int foo(void) { return 0; }\n")).errors
+        assert result.passed, result.errors
         assert not any((c == "E006" for _, c, _ in result.errors))
 
 
@@ -243,6 +259,9 @@ class TestConfigMarker:
         cfg = _make_cfg(module="SERVER", root=tmp_path)
         f = _write_c(tmp_path, "bit_reverse.c", VALID_HEADER)
         result = lint_file(f, cfg=cfg)
+        # Paired control test_wrong_module_name asserts E012 on a mismatch;
+        # here require a parsed pass, not an empty error list.
+        assert result.passed, result.errors
         assert not any((c == "E012" for _, c, _ in result.errors))
 
 

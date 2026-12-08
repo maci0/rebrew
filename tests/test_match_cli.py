@@ -868,7 +868,10 @@ class TestKunaSeed:
                 no_seed=False,
                 kuna_seed=True,
             )
-        assert seen.get("extra_seeds") == expected
+        # Presence first: four params expect None, which an unconstructed
+        # FakeGA (empty ``seen``) would also satisfy via ``.get``.
+        assert "extra_seeds" in seen, seen
+        assert seen["extra_seeds"] == expected
 
     def test_kuna_seed_dry_run_skips_ga(self, tmp_path: Path, monkeypatch) -> None:
         """--seed-kuna --dry-run prints the fixed decompilation and returns
@@ -992,7 +995,8 @@ class TestLlmSeedMisconfiguration:
         out = captured.out + captured.err
         assert "misconfigured" in out
         assert "unpinned alias" in out
-        assert seen.get("extra_seeds") is None  # the GA ran, seeded from source only
+        assert "extra_seeds" in seen, seen  # the GA ran...
+        assert seen["extra_seeds"] is None  # ...seeded from source only
 
     def test_config_value_cannot_inject_console_markup(
         self, tmp_path: Path, monkeypatch, capsys
@@ -1051,7 +1055,8 @@ class TestLlmSeedMisconfiguration:
         out = captured.out + captured.err
         assert "misconfigured" in out
         assert "not-a-number" in out  # the tag is shown, not interpreted
-        assert seen.get("extra_seeds") is None
+        assert "extra_seeds" in seen, seen
+        assert seen["extra_seeds"] is None
 
     def test_dry_run_skips_the_ga(self, tmp_path: Path, monkeypatch) -> None:
         import rebrew.matching.run as match_mod

@@ -1879,8 +1879,11 @@ class TestFlagSweepIncludeDirs:
         )
         run_single_flag_sweep(p, "quick", 1, False)
 
-        assert seen.get("deadline") is None
-        assert seen.get("clock") is None
+        # ``seen.get(...) is None`` alone passes on an empty dict when
+        # flag_sweep is never called; require the call happened first.
+        assert "deadline" in seen and "clock" in seen, seen
+        assert seen["deadline"] is None
+        assert seen["clock"] is None
 
 
 class TestSweepThenGa:
@@ -1987,8 +1990,12 @@ class TestSweepThenGa:
             flag_sweep_then_ga=True,
             clock=fake_clock,
         )
-        assert seen.get("override") == expected_override
-        assert seen.get("sweep_clock") is fake_clock
+        # Both keys must be present: the sweep-failure param expects
+        # override=None, which ``seen.get`` also yields when neither the
+        # sweep nor the GA ran at all.
+        assert "override" in seen and "sweep_clock" in seen, seen
+        assert seen["override"] == expected_override
+        assert seen["sweep_clock"] is fake_clock
 
     @pytest.mark.parametrize("timeout_min", [0, -5])
     def test_non_positive_timeout_min_leaves_the_sweep_unbounded(
@@ -2059,7 +2066,8 @@ class TestSweepThenGa:
             tier="targeted",
             flag_sweep_then_ga=True,
         )
-        assert seen.get("deadline") is None, timeout_min
+        assert "deadline" in seen, (timeout_min, seen)
+        assert seen["deadline"] is None, timeout_min
 
 
 class TestSkipRecent:
