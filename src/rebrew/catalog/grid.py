@@ -340,7 +340,11 @@ def build_coverage_data(
             value.pop("status", None)
     embedded_labels: dict[int, GhidraDataLabel] = {}
     if metadata_dir is not None and not trusted:
-        from rebrew.metadata.data import load_data_metadata, module_visible_to_target
+        from rebrew.metadata.data import (
+            _module_visible_in_scope,
+            load_data_metadata,
+            target_scope,
+        )
 
         try:
             data_entries = load_data_metadata(metadata_dir, deepcopy=False)
@@ -352,8 +356,9 @@ def build_coverage_data(
                 "Failed to load data metadata from %s; global STATUS omitted: %s", metadata_dir, exc
             )
             data_entries = {}
+        scope = target_scope(cfg)
         for (module, va), fields in data_entries.items():
-            if not module_visible_to_target(module, cfg):
+            if not _module_visible_in_scope(module, scope):
                 continue
             extent = fields.get("size")
             text_section = _bin_info.sections.get(".text") if _bin_info else None

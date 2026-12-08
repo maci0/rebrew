@@ -452,7 +452,33 @@ def _zero_reloc_fields_raw(
         opi = 0
     op0 = b[opi] if n else 0
     after = opi + 1
-    if _zero_reloc_common(addr, size, b, op0, after, out):
+    # _zero_reloc_common inlined verbatim: this is the per-instruction GA
+    # path (thousands of candidates), and a call per instruction cost more
+    # than the branches it guards.  Semantics identical to the helper.
+    if op0 in (0xE8, 0xE9, 0xA0, 0xA1, 0xA2, 0xA3):
+        _zero_u32_at(out, addr, after)
+        return
+    if (op0 == 0x83 and after < n and b[after] == 0x3D) or (
+        op0 == 0x0F and after < n and (b[after] & 0xF0) == 0x80
+    ):
+        if size >= after + 5:
+            _zero_u32_at(out, addr, after + 1)
+        return
+    if op0 == 0x68 or 0xB8 <= op0 <= 0xBF:
+        if after + 4 <= n:
+            imm = int.from_bytes(b[after : after + 4], byteorder="little")
+            if imm > _PUSH_IMM_MIN:
+                _zero_u32_at(out, addr, after)
+        return
+    if (
+        size >= after + 5
+        and after < n
+        and (
+            (op0 == 0xFF and b[after] in _FF_ABS32_MODRM)
+            or (op0 in (0x8B, 0x89) and b[after] in _MOV_ABS32_MODRM)
+        )
+    ):
+        _zero_u32_at(out, addr, after + 1)
         return
 
     # Standard x86-32 ModR/M(+SIB)+disp32 instructions (e.g. LEA, MOV, ALU) carry

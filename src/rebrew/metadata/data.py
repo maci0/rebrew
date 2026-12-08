@@ -331,7 +331,9 @@ __all__ = [
     "save_data_metadata",
     "set_data_field",
     "set_data_fields_batch",
+    "target_scope",
     "validate_data_field",
+    "visible_modules_in_scope",
 ]
 
 
@@ -469,9 +471,19 @@ def module_visible_to_target(module: str, cfg: Any) -> bool:
     """
     if cfg is None:
         return True
+    return _module_visible_in_scope(module, _target_scope(cfg))
+
+
+def _module_visible_in_scope(module: str, scope: tuple[str, frozenset[str]]) -> bool:
+    """Apply the :func:`module_visible_to_target` rule to a precomputed scope.
+
+    A whole-tree pass holds one scope for every row instead of rebuilding
+    the memo key and lock per row; the caller recomputes it if ``cfg``
+    mutates mid-pass.  :func:`visible_modules_in_scope` is the batch form.
+    """
     from rebrew.utils import preset_module_key
 
-    active, others = _target_scope(cfg)
+    active, others = scope
     if not active:
         return True
     mod = preset_module_key(module)
@@ -480,6 +492,23 @@ def module_visible_to_target(module: str, cfg: Any) -> bool:
     if not others:
         return False
     return mod not in others
+
+
+def target_scope(cfg: Any) -> tuple[str, frozenset[str]]:
+    """Scope snapshot for a whole-tree pass: ``(active key, target keys)``.
+
+    ``None`` config yields the all-visible scope ``("", frozenset())`` that
+    :func:`_module_visible_in_scope` reads through.  Recompute after any
+    ``cfg`` edit; do not hold across a mutation.
+    """
+    if cfg is None:
+        return "", frozenset()
+    return _target_scope(cfg)
+
+
+def visible_modules_in_scope(modules: Any, scope: tuple[str, frozenset[str]]) -> frozenset[str]:
+    """Keys of *modules* visible under *scope*, folded once per distinct key."""
+    return frozenset(m for m in modules if _module_visible_in_scope(m, scope))
 
 
 def data_address_owners(cfg: Any, addresses: list[int], *, width: int = 1) -> list[dict[str, Any]]:

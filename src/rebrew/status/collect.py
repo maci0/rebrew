@@ -1604,9 +1604,10 @@ def collect_status(
     from rebrew.metadata.data import (
         DATA_STATUS_DISPLACED,
         DATA_STATUS_EXACT,
+        _module_visible_in_scope,
         data_status_bucket,
         load_data_metadata,
-        module_visible_to_target,
+        target_scope,
     )
 
     data_spans: dict[str, list[tuple[int, int]]] = {"verified": [], "drift": [], "unchecked": []}
@@ -1614,8 +1615,9 @@ def collect_status(
         postlink_copied_ranges(cfg, loaded[1] if loaded is not None else None)
     )
     embedded: list[tuple[int, int]] = []
+    scope = target_scope(cfg)
     for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
-        if not module_visible_to_target(module, cfg):
+        if not _module_visible_in_scope(module, scope):
             continue
         if (
             trusted is None
