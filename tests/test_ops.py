@@ -42,6 +42,7 @@ lazy from collections.abc import Callable, Generator, Mapping
 
 import pytest
 from bin_util import append_pe_section, le32, make_import_call_pe, make_pe, make_pe_stub
+from ops_in_process import install_in_process_rebrew
 from recompile_stub import serve_recompile
 from session_cache import build_once
 
@@ -54,6 +55,37 @@ if TYPE_CHECKING:
     from rebrew.ops.requests import VerifyRequest
 
 pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
+
+_REAL_SUBPROCESS_CLASSES = frozenset(
+    {
+        "TestExecTransport",
+        "TestSupervisedCompiles",
+        "TestHttpCancellation",
+        "TestProgress",
+        "TestOpDeadlines",
+        "TestHttpTransport",
+        "TestCallerOpTable",
+    }
+)
+
+_REAL_SUBPROCESS_TESTS = frozenset(
+    {
+        "test_a_child_command_rejection_keeps_its_lines_without_host_paths",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _in_process_rebrew(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    if request.node.get_closest_marker("supervised") is not None:
+        return
+    if request.node.name in _REAL_SUBPROCESS_TESTS:
+        return
+    cls = getattr(request.node, "cls", None)
+    if cls is not None and cls.__name__ in _REAL_SUBPROCESS_CLASSES:
+        return
+    install_in_process_rebrew(monkeypatch)
+
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BINARY = FIXTURES / "mini_pe.exe"
@@ -4560,7 +4592,7 @@ class TestReconstructionOps:
             header += bytes(12) + struct.pack("<BH", len(name), 0) + struct.pack("<IHH", 1, 32, 0)
             if isinstance(body, bytes):
                 return header + name + body
-            return header + name + body(zlib.compressobj(9))
+            return header + name + body(zlib.compressobj(1))
 
         def zeros(size: int) -> Callable[[Any], bytes]:
             chunk = bytes(1 << 20)
@@ -6982,7 +7014,7 @@ class TestHttpTransport:
                     socket.create_connection(("127.0.0.1", port), timeout=1).close()
                     break
                 except OSError:
-                    time.sleep(0.1)
+                    time.sleep(0.02)
             # A stalled call sent once can lose the slot to the first probe and be refused,
             # leaving every later probe a 404: the helper sends it again until it holds the slot.
             connection = self._hold_the_only_slot(port)
@@ -7073,7 +7105,7 @@ class TestHttpTransport:
                     socket.create_connection(("127.0.0.1", port), timeout=1).close()
                     break
                 except OSError:
-                    time.sleep(0.1)
+                    time.sleep(0.02)
             yield port, workspace
         finally:
             process.terminate()
@@ -7101,8 +7133,8 @@ class TestHttpTransport:
         _validate(_op_schema(op, "response"), reply)
         return reply
 
-    def test_configured_host_is_exact(self, server: tuple[int, Path]) -> None:
-        port, _ = server
+    def test_configured_host_is_exact(self, slot_free_server: tuple[int, Path]) -> None:
+        port, _ = slot_free_server
         for host, expected in ((f"relumea-rebrew:{port}", 200), (f"attacker:{port}", 403)):
             status, _ = self._post(
                 port,
@@ -7135,9 +7167,9 @@ class TestHttpTransport:
 
     @pytest.mark.parametrize("op", ["rebrew.fingerprint", "rebrew.verify_function"])
     def test_oversized_request_is_refused_before_reading_body(
-        self, server: tuple[int, Path], op: str
+        self, slot_free_server: tuple[int, Path], op: str
     ) -> None:
-        port, _workspace = server
+        port, _workspace = slot_free_server
         status, reply = self._post(
             port,
             f"/{op}",
@@ -7530,8 +7562,10 @@ class TestHttpTransport:
         assert done.returncode == 2
         assert "serve needs --workspace" in done.stderr
 
-    def test_project_outside_the_workspace_is_refused(self, server: tuple[int, Path]) -> None:
-        port, _workspace = server
+    def test_project_outside_the_workspace_is_refused(
+        self, slot_free_server: tuple[int, Path]
+    ) -> None:
+        port, _workspace = slot_free_server
         status, reply = self._post(
             port,
             "/rebrew.import-project",
@@ -7633,8 +7667,8 @@ class TestHttpTransport:
         status, reply = self._wait_for_a_free_slot(port, time.monotonic() + WAIT_SECONDS)
         assert (status, reply["error"]) == (404, "unknown-op")
 
-    def test_unknown_op_response_has_a_request_id(self, server: tuple[int, Path]) -> None:
-        port, _workspace = server
+    def test_unknown_op_response_has_a_request_id(self, slot_free_server: tuple[int, Path]) -> None:
+        port, _workspace = slot_free_server
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
         try:
             connection.request(
