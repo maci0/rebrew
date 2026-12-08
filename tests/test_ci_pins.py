@@ -3754,9 +3754,34 @@ unshare() {
             assert binary in recipe, target
         contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
         assert (
-            "uv run --frozen --no-default-groups --group dev python -m pytest "
+            "uv run --frozen --managed-python --python 3.15.2 "
+            "--no-default-groups --group dev python -m pytest "
             "tests/test_platforms.py"
         ) in contributing
+
+    def test_platforms_spellings_agree_on_the_pinned_interpreter(self) -> None:
+        """``make platforms``, CI, and the no-make line run one interpreter.
+
+        The Makefile pins `--managed-python --python $(PYTHON_PIN)` so a
+        system CPython reporting the same version string (different zlib)
+        cannot silently change what the gate runs; the spelled-out CI step
+        and the CONTRIBUTING no-make line (the Windows/macOS route) spelled
+        a bare `uv run --frozen`, so the same tree ran a different
+        interpreter and dependency set after push than locally. All three
+        spellings now carry the managed pin and the dev group.
+        """
+        import yaml
+
+        recipe = (
+            MAKEFILE.read_text(encoding="utf-8").split("\nplatforms:", 1)[1].split("\n\n", 1)[0]
+        )
+        assert "--managed-python --python $(PYTHON_PIN)" in recipe
+        assert "--no-default-groups --group dev" in recipe
+        pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
+        step = next(s for s in job["steps"] if s["name"] == "Run the platform tests")
+        assert f"--managed-python --python {pin}" in step["run"], step["run"]
+        assert "--no-default-groups --group dev" in step["run"], step["run"]
 
     def test_mypy_preflights_the_prove_extra(self) -> None:
         """Without the extra every angr reference is Any: 39 phantom mypy errors, no cause."""

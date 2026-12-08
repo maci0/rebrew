@@ -474,9 +474,15 @@ jobs:
         run: bash tools/ci_uv_sync.sh --locked
       - name: Run the platform tests
         # Spelled out rather than `make`: the Windows runner has no make.
-        # Keep in step with `make platforms`: `-rs` names every skip reason
-        # and `--durations` plus the kept junit record the per-test times
-        # instead of discarding them with the log (see the Makefile note).
+        # Keep in step with `make platforms`, including the uv flags:
+        # `--managed-python --python <pin>` runs the pinned interpreter
+        # (`.python-version`, the uv-env action's python-version) instead of
+        # whatever the runner's default resolves to, and
+        # `--no-default-groups --group dev` matches the local gate so the
+        # sibling-free local run and this job cannot drift into different
+        # dependency sets. `-rs` names every skip reason and `--durations`
+        # plus the kept junit record the per-test times instead of
+        # discarding them with the log (see the Makefile note).
         # shell: bash on every leg: the Windows default is pwsh, which
         # cannot parse `set -euo pipefail`/`export` — the step would fail
         # before pytest on windows-2025 while ubuntu/macos (bash default)
@@ -493,7 +499,8 @@ jobs:
           export _TYPER_FORCE_DISABLE_TERMINAL=1
           unset PYTHONOPTIMIZE
           export BUILD_PATH_PREFIX_MAP="$PWD=."
-          uv run --frozen python -m pytest tests/test_platforms.py -v -rP -rs \
+          uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev \
+            python -m pytest tests/test_platforms.py -v -rP -rs \
             --tb=short --durations=20 \
             --junitxml=build/coverage/junit-platforms.xml -p no:xdist
       - name: Upload per-test timings (platforms)
