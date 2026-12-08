@@ -905,7 +905,7 @@ class SqliteStore:
             rows = connection.execute(
                 _NAMED_DIGESTS_SQL[len(name) + 1],
                 (name, "/" + name),
-            ).fetchall()
+            )
         else:
             # No tail index for this length, but keep the exact suffix
             # predicate: ``LIKE '%/' || name`` is ASCII case-insensitive and
@@ -918,7 +918,9 @@ class SqliteStore:
                 "SELECT path, content FROM metadata_documents "
                 "WHERE path = ? OR substr(path, -(length(?)+1)) = ? ORDER BY path",
                 (name, name, "/" + name),
-            ).fetchall()
+            )
+        # Stream: hash each row as it arrives instead of fetchall() holding
+        # every matching document body in memory at once.  Same digests/order.
         return tuple(
             (str(path), hashlib.sha256(str(content).encode("utf-8")).hexdigest())
             for path, content in rows
@@ -1149,6 +1151,7 @@ class SqliteStore:
                 )
                 params = (*under, str(len(prefix) + 2))
             result = []
+            resolved_root = self.root.resolve()
             for (key,) in connection.execute(query, params):
                 if key == ".rebrew/metadata-replication.toml":
                     continue
@@ -1168,7 +1171,7 @@ class SqliteStore:
                     or not key
                     or any(part in ("", ".", "..") for part in key.split("/"))
                     or Path(key).is_absolute()
-                    or not path.resolve().is_relative_to(self.root)
+                    or not path.resolve().is_relative_to(resolved_root)
                 ):
                     raise MetadataStorageError(f"{self.location}: invalid metadata path {key!r}")
                 result.append(path)

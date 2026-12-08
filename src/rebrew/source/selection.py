@@ -8,7 +8,7 @@ lazy from rebrew.function_providers import bind_compiled_source
 lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings
 lazy from rebrew.metadata.functions import identity_file, load_metadata
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import preset_module_key
+lazy from rebrew.utils import preset_module_key, resolved_path
 
 
 def _read(path: Path) -> str:
@@ -62,7 +62,7 @@ def collect_target_sources(
             row,
             metadata_dir=metadata_dir,
         )
-        source = (cfg.reversed_dir / bound.filepath).resolve()
+        source = resolved_path(cfg.reversed_dir / bound.filepath)
         if not source.is_file():
             raise ValueError(f"compiled source is missing: {source}")
         library_entries.setdefault(source, []).append(bound)
@@ -70,12 +70,12 @@ def collect_target_sources(
     # walk stat and glob the metadata collection once per file. Loaded only
     # when a source has no annotation, so a fully bound tree pays nothing.
     support_modules: dict[str, set[str]] | None = None
-    metadata_root = metadata_dir.resolve()
+    metadata_root = resolved_path(metadata_dir)
     discovered = sources if sources is not None else iter_sources(cfg.reversed_dir, cfg)
     source_files = set(discovered) | set(library_entries)
     target_key = preset_module_key(target_module_name)
     for src in sorted(source_files):
-        resolved = src.resolve()
+        resolved = resolved_path(src)
         anns = read_source_bindings(
             src,
             metadata_dir=metadata_dir,

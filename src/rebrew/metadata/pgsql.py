@@ -714,6 +714,7 @@ class PgsqlStore:
                     (self.project, prefix + "/", prefix + "0", prefix),
                 ).fetchall()
         result = []
+        resolved_root = self.root.resolve()
         for (raw_key,) in rows:
             key = str(raw_key)
             if key == ".rebrew/metadata-replication.toml":
@@ -726,7 +727,7 @@ class PgsqlStore:
                 not key
                 or any(part in ("", ".", "..") for part in key.split("/"))
                 or Path(key).is_absolute()
-                or not path.resolve().is_relative_to(self.root)
+                or not path.resolve().is_relative_to(resolved_root)
             ):
                 raise MetadataStorageError("invalid PostgreSQL metadata path")
             result.append(path)
