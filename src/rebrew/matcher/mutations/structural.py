@@ -228,15 +228,10 @@ def mut_decouple_index_math(s: str, rng: random.Random) -> str | None:
     a lea.
     """
     b_source = encode_source(s)
-    tree = parse_c_ast(b_source)
-    cursor = query_cursor(QUERY_SUBSCRIPT_SCALED)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_SUBSCRIPT_SCALED, rng)
+    if caps is None:
         return None
 
-    _, captures = rng.choice(matches)
-    caps = first_caps(captures)
     expr = caps["expr"]
 
     arr = b_source[caps["arr"].start_byte : caps["arr"].end_byte]

@@ -389,16 +389,9 @@ def mut_invert_if_else(s: str, rng: random.Random) -> str | None:
     and jump instruction.
     """
     b_source = encode_source(s)
-    tree = parse_c_ast(b_source)
-
-    cursor = query_cursor(_QUERY_IF_ELSE_FULL)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, _QUERY_IF_ELSE_FULL, rng)
+    if caps is None:
         return None
-
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
 
     op_node = caps["op"]
     op_text = b_source[op_node.start_byte : op_node.end_byte]
@@ -621,14 +614,9 @@ def mut_hoist_repeated_deref(s: str, rng: random.Random) -> str | None:
     register, while the target keeps the object pointer live in another.
     """
     b_source = encode_source(s)
-    tree = parse_c_ast(b_source)
-    q = _QUERY_HOIST_REPEATED_DEREF
-    cursor = query_cursor(q)
-    matches = list(cursor.matches(tree.root_node))
-    if not matches:
+    caps = pick_match(b_source, _QUERY_HOIST_REPEATED_DEREF, rng)
+    if caps is None:
         return None
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
     body_node = caps["body"]
     body_start, body_end = body_node.start_byte, body_node.end_byte
     # AST offsets are UTF-8 byte positions: slice the BYTES, not the str.  The

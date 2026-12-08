@@ -586,15 +586,10 @@ def mut_remove_loop_break(s: str, rng: random.Random) -> str | None:
     break vs fall-through behavior.
     """
     b_source = encode_source(s)
-    tree = parse_c_ast(b_source)
-    cursor = query_cursor(_QUERY_BREAK_IN_LOOP)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, _QUERY_BREAK_IN_LOOP, rng)
+    if caps is None:
         return None
 
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
     brk = caps["brk"]
 
     end = brk.end_byte
@@ -612,15 +607,10 @@ def mut_add_loop_break(s: str, rng: random.Random) -> str | None:
     Inserts ``break;`` as the last statement inside a loop's compound body.
     """
     b_source = encode_source(s)
-    tree = parse_c_ast(b_source)
-    cursor = query_cursor(_QUERY_LOOP_BODY)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, _QUERY_LOOP_BODY, rng)
+    if caps is None:
         return None
 
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
     body = caps["body"]
 
     children = [c for c in body.children if c.type not in ("{", "}")]
