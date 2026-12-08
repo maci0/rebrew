@@ -1818,13 +1818,24 @@ class TestCiPins:
         # BUILD_INPUTS) but the doc loop above names only LICENSE; an edit
         # there changes the wheel/sdist bytes exactly as a LICENSE edit does.
         assert "LICENSE.containerd" in build_inputs
-        # The CI workflow and pre-commit config pin the toolchain (uv/Rust/
-        # biome/bun) and hook env that build the artifacts, and
-        # rust-toolchain.toml pins the Rust channel `make setup` builds
-        # python-flirt with; an edit there changes what CI verifies
-        # although no shipped byte moves, so a stale buildinfo would let
-        # `sdist-check` re-verify previous artifacts under the new pins.
-        for pin in (".github/workflows/ci.yml", ".pre-commit-config.yaml", "rust-toolchain.toml"):
+        # The CI workflows, the shared uv-env action and the pre-commit
+        # config pin the toolchain (uv/Rust/biome/bun, Python, resembl) and
+        # hook env that build the artifacts, rust-toolchain.toml pins the
+        # Rust channel `make setup` builds python-flirt with, and
+        # tools/ci_install_rust.sh carries the same channel for CI; an edit
+        # there changes what CI verifies although no shipped byte moves, so
+        # a stale buildinfo would let `sdist-check` re-verify previous
+        # artifacts under the new pins.  The uv-env action is the single CI
+        # pin site the Makefile mirrors (see RESEMBL_REF/UV_VERSION above),
+        # so it belongs here exactly as ci.yml does.
+        for pin in (
+            ".github/workflows/ci.yml",
+            ".github/workflows/toolchain-sync.yml",
+            ".github/actions/uv-env/action.yml",
+            ".pre-commit-config.yaml",
+            "rust-toolchain.toml",
+            "tools/ci_install_rust.sh",
+        ):
             assert pin in build_inputs, f"{pin} pins the build but is not a build input"
 
     def test_buildinfo_rule_rebuilds_on_a_source_add_or_delete(self) -> None:
@@ -2809,6 +2820,15 @@ class TestCiPins:
         assert ci.count("bash tools/ci_install_rust.sh") == 2, (
             "lint and test jobs must both install the pinned Rust before uv sync"
         )
+        # The helper pins the rustup selection itself: an ambient
+        # RUSTUP_TOOLCHAIN outranks `rustup default`, so without the
+        # exports the install/check could resolve a different channel
+        # than the pin, and auto-install could fetch a third toolchain
+        # an override names.  Maturin needs cargo as well as rustc, so
+        # both binaries report the pin before the helper succeeds.
+        assert 'export RUSTUP_TOOLCHAIN="${RUST_VERSION}"' in helper
+        assert "export RUSTUP_AUTO_INSTALL=0" in helper
+        assert "cargo --version" in helper
 
     def test_biome_pin_aligned_across_makefile_ci_and_schema(self) -> None:
         """Biome version must match in Makefile, CI helper, and biome.json.

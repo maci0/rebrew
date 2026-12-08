@@ -121,7 +121,7 @@ BUILD_REPRO_DIR ?= .scratch/rebuild
 BUILD_INPUT_DIRS := $(shell find src -type d \
 	-not -path '*/__pycache__*' -not -path '*.egg-info*' | LC_ALL=C sort)
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
-	.python-version rust-toolchain.toml tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py .github/workflows/ci.yml .pre-commit-config.yaml \
+	.python-version rust-toolchain.toml tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/ci_install_rust.sh .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
 	.gitattributes \
 	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
 	$(shell find src -type f -not -path '*/__pycache__/*' -not -path '*.egg-info/*' | LC_ALL=C sort)
@@ -236,7 +236,7 @@ help:
 		'     Rust toolchain (cargo + rustc; python-flirt sdist build for make setup on non-wheel hosts — glibc 2.28+ Linux x86_64/aarch64 uses a prebuilt wheel),' \
 		'     Bash, GNU patch (vendor tests), cc, pkg-config, json-c headers (native runner tests), and clang (multi-arch fixtures).' \
 		'     Local shellcheck, yamllint, clang-format, clang-tidy, Biome, and Nu checks skip without those tools.' \
-		'     Run make biome and make vnu for the pinned validators and follow their PATH instructions.' \
+		'     Run make rust, make biome and make vnu for the pinned Rust toolchain and validators and follow their PATH instructions.' \
 		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl' \
 		'     git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git ../resembl' \
 		'     setup fails unless that checkout HEAD is $(RESEMBL_SHA) (CI resembl-sha)' \

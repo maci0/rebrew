@@ -19,6 +19,15 @@ set -euo pipefail
 
 RUST_VERSION="1.99.1"
 
+# Pin the rustup selection for this script's own commands: an ambient
+# RUSTUP_TOOLCHAIN outranks `rustup default`, so without this the install
+# and the final `rustc --version` check could both resolve a different
+# channel than the pin (and a rust-toolchain.toml override could make
+# rustup silently fetch a third toolchain via auto-install).  Exporting
+# both also keeps the caller's later sync on the pin.
+export RUSTUP_TOOLCHAIN="${RUST_VERSION}"
+export RUSTUP_AUTO_INSTALL=0
+
 MAX_ATTEMPTS=3
 RETRY_BASE_DELAY_SECONDS=5
 
@@ -46,9 +55,10 @@ done
 
 # A toolchain install that leaves a different rustc on PATH (an override
 # pinning another channel, a stale shim dir earlier in PATH) must fail
-# here, not inside maturin minutes later. `RUSTUP_AUTO_INSTALL=0` keeps
-# rustup from silently fetching a third toolchain named by an override.
-rustc_out="$(RUSTUP_AUTO_INSTALL=0 rustc --version 2>&1)" || {
+# here, not inside maturin minutes later.  RUSTUP_TOOLCHAIN and
+# RUSTUP_AUTO_INSTALL are exported above, so the check resolves exactly
+# the pin this script installed, with no silent third-toolchain fetch.
+rustc_out="$(rustc --version 2>&1)" || {
   echo "rustc on PATH does not run ('${rustc_out}')" >&2
   exit 1
 }
@@ -56,9 +66,26 @@ rustc_ver="${rustc_out#rustc }"
 rustc_ver="${rustc_ver%% *}"
 if [[ "${rustc_ver}" != "${RUST_VERSION}" ]]; then
   echo "rustc ${rustc_ver} differs from pin RUST_VERSION=${RUST_VERSION}" >&2
-  echo "A rust-toolchain.toml override or a stale PATH entry shadows the install;" >&2
+  echo "A stale PATH entry shadows the install;" >&2
   echo "remove it, or update RUST_VERSION in tools/ci_install_rust.sh, the Makefile" >&2
   echo "and rust-toolchain.toml together." >&2
+  exit 1
+fi
+# Maturin shells out to cargo, not just rustc: a minimal-profile install
+# that somehow left cargo on a different channel (or absent) would fail
+# minutes into `uv sync` instead of here.  Verify cargo reports the pin
+# too, with the same exported selection.
+cargo_out="$(cargo --version 2>&1)" || {
+  echo "cargo on PATH does not run ('${cargo_out}')" >&2
+  echo "Rust ${RUST_VERSION} (minimal profile) must provide cargo for the python-flirt sdist build." >&2
+  exit 1
+}
+cargo_ver="${cargo_out#cargo }"
+cargo_ver="${cargo_ver%% *}"
+if [[ "${cargo_ver}" != "${RUST_VERSION}" ]]; then
+  echo "cargo ${cargo_ver} differs from pin RUST_VERSION=${RUST_VERSION}" >&2
+  echo "A stale PATH entry shadows the install; remove it, or update the pin in" >&2
+  echo "tools/ci_install_rust.sh, the Makefile and rust-toolchain.toml together." >&2
   exit 1
 fi
 echo "installed: rustc ${rustc_out}"
