@@ -638,7 +638,8 @@ jobs:
           unset LDFLAGS CXXFLAGS CCACHE_DISABLE CC CXX CPP AR LD NM RANLIB
           unset PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR
           unset TARGET_CC TARGET_CXX TARGET_AR HOST_CC HOST_CXX HOST_AR CMAKE_ARGS
-          unset RUSTFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
+          unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
+          unset CARGO_ENCODED_RUSTFLAGS
           unset CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME
           unset PYTHONPATH PYTHONHOME PYTHONSTARTUP
           unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
@@ -664,6 +665,7 @@ jobs:
           unset UV_PYTHON_PREFERENCE UV_VENV_RELOCATABLE
           export UV_NO_CONFIG=1  # pin off uv.toml discovery (see Makefile)
           export BUILD_PATH_PREFIX_MAP="$PWD=."
+          export RUSTFLAGS="--remap-path-prefix=$PWD=."
           uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev \
             python -m pytest tests/test_platforms.py -v -rP -rs \
             --tb=short --durations=20 \

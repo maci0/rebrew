@@ -230,11 +230,16 @@ UV_RUN_TOOLS := uv run --no-project $(UV_RUN_MANAGED) --python $(PYTHON_PIN)
 export UV_NO_CONFIG := 1
 # Cargo honors $CARGO_HOME/config.toml ([build] rustflags / rustc-wrapper)
 # even when RUSTFLAGS / RUSTC_WRAPPER are unset, and recipes unset
-# CARGO_HOME, so the fallback is $HOME/.cargo/config.toml. Pin both
-# empty: a set-but-empty variable outranks the config file (cargo
-# precedence env over config), while unset would re-enable it.
-# CARGO_ENCODED_RUSTFLAGS outranks RUSTFLAGS, so scrubs drop it instead.
-export RUSTFLAGS :=
+# CARGO_HOME, so the fallback is $HOME/.cargo/config.toml. Pin the
+# wrappers empty and RUSTFLAGS to one constant remap: a set-but-empty
+# wrapper outranks the config file (cargo precedence env over config),
+# while unset would re-enable it. The remap is the only permitted
+# RUSTFLAGS: without it the python-flirt sdist cargo builds during
+# `make setup` embeds the absolute checkout path (panic/file!() paths)
+# and so varies by clone location under one uv cache key, the same
+# leak BUILD_PATH_PREFIX_MAP closes for C. CARGO_ENCODED_RUSTFLAGS
+# outranks RUSTFLAGS, so scrubs drop it instead.
+export RUSTFLAGS := --remap-path-prefix=$(CURDIR)=.
 export RUSTC_WRAPPER :=
 export RUSTC_WORKSPACE_WRAPPER :=
 
@@ -1884,6 +1889,7 @@ build: warn-uv-version
 	  echo "PYTHONDONTWRITEBYTECODE=1"; \
 	  echo "PYTHONNOUSERSITE=1"; \
 	  echo "BUILD_PATH_PREFIX_MAP=<build-dir>=."; \
+	  echo "RUSTFLAGS=--remap-path-prefix=<build-dir>=."; \
 	  echo "UV_NO_CONFIG=1"; \
 	  echo "ambient-env=neutralized (env -u PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONOPTIMIZE GIT_*)"; \
 	  echo "uv=$$uv_ver"; \

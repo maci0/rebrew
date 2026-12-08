@@ -71,7 +71,7 @@ repos:
           UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
           -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
-          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev agentskills validate "$f" || exit 1; done' --
         language: system
@@ -103,7 +103,7 @@ repos:
           UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
           -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
-          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev ruff check
         language: system
@@ -131,7 +131,7 @@ repos:
           UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
           -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
-          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev ruff format --check
         language: system
@@ -169,7 +169,7 @@ repos:
           UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
           -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
-          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev ruff check . &&
           env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u
@@ -188,7 +188,8 @@ repos:
           -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u
           UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u
           UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u
-          UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=
+          UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1
+          RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen
           --managed-python --python 3.15.2 --no-default-groups --group dev ruff
           format
@@ -215,7 +216,7 @@ repos:
           UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
           -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
-          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev python tools/detect_cycles.py
         language: system
@@ -240,7 +241,7 @@ repos:
           UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
           -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
-          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev python tools/check_layering.py
         language: system
@@ -318,7 +319,7 @@ repos:
           UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
           -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
-          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev python tools/check_shell_syntax.py' --
         language: system
@@ -489,7 +490,7 @@ repos:
           UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE
           -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
-          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=
+          -u UV_VENV_RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev python tools/validate_skill_commands.py
         language: system

@@ -2074,10 +2074,16 @@ class TestCiPins:
         unset_lines = [line for line in helper.splitlines() if line.startswith("unset ")]
         for name in rust_vars:
             assert any(name in line.split() for line in unset_lines), name
-        # RUSTFLAGS / the wrappers are pinned empty, not dropped: unset
-        # would let $HOME/.cargo/config.toml ([build] rustflags /
-        # rustc-wrapper) back in through the CARGO_HOME fallback.
-        for name in ("RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"):
+        # RUSTFLAGS is pinned to one constant path remap, not dropped:
+        # unset would let $HOME/.cargo/config.toml ([build] rustflags)
+        # back in through the CARGO_HOME fallback, and empty left the
+        # python-flirt build embedding the absolute checkout path in
+        # panic spans. The wrappers stay pinned empty for the same
+        # config-file reason.
+        assert "export RUSTFLAGS := --remap-path-prefix=$(CURDIR)=." in text
+        assert "REBREW_ROOT=$(pwd)" in helper
+        assert 'export RUSTFLAGS="--remap-path-prefix=${REBREW_ROOT}=."' in helper
+        for name in ("RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"):
             assert f"export {name} :=" in text, name
             assert f"export {name}=" in helper, name
         # The helper neutralizes before its sync loop, so no attempt inherits them.
@@ -2420,10 +2426,10 @@ class TestCiPins:
         for workflow in (CI_YML, SYNC_YML):
             assert "export UV_NO_CONFIG=1" in workflow.read_text(encoding="utf-8")
         assert (
-            "UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER="
+            'UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER='
             in UV_ENV_ACTION.read_text(encoding="utf-8")
         )
-        assert "UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=" in (
+        assert 'UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=' in (
             ROOT / ".pre-commit-config.yaml"
         ).read_text(encoding="utf-8")
         for line in text.splitlines():
@@ -3230,6 +3236,7 @@ class TestCiPins:
         build = MAKEFILE.read_text(encoding="utf-8")
         build = build.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         assert 'echo "BUILD_PATH_PREFIX_MAP=<build-dir>=."' in build
+        assert 'echo "RUSTFLAGS=--remap-path-prefix=<build-dir>=."' in build
         assert "$(CURDIR)=." not in build.split('echo "name=rebrew"', 1)[1]
 
     def test_tools_helpers_run_on_the_pinned_interpreter(self) -> None:
@@ -4875,7 +4882,7 @@ unshare() {
         # long `env -u` list, which test_python_gate_entries_pin_standard_mode
         # counts per `uv run`.
         assert re.search(
-            r"RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=\s*\n\s*RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python\s*\n\s*--python 3\.15\.2 --no-default-groups --group dev python tools/validate_skill_commands\.py",
+            r"RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS=\"--remap-path-prefix=\$PWD=\.\" RUSTC_WRAPPER=\s*\n\s*RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python\s*\n\s*--python 3\.15\.2 --no-default-groups --group dev python tools/validate_skill_commands\.py",
             hook,
         )
         config = yaml.safe_load(text)

@@ -71,10 +71,14 @@ fi
 # the RUSTUP_TOOLCHAIN pin above. RUSTUP_TOOLCHAIN is pinned, not dropped:
 # it selects the recorded channel, so it stays.
 unset CARGO_ENCODED_RUSTFLAGS
-# Pin empty, not dropped: unset RUSTFLAGS / RUSTC_WRAPPER would let
-# $HOME/.cargo/config.toml ([build] rustflags / rustc-wrapper) back in
-# through the CARGO_HOME fallback; set-but-empty outranks the config.
-export RUSTFLAGS=
+# Pin the wrappers empty and RUSTFLAGS to a constant remap, not dropped:
+# unset would let $HOME/.cargo/config.toml ([build] rustflags /
+# rustc-wrapper) back in through the CARGO_HOME fallback; set-but-empty
+# (wrappers) / set-to-remap (RUSTFLAGS) outranks the config. Without the
+# remap the sdist build embeds the absolute checkout path (same leak
+# BUILD_PATH_PREFIX_MAP closes for C); mirror the Makefile export.
+REBREW_ROOT=$(pwd)
+export RUSTFLAGS="--remap-path-prefix=${REBREW_ROOT}=."
 export RUSTC_WRAPPER=
 export RUSTC_WORKSPACE_WRAPPER=
 unset CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL
