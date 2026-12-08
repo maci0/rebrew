@@ -39,6 +39,14 @@ jobs:
         uses: ./.github/actions/uv-env
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install pinned Rust
+        # The sync below builds python-flirt from its sdist on a cold
+        # cache; without the pin that build takes the runner image's
+        # rustup instead of the recorded channel (lint/test posture).
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_install_rust.sh
       - name: Install dependencies
         # --locked installs exactly the audited uv.lock versions and fails when
         # pyproject.toml has moved past it; a raw `pip install -e .` here would

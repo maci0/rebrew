@@ -3963,10 +3963,25 @@ class TestCiPins:
         assert m.group(1) == channel.group(1), (
             f"Makefile RUST_VERSION={m.group(1)} != rust-toolchain.toml={channel.group(1)}"
         )
-        # Both jobs that sync the sdist install the pin before syncing.
+        # Every job that syncs the sdist installs the pin before syncing:
+        # lint, test, platforms (Linux leg), pre-commit, cli-contract in
+        # ci.yml, plus toolchain-sync's check-updates job. A sync without
+        # the install builds python-flirt with the runner image's rustup
+        # on a cold cache instead of the recorded channel.
         ci = CI_YML.read_text(encoding="utf-8")
-        assert ci.count("bash tools/ci_install_rust.sh") == 2, (
-            "lint and test jobs must both install the pinned Rust before uv sync"
+        assert ci.count("bash tools/ci_install_rust.sh") == 5, (
+            "every ci.yml uv-sync job must install the pinned Rust before syncing"
+        )
+        assert ci.count("if: runner.os == 'Linux'") == 1, (
+            "platforms installs the pin on its Linux leg only (helper is "
+            "Debian-scoped; macos/windows legs take flirt wheels)"
+        )
+        sync_yml = (ROOT / ".github" / "workflows" / "toolchain-sync.yml").read_text(
+            encoding="utf-8"
+        )
+        assert "bash tools/ci_uv_sync.sh" in sync_yml
+        assert sync_yml.count("bash tools/ci_install_rust.sh") == 1, (
+            "toolchain-sync must install the pinned Rust before uv sync"
         )
         # The helper pins the rustup selection itself: an ambient
         # RUSTUP_TOOLCHAIN outranks `rustup default`, so without the

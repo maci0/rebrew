@@ -607,6 +607,17 @@ jobs:
         uses: ./.github/actions/uv-env
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install pinned Rust (Linux leg)
+        # The sync below builds python-flirt from its sdist whenever the
+        # prebuilt wheel does not qualify (cold cache, sdist fallback);
+        # without the pin that build takes the runner image's rustup.
+        # Linux-only: the helper probes rustup/cc on Debian/Ubuntu, and
+        # the macos/windows legs take flirt wheels, never cargo.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_install_rust.sh
       - name: Install dependencies
         shell: bash
         run: |
@@ -704,6 +715,14 @@ jobs:
         uses: ./.github/actions/uv-env
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install pinned Rust
+        # The sync below builds python-flirt from its sdist on a cold
+        # cache; without the pin that build takes the runner image's
+        # rustup instead of the recorded channel (lint/test posture).
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_install_rust.sh
       - name: Install dependencies
         # Install default groups. File hygiene, SKILL.md validation, AST
         # import checks, shellcheck, yamllint and Biome need no extras.
@@ -1031,6 +1050,14 @@ jobs:
         uses: ./.github/actions/uv-env
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install pinned Rust
+        # The sync below builds python-flirt from its sdist on a cold
+        # cache; without the pin that build takes the runner image's
+        # rustup instead of the recorded channel (lint/test posture).
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_install_rust.sh
       - name: Install package
         shell: bash
         run: |
