@@ -8289,8 +8289,9 @@ immediates to `IMM`), and reports every maximal common run of at least
 `--min-run` instructions as `(left_va, right_va, length)` with the matched
 text. A score is one number with no offsets, so it cannot say which part of
 one function corresponds to which part of the other.
-`difflib`'s LCS alignment is quadratic in the two instruction counts, so it is
-a per-pair operation and refuses a pair above 5000 instructions either side;
+The LCS alignment (rapidfuzz `LCSseq`, difflib-shaped opcodes) is quadratic
+in the two instruction counts, so it is a per-pair operation and refuses a
+pair above 5000 instructions either side;
 no common run yields an empty list, not an error.
 
 `--cluster` groups functions whose normalized instruction sequence is

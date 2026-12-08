@@ -71,7 +71,7 @@ lazy from rebrew.utils import try_parse_int
 MIN_RUN_INSTRUCTIONS = 4
 
 #: Largest instruction count either side of a sub-match pair may have.
-#: ``difflib.SequenceMatcher`` is quadratic in the two lengths; a pair of
+#: The LCS alignment is quadratic in the two lengths; a pair of
 #: 20k-instruction functions would take minutes, so it is refused.
 MAX_SUBMATCH_INSTRUCTIONS = 5000
 
@@ -208,9 +208,9 @@ def find_common_runs(
 ) -> list[MatchRun]:
     """Ordered runs of matching normalized instructions between two streams.
 
-    SequenceMatcher selects contiguous matching blocks of normalized keys.
-    Only blocks of at least *min_run* instructions are reported. When no
-    block qualifies, the result is empty.
+    rapidfuzz ``LCSseq`` opcodes (difflib-shaped) select contiguous matching
+    blocks of normalized keys. Only blocks of at least *min_run* instructions
+    are reported. When no block qualifies, the result is empty.
 
     Raises:
         ValueError: either side exceeds :data:`MAX_SUBMATCH_INSTRUCTIONS`.
