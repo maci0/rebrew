@@ -294,8 +294,14 @@ def warn_env_dir(name: str, raw: str) -> None:
         config_warn(str(exc))
 
 
-def _check_env_absolute_path(raw: str, *, name: str) -> None:
-    """Raise when present empty-able *raw* is not an absolute path after ``~`` expansion."""
+def check_env_absolute_path(raw: str, *, name: str) -> None:
+    """Raise when the knob *name* holds a relative path after ``~`` expansion.
+
+    Blank is valid. Nothing on disk is checked: a file the consumer creates
+    later and an executable a job spawns later both pass. A relative value
+    would resolve against whatever cwd the reader runs in, so it is refused
+    here, where ``rebrew cfg effective`` reports it, instead of at first use.
+    """
     value = raw.strip()
     if not value:
         return
@@ -311,16 +317,6 @@ def _check_env_existing_path(raw: str, *, name: str, is_dir: bool, message: str)
     path = Path(value).expanduser()
     if not path.is_absolute() or not (path.is_dir() if is_dir else path.is_file()):
         raise ConfigError(f"{name}={value!r} {message}")
-
-
-check_env_file_path = _check_env_absolute_path
-check_env_file_path.__doc__ = """Raise when present *raw* is not an absolute file path.
-
-The parent need not exist yet: the consumer writes the file at exit,
-creating it. A relative value would resolve against whatever cwd the
-child happens to run in, so it is refused here instead of failing the
-write at exit.
-"""
 
 
 def check_env_display(raw: str) -> None:
@@ -528,14 +524,6 @@ def check_env_managed_compilers(raw: str) -> None:
         raise ConfigError(f"REBREW_MANAGED_COMPILERS={value!r} must list at least one compiler")
 
 
-check_env_absolute_executable = _check_env_absolute_path
-check_env_absolute_executable.__doc__ = """Require an absolute executable path after expanding ``~``.
-
-Blank input is valid. The Go owner's executable settings are checked here
-so ``rebrew cfg effective`` can flag a relative path before a job spawns.
-"""
-
-
 def check_env_job_docker_image(raw: str) -> None:
     """Raise when ``REBREW_JOB_DOCKER_IMAGE`` is not a sha256-pinned id."""
     value = raw.strip()
@@ -668,7 +656,7 @@ def check_env_remote_compiles_ledger(raw: str) -> None:
     remote compile of a child command (opened without ``O_CREAT``); a relative
     value resolves against the child's cwd and fails on the first compile.
     """
-    check_env_file_path(raw, name="REBREW_REMOTE_COMPILES")
+    check_env_absolute_path(raw, name="REBREW_REMOTE_COMPILES")
 
 
 def check_env_recompile_attribution(raw: str) -> None:
@@ -803,7 +791,7 @@ def check_env_xvfb_auth(raw: str) -> None:
     silently orphaning the server it was meant to identify.  Blank is
     valid: no auth file is recorded.
     """
-    _check_env_absolute_path(raw, name="REBREW_XVFB_AUTH")
+    check_env_absolute_path(raw, name="REBREW_XVFB_AUTH")
 
 
 def check_env_wineprefix(raw: str) -> None:
@@ -813,7 +801,7 @@ def check_env_wineprefix(raw: str) -> None:
     reach ``docker -v`` as a named volume instead of a bind mount, so the
     value is only ever usable as an absolute path.
     """
-    _check_env_absolute_path(raw, name="REBREW_WINEPREFIX")
+    check_env_absolute_path(raw, name="REBREW_WINEPREFIX")
 
 
 PE_RUNNERS = ("wine", "wibo", "zine")
@@ -988,7 +976,7 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("REBREW_RECOMPILE_ATTRIBUTION", check_env_recompile_attribution),
         (
             "REBREW_SKIPPED_RECORDS_FILE",
-            partial(check_env_file_path, name="REBREW_SKIPPED_RECORDS_FILE"),
+            partial(check_env_absolute_path, name="REBREW_SKIPPED_RECORDS_FILE"),
         ),
         (OTLP_ENDPOINT_ENV, _otlp_endpoint),
         (OTLP_ALLOW_HTTP_ENV, _bool_parser(OTLP_ALLOW_HTTP_ENV, default=False)),
@@ -1054,10 +1042,10 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("REBREW_MANAGED_COMPILERS", check_env_managed_compilers),
         ("REBREW_WORKSPACE", partial(check_env_ops_existing_dir, name="REBREW_WORKSPACE")),
         ("REBREW_JOB_DIR", partial(check_env_ops_existing_dir, name="REBREW_JOB_DIR")),
-        ("REBREW_BINARY", partial(check_env_absolute_executable, name="REBREW_BINARY")),
+        ("REBREW_BINARY", partial(check_env_absolute_path, name="REBREW_BINARY")),
         (
             "REBREW_DOCKER_BINARY",
-            partial(check_env_absolute_executable, name="REBREW_DOCKER_BINARY"),
+            partial(check_env_absolute_path, name="REBREW_DOCKER_BINARY"),
         ),
         ("REBREW_JOB_DOCKER_IMAGE", check_env_job_docker_image),
         ("REBREW_EXECUTABLE", check_env_rebrew_executable),

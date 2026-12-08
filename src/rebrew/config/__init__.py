@@ -227,16 +227,13 @@ from rebrew.config.env import (
     PE_RUNNERS as PE_RUNNERS,
 )
 from rebrew.config.env import (
-    check_env_absolute_executable as check_env_absolute_executable,
+    check_env_absolute_path as check_env_absolute_path,
 )
 from rebrew.config.env import (
     check_env_dir as check_env_dir,
 )
 from rebrew.config.env import (
     check_env_display as check_env_display,
-)
-from rebrew.config.env import (
-    check_env_file_path as check_env_file_path,
 )
 from rebrew.config.env import (
     check_env_github_token as check_env_github_token,
@@ -549,10 +546,9 @@ __all__ = [
     "arch_padding_bytes",
     "arch_pointer_size",
     "check_address_comment_pattern",
-    "check_env_absolute_executable",
+    "check_env_absolute_path",
     "check_env_dir",
     "check_env_display",
-    "check_env_file_path",
     "check_env_github_token",
     "check_env_insecure_cluster_host",
     "check_env_job_compile_socket",
