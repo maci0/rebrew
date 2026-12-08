@@ -17,7 +17,26 @@
 # Passing the flags here keeps every caller (make setup, CI, smoke-wheel)
 # on the one interpreter buildinfo records. Callers' own UV_* scrub keeps
 # ambient UV_PYTHON from overriding the pin.
+#
+# The helper also owns the lock policy: every caller must pass exactly one
+# of --locked (refuse a lock drifted from pyproject.toml) or --frozen (the
+# smoke-wheel overlay, which installs the lock as-is without re-checking it
+# on every retry). Without this gate a future caller passing neither would
+# silently re-resolve from live PyPI on each attempt, bypassing review.
 set -euo pipefail
+
+LOCK_POLICY=0
+for arg in "$@"; do
+  case "${arg}" in
+    --locked | --frozen) LOCK_POLICY=$((LOCK_POLICY + 1)) ;;
+    *) ;;
+  esac
+done
+if ((LOCK_POLICY != 1)); then
+  echo "ERROR: ci_uv_sync.sh requires exactly one of --locked or --frozen (got ${LOCK_POLICY})" >&2
+  echo "Pass --locked for a checked sync, or --frozen for the smoke-wheel overlay." >&2
+  exit 1
+fi
 
 PYTHON_PIN="$(cat "$(dirname "$0")/../.python-version")"
 
