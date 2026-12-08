@@ -275,6 +275,8 @@ class TestConfiguredArchive:
             root=tmp_path, external_libs={"LIBCMT": "LIBCMT.lib"}, compiler_profile="msvc-6.0"
         )
         monkeypatch.setattr("rebrew.library.inspect.require_config", lambda **_: cfg)
+        # Offline: a host with the profile image would prove the fake archive stale.
+        monkeypatch.setattr("rebrew.compiler.toolchain.runtime_on_path", lambda: False)
         assert _run(["LIBCMT", "--defines", "__lock"])["archive"] == str(cached)
 
     def test_unknown_name_fails(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
