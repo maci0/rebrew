@@ -24,6 +24,7 @@ from rebrew.utils import (
     binary_fingerprint,
     clear_source_text_memo,
     clip_span,
+    clip_spans_batch,
     container_runtime,
     detect_source_encoding,
     encode_source_text,
@@ -2356,6 +2357,41 @@ class TestClipSpan:
         clipped = [(va, clip_span(starts, va, size)) for va, size in raw]
         assert clipped == [(0x1000, 0x10), (0x1010, 0x30)]
         assert sum(size for _, size in clipped) == starts[-1] - starts[0]
+
+    def test_batch_lanes_match_scalar_clip_on_every_lane(self) -> None:
+        """At/above the numpy threshold lanes equal scalar ``clip_span``.
+
+        ``clip_spans_batch`` switches at ``_MERGED_SPAN_NP_THRESHOLD`` rows
+        to searchsorted lanes, and ``_clip_to_next_start`` trusts them for
+        every caller size once there are >=4096 functions. Wrong lanes
+        double-count or over-report coverage, so every row -- below, at
+        and above the threshold, duplicate starts, no starts, and values
+        past int64 (the lanes fall back to scalar there) -- must match
+        the scalar form exactly.
+        """
+        import random
+
+        import rebrew.utils as utils
+
+        rng = random.Random(3)
+        threshold = utils._MERGED_SPAN_NP_THRESHOLD
+        for n in (0, 1, threshold - 1, threshold, threshold + 1, threshold + 904):
+            for _ in range(6):
+                starts = sorted(rng.randint(-100, 100_000) for _ in range(rng.randint(0, 50)))
+                vas = [rng.randint(-100, 100_000) for _ in range(n)]
+                sizes = [rng.randint(0, 5_000) for _ in range(n)]
+                want = [clip_span(starts, va, size) for va, size in zip(vas, sizes, strict=True)]
+                assert clip_spans_batch(starts, vas, sizes) == want, n
+        # Empty starts at threshold size: every size passes through.
+        vas = [10] * (threshold + 1)
+        assert clip_spans_batch([], vas, [7] * len(vas)) == [7] * len(vas)
+        # Values past int64: the vector cast overflows and the scalar
+        # lane must answer, lane for lane, at both sides of the threshold.
+        huge_starts = [0, 10]
+        for n in (3, threshold + 1):
+            vas = [2**63] * n
+            want = [clip_span(huge_starts, va, 100) for va in vas]
+            assert clip_spans_batch(huge_starts, vas, [100] * n) == want, n
 
 
 class TestMergedSpanBytes:
