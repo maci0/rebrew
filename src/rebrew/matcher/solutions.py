@@ -1047,30 +1047,38 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
     with _ga_runs_append_lock(source):
         payload = source.read_bytes()
         dest = ga_runs_backup_path(backup_dir)
-        previous = dest.read_bytes() if dest.is_file() else None
-        if previous is not None and previous != payload:
-            # Keep the earlier generation: a scheduled backup to the same
-            # directory must not destroy the previous point-in-time copy.
-            rotated = dest.with_name(dest.name + ".1")
-            if rotated.is_file() and not file_bytes_equal(rotated, previous):
-                # Bound the rotation search: suffixes are distinct files,
-                # but an unbounded scan would run until the filesystem
-                # rejects an overlong name instead of failing cleanly.
-                for n in range(1, _GA_BACKUP_ROTATION_MAX + 1):
-                    candidate = dest.with_name(f"{dest.name}.{n + 1}")
-                    if not candidate.is_file() or file_bytes_equal(candidate, previous):
-                        rotated = candidate
-                        break
-                else:
-                    raise ValueError(
-                        f"GA run log backup rotation exhausted at {dest} "
-                        f"({_GA_BACKUP_ROTATION_MAX} generations)"
-                    )
-            if not rotated.is_file() or not file_bytes_equal(rotated, previous):
-                atomic_write_bytes(rotated, previous, mode=0o644)
-        atomic_write_bytes(dest, payload, mode=0o644)
-        if not file_bytes_equal(dest, payload):
-            raise ValueError(f"GA run log backup verification failed for {dest}")
+        # Hold the destination's transaction across rotate-write-verify:
+        # two processes backing up different logs to one directory
+        # otherwise interleave rotation/write and lose a generation or
+        # fail verification on each other's bytes.  Lock order is
+        # source -> dest everywhere here, so no inversion.
+        from rebrew.metadata.locking import file_transaction
+
+        with file_transaction(dest.parent, dest.name):
+            previous = dest.read_bytes() if dest.is_file() else None
+            if previous is not None and previous != payload:
+                # Keep the earlier generation: a scheduled backup to the same
+                # directory must not destroy the previous point-in-time copy.
+                rotated = dest.with_name(dest.name + ".1")
+                if rotated.is_file() and not file_bytes_equal(rotated, previous):
+                    # Bound the rotation search: suffixes are distinct files,
+                    # but an unbounded scan would run until the filesystem
+                    # rejects an overlong name instead of failing cleanly.
+                    for n in range(1, _GA_BACKUP_ROTATION_MAX + 1):
+                        candidate = dest.with_name(f"{dest.name}.{n + 1}")
+                        if not candidate.is_file() or file_bytes_equal(candidate, previous):
+                            rotated = candidate
+                            break
+                    else:
+                        raise ValueError(
+                            f"GA run log backup rotation exhausted at {dest} "
+                            f"({_GA_BACKUP_ROTATION_MAX} generations)"
+                        )
+                if not rotated.is_file() or not file_bytes_equal(rotated, previous):
+                    atomic_write_bytes(rotated, previous, mode=0o644)
+            atomic_write_bytes(dest, payload, mode=0o644)
+            if not file_bytes_equal(dest, payload):
+                raise ValueError(f"GA run log backup verification failed for {dest}")
     return dest
 
 

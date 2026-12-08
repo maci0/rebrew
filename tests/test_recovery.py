@@ -288,6 +288,69 @@ class TestPreserveDisplacedConcurrency:
         for index in range(8):
             assert f"_race_{index}" in final or f"_race_{index}" in sidecar
 
+    def test_concurrent_before_prune_snapshots_do_not_collide(self, tmp_path: Path) -> None:
+        # Two prunes racing on one SQLite store snapshot onto the same
+        # 0444 ``.before-prune`` destination: without the sidecar
+        # transaction they fail with "attempt to write a readonly
+        # database" or rotate/write interleaved.
+        import threading
+
+        from rebrew.metadata.sqlite import preserve_sqlite_before_prune
+
+        _project(tmp_path, backend="sqlite")
+        metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path).write(
+            {"format": 3, "GAME.0x1000": {"size": 4}}, "test"
+        )
+        database = tmp_path / DATABASE_FILENAME
+        errors: list[BaseException] = []
+
+        def _snap() -> None:
+            try:
+                preserve_sqlite_before_prune(database)
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_snap) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert errors == []
+        dest = tmp_path / (DATABASE_FILENAME + ".before-prune")
+        assert dest.is_file()
+
+    def test_concurrent_ga_backups_to_one_dir_keep_generations(self, tmp_path: Path) -> None:
+        # Two projects backing up to one directory: the destination
+        # rotation/write/verify must be atomic, or one project's
+        # generation overwrites the other's or fails verification.
+        import threading
+
+        other = tmp_path.parent / f"{tmp_path.name}-other"
+        other.mkdir()
+        _seed_log(tmp_path)
+        _seed_log(other)
+        handed_off = _off_tree(tmp_path, "shared-backup")
+        (tmp_path / ".rebrew" / "ga_runs.jsonl").write_text('{"v":"a"}\n' * 100, encoding="utf-8")
+        (other / ".rebrew" / "ga_runs.jsonl").write_text('{"v":"b"}\n' * 100, encoding="utf-8")
+        errors: list[BaseException] = []
+
+        def _backup(root: Path) -> None:
+            try:
+                for _ in range(5):
+                    backup_ga_runs(root, handed_off)
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_backup, args=(root,)) for root in (tmp_path, other)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert errors == []
+        kept = b"".join(path.read_bytes() for path in handed_off.iterdir() if path.is_file())
+        assert b'"a"' in kept
+        assert b'"b"' in kept
+
 
 class TestSqliteBackup:
     def test_empty_tree_restore_recovers_config_binary_and_binsync(self, tmp_path: Path) -> None:

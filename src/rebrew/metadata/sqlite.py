@@ -1755,11 +1755,17 @@ def preserve_sqlite_before_prune(location: Path) -> Path:
     from rebrew.utils import atomic_write_bytes
 
     dest = location.with_name(location.name + _PRUNE_SNAPSHOT_SUFFIX)
-    previous = dest.read_bytes() if dest.is_file() else None
-    fresh_bytes = snapshot_metadata_database(location.parent, dest).read_bytes()
-    if previous is not None and previous != fresh_bytes:
-        rotate_preserved_copy(dest, previous)
-        atomic_write_bytes(dest, fresh_bytes, mode=0o444)
+    # Hold the sidecar transaction across read-snapshot-rotate-write, like
+    # preserve_displaced/preserve_prune_snapshot: snapshot_metadata_database
+    # writes *dest* itself, so two concurrent prunes otherwise snapshot
+    # onto the same 0444 destination (readonly-database failures) and
+    # rotate/write interleaved, losing or duplicating generations.
+    with file_transaction(dest.parent, dest.name):
+        previous = dest.read_bytes() if dest.is_file() else None
+        fresh_bytes = snapshot_metadata_database(location.parent, dest).read_bytes()
+        if previous is not None and previous != fresh_bytes:
+            rotate_preserved_copy(dest, previous)
+            atomic_write_bytes(dest, fresh_bytes, mode=0o444)
     return dest
 
 
