@@ -1,6 +1,7 @@
 """Watch commands reject single-document JSON mode before starting work."""
 
 import importlib
+import json
 lazy from pathlib import Path
 
 import pytest
@@ -43,5 +44,15 @@ class TestWatchOutputContract:
         assert cli_payload(result) == {
             "error": "--watch is terminal-only; omit --json",
             "code": 2,
+        }
+        # The JSON-mode refusal carries the declared tty_required kind, the
+        # same kind ensure_watch_terminal uses without one.
+        envelope = json.loads(result.stderr.strip().splitlines()[-1])
+        assert envelope == {
+            "error": {
+                "kind": "tty_required",
+                "message": "--watch is terminal-only; omit --json",
+                "hint": "",
+            }
         }
         assert list(tmp_path.iterdir()) == []

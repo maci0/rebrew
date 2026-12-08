@@ -100,8 +100,9 @@ class TestMissingTargetArgument:
                 "default_target": "beta",
             }
         else:
-            assert "Configured targets:" in result.output
-            assert "alpha" in result.output and "beta (default)" in result.output
+            assert "Configured targets:" in result.stdout
+            assert "alpha" in result.stdout and "beta (default)" in result.stdout
+            assert "Configured targets:" not in result.stderr
 
     @pytest.mark.parametrize("flag", ["--output", "-t", "--target"])
     def test_other_missing_arguments_still_fail(self, flag: str) -> None:
@@ -175,9 +176,11 @@ class TestRootOutputTargetListing:
         self._project(tmp_path, monkeypatch)
         result = CliRunner().invoke(app, ["-o", "text", "test", "--json", "--target"])
         assert result.exit_code == 0, result.output
-        assert result.stdout.strip() == ""
-        assert "Configured targets:" in result.stderr
-        assert "beta (default)" in result.stderr
+        # Text output is command output: it belongs on stdout, not beside
+        # warnings on stderr (only the JSON document changed streams before).
+        assert "Configured targets:" in result.stdout
+        assert "beta (default)" in result.stdout
+        assert "Configured targets:" not in result.stderr
 
     def test_command_json_still_lists_targets(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

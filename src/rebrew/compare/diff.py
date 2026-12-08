@@ -27,6 +27,7 @@ from rebrew.cli import (
     EXIT_ERROR,
     EXIT_MISMATCH,
     SOURCE_HELP,
+    TTY_REQUIRED_KIND,
     WATCH_FILE_HELP,
     TargetOption,
     console,
@@ -632,7 +633,7 @@ def main(
 ) -> None:
     """Compile a reversed function and show a byte diff against the target."""
     if option_default(watch, False) and option_default(json_output, False):
-        error_exit("--watch is terminal-only; omit --json", json_mode=True)
+        error_exit("--watch is terminal-only; omit --json", json_mode=True, kind=TTY_REQUIRED_KIND)
     if option_default(watch, False):
         ensure_watch_terminal(json_mode=option_default(json_output, False))
     dry_run = option_default(dry_run, False)

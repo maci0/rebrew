@@ -33,6 +33,7 @@ from rebrew.cli import (
     SIZE_HELP,
     SOURCE_HELP,
     TIER_HELP,
+    TTY_REQUIRED_KIND,
     WATCH_FILE_HELP,
     AllTargetsOption,
     TargetOption,
@@ -193,7 +194,7 @@ def execute_search(
     compiles the search would make, a ceiling, and compiles nothing.
     """
     if option_default(watch, False) and option_default(json_output, False):
-        error_exit("--watch is terminal-only; omit --json", json_mode=True)
+        error_exit("--watch is terminal-only; omit --json", json_mode=True, kind=TTY_REQUIRED_KIND)
     if option_default(watch, False):
         ensure_watch_terminal(json_mode=option_default(json_output, False))
     all_targets = option_default(all_targets, False)

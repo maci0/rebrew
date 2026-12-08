@@ -102,6 +102,13 @@ def test_schema_declares_every_runtime_error_kind(schema_document: dict) -> None
 def test_schema_declares_terminal_and_prompt_behavior(schema_document: dict) -> None:
     commands = _commands(schema_document)
     assert commands["sync watch"]["requires_tty"] is True
+    for path in ("test", "verify", "diff", "prove", "match run"):
+        assert commands[path]["x-rebrew-watch-tty"] == {
+            "arg": "--watch",
+            "tty": "run",
+            "non_tty": "refuse",
+            "error_kind": "tty_required",
+        }, path
     assert commands["init"]["x-rebrew-interaction"] == {
         "tty": "prompt",
         "non_tty": "proceed",
@@ -201,6 +208,25 @@ def test_schema_filters_a_command_path(tmp_path: Path, monkeypatch: pytest.Monke
     document = cli_payload(result)
     assert [command["name"] for command in document["commands"]] == ["skills list"]
     assert document["clispec"] == "0.3"
+
+
+def test_schema_filters_several_complete_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _invoke(["schema", "test", "verify"], tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    document = cli_payload(result)
+    assert [command["name"] for command in document["commands"]] == ["test", "verify"]
+
+
+@pytest.mark.parametrize("argv", [["schema", "test", "badcmd"], ["schema", "badcmd"]])
+def test_schema_unknown_path_still_fails(
+    argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _invoke(argv, tmp_path, monkeypatch)
+    assert result.exit_code == 2
+    assert not result.stdout
+    assert "no command matches" in result.stderr
 
 
 def test_root_help_mentions_schema(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

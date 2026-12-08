@@ -1427,10 +1427,14 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                     }
                 )
             else:
-                console.print("Configured targets:")
+                # The listing is command output (the text twin of the JSON
+                # items document), so it goes to stdout; warnings stay on
+                # the shared stderr console.
+                listing = make_stdout_console()
+                listing.print("Configured targets:")
                 for name in names:
                     suffix = " (default)" if name == cfg.target_name else ""
-                    console.print(f"  {untrusted_text(name)}{suffix}")
+                    listing.print(f"  {untrusted_text(name)}{suffix}")
             ctx.exit(EXIT_OK)
 
         def _bare_target_index(argv: list[str]) -> int | None:

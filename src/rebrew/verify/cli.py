@@ -54,6 +54,7 @@ from rebrew.cli import (
     JOBS_HELP,
     MODULE_HELP,
     NO_CACHE_HELP,
+    TTY_REQUIRED_KIND,
     WATCH_TREE_HELP,
     AllTargetsOption,
     RootOption,
@@ -977,7 +978,7 @@ def main(
 ) -> None:
     """Rebrew verification pipeline: compile each .c and verify bytes match."""
     if option_default(watch, False) and option_default(json_output, False):
-        error_exit("--watch is terminal-only; omit --json", json_mode=True)
+        error_exit("--watch is terminal-only; omit --json", json_mode=True, kind=TTY_REQUIRED_KIND)
     instructions = option_default(instructions, False)
     if instructions and not option_default(json_output, False):
         error_exit("--instructions requires --json", json_mode=False, code=EXIT_ERROR)

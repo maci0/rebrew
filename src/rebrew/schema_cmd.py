@@ -11,6 +11,7 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew schema\n\n"
         "  rebrew schema skills list\n\n"
+        "  rebrew schema test verify\n\n"
         "The document is JSON on stdout. It does not read a project, a credential, or the network.\n"
     ),
 )
@@ -20,7 +21,7 @@ app = typer.Typer(
 def main(
     command: list[str] = typer.Argument(
         None,
-        help="Command path to include. Matching commands and their children are kept.",
+        help="Command path to include. Matching commands and their children are kept. Several complete paths may be given (`schema test verify`).",
     ),
 ) -> None:
     """Print the clispec 0.3 JSON document for this CLI."""
@@ -28,15 +29,35 @@ def main(
     from rebrew.cli import error_exit, json_mode_active, json_print
     from rebrew.clispec import build_schema
 
-    path = " ".join(command or [])
-    document = build_schema(root, path=path or None)
-    if path and not document["commands"]:
-        error_exit(
-            f"no command matches {path!r}",
-            json_mode=json_mode_active(),
-            kind="usage",
-            hint="Run rebrew schema with no path to list every command.",
-        )
+    words = [word for arg in command or [] for word in arg.split()]
+    joined = " ".join(words)
+    document = build_schema(root, path=joined or None)
+    if joined and not document["commands"]:
+        # Fall back to several complete paths given as separate words
+        # (`schema test verify`): segment the words into known commands,
+        # longest first, so `schema binary functions` stays one path.
+        names = {entry["name"] for entry in build_schema(root)["commands"]}
+        wanted: list[str] = []
+        index = 0
+        while index < len(words):
+            for end in range(len(words), index, -1):
+                candidate = " ".join(words[index:end])
+                if candidate in names:
+                    wanted.append(candidate)
+                    index = end
+                    break
+            else:
+                wanted = []
+                break
+        if len(wanted) > 1:
+            document = build_schema(root, paths=wanted)
+        else:
+            error_exit(
+                f"no command matches {joined!r}",
+                json_mode=json_mode_active(),
+                kind="usage",
+                hint="Run rebrew schema with no path to list every command.",
+            )
     json_print(document)
 
 

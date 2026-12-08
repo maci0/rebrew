@@ -135,6 +135,11 @@ _CONFIRMATION = {
 
 _REQUIRES_TTY = frozenset({"sync watch"})
 
+# --watch modes run until interrupted on a terminal. Without one they refuse
+# with tty_required (ensure_watch_terminal); with JSON they refuse the same
+# way, since a watch loop has no single JSON document.
+_WATCH_REQUIRES_TTY = frozenset({"test", "verify", "diff", "prove", "match run"})
+
 # ``init`` keeps its established split: prompt on a terminal, proceed with
 # defaults without one. ``confirmation_bypass_arg`` would promise a refusal
 # that this command does not make, so the extension describes the exception.
@@ -233,23 +238,30 @@ _HELP_OPTS = frozenset({"--help", "-h"})
 _INJECTED_LOG_OPTS = frozenset({"--version", "-V", "--verbose", "-v", "--quiet", "-q"})
 
 
-def build_schema(root: typer.Typer, *, path: str | None = None) -> dict[str, Any]:
-    """Return the clispec document, optionally narrowed to *path*."""
-    if path and root.registered_callback:
+def build_schema(
+    root: typer.Typer, *, path: str | None = None, paths: list[str] | None = None
+) -> dict[str, Any]:
+    """Return the clispec document, optionally narrowed to one or more paths."""
+    wanted = [path] if path else (paths or [])
+    if wanted and root.registered_callback:
         # Typer reflects every parameter below the root. Keep implicit registrations
         # so Typer still resolves inferred names and flattened plugin groups.
-        name = path.partition(" ")[0]
+        names = {item.partition(" ")[0] for item in wanted}
         root = copy(root)
         root.registered_commands = [
-            cmd for cmd in root.registered_commands if not cmd.name or cmd.name == name
+            cmd for cmd in root.registered_commands if not cmd.name or cmd.name in names
         ]
         root.registered_groups = [
             group
             for group in root.registered_groups
-            if not isinstance(group.name, str) or not group.name or group.name == name
+            if not isinstance(group.name, str) or not group.name or group.name in names
         ]
     click_root = typer.main.get_command(root)
-    commands = [_command(name, cmd) for name, cmd in _walk(click_root, "") if _matches(name, path)]
+    commands = [
+        _command(name, cmd)
+        for name, cmd in _walk(click_root, "")
+        if any(_matches(name, item) for item in wanted) or not wanted
+    ]
     commands.sort(key=lambda item: item["name"])
     return {
         "clispec": "0.3",
@@ -607,6 +619,15 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         entry["stdout_schema"] = {}
     if path in _REQUIRES_TTY:
         entry["requires_tty"] = True
+    elif path in _WATCH_REQUIRES_TTY and any(
+        "--watch" in getattr(p, "opts", ()) for p in getattr(cmd, "params", ())
+    ):
+        entry["x-rebrew-watch-tty"] = {
+            "arg": "--watch",
+            "tty": "run",
+            "non_tty": "refuse",
+            "error_kind": TTY_REQUIRED_KIND,
+        }
     if path in _TTY_PROMPTS:
         entry["x-rebrew-interaction"] = {
             "tty": "prompt",

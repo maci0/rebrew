@@ -51,6 +51,7 @@ from rebrew.cli import (
     EXIT_MISMATCH,
     EXIT_OK,
     SOURCE_HELP,
+    TTY_REQUIRED_KIND,
     WATCH_FILE_HELP,
     TargetOption,
     all_items_option,
@@ -1447,7 +1448,7 @@ def main(
 ) -> None:
     """Prove semantic equivalence of an eligible function via symbolic execution."""
     if option_default(watch, False) and option_default(json_output, False):
-        error_exit("--watch is terminal-only; omit --json", json_mode=True)
+        error_exit("--watch is terminal-only; omit --json", json_mode=True, kind=TTY_REQUIRED_KIND)
     if option_default(watch, False):
         ensure_watch_terminal(json_mode=option_default(json_output, False))
     suggest_watch = option_default(suggest_watch, False)
