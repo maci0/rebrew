@@ -645,6 +645,23 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "cannot read comparison baseline" in capsys.readouterr().err
 
+    def test_compare_refuses_bench_subset(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # ``--bench NAME --compare`` verdicts only the named workloads and
+        # exited 0 over regressions in every unselected one (reproduced:
+        # selected case sped up, others doubled, exit 0), so a gate
+        # reading ``$?`` passed a regressed tree. Refuse the subset
+        # compare whole, like the emptied workload table.
+        baseline = tmp_path / "baseline.json"
+        baseline.write_text("{}", encoding="utf-8")
+        first = next(iter(bench._BENCHES))
+        monkeypatch.setattr(sys, "argv", ["bench", "--compare", str(baseline), "--bench", first])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "--compare cannot be combined with --bench" in capsys.readouterr().err
+
     def test_ga_scoring_rejects_constant_score_shortcut(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -1983,6 +1983,18 @@ def main() -> int:
             "refusing to benchmark under -O: asserts are stripped, so figures "
             "cannot stand in for the shipped (standard) interpreter; re-run without -O"
         )
+    if args.compare and args.bench:
+        # A subset ``--compare`` verdicts only the named workloads and
+        # exits 0 over regressions in every unselected one (reproduced:
+        # selected case sped up, two others doubled, exit 0): ``$?`` reads
+        # a gate pass for a run that never timed the regressed cases.
+        # ``--bench`` without ``--compare`` stays a measurement subset;
+        # verdicting needs the whole table, as an emptied table refuses.
+        parser.error(
+            "--compare cannot be combined with --bench: a subset verdict "
+            "would exit 0 over regressions in the unselected workloads; "
+            "run without --bench to verdict the whole table"
+        )
     for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[variable] = "1"
     fingerprint = _runner_fingerprint()
