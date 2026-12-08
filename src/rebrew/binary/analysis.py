@@ -221,7 +221,7 @@ _capstone_tls = threading.local()
 _CAPSTONE_TLS_MAX = 16
 
 
-def capstone_for(info: BinaryInfo | None = None) -> Any:
+def capstone_for(info: BinaryInfo | None = None, *, detail: bool = True) -> Any:
     """Return a capstone ``Cs`` disassembler.
 
     Defaults to x86-32.  A ``BinaryInfo`` selects the arch, the x86 bitness
@@ -230,7 +230,7 @@ def capstone_for(info: BinaryInfo | None = None) -> Any:
     emitted as ``.byte`` pseudo instructions instead of terminating the
     linear scan — required for real binaries whose code contains embedded data.
 
-    Instances are cached per thread keyed on (arch, mode).
+    Instances are cached per thread keyed on ``(arch, mode, detail)``.
     """
     try:
         from capstone import CS_ARCH_X86, CS_MODE_32, Cs
@@ -245,11 +245,11 @@ def capstone_for(info: BinaryInfo | None = None) -> Any:
     if cache is None:
         cache = {}
         _capstone_tls.cache = cache
-    key = (cs_arch, mode)
+    key = (cs_arch, mode, detail)
     md = cache.get(key)
     if md is None:
         md = Cs(cs_arch, mode)
-        md.detail = True
+        md.detail = detail
         md.skipdata = True
         md.skipdata_setup = ("db", None, None)
         cache[key] = md
@@ -480,14 +480,15 @@ def iter_instruction_stream(info: BinaryInfo, va: int, size: int) -> Iterator[In
     if size <= 0:
         return
     raw = extract_bytes(info, va, size)
-    md = capstone_for(info)
-    for insn in md.disasm(raw, va):
+    md = capstone_for(info, detail=False)
+    for address, insn_size, mnemonic, op_str in md.disasm_lite(raw, va):
+        offset = address - va
         yield Insn(
-            va=insn.address,
-            size=insn.size,
-            mnemonic=insn.mnemonic,
-            op_str=insn.op_str,
-            raw=raw[insn.address - va : insn.address - va + insn.size],
+            va=address,
+            size=insn_size,
+            mnemonic=mnemonic,
+            op_str=op_str,
+            raw=raw[offset : offset + insn_size],
         )
 
 
@@ -576,6 +577,8 @@ def _screens_operands(info: BinaryInfo, starts: list[int]) -> bool:
 
 def _prints_image_address(op_str: str, starts: list[int], ends: list[int]) -> bool:
     """Whether *op_str* prints a value inside the merged image ranges."""
+    if "0x" not in op_str and "0X" not in op_str:
+        return False
     return any(_inside_ranges(starts, ends, int(h, 16)) for h in _HEX_LITERAL_RE.findall(op_str))
 
 
@@ -594,12 +597,14 @@ def is_inside(info: BinaryInfo, va: int) -> bool:
     # Virtual size only (no raw fallback): a size-0 section maps nothing here,
     # unlike section_at_va's extent rule; binary-search the sorted starts,
     # walking back over overlaps like the section index does.
-    starts, _ends, rows = _section_index_rows(info)
+    starts, prefix_max_ends, rows = _section_index_rows(info)
     at = bisect_right(starts, va) - 1
     while at >= 0:
+        if va >= prefix_max_ends[at]:
+            break
         section = rows[at]
         if section is None or info.sections.get(section.name) is not section:
-            starts, _ends, rows = _section_index_rows(info)
+            starts, prefix_max_ends, rows = _section_index_rows(info)
             at = bisect_right(starts, va) - 1
             continue
         if va < section.va + section.size:

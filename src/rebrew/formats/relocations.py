@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 lazy import io
+lazy from typing import Any
 
 lazy import lief
 
-lazy from rebrew.formats.binary_loader import extract_bytes_at_va
-lazy from rebrew.formats.binary_model import BinaryInfo
+lazy from rebrew.formats.binary_model import BinaryInfo, section_at_va
 
 _MAX_SPANS = 1_000_000
 
@@ -24,9 +24,27 @@ def relocation_spans(info: BinaryInfo) -> list[tuple[int, int]]:
     spans = _pe_spans(info) if info.format == "pe" else _elf_spans(info)
     if len(spans) > _MAX_SPANS:
         raise ValueError("relocation span limit exceeded")
+    data_len = len(info.data)
+    cached_sec: Any = None
+    cached_va = 0
+    cached_end = 0
     for address, width in spans:
-        raw = extract_bytes_at_va(info, address, width, trim_padding=False)
-        if raw is None or len(raw) != width:
+        if width <= 0:
+            raise ValueError("relocation extends outside file-backed image bytes")
+        if cached_sec is not None and cached_va <= address < cached_end:
+            section = cached_sec
+        else:
+            found = section_at_va(info, address)
+            if found is None:
+                raise ValueError("relocation extends outside file-backed image bytes")
+            cached_sec = section = found
+            cached_va = found.va
+            cached_end = found.va + (found.size or found.raw_size)
+        offset = address - cached_va
+        if offset + width > section.raw_size:
+            raise ValueError("relocation extends outside file-backed image bytes")
+        file_pos = section.file_offset + offset
+        if file_pos < 0 or file_pos + width > data_len:
             raise ValueError("relocation extends outside file-backed image bytes")
     return sorted(set(spans))
 
