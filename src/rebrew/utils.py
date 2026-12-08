@@ -754,14 +754,18 @@ def clip_spans_batch(starts: list[int], vas: list[int], sizes: list[int]) -> lis
     if n == 0:
         return []
     if n >= _MERGED_SPAN_NP_THRESHOLD and starts:
-        if not _MERGED_SPAN_NP_CHECKED:
-            _MERGED_SPAN_NP_CHECKED = True
-            try:
-                import numpy as np
+        with _MERGED_SPAN_NP_LOCK:
+            if not _MERGED_SPAN_NP_CHECKED:
+                try:
+                    import numpy as np
 
-                _MERGED_SPAN_NP = np
-            except ImportError:
-                _MERGED_SPAN_NP = None
+                    _MERGED_SPAN_NP = np
+                except ImportError:
+                    _MERGED_SPAN_NP = None
+                except BaseException:
+                    _MERGED_SPAN_NP_CHECKED = True
+                    raise
+                _MERGED_SPAN_NP_CHECKED = True
         if _MERGED_SPAN_NP is not None:
             np = _MERGED_SPAN_NP
             try:
