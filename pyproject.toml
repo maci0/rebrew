@@ -776,6 +776,7 @@ files = [
     "tests/test_fuzz_pe_info.py",
     "tests/test_fuzz_rendered_toml.py",
     "tests/test_fuzz_residue.py",
+    "tests/test_fuzz_harnesses.py",
     "tests/test_fuzz_pascal_syntax.py",
     "tests/fuzz_metadata_sqlite.py",
     "tests/test_fuzz_metadata_sqlite.py",

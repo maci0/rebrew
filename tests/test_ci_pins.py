@@ -6025,6 +6025,11 @@ class TestBenchBuildModeGate:
     _EXPLICIT_OPT = re.compile(
         r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*(?:\s|$)"
     )
+    # An ``-O``-carrying short-flag token between the interpreter and
+    # the figure command: flags need not be adjacent (``python -B -O``,
+    # ``python -X dev -O``, ``env -u PYTHONOPTIMIZE python -B -O`` all
+    # run optimized while the adjacent-only shape above never matches).
+    _OPT_BEFORE_FIGURE = re.compile(r"(?:^|\s)-\S*O\S*(?:\s|$)")
     _OPT_ASSIGN = re.compile(r"PYTHONOPTIMIZE\s*=\s*['\"]?[1-9]")
     # Standard-mode pins: unsetting or zeroing PYTHONOPTIMIZE. A pin
     # excuses an ambient assignment only when it comes after it on the
@@ -6056,9 +6061,12 @@ class TestBenchBuildModeGate:
         for lineno, line in joined:
             if line.lstrip().startswith("#"):
                 continue
-            if not self._FIGURE.search(line):
+            figure = self._FIGURE.search(line)
+            if figure is None:
                 continue
-            if self._EXPLICIT_OPT.search(line):
+            if self._EXPLICIT_OPT.search(line) or self._OPT_BEFORE_FIGURE.search(
+                line[: figure.start()]
+            ):
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
             assign = self._OPT_ASSIGN.search(line)
@@ -6149,6 +6157,28 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 4, offenders
+
+    def test_offenders_catch_nonadjacent_optimized_flags(self, tmp_path: Path) -> None:
+        # ``-O`` after an unrelated flag (``-B``, ``-X dev``, a pin
+        # chain) ran optimized while the adjacent-only shape matched
+        # nothing: the flag need not sit next to the interpreter for
+        # the interpreter to strip asserts. Standard spellings and a
+        # lowercase ``-o`` output path stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "python -B -O tools/bench_hotpaths.py --json\n"
+            "python -X dev -O tools/bench_hotpaths.py --json\n"
+            "python -u -O -m cProfile x y\n"
+            ".venv/bin/python -B -O tools/bench_perf10_matcher.py --json\n"
+            "uv run --frozen python -B -O tools/bench_hotpaths.py --json\n"
+            "env -u PYTHONOPTIMIZE python -B -O tools/bench_hotpaths.py --json\n"
+            "python -B tools/bench_hotpaths.py --json\n"
+            "python -m cProfile -o out.prof x\n"
+            "uv run --frozen python tools/bench_hotpaths.py --json\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 6, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [

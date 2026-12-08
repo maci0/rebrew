@@ -55,8 +55,13 @@ def _assert_obj_results(data: bytes, results: list[ObjectFunction]) -> None:
         assert all(0 < at < len(code) and isinstance(n, str) for at, n in labels.items())
         line = bytes_to_pat_line(name, code, relocs, labels=labels)
         parts = line.split()
-        assert parts[5:7] == [":0000", name]
-        assert parts[7:] == [t for at in sorted(labels) for t in (f":{at:04X}@", labels[at])]
+        # ``:0000 <name>`` follows the size field; internal labels trail
+        # it as ``:OFFSET@ <label>`` pairs. ``code`` here is >= 4 bytes
+        # (asserted above), so the lead token never vanishes on split.
+        assert parts[-2 - 2 * len(labels)] == ":0000"
+        assert parts[-1 - 2 * len(labels)] == name
+        expect_labels = [t for at in sorted(labels) for t in (f":{at:04X}@", labels[at])]
+        assert parts[len(parts) - len(expect_labels) :] == expect_labels
         lead = parts[0]
         lead_len = min(len(code), 32)
         assert len(lead) == 2 * lead_len

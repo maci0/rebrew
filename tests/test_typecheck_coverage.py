@@ -224,6 +224,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_fuzz_pe_info.py",
         "test_fuzz_rendered_toml.py",
         "test_fuzz_residue.py",
+        "test_fuzz_harnesses.py",
         "fuzz_resource.py",
         "fuzz_skills_frontmatter.py",
         "fuzz_flirt_sig.py",
