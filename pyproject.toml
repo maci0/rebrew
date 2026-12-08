@@ -181,7 +181,8 @@ source = ["src/rebrew"]
 # the Makefile's COV_FLOOR passes --fail-under; keep the two equal.  The floor
 # ratchets (AGENTS.md): coverage may rise, never fall.
 fail_under = 85
-# Or for JSON output: uv run python -m slipcover --json cov.json -m pytest
+# Or for JSON output (standard mode; -O strips asserts and undercounts):
+#   env -u PYTHONOPTIMIZE uv run --frozen --managed-python --python 3.15.2 python -m slipcover --json cov.json -m pytest
 
 [tool.ruff]
 target-version = "py315"

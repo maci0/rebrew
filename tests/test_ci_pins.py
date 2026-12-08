@@ -4364,6 +4364,15 @@ unshare() {
         (``PYTHONOPTIMIZE=0`` / ``env -u PYTHONOPTIMIZE``, in any
         position of an ``env`` chain or assignment list, or inside
         hyperfine's quoted command).
+        Coverage figures take the same pin: a bare
+        ``python -m slipcover ... -m pytest`` recipe (the
+        ``[tool.slipcover]`` comment's one-off spelling) has no
+        runner refusal in between, so an ambient ``PYTHONOPTIMIZE=1``
+        or explicit ``-O`` would strip asserts and undercount the
+        coverage a floor gate reads. ``tools/coverage_shards.py``
+        refuses ``-O`` for its own entry, so its lines fail closed
+        and need no pin; the bare slipcover spelling and the
+        pyproject comment now pin standard mode on the line.
         Bench and pytest runners refuse ``-O`` fail-closed, so their
         lines need no pin; prose ``perf stat`` naming no command and no
         timed table (``counted retired instructions``) is not a recipe,
@@ -4384,6 +4393,7 @@ unshare() {
             UV_ENV_ACTION,
             ROOT / "README.md",
             ROOT / "CONTRIBUTING.md",
+            ROOT / "pyproject.toml",
             *(ROOT / "docs").rglob("*.md"),
             *(ROOT / "tools").glob("bench_*.py"),
             *(ROOT / "tools").glob("ci_*.sh"),
@@ -4396,9 +4406,9 @@ unshare() {
         # as a profiling command, so match the invocation shape only.
         recipe = re.compile(
             r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*"
-            r"\s+(?:-m\s+cProfile|.*(?:bench_|cProfile|\.venv/bin/rebrew))"
+            r"\s+(?:-m\s+cProfile|.*(?:bench_|cProfile|slipcover|\.venv/bin/rebrew))"
             r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?python3?(?:\.\d+)*\s+"
-            r".*(?:cProfile|bench_|\.venv/bin/rebrew)"
+            r".*(?:cProfile|bench_|slipcover|\.venv/bin/rebrew)"
         )
         # Silent-mix recipes: a timed/profiled command whose figure a
         # gate or record takes, with no fail-closed runner in between.
@@ -4419,6 +4429,12 @@ unshare() {
             r"|`?perf\s+(?:stat|record)\s+-[A-Za-z]*r\s+\d+`?[^\n]*,\s*same\s+host:"
             r"|\bhyperfine\b[^`]*?(?:rebrew|python)"
             r"|-m\s+cProfile\b"
+            # Bare slipcover only: ``tools/coverage_shards.py`` refuses
+            # ``-O`` for its own entry (like the bench runners), so its
+            # lines fail closed and need no pin; a bare
+            # ``python -m slipcover ... -m pytest`` has no refusal in
+            # between and must pin standard mode on the line.
+            r"|-m\s+slipcover\b"
             # Shell ``time`` timing a python/pytest/rebrew command, and
             # ``python -m timeit``: same figure, same silent mix. The
             # ``time`` keyword only counts at command position (line
@@ -5813,6 +5829,12 @@ class TestBenchBuildModeGate:
     record figures a gate or record reads, in the wrong mode, with no
     sign. This gate fails any such command in build files, workflows and
     scripts, apart from a short named list of unoptimized uses.
+    Coverage figures count too: ``tools/coverage_shards.py`` refuses
+    ``-O`` for its shard timings and coverage, and a bare
+    ``python -O -m slipcover ... -m pytest`` (the pyproject comment's
+    one-off spelling) has no runner refusal in between, so its
+    percentages would read as shipped-mode coverage with asserts
+    stripped. Slipcover/coverage spellings fail closed here as well.
     """
 
     # Commands that take a speed-dependent figure, and the optimized-mode
@@ -5821,6 +5843,7 @@ class TestBenchBuildModeGate:
     # it by unsetting PYTHONOPTIMIZE, so -O is the mixing direction.
     _FIGURE = re.compile(
         r"(bench_(?:hotpaths|perf10_\w+|source_scans)\b|perf\s+(?:stat|record)\b|hyperfine\b|cProfile\b"
+        r"|slipcover\b|coverage_shards\b"
         r"|\bpython3?(?:\.\d+)*\s+-m\s+timeit\b|\btimeit\b[^`\n;|&]*?(?:rebrew|python))"
     )
     # Explicit ``-O``/``-OO`` (also bundled, e.g. ``-iO``): a ``-[OO]\b``
@@ -5917,6 +5940,26 @@ class TestBenchBuildModeGate:
         # recipes gate pins it to standard); the
         # uv-run standard bench and the PYTHONOPTIMIZE=0 timeit stay
         # clean here too.
+        assert len(offenders) == 4, offenders
+
+    def test_offenders_catch_slipcover_and_coverage_spellings(self, tmp_path: Path) -> None:
+        # Coverage counts are figures a floor gate reads: a bare
+        # slipcover/pytest spelling under -O strips asserts and
+        # undercounts shipped code with no runner refusal between
+        # recipe and figure (coverage_shards refuses only its own
+        # entry). Explicit -O and PYTHONOPTIMIZE=1 fail closed; a
+        # standard pin executed before the figure stays clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "python -O -m slipcover --json cov.json -m pytest\n"
+            "PYTHONOPTIMIZE=1 python -m slipcover --json cov.json -m pytest\n"
+            "uv run python -O -m slipcover --json cov.json -m pytest\n"
+            "PYTHONOPTIMIZE=1 python tools/coverage_shards.py --fail-under 85\n"
+            "env -u PYTHONOPTIMIZE python -m slipcover --json cov.json -m pytest\n"
+            "PYTHONOPTIMIZE=0 python tools/coverage_shards.py --fail-under 85\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
         assert len(offenders) == 4, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
