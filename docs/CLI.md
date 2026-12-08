@@ -3980,7 +3980,7 @@ when the project configuration and GA log are present.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--dir` | path | required | Directory to copy the active metadata backend's stores (with GA log and BinSync baselines) into |
-| `--keep` | integer | unset (keep all) | After publishing, delete older backup generations beyond the newest N (the canonical bundle and the just-published generation are never deleted; JSON reports the `pruned` paths) |
+| `--keep` | integer | unset (keep all) | After publishing, delete older backup generations beyond the newest N (the canonical bundle and the just-published generation are never deleted; JSON reports the `pruned` paths). A value below 1 exits 2 before anything is written |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew metadata verify-backup`

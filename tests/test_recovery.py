@@ -1332,6 +1332,25 @@ def test_backup_keep_prunes_older_generations(
     assert refused.exit_code != 0
 
 
+@pytest.mark.parametrize("backend", ["sqlite", "toml"])
+def test_backup_refuses_keep_zero_before_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    config = _project(project, backend)
+    store = metadata_store(project / "rebrew-functions.toml", backend=backend, root=project)
+    store.write({"format": 3, "GAME.0x1000": {"size": 1}}, "test")
+    monkeypatch.setattr("rebrew.metadata_cli.require_config", lambda **kwargs: config)
+    dest = _off_tree(tmp_path, "backups")
+    refused = CliRunner().invoke(
+        app, ["metadata", "backup", "--dir", str(dest), "--keep", "0", "--json"]
+    )
+    assert refused.exit_code == 2, refused.output
+    assert "--keep must be at least 1" in refused.output
+    assert not dest.exists() or not any(dest.iterdir())
+
+
 class TestBackupManifest:
     """The bundle manifest proves a backup is complete before restore."""
 
