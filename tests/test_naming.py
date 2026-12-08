@@ -72,6 +72,14 @@ class TestParseByteDelta:
     def test_empty_string(self) -> None:
         assert parse_byte_delta("") is None
 
+    def test_oversized_counts_read_as_none(self) -> None:
+        # A hand-edited blocker with thousands of digits must not raise
+        # past the interpreter int-conversion limit, nor overflow signed 64.
+        assert parse_byte_delta("(" + "9" * 5000 + "B diff)") is None
+        assert parse_byte_delta("9223372036854775808B diff") is None
+        assert parse_byte_delta("9223372036854775807B diff") == 9223372036854775807
+        assert parse_byte_delta("9" * 5000 + "B vs 1B") is None
+
 
 class TestEstimateDifficulty:
     def test_ignored_symbol(self) -> None:

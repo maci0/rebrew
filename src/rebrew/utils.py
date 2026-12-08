@@ -3546,7 +3546,13 @@ def _parse_ascii_int(text: str, base: int) -> int:
     digits = _BASE_DIGITS.get(base)
     if digits is None or not text or text.strip(digits):
         raise ValueError(f"not a base-{base} integer: {text!r}")
-    return int(text, base)
+    try:
+        return int(text, base)
+    except ValueError:
+        # Past the interpreter digit limit: a valid digit string no caller
+        # can use as a bound-checked value. Report it in this parser's own
+        # terms instead of leaking the conversion-limit message.
+        raise ValueError(f"not a base-{base} integer: {text!r}") from None
 
 
 def parse_int_literal(text: str, *, base: int = 10) -> int:

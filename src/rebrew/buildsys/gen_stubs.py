@@ -94,6 +94,10 @@ _DEMANGLE_RE = re.compile(r"@\d+$")
 _IMPORT_PREFIX = "__imp_"
 #: MSVC stdcall decoration ``_Name@N``. The byte count is the stack contract.
 _STDCALL_DECORATION = re.compile(r"^_(?!_imp_)(?P<body>.+)@(?P<nbytes>\d+)$")
+#: Most argument bytes a ``name@N`` decoration can count: a stdcall callee pops
+#: its arguments with ``ret imm16`` (at most 65,535 bytes), and a fastcall
+#: callee also takes two register words. A larger ``@N`` is not a decoration.
+_MAX_DECORATED_ARG_BYTES = 0xFFFF + 8
 _STDCALL_CONVENTIONS = frozenset({"__stdcall", "WINAPI", "CALLBACK", "APIENTRY"})
 _KNOWN_CONVENTIONS = frozenset(
     {
@@ -148,7 +152,16 @@ def stdcall_arity(symbol: str) -> int | None:
     match = _STDCALL_DECORATION.match(symbol)
     if match is None:
         return None
-    nbytes = int(match.group("nbytes"))
+    digits = match.group("nbytes")
+    # ``ret imm16`` caps a real decoration at 65,535 stack bytes (plus the two
+    # fastcall register words); more digits than that bound can hold is not a
+    # decoration. Checking length first also keeps ``int()`` off an unbounded
+    # digit string, whose conversion raises past the interpreter limit.
+    if len(digits) > len(str(_MAX_DECORATED_ARG_BYTES)):
+        return None
+    nbytes = int(digits)
+    if nbytes > _MAX_DECORATED_ARG_BYTES:
+        return None
     if nbytes % 4:
         return None
     return nbytes // 4

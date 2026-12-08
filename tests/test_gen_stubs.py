@@ -62,6 +62,10 @@ class TestDemangle:
         assert gen_stubs.stdcall_arity("_WinMain@16") == 4
         assert gen_stubs.stdcall_arity("_nop@0") == 0
         assert gen_stubs.stdcall_arity("_foo@3") is None
+        # Past the ``ret imm16`` ceiling is not a decoration, however many
+        # digits it carries; an unbounded digit string must not reach int().
+        assert gen_stubs.stdcall_arity("_foo@65544") is None
+        assert gen_stubs.stdcall_arity("_foo@" + "9" * 5000) is None
         assert gen_stubs.stdcall_arity("@fast@8") is None
         assert gen_stubs.stdcall_arity("__imp__WSAStartup@8") is None
         assert gen_stubs.is_import_symbol("__imp__WSAStartup@8") is True

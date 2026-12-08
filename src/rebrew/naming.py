@@ -186,6 +186,19 @@ def normalize_name(name: str) -> str:
 _DELTA_PATTERN_DIFF = re.compile(r"(\d+)\s*B?\s*(?:byte[s]?)?\s*diff", re.IGNORECASE)
 # Matches: "XB vs YB" → delta = abs(X - Y)
 _DELTA_PATTERN_VS = re.compile(r"(\d+)\s*B\s*vs\s*(\d+)\s*B", re.IGNORECASE)
+#: A byte delta past 2**63 names no real function extent; checking digit
+#: count first keeps ``int()`` off unbounded strings (conversion raises past
+#: the interpreter limit on a hand-edited blocker annotation).
+_MAX_DELTA = 2**63 - 1
+_MAX_DELTA_DIGITS = len(str(_MAX_DELTA))
+
+
+def _bounded_int(digits: str) -> int | None:
+    """``int(digits)`` when it fits a signed 64-bit byte count, else None."""
+    if len(digits) > _MAX_DELTA_DIGITS:
+        return None
+    value = int(digits)
+    return value if value <= _MAX_DELTA else None
 
 
 def parse_byte_delta(blocker: str) -> int | None:
@@ -203,11 +216,15 @@ def parse_byte_delta(blocker: str) -> int | None:
 
     m = _DELTA_PATTERN_DIFF.search(blocker)
     if m:
-        return int(m.group(1))
+        return _bounded_int(m.group(1))
 
     m = _DELTA_PATTERN_VS.search(blocker)
     if m:
-        return abs(int(m.group(1)) - int(m.group(2)))
+        left = _bounded_int(m.group(1))
+        right = _bounded_int(m.group(2))
+        if left is None or right is None:
+            return None
+        return abs(left - right)
 
     return None
 

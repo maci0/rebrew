@@ -1738,6 +1738,10 @@ class TestParseIntLiteral:
             parse_int_literal("1_0")
         with pytest.raises(ValueError, match="not a base-8 integer"):
             parse_int_literal("1_0", base=8)
+        # Past the interpreter digit limit: same parser-owned message,
+        # never the raw conversion-limit leak.
+        with pytest.raises(ValueError, match="not a base-10 integer"):
+            parse_int_literal("9" * 5000)
 
 
 class TestTryParseInt:
