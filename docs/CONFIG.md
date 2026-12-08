@@ -140,7 +140,7 @@ broken profiles or partial configurations.
 
 \* PE-only arches Capstone cannot disassemble: the preset carries pointer
 size and padding only, so a detected Alpha/IA64 image is sized like its
-siblings instead of falling back to x86 defaults. `capstone_arch` raises
+siblings instead of falling back to x86 defaults. `ProjectConfig.capstone_arch` raises
 `NotImplementedError` for them; disassembly needs another backend.
 
 `x86_16` targets are 16-bit binaries: Windows 3.x NE executables (Borland Delphi 1.0 /
