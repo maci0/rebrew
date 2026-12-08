@@ -767,14 +767,20 @@ class ProgressStream:
         self._handler = handler
         self._cancellation = cancellation
         self.started = False
+        # The stream sink can be invoked from worker threads the op spawns
+        # (progress relay threads), so the started check-then-set and each
+        # frame write need one lock: without it two threads can both start
+        # the stream, and their frames can interleave on the socket.
+        self._lock = threading.Lock()
 
     def send(self, done: int, total: int) -> None:
         """Write one count, starting the answer on the first; a caller gone cancels the call."""
         try:
-            if not self.started:
-                self.started = True
-                self._handler._start_stream()
-            self._handler.wfile.write(progress_frame(done, total))
+            with self._lock:
+                if not self.started:
+                    self.started = True
+                    self._handler._start_stream()
+                self._handler.wfile.write(progress_frame(done, total))
         except OSError:
             self._cancellation.cancel("the caller closed the connection", CALLER_GONE, 499)
 
@@ -784,10 +790,11 @@ class ProgressStream:
         if (retry := headers.get("Retry-After")) is not None:
             head["retry_after"] = int(retry)
         last = msgspec.json.encode(head)[:-1] + b', "reply": ' + reply + b"}\n"
-        self._handler._complete_idempotency(status, reply, headers)
-        self._handler._free_slot()
-        self._handler.wfile.write(last)
-        self._handler._record_answer(status)
+        with self._lock:
+            self._handler._complete_idempotency(status, reply, headers)
+            self._handler._free_slot()
+            self._handler.wfile.write(last)
+            self._handler._record_answer(status)
 
 
 class OpsHandler(BaseHTTPRequestHandler):
