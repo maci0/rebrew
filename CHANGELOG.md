@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.117.0] - 2026-12-08
+
 - **Fixed:** a fresh `uv sync` installs again. `uv.lock` now carries one `python-flirt` entry per platform URL, as `uv lock` writes it. The single hand-merged entry pointed its source at the sdist while listing the wheels, so uv read the `.tar.gz` as a wheel and every CI job failed at "Install dependencies".
 - **Fixed:** a fork server that answers without the supervised-ops preload is memoized again, so its reason is logged once per process instead of before every supervised call. Only a probe child that sends no answer is re-probed.
 - **Fixed:** `rebrew cfg` prefixes a malformed `rebrew-project.toml` with `Config error:` again, as `init`, `calibrate-bss` and the other commands do.
@@ -493,7 +495,7 @@
 > Never tagged (`v6.115.0` does not exist; the release commit `cb38fd878`
 > was titled "release 6.115.0" but no tag was pushed). Its entries ship in
 > the tagged `6.116.0` release instead: see the **Breaking** entries under
-> `[Unreleased]` for the import moves, the `CACHE_SCHEMA_VERSION` 19 bump,
+> `[6.117.0]` for the import moves, the `CACHE_SCHEMA_VERSION` 19 bump,
 > and read-only inventory rows, and the `--version` text-form note. This
 > section is kept only as the record of what was cut at `cb38fd878`; do
 > not pin `6.115.0`.
@@ -528,7 +530,7 @@
   `python -O`), without an entry (1bf101747). The text form is for people; a
   program reads `rebrew -o json --version`, whose `version` field holds the
   release (`{"name", "version", "build_mode"}`). (D-engines12-303, recorded
-  late; see the `[Unreleased]` correction.)
+  late; see the `[6.117.0]` correction.)
 
 ### Fixed
 
