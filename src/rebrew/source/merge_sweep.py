@@ -90,10 +90,13 @@ def _shared_call_edge(
     call_map: dict[int, set[int]],
 ) -> bool:
     """True when any call crosses the left/right boundary in either direction."""
-    for caller, callees in call_map.items():
-        if caller in left and not callees.isdisjoint(right):
+    for va in left:
+        callees = call_map.get(va)
+        if callees and not callees.isdisjoint(right):
             return True
-        if caller in right and not callees.isdisjoint(left):
+    for va in right:
+        callees = call_map.get(va)
+        if callees and not callees.isdisjoint(left):
             return True
     return False
 
@@ -648,6 +651,7 @@ def _load_annotations(cfg: ProjectConfig) -> dict[int, Any]:
         target=target_module_name,
         metadata_dir=cfg.metadata_dir,
         project_root=getattr(cfg, "root", None),
+        inventory_only=True,
     ):
         for ann in anns:
             if ann.va not in out:

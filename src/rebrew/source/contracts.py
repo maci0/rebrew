@@ -24,7 +24,7 @@ lazy from rebrew.compiler.compile import effective_compile_flags, extract_includ
 lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
 lazy from rebrew.compiler.toolchain import ToolchainError, get_toolchain
 lazy from rebrew.config import ProjectConfig, target_module
-lazy from rebrew.metadata.bindings import read_source_bindings
+lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.metadata.storage import (
     input_digest,
     metadata_store_paths,
@@ -180,9 +180,19 @@ def contract_contexts(
     # Read the store once per closure. Otherwise read_source_bindings repeats
     # resolution and fingerprinting per source.
     function_entries = load_metadata(metadata_dir, deepcopy=False)
+    bindings_by_source = dict(
+        iter_source_bindings(
+            sources,
+            target=module_name,
+            metadata_dir=metadata_dir,
+            project_root=cfg.root,
+            inventory_only=True,
+            function_entries=function_entries,
+        )
+    )
     for source in sources:
         # One read serves the race guard; read_source_bytes_text also
-        # publishes the source-text memo read_source_bindings reuses.
+        # publishes the source-text memo.
         if observed_contents is not None:
             source_bytes, text, _encoding = read_source_bytes_text(source)
             previous = observed_contents.setdefault(source.resolve(), source_bytes)
@@ -190,14 +200,7 @@ def contract_contexts(
                 raise ValueError(f"{source}: source changed while scanning includes")
         else:
             text, _encoding = read_source_text(source)
-        annotations = read_source_bindings(
-            source,
-            target_name=module_name,
-            metadata_dir=metadata_dir,
-            project_root=cfg.root,
-            function_entries=function_entries,
-            with_prototypes=False,
-        )
+        annotations = bindings_by_source.get(source, [])
         flags = {
             resolve_compile_overrides_cached(
                 cfg, source.parent, a.toolchain or None, a.cflags or None, a.module

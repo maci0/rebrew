@@ -19,7 +19,7 @@ lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
 lazy from rebrew.config import ProjectConfig, load_config, target_module
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.pe_headers import SECTION_ENTRY_SIZE, pe_layout
-lazy from rebrew.metadata.bindings import FUNCTION_KINDS, read_source_bindings
+lazy from rebrew.metadata.bindings import FUNCTION_KINDS, iter_source_bindings
 lazy from rebrew.metadata.storage import input_exists, metadata_store_paths, snapshot_input
 lazy from rebrew.source.c_rename import ParsedSource
 lazy from rebrew.source.c_rename import definitions as source_definitions
@@ -246,14 +246,19 @@ def review_organization(
             for user in users:
                 if user != header_path:
                     includes_by_source.setdefault(user, []).append(header_path)
-        for source in sorted(active):
-            annotations = read_source_bindings(
-                source,
-                target_name=target,
+        ordered_active = sorted(active)
+        bindings_by_source = dict(
+            iter_source_bindings(
+                ordered_active,
+                target=target,
                 metadata_dir=metadata_dir,
                 project_root=cfg.root,
+                inventory_only=True,
                 function_entries=function_entries,
             )
+        )
+        for source in ordered_active:
+            annotations = bindings_by_source.get(source, [])
             settings = set()
             bound_names = set()
             for ann in annotations:

@@ -40,6 +40,7 @@ def anchor_symbols(
         target=target_module_name,
         metadata_dir=cfg.metadata_dir,
         project_root=getattr(cfg, "root", None),
+        inventory_only=True,
     ):
         for ann in annotations:
             if ann.kind not in FUNCTION_KINDS or ann.kind == "LIBRARY":

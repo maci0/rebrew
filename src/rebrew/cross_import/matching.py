@@ -164,7 +164,7 @@ def annotations_by_va(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
     Status comes from the metadata overlay (``rebrew-functions.toml`` via
     ``cfg.metadata_dir``); filepath is relative to ``cfg.reversed_dir``.
     """
-    from rebrew.metadata.bindings import read_source_bindings
+    from rebrew.metadata.bindings import iter_source_bindings
     from rebrew.metadata.functions import load_metadata
 
     out: dict[int, tuple[str, str]] = {}
@@ -172,15 +172,16 @@ def annotations_by_va(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
     module_name = target_module(cfg)
     project_root = getattr(cfg, "root", None)
     function_entries = load_metadata(metadata_dir, deepcopy=False)
-    for path in iter_sources(cfg.reversed_dir, cfg):
-        for ann in read_source_bindings(
-            path,
-            target_name=module_name,
-            base_dir=cfg.reversed_dir,
-            metadata_dir=metadata_dir,
-            project_root=project_root,
-            function_entries=function_entries,
-        ):
+    for _path, annos in iter_source_bindings(
+        list(iter_sources(cfg.reversed_dir, cfg)),
+        target=module_name,
+        base_dir=cfg.reversed_dir,
+        metadata_dir=metadata_dir,
+        project_root=project_root,
+        inventory_only=True,
+        function_entries=function_entries,
+    ):
+        for ann in annos:
             out[ann.va] = (getattr(ann, "status", "") or "", getattr(ann, "filepath", "") or "")
     return out
 
@@ -356,7 +357,7 @@ def library_vas(cfg: ProjectConfig) -> set[int]:
     bodies in GOLDTL's ``0x5e0000-0x64ffff`` band against GOLD's copies before
     this filter existed.
     """
-    from rebrew.metadata.bindings import library_inventory_bindings, read_source_bindings
+    from rebrew.metadata.bindings import library_bindings_for_file, library_inventory_bindings
     from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import iter_library_headers
 
@@ -364,23 +365,26 @@ def library_vas(cfg: ProjectConfig) -> set[int]:
     if reversed_dir is None:
         return set()
     modules = {preset_module_key(str(m)) for m in (getattr(cfg, "external_libs", None) or ())}
-    # Read the store once per header walk. Otherwise read_source_bindings repeats
-    # resolution and fingerprinting per header.
+    # Read the store once per header walk. Otherwise each header repeats
+    # resolution and fingerprinting.
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
     project_root = getattr(cfg, "root", None)
     out: set[int] = set()
     for path in iter_library_headers(reversed_dir, cfg):
-        for ann in read_source_bindings(
+        for ann in library_bindings_for_file(
             path,
             metadata_dir=cfg.metadata_dir,
             project_root=project_root,
             function_entries=function_entries,
+            inventory_only=True,
         ):
             kind = str(getattr(ann, "kind", "") or "").upper()
             module = preset_module_key(str(getattr(ann, "module", "") or ""))
             if kind == "LIBRARY" or module in modules:
                 out.add(ann.va)
-    for ann in library_inventory_bindings(cfg.metadata_dir, reversed_dir):
+    for ann in library_inventory_bindings(
+        cfg.metadata_dir, reversed_dir, function_entries=function_entries
+    ):
         out.add(ann.va)
     # ``library bind-source`` rows can name a vendored file outside reversed_dir
     # (references/zlib/deflate.c), which neither scan above reaches.

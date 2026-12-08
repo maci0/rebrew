@@ -655,6 +655,7 @@ def expected_text_function_extents(cfg: ProjectConfig) -> dict[str, tuple[int, i
         target=target_module_name,
         metadata_dir=cfg.metadata_dir,
         project_root=getattr(cfg, "root", None),
+        inventory_only=True,
     ):
         for ann in annos:
             if not ann.is_function:

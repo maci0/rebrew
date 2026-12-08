@@ -569,7 +569,7 @@ def scan_source_bindings(
         # A scan with no sources does not read the data store.
         return []
     data_entries = load_data_metadata(metadata_root, deepcopy=False)
-    data_index = data_file_index(metadata_root)
+    data_index = data_file_index(metadata_root, copy=False)
     return [
         (
             cfile,

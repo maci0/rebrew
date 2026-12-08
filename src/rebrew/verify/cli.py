@@ -2700,7 +2700,10 @@ def _library_header_rows(cfg: Any) -> dict[int, Mapping[str, str]]:
     rows: dict[int, dict[str, str]] = {}
     for header in headers:
         for e in library_bindings_for_file(
-            header, metadata_dir=metadata_dir, function_entries=function_entries
+            header,
+            metadata_dir=metadata_dir,
+            function_entries=function_entries,
+            inventory_only=True,
         ):
             if preset_module_key(e.module or "") in ("", target_module_name):
                 rows[e.va] = {

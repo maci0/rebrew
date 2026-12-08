@@ -45,7 +45,14 @@ def build_catalog_data(
 
     if progress:
         console.print(f"Scanning {reversed_dir}...", style="dim")
-    entries = scan_reversed_dir(reversed_dir, cfg=cfg)
+    from rebrew.catalog.loaders import scan_reversed_dir as _real_scan_reversed_dir
+
+    if scan_reversed_dir is _real_scan_reversed_dir:
+        entries = scan_reversed_dir(
+            reversed_dir, cfg=cfg, inventory_only=True, similarity=(trusted is None)
+        )
+    else:
+        entries = scan_reversed_dir(reversed_dir, cfg=cfg)
 
     funcs = cached_function_list(cfg) if trusted is None else trusted_function_list(cfg)
     if trusted is not None:
