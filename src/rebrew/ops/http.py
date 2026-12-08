@@ -1573,6 +1573,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path in ("/health", "/metrics") and self.command in ("GET", "HEAD"):
             snapshot, latency_buckets, per_op = server.metrics_snapshot()
+            _export_stats = telemetry.export_stats()
             if path == "/health":
                 # Readiness distinct from liveness: a draining server refuses
                 # new ops calls 503, so a probe must not keep routing to it
@@ -1592,9 +1593,9 @@ class OpsHandler(BaseHTTPRequestHandler):
                     "slow_requests": snapshot.get("slow_requests", 0),
                     "unhandled_errors": snapshot.get("unhandled_errors", 0),
                     "timeouts": snapshot.get("timeouts", 0),
-                    "trace_spans_queued": telemetry.export_stats()["queued"],
-                    "trace_spans_dropped": telemetry.export_stats()["dropped"],
-                    "trace_spans_failed": telemetry.export_stats()["failed"],
+                    "trace_spans_queued": _export_stats["queued"],
+                    "trace_spans_dropped": _export_stats["dropped"],
+                    "trace_spans_failed": _export_stats["failed"],
                 }
                 body = msgspec.json.encode(payload)
                 # Draining answers 503, not 200: probes read the status
@@ -1602,6 +1603,12 @@ class OpsHandler(BaseHTTPRequestHandler):
                 # already refusing them. Body unchanged for debuggers.
                 self._send(503 if snapshot.get("draining") else 200, body)
                 return
+            _sorted_per_op = sorted(per_op.items())
+            _cumulative: list[int] = []
+            _running = 0
+            for _bucket in latency_buckets:
+                _running += _bucket
+                _cumulative.append(_running)
             lines = [
                 "# HELP rebrew_ops_requests_total Total ops requests answered.",
                 "# TYPE rebrew_ops_requests_total counter",
@@ -1650,19 +1657,19 @@ class OpsHandler(BaseHTTPRequestHandler):
                 f"rebrew_ops_timeouts_total {snapshot.get('timeouts', 0)}",
                 "# HELP rebrew_ops_trace_spans_dropped_total Finished spans dropped because the export queue was full.",
                 "# TYPE rebrew_ops_trace_spans_dropped_total counter",
-                f"rebrew_ops_trace_spans_dropped_total {telemetry.export_stats()['dropped']}",
+                f"rebrew_ops_trace_spans_dropped_total {_export_stats['dropped']}",
                 "# HELP rebrew_ops_trace_spans_failed_total Finished spans lost to a failed export POST.",
                 "# TYPE rebrew_ops_trace_spans_failed_total counter",
-                f"rebrew_ops_trace_spans_failed_total {telemetry.export_stats()['failed']}",
+                f"rebrew_ops_trace_spans_failed_total {_export_stats['failed']}",
                 "# HELP rebrew_ops_trace_spans_queued Finished spans waiting for export.",
                 "# TYPE rebrew_ops_trace_spans_queued gauge",
-                f"rebrew_ops_trace_spans_queued {telemetry.export_stats()['queued']}",
+                f"rebrew_ops_trace_spans_queued {_export_stats['queued']}",
                 "# HELP rebrew_ops_latency Latency of answered ops requests, in milliseconds.",
                 "# TYPE rebrew_ops_latency histogram",
                 # The last bound is infinity, written +Inf as the exposition format spells it: one +Inf bucket.
                 *(
                     f'rebrew_ops_latency_bucket{{le="{"+Inf" if bound == float("inf") else bound}"}} '
-                    f"{sum(latency_buckets[: i + 1])}"
+                    f"{_cumulative[i] if i < len(_cumulative) else _running}"
                     for i, bound in enumerate(LATENCY_BUCKETS_MS)
                 ),
                 f"rebrew_ops_latency_count {snapshot['request_count']}",
@@ -1671,37 +1678,37 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# TYPE rebrew_ops_per_op_requests_total counter",
                 *(
                     f'rebrew_ops_per_op_requests_total{{op="{op}"}} {int(entry["count"])}'
-                    for op, entry in sorted(per_op.items())
+                    for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_server_errors_total 5xx responses per op.",
                 "# TYPE rebrew_ops_per_op_server_errors_total counter",
                 *(
                     f'rebrew_ops_per_op_server_errors_total{{op="{op}"}} {int(entry["server_errors"])}'
-                    for op, entry in sorted(per_op.items())
+                    for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_client_errors_total 4xx responses per op.",
                 "# TYPE rebrew_ops_per_op_client_errors_total counter",
                 *(
                     f'rebrew_ops_per_op_client_errors_total{{op="{op}"}} {int(entry["client_errors"])}'
-                    for op, entry in sorted(per_op.items())
+                    for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_latency_ms_total Total latency per op, in milliseconds.",
                 "# TYPE rebrew_ops_per_op_latency_ms_total counter",
                 *(
                     f'rebrew_ops_per_op_latency_ms_total{{op="{op}"}} {entry["latency_ms"]:.3f}'
-                    for op, entry in sorted(per_op.items())
+                    for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_latency_ms_max Maximum latency per op, in milliseconds.",
                 "# TYPE rebrew_ops_per_op_latency_ms_max gauge",
                 *(
                     f'rebrew_ops_per_op_latency_ms_max{{op="{op}"}} {entry.get("latency_ms_max", 0.0):.3f}'
-                    for op, entry in sorted(per_op.items())
+                    for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_slow_requests_total Slow requests per op.",
                 "# TYPE rebrew_ops_per_op_slow_requests_total counter",
                 *(
                     f'rebrew_ops_per_op_slow_requests_total{{op="{op}"}} {_finite_count(entry.get("slow_requests", 0.0))}'
-                    for op, entry in sorted(per_op.items())
+                    for op, entry in _sorted_per_op
                 ),
             ]
             body = ("\n".join(lines) + "\n").encode("utf-8")

@@ -1243,10 +1243,11 @@ class Dashboard:
             # reading only the status code must not keep routing to a
             # server whose traces — the pivot from metric to log — are
             # silently vanishing.
+            _export_stats = telemetry.export_stats()
             payload.update(
-                trace_spans_queued=telemetry.export_stats()["queued"],
-                trace_spans_dropped=telemetry.export_stats()["dropped"],
-                trace_spans_failed=telemetry.export_stats()["failed"],
+                trace_spans_queued=_export_stats["queued"],
+                trace_spans_dropped=_export_stats["dropped"],
+                trace_spans_failed=_export_stats["failed"],
             )
             if payload.get("trace_spans_dropped") or payload.get("trace_spans_failed"):
                 payload["status"] = "degraded"
@@ -2624,6 +2625,13 @@ def _metrics_text(totals: dict[str, Any]) -> str:
     along: a dead collector is invisible in request totals, and the gauge
     on the health body has no scrape to alert on.
     """
+    _export_stats = telemetry.export_stats()
+    _per_route = sorted(totals["per_route"].items())
+    _cumulative: list[int] = []
+    _running = 0
+    for _bucket in totals.get("latency_buckets", []):
+        _running += _bucket
+        _cumulative.append(_running)
     lines = [
         "# HELP rebrew_dashboard_requests_total Total dashboard requests answered.",
         "# TYPE rebrew_dashboard_requests_total counter",
@@ -2657,18 +2665,18 @@ def _metrics_text(totals: dict[str, Any]) -> str:
         f"rebrew_dashboard_active_connections {totals['active_connections']}",
         "# HELP rebrew_dashboard_trace_spans_dropped_total Finished spans dropped because the export queue was full.",
         "# TYPE rebrew_dashboard_trace_spans_dropped_total counter",
-        f"rebrew_dashboard_trace_spans_dropped_total {telemetry.export_stats()['dropped']}",
+        f"rebrew_dashboard_trace_spans_dropped_total {_export_stats['dropped']}",
         "# HELP rebrew_dashboard_trace_spans_failed_total Finished spans lost to a failed export POST.",
         "# TYPE rebrew_dashboard_trace_spans_failed_total counter",
-        f"rebrew_dashboard_trace_spans_failed_total {telemetry.export_stats()['failed']}",
+        f"rebrew_dashboard_trace_spans_failed_total {_export_stats['failed']}",
         "# HELP rebrew_dashboard_trace_spans_queued Finished spans waiting for export.",
         "# TYPE rebrew_dashboard_trace_spans_queued gauge",
-        f"rebrew_dashboard_trace_spans_queued {telemetry.export_stats()['queued']}",
+        f"rebrew_dashboard_trace_spans_queued {_export_stats['queued']}",
         "# HELP rebrew_dashboard_latency Latency of answered requests, in milliseconds.",
         "# TYPE rebrew_dashboard_latency histogram",
         *(
             f'rebrew_dashboard_latency_bucket{{le="{"+Inf" if bound == float("inf") else bound}"}} '
-            f"{sum(totals.get('latency_buckets', [])[: i + 1])}"
+            f"{_cumulative[i] if i < len(_cumulative) else _running}"
             for i, bound in enumerate(LATENCY_BUCKETS_MS)
         ),
         f"rebrew_dashboard_latency_count {totals['requests']}",
@@ -2677,37 +2685,37 @@ def _metrics_text(totals: dict[str, Any]) -> str:
         "# TYPE rebrew_dashboard_per_route_requests_total counter",
         *(
             f'rebrew_dashboard_per_route_requests_total{{route="{route}"}} {entry["requests"]}'
-            for route, entry in sorted(totals["per_route"].items())
+            for route, entry in _per_route
         ),
         "# HELP rebrew_dashboard_per_route_server_errors_total 5xx responses per route.",
         "# TYPE rebrew_dashboard_per_route_server_errors_total counter",
         *(
             f'rebrew_dashboard_per_route_server_errors_total{{route="{route}"}} {entry["server_errors"]}'
-            for route, entry in sorted(totals["per_route"].items())
+            for route, entry in _per_route
         ),
         "# HELP rebrew_dashboard_per_route_client_errors_total 4xx responses per route.",
         "# TYPE rebrew_dashboard_per_route_client_errors_total counter",
         *(
             f'rebrew_dashboard_per_route_client_errors_total{{route="{route}"}} {entry["client_errors"]}'
-            for route, entry in sorted(totals["per_route"].items())
+            for route, entry in _per_route
         ),
         "# HELP rebrew_dashboard_per_route_latency_ms_total Total latency per route, in milliseconds.",
         "# TYPE rebrew_dashboard_per_route_latency_ms_total counter",
         *(
             f'rebrew_dashboard_per_route_latency_ms_total{{route="{route}"}} {entry["latency_ms_total"]:.1f}'
-            for route, entry in sorted(totals["per_route"].items())
+            for route, entry in _per_route
         ),
         "# HELP rebrew_dashboard_per_route_latency_ms_max Maximum latency per route, in milliseconds.",
         "# TYPE rebrew_dashboard_per_route_latency_ms_max gauge",
         *(
             f'rebrew_dashboard_per_route_latency_ms_max{{route="{route}"}} {entry["latency_ms_max"]:.1f}'
-            for route, entry in sorted(totals["per_route"].items())
+            for route, entry in _per_route
         ),
         "# HELP rebrew_dashboard_per_route_slow_requests_total Slow requests per route.",
         "# TYPE rebrew_dashboard_per_route_slow_requests_total counter",
         *(
             f'rebrew_dashboard_per_route_slow_requests_total{{route="{route}"}} {entry["slow_requests"]}'
-            for route, entry in sorted(totals["per_route"].items())
+            for route, entry in _per_route
         ),
     ]
     return "\n".join(lines) + "\n"

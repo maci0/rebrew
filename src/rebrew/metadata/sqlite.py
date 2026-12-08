@@ -304,7 +304,8 @@ def _reject_extra_schema_objects(
 ) -> None:
     # ``_schema_objects`` compares the prefix literally (see there).
     objects = _schema_objects(connection)
-    if [obj for obj in objects if obj not in _allowed_schema_objects()]:
+    allowed = _allowed_schema_objects()
+    if [obj for obj in objects if obj not in allowed]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
 
 
@@ -548,7 +549,8 @@ def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
     """Add the root-level partial index to a schema-v6 database, then upgrade to v8."""
     if not _table_ddl_matches(connection, _V6_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
-    if [obj for obj in _schema_objects(connection) if obj not in _allowed_v6_objects()]:
+    allowed_v6 = _allowed_v6_objects()
+    if [obj for obj in _schema_objects(connection) if obj not in allowed_v6]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
     if not _indexes_match(connection, _expected_indexes(with_root=False)):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
@@ -597,11 +599,8 @@ def _has_upgradable_schema(
                 return False
             if not _table_ddl_matches(connection, ddl):
                 return False
-            if [
-                obj
-                for obj in _schema_objects(connection)
-                if obj not in (allowed if allowed is not None else _allowed_schema_objects())
-            ]:
+            allowed_objects = allowed if allowed is not None else _allowed_schema_objects()
+            if [obj for obj in _schema_objects(connection) if obj not in allowed_objects]:
                 return False
             return with_root is None or _indexes_match(
                 connection, _expected_indexes(with_root=with_root)
