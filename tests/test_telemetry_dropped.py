@@ -45,6 +45,7 @@ def test_failed_export_counts_per_batch_and_logs_once(
     exporter._url = "http://collector.invalid/v1/traces"
     exporter._resource = {}
     exporter._client = None
+    exporter._client_lock = threading.Lock()
     batch = [telemetry.Span("s", telemetry.KIND_INTERNAL, "a" * 32, "b" * 16, "", 0)]
 
     class _DeadClient:
@@ -58,3 +59,55 @@ def test_failed_export_counts_per_batch_and_logs_once(
     assert exporter.export_failed_spans == 2
     warnings = [r for r in caplog.records if "trace export failed" in r.getMessage()]
     assert len(warnings) == 1
+
+
+def test_close_waits_for_in_flight_post_before_closing_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A close whose join times out mid-POST must not close the pooled
+    # client under the request: the exporter thread owns create/use, the
+    # closer owns teardown, and ``_client_lock`` serializes the two.
+    started = threading.Event()
+    release = threading.Event()
+    closed_during_post: list[bool] = []
+
+    class _Resp:
+        def raise_for_status(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class _BlockingClient:
+        closed = False
+
+        def post(self, *_args: object, **_kwargs: object) -> _Resp:
+            started.set()
+            release.wait(10)
+            closed_during_post.append(self.closed)
+            return _Resp()
+
+        def close(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: _BlockingClient())
+    monkeypatch.setattr(telemetry, "SHUTDOWN_SECONDS", 0.2)
+    exporter = telemetry._Exporter("http://localhost:4318", "svc", "1")
+    try:
+        exporter.submit(
+            telemetry.Span("s", telemetry.KIND_INTERNAL, "a" * 32, "b" * 16, "", 0)
+        )
+        assert started.wait(5)
+        closer = threading.Thread(target=exporter.close, daemon=True)
+        closer.start()
+        # The join times out (0.2s) while the POST is still blocked; the
+        # closer must then wait on the client lock, not close under it.
+        closer.join(2)
+        assert closer.is_alive()
+        release.set()
+        closer.join(5)
+        assert not closer.is_alive()
+        assert closed_during_post == [False]
+    finally:
+        release.set()
+        exporter._thread.join(5)

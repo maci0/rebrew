@@ -242,6 +242,11 @@ class _Exporter:
         self._queue: queue.Queue[Span | None] = queue.Queue(QUEUE_SIZE)
         self._lock = threading.Lock()
         self._close_lock = threading.Lock()
+        # Serializes pooled-client create/use (exporter thread) against
+        # close's teardown: a join that times out mid-POST must not close
+        # the client under the in-flight request, nor race the lazy
+        # assignment in ``_post``.
+        self._client_lock = threading.Lock()
         self._dropped = 0
         self._export_failed = 0
         # One pooled client for the exporter's lifetime (created lazily in
@@ -305,11 +310,12 @@ class _Exporter:
                 # so join() below would time out while the thread was still alive.
                 self._queue.put(None)
             self._thread.join(SHUTDOWN_SECONDS)
-            client = getattr(self, "_client", None)
-            if client is not None:
-                with suppress(Exception):
-                    client.close()
-                self._client = None
+            with self._client_lock:
+                client = getattr(self, "_client", None)
+                if client is not None:
+                    with suppress(Exception):
+                        client.close()
+                    self._client = None
 
     def _run(self) -> None:
         done = False
@@ -349,11 +355,12 @@ class _Exporter:
             # `*_proxy` / `SSL_CERT_FILE` must not reroute the span POST.
             # Lazily created so instances built without __init__ (tests)
             # still export through a client closed on the next _post.
-            client = getattr(self, "_client", None)
-            if client is None:
-                client = httpx.Client(timeout=EXPORT_TIMEOUT_SECONDS, trust_env=False)
-                self._client = client
-            resp = client.post(self._url, json=payload)
+            with self._client_lock:
+                client = getattr(self, "_client", None)
+                if client is None:
+                    client = httpx.Client(timeout=EXPORT_TIMEOUT_SECONDS, trust_env=False)
+                    self._client = client
+                resp = client.post(self._url, json=payload)
             try:
                 raise_for_status = getattr(resp, "raise_for_status", None)
                 if raise_for_status is not None:

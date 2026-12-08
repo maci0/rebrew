@@ -987,8 +987,14 @@ class BinaryMatchingGA:
             # The corpus is a side record; an unwritable path (read-only
             # dir, disk full) must not discard the scored candidate or
             # surface as a compile failure in the worker path. Warn once.
-            if not getattr(self, "_pairs_warned", False):
-                self._pairs_warned = True
+            # The check-then-set rides ``_COLLECT_PAIRS_LOCK``: scoring
+            # workers reach here concurrently, and an unguarded pair can
+            # both pass the read and warn twice for one failure.
+            with _COLLECT_PAIRS_LOCK:
+                first_failure = not getattr(self, "_pairs_warned", False)
+                if first_failure:
+                    self._pairs_warned = True
+            if first_failure:
                 log.warning(
                     "collect-pairs write to %s failed (%s); pairs for this run are lost",
                     self.collect_pairs_path,

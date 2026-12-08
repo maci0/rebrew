@@ -1024,6 +1024,49 @@ class TestRunAllParallel:
 
         assert pairs.read_text(encoding="utf-8").count("\n") == 1
 
+    def test_write_pair_warns_once_under_concurrent_failure(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Concurrent failing appends warn once, not once per worker.
+
+        The warn-once flag is a check-then-set shared by the scoring
+        workers; unguarded, two workers both pass the read before either
+        sets it and the operator gets one warning per thread.
+        """
+        import concurrent.futures
+        import logging
+
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        pairs = tmp_path / "pairs.jsonl"
+        pairs.mkdir()  # appends fail with IsADirectoryError on every worker
+        ga = BinaryMatchingGA(
+            seed_source="int f(void){return 0;}",
+            target_bytes=b"\x90\x90",
+            cl_cmd="cl",
+            inc_dir=str(tmp_path),
+            cflags="/O2",
+            symbol="_f",
+            out_dir=tmp_path,
+            pop_size=2,
+            num_generations=1,
+            num_jobs=1,
+            collect_pairs_path=pairs,
+            verbose=0,
+        )
+
+        def _worker(score: float) -> None:
+            ga._write_pair("int f(void){return 1;}", b"\x55\x8b", score)
+
+        with (
+            caplog.at_level(logging.WARNING, logger="rebrew.matching.ga"),
+            concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex,
+        ):
+            list(ex.map(_worker, [float(i) for i in range(16)]))
+
+        warnings = [r for r in caplog.records if "pairs for this run are lost" in r.getMessage()]
+        assert len(warnings) == 1
+
     def test_write_pair_dedups_across_overlapping_instances(self, tmp_path: Path) -> None:
         """Two live stubs sharing one corpus must not each append the same
         pair: the second instance's key set was loaded before the first
