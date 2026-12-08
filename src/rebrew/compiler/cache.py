@@ -997,10 +997,22 @@ def _drop_dir_index(directory: str) -> None:
     stale (a rename inside one coarse tick), so the next walk re-lists.
     """
     global _dir_index_names
+    call_cache = _CALL_DIR_CACHE.get()
+    if call_cache is not None:
+        call_cache.pop(directory, None)
     with _DIR_INDEX_LOCK:
         stale = _DIR_INDEX.pop(directory, None)
         if stale is not None:
             _dir_index_names -= sum(len(paths) for paths in stale[1].values())
+
+
+#: Per-call directory listing cache scoped to a single closure validation or
+#: include walk. Avoids repeating ``os.scandir`` + ``fold_name`` hundreds of
+#: times on the same directory inside one call (even when its mtime is racy)
+#: while preserving full cross-call freshness.
+_CALL_DIR_CACHE: ContextVar[dict[str, dict[str, tuple[str, ...]]] | None] = ContextVar(
+    "_CALL_DIR_CACHE", default=None
+)
 
 
 def _folded_children(
@@ -1011,6 +1023,11 @@ def _folded_children(
     *st* is the caller's ``os.stat(directory)`` when it already took one.
     """
     global _dir_index_names
+    call_cache = _CALL_DIR_CACHE.get()
+    if call_cache is not None:
+        hit = call_cache.get(directory)
+        if hit is not None:
+            return hit
     if st is None:
         st = os.stat(directory)  # noqa: PTH116 -- include-walk hot path, no Path per stat
     identity = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
@@ -1026,12 +1043,16 @@ def _folded_children(
     # the identity unchanged.  A rename that restores mtime is caught
     # by the closure proof above this index, not here.
     if cached is not None and cached[0] == identity and not is_racy_stat(st.st_mtime_ns):
+        if call_cache is not None:
+            call_cache[directory] = cached[1]
         return cached[1]
     grouped: dict[str, list[str]] = {}
     with os.scandir(directory) as children:
         for child in children:
             grouped.setdefault(fold_name(child.name), []).append(child.path)
     index = {name: tuple(paths) for name, paths in grouped.items()}
+    if call_cache is not None:
+        call_cache[directory] = index
     if not is_racy_stat(st.st_mtime_ns):
         size = sum(len(paths) for paths in index.values())
         with _DIR_INDEX_LOCK:
@@ -1384,38 +1405,44 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     memo key nor a reached-header stat sees it. Nested quoted includes use
     the winning spelling and can also search its canonical parent.
     """
-    for mode, name, dirs in dict.fromkeys(shadows):
-        if mode in {"winner", "escape-winner"}:
-            spelling, expected, parent, *search = dirs
-            roots = [_include_path(d) for d in search]
+    token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
+    try:
+        for mode, name, dirs in dict.fromkeys(shadows):
+            if mode in {"winner", "escape-winner"}:
+                spelling, expected, parent, *search = dirs
+                roots = [_include_path(d) for d in search]
+                path = _include_path(name)
+                lexical: list[tuple[str, str]] = []
+                if mode == "escape-winner":
+                    _resolve_escaping_include(path, roots, lexical=lexical)
+                else:
+                    _find_in_dirs(path, roots, lexical=lexical)
+                if (
+                    not lexical
+                    or lexical[0] != (spelling, expected)
+                    or (parent and _include_spelling_parent(spelling) != parent)
+                ):
+                    return False
+                continue
+            roots = [_include_path(d) for d in dirs]
             path = _include_path(name)
-            lexical: list[tuple[str, str]] = []
-            if mode == "escape-winner":
-                _resolve_escaping_include(path, roots, lexical=lexical)
+            if mode == "escape":
+                found = _resolve_escaping_include(path, roots)
+            elif mode == "find":
+                found = _find_in_dirs(path, roots)
             else:
-                _find_in_dirs(path, roots, lexical=lexical)
-            if (
-                not lexical
-                or lexical[0] != (spelling, expected)
-                or (parent and _include_spelling_parent(spelling) != parent)
-            ):
+                raise ValueError("unknown include lookup proof")
+            if found is not None:
                 return False
-            continue
-        roots = [_include_path(d) for d in dirs]
-        path = _include_path(name)
-        if mode == "escape":
-            found = _resolve_escaping_include(path, roots)
-        elif mode == "find":
-            found = _find_in_dirs(path, roots)
-        else:
-            raise ValueError("unknown include lookup proof")
-        if found is not None:
-            return False
-    return True
+        return True
+    finally:
+        if token is not None:
+            _CALL_DIR_CACHE.reset(token)
 
 
 def _include_closure_valid(closure: _Closure) -> bool:
     paths, _, observed, misses, shadows = closure
+    token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
     try:
         return (
             _header_stats(paths) == observed
@@ -1427,6 +1454,9 @@ def _include_closure_valid(closure: _Closure) -> bool:
         # parent, a raced delete): the recorded proof no longer describes
         # the tree, so the closure is stale and the caller re-resolves.
         return False
+    finally:
+        if token is not None:
+            _CALL_DIR_CACHE.reset(token)
 
 
 def _resolve_include_paths(
@@ -1828,12 +1858,17 @@ def scan_include_closure(
                     after.st_ctime_ns,
                 ):
                     consistent = False
+                content_digest = hashlib.sha256(raw).hexdigest()
+                if content_digest not in _HEADER_TIME_MACRO_CACHE:
+                    _record_header_time_macro(
+                        content_digest, _TIME_VARYING_RE.search(raw) is not None
+                    )
                 current_observation = (
                     after.st_mtime_ns,
                     after.st_size,
                     after.st_ino,
                     after.st_ctime_ns,
-                    hashlib.sha256(raw).hexdigest(),
+                    content_digest,
                 )
                 if found_str in observed and observed[found_str] != current_observation:
                     consistent = False
@@ -1953,6 +1988,69 @@ _NO_DEPS_HASH = hashlib.sha256(b"").hexdigest()
 #: the same source yields different objects on different days/hosts.
 _TIME_VARYING_RE = re.compile(rb"__(?:DATE|TIME|TIMESTAMP)__")
 
+#: Content-addressed cache: ``sha256(raw).hexdigest() -> has_time_macros``.
+#: Keyed by the cryptographic digest already observed in ``scan_include_closure``,
+#: so hits are race-free and eliminate 2x-4x unmemoized full-closure rescans on
+#: warm ``compile_cache_key`` calls.
+_HEADER_TIME_MACRO_CACHE: dict[str, bool] = {}
+_HEADER_TIME_MACRO_LOCK = threading.Lock()
+_HEADER_TIME_MACRO_MAX = 16384
+
+
+def _record_header_time_macro(content_digest: str, has_macro: bool) -> None:
+    with _HEADER_TIME_MACRO_LOCK:
+        if len(_HEADER_TIME_MACRO_CACHE) >= _HEADER_TIME_MACRO_MAX:
+            _HEADER_TIME_MACRO_CACHE.clear()
+        _HEADER_TIME_MACRO_CACHE[content_digest] = has_macro
+
+
+def _resolved_carries_time_macros(
+    text: str,
+    source_dir: str | None,
+    include_dirs: tuple[str, ...],
+) -> bool:
+    """Check whether any header reached from *text* carries a time macro.
+
+    Uses the memoized closure from :func:`_resolve_include_paths` and looks up
+    each reached header's SHA-256 content digest in ``_HEADER_TIME_MACRO_CACHE``.
+    Falls back to a direct ``scan_include_closure(..., contents=...)`` read only
+    when a digest has not yet been seen in this process (e.g. warmed from disk).
+    """
+    try:
+        _paths, fallback, observed = _resolve_include_paths_with_stats(
+            text, source_dir, include_dirs
+        )
+    except ValueError:
+        observed = None
+        fallback = False
+    else:
+        if fallback or observed is None:
+            return True
+        missing = False
+        with _HEADER_TIME_MACRO_LOCK:
+            for obs in observed:
+                cached = _HEADER_TIME_MACRO_CACHE.get(obs[4])
+                if cached is True:
+                    return True
+                if cached is None:
+                    missing = True
+        if not missing:
+            return False
+    for msvc_parents in (False, True):
+        contents: dict[str, bytes] = {}
+        _scan_paths, scan_fallback, _stats, consistent = scan_include_closure(
+            text,
+            source_dir,
+            include_dirs,
+            contents=contents,
+            msvc_include_parents=msvc_parents,
+        )
+        if scan_fallback or not consistent:
+            return True
+        if any(_TIME_VARYING_RE.search(data) for data in contents.values()):
+            return True
+    return False
+
 
 def _closure_carries_time_macros(
     source_content: str,
@@ -1962,30 +2060,17 @@ def _closure_carries_time_macros(
 ) -> bool:
     """Whether any reached or forced header text carries a time macro.
 
-    ``scan_include_closure`` is called with ``contents=`` so the check runs
-    over the exact bytes parsed for the closure, never a second read that
-    could race an edit. A fallback closure (nonliteral include, directory
-    fingerprint) never proves absence, so it counts as carrying: salting is
-    the safe answer when the reached set is unknown.
+    Reuses the validated closure observations from ``_resolve_include_paths``
+    and content-addressed SHA-256 digests so warm ``compile_cache_key`` calls
+    do not re-read headers from disk. A fallback closure (nonliteral include,
+    directory fingerprint) never proves absence, so it counts as carrying:
+    salting is the safe answer when the reached set is unknown.
     """
     if _TIME_VARYING_RE.search(source_content.encode("utf-8", "surrogateescape")):
         return True
-    # Both closure spellings, mirroring ``_resolve_include_paths``: the
-    # MSVC-parents scan reaches backslash includes the plain scan misses,
-    # and a macro in either reached set expands per-compile.
-    for msvc_parents in (False, True):
-        contents: dict[str, bytes] = {}
-        _paths, fallback, _stats, consistent = scan_include_closure(
-            source_content,
-            source_dir,
-            tuple(include_dirs),
-            contents=contents,
-            msvc_include_parents=msvc_parents,
-        )
-        if fallback or not consistent:
-            return True
-        if any(_TIME_VARYING_RE.search(data) for data in contents.values()):
-            return True
+    inc_tuple = tuple(include_dirs)
+    if _resolved_carries_time_macros(source_content, source_dir, inc_tuple):
+        return True
     # Forced includes (/FI, -include) are not part of the source closure;
     # scan their closure the same way when any are present.
     directives: list[str] = []
@@ -2000,20 +2085,7 @@ def _closure_carries_time_macros(
         directives.append(f'#include "{name}"')
     if not directives:
         return False
-    for msvc_parents in (False, True):
-        forced_contents: dict[str, bytes] = {}
-        _paths, fallback, _stats, consistent = scan_include_closure(
-            "\n".join(directives),
-            source_dir,
-            tuple(include_dirs),
-            contents=forced_contents,
-            msvc_include_parents=msvc_parents,
-        )
-        if fallback or not consistent:
-            return True
-        if any(_TIME_VARYING_RE.search(data) for data in forced_contents.values()):
-            return True
-    return False
+    return _resolved_carries_time_macros("\n".join(directives), source_dir, inc_tuple)
 
 
 #: Flag prefixes that inject a header the source never ``#include``s:

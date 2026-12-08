@@ -988,20 +988,19 @@ def _ne_summary(cfg: ProjectConfig) -> dict[str, Any] | None:
 
 def _function_rows_html(functions: list[dict[str, Any]]) -> str:
     """Render ``<tr>…</tr>`` rows for a slice of the function index table."""
-    rows = [
-        {
-            "name": fn["name"],
-            "va_hex": f"0x{fn['va']:08x}",
-            "file": fn["file"],
-            "status_class": _STATUS_CLASSES.get(fn["status"], "st"),
-            "status": fn["status"],
-            "size": fn["size"],
-            "cflags": fn["cflags"],
-            "blocker": fn["blocker"],
-        }
+    from markupsafe import escape as html_escape
+
+    status_classes = _STATUS_CLASSES
+    return "".join(
+        f"<tr><td class='mono'>{html_escape(fn['name'])}</td>"
+        f"<td class='mono'>0x{fn['va']:08x}</td>"
+        f"<td class='file'>{html_escape(fn['file'])}</td>"
+        f"<td class='{status_classes.get(fn['status'], 'st')}'>{html_escape(fn['status'])}</td>"
+        f"<td class='mono'>{fn['size']}</td>"
+        f"<td class='mono'>{html_escape(fn['cflags'])}</td>"
+        f"<td class='blocker'>{html_escape(fn['blocker'])}</td></tr>"
         for fn in functions
-    ]
-    return _render_template("function_rows.html.j2", functions=rows)
+    )
 
 
 def _render_index(
