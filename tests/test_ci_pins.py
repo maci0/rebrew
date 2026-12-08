@@ -5096,9 +5096,9 @@ unshare() {
         recipe = re.compile(
             r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*"
             r"\s+(?:-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer|profile)"
-            r"|.*(?:bench_|cProfile|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|slipcover|\.venv/bin/rebrew|--benchmark))"
-            r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?(?:python3?(?:\.\d+)*|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer)\s+"
-            r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|slipcover|\.venv/bin/rebrew|--benchmark)"
+            r"|.*(?:bench_|cProfile|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark))"
+            r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?(?:python3?(?:\.\d+)*|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|coverage)\s+"
+            r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark)"
         )
         # Silent-mix recipes: a timed/profiled command whose figure a
         # gate or record takes, with no fail-closed runner in between.
@@ -5137,6 +5137,10 @@ unshare() {
             # ``python -m slipcover ... -m pytest`` has no refusal in
             # between and must pin standard mode on the line.
             r"|-m\s+slipcover\b"
+            # ``coverage run`` figures (bare or ``-m coverage run``):
+            # same pin requirement as slipcover, which the bench gate
+            # already fails closed under explicit ``-O``.
+            r"|-m\s+coverage\s+run\b|\bcoverage\s+run\b[^`\n]*?(?:rebrew|python|pytest|-m\b)"
             # Shell ``time`` timing a python/pytest/rebrew command, and
             # ``python -m timeit``: same figure, same silent mix. The
             # ``time`` keyword only counts at command position (line
@@ -6609,7 +6613,12 @@ class TestBenchBuildModeGate:
         # helper source and its gate targets as figure tokens; the
         # ``-O[01]`` scan below then fails them closed.
         r"|unshare_runner\b|(?:c-unoptimized-check|c-sanitizer-check)\b"
-        r"|slipcover\b|coverage_shards\b"
+        # ``coverage run`` (the ``coverage`` package's canonical
+        # spelling, bare binary or ``-m coverage run``) takes the same
+        # figure slipcover does, with no runner refusal between recipe
+        # and number; anchored to ``run`` so prose about a coverage run
+        # ... stays clean unless optimized mode selects it.
+        r"|slipcover\b|coverage_shards\b|(?:-m\s+coverage\s+run\b|\bcoverage\s+run\b)"
         # Any ``bench_*.py`` runner, not only the three names on disk
         # when the gate was written: a new runner spelling slipped the
         # closed list whole. ``py-spy``/``py_spy`` and the other
@@ -6782,7 +6791,10 @@ class TestBenchBuildModeGate:
             # which carries sanitizers/coverage, prices a build
             # nobody ships. A shipped-mode timed compile continues
             # past the Python scans exactly like an MSVC line.
-            _cc_any = re.search(r"(?:\b(?:cc|gcc|clang|ccache)\b|\$\{?CC\b|\$\([^)]*\bCC\b)", line)
+            _cc_any = re.search(
+                r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?CC\b|\$\([^)]*\bCC\b)",
+                line,
+            )
             if (
                 self._TIMED.search(line) is not None
                 and _cc_any is not None
@@ -6797,7 +6809,7 @@ class TestBenchBuildModeGate:
                     or not _shipped
                     or _modes[-1].start() != _shipped[-1].start()
                     or re.search(
-                        r"-fsanitize(?:=|\s|$)|--coverage\b|-fprofile\b|-ftest-coverage\b|-finstrument-functions\b|(?:^|[\s\"'])-pg(?=[\s\"']|$)",
+                        r"-fsanitize(?:=|\s|$)|--coverage\b|-fprofile\b|-ftest-coverage\b|-fcoverage-mapping\b|-flto(?:=|\s|$)|-finstrument-functions\b|(?:^|[\s\"'])-pg(?=[\s\"']|$)",
                         _seg,
                     )
                     is not None
@@ -6834,7 +6846,11 @@ class TestBenchBuildModeGate:
                 # requires the last -O token to be exactly -O2.
                 or (
                     self._TIMED.search(line) is not None
-                    and re.search(r"\b(?:cc|gcc|clang|ccache)\b|\$\{?CC\b", line) is not None
+                    and re.search(
+                        r"\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?CC\b",
+                        line,
+                    )
+                    is not None
                     and re.search(r"\.c(?:pp)?\b", line) is not None
                 )
                 or (
@@ -6856,7 +6872,8 @@ class TestBenchBuildModeGate:
                     # too, so a timed wrong-mode ``$(CC) -O0`` fails
                     # instead of reading as a no-compiler gate target.
                     _cc = re.search(
-                        r"(?:\b(?:cc|gcc|clang|ccache)\b|\$\{?CC\b|\$\([^)]*\bCC\b)", line
+                        r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?CC\b|\$\([^)]*\bCC\b)",
+                        line,
                     )
                     if _cc is None:
                         hits.append(f"{path}:{lineno}: {line.strip()}")
@@ -6879,7 +6896,7 @@ class TestBenchBuildModeGate:
                     # -finstrument-functions, -ftest-coverage fail
                     # closed; the plain shipped -O2 stays clean.
                     if re.search(
-                        r"-fsanitize(?:=|\s|$)|--coverage\b|-fprofile\b|-ftest-coverage\b|-finstrument-functions\b|(?:^|[\s\"'])-pg(?=[\s\"']|$)",
+                        r"-fsanitize(?:=|\s|$)|--coverage\b|-fprofile\b|-ftest-coverage\b|-fcoverage-mapping\b|-flto(?:=|\s|$)|-finstrument-functions\b|(?:^|[\s\"'])-pg(?=[\s\"']|$)",
                         _seg,
                     ):
                         hits.append(f"{path}:{lineno}: {line.strip()}")
@@ -6929,7 +6946,7 @@ class TestBenchBuildModeGate:
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
             if re.match(
-                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer)\b",
+                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|coverage\s+run)\b",
                 line[figure.start() :],
             ):
                 # External profilers name the timed command as their
@@ -7363,6 +7380,36 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 8, offenders
+
+    def test_offenders_catch_coverage_run_cpp_drivers_and_lto(self, tmp_path: Path) -> None:
+        # Three respellings read clean: ``coverage run`` (bare or
+        # ``-m coverage run``) took the same figure as the pinned
+        # slipcover spelling with no runner refusal between recipe
+        # and number, ``g++``/``c++`` timed compiles named no C
+        # driver the scan knew, and ``-flto``/``-fcoverage-mapping``
+        # at ``-O2`` changed the built code like a sanitizer. The
+        # Makefile's own ``g++ -O2`` objconv build line (untimed)
+        # and a pinned ``coverage run`` stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "python -O -m coverage run -m pytest tests/\n"
+            "PYTHONOPTIMIZE=1 python -m coverage run x.py\n"
+            "coverage run python -O x.py\n"
+            "python -O -m coverage run -m pytest tests/ --benchmark-only\n"
+            "time g++ -O0 -c foo.cpp -o foo.o\n"
+            "time c++ -O0 -c foo.cpp -o foo.o\n"
+            "time g++ -O2 -fsanitize=address -c foo.cpp -o foo.o\n"
+            "time cc -O2 -flto=auto -c foo.c -o foo.o\n"
+            "time cc -O2 -fcoverage-mapping -c foo.c -o foo.o\n"
+            "g++ -O2 -c foo.cpp -o foo.o\n"
+            "PYTHONOPTIMIZE=0 python -m coverage run -m pytest tests/\n"
+            "env -u PYTHONOPTIMIZE python -m coverage run x.py\n"
+            "python -m coverage run x.py\n"
+            "the local coverage run spent 290 s (prose, no mode)\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 9, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
