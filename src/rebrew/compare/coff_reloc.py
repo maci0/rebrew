@@ -1232,7 +1232,21 @@ def smart_reloc_compare(
             )
         except UnresolvedSymbolError, ValueError, NotImplementedError:
             return False, 0, max(len(obj_bytes), len(target_bytes)), [], [r.offset for r in records]
-        count = sum(a == b for a, b in zip(resolved, target_bytes, strict=False))
+        # numpy count (same deferral as the main path below): the Python
+        # generator re-walked every resolved byte of large xtensa objects.
+        import numpy as np
+
+        _common = min(len(resolved), len(target_bytes))
+        count = (
+            int(
+                np.count_nonzero(
+                    np.frombuffer(resolved, dtype=np.uint8, count=_common)
+                    == np.frombuffer(target_bytes, dtype=np.uint8, count=_common)
+                )
+            )
+            if _common
+            else 0
+        )
         return resolved == target_bytes, count, max(len(resolved), len(target_bytes)), [], []
 
     min_len = min(len(obj_bytes), len(target_bytes))

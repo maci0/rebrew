@@ -481,7 +481,22 @@ def check_reorganization(before: Path, after: Path) -> dict[str, Any]:
                 raise ValueError(f"section {name} is not fully file-backed")
             values.append(image.data[start:end])
         a, b = values
-        same = sum(x == y for x, y in zip(a, b, strict=False))
+        # numpy chunk-counted compare (mirrors binary.ne_compare): a
+        # per-byte Python generator re-walked every section byte here.
+        if a is b:
+            same = min(len(a), len(b))
+        elif not a or not b:
+            same = 0
+        else:
+            import numpy as np
+
+            common = min(len(a), len(b))
+            same = int(
+                np.count_nonzero(
+                    np.frombuffer(a, dtype=np.uint8, count=common)
+                    == np.frombuffer(b, dtype=np.uint8, count=common)
+                )
+            )
         regions.append(
             {
                 "section": name,

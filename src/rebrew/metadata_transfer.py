@@ -336,13 +336,17 @@ def _snapshot_destination(
         # sidecar is the only copy of what a transfer replaced, and
         # overwriting it discards that copy (see restore_ga_runs).
         held: bytes | None = None
-        if target.is_file():
+        try:
             held = target.read_bytes()
+        except FileNotFoundError:
+            held = None
+        if held is not None:
             if held == data:
                 continue
-        if held is not None:
             _rotate_snapshot(target, held)
         elif target.exists():
+            # Exists but read as missing (raced away between stat and read,
+            # or unreadable as a file): keep the rotate-aside contract.
             _rotate_snapshot(target, target.read_bytes())
         atomic_write_bytes(target, data, mode=0o444)
         if not file_bytes_equal(target, data):

@@ -2132,12 +2132,20 @@ def converge_layout(
     data_va = built_data_va(dll)
     for _rnd in range(rounds):
         tot = 0
-        rows: list[tuple[Path, int, dict[str, int]]] = []
+        rows: list[tuple[Path, int, dict[str, int], int | None]] = []
         for obj in link_objects(root, dll.name):
             dsize, syms = obj_data_symbol_offsets(obj)
-            rows.append((obj, data_va + tot, {s: off for s, off in syms.items() if s in toml}))
+            # Stat once here: the retry check below compared against this
+            # same object, re-statting it per TU with symbols (and per round).
+            try:
+                obj_mtime_ns: int | None = obj.stat().st_mtime_ns
+            except OSError:
+                obj_mtime_ns = None
+            rows.append(
+                (obj, data_va + tot, {s: off for s, off in syms.items() if s in toml}, obj_mtime_ns)
+            )
             tot += dsize
-        for obj, start, syms in rows:
+        for obj, start, syms, obj_mtime_ns in rows:
             if not syms:
                 continue
             first = min(syms, key=lambda s: toml[s])
@@ -2157,10 +2165,15 @@ def converge_layout(
             # double-click) before the next build must skip the TU. A rebuild
             # makes the object newer than the source and re-arms measuring.
             try:
-                if f.stat().st_mtime_ns > obj.stat().st_mtime_ns:
-                    continue
+                src_mtime_ns = f.stat().st_mtime_ns
             except OSError:
-                pass
+                src_mtime_ns = None
+            if (
+                src_mtime_ns is not None
+                and obj_mtime_ns is not None
+                and src_mtime_ns > obj_mtime_ns
+            ):
+                continue
             text, encoding = read_source_text(f)
             pad_info = _find_dlead_pad(text)
             old_size = pad_info[3] if pad_info else 0
