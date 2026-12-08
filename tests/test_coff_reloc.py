@@ -422,7 +422,10 @@ class TestStrictOperandProof:
             check_known_bindings=True,
             iat_region=frozenset({0x1200}),
         )
-        assert result[0]
+        # IAT policy masks the slot as a valid reloc: matched, all 4 bytes.
+        # Bare ``assert result[0]`` also passes a compare that matched by
+        # bytes alone while dropping the reloc from valid_relocs.
+        assert result == (True, 4, 4, [0], [])
 
     def test_known_binding_configuration_is_target_scoped(self, tmp_path: Path) -> None:
         text = PROJECT_TOML.replace(

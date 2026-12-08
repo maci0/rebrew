@@ -501,9 +501,20 @@ class TestCfgSimilarity:
         assert r["edge_sim"] == 100.0
 
     def test_different_structures_score_lower(self) -> None:
-        same = cfg_similarity(IFELSE, IFELSE, 0x1000)["overall"]
-        other = cfg_similarity(IFELSE, LOOP, 0x1000)["overall"]
-        assert other < same
+        same = cfg_similarity(IFELSE, IFELSE, 0x1000)
+        other = cfg_similarity(IFELSE, LOOP, 0x1000)
+        # node 40.2 / edge 0.0 averaged to 20.1; ``other < same`` alone
+        # also passes 99.9 (a dropped back-edge term) or 0.0.
+        assert other == {
+            "node_sim": 40.2,
+            "edge_sim": 0.0,
+            "overall": 20.1,
+            "target_blocks": 4,
+            "candidate_blocks": 3,
+            "matched_blocks": 2,
+        }
+        assert same["overall"] == 100.0
+        assert other["overall"] < same["overall"]
 
     def test_one_swap_in_million_block_is_not_perfect(self) -> None:
         # True cosine of a one-instruction swap in a million-instruction

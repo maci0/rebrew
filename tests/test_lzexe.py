@@ -157,13 +157,25 @@ class TestCorruption:
         del data[len(data) // 3 : len(data) // 3 + 100]
         f = tmp_path / "corrupt.exe"
         f.write_bytes(bytes(data))
-        if lzexe_version(f) is not None:
-            with pytest.raises(NotLzexeError):
-                unpack_lzexe(f)
-        else:
-            # detection rejected it — also fine (clean error path)
-            with pytest.raises(NotLzexeError):
-                unpack_lzexe(f)
+        # The deletion lands inside the stub signature region, so detection
+        # (not decompression) is what rejects this file. Pin that branch:
+        # the old if/else raised in both arms, so it passed even if
+        # unpack_lzexe silently accepted a file detection rejected.
+        assert lzexe_version(f) is None
+        with pytest.raises(NotLzexeError):
+            unpack_lzexe(f)
+
+    def test_midstream_stream_corruption_raises_cleanly(self, tmp_path: Path) -> None:
+        """Corrupting a byte past the stub keeps detection (91) and must
+        make decompression raise NotLzexeError naming the corrupt stream,
+        not struct.error/IndexError or a silent wrong image."""
+        data = bytearray(PACKED.read_bytes())
+        data[1024] = 0xFF
+        f = tmp_path / "corrupt-stream.exe"
+        f.write_bytes(bytes(data))
+        assert lzexe_version(f) == 91
+        with pytest.raises(NotLzexeError, match="corrupt LZEXE stream"):
+            unpack_lzexe(f)
 
 
 class TestToBytesOverflow:

@@ -108,11 +108,14 @@ class TestMaskRegisters:
 
     def test_plan_is_reused_across_calls(self) -> None:
         """The same bytes reuse one plan object, so the target side of a sweep is a dict hit."""
+        clear_register_mask_plans()
         code = b"\x8b\xc3\x8b\xd1"
         first = _register_mask_plan(code, capstone.CS_ARCH_X86, capstone.CS_MODE_32)
         second = _register_mask_plan(code, capstone.CS_ARCH_X86, capstone.CS_MODE_32)
         assert first is second
-        assert first
+        # Bare ``assert first`` passes any non-empty plan, including one
+        # with wrong per-instruction sites: pin both instructions.
+        assert first == ((0, 2, 1, 0), (2, 2, 1, 0))
 
     def test_plan_memo_is_bounded_by_retained_bytes(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Distinct function bodies do not accumulate one plan each until exit.
@@ -150,7 +153,9 @@ class TestMaskRegisters:
         finally:
             clear_register_mask_plans()
         assert first is second
-        assert first
+        # 100 repetitions of the 12-byte body decode to 400 instructions;
+        # bare truthiness passes a plan truncated to one entry.
+        assert len(first) == 400
 
 
 # -------------------------------------------------------------------------

@@ -33,7 +33,11 @@ class TestScoreMatrix:
 
     def test_disjoint_histograms_low(self) -> None:
         m = score_matrix([_sig(MOV_RET)], [_sig(PUSH_POP)])
-        assert m[0][0] < 60.0
+        # Only shared mnemonic is ``ret``: cosine 1/sqrt(5*6), so
+        # 60 * cosine + 19 + 19 for the two 0-vs-0 agreement terms.
+        # ``< 60`` alone also passes a cosine of 0.5 (score 68-equivalent
+        # weight shifts); pin the floored six-decimal value.
+        assert m[0][0] == 48.944271
 
     def test_call_agreement_weighting(self) -> None:
         # The 1:10 call ratio earns 2 of the 20 call-agreement points.
@@ -48,7 +52,7 @@ class TestScoreMatrix:
         m = score_matrix(
             [_sig(MOV_RET, calls=749, branches=1000)], [_sig(MOV_RET, calls=1000, branches=1000)]
         )
-        assert m[0][0] < 95.0
+        assert m[0][0] == 94.98  # not merely < 95: 94.97 would also pass the loose form
 
     def test_empty_side(self) -> None:
         assert score_matrix([], [_sig(MOV_RET)]).shape == (0, 1)
@@ -202,8 +206,10 @@ class TestAggregateSimilarity:
         a = [_fn(0x1000, 100, "f1", MOV_RET, calls=1), _fn(0x1100, 10, "f2", XOR_RET)]
         b = [_fn(0x2000, 100, "g1", MOV_RET, calls=1), _fn(0x2100, 10, "g2", _SYSENTER)]
         r = aggregate_similarity(a, b)
-        assert r["overall"] > r["mean"]  # weighting favours the 100B exact match
-        assert r["overall"] > 90.0
+        # f1 scores 100 (100 bytes), f2 scores 40 (10 bytes): byte-weighted
+        # (100*100 + 10*40) / 110 = 94.5, plain mean (100 + 40) / 2 = 70.
+        assert r["overall"] == 94.5
+        assert r["mean"] == 70.0
 
     def test_buckets_byte_shares(self) -> None:
         a = [_fn(0x1000, 100, "f1", MOV_RET), _fn(0x1100, 100, "f2", XOR_RET)]

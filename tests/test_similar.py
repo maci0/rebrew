@@ -52,7 +52,7 @@ class TestCosine:
 
     def test_partial(self) -> None:
         score = similar_mod._cosine({"a": 1, "b": 1}, {"a": 1})
-        assert 0.0 < score < 1.0
+        assert score == pytest.approx(1 / 2**0.5)  # 1 / (sqrt(2) * 1), not merely in (0, 1)
 
 
 class TestSimilarityScore:
@@ -67,7 +67,10 @@ class TestSimilarityScore:
     def test_size_mismatch_penalized(self) -> None:
         """Same opcode mix at wildly different sizes must not score ~100."""
         sig = similar_mod.disasm_signature(_CALL_RET, 0, "CS_ARCH_X86", "CS_MODE_32")
-        assert similar_mod.similarity_score(sig, sig, 10, 1000) < 90.0
+        # Identical histogram/calls/branches (80 points) plus a size term
+        # for 10-vs-1000 that floors to 0.2: any ``< 90`` would also pass
+        # a dropped size term (exactly 80.0) or a full one (100.0).
+        assert similar_mod.similarity_score(sig, sig, 10, 1000) == 80.2
 
     def test_unknown_size_skips_penalty(self) -> None:
         sig = similar_mod.disasm_signature(_CALL_RET, 0, "CS_ARCH_X86", "CS_MODE_32")
@@ -81,7 +84,7 @@ class TestSimilarityScore:
         short = similar_mod.disasm_signature(_CALL_RET, 0, "CS_ARCH_X86", "CS_MODE_32")
         long_sig = similar_mod.disasm_signature(_CALL_RET * 20, 0, "CS_ARCH_X86", "CS_MODE_32")
         assert short["size"] == len(_CALL_RET)
-        assert similar_mod.similarity_score(short, long_sig) < 95.0
+        assert similar_mod.similarity_score(short, long_sig) == 66.75
 
     def test_just_below_gate_stays_below_after_six_decimal_floor(self) -> None:
         """60 (histogram) + 40 * 0.874999999 (calls/branches) = 94.99999996
@@ -101,7 +104,10 @@ class TestSimilarityScore:
     def test_different_sigs_score_lower(self) -> None:
         a = similar_mod.disasm_signature(_CALL_RET, 0, "CS_ARCH_X86", "CS_MODE_32")
         b = similar_mod.disasm_signature(_THREE_RETS, 0, "CS_ARCH_X86", "CS_MODE_32")
-        assert 0.0 < similar_mod.similarity_score(a, b) < 100.0
+        # Histogram cosine 1-based overlap plus call/branch/size terms
+        # floor to 60.355339; the (0, 100) range alone passes any score
+        # a shifted weight produces.
+        assert similar_mod.similarity_score(a, b) == 60.355339
 
 
 class TestFindSimilar:

@@ -218,7 +218,7 @@ def test_not_configured_is_not_ok(tmp_path):
     Pin the distinction at the data level, because ``main`` calls
     ``typer.Exit`` and cannot be asserted on directly here.
     """
-    assert check(tmp_path / "typo")["status"] != "ok"
+    assert check(tmp_path / "typo")["status"] == "not-configured"
 
 
 def test_cli_exits_nonzero_when_not_configured(tmp_path, monkeypatch):
