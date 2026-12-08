@@ -326,6 +326,11 @@ IDEMPOTENCY_MAX_ENTRIES = 1024
 #: worker stops it, so its remote compiles stop retrying in time.
 CHILD_REPORT_SECONDS = 30
 
+#: Ceiling on a ``Retry-After`` wait: a hostile or broken child reply naming
+#: 1e308 seconds would otherwise emit a 309-digit header. One day bounds any
+#: real refusal here (the state window is 30 s, a child report 30 s).
+RETRY_AFTER_MAX_SECONDS = 86_400
+
 #: Seconds between checks for a running call's caller having given up, and
 #: for its child command's call being cancelled or past its deadline.
 CANCEL_POLL_SECONDS = 0.5
@@ -555,6 +560,10 @@ class OpsError(RebrewError):
             or (isinstance(retry_after, float) and not math.isfinite(retry_after))
         ):
             self.retry_after = None
+        # Compare in the input type first: math.ceil(10**400) is exact
+        # but unbounded, and a 1e308 float wait ceils to a 309-digit int.
+        elif retry_after > RETRY_AFTER_MAX_SECONDS:
+            self.retry_after = RETRY_AFTER_MAX_SECONDS
         else:
             seconds = math.ceil(retry_after)
             self.retry_after = seconds if seconds > 0 else None

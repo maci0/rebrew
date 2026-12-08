@@ -67,7 +67,16 @@ class TestGACheckpointData:
             assert GACheckpoint.from_dict(data).best_score == sys.float_info.max
         data = dict(base)
         data["best_score"] = float("-inf")
-        assert GACheckpoint.from_dict(data).best_score == -sys.float_info.max
+        assert GACheckpoint.from_dict(data).best_score == sys.float_info.max
+        # Below the -100 prologue-bonus floor no real score lands: a
+        # hand-edited -101 resumes as unbeatable unless floored to max.
+        for raw in (-101.0, -(10**400)):
+            data = dict(base)
+            data["best_score"] = raw
+            assert GACheckpoint.from_dict(data).best_score == sys.float_info.max
+        data = dict(base)
+        data["best_score"] = -100.0
+        assert GACheckpoint.from_dict(data).best_score == -100.0
 
     def test_to_dict_saturates_nonfinite_best_score(self) -> None:
         """A fresh GA (best_score=inf) must serialize as valid JSON.
@@ -80,9 +89,11 @@ class TestGACheckpointData:
 
         for raw, expected in (
             (float("inf"), sys.float_info.max),
-            (float("-inf"), -sys.float_info.max),
+            (float("-inf"), sys.float_info.max),
             (float("nan"), sys.float_info.max),
             (10**400, sys.float_info.max),
+            (-(10**400), sys.float_info.max),
+            (-1e308, sys.float_info.max),
         ):
             ckpt = GACheckpoint(
                 generation=0,

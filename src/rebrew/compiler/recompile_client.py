@@ -16,6 +16,7 @@ client does not request corpus retention.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -635,7 +636,21 @@ class RecompileError(RebrewError, RuntimeError):
         self.status_code = status_code
         self.retryable = retryable
         self.error_code = error_code
-        self.retry_after = retry_after
+        # Cap/clamp here, not only in _retry_after: a direct constructor
+        # (from_dict replay, a hostile structured field) carrying 1e308 or
+        # NaN would park the retry gate or break allow_nan=False JSON.
+        # Compare before float() so a huge int caps instead of overflowing.
+        if (
+            retry_after is None
+            or isinstance(retry_after, bool)
+            or (isinstance(retry_after, float) and not math.isfinite(retry_after))
+            or retry_after < 0
+        ):
+            self.retry_after = None
+        elif retry_after > MAX_RETRY_AFTER_SECONDS:
+            self.retry_after = float(MAX_RETRY_AFTER_SECONDS)
+        else:
+            self.retry_after = float(retry_after)
 
 
 #: One failed probe's fields, replayed as a fresh error per follower: raising

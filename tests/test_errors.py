@@ -324,8 +324,20 @@ class TestSerializationRoundTrip:
         )
         payload = original.to_dict()
 
-        assert payload["retry_after"] is None
+        # Non-finite reads as unmeasured: the constructor drops it to None
+        # and to_dict omits None fields, so the key is absent (or None).
+        assert original.retry_after is None
+        assert payload.get("retry_after") is None
         assert json.dumps(payload, allow_nan=False)
+
+    def test_ops_retry_after_caps_hostile_waits(self) -> None:
+        """A child reply naming 1e308 s caps at one day, not a 309-digit header."""
+        from rebrew.ops.core import RETRY_AFTER_MAX_SECONDS, OpsError
+
+        for wait in (1e308, 10**400, RETRY_AFTER_MAX_SECONDS + 1):
+            assert OpsError("x", retry_after=wait).retry_after == RETRY_AFTER_MAX_SECONDS
+        assert OpsError("x", retry_after=30.2).retry_after == 31
+        assert OpsError("x", retry_after=0).retry_after is None
 
     def test_a_registry_conflict_keeps_its_origin(self) -> None:
         from rebrew.registry import RegistryError

@@ -1646,6 +1646,26 @@ class TestServicePacing:
         assert caught.value.retry_after is None
         assert caught.value.cost == "unknown"
 
+    def test_retry_after_constructor_caps_and_drops_nonfinite(self) -> None:
+        """Direct construction (from_dict replay) cannot park the gate.
+
+        1e308 caps at MAX_RETRY_AFTER_SECONDS; inf/nan/negative drop to
+        None so allow_nan=False JSON stays valid and the gate never sleeps
+        on a NaN comparison that is always False.
+        """
+        import json
+
+        from rebrew.compiler.recompile_client import MAX_RETRY_AFTER_SECONDS, RecompileError
+
+        cap = float(MAX_RETRY_AFTER_SECONDS)
+        assert RecompileError("x", retry_after=1e308).retry_after == cap
+        assert RecompileError("x", retry_after=10**400).retry_after == cap
+        for bad in (float("inf"), float("nan"), -5.0, True):
+            err = RecompileError("x", retry_after=bad)  # type: ignore[arg-type]
+            assert err.retry_after is None
+            assert json.dumps(err.to_dict(), allow_nan=False)
+        assert RecompileError("x", retry_after=30.0).retry_after == 30.0
+
     def test_retry_after_http_date_unknown_zone_reads_as_gmt(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

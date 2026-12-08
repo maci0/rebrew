@@ -920,7 +920,25 @@ class TestScoreFastPaths:
 
         huge = 10**400
         assert Score(huge, 0.0, 0.0, 0.0, 0.0).total == sys.float_info.max
-        assert Score(-huge, 0.0, 0.0, 0.0, 0.0).total == -sys.float_info.max
+        assert Score(-huge, 0.0, 0.0, 0.0, 0.0).total == sys.float_info.max
+
+    def test_total_below_bonus_floor_saturates(self) -> None:
+        """A negative component is corrupt, not better-than-exact.
+
+        ``length_diff=-1`` alone totals -3.0, below EXACT_SCORE_THRESHOLD,
+        so the exact-match gate would accept a mismatch. The floor is the
+        prologue bonus alone: a real exact score (-100.0) still passes.
+        """
+        import sys
+
+        from rebrew.matcher.core import EXACT_SCORE_THRESHOLD
+        from rebrew.matcher.scoring import Score
+
+        assert Score(0, 0.0, 0.0, 0.0, -100.0).total == -100.0
+        corrupt = Score(-1, 0.0, 0.0, 0.0, 0.0)
+        assert corrupt.total == sys.float_info.max
+        assert not corrupt.total < EXACT_SCORE_THRESHOLD
+        assert Score(0, -1.0, 0.0, 0.0, 0.0).total == sys.float_info.max
 
     def test_mnemonic_equal_immediates_only(self) -> None:
         """Different immediates → same mnemonics → mnemonic_score must be 0.0,
