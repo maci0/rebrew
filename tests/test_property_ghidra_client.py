@@ -112,15 +112,21 @@ class TestSseParsing:
         assert result is not None
         assert result.result == _GOOD_RESULT
 
-    @given(lines=st.lists(_LINE, max_size=12), body=_JSON_VALUE.map(json.dumps))
+    @given(lines=st.lists(_FRAMING_LINE, max_size=12), body=_JSON_VALUE.map(json.dumps))
     @settings(max_examples=200)
     def test_a_parsed_response_is_well_typed(self, lines: list[str], body: str) -> None:
-        # Type alone is vacuous: a parser returning JsonRpcResponse("x")
-        # for every body passes isinstance checks while dropping a real
-        # result.  Pin each field to the coercion JsonRpcResponse.from_dict
-        # documents, for the first ``data:`` line decoding to an object:
-        # jsonrpc stringifies or defaults "2.0", id passes only int/str,
-        # result passes only dict, error presence is preserved.
+        """A parsed response carries its decoded fields verbatim, coerced as documented.
+
+        Type alone is vacuous here: a parser returning ``JsonRpcResponse("x")``
+        for every body passes isinstance checks while dropping a real
+        result, and a run where the drawn lines never yield a response
+        returns early on every example. Pin each field to
+        ``JsonRpcResponse.from_dict``'s coercion (``jsonrpc`` defaults to
+        ``"2.0"`` and stringifies, ``id`` keeps int/str, ``result`` keeps
+        dicts, ``error`` is present iff the key is present and non-null)
+        for the first ``data:`` line decoding to an object, and anchor
+        below with a known-good body.
+        """
         all_lines = [*lines, f"data: {body}"]
         response = _parse_sse_response("\n".join(all_lines))
         payload: Any = None
@@ -141,6 +147,7 @@ class TestSseParsing:
         assert response is not None, (all_lines, payload)
         assert response.jsonrpc == str(payload.get("jsonrpc") or "2.0"), payload
         raw_id = payload.get("id")
+        # bool is an int subclass, so `isinstance` in from_dict keeps it.
         assert response.id == (raw_id if isinstance(raw_id, (int, str)) else None), payload
         raw_result = payload.get("result")
         assert response.result == (raw_result if isinstance(raw_result, dict) else None), payload
@@ -150,6 +157,20 @@ class TestSseParsing:
             assert isinstance(response.error.message, str)
         else:
             assert response.error is None, payload
+
+    def test_a_wellformed_body_parses_to_its_known_fields(self) -> None:
+        """Anchor: a known-good SSE body yields its exact fields (not vacuous None)."""
+        ok = _parse_sse_response('data: {"jsonrpc": "2.0", "id": 7, "result": {"content": []}}')
+        assert ok is not None
+        assert (ok.jsonrpc, ok.id, ok.result, ok.error) == ("2.0", 7, {"content": []}, None)
+        err = _parse_sse_response(
+            'data: {"error": {"code": -32000, "message": "boom", "data": {"x": 1}}}'
+        )
+        assert err is not None and err.error is not None
+        assert (err.error.code, err.error.message, err.error.data) == (-32000, "boom", {"x": 1})
+        # A non-dict `result` is dropped, not kept raw.
+        dropped = _parse_sse_response('data: {"id": "x", "result": [1, 2]}')
+        assert dropped is not None and (dropped.id, dropped.result) == ("x", None)
 
     @given(body=st.text(max_size=200))
     @settings(max_examples=100)

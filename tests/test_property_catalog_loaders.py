@@ -14,6 +14,7 @@ import warnings
 from pathlib import Path
 from typing import Any
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -185,15 +186,50 @@ def test_function_structure_survive_arbitrary_json(entries: list[dict[str, Any]]
 @settings(max_examples=200, deadline=None)
 @given(st.lists(_entry, max_size=8))
 def test_function_entry_from_dict_types_hold(entries: list[dict[str, Any]]) -> None:
-    """A dict that decodes at all produces a fully typed FunctionEntry."""
+    """A dict that decodes at all produces a fully typed FunctionEntry.
+
+    Type alone is vacuous here (as in ``GhidraDataLabel`` above): a
+    ``from_dict`` that always returned ``va=0, size=0, name=""`` satisfies
+    every isinstance check while dropping a real function.  Each field is
+    pinned to the documented coercion: ``va``/``size`` parse via
+    :class:`try_parse_int` (ints and integral floats pass, bools and
+    non-integral floats fail) and reject negatives; ``name`` falls back
+    ``name`` -> ``ghidra_name`` -> ``tool_name`` on falsy values and
+    ``tool_name`` falls back ``tool_name`` -> ``ghidra_name``, each coerced
+    to ``""`` when the chosen value is not a string.
+    """
+    from rebrew.utils import try_parse_int
+
+    def _coerce(value: Any) -> str:
+        return value if isinstance(value, str) else ""
+
     for d in entries:
-        try:
-            entry = FunctionEntry.from_dict(d)
-        except ValueError:
+        va, size = try_parse_int(d.get("va")), try_parse_int(d.get("size"))
+        if va is None or size is None or va < 0 or size < 0:
+            with pytest.raises(ValueError):
+                FunctionEntry.from_dict(d)
             continue
-        assert isinstance(entry.va, int) and isinstance(entry.size, int)
-        assert entry.va >= 0 and entry.size >= 0
-        assert isinstance(entry.name, str) and isinstance(entry.tool_name, str)
+        entry = FunctionEntry.from_dict(d)
+        assert type(entry.va) is int and type(entry.size) is int, d
+        assert (entry.va, entry.size) == (va, size), d
+        assert entry.name == _coerce(
+            d.get("name") or d.get("ghidra_name") or d.get("tool_name", "")
+        ), d
+        assert entry.tool_name == _coerce(d.get("tool_name") or d.get("ghidra_name", "")), d
+
+
+def test_function_entry_from_dict_keeps_valid_values() -> None:
+    """A well-formed export row survives verbatim (anchors the property above)."""
+    assert FunctionEntry.from_dict(
+        {"va": 0x1000, "size": 16, "name": "_f", "tool_name": "FUN_1000"}
+    ) == FunctionEntry(va=0x1000, size=16, name="_f", tool_name="FUN_1000")
+    assert FunctionEntry.from_dict({"va": "0x1000", "size": "16", "ghidra_name": "g_f"}) == (
+        FunctionEntry(va=0x1000, size=16, name="g_f", tool_name="g_f")
+    )
+    # Falsy `name` falls through to `ghidra_name`; a non-string name coerces
+    # to "" rather than falling through (123 is truthy, so the chain picks it).
+    assert FunctionEntry.from_dict({"va": 1, "size": 2, "name": "", "ghidra_name": "G"}).name == "G"
+    assert FunctionEntry.from_dict({"va": 1, "size": 2, "name": 123, "ghidra_name": "G"}).name == ""
 
 
 @settings(max_examples=200, deadline=None)

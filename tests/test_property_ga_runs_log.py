@@ -148,16 +148,95 @@ def test_valid_identity_optional_fields_typed(record: dict[str, Any]) -> None:
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.dictionaries(st.sampled_from(_RECORD_KEYS), _json_value, max_size=8))
 def test_entry_from_record_malformed_fields_rejected(record: dict[str, Any]) -> None:
-    """A record whose required fields are mistyped returns None, not a half entry."""
+    """A record whose required fields are mistyped returns None, not a half entry.
+
+    The previous form asserted only necessary conditions on the *input*
+    when an entry survived, so a survivor carrying a mistyped optional
+    field (a string ``generations``, a bool/NaN ``score``, a bare-string
+    ``mutations`` that splats per character) passed while poisoning
+    ``find_similar`` arithmetic.  Pin the exact oracle instead: a survivor
+    must have usable identity fields in the input, its optional values
+    must survive verbatim (list ``mutations`` -> tuple, ``None`` score ->
+    0.0, absent optionals -> defaults), and every other shape is ``None``.
+    """
     entry = _entry_from_record(record)
+    usable_identity = (
+        isinstance(record.get("symbol"), str)
+        and bool(record["symbol"])
+        and isinstance(record.get("cflags"), str)
+        and isinstance(record.get("source_file"), str)
+        and isinstance(record.get("target", ""), str)
+        and isinstance(record.get("size"), int)
+        and not isinstance(record.get("size"), bool)
+    )
     if entry is None:
+        # Rejection is legitimate only for a missing/mistyped identity
+        # field or a mistyped optional one — check the optional oracle
+        # fails whenever the identity is usable.
+        if usable_identity:
+            assert (
+                not _optional_fields_survive(record)
+                or isinstance(record.get("generations", 0), bool)
+                or not isinstance(record.get("generations", 0), int)
+                or not isinstance(record.get("solved_at", ""), str)
+                or not isinstance(record.get("source_sha", ""), str)
+            ), record
         return
-    # Required identity/fingerprint fields must be present and usable.
-    assert isinstance(record.get("symbol"), str) and record["symbol"]
-    assert isinstance(record.get("cflags"), str)
-    assert isinstance(record.get("source_file"), str)
-    assert isinstance(record.get("target", ""), str)
-    assert isinstance(record.get("size"), int) and not isinstance(record["size"], bool)
+    assert usable_identity, record
+    _assert_well_typed(entry)
+    assert entry.symbol == record["symbol"]
+    assert entry.cflags == record["cflags"]
+    assert entry.source_file == record["source_file"]
+    assert entry.target == record.get("target", "")
+    assert entry.size == record["size"]
+    assert entry.generations == record.get("generations", 0)
+    assert entry.solved_at == record.get("solved_at", "")
+    assert entry.source_sha == record.get("source_sha", "")
+    raw_score = record.get("score", 0.0)
+    assert entry.score == (0.0 if raw_score is None else raw_score)
+    raw_mutations = record.get("mutations", ())
+    assert entry.mutations == tuple(raw_mutations)
+
+
+def _optional_fields_survive(record: dict[str, Any]) -> bool:
+    """Whether *record*'s optional fields pass ``_entry_from_record``'s checks."""
+    score = record.get("score", 0.0)
+    if score is not None and (
+        not isinstance(score, (int, float)) or isinstance(score, bool) or not math.isfinite(score)
+    ):
+        return False
+    mutations = record.get("mutations", ())
+    if isinstance(mutations, str):
+        return False
+    try:
+        normalized = tuple(mutations)
+    except TypeError:
+        return False
+    return all(isinstance(m, str) for m in normalized)
+
+
+def test_entry_from_record_optional_coercions_are_exact() -> None:
+    """Anchors for the oracle above: each coercion/rejection is pinned."""
+    base = {"symbol": "_f", "cflags": "/O2", "size": 32, "source_file": "a.c", "target": "GAME"}
+    assert _entry_from_record({**base, "score": None}).score == 0.0  # type: ignore[union-attr]
+    assert _entry_from_record({**base, "mutations": ["a"]}).mutations == ("a",)  # type: ignore[union-attr]
+    for bad in (
+        {"score": True},
+        {"score": float("nan")},
+        {"score": float("inf")},
+        {"mutations": "abc"},
+        {"mutations": [1]},
+        {"mutations": 123},
+        {"generations": "2"},
+        {"generations": True},
+        {"solved_at": 5},
+        {"source_sha": 5},
+        {"size": True},
+        {"symbol": ""},
+        {"target": 123},
+    ):
+        assert _entry_from_record({**base, **bad}) is None, bad
+    assert _entry_from_record({k: v for k, v in base.items() if k != "size"}) is None
 
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)

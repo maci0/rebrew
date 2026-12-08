@@ -20,8 +20,39 @@ class TestAddressProperties:
     @settings(max_examples=150)
     @given(st.text(max_size=500))
     def test_arbitrary_source_returns_bindings_or_explicit_error(self, source: str) -> None:
+        """Arbitrary text yields bindings or ``ValueError`` — never silently ``[]`` for an anchored source.
+
+        A parser that returned ``[]`` for every input satisfies the old
+        ``all(...)`` form (vacuously true over an empty list) while
+        dropping every real anchor.  The decidable part of the contract is
+        pinned here: a source with no ``ADDRESS:`` substring returns
+        ``[]``, and any returned anchor names a declaration strictly
+        after its comment line.
+        """
         try:
             anchors = parse_address_anchors(source)
         except ValueError:
             return
+        if "ADDRESS:" not in source:
+            assert anchors == []
         assert all(a.kind in {"FUNCTION", "DATA"} and a.definition_line > a.line for a in anchors)
+
+    def test_arbitrary_source_anchors_are_decidable(self) -> None:
+        """Anchors for the property above: known shapes, known verdicts."""
+        valid = parse_address_anchors("/* ADDRESS: GAME 0x401000 */\nint f(void){return 1;}\n")
+        assert [(a.module, a.va, a.name, a.kind) for a in valid] == [
+            ("GAME", 0x401000, "f", "FUNCTION")
+        ]
+        assert parse_address_anchors("int f(void){return 1;}\n") == []
+        assert (
+            parse_address_anchors(
+                'const char *s="ADDRESS: GAME 0x401000";\nint f(void){return 1;}\n'
+            )
+            == []
+        )
+        import pytest
+
+        with pytest.raises(ValueError):
+            parse_address_anchors("/* ADDRESS: GAME 0x401000 */\n")
+        with pytest.raises(ValueError):
+            parse_address_anchors("/* ADDRESS: GAME 0xZZZ */\nint f(void){return 1;}\n")
