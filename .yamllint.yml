@@ -12,6 +12,12 @@ ignore: |
   **/splat_config/win32_app.yaml
 
 rules:
+  # Implicit octal literals (`0123`) are a defect class, not style:
+  # YAML 1.2 reads them as strings, so a permission bit or mode written
+  # that way silently stops being the number it looks like. Verified
+  # clean tree-wide except the splat fixture ignored below.
+  octal-values: enable
+
   # The tree has no `---` document start: every file opens on its first key.
   document-start: disable
 

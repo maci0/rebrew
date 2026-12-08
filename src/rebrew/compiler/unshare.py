@@ -358,6 +358,8 @@ def _helper(root: Path) -> Path:
                 "-Wunused-function",
                 "-Wunused-but-set-variable",
                 "-Wunused-but-set-parameter",
+                "-Walloca",
+                "-Wstack-protector",
                 "-Werror",
                 "-fstack-protector-strong",
                 "-D_FORTIFY_SOURCE=2",

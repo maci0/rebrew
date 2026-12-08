@@ -310,6 +310,14 @@
 					},
 					"security": {
 						"noSecrets": "off"
+					},
+					"nursery": {
+						"noUnmodifiedLoopCondition": "error",
+						"noReturnArrayPush": "error",
+						"noUnsafeReturn": "error",
+						"noNegatedArrayPredicate": "error",
+						"useCapitalizedConstructors": "error",
+						"noSyncMethods": "error"
 					}
 				}
 			}
