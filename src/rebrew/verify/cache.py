@@ -980,7 +980,10 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
                         match_pct = 100.0
                     else:
                         try:
-                            match_pct = _clamp_percent(100.0 * _mc / total)
+                            # ``100.0 * _mc / total`` rounds 59999999999999997/10**17
+                            # up to 60.0, across the NEAR_MATCHING gate todo ranks
+                            # by. Integer hundredths floor keeps it below.
+                            match_pct = (10_000 * _mc // total) / 100.0
                         except OverflowError:
                             match_pct = _cached_percent(entry.get("match_percent"))
                 else:
