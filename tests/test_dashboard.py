@@ -3044,7 +3044,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11082), ("br", 9900), ("gzip", None)],
+        [("zstd", 11072), ("br", 9890), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -3693,7 +3693,7 @@ class TestHostValidation:
         _, _, html = dashboard.handle("GET", "/", {})
         assert (
             f'<link rel="icon" href="/favicon.svg?v={_FAVICON_VERSION}" type="image/svg+xml"'
-            ' sizes="16x16" fetchpriority="low">' in html
+            ' sizes="any" fetchpriority="low">' in html
         )
         assert "data:image/svg+xml" not in html
 

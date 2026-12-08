@@ -1025,7 +1025,7 @@ async function init() {
   // of waiting for loadCurrentView() after them. Functions-only visits
   // start nothing, and a failed import still surfaces through
   // loadCurrentView()'s Retry error.
-  const lazyImport = currentView === "functions" ? null : ensureLazyViews();
+  if (currentView !== "functions") ensureLazyViews();
   let summaryLoad = null;
   let viewLoad = null;
   if (boot.summary && bootFits) {
@@ -1146,7 +1146,7 @@ INDEX_HTML = """<!doctype html>
 <title>Rebrew coverage dashboard</title>
 <link rel="preload" href="/api/bootstrap" as="fetch" crossorigin fetchpriority="high">
 <link rel="preload" href="__APP_JS_URL__" as="script" fetchpriority="high">
-<link rel="icon" href="__FAVICON__" type="image/svg+xml" sizes="16x16" fetchpriority="low">
+<link rel="icon" href="__FAVICON__" type="image/svg+xml" sizes="any" fetchpriority="low">
 <style>
   [hidden] { display: none !important; }
   :root { color-scheme: light; }
