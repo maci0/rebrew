@@ -3150,8 +3150,8 @@ Measured on synthetic payloads (raw HTML / gzip-9, `mtime=0`):
 | 2000 imports | 187344 / 12352 | 28614 / 3593 (8 pages) |
 | 900-node call graph | 119060 / 16025 | 8026 / 2585 (`callgraph.mmd` is 101956 bytes, gzip 13064) |
 
-`graph.html` inlines a trimmed stylesheet (2,407 B raw / 908 B gzip, against
-the full 5,399 / 1,731): its body has no table, card, legend, or pager, so
+`graph.html` inlines a trimmed stylesheet (2,735 B raw / 941 B gzip, against
+the full 5,352 / 1,724): its body has no table, card, legend, or pager, so
 those rules never match there and are dropped for that page only. Every
 other page keeps the full stylesheet.
 

@@ -1372,6 +1372,11 @@ class TestChromeTokens:
         assert ".pager{" not in note_only
         assert ".note{" in note_only
         assert "code{" in note_only
+        # The bare ``td{...}`` rule matches no cell on graph/note bodies
+        # (94 raw B, ~27-30 gzip B per page); ``code{`` keeps its half of
+        # the shared ``td.mono,code`` comma rule on both variants.
+        assert "td{" not in note_only
+        assert "td{" not in _stylesheet(graph_only=True)
 
         continuation = _stylesheet(continuation=True)
         assert ".cards" not in continuation
