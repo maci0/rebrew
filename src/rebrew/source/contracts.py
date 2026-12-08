@@ -191,85 +191,108 @@ def contract_contexts(
             function_entries=function_entries,
         )
     )
-    for source in sources:
-        # One read serves the race guard; read_source_bytes_text also
-        # publishes the source-text memo.
-        if observed_contents is not None:
-            source_bytes, text, _encoding = read_source_bytes_text(source)
-            previous = observed_contents.setdefault(source.resolve(), source_bytes)
-            if previous != source_bytes:
-                raise ValueError(f"{source}: source changed while scanning includes")
-        else:
-            text, _encoding = read_source_text(source)
-        annotations = bindings_by_source.get(source, [])
-        flags = {
-            resolve_compile_overrides_cached(
-                cfg, source.parent, a.toolchain or None, a.cflags or None, a.module
-            )
-            for a in annotations
-            if a.kind in {"FUNCTION", "STUB", "LIBRARY"}
-        }
-        if not flags:
-            flags = {resolve_compile_overrides_cached(cfg, source.parent, None, None, module_name)}
-        headers: set[Path] = set()
-        for toolchain, cflags in sorted(flags, key=repr):
-            profile = toolchain or cfg.compiler_profile
-            try:
-                msvc_include_parents = get_toolchain(profile).family == "msvc"
-            except ToolchainError:
-                msvc_include_parents = False
-                unknown.append(
-                    {
-                        "context": str(source),
-                        "reason": f"unknown compiler profile: {profile}",
-                        "missing": [],
-                    }
-                )
-            effective = effective_compile_flags(cfg, None, cflags, source.parent)
-            includes = extract_include_dirs(effective)
-            if cfg.compiler_includes != Path():
-                includes.append(str(cfg.compiler_includes))
-            if image_headers is not None:
-                if any(
-                    flag.lower() in {"/x", "-x"}
-                    or flag.lower().startswith(("/fi", "-fi"))
-                    or flag.startswith("@")
-                    or flag.lower().startswith(("-include", "-imacros", "-isystem"))
-                    for flag in effective
-                ):
-                    raise ValueError(f"{source}: unsupported include-affecting compiler flag")
-                runtime = backend if backend != "unshare" else None
-                includes.append(str(image_headers.get(profile, runtime=runtime)))
-            misses: list[tuple[str, tuple[str, ...]]] = []
-            contents: dict[str, bytes] = {}
-            paths, fallback, _stats, consistent = scan_include_closure(
-                text,
-                str(source.parent),
-                tuple(includes),
-                unresolved=misses,
-                contents=contents if observed_contents is not None else None,
-                lexical=lexical_includes,
-                identities=observed_identities,
-                shadow=include_shadows,
-                probes=include_probes,
-                msvc_include_parents=msvc_include_parents,
-            )
+    from rebrew.compiler.overrides import batch_override_scope
+
+    # Memoize per-(parent, toolchain, cflags) -> (msvc_include_parents, includes_tuple, unknown_profile)
+    # so thousands of TUs sharing one directory/flag set avoid repeated toolchain & flag parsing.
+    include_cfg_cache: dict[
+        tuple[Path, str | None, str], tuple[bool, tuple[str, ...], str | None]
+    ] = {}
+    with batch_override_scope():
+        for source in sources:
+            # One read serves the race guard; read_source_bytes_text also
+            # publishes the source-text memo.
             if observed_contents is not None:
-                for header_path, raw in contents.items():
-                    previous = observed_contents.setdefault(Path(header_path), raw)
-                    if previous != raw:
-                        raise ValueError(f"{header_path}: header changed while scanning includes")
-            headers.update(Path(p) for p in paths)
-            if fallback or not consistent or misses:
-                unknown.append(
-                    {
-                        "context": str(source),
-                        "reason": "include closure is incomplete or changed",
-                        "missing": [name for name, _ in misses],
-                    }
+                source_bytes, text, _encoding = read_source_bytes_text(source)
+                previous = observed_contents.setdefault(source.resolve(), source_bytes)
+                if previous != source_bytes:
+                    raise ValueError(f"{source}: source changed while scanning includes")
+            else:
+                text, _encoding = read_source_text(source)
+            annotations = bindings_by_source.get(source, [])
+            flags = {
+                resolve_compile_overrides_cached(
+                    cfg, source.parent, a.toolchain or None, a.cflags or None, a.module
                 )
-        for path in sorted({source, *headers}):
-            contexts.setdefault(path.resolve(), set()).add(source)
+                for a in annotations
+                if a.kind in {"FUNCTION", "STUB", "LIBRARY"}
+            }
+            if not flags:
+                flags = {
+                    resolve_compile_overrides_cached(cfg, source.parent, None, None, module_name)
+                }
+            headers: set[Path] = set()
+            for toolchain, cflags in sorted(flags, key=repr):
+                cfg_key = (source.parent, toolchain, cflags)
+                cached_inc = include_cfg_cache.get(cfg_key)
+                if cached_inc is None:
+                    profile = toolchain or cfg.compiler_profile
+                    unknown_profile: str | None = None
+                    try:
+                        msvc_include_parents = get_toolchain(profile).family == "msvc"
+                    except ToolchainError:
+                        msvc_include_parents = False
+                        unknown_profile = profile
+                    effective = effective_compile_flags(cfg, None, cflags, source.parent)
+                    includes = extract_include_dirs(effective)
+                    if cfg.compiler_includes != Path():
+                        includes.append(str(cfg.compiler_includes))
+                    if image_headers is not None:
+                        if any(
+                            flag.lower() in {"/x", "-x"}
+                            or flag.lower().startswith(("/fi", "-fi"))
+                            or flag.startswith("@")
+                            or flag.lower().startswith(("-include", "-imacros", "-isystem"))
+                            for flag in effective
+                        ):
+                            raise ValueError(
+                                f"{source}: unsupported include-affecting compiler flag"
+                            )
+                        runtime = backend if backend != "unshare" else None
+                        includes.append(str(image_headers.get(profile, runtime=runtime)))
+                    cached_inc = (msvc_include_parents, tuple(includes), unknown_profile)
+                    include_cfg_cache[cfg_key] = cached_inc
+                msvc_include_parents, includes_tuple, unknown_profile = cached_inc
+                if unknown_profile is not None:
+                    unknown.append(
+                        {
+                            "context": str(source),
+                            "reason": f"unknown compiler profile: {unknown_profile}",
+                            "missing": [],
+                        }
+                    )
+                misses: list[tuple[str, tuple[str, ...]]] = []
+                contents: dict[str, bytes] = {}
+                paths, fallback, _stats, consistent = scan_include_closure(
+                    text,
+                    str(source.parent),
+                    includes_tuple,
+                    unresolved=misses,
+                    contents=contents if observed_contents is not None else None,
+                    lexical=lexical_includes,
+                    identities=observed_identities,
+                    shadow=include_shadows,
+                    probes=include_probes,
+                    msvc_include_parents=msvc_include_parents,
+                )
+                if observed_contents is not None:
+                    for header_path, raw in contents.items():
+                        previous = observed_contents.setdefault(Path(header_path), raw)
+                        if previous != raw:
+                            raise ValueError(
+                                f"{header_path}: header changed while scanning includes"
+                            )
+                headers.update(Path(p) for p in paths)
+                if fallback or not consistent or misses:
+                    unknown.append(
+                        {
+                            "context": str(source),
+                            "reason": "include closure is incomplete or changed",
+                            "missing": [name for name, _ in misses],
+                        }
+                    )
+            for path in sorted({source, *headers}):
+                contexts.setdefault(path.resolve(), set()).add(source)
     return contexts, unknown
 
 

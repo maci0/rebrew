@@ -1281,7 +1281,7 @@ def save_verify_cache(
             previous_path = cache_path_for(cfg, for_read=True)
         if preserve_keys and previous_path.exists():
             try:
-                previous = _decode_nulls(load_tomllib(previous_path))
+                previous = _read_cache_document(previous_path)
             except (OSError, tomllib.TOMLDecodeError, TypeError, ValueError) as exc:
                 logger.warning(
                     "Could not read verify cache %s to preserve %d excluded "
@@ -1315,15 +1315,36 @@ def save_verify_cache(
                 if key not in cache_entries and isinstance(kept, dict):
                     cache_entries[key] = kept
 
-        cache_data = VerifyCache(
-            version=CACHE_VERSION,
-            compiler_hash=compiler_config_hash(cfg),
-            headers_hash=headers_hash(cfg),
-            target=cfg.target_name,
-            binary_id=binary_id(cfg),
-            entries={str(k): VerifyCacheEntry.from_dict(v) for k, v in cache_entries.items()},
-        )
-        atomic_write_text(cache_path, _dump(cache_data.to_dict()), encoding="utf-8")
+        entry_names = _entry_field_names()
+        entry_kinds = _entry_field_types(VerifyCacheEntry)
+        entry_defaults = {field.name: field.default for field in fields(VerifyCacheEntry)}
+        serialized_entries: dict[str, dict[str, Any]] = {}
+        for k, raw_entry in cache_entries.items():
+            row_dict: dict[str, Any] = {}
+            for name in entry_names:
+                if name in raw_entry:
+                    val = raw_entry[name]
+                    allowed = entry_kinds[name]
+                    if not isinstance(val, allowed) or (
+                        isinstance(val, bool) and bool not in allowed
+                    ):
+                        raise TypeError(
+                            f"verify cache field {name!r} holds {type(val).__name__}, "
+                            f"not {' | '.join(kind.__name__ for kind in allowed)}"
+                        )
+                    row_dict[name] = val
+                else:
+                    row_dict[name] = entry_defaults[name]
+            serialized_entries[str(k)] = row_dict
+        cache_dict = {
+            "version": CACHE_VERSION,
+            "compiler_hash": current_compiler_hash,
+            "headers_hash": headers_hash(cfg),
+            "target": cfg.target_name,
+            "binary_id": current_binary_id,
+            "entries": serialized_entries,
+        }
+        atomic_write_text(cache_path, _dump(cache_dict), encoding="utf-8")
         # Status uses this mtime as the full verification instant. The atomic
         # writer preserves it for identical bytes; a completed full run must
         # still advance it. A filtered run cannot refresh unmeasured rows.

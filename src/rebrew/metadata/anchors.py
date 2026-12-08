@@ -15,6 +15,7 @@ lazy from rebrew.c_syntax.parser import (
     find_c_function_definitions,
     find_extern_variables,
     function_signatures,
+    mask_msvc_syntax,
     parse_c_source,
     recall_source_value,
     store_source_value,
@@ -209,7 +210,8 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
         src = source.encode("utf-8", errors="surrogateescape")
         masked, comments, declarations = pascal_syntax(src)
     else:
-        tree, src = parse_c_source(source)
+        tree, _ = parse_c_source(mask_msvc_syntax(source))
+        src = source.encode("utf-8", errors="surrogateescape")
         comments = [(node.start_byte, node.end_byte) for node in comment_nodes(tree)]
         masked = None
         declarations = None

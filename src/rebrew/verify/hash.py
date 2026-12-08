@@ -1001,7 +1001,15 @@ class _SimilarityChecker:
     file agree on the body read.
     """
 
-    __slots__ = ("_bodies", "_cfg", "_compiler_hash", "_defines", "_lock", "_overrides")
+    __slots__ = (
+        "_bodies",
+        "_cfg",
+        "_compiler_hash",
+        "_defines",
+        "_headers_fp",
+        "_lock",
+        "_overrides",
+    )
 
     def __init__(self, cfg: Any) -> None:
         self._cfg = cfg
@@ -1021,6 +1029,10 @@ class _SimilarityChecker:
         # library-override fingerprint per row; within one batch scan the
         # same tuple resolves identically, so answer it here.
         self._overrides: dict[tuple[str, str, str, str], tuple[str | None, str]] = {}
+        # (source_str, cflags) -> entry_headers_fp. Multi-function TUs share the
+        # pinned source bytes from self._bodies and the same cflags, so computing
+        # the header closure once per (source, cflags) avoids redundant scans.
+        self._headers_fp: dict[tuple[str, str], str] = {}
 
     def _compiler_current(self, evidence: dict[str, Any]) -> bool:
         try:
@@ -1111,12 +1123,13 @@ class _SimilarityChecker:
         data, digest = body
         if digest != evidence["source_hash"]:
             return None
-        return (
-            float(value)
-            if entry_headers_fp(cfg, source, evidence["cflags"], source_bytes=data)
-            == evidence["headers_hash"]
-            else None
-        )
+        headers_key = (str(source), evidence["cflags"])
+        with self._lock:
+            headers_fp = self._headers_fp.get(headers_key)
+            if headers_fp is None:
+                headers_fp = entry_headers_fp(cfg, source, evidence["cflags"], source_bytes=data)
+                self._headers_fp[headers_key] = headers_fp
+        return float(value) if headers_fp == evidence["headers_hash"] else None
 
 
 def similarity_checker(cfg: Any) -> _SimilarityChecker:
