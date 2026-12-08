@@ -109,58 +109,40 @@ class TestCrtIndexBuilding:
 
 
 class TestNameNormalization:
-    def test_normalize_strips_underscore(self) -> None:
-        assert normalize_name("_malloc") == "malloc"
-
-    def test_normalize_preserves_double_underscore(self) -> None:
-        assert normalize_name("__allmul") == "__allmul"
-
-    def test_normalize_strips_imp(self) -> None:
-        assert normalize_name("__imp__malloc") == "malloc"
-
-    def test_normalize_lowercase(self) -> None:
-        assert normalize_name("MALLOC") == "malloc"
-
-    def test_normalize_imp_chkstk(self) -> None:
-        assert normalize_name("__imp___chkstk") == "__chkstk"
-
-    def test_normalize_imp_memcpy(self) -> None:
-        assert normalize_name("__imp__memcpy") == "memcpy"
-
-    def test_normalize_imp_no_underscore(self) -> None:
-        assert normalize_name("__imp_memcpy") == "memcpy"
-
-    def test_normalize_stdcall_suffix(self) -> None:
-        assert normalize_name("_malloc@4") == "malloc"
-
-    def test_normalize_stdcall_preserves_non_numeric(self) -> None:
-        assert normalize_name("foo@bar") == "foo@bar"
-
-    def test_normalize_empty(self) -> None:
-        assert normalize_name("") == ""
-
-    def test_normalize_whitespace(self) -> None:
-        assert normalize_name("  _malloc  ") == "malloc"
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("_malloc", "malloc"),
+            ("__allmul", "__allmul"),
+            ("__imp__malloc", "malloc"),
+            ("MALLOC", "malloc"),
+            ("__imp___chkstk", "__chkstk"),
+            ("__imp__memcpy", "memcpy"),
+            ("__imp_memcpy", "memcpy"),
+            ("_malloc@4", "malloc"),
+            ("foo@bar", "foo@bar"),
+            ("", ""),
+            ("  _malloc  ", "malloc"),
+        ],
+    )
+    def test_normalize_name(self, raw: str, expected: str) -> None:
+        assert normalize_name(raw) == expected
 
 
 class TestAsmOnlyDetection:
-    def test_is_asm_only_memcpy(self) -> None:
-        assert is_asm_only("memcpy") is True
-
-    def test_is_asm_only_malloc(self) -> None:
-        assert is_asm_only("malloc") is False
-
-    def test_is_asm_only_chkstk(self) -> None:
-        assert is_asm_only("_chkstk") is True
-
-    def test_is_asm_only_underscored_memcpy(self) -> None:
-        assert is_asm_only("_memcpy") is True
-
-    def test_is_asm_only_imp_strlen(self) -> None:
-        assert is_asm_only("__imp__strlen") is True
-
-    def test_is_asm_only_double_underscore_allmul(self) -> None:
-        assert is_asm_only("__allmul") is True
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("memcpy", True),
+            ("malloc", False),
+            ("_chkstk", True),
+            ("_memcpy", True),
+            ("__imp__strlen", True),
+            ("__allmul", True),
+        ],
+    )
+    def test_is_asm_only(self, name: str, expected: bool) -> None:
+        assert is_asm_only(name) is expected
 
 
 class TestFunctionMatching:

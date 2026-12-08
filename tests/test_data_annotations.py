@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from rebrew.data.layout import estimate_type_size as _estimate_type_size
 from rebrew.data.scan import (
     BssEntry,
@@ -16,29 +18,21 @@ from rebrew.data.scan import (
 class TestEstimateTypeSize:
     """Test the C type size estimation helper."""
 
-    def test_int(self) -> None:
-        assert _estimate_type_size("int") == 4
-
-    def test_char(self) -> None:
-        assert _estimate_type_size("char") == 1
-
-    def test_unsigned_short(self) -> None:
-        assert _estimate_type_size("unsigned short") == 2
-
-    def test_double(self) -> None:
-        assert _estimate_type_size("double") == 8
-
-    def test_pointer(self) -> None:
-        assert _estimate_type_size("int *") == 4
-
-    def test_dword(self) -> None:
-        assert _estimate_type_size("DWORD") == 4
-
-    def test_array(self) -> None:
-        assert _estimate_type_size("char[256]") == 256
-
-    def test_int_array(self) -> None:
-        assert _estimate_type_size("int[10]") == 40
+    @pytest.mark.parametrize(
+        ("type_str", "size"),
+        [
+            ("int", 4),
+            ("char", 1),
+            ("unsigned short", 2),
+            ("double", 8),
+            ("int *", 4),
+            ("DWORD", 4),
+            ("char[256]", 256),
+            ("int[10]", 40),
+        ],
+    )
+    def test_size(self, type_str: str, size: int) -> None:
+        assert _estimate_type_size(type_str) == size
 
     def test_every_dimension_counts(self) -> None:
         # short tbl[2][4] is 16 bytes. The first bracket alone reported 4.

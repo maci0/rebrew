@@ -106,20 +106,18 @@ class TestEstimateDifficulty:
 
 
 class TestSanitizeName:
-    def test_fun_prefix(self) -> None:
-        assert sanitize_name("FUN_10001000") == "func_10001000"
-
-    def test_special_chars_replaced(self) -> None:
-        assert sanitize_name("my-func!name") == "my_func_name"
-
-    def test_leading_digit_prefixed(self) -> None:
-        assert sanitize_name("123abc") == "_123abc"
-
-    def test_all_invalid_becomes_unnamed(self) -> None:
-        assert sanitize_name("!!!") == "unnamed"
-
-    def test_underscore_collapse(self) -> None:
-        assert sanitize_name("a__b") == "a_b"
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("FUN_10001000", "func_10001000"),
+            ("my-func!name", "my_func_name"),
+            ("123abc", "_123abc"),
+            ("!!!", "unnamed"),
+            ("a__b", "a_b"),
+        ],
+    )
+    def test_sanitize_name(self, raw: str, expected: str) -> None:
+        assert sanitize_name(raw) == expected
 
     def test_unicode_nfc_nfd_sanitization(self) -> None:
         # NFC and NFD spellings must yield the exact same sanitized ASCII name,
