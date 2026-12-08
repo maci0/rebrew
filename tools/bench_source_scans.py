@@ -33,6 +33,7 @@ lazy from tools.bench_hotpaths import measure
 # claiming another count timed a different thread budget.
 for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_var] = "1"
+BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
 CASES = (
     "parse_cache",
@@ -278,7 +279,7 @@ def main() -> int:
     parser.add_argument("case", choices=CASES)
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
-    if sys.flags.optimize:
+    if BUILD_MODE != "standard":
         parser.error(
             "refusing to benchmark under -O: asserts are stripped, so figures "
             "cannot stand in for the shipped (standard) interpreter; re-run without -O"
@@ -396,7 +397,7 @@ def main() -> int:
             json.dumps(
                 {
                     "case": args.case,
-                    "build_mode": "optimized" if sys.flags.optimize else "standard",
+                    "build_mode": BUILD_MODE,
                     "python": sys.version,
                     "platform": platform.platform(),
                     "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)",

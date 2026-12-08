@@ -66,7 +66,7 @@ def test_main_refuses_optimized_mode(
 ) -> None:
     # ``-O`` strips asserts, so profiles taken there cannot stand in for
     # the shipped (standard) interpreter; the runner must refuse.
-    monkeypatch.setattr(sys, "flags", sys.flags.__replace__(optimize=1), raising=False)
+    monkeypatch.setattr(scans, "BUILD_MODE", "optimized")
     monkeypatch.setattr(sys, "argv", ["bench", "struct_scan"])
     with pytest.raises(SystemExit) as exc:
         scans.main()
@@ -238,6 +238,43 @@ def test_main_does_not_serialize_inside_timed_runs(
     out = capsys.readouterr().out
     assert json_mod.loads(out)["case"] == "struct_scan"
     assert timed_dumps["n"] == 0, "harness serialization ran inside timed repeats"
+
+
+def test_main_compare_refuses_other_build_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The flat report adapts to the shared validator via runner_sha256 ->
+    # benchmark_sha256 and a workloads map; its build_mode must reach that
+    # validator at the top level, or an optimized baseline compares as a
+    # speedup against a standard run (and vice versa).
+    import hashlib
+    import json as json_mod
+    import platform
+
+    _fp = hashlib.sha256()
+    _fp.update(Path(scans.__file__).read_bytes())
+    _fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
+    baseline = {
+        "case": "struct_scan",
+        "build_mode": "optimized" if scans.BUILD_MODE == "standard" else "standard",
+        "python": sys.version,
+        "platform": platform.platform(),
+        "native_threads": 1,
+        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)",
+        "output_sha256": "0" * 64,
+        "runner_sha256": _fp.hexdigest(),
+        "cpu_seconds": 0.001,
+        "wall_seconds": 0.001,
+        "cpu_samples": [0.001, 0.001, 0.001],
+        "wall_samples": [0.001, 0.001, 0.001],
+    }
+    report = tmp_path / "before.json"
+    report.write_text(json_mod.dumps(baseline))
+    monkeypatch.setattr("sys.argv", ["bench", "struct_scan", "--compare", str(report)])
+    with pytest.raises(SystemExit) as exc:
+        scans.main()
+    assert exc.value.code == 2
+    assert "same build mode" in capsys.readouterr().err
 
 
 def _measure_stub(fn: Any, **kwargs: Any) -> dict[str, Any]:
