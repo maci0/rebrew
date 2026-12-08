@@ -1763,6 +1763,7 @@ class TestCiPins:
             "PYTHONHASHSEED=0",
             "SOURCE_DATE_EPOCH=",
             "BUILD_PATH_PREFIX_MAP=",
+            "unset PYTHONOPTIMIZE",
         ):
             assert knob in step["run"], knob
 

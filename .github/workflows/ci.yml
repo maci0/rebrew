@@ -444,6 +444,7 @@ jobs:
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
           export PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb
           export _TYPER_FORCE_DISABLE_TERMINAL=1
+          unset PYTHONOPTIMIZE
           export BUILD_PATH_PREFIX_MAP="$PWD=."
           uv run --frozen python -m pytest tests/test_platforms.py -v -rP -rs \
             --tb=short --durations=20 \
