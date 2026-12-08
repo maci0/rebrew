@@ -81,7 +81,7 @@ class TestOutputsIdentical:
 
 
 class TestCliArgEdgeCases:
-    def test_cwd_without_value_errors(self, capsys) -> None:
+    def test_cwd_without_value_errors(self, capsys: pytest.CaptureFixture[str]) -> None:
         from tools.check_idempotency import main
 
         assert main(["--cwd"]) == 2
@@ -310,7 +310,7 @@ class TestFixtureProject:
             _clear_sweep_base(base)
         assert (base / "notes.txt").is_file()
 
-    def test_fixture_dir_without_value_errors(self, capsys) -> None:
+    def test_fixture_dir_without_value_errors(self, capsys: pytest.CaptureFixture[str]) -> None:
         from tools.check_idempotency import main
 
         assert main(["--fixture-dir"]) == 2

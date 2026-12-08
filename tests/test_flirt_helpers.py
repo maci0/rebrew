@@ -55,11 +55,11 @@ class TestMatchTextDedup:
         """Overlapping stride windows reporting the same VA yield one match."""
 
         class _M:
-            def __init__(self, names) -> None:
+            def __init__(self, names: list[tuple[str, int, int]]) -> None:
                 self.names = names
 
         class _Matcher:
-            def match(self, data):
+            def match(self, data: bytes) -> list[_M]:
                 return [_M([("printf", 0, 0)])]
 
         from rebrew.library.flirt import match_text

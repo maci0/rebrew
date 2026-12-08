@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 lazy from pathlib import Path
 
 import pytest
@@ -125,7 +126,7 @@ def test_over_the_bound_is_refused() -> None:
 
 
 @given(st.text(max_size=400))
-def test_fuzz_an_accepted_string_is_stable_plain_tokens(text: str) -> None:
+def test_fuzz_an_accepted_string_is_stable_plain_tokens(text: str) -> None:  # type: ignore[misc]
     try:
         out = checked_cflags(text)
     except OpsError:
@@ -138,7 +139,7 @@ def test_a_remote_compile_reports_its_flags_and_execution_in_the_test_result() -
     from rebrew.compiler.compile import CompareResult
     from rebrew.verify.test import build_result_dict_from_compare
 
-    def result(remote: dict[str, object] | None) -> dict[str, object]:
+    def result(remote: dict[str, Any] | None) -> dict[str, Any]:
         cmp = CompareResult(
             matched=True,
             status="EXACT",

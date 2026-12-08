@@ -26,7 +26,8 @@
 				"noPrecisionLoss": "error",
 				"noNonoctalDecimalEscape": "error",
 				"noVoidElementsWithChildren": "error",
-				"noSelfAssign": "error"
+				"noSelfAssign": "error",
+				"useExhaustiveDependencies": "error"
 			},
 			"complexity": {
 				"useOptionalChain": "error",
@@ -58,7 +59,10 @@
 				"useDateNow": "error",
 				"useArrayFind": "error",
 				"useWhile": "error",
-				"useIndexOf": "error"
+				"useIndexOf": "error",
+				"noUselessLoneBlockStatements": "error",
+				"useSimplifiedLogicExpression": "error",
+				"useLiteralKeys": "error"
 			},
 			"style": {
 				"useTemplate": "error",
@@ -86,7 +90,10 @@
 				"useTrimStartEnd": "error",
 				"noParameterAssign": "error",
 				"useArrayLiterals": "error",
-				"useExponentiationOperator": "error"
+				"useExponentiationOperator": "error",
+				"noInferrableTypes": "error",
+				"useExportType": "error",
+				"useShorthandFunctionType": "error"
 			},
 			"suspicious": {
 				"noVar": "error",
@@ -113,7 +120,17 @@
 				"noDuplicateParameters": "error",
 				"noTemplateCurlyInString": "error",
 				"noIrregularWhitespace": "error",
-				"noSelfCompare": "error"
+				"noSelfCompare": "error",
+				"noArrayIndexKey": "error",
+				"noAssignInExpressions": "error",
+				"noAsyncPromiseExecutor": "error",
+				"noMisleadingCharacterClass": "error",
+				"noNonNullAssertedOptionalChain": "error",
+				"noProto": "error",
+				"noRedundantUseStrict": "error",
+				"noShadowRestrictedNames": "error",
+				"noUnsafeDeclarationMerging": "error",
+				"useErrorMessage": "error"
 			},
 			"security": {
 				"noGlobalEval": "error",

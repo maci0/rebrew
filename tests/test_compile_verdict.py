@@ -79,7 +79,7 @@ def _comparison(**changes: Any) -> dict[str, Any]:
     ],
 )
 def test_a_verdict_is_valid_only_when_its_counts_agree_with_its_status(
-    changes: dict[str, Any], valid: bool
+    changes: dict[str, object], valid: bool
 ) -> None:
     assert comparison_verdict_valid(_comparison(**changes), SOURCE, VA, SIZE) is valid
 

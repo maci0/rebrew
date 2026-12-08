@@ -8,6 +8,7 @@ import pytest
 from rebrew.compression import (
     GZIP_PRECOMPRESS_LEVEL,
     ZSTD_PRECOMPRESS_LEVEL,
+    WireEncoding,
     precompress,
 )
 
@@ -16,7 +17,7 @@ _COMPRESSIBLE = b"<html><body>" + b"function_table_entry" * 400 + b"</body></htm
 
 class TestPrecompress:
     @pytest.mark.parametrize("encoding", ["gzip", "zstd"])
-    def test_round_trips_and_shrinks(self, encoding: str) -> None:
+    def test_round_trips_and_shrinks(self, encoding: WireEncoding) -> None:
         compressed = precompress(_COMPRESSIBLE, encoding)
         assert compressed is not None
         assert len(compressed) < len(_COMPRESSIBLE)
@@ -26,7 +27,7 @@ class TestPrecompress:
             assert gzip.decompress(compressed) == _COMPRESSIBLE
 
     @pytest.mark.parametrize("encoding", ["gzip", "zstd"])
-    def test_incompressible_input_yields_none(self, encoding: str) -> None:
+    def test_incompressible_input_yields_none(self, encoding: WireEncoding) -> None:
         # Nothing to gain, so no caller writes or serves a sidecar.
         assert precompress(b"\x00", encoding) is None
 
