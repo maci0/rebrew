@@ -484,6 +484,24 @@ class TestCiPins:
         # Makefile's UV_RUN_MANAGED rationale) while buildinfo records
         # only the version line.
         assert 'uv python install --managed-python "$PYTHON_VERSION"' in steps[install]["run"]
+        # Fail-fast + ambient scrub like every sibling step: the
+        # single-line form got GitHub's `bash -e` only (no pipefail) and
+        # honored a workflow-exported UV_* / PYTHON* / GIT_* knob (an
+        # index override, a shadow UV_PYTHON_INSTALL_DIR) that silently
+        # changed which managed interpreter lands.
+        install_run: str = steps[install]["run"]
+        assert install_run.startswith("set -euo pipefail\n"), install_run[:40]
+        for name in (
+            "PYTHONOPTIMIZE",
+            "GIT_DIR",
+            "UV_CACHE_DIR",
+            "UV_INDEX_URL",
+            "UV_NO_MANAGED_PYTHON",
+            "UV_PYTHON",
+            "UV_PYTHON_INSTALL_DIR",
+            "UV_REQUIRE_HASHES",
+        ):
+            assert f"-u {name}" in install_run, name
 
     def test_uv_env_names_uv_cache_results(self) -> None:
         """setup-uv hit/miss must read in the step log, not only in outputs.
@@ -1773,9 +1791,12 @@ class TestCiPins:
         GitHub's default bash runs ``-e`` only, so a step chaining an
         install and a gate could continue past a failed first command and
         report a gate that never ran; a bare ``set -eu`` also misses a
-        failing pipeline stage (the jq gate in toolchain-sync).
+        failing pipeline stage (the jq gate in toolchain-sync). The
+        composite action's run blocks ride the same default shell, so
+        they are swept too (its Install-the-pinned-Python step was the
+        one single-line exception outside this sweep).
         """
-        for path in (CI_YML, SYNC_YML):
+        for path in (CI_YML, SYNC_YML, UV_ENV_ACTION):
             lines = path.read_text(encoding="utf-8").splitlines()
             for i, line in enumerate(lines):
                 if not re.match(r"^\s*run: \|$", line):
