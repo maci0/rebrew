@@ -532,10 +532,20 @@ def bench_near_diag() -> dict[str, Any]:
     # A verdict-only canned dict timed no classification: pin the exact
     # fields every pair produces (6 bytes, 3 insns, 5 register bytes).
 
+    _near_cfg = {
+        "candidate_blocks": 1,
+        "edge_sim": 100.0,
+        "matched_blocks": 1,
+        "node_sim": 100.0,
+        "overall": 100.0,
+        "target_blocks": 1,
+    }
+
     def _near_ok(r: Any) -> bool:
         cats = r.get("categories") if isinstance(r, dict) else None
         if not isinstance(cats, dict):
             return False
+        frame = r.get("frame") or {}
         return (
             r.get("va") == "0x00001000"
             and r.get("bytes") == 6
@@ -545,12 +555,37 @@ def bench_near_diag() -> dict[str, Any]:
             and (cats.get("match") or {}).get("bytes") == 1
             and (cats.get("structural") or {}).get("bytes") == 0
             and r.get("first_mismatch") is not None
+            and r.get("cfg") == _near_cfg
+            and frame.get("frame_match") is True
+            and bool(r.get("mutations"))
         )
 
     assert all(_near_ok(r) for r in sink), (
         "near_diag timed runs returned wrong classification fields"
     )
-    return {"ops": len(pairs), "output_sha256": _output_sha256([r["verdict"] for r in sink]), **row}
+    # The stored proof must cover the pinned classification, not only the
+    # verdict string: a canned verdict dict with the counts above but no
+    # cfg/frame/mutation work compares equal against the baseline under a
+    # verdict-only hash while timing none of that work.
+    return {
+        "ops": len(pairs),
+        "output_sha256": _output_sha256(
+            [
+                [
+                    r["verdict"],
+                    r["cfg"],
+                    bool(r["frame"]["frame_match"]),
+                    r["mutations"],
+                    r["bytes"],
+                    r["target_insns"],
+                    r["compiled_insns"],
+                    r["categories"],
+                ]
+                for r in sink
+            ]
+        ),
+        **row,
+    }
 
 
 def bench_cfg_blocks() -> dict[str, Any]:
@@ -991,16 +1026,37 @@ def bench_status_aggregation() -> dict[str, Any]:
         # Exact content, not only the total: a fabricated report with
         # total 500 and no aggregation passes ``total == 500`` while
         # timing nothing. Pin every field this fixture decides (500 STUB
-        # functions in 500 files, all covered) on every run, after timing.
+        # functions in 500 files, all covered, 64 bytes each unmatched in
+        # the SERVER module) on every run, after timing: the byte and
+        # module fields are aggregation output of the same weight as the
+        # counts, so leaving them unpinned let a totals-only shortcut
+        # stand in for the aggregation.
+        expected_status = (
+            500,
+            500,
+            500,
+            {"STUB": 500},
+            {"SERVER": {"STUB": 500}},
+            {"STUB": 500 * 64},
+            500 * 64,
+        )
+
+        def _status_pin(report: Any) -> tuple[Any, ...]:
+            return (
+                report.total_functions,
+                report.covered_functions,
+                report.source_files,
+                report.status_counts,
+                report.module_status,
+                report.status_bytes,
+                report.unmatched_bytes,
+            )
+
         assert len(sink) == 6, "every timed run must aggregate the status"
-        assert all(
-            report.total_functions == 500
-            and report.covered_functions == 500
-            and report.source_files == 500
-            and report.status_counts == {"STUB": 500}
-            for report in sink
-        ), "status aggregation returned wrong content on a timed run"
-        return {"ops": 500, "output_sha256": _output_sha256([500, 500, 500, {"STUB": 500}]), **row}
+        assert all(_status_pin(report) == expected_status for report in sink), (
+            "status aggregation returned wrong content on a timed run"
+        )
+        return {"ops": 500, "output_sha256": _output_sha256(list(expected_status)), **row}
 
 
 def bench_compile_cache() -> dict[str, Any]:

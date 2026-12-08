@@ -535,6 +535,34 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="wrong content"):
             bench.bench_status_aggregation()
 
+    def test_status_aggregation_rejects_wrong_byte_fields_on_timed_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A report keeping every pinned count but zeroing the byte/module
+        # aggregation passes a totals-only pin while timing no
+        # aggregation of the byte accounting this bench prices.
+        import copy
+
+        import rebrew.status as status_mod
+
+        orig = status_mod.collect_status
+        calls = {"n": 0}
+
+        def fake(cfg: Any, *args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(cfg, *args, **kwargs)
+            if calls["n"] <= 1:  # warm-up run: real work
+                return result
+            forged = copy.copy(result)
+            forged.module_status = {}
+            forged.status_bytes = {"STUB": 0}
+            forged.unmatched_bytes = 0
+            return forged
+
+        monkeypatch.setattr(status_mod, "collect_status", fake)
+        with pytest.raises(AssertionError, match="wrong content"):
+            bench.bench_status_aggregation()
+
     def test_registry_build_rejects_wrong_entries_on_timed_runs(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1155,6 +1183,34 @@ class TestSinkCountPins:
             "analyze",
             lambda *a, **k: {"verdict": "EFFECTIVE (matches modulo register allocation)"},
         )
+        with pytest.raises(AssertionError, match="wrong classification"):
+            bench.bench_near_diag()
+
+    def test_near_diag_output_hash_covers_cfg_frame_and_mutations(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The pinned counts/verdict stay correct, but cfg similarity,
+        # frame matching and mutation suggestions are forged: the stored
+        # output proof must cover them or a shortcut skipping that work
+        # compares equal to the baseline.
+        import copy
+
+        import rebrew.compare.near_analysis as near_mod
+
+        orig = near_mod.analyze
+        calls = {"n": 0}
+
+        def fake(*a: Any, **k: Any) -> Any:
+            calls["n"] += 1
+            result = copy.deepcopy(orig(*a, **k))
+            if calls["n"] <= 200:  # warm-up pass: real work
+                return result
+            result["cfg"] = dict.fromkeys(result["cfg"], 0)
+            result["frame"]["frame_match"] = False
+            result["mutations"] = []
+            return result
+
+        monkeypatch.setattr(near_mod, "analyze", fake)
         with pytest.raises(AssertionError, match="wrong classification"):
             bench.bench_near_diag()
 
