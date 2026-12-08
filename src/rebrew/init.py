@@ -1510,7 +1510,7 @@ def main(
             )
             cflags = f"{tc.opt_level} /Gd"
 
-    # 1. Render rebrew-project.toml (written after the steps that can fail)
+    # Render rebrew-project.toml (written after the steps that can fail)
     try:
         new_module = target_module_value(None, target_name, f"[targets.{target_name}].module")
     except ConfigError as exc:
@@ -1575,7 +1575,7 @@ def main(
     bin_dir.mkdir(parents=True, exist_ok=True)
     console.print(f"[green]Created bin/{target_name}/[/]")
 
-    # 4. Discovery inventory is written by intake/discover as
+    # Discovery inventory is written by intake/discover as
     # src/<target>/function_structure.json — no functions.txt scaffold.
 
     from rebrew.metadata.data import save_data_metadata

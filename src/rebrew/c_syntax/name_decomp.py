@@ -604,7 +604,7 @@ def _rewrite_expr_node(
 
     kind = node.type
 
-    # 1. ``&((T *)var)[idx]`` or ``&var[idx]``
+    # ``&((T *)var)[idx]`` or ``&var[idx]``
     if kind == "pointer_expression" and node_operator(node, data) == "&":
         inner = unwrap_parens(node.child_by_field_name("argument"))
         if inner is not None and inner.type == "subscript_expression":
@@ -625,7 +625,7 @@ def _rewrite_expr_node(
                 return f"({_elem_type(elem)} *)&{var}->{name}"
         return None
 
-    # 2. ``*(T *)(var + N)`` or ``*(T *)&var[i]`` / ``*(T *)var[i]``
+    # ``*(T *)(var + N)`` or ``*(T *)&var[i]`` / ``*(T *)var[i]``
     if kind == "pointer_expression" and node_operator(node, data) == "*":
         cast_node = unwrap_parens(node.child_by_field_name("argument"))
         if cast_node is None or cast_node.type != "cast_expression":
@@ -677,7 +677,7 @@ def _rewrite_expr_node(
                 return f"{var}->{name}" if cast_w == width else f"*({cast_type} *)&{var}->{name}"
         return None
 
-    # 3. ``((T *)var)[idx]`` or bare ``var[idx]``
+    # ``((T *)var)[idx]`` or bare ``var[idx]``
     if kind == "subscript_expression":
         ci = _parse_cast_index_subscript(node, data)
         if ci is not None:
@@ -697,7 +697,7 @@ def _rewrite_expr_node(
             return f"*({_elem_type(elem)} *)&{var}->{name}"
         return None
 
-    # 4. Bare ``var + N`` (address arithmetic on a known pointer var)
+    # Bare ``var + N`` (address arithmetic on a known pointer var)
     if kind == "binary_expression" and node_operator(node, data) == "+":
         left = unwrap_parens(node.child_by_field_name("left"))
         right = unwrap_parens(node.child_by_field_name("right"))

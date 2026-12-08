@@ -95,7 +95,7 @@ def detect_unmatchable(
     if ignored_symbols and name in ignored_symbols:
         return f"ignored symbol: {name}"
 
-    # 3. Byte-pattern detection (requires binary); every pattern below is x86.
+    # Byte-pattern detection (requires binary); every pattern below is x86.
     arch = cs_arch if cs_arch is not None else capstone.CS_ARCH_X86
     if binary_info is None or arch != capstone.CS_ARCH_X86:
         return None
@@ -104,7 +104,6 @@ def detect_unmatchable(
     if not raw:
         return None
 
-    # 3a. Tiny functions: single ret or int3/nop padding
     if size <= 2:
         if raw[0] == _RET:
             return "single-byte RET stub"
@@ -113,15 +112,13 @@ def detect_unmatchable(
         if raw[0] == _NOP:
             return "NOP padding"
 
-    # 3b. IAT jmp [addr] thunk (6 bytes: FF 25 xx xx xx xx)
     if size <= 8 and len(raw) >= 2 and raw[:2] == _IAT_JMP:
         return "IAT jmp [addr] thunk"
 
-    # 3c. SEH handler manipulating fs:[0] directly (ASM-only patterns)
     if len(raw) >= 6 and raw[:6] == _SEH_FS:
         return "SEH handler (fs:[0] access)"
 
-    # 3d. ASM-origin CRT patterns (via disassembly to avoid false positives in immediates)
+    # Via disassembly, to avoid false positives in immediates
     mode = cs_mode if cs_mode is not None else capstone.CS_MODE_32
     md = capstone_handle(arch, mode)
     # Disassemble only the function's OWN bytes: `raw` is `max(size, 8)` long to

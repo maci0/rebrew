@@ -533,9 +533,8 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
         return [(va, 0, f"fcn.{va:08x}") for va in sorted(nstarts)]
 
     starts: set[int] = set()
-    # 1. the .text base is always a candidate
     starts.add(va_base)
-    # 2. bytes after padding runs (int3 / nop alignment, documented
+    # Bytes after padding runs (int3 / nop alignment, documented
     # multi-byte NOP forms only — never a bare 0x0F, which is a real opcode)
     i = 0
     n = len(raw)
@@ -558,10 +557,9 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
             i = j
         else:
             i += 1
-    # 3. `push ebp; mov ebp, esp` prologue
     for m in _PROLOGUE_RE.finditer(raw):
         starts.add(va_base + m.start())
-    # 4. direct-call targets (e8 rel32) via capstone
+    # Direct-call targets (e8 rel32) via capstone
     text_end = text.va + text.size
     for insn in iter_instructions(info, text.va, text.size):
         target = _call_target_in_text(insn, text.va, text_end)
@@ -860,12 +858,11 @@ def _mz_capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     va_base = h["va_base"]
     starts: set[int] = set()
 
-    # 1. the code region base and the CS:IP entry are always candidates
     starts.add(va_base)
     entry = h["entry_va"]
     if va_base <= entry < va_base + len(raw):
         starts.add(entry)
-    # 2. bytes after padding runs (nop alignment)
+    # Bytes after padding runs (nop alignment)
     i = 0
     n = len(raw)
     while i < n - 1:
@@ -878,10 +875,9 @@ def _mz_capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
             i = j
         else:
             i += 1
-    # 3. `push bp; mov bp,sp` prologue (16-bit cdecl)
     for m in _PROLOGUE_RE.finditer(raw):
         starts.add(va_base + m.start())
-    # 4. direct-call targets (e8 rel16) inside the region
+    # Direct-call targets (e8 rel16) inside the region
     try:
         import capstone
 

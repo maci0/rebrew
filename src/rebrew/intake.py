@@ -869,7 +869,7 @@ def main(
                 console.print(f"  [yellow]note:[/yellow] {note}")
         raise typer.Exit(code=EXIT_OK)
 
-    # 1. init (in-process via the init Typer app) — skipped when the project
+    # init (in-process via the init Typer app) — skipped when the project
     #    already exists so re-running intake is idempotent (re-discovery).
     from rebrew.init import app as init_app
 
@@ -901,7 +901,6 @@ def main(
         _set_target_arch(project, target_name, arch, fmt=fmt)
         notes.append(f"{fmt} {arch} target — target format and arch set from the header")
 
-    # 2. copy the binary
     original_dir = project / "original"
     original_dir.mkdir(exist_ok=True)
     dest = original_dir / bin_filename
@@ -920,10 +919,9 @@ def main(
             msg = f"failed to copy binary: {e}"
             error_exit(msg, json_mode=json_output)
 
-    # 3. symlink the vendored toolchain
     linked = _link_toolchain(project, profile)
 
-    # 4. function inventory via the discoverer plugins
+    # Function inventory via the discoverer plugins
     funcs = _enumerate_functions(dest)
     if not funcs:
         # A project with an empty function inventory is not a successful
@@ -962,11 +960,11 @@ def main(
         encoding="utf-8",
     )
 
-    # 5. document unmatched functions
+    # Document unmatched functions
     documented = classify_all(
         project, src_dir, target_module_name, funcs, family, hint, metadata_dir=metadata_dir
     )
-    # 6. prune auto-stubs orphaned by a changed function list (re-discovery
+    # Prune auto-stubs orphaned by a changed function list (re-discovery
     #    only — a fresh onboarding has nothing stale).
     if project_existed:
         pruned = prune_stale_stubs(
