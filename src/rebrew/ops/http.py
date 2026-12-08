@@ -252,7 +252,7 @@ class OpsServer(ThreadingHTTPServer):
             self._error_count = 0
             self._server_error_count = 0
             self._client_error_count = 0
-            self._latency_ms_total = 0.0
+            self._latency_ns_total = 0
             self._latency_ms_max = 0.0
             self._latency_ms_buckets = [0] * len(LATENCY_BUCKETS_MS)
             self._started_at = ops_binding("time", time).monotonic()
@@ -277,7 +277,7 @@ class OpsServer(ThreadingHTTPServer):
             # plus "/unknown" for paths outside it.  Without it a metric anomaly
             # cannot say which op is slow or failing; the access line names the
             # op but no counter does.
-            self._per_op: dict[str, dict[str, float]] = {}
+            self._per_op: dict[str, dict[str, Any]] = {}
             self._auth_fail_lock = threading.Lock()
             self._auth_fails: dict[str, tuple[int, float]] = {}
             self._idempotency_lock = threading.Lock()
@@ -517,6 +517,11 @@ class OpsServer(ThreadingHTTPServer):
         # the measurement.
         if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
             elapsed_ms = 0.0
+        # Accumulate in integer nanoseconds: a float running sum over a
+        # long-lived server drifts (each add rounds), so the reported
+        # total/mean slowly walk away from the sum of the samples. Integer
+        # ns sums exactly; the snapshot converts back to float ms once.
+        elapsed_ns = int(elapsed_ms * 1_000_000)
         with self._metrics_lock:
             self._request_count += 1
             entry = self._per_op.setdefault(
@@ -525,13 +530,13 @@ class OpsServer(ThreadingHTTPServer):
                     "count": 0.0,
                     "server_errors": 0.0,
                     "client_errors": 0.0,
-                    "latency_ms": 0.0,
+                    "latency_ns": 0,
                     "latency_ms_max": 0.0,
                     "slow_requests": 0.0,
                 },
             )
             entry["count"] += 1
-            entry["latency_ms"] += elapsed_ms
+            entry["latency_ns"] = entry.get("latency_ns", 0) + elapsed_ns
             entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
             slow = elapsed_ms >= SLOW_REQUEST_MS
             if slow:
@@ -544,7 +549,7 @@ class OpsServer(ThreadingHTTPServer):
                 entry["server_errors"] += 1
             elif code >= 400:
                 entry["client_errors"] += 1
-            self._latency_ms_total += elapsed_ms
+            self._latency_ns_total = getattr(self, "_latency_ns_total", 0) + elapsed_ns
             self._latency_ms_max = max(self._latency_ms_max, elapsed_ms)
             for index, bound in enumerate(LATENCY_BUCKETS_MS):
                 if elapsed_ms <= bound:
@@ -659,15 +664,22 @@ class OpsServer(ThreadingHTTPServer):
             uptime = ops_binding("time", time).monotonic() - self._started_at
             if not math.isfinite(uptime) or uptime < 0:
                 uptime = 0.0
+            # Convert the exact integer-ns sum to float ms once, here:
+            # ``getattr`` keeps a bare (test-built) server with only the
+            # legacy float field reporting its value instead of raising.
+            latency_ms_total = getattr(self, "_latency_ns_total", None)
+            if latency_ms_total is None:
+                latency_ms_total = getattr(self, "_latency_ms_total", 0.0) * 1_000_000
+            latency_ms_total /= 1_000_000
             return (
                 {
                     "request_count": self._request_count,
                     "error_count": self._error_count,
                     "server_error_count": self._server_error_count,
                     "client_error_count": self._client_error_count,
-                    "latency_ms_total": self._latency_ms_total,
+                    "latency_ms_total": latency_ms_total,
                     "latency_ms_max": self._latency_ms_max,
-                    "latency_ms_avg": (self._latency_ms_total / self._request_count)
+                    "latency_ms_avg": (latency_ms_total / self._request_count)
                     if self._request_count
                     else 0.0,
                     "in_flight": active,
@@ -680,7 +692,18 @@ class OpsServer(ThreadingHTTPServer):
                     "uptime_seconds": uptime,
                 },
                 list(self._latency_ms_buckets),
-                {op: dict(entry) for op, entry in self._per_op.items()},
+                {
+                    op: {
+                        **entry,
+                        # Exact integer-ns sum converted once; legacy
+                        # entries carrying only float ms keep their value.
+                        "latency_ms": entry.get("latency_ns", entry.get("latency_ms", 0.0))
+                        / 1_000_000
+                        if "latency_ns" in entry
+                        else entry.get("latency_ms", 0.0),
+                    }
+                    for op, entry in self._per_op.items()
+                },
             )
 
 

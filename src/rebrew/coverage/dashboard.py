@@ -1907,17 +1907,19 @@ class _Handler(BaseHTTPRequestHandler):
     #: which is the number that tells the two apart.
     _slow_requests: ClassVar[int] = 0
     _slowest_ms: ClassVar[float] = 0.0
-    #: Sum of handler latency over served requests.  With ``_requests`` it
-    #: gives the mean ``/api/health`` reports beside ``_slowest_ms``: a
-    #: route that degraded moderately on every request moves the mean
-    #: while the worst case stays pinned by the same outlier.
-    _latency_ms_total: ClassVar[float] = 0.0
+    #: Sum of handler latency over served requests, in integer nanoseconds
+    #: (converted to float ms once at snapshot; a float running sum would
+    #: drift over a long-lived server).  With ``_requests`` it gives the
+    #: mean ``/api/health`` reports beside ``_slowest_ms``: a route that
+    #: degraded moderately on every request moves the mean while the
+    #: worst case stays pinned by the same outlier.
+    _latency_ns_total: ClassVar[int] = 0
     #: Non-cumulative latency histogram counts, one per ``LATENCY_BUCKETS_MS`` bound.
     _latency_ms_buckets: ClassVar[list[int]] = [0] * len(LATENCY_BUCKETS_MS)
     #: Per-route counters, bounded by ``_KNOWN_ROUTES`` plus ``/unknown``:
     #: the global mean/slowest cannot say which route degraded, and the
     #: slow-request WARNING names one request but no aggregate does.
-    _per_route: ClassVar[dict[str, dict[str, float]]] = {}
+    _per_route: ClassVar[dict[str, dict[str, Any]]] = {}
 
     @classmethod
     def reset_served_totals(cls) -> None:
@@ -1931,7 +1933,7 @@ class _Handler(BaseHTTPRequestHandler):
             cls._busy_refusals = 0
             cls._slow_requests = 0
             cls._slowest_ms = 0.0
-            cls._latency_ms_total = 0.0
+            cls._latency_ns_total = 0
             cls._latency_ms_buckets = [0] * len(LATENCY_BUCKETS_MS)
             cls._per_route = {}
 
@@ -2391,6 +2393,9 @@ class _Handler(BaseHTTPRequestHandler):
         # latency reads as unmeasured (0.0) like the ops server does.
         if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
             elapsed_ms = 0.0
+        # Integer-ns accumulation, converted once at snapshot: a float
+        # running sum over a long-lived server drifts with every add.
+        elapsed_ns = int(elapsed_ms * 1_000_000)
         status_text = str(code).lstrip("-")
         status = (
             int(status_text)
@@ -2411,7 +2416,7 @@ class _Handler(BaseHTTPRequestHandler):
                 # own outcome rather than lost in the 200s they avoided.
                 type(self)._not_modified += 1
             type(self)._slowest_ms = max(type(self)._slowest_ms, elapsed_ms)
-            type(self)._latency_ms_total += elapsed_ms
+            type(self)._latency_ns_total += elapsed_ns
             for _index, _bound in enumerate(LATENCY_BUCKETS_MS):
                 if elapsed_ms <= _bound:
                     type(self)._latency_ms_buckets[_index] += 1
@@ -2428,13 +2433,13 @@ class _Handler(BaseHTTPRequestHandler):
                     "requests": 0.0,
                     "server_errors": 0.0,
                     "client_errors": 0.0,
-                    "latency_ms_total": 0.0,
+                    "latency_ns_total": 0,
                     "latency_ms_max": 0.0,
                     "slow_requests": 0.0,
                 },
             )
             entry["requests"] += 1
-            entry["latency_ms_total"] += elapsed_ms
+            entry["latency_ns_total"] = entry.get("latency_ns_total", 0) + elapsed_ns
             entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
             if elapsed_ms >= _SLOW_REQUEST_MS:
                 entry["slow_requests"] += 1
@@ -2527,6 +2532,7 @@ def served_totals() -> dict[str, Any]:
     separates a route degraded on every request from one outlier.
     """
     with _Handler._stats_lock:
+        latency_ms_total = _Handler._latency_ns_total / 1_000_000
         totals = {
             "requests": _Handler._requests,
             "server_errors": _Handler._server_errors,
@@ -2536,11 +2542,9 @@ def served_totals() -> dict[str, Any]:
             "busy_refusals": _Handler._busy_refusals,
             "slow_requests": _Handler._slow_requests,
             "slowest_ms": round(_Handler._slowest_ms, 1),
-            "latency_ms_total": round(_Handler._latency_ms_total, 1),
+            "latency_ms_total": round(latency_ms_total, 1),
             "latency_ms_avg": (
-                round(_Handler._latency_ms_total / _Handler._requests, 1)
-                if _Handler._requests
-                else 0.0
+                round(latency_ms_total / _Handler._requests, 1) if _Handler._requests else 0.0
             ),
             "latency_buckets": list(_Handler._latency_ms_buckets),
             "per_route": {
@@ -2548,10 +2552,23 @@ def served_totals() -> dict[str, Any]:
                     "requests": int(entry["requests"]),
                     "server_errors": int(entry["server_errors"]),
                     "client_errors": int(entry["client_errors"]),
-                    "latency_ms_total": round(entry["latency_ms_total"], 1),
+                    "latency_ms_total": round(
+                        entry.get("latency_ns_total", 0) / 1_000_000
+                        if "latency_ns_total" in entry
+                        else entry.get("latency_ms_total", 0.0),
+                        1,
+                    ),
                     "latency_ms_max": round(entry["latency_ms_max"], 1),
                     "latency_ms_avg": (
-                        round(entry["latency_ms_total"] / entry["requests"], 1)
+                        round(
+                            (
+                                entry.get("latency_ns_total", 0) / 1_000_000
+                                if "latency_ns_total" in entry
+                                else entry.get("latency_ms_total", 0.0)
+                            )
+                            / entry["requests"],
+                            1,
+                        )
                         if entry["requests"]
                         else 0.0
                     ),

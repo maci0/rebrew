@@ -7418,7 +7418,7 @@ def test_handler_timeout_is_counted_and_named(
     server._error_count = 0
     server._server_error_count = 0
     server._client_error_count = 0
-    server._latency_ms_total = 0.0
+    server._latency_ns_total = 0
     server._latency_ms_max = 0.0
     server._latency_ms_buckets = [0] * 12
     server._busy_refusals = 0
@@ -9395,6 +9395,23 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
         assert metrics["latency_ms_avg"] == 2.5
         assert metrics["latency_ms_max"] == 10.0
         assert buckets[0] == 4
+    finally:
+        server.server_close()
+
+
+def test_record_request_latency_sum_is_exact_over_many_samples(tmp_path: Path) -> None:
+    """Integer-ns accumulation: 100k tiny latencies sum exactly, no drift."""
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    try:
+        for _ in range(100_000):
+            server.record_request(200, 0.1, "/ping")
+        metrics, _buckets, per_op = server.metrics_snapshot()
+        assert metrics["latency_ms_total"] == 10_000.0
+        assert per_op["/ping"]["latency_ms"] == 10_000.0
     finally:
         server.server_close()
 

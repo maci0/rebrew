@@ -80,6 +80,13 @@ class TestMatchedByteCount:
         assert matched_byte_count(10**400, matched=False, compared_len=10, total=10) == 10
         assert matched_byte_count(True, matched=False, compared_len=100, total=100) == 0
 
+    def test_epsilon_never_credits_phantom_byte_at_huge_length(self) -> None:
+        # At 1e12 compared bytes the relative epsilon alone exceeds one
+        # byte: a 999999999999/1e12 percent reconstructed as full length.
+        total = 10**12
+        pct = ((total - 1) / total) * 100
+        assert matched_byte_count(pct, matched=False, compared_len=total, total=total) == total - 1
+
 
 class TestClassifyCompareResult:
     def test_matched_no_relocs_exact(self) -> None:
