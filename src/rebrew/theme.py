@@ -188,19 +188,22 @@ _CSS_STRING = re.compile(r'("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')')
 _CSS_PUNCT = re.compile(r"\s*([;,{}>])\s*")
 _CSS_COLON = re.compile(r":\s*")
 _CSS_SPACE = re.compile(r"\s+")
+_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 
 
 def squeeze_css(css: str) -> str:
-    """Drop whitespace a browser cannot use from an inlined stylesheet.
+    """Drop comments and whitespace a browser cannot use from an inlined stylesheet.
 
-    The templates keep their spacing for the people editing them; the served
-    copy rides in every page head, so space around ``:;,{}>`` and the last
-    declaration's semicolon are paid per page. Quoted strings pass through
-    untouched (a font name carries its spaces), and the space before a
-    colon is kept: ``div :hover`` targets a hovered descendant, ``div:hover``
-    the div itself, so only the space after a colon may go. Remaining runs
-    collapse to one space, which keeps descendant combinators (``header nav``)
-    and value separators (``padding: .5rem 1rem``) intact.
+    The templates keep their spacing and comments for the people editing
+    them; the served copy rides in every page head, so comments and space
+    around ``:;,{}>`` and the last declaration's semicolon are paid per
+    page. Quoted strings pass through untouched (a font name carries its
+    spaces, and a ``/*`` inside one is content, not a comment), and the
+    space before a colon is kept: ``div :hover`` targets a hovered
+    descendant, ``div:hover`` the div itself, so only the space after a
+    colon may go. Remaining runs collapse to one space, which keeps
+    descendant combinators (``header nav``) and value separators
+    (``padding: .5rem 1rem``) intact.
     """
     squeezed: list[str] = []
     for index, part in enumerate(_CSS_STRING.split(css)):
@@ -208,7 +211,11 @@ def squeeze_css(css: str) -> str:
         if index % 2:
             squeezed.append(part)
             continue
-        squeezed.append(_CSS_COLON.sub(":", _CSS_PUNCT.sub(r"\1", part)).replace(";}", "}"))
+        squeezed.append(
+            _CSS_COMMENT.sub("", _CSS_COLON.sub(":", _CSS_PUNCT.sub(r"\1", part))).replace(
+                ";}", "}"
+            )
+        )
     return _CSS_SPACE.sub(" ", "".join(squeezed)).strip()
 
 

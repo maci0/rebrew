@@ -1284,7 +1284,11 @@ class TestHandle:
 
         _, _, html = dashboard.handle("GET", "/", {})
         assert f'<script src="{APP_JS_URL}" defer fetchpriority="high"></script>' in html
-        assert f"<script>{BOOT_GUARD_JS}</script>" in html
+        # The guard rides the wire copy (comments/indentation stripped);
+        # its CSP hash covers those served bytes.
+        from rebrew.coverage.dashboard_assets import script_for_wire
+
+        assert f"<script>{script_for_wire(BOOT_GUARD_JS)}</script>" in html
         # Deferred scripts run before DOMContentLoaded, so the guard is after
         # the client without a second request on the cold path.
         assert "DOMContentLoaded" in BOOT_GUARD_JS
@@ -2808,7 +2812,9 @@ class TestEncodingNegotiation:
         headers = dict(call.args for call in handler.send_header.call_args_list)
         body = gzip.decompress(handler.wfile.getvalue())
         assert headers["Content-Encoding"] == "gzip"
-        assert BOOT_GUARD_JS.encode() in body
+        from rebrew.coverage.dashboard_assets import script_for_wire
+
+        assert script_for_wire(BOOT_GUARD_JS).encode() in body
 
     @pytest.mark.parametrize("accept", ["gzip", "zstd"])
     def test_entry_assets_fit_initial_congestion_window(
@@ -2909,7 +2915,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12005), ("gzip", None)],
+        [("zstd", 11850), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

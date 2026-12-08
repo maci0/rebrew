@@ -1727,7 +1727,7 @@ APP_JS_WIRE = script_for_wire(APP_JS)
 APP_JS_BYTES = APP_JS_WIRE.encode("utf-8")
 APP_JS_VERSION = hashlib.sha256(APP_JS_BYTES).hexdigest()[:16]
 APP_JS_ETAG = f'"{APP_JS_VERSION}"'
-BOOT_GUARD_JS_BYTES = BOOT_GUARD_JS.encode("utf-8")
+BOOT_GUARD_JS_BYTES = script_for_wire(BOOT_GUARD_JS).encode("utf-8")
 #: ``script-src`` source expression for the inline guard, so the shell keeps a
 #: strict policy while carrying the guard instead of fetching it.
 BOOT_GUARD_HASH = (
@@ -1775,7 +1775,7 @@ INDEX_HTML = inline(INDEX_HTML)
 INDEX_HTML = (
     INDEX_HTML.replace("__APP_JS_URL__", APP_JS_URL)
     .replace("__VIEWS_JS_URL__", VIEWS_JS_URL)
-    .replace("__BOOT_GUARD_JS__", BOOT_GUARD_JS)
+    .replace("__BOOT_GUARD_JS__", script_for_wire(BOOT_GUARD_JS))
     .replace("__FAVICON__", FAVICON_URL)
     .replace("__SOCIAL__", SOCIAL_URL)
     # Browser chrome rides the ink token like the report head and the
