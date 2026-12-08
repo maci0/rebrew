@@ -340,7 +340,10 @@ jobs:
         # an empty run-id downloads the current run's artifacts (none
         # yet, so nothing lands and the report step names the skip).
         # A failed download only loses that balance, so it never fails the job.
+        # The report step below reads this step's outcome: continue-on-error
+        # alone left a failed download reading as a first run in its log.
         if: matrix.python-version == '3.15.2'
+        id: restore-coverage-timings
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -350,6 +353,8 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Report coverage timings restored
         if: matrix.python-version == '3.15.2'
+        env:
+          RESTORE_OUTCOME: ${{ steps.restore-coverage-timings.outcome }}
         run: |
           set -euo pipefail
           # Check every restored record, not just the first find hit:
@@ -378,7 +383,11 @@ jobs:
           else
             echo "SKIPPED-coverage-timings: no previous per-test timings"
             echo "found; shards balanced by byte size alone"
-            echo "(first run, or the upload was lost)"
+            if [ "$RESTORE_OUTCOME" = "failure" ]; then
+              echo "(timings download failed; see the restore step above)"
+            else
+              echo "(first run, or the upload was lost)"
+            fi
           fi
       - name: Run tests under the coverage floor
         # Same suite as `make test`, plus the COV_FLOOR fail-under gate

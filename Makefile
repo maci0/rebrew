@@ -429,6 +429,7 @@ ensure-rust:
 	      major=$$(printf '%s\n' "$$libc_ver" | awk '{print $$2}' | cut -d. -f1); \
 	      minor=$$(printf '%s\n' "$$libc_ver" | awk '{print $$2}' | cut -d. -f2); \
 	      if [ -n "$$major" ] && { [ "$$major" -gt 2 ] 2>/dev/null || { [ "$$major" -eq 2 ] 2>/dev/null && [ -n "$$minor" ] && [ "$$minor" -ge 28 ] 2>/dev/null; }; }; then \
+	        echo "SKIPPED-rust: wheel-qualified host ($$libc_ver); python-flirt installs its prebuilt wheel, so no Rust toolchain is required"; \
 	        exit 0; \
 	      fi; \
 	    fi ;; \
