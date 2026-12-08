@@ -5697,26 +5697,72 @@ class TestBenchBuildModeGate:
     _FIGURE = re.compile(
         r"(bench_(?:hotpaths|perf10_\w+|source_scans)\b|perf\s+(?:stat|record)\b|hyperfine\b|cProfile\b)"
     )
-    _OPTIMIZED_ONLY = re.compile(r"(?:python3?\s+-[OO]\b|PYTHONOPTIMIZE\s*=\s*['\"]?[1-9])")
-    # Named unoptimized uses: commands that only read build/optimize
-    # flags back (asserting the mode), or unset PYTHONOPTIMIZE to pin
-    # standard mode. Measured-figure commands are never on this list.
-    _ALLOWED = (
-        "unset PYTHONOPTIMIZE",
-        "env -u PYTHONOPTIMIZE",
-        "PYTHONOPTIMIZE=0",
+    # Explicit ``-O``/``-OO`` (also bundled, e.g. ``-iO``): a ``-[OO]\b``
+    # shape never matches ``-OO`` (no boundary between the two O's), so
+    # match any short-flag token carrying a capital O. Lowercase ``-o``
+    # (output path) is not the optimize flag and stays unmatched.
+    _EXPLICIT_OPT = re.compile(r"python3?\s+-\S*O\S*(?:\s|$)")
+    _OPT_ASSIGN = re.compile(r"PYTHONOPTIMIZE\s*=\s*['\"]?[1-9]")
+    # Standard-mode pins: unsetting or zeroing PYTHONOPTIMIZE. A pin
+    # excuses an ambient assignment only when it comes after it on the
+    # command (shell assignments apply left to right); it never excuses
+    # an explicit ``-O``, which the interpreter applies regardless.
+    _STANDARD_PIN = re.compile(
+        r"(?:env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b|PYTHONOPTIMIZE\s*=\s*0\b|unset\s+PYTHONOPTIMIZE\b)"
     )
 
     def _offenders(self, path: Path) -> list[str]:
         hits: list[str] = []
+        # Join backslash continuations first: recipes split across
+        # physical lines put the figure and the mode flag on different
+        # lines, which a per-line scan never sees together.
+        joined: list[tuple[int, str]] = []
+        buf = ""
+        start = 1
         for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if not buf:
+                start = lineno
+            buf += line
+            if line.rstrip().endswith("\\"):
+                buf = buf.rstrip()[:-1] + " "
+                continue
+            joined.append((start, buf))
+            buf = ""
+        if buf:
+            joined.append((start, buf))
+        for lineno, line in joined:
             if line.lstrip().startswith("#"):
                 continue
-            if any(allowed in line for allowed in self._ALLOWED):
+            if not self._FIGURE.search(line):
                 continue
-            if self._FIGURE.search(line) and self._OPTIMIZED_ONLY.search(line):
-                hits.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
+            if self._EXPLICIT_OPT.search(line):
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
+            assign = self._OPT_ASSIGN.search(line)
+            if assign is not None:
+                pin = self._STANDARD_PIN.search(line, assign.end())
+                if pin is None:
+                    hits.append(f"{path}:{lineno}: {line.strip()}")
         return hits
+
+    def test_offenders_catch_doubled_and_split_optimized_flags(self, tmp_path: Path) -> None:
+        # Regression pins for shapes the old per-line ``-[OO]\b`` scan
+        # let through: ``-OO``, a flag split onto a continuation line,
+        # and a standard pin followed by an explicit ``-O`` (the pin
+        # does not undo the flag). A standard-pinned recipe and a
+        # commented-out one stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "python3 -OO -m cProfile -o x .venv/bin/rebrew status\n"
+            "python -O \\\n  tools/bench_hotpaths.py --json\n"
+            "env -u PYTHONOPTIMIZE python -O tools/bench_hotpaths.py\n"
+            "PYTHONOPTIMIZE=1 python tools/bench_perf10_matcher.py --json\n"
+            "PYTHONOPTIMIZE=0 hyperfine '.venv/bin/rebrew status'\n"
+            "# python -O tools/bench_hotpaths.py (comment, never runs)\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 4, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
