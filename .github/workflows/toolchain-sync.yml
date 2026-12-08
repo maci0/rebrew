@@ -64,7 +64,8 @@ jobs:
           # `|| true`: check-updates now exits 1 on drift/check-failure/
           # unpinned (the verdict this gate re-checks below); without it
           # set -e would kill the step before the jq gate names offenders.
-          result=$(env -u PYTHONOPTIMIZE uv run --frozen rebrew toolchain check-updates --json || true)
+          result=$(env -u PYTHONOPTIMIZE uv run --frozen --managed-python \
+            --python 3.15.2 rebrew toolchain check-updates --json || true)
           jq . <<< "$result"
           # The statuses a source may report and still pass. Keep in step
           # with rebrew.toolchain_cli's STATUS_* constants:

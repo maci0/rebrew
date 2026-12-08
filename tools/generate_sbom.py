@@ -347,7 +347,7 @@ def _parse_lock(text: str) -> _LockGraph:
             if m and m.group(1) not in hashes:
                 hashes.append(m.group(1))
     flush()
-    components.sort(key=lambda c: (c["name"], c["version"], c.get("bom-ref", "")))
+    components.sort(key=lambda c: (canonicalize(c["name"]), c["version"], c.get("bom-ref", "")))
     return _LockGraph(components, edges)
 
 

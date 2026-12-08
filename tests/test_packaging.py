@@ -1548,6 +1548,22 @@ class TestCycloneDxSbom:
         assert all(c.get("scope") in {"required", "optional", "excluded"} for c in components)
         assert any(c.get("scope") == "required" for c in components)
 
+    def test_components_sorted_by_canonical_name(self) -> None:
+        """Component order must not depend on a lock stanza's name casing.
+
+        PyPI legacy projects spell names with casing (``Django``,
+        ``Zope.interface``); a raw-name sort interleaves them before the
+        lowercase names while PEP 503 canonical order groups them. The
+        BOM must sort by the canonical name so the same lock bytes
+        always emit the same bytes.
+        """
+        from tools.generate_sbom import _project_version, build_bom, canonicalize
+
+        bom = build_bom((ROOT / "uv.lock").read_text(encoding="utf-8"), _project_version())
+        components = bom["components"]
+        keys = [(canonicalize(c["name"]), c["version"], c.get("bom-ref", "")) for c in components]
+        assert keys == sorted(keys), [c["name"] for c in components[:5]]
+
     def test_timestamp_comes_from_source_date_epoch(self) -> None:
         """`make sbom` sets SOURCE_DATE_EPOCH; the BOM must honor it.
 

@@ -5349,7 +5349,7 @@ class TestToolchainSync:
             stub_path = Path(scratch) / "uv"
             stub_path.write_text(
                 "#!/bin/sh\n"
-                "[ \"$*\" = 'run --frozen rebrew toolchain check-updates --json' ] || exit 99\n"
+                "[ \"$*\" = 'run --frozen --managed-python --python 3.15.2 rebrew toolchain check-updates --json' ] || exit 99\n"
                 "printf 'source check invoked\\n' >&2\n"
                 "printf '%s\\n' \"$CHECK_RESULT\"\n",
                 encoding="utf-8",
