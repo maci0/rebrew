@@ -137,6 +137,77 @@ class TestSmartRelocCompareEdgeCases:
         assert matched is False
         assert valid == []
 
+    def test_zero_span_numpy_lanes_match_scalar(self) -> None:
+        """The ``<u4`` zero-dword scan equals a scalar aligned walk, byte for byte.
+
+        ``smart_reloc_compare`` with no relocs nominates aligned zero
+        dwords in *obj* whose target dword is nonzero, then masks those
+        4-byte windows. The existing zero-span tests cover one hit and
+        one unaligned miss in 12/6-byte buffers; a lane drift in the
+        ``flatnonzero(...) * 4`` offsets (stale length, overlapping
+        windows, tail past ``min_len // 4``) would mask wrong bytes on
+        real functions only. Scalar oracle: walk offsets
+        ``range(0, min_len - 3, 4)``, take ``obj == 0`` and
+        ``tgt != 0`` slots, mask them, count marks as matches.
+        """
+        import random
+        import struct
+
+        def _scalar(obj: bytes, tgt: bytes) -> tuple[bool, int, int, list[int], list[int]]:
+            min_len = min(len(obj), len(tgt))
+            max_len = max(len(obj), len(tgt))
+            valid: list[int] = []
+            if min_len >= 4 and b"\x00" * 4 in obj[:min_len]:
+                for i in range(0, min_len - 4 + 1, 4):
+                    if obj[i : i + 4] == b"\x00" * 4 and tgt[i : i + 4] != b"\x00" * 4:
+                        valid.append(i)
+            mask = [False] * min_len
+            for r in valid:
+                for k in range(r, min(r + 4, min_len)):
+                    mask[k] = True
+            count = sum(1 for i in range(min_len) if mask[i] or obj[i] == tgt[i])
+            matched = count == min_len and len(obj) == len(tgt)
+            return matched, count, max_len, valid, []
+
+        rng = random.Random(31)
+        cases: list[tuple[bytes, bytes]] = []
+        # Planted aligned hits at first/middle/last aligned offsets,
+        # a zero dword whose target is also zero (not a reloc), a
+        # target-zero dword at an aligned obj-nonzero slot, and an
+        # unaligned zero run that must not be nominated.
+        for n in (4, 5, 8, 12, 33, 64, 65):
+            obj = bytearray(rng.randrange(256) for _ in range(n))
+            tgt = bytearray(obj)
+            for off in (0, 4, n - n % 4 - 4 if n >= 8 else 0):
+                if 0 <= off + 4 <= n:
+                    obj[off : off + 4] = b"\x00" * 4
+                    tgt[off : off + 4] = struct.pack("<I", (0x11111111 * (off // 4 + 1)) & 0xFFFFFFFF)
+            if n >= 12:
+                obj[4:8] = b"\x00" * 4
+                tgt[4:8] = b"\x00" * 4  # both zero: no mask
+                tgt[8:12] = b"\x00" * 4  # obj nonzero here: no mask
+            if n >= 6:
+                obj[1:5] = b"\x00" * 4
+                tgt[1:5] = b"\x01\x02\x03\x04"  # unaligned: no mask
+            cases.append((bytes(obj), bytes(tgt)))
+        # Unequal lengths: mask/count clamp to the shorter prefix.
+        cases.append((b"\x00" * 8 + b"\x99", b"\x01\x02\x03\x04" * 2))
+        cases.append((b"\x01\x02\x03\x04" * 2, b"\x00" * 8 + b"\x99"))
+        # Random buffers with planted aligned zero dwords.
+        for _ in range(40):
+            n = rng.choice([4, 8, 16, 20, 40, 63])
+            obj = bytearray(rng.randrange(256) for _ in range(n))
+            tgt = bytearray(rng.randrange(256) for _ in range(n))
+            for _slot in range(rng.randrange(4)):
+                if n >= 4:
+                    off = 4 * rng.randrange(n // 4)
+                    obj[off : off + 4] = b"\x00" * 4
+            cases.append((bytes(obj), bytes(tgt)))
+        for obj, tgt in cases:
+            got = smart_reloc_compare(obj, tgt)
+            want = _scalar(obj, tgt)
+            assert got == want, (obj.hex(), tgt.hex())
+
     def test_dir32_addend_matches_symbol_plus_offset(self) -> None:
         """DIR32 with non-zero addend: actual must equal symbol_va + addend."""
         import struct
