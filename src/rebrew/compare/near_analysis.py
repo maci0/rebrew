@@ -373,8 +373,9 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
 
 #: Blocker category → the GA mutation operators most likely to fix it.
 #: Advisory only — the GA still explores the whole operator set; this tells
-#: a human (or an agent) where to start.  Categories in the verdict space
-#: must each have at least one suggestion (enforced by test).
+#: a human (or an agent) where to start.  Every category except ``reloc``
+#: and ``encoding`` (deliberately empty: RELOC-level and compiler-version
+#: artifacts) has at least one suggestion (enforced by test).
 MUTATION_SUGGESTIONS: dict[str, list[str]] = {
     "register": [
         "mut_reorder_register_vars",

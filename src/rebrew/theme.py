@@ -2,40 +2,34 @@
 and the exported call graph.
 
 Plain tool chrome: a sans body stack with mono for addresses, one
-link/focus blue, one 2px radius.
-Deliberately not a component-library palette, and small on purpose: these
-surfaces are read for addresses and bytes, so nothing here competes with the
-data. A role named here is rendered the same way by every surface that uses it,
-so the report and the dashboard read as one tool. Display sizes step at
-1.5625 above the 16px body step (25 / 18.75 / 15px): the title band holds
-``0x`` at mono size one step above the heading it rides in, headings sit a
-step above card values, and name cells carry body size, so no level reads
-as a framework default.
+link/focus blue, one 2px radius. Deliberately not a component-library
+palette, and small on purpose: these surfaces are read for addresses and
+bytes, so nothing here competes with the data. A role named here renders
+the same way on every surface that uses it, so the report, dashboard and
+call graph read as one tool. Display sizes step at 1.5625 above the 16px
+body step (25 / 18.75 / 15px): the title band holds ``0x`` at mono size
+one step above the heading it rides in, headings sit a step above card
+values, and name cells carry body size, so no level reads as a framework
+default. ``ink`` on ``surface`` is the title band both HTML surfaces open
+with (the report's ``header``, the dashboard's heading, same padding).
 
-The chrome keeps its warm neutrals. Status marks follow the approved
-Relumea palette in ``LIGHT``; terminal roles use
-``TERMINAL``. Related green shades retain explicit status labels,
-and links stay underlined. ``tests/test_theme.py`` holds every text pair to 4.5:1
-and every border and focus pair to 3:1 against the resting, hover and pressed
-backgrounds. It also checks the shared palette and neutral ladder.
-
-``ink`` on ``surface`` is also the title band both HTML surfaces open with: the
-report's ``header`` and the dashboard's heading, on the same padding, so the
-dashboard and a report read as one tool opened side by side.
-
-Status marks are ``status_style.STATUS_HEX``, the same values
-the call graph uses, and are not repeated here; the graph's node stroke, label
-colour, label font and edge colour read the ``ink``, ``surface``, ``mono`` and
-``line`` tokens here instead of their own literals, so a graph exported beside
-its report is painted the same chrome. Mermaid has no stylesheet to inherit
-from, so the graph carries these values in an init directive and Graphviz takes
-them as graph attributes (``depgraph.render_mermaid`` / ``render_dot``).
+Status marks follow the approved Relumea palette in ``LIGHT`` (terminal
+roles: ``TERMINAL``); related green shades retain explicit status labels,
+and links stay underlined. ``tests/test_theme.py`` holds every text pair
+to 4.5:1 and every border/focus pair to 3:1 against the resting, hover
+and pressed backgrounds, and checks the shared palette and neutral
+ladder. Marks are ``status_style.STATUS_HEX`` — the call graph's values,
+not repeated here; its node stroke, label colour/font and edge colour
+read the ``ink``, ``surface``, ``mono`` and ``line`` tokens instead of
+their own literals. Mermaid has no stylesheet to inherit from, so the
+graph carries these values in an init directive; Graphviz takes them as
+graph attributes (``depgraph.render_mermaid`` / ``render_dot``).
 
 Both stylesheets write ``var(--rb-<name>)`` and pass the result through
 :func:`inline`, so a surface ships one self-contained file. Resolving here
-rather than shipping a ``:root`` block keeps the dashboard shell inside its
-congestion-window budget (``tests/test_dashboard.py``), and the dashboard and
-the report then cannot drift apart.
+rather than shipping a ``:root`` block keeps the dashboard shell inside
+its congestion-window budget (``tests/test_dashboard.py``), and keeps the
+dashboard and report from drifting apart.
 """
 
 import re
