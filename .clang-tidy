@@ -36,9 +36,14 @@
 # cppcoreguidelines pro-type/bounds tail, hicpp-*, google-readability-* and
 # readability-identifier-naming verified zero-finding with
 # clang-tidy --checks=<check> on this file (2026-12).
-# - clang-analyzer-security.insecureAPI.*: snprintf/memcpy/fprintf are the
-#   bounded idiom here (sizes are sizeof buffers / checked returns);
-#   the analyzer's C11 _s replacements do not exist on glibc/Linux.
+# - clang-analyzer-security.insecureAPI.* stays off as a family:
+#   snprintf/memcpy/fprintf are the bounded idiom here (sizes are sizeof
+#   buffers / checked returns); the analyzer's C11 _s replacements do not
+#   exist on glibc/Linux. insecureAPI.gets is re-enabled below (verified
+#   zero-finding: no gets call site on this file), so a future unbounded
+#   gets fails the gate; the remaining sub-checks stay off — strcat is
+#   length-checked before every call and sprintf unused (snprintf is
+#   the idiom), idioms the analyzer cannot see.
 # readability-function-size, hicpp-vararg/-no-malloc, google-runtime-int,
 # linuxkernel-must-check-errs, llvm-else-after-return and
 # clang-analyzer-security.insecureAPI.UncheckedReturn verified
@@ -139,7 +144,8 @@ Checks: >
   google-runtime-int,
   linuxkernel-must-check-errs,
   llvm-else-after-return,
-  clang-analyzer-security.insecureAPI.UncheckedReturn
+  clang-analyzer-security.insecureAPI.UncheckedReturn,
+  clang-analyzer-security.insecureAPI.gets
 WarningsAsErrors: '*'
 # The gate derives its file set from `find src -name '*.c'` (Makefile), so a
 # second shipped .c must be analysed too: filter on the src/ tree, not on
