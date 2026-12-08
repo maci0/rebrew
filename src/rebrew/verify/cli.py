@@ -3231,26 +3231,30 @@ def run_verification(
     batch_dirs: list[Path] = []
     try:
         from rebrew.compiler.compile import precompile_batch
-        from rebrew.compiler.overrides import resolve_compile_overrides_cached
+        from rebrew.compiler.overrides import (
+            batch_override_scope,
+            resolve_compile_overrides_cached,
+        )
         from rebrew.verify.hash import comparison_inputs
 
-        for entry in entries_to_verify:
-            source = contained_path(source_roots(cfg), entry.filepath)
-            if source is None:
-                continue
-            toolchain, flags = resolve_compile_overrides_cached(
-                cfg, source.parent, entry.toolchain, entry.cflags, entry.module
-            )
-            entry.comparison_inputs = comparison_inputs(
-                cfg,
-                source,
-                b"",
-                toolchain=toolchain,
-                cflags=flags,
-                module=entry.module,
-                va=entry.va,
-                context_hash=context.sha256 if context is not None else "",
-            )
+        with batch_override_scope():
+            for entry in entries_to_verify:
+                source = contained_path(source_roots(cfg), entry.filepath)
+                if source is None:
+                    continue
+                toolchain, flags = resolve_compile_overrides_cached(
+                    cfg, source.parent, entry.toolchain, entry.cflags, entry.module
+                )
+                entry.comparison_inputs = comparison_inputs(
+                    cfg,
+                    source,
+                    b"",
+                    toolchain=toolchain,
+                    cflags=flags,
+                    module=entry.module,
+                    va=entry.va,
+                    context_hash=context.sha256 if context is not None else "",
+                )
 
         _batch_objs = precompile_batch(
             cfg,

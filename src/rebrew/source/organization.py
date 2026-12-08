@@ -263,67 +263,74 @@ def review_organization(
                 function_entries=function_entries,
             )
         )
-        for source in ordered_active:
-            annotations = bindings_by_source.get(source, [])
-            settings = set()
-            bound_names = set()
-            for ann in annotations:
-                if ann.kind not in FUNCTION_KINDS:
-                    continue
-                candidate_ids = {
-                    name if shared else f"{source.relative_to(root).as_posix()}::{name}"
-                    for name in {ann.name, c_name_from_symbol(ann.symbol)}
-                } & set(by_file[source])
-                identifier = next(iter(candidate_ids)) if len(candidate_ids) == 1 else ""
-                if not identifier:
+        from rebrew.compiler.overrides import batch_override_scope
+
+        with batch_override_scope():
+            for source in ordered_active:
+                annotations = bindings_by_source.get(source, [])
+                settings = set()
+                bound_names = set()
+                for ann in annotations:
+                    if ann.kind not in FUNCTION_KINDS:
+                        continue
+                    candidate_ids = {
+                        name if shared else f"{source.relative_to(root).as_posix()}::{name}"
+                        for name in {ann.name, c_name_from_symbol(ann.symbol)}
+                    } & set(by_file[source])
+                    identifier = next(iter(candidate_ids)) if len(candidate_ids) == 1 else ""
+                    if not identifier:
+                        unknown.append(
+                            {
+                                "target": cfg.target_name,
+                                "file": str(source),
+                                "name": ann.name,
+                                "reason": "binding has no bounded selected definition",
+                            }
+                        )
+                        continue
+                    bound_names.add(identifier)
+                    native_order.append((ann.va, identifier))
+                    definitions[identifier]["bindings"].append(
+                        {
+                            "target": cfg.target_name,
+                            "module": ann.module,
+                            "va": ann.va,
+                            "symbol": ann.symbol,
+                        }
+                    )
+                    settings.add(
+                        resolve_compile_overrides_cached(
+                            cfg,
+                            source.parent,
+                            ann.toolchain or None,
+                            ann.cflags or None,
+                            ann.module,
+                        )
+                    )
+                for identifier in sorted(set(by_file[source]) - bound_names):
                     unknown.append(
                         {
                             "target": cfg.target_name,
-                            "file": str(source),
-                            "name": ann.name,
-                            "reason": "binding has no bounded selected definition",
+                            "definition": identifier,
+                            "reason": "definition has no native binding; retain original TU context",
                         }
                     )
-                    continue
-                bound_names.add(identifier)
-                native_order.append((ann.va, identifier))
-                definitions[identifier]["bindings"].append(
+                if not settings:
+                    settings.add(
+                        resolve_compile_overrides_cached(
+                            cfg, source.parent, None, None, target_module(cfg)
+                        )
+                    )
+                flags.append(
                     {
-                        "target": cfg.target_name,
-                        "module": ann.module,
-                        "va": ann.va,
-                        "symbol": ann.symbol,
+                        "source": str(source),
+                        "settings": [
+                            {"toolchain": toolchain, "cflags": cflags}
+                            for toolchain, cflags in sorted(settings, key=str)
+                        ],
+                        "includes": sorted(str(p) for p in includes_by_source.get(source, ())),
                     }
                 )
-                settings.add(
-                    resolve_compile_overrides_cached(
-                        cfg, source.parent, ann.toolchain or None, ann.cflags or None, ann.module
-                    )
-                )
-            for identifier in sorted(set(by_file[source]) - bound_names):
-                unknown.append(
-                    {
-                        "target": cfg.target_name,
-                        "definition": identifier,
-                        "reason": "definition has no native binding; retain original TU context",
-                    }
-                )
-            if not settings:
-                settings.add(
-                    resolve_compile_overrides_cached(
-                        cfg, source.parent, None, None, target_module(cfg)
-                    )
-                )
-            flags.append(
-                {
-                    "source": str(source),
-                    "settings": [
-                        {"toolchain": toolchain, "cflags": cflags}
-                        for toolchain, cflags in sorted(settings, key=str)
-                    ],
-                    "includes": sorted(str(p) for p in includes_by_source.get(source, ())),
-                }
-            )
         if (
             destination is not None
             and len(
