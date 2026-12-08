@@ -59,6 +59,45 @@ class TestXtensa:
         rec = CoffRelocRecord(0, 1, "", "elf-xtensa", 7, 0)
         assert apply_coff_relocations(b"\0" * 4, [rec], lambda _: None, section_va=0) == b"\7\0\0\0"
 
+    def test_xtensa_match_count_matches_scalar_at_large_and_edges(self) -> None:
+        """The NumPy count in the xtensa branch equals the scalar count.
+
+        ``smart_reloc_compare``'s xtensa fast path counts matching bytes
+        with NumPy lanes over ``min(len(resolved), len(target))``; the
+        existing xtensa tests assert only the matched bool on 4-byte
+        inputs, so a lane drift (count past the common prefix, a dropped
+        tail) would misreport ``match_count`` on large objects while the
+        bool still reads right.  Oracle: scalar sum over the resolved
+        bytes from ``apply_coff_relocations``.  Covers a multi-chunk
+        object, a one-byte diff at the last lane, and the empty-common
+        short batch.
+        """
+        import random
+
+        rec = CoffRelocRecord(0, 1, "global", "elf-xtensa", 7)
+        args = {"section_va": 0, "name_to_va": {"global": 0}}
+        rng = random.Random(5)
+        for size in (4, 5000, 20000):
+            obj = bytes(rng.randrange(256) for _ in range(size))
+            resolved = apply_coff_relocations(obj, [rec], lambda _: 0, section_va=0)
+            target = bytearray(resolved)
+            target[-1] ^= 0xFF
+            target[0] ^= 0xFF
+            matched, count, total, valid, invalid = smart_reloc_compare(
+                obj, bytes(target), [rec], **args
+            )
+            want = sum(1 for a, b in zip(resolved, bytes(target), strict=False) if a == b)
+            assert not matched
+            assert count == want, size
+            assert total == size
+            assert valid == invalid == []
+            # Identical resolved bytes: every lane matches.
+            matched, count, total, _, _ = smart_reloc_compare(obj, resolved, [rec], **args)
+            assert matched and count == total == size
+        # Empty common prefix: count is 0, total is the longer side.
+        matched, count, total, _, _ = smart_reloc_compare(b"\0" * 4, b"", [rec], **args)
+        assert not matched and count == 0 and total == 4
+
     @pytest.mark.parametrize(
         ("kind", "raw", "dest"),
         [
