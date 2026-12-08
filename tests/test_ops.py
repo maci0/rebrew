@@ -308,10 +308,15 @@ def test_lone_surrogate_request_is_refused_at_the_door() -> None:
     assert refusal["detail"] == "request JSON carries a lone surrogate"
     assert refusal["status"] == 400
 
-    # A paired surrogate escape (astral character) stays accepted input.
+    # A paired surrogate escape (astral character) stays accepted input: it
+    # gets past the surrogate gate (this body then fails field validation,
+    # which names the unknown field instead).  ``status != 400 or ...`` would
+    # also pass a 400 refusing the astral character itself, as long as the
+    # wording differed.
     ok = b'{"project_dir": "x\\ud83d\\ude00"}'
     status, _reply = dispatch(WorkerConfig(), "rebrew.fingerprint", ok)
-    assert status != 400 or b"lone surrogate" not in _reply
+    assert status == 400
+    assert json.loads(_reply)["detail"] == "request has unknown fields: project_dir"
 
 
 def _worker_dirs(root: Path) -> tuple[Path, Path]:

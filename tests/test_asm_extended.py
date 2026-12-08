@@ -403,7 +403,10 @@ class TestBatchExtractNasm:
         # not an empty/truncated placeholder a broken extractor could leave.
         text = out_file.read_text(encoding="utf-8")
         assert "bits 32" in text
-        assert "push ebp" in text or "push    ebp" in text
+        # ``push ebp`` alone would pass with every remaining instruction
+        # missing; the file must carry the whole extracted function.
+        for mnemonic in ("push ebp", "sub esp", "mov eax", "leave", "ret"):
+            assert mnemonic in text, mnemonic
 
     def test_batch_skips_stubs_only_filter(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

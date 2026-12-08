@@ -236,7 +236,30 @@ class TestDisassembleBytesExecution:
         assert isinstance(text, str)
         assert f"org 0x{va:08x}" in text.lower()
         if code:
-            assert code.hex() in text.lower() or code[:1].hex() in text.lower()
+            # Instructions are annotated with their bytes (`; VA  hex`) and a
+            # trailing undecodable tail becomes ``db 0x.., ..`` lines, so every
+            # input byte appears in the listing in order.  Rebuild it and
+            # require equality: a listing truncated after byte 0 passes a
+            # first-byte substring check but fails here.
+            listed: list[int] = []
+            for line in text.lower().splitlines():
+                body = line.split(";", 1)[0].strip()
+                if body.startswith("db "):
+                    listed.extend(
+                        int(tok.removeprefix("0x"), 16)
+                        for tok in body[3:].replace(",", " ").split()
+                    )
+                    continue
+                comment = line.rpartition(";")[2].strip()
+                parts = comment.split()
+                if (
+                    len(parts) == 2
+                    and all(ch in "0123456789abcdef" for ch in parts[0])
+                    and len(parts[1]) % 2 == 0
+                    and all(ch in "0123456789abcdef" for ch in parts[1])
+                ):
+                    listed.extend(bytes.fromhex(parts[1]))
+            assert bytes(listed) == code, text
 
     @given(st.binary(max_size=128), st.integers(min_value=0, max_value=0xFFFFFFFF))
     @settings(max_examples=100, deadline=None)
