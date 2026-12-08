@@ -55,6 +55,8 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
+_READ_ERRORS = (OSError, ValueError, KeyError, TypeError, RebrewError)
+
 
 class ProjectCoverageError(RebrewError):
     """Project inputs cannot produce a coherent coverage view."""
@@ -204,7 +206,7 @@ def _configs(root: Path) -> tuple[dict[str, ProjectConfig], dict[str, str]]:
     for target in targets:
         try:
             configs[target] = load_config(root, target=target)
-        except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
+        except _READ_ERRORS as exc:
             failures[target] = str(exc)
             log.warning("coverage_project: target %s failed to load config: %s", target, exc)
     return configs, failures
@@ -327,7 +329,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                 state.failures = failures
                 state.refused = set()
                 state.view = None
-        except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
+        except _READ_ERRORS as exc:
             state.config_key = (0, 0, 0, 0)
             raise ProjectCoverageError(f"{root}: cannot read project coverage: {exc}") from exc
         changed = state.view is None
@@ -352,7 +354,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                     failures.pop(target, None)
                     refused.discard(target)
                     changed = True
-                except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
+                except _READ_ERRORS as exc:
                     is_new_failure = target in state.targets or failures.get(target) != str(exc)
                     if is_new_failure:
                         changed = True
@@ -378,7 +380,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                         if item.fingerprint == _inputs(state.configs[target], final_scans):
                             continue
                         reason = f"{target}: inputs changed while project coverage was being read"
-                    except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
+                    except _READ_ERRORS as exc:
                         reason = str(exc)
                     if target not in failures or failures[target] != reason:
                         log.warning("coverage_project: target %s failed: %s", target, reason)
