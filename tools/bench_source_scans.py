@@ -193,7 +193,16 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
         (root / "local.h").write_text("int provider;\n", encoding="utf-8")
         source = '#include "local.h"\nint table[] = {' + ",".join(map(str, range(5000))) + "};\n"
         variants = [f"/* {i} */\n" + source for i in range(5)]
-        return lambda: [rebase_includes(s, root, root / "out") for s in variants]
+
+        def run_include() -> Any:
+            # Cold claim travels with the workload, as in struct_scan:
+            # rebase_includes parses via parse_c_source, which memoizes
+            # per source text, so a direct repeat without main()'s reset
+            # times memo hits, not the include scan.
+            c_parser.clear_parse_caches()
+            return [rebase_includes(s, root, root / "out") for s in variants]
+
+        return run_include
     if case == "struct_scan":
         from rebrew.c_syntax.type_metadata import struct_definition_names
 

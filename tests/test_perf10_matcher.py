@@ -164,11 +164,9 @@ class TestScoreMatrixParity:
 
         agreement = similarity._count_agreement
 
-        def measured(
-            left: np.ndarray, right: np.ndarray, *, ub: Any = None, ib: Any = None
-        ) -> np.ndarray:
+        def measured(left: np.ndarray, right: np.ndarray) -> np.ndarray:
             assert left.size * right.size <= 131_072
-            return agreement(left, right, ub=ub, ib=ib)
+            return agreement(left, right)
 
         monkeypatch.setattr(similarity, "_count_agreement", measured)
         sigs = [

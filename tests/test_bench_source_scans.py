@@ -122,6 +122,7 @@ def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
         "variable_lines",
         "asm_tokens",
         "pointer_names",
+        "include_scan",
     ],
 )
 def test_memoized_workloads_clear_parse_caches_themselves(tmp_path: Path, case: str) -> None:
