@@ -380,6 +380,27 @@ def main() -> int:
             raise RuntimeError(
                 f"{args.case}: non-positive CPU median ({cpu_median!r}); refusing to report a rate"
             )
+        # The flat row is also a future baseline: a short, unpaired or
+        # unrecomputable current row would verdict ``inconclusive`` (exit 0)
+        # over a real regression here and be refused whole as a baseline
+        # later. Refuse it now, mirroring validate_compare_baseline and the
+        # perf10 runners' current-row checks.
+        from tools.bench_hotpaths import validate_current_rows
+
+        try:
+            validate_current_rows(
+                {args.case: timing},
+                rows={
+                    args.case: (
+                        timing["cpu_seconds"],
+                        timing["cpu_samples"],
+                        timing["wall_seconds"],
+                        timing["wall_samples"],
+                    )
+                },
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
         profile = cProfile.Profile()
         profiled = profile.runcall(run)
         # The profiled run shares this report's output hash: a workload

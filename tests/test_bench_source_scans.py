@@ -231,8 +231,8 @@ def test_main_does_not_serialize_inside_timed_runs(
         return {
             "cpu_seconds": 0.001,
             "wall_seconds": 0.001,
-            "cpu_samples": [0.001],
-            "wall_samples": [0.001],
+            "cpu_samples": [0.001, 0.001, 0.001],
+            "wall_samples": [0.001, 0.001, 0.001],
         }
 
     monkeypatch.setattr(json_mod, "dumps", spy_dumps)
@@ -341,6 +341,61 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     assert _st.median(tight_new) == 2.0
 
 
+def test_main_refuses_current_row_with_too_few_samples(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A 1-sample median recomputes but carries no spread: accepting it
+    # printed a rate over noise and saved a baseline validate_compare_baseline
+    # refuses whole. Mirrors the perf10 runners' current-row refusal.
+    def short_measure(fn: Any, **kwargs: Any) -> dict[str, Any]:
+        fn()
+        for _ in range(kwargs.get("repeat", 9)):
+            reset = kwargs.get("reset")
+            if reset is not None:
+                reset()
+            fn()
+        return {
+            "cpu_seconds": 0.001,
+            "wall_seconds": 0.001,
+            "cpu_samples": [0.001],
+            "wall_samples": [0.001],
+        }
+
+    monkeypatch.setattr(scans, "measure", short_measure)
+    monkeypatch.setattr("sys.argv", ["bench", "struct_scan"])
+    with pytest.raises(SystemExit) as exc:
+        scans.main()
+    assert exc.value.code == 2
+    assert "too few samples" in capsys.readouterr().err
+
+
+def test_main_refuses_current_row_with_unrecomputable_median(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Samples disagreeing with the stored median verdict on a figure no
+    # sample supports; refuse the current row before any rate prints.
+    def lying_measure(fn: Any, **kwargs: Any) -> dict[str, Any]:
+        fn()
+        for _ in range(kwargs.get("repeat", 9)):
+            reset = kwargs.get("reset")
+            if reset is not None:
+                reset()
+            fn()
+        return {
+            "cpu_seconds": 0.001,
+            "wall_seconds": 0.001,
+            "cpu_samples": [0.001, 0.002, 0.003],
+            "wall_samples": [0.001, 0.001, 0.001],
+        }
+
+    monkeypatch.setattr(scans, "measure", lying_measure)
+    monkeypatch.setattr("sys.argv", ["bench", "struct_scan"])
+    with pytest.raises(SystemExit) as exc:
+        scans.main()
+    assert exc.value.code == 2
+    assert "do not recompute its median" in capsys.readouterr().err
+
+
 def _measure_stub(fn: Any, **kwargs: Any) -> dict[str, Any]:
     fn()
     for _ in range(kwargs.get("repeat", 9)):
@@ -351,6 +406,6 @@ def _measure_stub(fn: Any, **kwargs: Any) -> dict[str, Any]:
     return {
         "cpu_seconds": 0.001,
         "wall_seconds": 0.001,
-        "cpu_samples": [0.001],
-        "wall_samples": [0.001],
+        "cpu_samples": [0.001, 0.001, 0.001],
+        "wall_samples": [0.001, 0.001, 0.001],
     }
