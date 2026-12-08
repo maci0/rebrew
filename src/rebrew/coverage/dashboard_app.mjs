@@ -11,15 +11,17 @@ const $ = (id) => document.getElementById(id);
 // keeps the last summary's statuses so the chunk can paint them on arrival.
 let targets = [];
 let searchTimer = null;
-let globalsSearchTimer = null;
-let historySearchTimer = null;
+// The lazy views chunk owns these timers and the view controller (it is
+// their only reassigner); the core reads them through this holder so the
+// bindings stay single-assignment in the core.
+const lz = { globalsSearchTimer: null, historySearchTimer: null, viewController: null };
 let functionsSeq = 0;
 let summarySeq = 0;
+// biome-ignore lint/correctness/noUnusedVariables: viewSeq is bumped by the lazy views chunk
 let viewSeq = 0;
 let initSeq = 0;
 let functionsController = null;
 let summaryController = null;
-let viewController = null;
 let loadedCount = 0;
 let loadedGlobalsCount = 0;
 let loadedHistoryCount = 0;
@@ -360,8 +362,9 @@ function resetHistoryPaging() {
   loadedHistoryCount = 0;
   retryHistoryAppend = false;
 }
+const STATUS_MARK_RE = /^[A-Z][A-Z0-9_]*$/;
 function statusMark(s) {
-  return /^[A-Z][A-Z0-9_]*$/.test(s || "") ? "st s-" + s : "";
+  return STATUS_MARK_RE.test(s || "") ? "st s-" + s : "";
 }
 function statusCell(s) {
   const mark = statusMark(s);
@@ -662,12 +665,12 @@ function setView(name) {
   // cancel the old one here rather than relying on the next loader to abort it.
   if (name !== currentView) {
     viewSeq++;
-    if (viewController) viewController.abort();
+    if (lz.viewController) lz.viewController.abort();
   }
   currentView = name;
   if (currentView !== "functions") clearTimeout(searchTimer);
-  if (currentView !== "globals") clearTimeout(globalsSearchTimer);
-  if (currentView !== "history") clearTimeout(historySearchTimer);
+  if (currentView !== "globals") clearTimeout(lz.globalsSearchTimer);
+  if (currentView !== "history") clearTimeout(lz.historySearchTimer);
   setLoadError("view", "");
   syncViewChrome();
   loadCurrentView(false);
@@ -694,8 +697,8 @@ function bindControls() {
     resetHistoryPaging();
     updateFilterActions();
     clearTimeout(searchTimer);
-    clearTimeout(globalsSearchTimer);
-    clearTimeout(historySearchTimer);
+    clearTimeout(lz.globalsSearchTimer);
+    clearTimeout(lz.historySearchTimer);
     void Promise.all([loadSummary(), (async () => {
       if (currentView === "functions") await loadFunctions();
       else await loadCurrentView(true);
@@ -725,7 +728,7 @@ function bindControls() {
   $("clear-filters").onclick = () => {
     if (currentView === "globals") {
       $("gq").value = "";
-      clearTimeout(globalsSearchTimer);
+      clearTimeout(lz.globalsSearchTimer);
       resetGlobalsPaging();
       loadGlobalsWhenReady();
       updateFilterActions();
@@ -734,7 +737,7 @@ function bindControls() {
     }
     if (currentView === "history") {
       $("hq").value = "";
-      clearTimeout(historySearchTimer);
+      clearTimeout(lz.historySearchTimer);
       resetHistoryPaging();
       loadHistoryWhenReady();
       updateFilterActions();
@@ -899,10 +902,10 @@ async function init() {
   viewSeq++;
   if (functionsController) functionsController.abort();
   if (summaryController) summaryController.abort();
-  if (viewController) viewController.abort();
+  if (lz.viewController) lz.viewController.abort();
   clearTimeout(searchTimer);
-  clearTimeout(globalsSearchTimer);
-  clearTimeout(historySearchTimer);
+  clearTimeout(lz.globalsSearchTimer);
+  clearTimeout(lz.historySearchTimer);
   let boot;
   try {
     boot = await get("/api/bootstrap");

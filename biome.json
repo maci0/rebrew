@@ -238,8 +238,6 @@
 					"esc",
 					"filtersActive",
 					"get",
-					"globalsSearchTimer",
-					"historySearchTimer",
 					"loadGlobals",
 					"loadGlobalsWhenReady",
 					"loadHistory",
@@ -254,12 +252,12 @@
 					"restoreFocus",
 					"retryGlobalsAppend",
 					"retryHistoryAppend",
+					"lz",
 					"setListPageMessage",
 					"setLoadError",
 					"statusCell",
 					"syncError",
 					"updateFilterActions",
-					"viewController",
 					"viewLoaded",
 					"viewSeq",
 					"whileBusy"
@@ -268,7 +266,7 @@
 			"linter": {
 				"rules": {
 					"correctness": {
-						"noUnusedVariables": "off"
+						"noUnusedVariables": "error"
 					},
 					"complexity": {
 						"useOptionalChain": "off",
@@ -280,7 +278,7 @@
 					},
 					"style": {
 						"useTemplate": "off",
-						"useConst": "off",
+						"useConst": "error",
 						"useDestructuring": "error",
 						"useDomQuerySelector": "off",
 						"useExplicitLengthCheck": "off",
@@ -296,7 +294,7 @@
 						"useBlockStatements": "off"
 					},
 					"suspicious": {
-						"noEmptyBlockStatements": "off",
+						"noEmptyBlockStatements": "error",
 						"noMisplacedAssertion": "error",
 						"useIterableCallbackReturn": "error",
 						"useAwait": "error",
@@ -306,7 +304,7 @@
 					},
 					"performance": {
 						"noAwaitInLoops": "off",
-						"useTopLevelRegex": "off"
+						"useTopLevelRegex": "error"
 					},
 					"security": {
 						"noSecrets": "off"

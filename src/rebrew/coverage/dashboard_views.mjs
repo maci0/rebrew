@@ -39,20 +39,20 @@ const LAZY_TABLES = {
 // reaches them before the chunk lands.
 function scheduleHistorySearch() {
   viewLoaded.history = false;
-  if (viewController) viewController.abort();
-  clearTimeout(historySearchTimer);
+  if (lz.viewController) lz.viewController.abort();
+  clearTimeout(lz.historySearchTimer);
   updateFilterActions();
-  historySearchTimer = setTimeout(() => {
+  lz.historySearchTimer = setTimeout(() => {
     resetHistoryPaging();
     loadHistoryWhenReady();
   }, 200);
 }
 function scheduleGlobalsSearch() {
   viewLoaded.globals = false;
-  if (viewController) viewController.abort();
-  clearTimeout(globalsSearchTimer);
+  if (lz.viewController) lz.viewController.abort();
+  clearTimeout(lz.globalsSearchTimer);
   updateFilterActions();
-  globalsSearchTimer = setTimeout(() => {
+  lz.globalsSearchTimer = setTimeout(() => {
     resetGlobalsPaging();
     loadGlobalsWhenReady();
   }, 200);
@@ -62,13 +62,13 @@ function bindLazySearches() {
   gqInput.oninput = scheduleGlobalsSearch;
   gqInput.onkeydown = (ev) => {
     if (ev.key === "Enter") {
-      clearTimeout(globalsSearchTimer);
+      clearTimeout(lz.globalsSearchTimer);
       resetGlobalsPaging();
       loadGlobalsWhenReady();
     } else if (ev.key === "Escape" && gqInput.value) {
       if (ev.preventDefault) ev.preventDefault();
       gqInput.value = "";
-      clearTimeout(globalsSearchTimer);
+      clearTimeout(lz.globalsSearchTimer);
       resetGlobalsPaging();
       loadGlobalsWhenReady();
       gqInput.focus();
@@ -80,13 +80,13 @@ function bindLazySearches() {
   hqInput.oninput = scheduleHistorySearch;
   hqInput.onkeydown = (ev) => {
     if (ev.key === "Enter") {
-      clearTimeout(historySearchTimer);
+      clearTimeout(lz.historySearchTimer);
       resetHistoryPaging();
       loadHistoryWhenReady();
     } else if (ev.key === "Escape" && hqInput.value) {
       if (ev.preventDefault) ev.preventDefault();
       hqInput.value = "";
-      clearTimeout(historySearchTimer);
+      clearTimeout(lz.historySearchTimer);
       resetHistoryPaging();
       loadHistoryWhenReady();
       hqInput.focus();
@@ -208,7 +208,7 @@ async function renderSections(data, options) {
   // (with the caller's stale probe) as the paged views instead.
   body.innerHTML = "";
   const done = await appendRows(body, rows, sectionRowHtml,
-    options && options.stale, () => {});
+    options && options.stale, () => { /* unpaged: counts stay at row total */ });
   if (!done) return;
   if (!rows.length) announceEmpty($("empty-sections"));
   else $("empty-sections").hidden = true;
@@ -340,9 +340,9 @@ async function loadSections() {
   ensureLazyPanels(); ensureLazyTable("sections-results");
   const t = $("target").value; if (!t) return;
   const seq = ++viewSeq;
-  if (viewController) viewController.abort();
-  viewController = new AbortController();
-  const { signal } = viewController;
+  if (lz.viewController) lz.viewController.abort();
+  lz.viewController = new AbortController();
+  const { signal } = lz.viewController;
   $("empty-sections").hidden = true;
   viewLoaded.sections = false;
   resetList("sections-rows", "sections-hint");
@@ -367,12 +367,12 @@ async function loadSections() {
 async function loadGlobals(options) {
   ensureLazyPanels(); ensureLazyTable("globals-results");
   const grow = !!(options && options.append && viewLoaded.globals);
-  clearTimeout(globalsSearchTimer);
+  clearTimeout(lz.globalsSearchTimer);
   const t = $("target").value; if (!t) return;
   const seq = ++viewSeq;
-  if (viewController) viewController.abort();
-  viewController = new AbortController();
-  const { signal } = viewController;
+  if (lz.viewController) lz.viewController.abort();
+  lz.viewController = new AbortController();
+  const { signal } = lz.viewController;
   const offset = grow ? loadedGlobalsCount : 0;
   const params = new URLSearchParams({
     target: t,
@@ -419,12 +419,12 @@ async function loadGlobals(options) {
 async function loadHistory(options) {
   ensureLazyPanels(); ensureLazyTable("history-results");
   const grow = !!(options && options.append);
-  clearTimeout(historySearchTimer);
+  clearTimeout(lz.historySearchTimer);
   const t = $("target").value; if (!t) return;
   const seq = ++viewSeq;
-  if (viewController) viewController.abort();
-  viewController = new AbortController();
-  const { signal } = viewController;
+  if (lz.viewController) lz.viewController.abort();
+  lz.viewController = new AbortController();
+  const { signal } = lz.viewController;
   const offset = grow ? loadedHistoryCount : 0;
   const params = new URLSearchParams({
     target: t,

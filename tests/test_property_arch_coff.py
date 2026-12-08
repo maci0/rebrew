@@ -85,7 +85,7 @@ _AR_MEMBER_NAME = st.sampled_from(
 class TestParseArchiveRobust:
     @settings(max_examples=50, deadline=None)
     @given(st.binary(max_size=512))
-    def test_raw_bytes_never_crashes_archive(self, data: bytes) -> None:
+    def test_raw_bytes_never_crashes_archive(self, data: bytes) -> None:  # type: ignore[misc]
         try:
             members = _parse_archive_bytes(data)
         except ValueError:
@@ -99,7 +99,7 @@ class TestParseArchiveRobust:
 
     @settings(max_examples=50, deadline=None)
     @given(st.binary(min_size=8, max_size=512))
-    def test_stock_lib_valid_never_crashes(self, data: bytes) -> None:
+    def test_stock_lib_valid_never_crashes(self, data: bytes) -> None:  # type: ignore[misc]
         fd, name = tempfile.mkstemp(suffix=".lib")
         try:
             with os.fdopen(fd, "wb") as fh:
@@ -119,7 +119,7 @@ class TestParseArchiveRobust:
             os.unlink(name)
 
     @st.composite
-    def _ar_stream(self: st.DrawFn) -> bytes:
+    def _ar_stream(self: st.DrawFn) -> bytes:  # type: ignore[misc]
         """A structured ar stream: valid magic + forged headers/bodies."""
         out = b"!<arch>\n"
         for _ in range(self(st.integers(0, 3))):
@@ -147,7 +147,7 @@ class TestParseArchiveRobust:
         return out
 
     @given(_ar_stream())
-    def test_structured_archive_never_crashes(self, data: bytes) -> None:
+    def test_structured_archive_never_crashes(self, data: bytes) -> None:  # type: ignore[misc]
         try:
             members = _parse_archive_bytes(data)
         except ValueError:
@@ -180,14 +180,14 @@ class TestParseArchiveRobust:
             + b"hello"
         )
     )
-    def test_valid_archive_roundtrip(self, data: bytes) -> None:
+    def test_valid_archive_roundtrip(self, data: bytes) -> None:  # type: ignore[misc]
         members = _parse_archive_bytes(data)
         assert members == [("a.obj", b"hello")]
 
 
 class TestCoffSymbolNamesRobust:
     @given(st.binary(max_size=512))
-    def test_raw_bytes_never_crashes_coff(self, data: bytes) -> None:
+    def test_raw_bytes_never_crashes_coff(self, data: bytes) -> None:  # type: ignore[misc]
         names = _coff_symbol_names(data)
         assert isinstance(names, list)
         assert all(isinstance(n, str) for n in names)
@@ -203,7 +203,7 @@ class TestCoffSymbolNamesRobust:
                 assert names == []
 
     @st.composite
-    def _coff_blob(self: st.DrawFn) -> bytes:
+    def _coff_blob(self: st.DrawFn) -> bytes:  # type: ignore[misc]
         """A COFF-ish blob: 20-byte header + forged string-table geometry."""
         offset = self(st.integers(0, 64))
         count = self(st.integers(0, 8))
@@ -221,7 +221,7 @@ class TestCoffSymbolNamesRobust:
         b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     )
     @given(_coff_blob())
-    def test_structured_coff_never_crashes(self, data: bytes) -> None:
+    def test_structured_coff_never_crashes(self, data: bytes) -> None:  # type: ignore[misc]
         names = _coff_symbol_names(data)
         assert isinstance(names, list)
         assert all(isinstance(n, str) for n in names)
@@ -243,7 +243,7 @@ class TestCoffSymbolNamesRobust:
 
     @settings(max_examples=50)
     @given(st.integers(0, 0x10000), st.binary(min_size=1, max_size=8))
-    def test_coff_no_invented_names(self, count_hint: int, name_bytes: bytes) -> None:
+    def test_coff_no_invented_names(self, count_hint: int, name_bytes: bytes) -> None:  # type: ignore[misc]
         # No valid table geometry can be conjured from a hint; result must be
         # a list of strings derived only from the input slice.
         data = struct.pack("<HHIIIHH", 0x14C, 0, 0, 20, 1, 0, 0)

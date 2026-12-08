@@ -39,8 +39,13 @@ _SET_ITEMS = st.lists(_SHORT_NAME, max_size=3)
 _BOOL = st.sampled_from((True, False))
 
 
+_Value = (
+    Int8 | Int16 | Int32 | Str | Identifier | Binary | SetOfIdentifiers | bool | tuple[int, bytes]
+)
+
+
 @st.composite
-def _value(draw: st.DrawFn) -> object:
+def _value(draw: st.DrawFn) -> _Value:
     """A supported property value, or an unknown type byte's payload."""
     kind = draw(st.integers(0, 8))
     if kind == 0:
@@ -92,8 +97,8 @@ def _component(draw: st.DrawFn, depth: int = 0) -> bytes:
             out.append(0x09 if value else 0x08)
         else:
             out += _short(prop)
-            out.append(value.type_byte)  # type: ignore[union-attr]
-            out += value.encode()  # type: ignore[union-attr]
+            out.append(value.type_byte)
+            out += value.encode()
     out.append(0)
     if depth < _MAX_DEPTH:
         for _ in range(draw(st.integers(0, 2))):
@@ -164,7 +169,7 @@ def test_known_form_roundtrips_exactly() -> None:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.binary(max_size=512))
-def test_raw_bytes_decode_or_raise_dfmerror(data: bytes) -> None:
+def test_raw_bytes_decode_or_raise_dfmerror(data: bytes) -> None:  # type: ignore[misc]
     try:
         forms, errors = scan_forms(data)
     except DfmError:
@@ -176,7 +181,7 @@ def test_raw_bytes_decode_or_raise_dfmerror(data: bytes) -> None:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(_form_stream())
-def test_form_stream_decode_or_raise_dfmerror(data: bytes) -> None:
+def test_form_stream_decode_or_raise_dfmerror(data: bytes) -> None:  # type: ignore[misc]
     try:
         root, end = parse_form(data)
     except DfmError:
@@ -189,7 +194,7 @@ def test_form_stream_decode_or_raise_dfmerror(data: bytes) -> None:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(_form_stream())
-def test_roundtrip_never_crashes(data: bytes) -> None:
+def test_roundtrip_never_crashes(data: bytes) -> None:  # type: ignore[misc]
     try:
         count, failures = roundtrip(data)
     except DfmError:
@@ -200,7 +205,7 @@ def test_roundtrip_never_crashes(data: bytes) -> None:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.binary(min_size=0, max_size=256), st.integers(0, 0x10000))
-def test_parse_form_at_arbitrary_offset(data: bytes, offset: int) -> None:
+def test_parse_form_at_arbitrary_offset(data: bytes, offset: int) -> None:  # type: ignore[misc]
     try:
         root, end = parse_form(data, offset)
     except DfmError:
@@ -211,7 +216,7 @@ def test_parse_form_at_arbitrary_offset(data: bytes, offset: int) -> None:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.binary(max_size=256), st.binary(max_size=256))
-def test_scan_concat_never_crashes(a: bytes, b: bytes) -> None:
+def test_scan_concat_never_crashes(a: bytes, b: bytes) -> None:  # type: ignore[misc]
     try:
         forms = parse_forms(a + b)
     except DfmError:

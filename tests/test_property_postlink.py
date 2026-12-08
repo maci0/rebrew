@@ -170,7 +170,7 @@ def _layout_and_built(draw: st.DrawFn) -> tuple[bytes, LayoutMetadata, BinaryInf
 
 @settings(max_examples=300, deadline=None)
 @given(_layout_and_built())
-def test_map_coverage_counts_are_well_formed(
+def test_map_coverage_counts_are_well_formed(  # type: ignore[misc]
     data: tuple[bytes, LayoutMetadata, BinaryInfo],
 ) -> None:
     """Fuzz: a forged layout package against an arbitrary built image.  The
@@ -188,7 +188,7 @@ def test_map_coverage_counts_are_well_formed(
 
 @settings(max_examples=300, deadline=None)
 @given(st.integers(min_value=0, max_value=0x400), st.integers(min_value=0, max_value=64))
-def test_map_coverage_skips_unreadable_dwords(built_size: int, slack: int) -> None:
+def test_map_coverage_skips_unreadable_dwords(built_size: int, slack: int) -> None:  # type: ignore[misc]
     """Every layout-map entry whose dword starts at or past the end of the
     built image is skipped, so a package full of out-of-range offsets scores
     zero rather than raising or counting a read it never made."""
@@ -202,7 +202,7 @@ def test_map_coverage_skips_unreadable_dwords(built_size: int, slack: int) -> No
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=8, max_size=256), _u16, _u16)
-def test_map_coverage_validates_a_call_context(built: bytes, pre: int, suf: int) -> None:
+def test_map_coverage_validates_a_call_context(built: bytes, pre: int, suf: int) -> None:  # type: ignore[misc]
     """Pair assertion across the map's read side: a call entry whose dword does
     not hold the reference value still validates when the two-byte context the
     package recorded really sits either side of it, and does not when the
@@ -224,7 +224,7 @@ def test_map_coverage_validates_a_call_context(built: bytes, pre: int, suf: int)
 
 @settings(max_examples=200, deadline=None)
 @given(_layout_and_built())
-def test_check_text_alignment_agrees_with_coverage(
+def test_check_text_alignment_agrees_with_coverage(  # type: ignore[misc]
     data: tuple[bytes, LayoutMetadata, BinaryInfo],
 ) -> None:
     """``check_text_alignment`` breaks the build on exactly the ratios below the
@@ -290,7 +290,7 @@ def _forged_header_examples(test: Callable[..., None]) -> Callable[..., None]:
     st.lists(st.sampled_from(FIXER_NAMES), unique=True),
 )
 @_forged_header_examples
-def test_run_fixers_reports_only_valueerror(
+def test_run_fixers_reports_only_valueerror(  # type: ignore[misc]
     built: bytes, reference: bytes, fixer_names: list[str]
 ) -> None:
     """``ValueError`` is the fixers' whole failure vocabulary.
@@ -327,7 +327,7 @@ def test_run_fixers_reports_only_valueerror(
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(max_size=256))
-def test_map_coverage_refuses_a_textless_image(blob: bytes) -> None:
+def test_map_coverage_refuses_a_textless_image(blob: bytes) -> None:  # type: ignore[misc]
     """A built image with no ``.text`` section is a ``ValueError``, not a
     ``KeyError``: the section name comes from the file, so a corrupted table
     removes it, and every caller of the mapper catches ``ValueError``."""
@@ -433,7 +433,7 @@ def _forged_package_examples(test: Callable[..., None]) -> Callable[..., None]:
 @settings(max_examples=60, deadline=None)
 @given(_package_edits())
 @_forged_package_examples
-def test_forged_package_exits_cleanly(pristine_pkg: Path, edits: list[PackageEdit]) -> None:
+def test_forged_package_exits_cleanly(pristine_pkg: Path, edits: list[PackageEdit]) -> None:  # type: ignore[misc]
     """``rebrew build postlink --layout`` and ``rebrew build residue`` read the
     same hand-editable package.  On any forgery both finish with exit 0 or the
     error envelope's exit 2, never a traceback: postlink writes its output

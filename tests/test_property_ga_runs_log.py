@@ -87,7 +87,7 @@ def _assert_well_typed(entry: Any) -> None:
 
 
 @st.composite
-def _record_with_valid_identity(draw: st.DrawFn) -> dict[str, Any]:
+def _record_with_valid_identity(draw: st.DrawFn) -> dict[str, Any]:  # type: ignore[misc]
     """A record whose required identity fields are always valid.
 
     Pure random keys almost never spell all of symbol/cflags/size/
@@ -111,7 +111,7 @@ def _record_with_valid_identity(draw: st.DrawFn) -> dict[str, Any]:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.dictionaries(st.sampled_from(_RECORD_KEYS), _json_value, max_size=8))
-def test_entry_from_record_never_raises(record: dict[str, Any]) -> None:
+def test_entry_from_record_never_raises(record: dict[str, Any]) -> None:  # type: ignore[misc]
     """Any record shape coerces to None or a fully-typed entry — never raises."""
     entry = _entry_from_record(record)
     if entry is not None:
@@ -120,7 +120,7 @@ def test_entry_from_record_never_raises(record: dict[str, Any]) -> None:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(_record_with_valid_identity())
-def test_valid_identity_optional_fields_typed(record: dict[str, Any]) -> None:
+def test_valid_identity_optional_fields_typed(record: dict[str, Any]) -> None:  # type: ignore[misc]
     """With valid identity, mistyped optional fields are rejected or coerced typed.
 
     A surviving entry must never carry a string ``generations``, a non-string
@@ -149,7 +149,7 @@ def test_valid_identity_optional_fields_typed(record: dict[str, Any]) -> None:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.dictionaries(st.sampled_from(_RECORD_KEYS), _json_value, max_size=8))
-def test_entry_from_record_malformed_fields_rejected(record: dict[str, Any]) -> None:
+def test_entry_from_record_malformed_fields_rejected(record: dict[str, Any]) -> None:  # type: ignore[misc]
     """A record whose required fields are mistyped returns None, not a half entry.
 
     The previous form asserted only necessary conditions on the *input*
@@ -278,7 +278,7 @@ def test_entry_from_record_field_memo_races_once(monkeypatch: Any) -> None:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.binary(max_size=1024))
-def test_arbitrary_log_bytes_never_raise(tmp_path_factory: Any, data: bytes) -> None:
+def test_arbitrary_log_bytes_never_raise(tmp_path_factory: Any, data: bytes) -> None:  # type: ignore[misc]
     """Raw log bytes — torn writes, garbage, empty — are skipped, never crash."""
     path = tmp_path_factory.mktemp("ga_runs_fuzz") / "ga_runs.jsonl"
     path.write_bytes(data)
@@ -305,7 +305,7 @@ def test_arbitrary_log_bytes_never_raise(tmp_path_factory: Any, data: bytes) -> 
 @given(
     st.lists(st.dictionaries(st.sampled_from(_RECORD_KEYS), _json_value, max_size=6), max_size=8)
 )
-def test_jsonl_of_records_never_raises(
+def test_jsonl_of_records_never_raises(  # type: ignore[misc]
     tmp_path_factory: Any, records: list[dict[str, Any]]
 ) -> None:
     """A JSONL log of arbitrary records loads; winners are well-typed and deduped."""
@@ -328,7 +328,7 @@ _WIN_MUTATIONS = st.lists(st.sampled_from(("mut_a", "mut_b")), max_size=3)
 
 
 @st.composite
-def _win_record(draw: st.DrawFn) -> dict[str, Any]:
+def _win_record(draw: st.DrawFn) -> dict[str, Any]:  # type: ignore[misc]
     """A well-formed win record (the shape ``record_ga_run`` writes)."""
     return {
         "ts": "2026-01-01T00:00:00+00:00",
@@ -347,7 +347,7 @@ def _win_record(draw: st.DrawFn) -> dict[str, Any]:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.lists(_win_record(), min_size=1, max_size=6))
-def test_newest_win_per_key_wins(tmp_path_factory: Any, records: list[dict[str, Any]]) -> None:
+def test_newest_win_per_key_wins(tmp_path_factory: Any, records: list[dict[str, Any]]) -> None:  # type: ignore[misc]
     """Dedup keeps the last record per (target, symbol), in sorted key order."""
     path = tmp_path_factory.mktemp("ga_runs_fuzz") / "ga_runs.jsonl"
     path.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
@@ -364,7 +364,7 @@ def test_newest_win_per_key_wins(tmp_path_factory: Any, records: list[dict[str, 
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(_win_record())
-def test_write_then_read_round_trips(tmp_path_factory: Any, rec: dict[str, Any]) -> None:
+def test_write_then_read_round_trips(tmp_path_factory: Any, rec: dict[str, Any]) -> None:  # type: ignore[misc]
     """Pair assertion across the persistence boundary: a written win reads back.
 
     One record per example: ``record_ga_run`` drops a repeat of the previous

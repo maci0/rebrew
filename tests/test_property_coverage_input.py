@@ -103,7 +103,7 @@ _RECORD_KEYS = st.lists(
 
 
 @st.composite
-def _mutated_envelope(draw: st.DrawFn) -> Any:
+def _mutated_envelope(draw: st.DrawFn) -> Any:  # type: ignore[misc]
     """A valid envelope with 1-4 fields replaced by arbitrary JSON values."""
     envelope = _valid_envelope()
     for key in draw(_ENVELOPE_KEYS):
@@ -112,7 +112,7 @@ def _mutated_envelope(draw: st.DrawFn) -> Any:
 
 
 @st.composite
-def _mutated_records(draw: st.DrawFn) -> Any:
+def _mutated_records(draw: st.DrawFn) -> Any:  # type: ignore[misc]
     """A list of 0-3 valid records with random fields replaced."""
     count = draw(st.integers(min_value=0, max_value=3))
     records = []
@@ -128,7 +128,7 @@ def _mutated_records(draw: st.DrawFn) -> Any:
 class TestCanonicalEnvelopeNeverCrashes:
     @given(_JSON_VALUE)
     @settings(max_examples=_MAX_EXAMPLES)
-    def test_arbitrary_value_only_raises_coverage_error(self, raw: Any) -> None:
+    def test_arbitrary_value_only_raises_coverage_error(self, raw: Any) -> None:  # type: ignore[misc]
         try:
             canonical = canonical_coverage_input(raw)
         except CoverageInputError:
@@ -140,7 +140,7 @@ class TestCanonicalEnvelopeNeverCrashes:
 
     @given(_mutated_envelope())
     @settings(max_examples=_MAX_EXAMPLES)
-    def test_mutated_envelope_only_raises_coverage_error(self, raw: Any) -> None:
+    def test_mutated_envelope_only_raises_coverage_error(self, raw: Any) -> None:  # type: ignore[misc]
         try:
             canonical = canonical_coverage_input(raw)
         except CoverageInputError:
@@ -151,7 +151,7 @@ class TestCanonicalEnvelopeNeverCrashes:
 
     @given(st.binary(max_size=512))
     @settings(max_examples=_MAX_EXAMPLES)
-    def test_raw_bytes_only_raise_coverage_error(self, raw: bytes) -> None:
+    def test_raw_bytes_only_raise_coverage_error(self, raw: bytes) -> None:  # type: ignore[misc]
         try:
             value = json.loads(raw)
         except ValueError:
@@ -170,7 +170,7 @@ class TestCanonicalEnvelopeNeverCrashes:
 class TestCanonicalRecordsNeverCrashes:
     @given(_JSON_VALUE)
     @settings(max_examples=_MAX_EXAMPLES)
-    def test_arbitrary_value_only_raises_coverage_error(self, raw: Any) -> None:
+    def test_arbitrary_value_only_raises_coverage_error(self, raw: Any) -> None:  # type: ignore[misc]
         try:
             canonical = canonical_verification_records(raw)
         except CoverageInputError:
@@ -184,7 +184,7 @@ class TestCanonicalRecordsNeverCrashes:
 
     @given(_mutated_records())
     @settings(max_examples=_MAX_EXAMPLES)
-    def test_mutated_records_only_raise_coverage_error(self, raw: Any) -> None:
+    def test_mutated_records_only_raise_coverage_error(self, raw: Any) -> None:  # type: ignore[misc]
         try:
             canonical = canonical_verification_records(raw)
         except CoverageInputError:
@@ -199,7 +199,7 @@ class TestCanonicalRecordsNeverCrashes:
 class TestCanonicalInvariants:
     @given(st.sampled_from(["a" * 64, "b" * 64, "x", "", "A" * 64]))
     @settings(max_examples=50)
-    def test_sha_fields_must_be_lowercase_hex64(self, digest: str) -> None:
+    def test_sha_fields_must_be_lowercase_hex64(self, digest: str) -> None:  # type: ignore[misc]
         envelope = _valid_envelope()
         envelope["source_revision"] = digest
         try:
@@ -213,7 +213,7 @@ class TestCanonicalInvariants:
         st.integers(min_value=-(2**63), max_value=2**63),
     )
     @settings(max_examples=100)
-    def test_record_counts_must_be_consistent(self, size: int, obj_size: int) -> None:
+    def test_record_counts_must_be_consistent(self, size: int, obj_size: int) -> None:  # type: ignore[misc]
         record = _valid_record()
         record["size"] = size
         record["obj_size"] = obj_size

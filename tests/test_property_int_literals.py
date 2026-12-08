@@ -98,7 +98,7 @@ def _is_accepted(text: str, parse: Callable[[str], int]) -> bool:
 class TestParseIntLiteral:
     @given(text=_TEXT, base=_BASES)
     @settings(max_examples=300)
-    def test_only_value_error(self, text: str, base: int) -> None:
+    def test_only_value_error(self, text: str, base: int) -> None:  # type: ignore[misc]
         """A malformed literal is a ``ValueError``, never a ``TypeError``."""
         # A parser that silently returned a value for malformed input would
         # pass a bare suppress() with no assertion. Require that an accepted
@@ -122,7 +122,7 @@ class TestParseIntLiteral:
 
     @given(text=_JUNK_TEXT, base=_BASES)
     @settings(max_examples=300)
-    def test_rejects_int_leniency(self, text: str, base: int) -> None:
+    def test_rejects_int_leniency(self, text: str, base: int) -> None:  # type: ignore[misc]
         """``"1_0"`` and ``"١٢"`` are not integers in any base.
 
         ``int()`` reads both, so without the rejection a config value or a
@@ -133,33 +133,33 @@ class TestParseIntLiteral:
 
     @given(case=_LITERALS, sign=_SIGN)
     @settings(max_examples=200)
-    def test_sign_mirrors(self, case: _Literal, sign: str) -> None:
+    def test_sign_mirrors(self, case: _Literal, sign: str) -> None:  # type: ignore[misc]
         """``-x`` is ``-(x)`` and ``+x`` is ``x``, in every base."""
         expected = -case.value if sign == "-" else case.value
         assert parse_int_literal(sign + case.digits, base=case.base) == expected
 
     @given(case=_LITERALS, pad=st.sampled_from(["", " ", "\t", "  "]))
     @settings(max_examples=200)
-    def test_whitespace_is_inert(self, case: _Literal, pad: str) -> None:
+    def test_whitespace_is_inert(self, case: _Literal, pad: str) -> None:  # type: ignore[misc]
         assert parse_int_literal(pad + case.digits + pad, base=case.base) == case.value
 
     @given(digits=_DEC_DIGITS)
     @settings(max_examples=100)
-    def test_decimal_base_ignores_leading_zero(self, digits: str) -> None:
+    def test_decimal_base_ignores_leading_zero(self, digits: str) -> None:  # type: ignore[misc]
         """``010`` is ten for :func:`parse_int_literal`, never eight."""
         assume(digits[0] != "0")
         assert parse_int_literal("0" + digits) == int(digits)
 
     @given(digits=_HEX_DIGITS, pad=st.sampled_from(["", " ", "\t"]))
     @settings(max_examples=200)
-    def test_hex_prefix_wins(self, digits: str, pad: str) -> None:
+    def test_hex_prefix_wins(self, digits: str, pad: str) -> None:  # type: ignore[misc]
         """A ``0x`` prefix selects base 16 whatever *base* says."""
         assert parse_int_literal(f"{pad}0x{digits}", base=10) == int(digits, 16)
         assert parse_int_literal(f"{pad}0X{digits}", base=8) == int(digits, 16)
 
     @given(case=_LITERALS)
     @settings(max_examples=200)
-    def test_value_equals_int_of_its_own_digits(self, case: _Literal) -> None:
+    def test_value_equals_int_of_its_own_digits(self, case: _Literal) -> None:  # type: ignore[misc]
         """The parsed value is exactly the base-*base* reading of the digits."""
         assert parse_int_literal(case.digits, base=case.base) == case.value
 
@@ -167,7 +167,7 @@ class TestParseIntLiteral:
 class TestParseCIntegerLiteral:
     @given(text=_TEXT)
     @settings(max_examples=300)
-    def test_only_value_error(self, text: str) -> None:
+    def test_only_value_error(self, text: str) -> None:  # type: ignore[misc]
         try:
             value = parse_c_integer_literal(text)
         except ValueError:
@@ -192,7 +192,7 @@ class TestParseCIntegerLiteral:
 
     @given(text=_JUNK_TEXT)
     @settings(max_examples=300)
-    def test_rejects_int_leniency(self, text: str) -> None:
+    def test_rejects_int_leniency(self, text: str) -> None:  # type: ignore[misc]
         """An array bound nobody wrote is not a bound.
 
         ``int()`` reads ``"1_0"`` as ten and ``"١٢"`` as twelve; a bound
@@ -204,7 +204,7 @@ class TestParseCIntegerLiteral:
 
     @given(digits=st.text(alphabet="123456789", min_size=1, max_size=8), sign=_SIGN, suffix=_SUFFIX)
     @settings(max_examples=200)
-    def test_sign_and_suffix(self, digits: str, sign: str, suffix: str) -> None:
+    def test_sign_and_suffix(self, digits: str, sign: str, suffix: str) -> None:  # type: ignore[misc]
         """A sign mirrors the value and a ``u``/``l`` suffix is inert.
 
         The digits never start with a zero, so the constant is decimal
@@ -216,20 +216,20 @@ class TestParseCIntegerLiteral:
 
     @given(digits=_OCTAL_DIGITS)
     @settings(max_examples=200)
-    def test_leading_zero_is_octal(self, digits: str) -> None:
+    def test_leading_zero_is_octal(self, digits: str) -> None:  # type: ignore[misc]
         """``010`` is eight here, never ten."""
         assume(digits[0] != "0")
         assert parse_c_integer_literal("0" + digits) == int(digits, 8)
 
     @given(digits=st.text(alphabet="89", min_size=1, max_size=8))
     @settings(max_examples=200)
-    def test_non_octal_leading_zero_falls_back_to_decimal(self, digits: str) -> None:
+    def test_non_octal_leading_zero_falls_back_to_decimal(self, digits: str) -> None:  # type: ignore[misc]
         """``08`` is the padded decimal, Rebrew's fallback for invalid octal."""
         assert parse_c_integer_literal("0" + digits) == int(digits)
 
     @given(digits=_HEX_DIGITS, sign=_SIGN, suffix=_SUFFIX)
     @settings(max_examples=200)
-    def test_hex_form(self, digits: str, sign: str, suffix: str) -> None:
+    def test_hex_form(self, digits: str, sign: str, suffix: str) -> None:  # type: ignore[misc]
         """``0x`` is hex, with an optional sign and suffix."""
         unsigned = int(digits, 16)
         expected = -unsigned if sign == "-" else unsigned
@@ -237,6 +237,6 @@ class TestParseCIntegerLiteral:
 
     @given(digits=_HEX_DIGITS)
     @settings(max_examples=200)
-    def test_hex_agrees_with_parse_int_literal(self, digits: str) -> None:
+    def test_hex_agrees_with_parse_int_literal(self, digits: str) -> None:  # type: ignore[misc]
         """The two parsers read one hex constant identically."""
         assert parse_c_integer_literal(f"0x{digits}") == parse_int_literal(f"0x{digits}")

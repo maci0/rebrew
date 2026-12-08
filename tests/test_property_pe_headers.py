@@ -74,7 +74,7 @@ def _field_mask(data: bytes, label: str) -> int | None:
 # Pin the unmutated seed: drawn mutations may reject every example in a
 # run, letting an always-None ``pe_layout`` pass the asserts below unseen.
 @example(_SEED, b"")
-def test_pe_layout_is_rejected_or_self_consistent(blob: bytes, noise: bytes) -> None:
+def test_pe_layout_is_rejected_or_self_consistent(blob: bytes, noise: bytes) -> None:  # type: ignore[misc]
     layout = pe_layout(blob)
     event("parsed" if layout is not None else "rejected")
     if layout is None:
@@ -105,7 +105,7 @@ def test_pe_layout_is_rejected_or_self_consistent(blob: bytes, noise: bytes) -> 
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=1024), st.integers(0, 0xFFFF), st.integers(0, 0xFFFF))
-def test_sections_at_never_reads_past_the_buffer(
+def test_sections_at_never_reads_past_the_buffer(  # type: ignore[misc]
     blob: bytes, table_offset: int, count: int
 ) -> None:
     sections = sections_at(blob, table_offset, count)
@@ -123,7 +123,7 @@ def test_sections_at_never_reads_past_the_buffer(
         max_size=len(_ROUND_TRIP_FIELDS),
     )
 )
-def test_patched_fields_read_back_masked_to_their_width(fields: dict[str, int]) -> None:
+def test_patched_fields_read_back_masked_to_their_width(fields: dict[str, int]) -> None:  # type: ignore[misc]
     masks = {label: _field_mask(_SEED, label) for label in fields}
     assume(all(mask is not None for mask in masks.values()))
 
@@ -142,7 +142,7 @@ def test_patched_fields_read_back_masked_to_their_width(fields: dict[str, int]) 
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=512), st.dictionaries(st.text(max_size=12), st.binary(max_size=8)))
-def test_patch_is_a_noop_on_images_it_rejects(blob: bytes, fields: dict[str, bytes]) -> None:
+def test_patch_is_a_noop_on_images_it_rejects(blob: bytes, fields: dict[str, bytes]) -> None:  # type: ignore[misc]
     payload = {label: int.from_bytes(raw, "little") for label, raw in fields.items()}
     if pe_lfanew(blob) is None:
         assert patch_pe_headers(blob, payload) == blob
@@ -154,7 +154,7 @@ def test_patch_is_a_noop_on_images_it_rejects(blob: bytes, fields: dict[str, byt
 
 @settings(max_examples=200, deadline=None)
 @given(_mutated_image(), st.binary(max_size=512))
-def test_field_reads_and_parity_are_well_shaped(image: bytes, other: bytes) -> None:
+def test_field_reads_and_parity_are_well_shaped(image: bytes, other: bytes) -> None:  # type: ignore[misc]
     values = read_pe_header_fields(image)
     if values is not None:
         assert all(isinstance(v, int) and 0 <= v < (1 << _MAX_FIELD_BITS) for v in values.values())
@@ -171,7 +171,7 @@ def test_field_reads_and_parity_are_well_shaped(image: bytes, other: bytes) -> N
 
 @settings(max_examples=100, deadline=None)
 @given(st.booleans())
-def test_image_base_matches_the_magic_selected_width(pe32_plus: bool) -> None:
+def test_image_base_matches_the_magic_selected_width(pe32_plus: bool) -> None:  # type: ignore[misc]
     data = make_pe(b"\x55\x8b\xec\xc3", pe32_plus=pe32_plus)
     base = pe_image_base(data)
     assert base is not None

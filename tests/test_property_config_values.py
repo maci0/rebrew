@@ -72,7 +72,7 @@ _FIELD = "targets.g.external_ranges"
 
 @settings(max_examples=300, deadline=None)
 @given(st.one_of(st.none(), _TOML_LIST, _TOML_VALUE))
-def test_ranges_are_ordered_int_pairs_or_refuse_the_load(values: Any) -> None:
+def test_ranges_are_ordered_int_pairs_or_refuse_the_load(values: Any) -> None:  # type: ignore[misc]
     try:
         parsed = parse_va_ranges(values, _FIELD)
     except ConfigError:
@@ -85,7 +85,7 @@ def test_ranges_are_ordered_int_pairs_or_refuse_the_load(values: Any) -> None:
 
 @settings(max_examples=300, deadline=None)
 @given(_TOML_LIST)
-def test_int_list_keeps_only_real_integers(values: list[Any]) -> None:
+def test_int_list_keeps_only_real_integers(values: list[Any]) -> None:  # type: ignore[misc]
     try:
         parsed = parse_int_list(values, _FIELD)
     except ConfigError:
@@ -100,7 +100,7 @@ def test_int_list_keeps_only_real_integers(values: list[Any]) -> None:
 
 @settings(max_examples=300, deadline=None)
 @given(st.one_of(st.none(), _TOML_LIST, _TOML_VALUE))
-def test_defines_are_c_macro_names_or_refuse_the_load(values: Any) -> None:
+def test_defines_are_c_macro_names_or_refuse_the_load(values: Any) -> None:  # type: ignore[misc]
     try:
         parsed = parse_defines(values, _FIELD)
     except ConfigError:
@@ -115,7 +115,7 @@ def test_defines_are_c_macro_names_or_refuse_the_load(values: Any) -> None:
 
 @settings(max_examples=300, deadline=None)
 @given(st.one_of(st.none(), _TOML_VALUE))
-def test_hex_dict_keeps_only_int_keys_with_string_values(mapping: Any) -> None:
+def test_hex_dict_keeps_only_int_keys_with_string_values(mapping: Any) -> None:  # type: ignore[misc]
     try:
         result = parse_hex_dict(mapping)
     except ConfigError:
@@ -132,7 +132,7 @@ def test_hex_dict_keeps_only_int_keys_with_string_values(mapping: Any) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.lists(st.text(max_size=10), max_size=4))
-def test_a_range_entry_is_all_or_nothing(entries: list[str]) -> None:
+def test_a_range_entry_is_all_or_nothing(entries: list[str]) -> None:  # type: ignore[misc]
     """A band either parses whole or refuses the load, never half-read.
 
     ``"0x10-0x20"`` splits on the first ``-``, so an entry carrying more
@@ -149,7 +149,7 @@ def test_a_range_entry_is_all_or_nothing(entries: list[str]) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.floats(allow_nan=True, allow_infinity=True))
-def test_a_non_integral_float_never_becomes_an_offset(value: float) -> None:
+def test_a_non_integral_float_never_becomes_an_offset(value: float) -> None:  # type: ignore[misc]
     try:
         parsed = parse_int_list([value], _FIELD)
     except ConfigError:

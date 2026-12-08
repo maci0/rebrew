@@ -89,7 +89,7 @@ def _write_json(directory: Path, name: str, payload: Any) -> Path:
 
 @settings(max_examples=200, deadline=None)
 @given(st.lists(st.one_of(_entry, _bad_label_entry), max_size=8))
-def test_ghidra_data_labels_survive_arbitrary_json(entries: list[dict[str, Any]]) -> None:
+def test_ghidra_data_labels_survive_arbitrary_json(entries: list[dict[str, Any]]) -> None:  # type: ignore[misc]
     """Every surviving entry is a fully typed label; nothing raises.
 
     A non-string ``label`` previously reached ``_classify_ghidra_label`` and
@@ -115,7 +115,7 @@ def test_ghidra_data_labels_survive_arbitrary_json(entries: list[dict[str, Any]]
 
 @settings(max_examples=200, deadline=None)
 @given(st.lists(_bad_label_entry, min_size=1, max_size=8))
-def test_ghidra_data_labels_reject_non_string_label(entries: list[dict[str, Any]]) -> None:
+def test_ghidra_data_labels_reject_non_string_label(entries: list[dict[str, Any]]) -> None:  # type: ignore[misc]
     """A loadable row whose ``label`` is not a string is dropped, not a crash.
 
     ``GhidraDataLabel.from_dict`` promised ``label: str`` while passing the raw
@@ -166,7 +166,7 @@ def test_ghidra_data_labels_reject_non_string_label(entries: list[dict[str, Any]
 
 @settings(max_examples=200, deadline=None)
 @given(st.lists(_entry, max_size=8))
-def test_function_structure_survive_arbitrary_json(entries: list[dict[str, Any]]) -> None:
+def test_function_structure_survive_arbitrary_json(entries: list[dict[str, Any]]) -> None:  # type: ignore[misc]
     """Decodable entries are fully typed; unusable ones raise the documented ValueError."""
     with tempfile.TemporaryDirectory() as td:
         path = _write_json(_case_dir(Path(td)), "function_structure.json", entries)
@@ -185,7 +185,7 @@ def test_function_structure_survive_arbitrary_json(entries: list[dict[str, Any]]
 
 @settings(max_examples=200, deadline=None)
 @given(st.lists(_entry, max_size=8))
-def test_function_entry_from_dict_types_hold(entries: list[dict[str, Any]]) -> None:
+def test_function_entry_from_dict_types_hold(entries: list[dict[str, Any]]) -> None:  # type: ignore[misc]
     """A dict that decodes at all produces a fully typed FunctionEntry.
 
     Type alone is vacuous here (as in ``GhidraDataLabel`` above): a
@@ -234,7 +234,7 @@ def test_function_entry_from_dict_keeps_valid_values() -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.lists(_entry, max_size=8))
-def test_ghidra_data_label_from_dict_types_hold(entries: list[dict[str, Any]]) -> None:
+def test_ghidra_data_label_from_dict_types_hold(entries: list[dict[str, Any]]) -> None:  # type: ignore[misc]
     """from_dict never raises, and coerces each field to its exact value.
 
     Type alone is vacuous here: a ``from_dict`` that always returned
@@ -273,7 +273,7 @@ def test_ghidra_data_label_from_dict_keeps_valid_values() -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.text(max_size=300))
-def test_parse_rizin_afl_output_shape(text: str) -> None:
+def test_parse_rizin_afl_output_shape(text: str) -> None:  # type: ignore[misc]
     """Parsed rows are (va, size, name) with a non-negative va/size and a usable name."""
     rows = parse_rizin_afl(text)
     for va, size, name in rows:
@@ -286,7 +286,7 @@ def test_parse_rizin_afl_output_shape(text: str) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.text(max_size=300))
-def test_parse_rizin_afl_is_idempotent(text: str) -> None:
+def test_parse_rizin_afl_is_idempotent(text: str) -> None:  # type: ignore[misc]
     """Re-parsing the parser's own canonical output reproduces the same rows."""
     once = parse_rizin_afl(text)
     rebuilt = "\n".join(f"0x{va:08x} {size} {name}" for va, size, name in once)

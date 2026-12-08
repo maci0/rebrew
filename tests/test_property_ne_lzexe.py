@@ -180,7 +180,7 @@ def ne_blob(draw: st.DrawFn) -> tuple[bytes, int, NeSpec]:
 
 @settings(max_examples=300, deadline=None)
 @given(ne_blob())
-def test_ne_tables_robust_on_structured_blobs(data: tuple[bytes, int, NeSpec]) -> None:
+def test_ne_tables_robust_on_structured_blobs(data: tuple[bytes, int, NeSpec]) -> None:  # type: ignore[misc]
     """Fuzz: linker-shaped NE tables with forgeable record contents.  Each
     parser either raises :class:`NeParseError` or returns a well-shaped result;
     segments are 1-based and contiguous, absent segments carry no length, and
@@ -238,7 +238,7 @@ def test_ne_tables_robust_on_structured_blobs(data: tuple[bytes, int, NeSpec]) -
 
 @settings(max_examples=300, deadline=None)
 @given(ne_blob())
-def test_ne_entry_table_is_ordinal_contiguous(data: tuple[bytes, int, NeSpec]) -> None:
+def test_ne_entry_table_is_ordinal_contiguous(data: tuple[bytes, int, NeSpec]) -> None:  # type: ignore[misc]
     """Fuzz: entry table on linker-shaped NE. Ordinals are 1-based and
     strictly increasing, segments and offsets fit u16, and re-parsing
     the same bytes yields the same table (pair assertion)."""
@@ -261,7 +261,7 @@ def test_ne_entry_table_is_ordinal_contiguous(data: tuple[bytes, int, NeSpec]) -
 
 @settings(max_examples=300, deadline=None)
 @given(st.binary(max_size=512), st.integers(min_value=0, max_value=64))
-def test_ne_tables_robust_on_random_bytes(blob: bytes, ne_offset: int) -> None:
+def test_ne_tables_robust_on_random_bytes(blob: bytes, ne_offset: int) -> None:  # type: ignore[misc]
     """Fuzz: arbitrary bytes at an arbitrary offset.  Anything the loader
     refuses must surface as :class:`NeParseError`, never a traceback."""
     from rebrew.formats.ne_loader import (
@@ -359,7 +359,7 @@ def _literal_stream(payload: bytes) -> bytes:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=0, max_size=256), st.integers(min_value=0, max_value=256))
-def test_decompress_random_bytes_no_crash(blob: bytes, stream_off: int) -> None:
+def test_decompress_random_bytes_no_crash(blob: bytes, stream_off: int) -> None:  # type: ignore[misc]
     """Fuzz: arbitrary bytes at an arbitrary stream offset.  The decompressor
     either raises :class:`NotLzexeError` or returns output within the budget —
     never a bare ``struct.error``/``IndexError``, never a decompression bomb."""
@@ -375,7 +375,7 @@ def test_decompress_random_bytes_no_crash(blob: bytes, stream_off: int) -> None:
 
 @settings(max_examples=50, deadline=None)
 @given(st.binary(min_size=0, max_size=32))
-def test_decompress_derived_budget_is_bounded(blob: bytes) -> None:
+def test_decompress_derived_budget_is_bounded(blob: bytes) -> None:  # type: ignore[misc]
     """With the budget derived from the packed size, output can never exceed
     ``16 * len(data) + 64 KiB`` however long the bitstream runs."""
     from rebrew.formats.lzexe import NotLzexeError, _decompress
@@ -393,7 +393,7 @@ _literal_payload = st.binary(min_size=1, max_size=1024)
 
 @settings(max_examples=100, deadline=None)
 @given(_literal_payload)
-def test_decompress_literal_stream_roundtrip(payload: bytes) -> None:
+def test_decompress_literal_stream_roundtrip(payload: bytes) -> None:  # type: ignore[misc]
     """Pair assertion across the compression boundary: a literal-only stream
     decodes to exactly the bytes that were written into it."""
     from rebrew.formats.lzexe import _decompress
@@ -411,7 +411,7 @@ def _payload_and_budget(draw: st.DrawFn) -> tuple[bytes, int]:
 
 @settings(max_examples=50, deadline=None)
 @given(_payload_and_budget())
-def test_decompress_respects_budget(data: tuple[bytes, int]) -> None:
+def test_decompress_respects_budget(data: tuple[bytes, int]) -> None:  # type: ignore[misc]
     """A stream that would decode to the full payload must stop at the budget
     instead of over-producing."""
     payload, max_out = data
@@ -423,7 +423,7 @@ def test_decompress_respects_budget(data: tuple[bytes, int]) -> None:
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(min_size=0, max_size=128), st.integers(min_value=0, max_value=0xFFFF))
-def test_reloc_tables_robust_on_random_bytes(blob: bytes, offset: int) -> None:
+def test_reloc_tables_robust_on_random_bytes(blob: bytes, offset: int) -> None:  # type: ignore[misc]
     """Fuzz: the 0.90/0.91 relocation decoders must terminate, report a
     truncated table as :class:`NotLzexeError`, and emit only valid
     offset/segment pairs when they do return."""

@@ -217,14 +217,14 @@ class TestNumericQueryParams:
 
     @given(params=_QUERY, name=st.sampled_from(["limit", "offset"]))
     @settings(max_examples=200)
-    def test_int_param_stays_in_its_clamp(self, params: dict[str, list[str]], name: str) -> None:
+    def test_int_param_stays_in_its_clamp(self, params: dict[str, list[str]], name: str) -> None:  # type: ignore[misc]
         value = _int_param(params, name, _DEFAULT_LIMIT)
         assert 0 < value <= _MAX_LIMIT
         assert isinstance(value, int)
 
     @given(params=_QUERY)
     @settings(max_examples=200)
-    def test_offset_param_stays_in_range(self, params: dict[str, list[str]]) -> None:
+    def test_offset_param_stays_in_range(self, params: dict[str, list[str]]) -> None:  # type: ignore[misc]
         value = _offset_param(params)
         assert 0 <= value <= VA_MAX
         assert isinstance(value, int)
@@ -239,7 +239,7 @@ class TestNumericQueryParams:
     @example(raw="0" * 100 + "1")
     @example(raw="0" * 100)
     @settings(max_examples=200)
-    def test_unparsable_value_falls_back_to_the_default(self, raw: str) -> None:
+    def test_unparsable_value_falls_back_to_the_default(self, raw: str) -> None:  # type: ignore[misc]
         """A non-numeric or non-positive value is a client mistake, not a 500."""
         params = {"limit": [raw], "offset": [raw]}
         digits = raw.strip(" \t\n\r\f\v").removeprefix("-")
@@ -260,14 +260,14 @@ class TestNumericQueryParams:
 
     @given(value=st.integers(min_value=1, max_value=10**12))
     @settings(max_examples=100)
-    def test_oversized_limit_is_clamped_not_rejected(self, value: int) -> None:
+    def test_oversized_limit_is_clamped_not_rejected(self, value: int) -> None:  # type: ignore[misc]
         assert _int_param({"limit": [str(value)]}, "limit", _DEFAULT_LIMIT) == min(
             value, _MAX_LIMIT
         )
 
     @given(value=st.integers(min_value=1, max_value=VA_MAX + 10**9))
     @settings(max_examples=100)
-    def test_oversized_offset_is_clamped_to_va_max(self, value: int) -> None:
+    def test_oversized_offset_is_clamped_to_va_max(self, value: int) -> None:  # type: ignore[misc]
         """Clamping skip to the page-size cap would make rows past it unreachable."""
         assert _offset_param({"offset": [str(value)]}) == min(value, VA_MAX)
 
@@ -281,7 +281,7 @@ class TestSearchTerm:
 
     @given(name=st.text(alphabet=_CHARS, max_size=40))
     @settings(max_examples=200)
-    def test_fold_treats_wildcards_literally(self, name: str) -> None:
+    def test_fold_treats_wildcards_literally(self, name: str) -> None:  # type: ignore[misc]
         """``%`` and ``_`` are matched as characters, never as patterns."""
         for term in ("%", "_", "\\", "%_%"):
             # The VA arm is not reached here: none of these is a hex address.
@@ -292,7 +292,7 @@ class TestSearchTerm:
 
     @given(term=_REQUEST_TEXT)
     @settings(max_examples=300)
-    def test_va_query_is_none_or_a_usable_address(self, term: str) -> None:
+    def test_va_query_is_none_or_a_usable_address(self, term: str) -> None:  # type: ignore[misc]
         va = _va_query(term)
         if va is None:
             return
@@ -307,7 +307,7 @@ class TestSearchTerm:
 
     @given(term=st.text(min_size=1, max_size=3, alphabet="0123456789abcdefABCDEF"))
     @settings(max_examples=100)
-    def test_short_hex_stays_a_name_search(self, term: str) -> None:
+    def test_short_hex_stays_a_name_search(self, term: str) -> None:  # type: ignore[misc]
         """``add`` must not be read as ``0xadd``; fewer than 4 digits is a name."""
         assume(len(term) < 4)
         assert _va_query(term) is None
@@ -318,7 +318,7 @@ class TestContentNegotiation:
 
     @given(header=_HEADER_TEXT)
     @settings(max_examples=300)
-    def test_parsed_weights_are_bounded(self, header: str) -> None:
+    def test_parsed_weights_are_bounded(self, header: str) -> None:  # type: ignore[misc]
         accepted = _parse_accept_encoding(header)
         for coding, weight in accepted.items():
             assert coding in ("gzip", "zstd", "*")
@@ -326,7 +326,7 @@ class TestContentNegotiation:
 
     @given(header=_HEADER_TEXT)
     @settings(max_examples=300)
-    def test_negotiate_returns_a_supported_coding(self, header: str) -> None:
+    def test_negotiate_returns_a_supported_coding(self, header: str) -> None:  # type: ignore[misc]
         encoding = _negotiate_encoding(header)
         assert encoding in (None, "zstd", "gzip")
         if encoding is not None:
@@ -335,7 +335,7 @@ class TestContentNegotiation:
 
     @given(header=st.text(alphabet=",;= gzw*dstq0123456789.-", max_size=60))
     @settings(max_examples=200)
-    def test_refused_codings_are_never_served(self, header: str) -> None:
+    def test_refused_codings_are_never_served(self, header: str) -> None:  # type: ignore[misc]
         accepted = _parse_accept_encoding(header)
         encoding = _negotiate_encoding(header)
         for coding in ("gzip", "zstd"):
@@ -352,7 +352,7 @@ class TestContentNegotiation:
 
     @given(body=st.binary(max_size=4096), header=_HEADER_TEXT)
     @settings(max_examples=100)
-    def test_maybe_compress_round_trips_the_negotiated_coding(
+    def test_maybe_compress_round_trips_the_negotiated_coding(  # type: ignore[misc]
         self, body: bytes, header: str
     ) -> None:
         import gzip
@@ -376,7 +376,7 @@ class TestConditionalRequests:
 
     @given(header=_HEADER_TEXT, etag=st.text(alphabet='W/"abc012-., ', max_size=40))
     @settings(max_examples=300)
-    def test_match_is_value_based_and_weak(self, header: str, etag: str) -> None:
+    def test_match_is_value_based_and_weak(self, header: str, etag: str) -> None:  # type: ignore[misc]
         matched = _if_none_match(header, etag)
         assert isinstance(matched, bool)
         if header.strip() == "*":
@@ -410,7 +410,7 @@ class TestConditionalRequests:
 
     @given(etag=st.text(alphabet='W/"abc012-.,', min_size=1, max_size=40))
     @settings(max_examples=200)
-    def test_the_etag_itself_always_matches(self, etag: str) -> None:
+    def test_the_etag_itself_always_matches(self, etag: str) -> None:  # type: ignore[misc]
         """A server that 304s its own validator would hand out stale bodies."""
         assume("," not in etag)
         assert _if_none_match(etag, etag)
@@ -420,7 +420,7 @@ class TestConditionalRequests:
 
     @given(etag=st.text(alphabet="ab", min_size=1, max_size=8))
     @settings(max_examples=100)
-    def test_unlisted_etag_does_not_match(self, etag: str) -> None:
+    def test_unlisted_etag_does_not_match(self, etag: str) -> None:  # type: ignore[misc]
         assume("," not in etag)
         other = etag + "Z"
         assume(other != etag)
@@ -436,7 +436,7 @@ class TestHostAllowList:
         port=st.integers(min_value=1, max_value=65535),
     )
     @settings(max_examples=50)
-    def test_every_generated_header_is_rejected(self, host: str, port: int) -> None:
+    def test_every_generated_header_is_rejected(self, host: str, port: int) -> None:  # type: ignore[misc]
         allowed = allowed_hosts_for("127.0.0.1", 8080)
         header = f"{host}:{port}"
         # Anything not minted for this exact bind is a rebinding attempt.
@@ -451,7 +451,7 @@ class TestHostAllowList:
         case=st.sampled_from([str.lower, str.upper, lambda s: f"  {s}  "]),
     )
     @settings(max_examples=60)
-    def test_accepted_headers_survive_case_and_padding(
+    def test_accepted_headers_survive_case_and_padding(  # type: ignore[misc]
         self, bind: str, port: int, case: Any
     ) -> None:
         allowed = allowed_hosts_for(bind, port)
@@ -468,7 +468,7 @@ class TestResponseTagging:
 
     @given(query=_REQUEST_TEXT)
     @settings(max_examples=300)
-    def test_query_scope_never_echoes_the_query(self, query: str) -> None:
+    def test_query_scope_never_echoes_the_query(self, query: str) -> None:  # type: ignore[misc]
         scope = _query_scope(query)
         if not query:
             assert scope == ""
@@ -480,7 +480,7 @@ class TestResponseTagging:
 
     @given(query=_REQUEST_TEXT, name=st.sampled_from(["target", "q", "module"]))
     @settings(max_examples=200)
-    def test_query_scope_is_a_function_of_the_query(self, query: str, name: str) -> None:
+    def test_query_scope_is_a_function_of_the_query(self, query: str, name: str) -> None:  # type: ignore[misc]
         # ``f(q) == f(q)`` passes for a constant tag too, which would merge
         # every representation under one ETag: pin the exact truncated
         # sha256 the implementation documents, and a second draw must not
@@ -495,20 +495,20 @@ class TestResponseTagging:
 
     @given(path=st.sampled_from(["/app.js", "/boot-guard.js", "/api/health", "/api/functions"]))
     @settings(max_examples=50)
-    def test_cache_control_is_one_of_three_values(self, path: str) -> None:
+    def test_cache_control_is_one_of_three_values(self, path: str) -> None:  # type: ignore[misc]
         value = _success_cache_control(path, {})
         assert value in (CACHE_IMMUTABLE, CACHE_REVALIDATE, "no-store")
 
     @given(value=st.text(alphabet=_CHARS, max_size=40))
     @settings(max_examples=200)
-    def test_immutable_needs_the_content_hashed_url(self, value: str) -> None:
+    def test_immutable_needs_the_content_hashed_url(self, value: str) -> None:  # type: ignore[misc]
         query = {"v": [value]}
         assume(value != APP_JS_VERSION)
         assert _success_cache_control("/app.js", query) == CACHE_REVALIDATE
 
     @given(value=st.text(alphabet=_CHARS, min_size=1, max_size=40))
     @settings(max_examples=50)
-    def test_health_is_never_cached(self, value: str) -> None:
+    def test_health_is_never_cached(self, value: str) -> None:  # type: ignore[misc]
         assert "/api/health" in _UNCACHEABLE_ROUTES
         assert _success_cache_control("/api/health", {"v": [value]}) == "no-store"
 
@@ -522,7 +522,7 @@ class TestDocumentDerivedCellText:
 
     @given(files=st.lists(st.text(alphabet=_CHARS, max_size=30), max_size=5))
     @settings(max_examples=300)
-    def test_files_display_is_always_text(self, files: list[str]) -> None:
+    def test_files_display_is_always_text(self, files: list[str]) -> None:  # type: ignore[misc]
         display = _files_display(files)
         assert isinstance(display, str)
         # The cell joins with ", " and stringifies each item: for plain
@@ -543,7 +543,7 @@ class TestDocumentDerivedCellText:
         )
     )
     @settings(max_examples=200)
-    def test_scrub_removes_every_bidi_format_character(self, value: Any) -> None:
+    def test_scrub_removes_every_bidi_format_character(self, value: Any) -> None:  # type: ignore[misc]
         scrubbed = _scrub_invisible(value)
         assert not _INVISIBLE_RE.search(json.dumps(scrubbed, ensure_ascii=False))
 
@@ -553,7 +553,7 @@ class TestRouter:
 
     @given(request=_request())
     @settings(max_examples=250, deadline=None)
-    def test_no_fuzzed_request_raises_or_reports_a_server_error(
+    def test_no_fuzzed_request_raises_or_reports_a_server_error(  # type: ignore[misc]
         self, dashboard: Dashboard, request: tuple[str, str, dict[str, list[str]]]
     ) -> None:
         method, path, query = request
@@ -586,7 +586,7 @@ class TestRouter:
         query=_QUERY,
     )
     @settings(max_examples=200, deadline=None)
-    def test_target_scoped_routes_never_leak_rows_for_a_blank_target(
+    def test_target_scoped_routes_never_leak_rows_for_a_blank_target(  # type: ignore[misc]
         self, dashboard: Dashboard, path: str, query: dict[str, list[str]]
     ) -> None:
         # A blank target is a missing one, so the route answers 400 rather
@@ -604,7 +604,7 @@ class TestRouter:
         term=st.sampled_from(["%", "\\", "%%", "\\%", "%\\%"]),
     )
     @settings(max_examples=20, deadline=None)
-    def test_wildcard_search_terms_match_literally(
+    def test_wildcard_search_terms_match_literally(  # type: ignore[misc]
         self, dashboard: Dashboard, path: str, term: str
     ) -> None:
         """A wildcard from the search box is matched literally, so a bare
@@ -624,7 +624,7 @@ class TestRouter:
         offset=st.integers(min_value=-5, max_value=10**9),
     )
     @settings(max_examples=150, deadline=None)
-    def test_paging_never_exceeds_the_cap(
+    def test_paging_never_exceeds_the_cap(  # type: ignore[misc]
         self, dashboard: Dashboard, path: str, limit: int, offset: int
     ) -> None:
         status, _, body = dashboard.handle(

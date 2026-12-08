@@ -56,7 +56,7 @@ _SLOT_KINDS = st.sampled_from(("in", "in", "in", "below", "above", "far", "zero"
 
 
 @st.composite
-def dispatch_image(
+def dispatch_image(  # type: ignore[misc]
     draw: st.DrawFn, *, with_rdata: bool = True
 ) -> tuple[bytes, dict[str, dict[str, Any]]]:
     """A file whose ``.data`` holds pointer-shaped slots: some into ``.text``,
@@ -312,7 +312,7 @@ class TestDispatchScanLargeLanes:
 
 @settings(max_examples=200, deadline=None)
 @given(dispatch_image())
-def test_dispatch_tables_shape_invariants(image: tuple[bytes, dict[str, dict[str, Any]]]) -> None:
+def test_dispatch_tables_shape_invariants(image: tuple[bytes, dict[str, dict[str, Any]]]) -> None:  # type: ignore[misc]
     """Every reported table is a real run of pointers into ``.text``."""
     data, sections = image
     tables = find_dispatch_tables(data, sections, {}, min_entries=1)
@@ -335,7 +335,7 @@ def test_dispatch_tables_shape_invariants(image: tuple[bytes, dict[str, dict[str
 
 @settings(max_examples=150, deadline=None)
 @given(dispatch_image())
-def test_dispatch_tables_repeat_scan_is_identical(
+def test_dispatch_tables_repeat_scan_is_identical(  # type: ignore[misc]
     image: tuple[bytes, dict[str, dict[str, Any]]],
 ) -> None:
     """A second scan of the same bytes reports the same tables (pure function)."""
@@ -347,7 +347,7 @@ def test_dispatch_tables_repeat_scan_is_identical(
 
 @settings(max_examples=150, deadline=None)
 @given(dispatch_image(with_rdata=False), st.integers(min_value=1, max_value=64))
-def test_dispatch_tables_clamp_a_section_that_runs_past_eof(
+def test_dispatch_tables_clamp_a_section_that_runs_past_eof(  # type: ignore[misc]
     image: tuple[bytes, dict[str, dict[str, Any]]], extra: int
 ) -> None:
     """A section that claims more bytes than the file holds is skipped whole.
@@ -369,7 +369,7 @@ def test_dispatch_tables_clamp_a_section_that_runs_past_eof(
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(max_size=512))
-def test_dispatch_tables_random_bytes_no_crash(blob: bytes) -> None:
+def test_dispatch_tables_random_bytes_no_crash(blob: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes against a plausible section map raise nothing."""
     sections = {
         ".text": {"va": _TEXT_VA, "size": _TEXT_SIZE, "file_offset": 0, "raw_size": 0},
@@ -402,7 +402,7 @@ def test_dispatch_tables_random_bytes_no_crash(blob: bytes) -> None:
 
 
 @st.composite
-def bss_scan(draw: st.DrawFn) -> tuple[ScanResult, dict[str, dict[str, Any]]]:
+def bss_scan(draw: st.DrawFn) -> tuple[ScanResult, dict[str, dict[str, Any]]]:  # type: ignore[misc]
     bss_va = draw(st.integers(min_value=0x1000, max_value=0x8000)) & ~0xF
     bss_size = draw(st.integers(min_value=0, max_value=0x400))
     entries = []
@@ -427,7 +427,7 @@ def bss_scan(draw: st.DrawFn) -> tuple[ScanResult, dict[str, dict[str, Any]]]:
 
 @settings(max_examples=200, deadline=None)
 @given(bss_scan())
-def test_bss_report_invariants(scanned: tuple[ScanResult, dict[str, dict[str, Any]]]) -> None:
+def test_bss_report_invariants(scanned: tuple[ScanResult, dict[str, dict[str, Any]]]) -> None:  # type: ignore[misc]
     scan, sections = scanned
     bss_va = sections[".bss"]["va"]
     bss_size = sections[".bss"]["size"]
@@ -455,7 +455,7 @@ def test_bss_report_invariants(scanned: tuple[ScanResult, dict[str, dict[str, An
 
 @settings(max_examples=100, deadline=None)
 @given(bss_scan())
-def test_bss_report_is_stable(scanned: tuple[ScanResult, dict[str, dict[str, Any]]]) -> None:
+def test_bss_report_is_stable(scanned: tuple[ScanResult, dict[str, dict[str, Any]]]) -> None:  # type: ignore[misc]
     scan, sections = scanned
     first = verify_bss_layout(scan, sections).to_dict()
     second = verify_bss_layout(scan, sections).to_dict()
@@ -469,7 +469,7 @@ def test_bss_report_is_stable(scanned: tuple[ScanResult, dict[str, dict[str, Any
 
 @settings(max_examples=300, deadline=None)
 @given(_DECLARATION_TEXT)
-def test_type_size_model_is_a_positive_size(ctype: str) -> None:
+def test_type_size_model_is_a_positive_size(ctype: str) -> None:  # type: ignore[misc]
     size = c_type_size(ctype)
     assert size in (1, 2, 3, 4, 8)
     total = estimate_type_size(ctype)
@@ -482,7 +482,7 @@ def test_type_size_model_is_a_positive_size(ctype: str) -> None:
 
 @settings(max_examples=300, deadline=None)
 @given(_DECLARATION_TEXT, st.binary(max_size=64), st.sampled_from(["<", ">"]))
-def test_typed_array_literal_roundtrips_bytes(ctype: str, data: bytes, byte_order: str) -> None:
+def test_typed_array_literal_roundtrips_bytes(ctype: str, data: bytes, byte_order: str) -> None:  # type: ignore[misc]
     """The emitted C initializer parses back to the bytes that produced it."""
     elemsize = c_type_size(ctype)
     try:
@@ -503,5 +503,5 @@ def test_typed_array_literal_roundtrips_bytes(ctype: str, data: bytes, byte_orde
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=256))
-def test_hex_list_roundtrips(data: bytes) -> None:
+def test_hex_list_roundtrips(data: bytes) -> None:  # type: ignore[misc]
     assert _parse_hex_initializer(hex_list(data)) == data

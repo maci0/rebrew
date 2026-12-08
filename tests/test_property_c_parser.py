@@ -100,7 +100,7 @@ def _assert_well_formed(var: ExternVar, source: str) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(_UNIT, st.booleans())
-def test_find_extern_variables_yields_balanced_declarations(
+def test_find_extern_variables_yields_balanced_declarations(  # type: ignore[misc]
     source: str, include_definitions: bool
 ) -> None:
     """No ``ExternVar`` carries an unbalanced bracket run, whatever the source."""
@@ -110,7 +110,7 @@ def test_find_extern_variables_yields_balanced_declarations(
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(max_size=128))
-def test_find_extern_variables_survives_arbitrary_bytes(blob: bytes) -> None:
+def test_find_extern_variables_survives_arbitrary_bytes(blob: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes are a declaration to skip, never a crash."""
     source = blob.decode("utf-8", "replace")
     for var in find_extern_variables(source, include_definitions=True):
@@ -119,7 +119,7 @@ def test_find_extern_variables_survives_arbitrary_bytes(blob: bytes) -> None:
 
 @settings(max_examples=100, deadline=None)
 @given(_UNIT)
-def test_struct_definitions_are_gherkin_ready(source: str) -> None:
+def test_struct_definitions_are_gherkin_ready(source: str) -> None:  # type: ignore[misc]
     """Every definition handed to Ghidra is a balanced, NUL-free C fragment."""
     with tempfile.TemporaryDirectory() as td:
         path = Path(td) / "unit.c"
@@ -145,7 +145,7 @@ def test_struct_definitions_are_gherkin_ready(source: str) -> None:
 
 @settings(max_examples=100, deadline=None)
 @given(_UNIT)
-def test_protected_spans_are_ordered_and_bounded(source: str) -> None:
+def test_protected_spans_are_ordered_and_bounded(source: str) -> None:  # type: ignore[misc]
     """``protected_spans`` returns sorted, non-overlapping spans inside the text."""
     raw = source.encode("utf-8", "surrogateescape")
     spans = protected_spans(source)
@@ -161,7 +161,7 @@ _ASM_NOISE = st.sampled_from(
 
 @settings(max_examples=100, deadline=None)
 @given(st.lists(st.one_of(_UNIT, _ASM_NOISE), max_size=6).map("\n".join))
-def test_msvc_mask_keeps_every_byte_offset(source: str) -> None:
+def test_msvc_mask_keeps_every_byte_offset(source: str) -> None:  # type: ignore[misc]
     """``mask_msvc_syntax`` only blanks bytes: lengths and newlines are unchanged.
 
     ``rebrew source rename`` parses the masked text and rewrites the original
@@ -193,7 +193,7 @@ def _load_c_fuzz() -> object:
 
 @settings(max_examples=60, deadline=None)
 @given(st.binary(max_size=256))
-def test_atheris_twin_arbitrary_bytes(blob: bytes) -> None:
+def test_atheris_twin_arbitrary_bytes(blob: bytes) -> None:  # type: ignore[misc]
     """The shared harness body over arbitrary bytes (template-biased decode)."""
     module = _load_c_fuzz()
     run_one = module.run_one_input  # type: ignore[attr-defined]
@@ -202,7 +202,7 @@ def test_atheris_twin_arbitrary_bytes(blob: bytes) -> None:
 
 @settings(max_examples=60, deadline=None)
 @given(_UNIT)
-def test_atheris_twin_structure_aware(source: str) -> None:
+def test_atheris_twin_structure_aware(source: str) -> None:  # type: ignore[misc]
     """Built translation units through the Atheris body (extern/mask/pseudo)."""
     module = _load_c_fuzz()
     run_one = module.run_one_input  # type: ignore[attr-defined]

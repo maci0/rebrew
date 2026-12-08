@@ -763,6 +763,8 @@ local_partial_types = true
 strict_bytes = true
 warn_incomplete_stub = true
 warn_redundant_casts = true
+disallow_untyped_globals = true
+disallow_redefinition = true
 enable_error_code = [
     "ignore-without-code",
     "unused-awaitable",
@@ -829,6 +831,21 @@ files = [
     "tests/test_link_sweep.py",
     "tests/test_lint_rules.py",
     "tests/test_c_compile_cost.py",
+    "tests/test_property_c_parser.py",
+    "tests/test_property_catalog_loaders.py",
+    "tests/test_property_cfg_ged.py",
+    "tests/test_property_config_values.py",
+    "tests/test_property_coverage_input.py",
+    "tests/test_property_data_scan.py",
+    "tests/test_property_dfm.py",
+    "tests/test_property_ga_runs_log.py",
+    "tests/test_property_int_literals.py",
+    "tests/test_property_matching.py",
+    "tests/test_property_ne_lzexe.py",
+    "tests/test_property_pe_headers.py",
+    "tests/test_property_postlink.py",
+    "tests/test_property_status.py",
+    "tests/test_property_xtensa.py",
     "tests/test_pytest_log_isolation.py",
     "tests/test_property_float_const.py",
     "tests/test_property_ghidra_cli_backend.py",

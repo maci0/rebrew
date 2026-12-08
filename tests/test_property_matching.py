@@ -126,7 +126,7 @@ def reloc_offsets(draw: st.DrawFn, max_len: int) -> list[int]:
 
 class TestIdenticalBytes:
     @given(st.binary(max_size=64))
-    def test_vacuous_empty_match(self, data: bytes) -> None:
+    def test_vacuous_empty_match(self, data: bytes) -> None:  # type: ignore[misc]
         matched, count, total, valid, invalid = smart_reloc_compare(data, data, None)
         assert matched is True
         assert count == len(data)
@@ -137,20 +137,20 @@ class TestIdenticalBytes:
 
 class TestLengthContract:
     @given(_BYTES_PAIR)
-    def test_total_is_max_length(self, pair: tuple[bytes, bytes]) -> None:
+    def test_total_is_max_length(self, pair: tuple[bytes, bytes]) -> None:  # type: ignore[misc]
         obj, target = pair
         _, _, total, _, _ = smart_reloc_compare(obj, target, None)
         assert total == max(len(obj), len(target))
 
     @given(_BYTES_PAIR)
-    def test_match_count_bounded_by_common_prefix(self, pair: tuple[bytes, bytes]) -> None:
+    def test_match_count_bounded_by_common_prefix(self, pair: tuple[bytes, bytes]) -> None:  # type: ignore[misc]
         obj, target = pair
         _, count, total, _, _ = smart_reloc_compare(obj, target, None)
         assert 0 <= count <= min(len(obj), len(target))
         assert count <= total
 
     @given(_BYTES_PAIR)
-    def test_empty_obj_or_target_never_matches(self, pair: tuple[bytes, bytes]) -> None:
+    def test_empty_obj_or_target_never_matches(self, pair: tuple[bytes, bytes]) -> None:  # type: ignore[misc]
         obj, target = pair
         if len(obj) == 0 and len(target) == 0:
             return  # vacuous match — covered elsewhere
@@ -166,7 +166,7 @@ class TestRelocMasking:
         st.binary(min_size=4, max_size=64),
         st.lists(st.integers(min_value=0, max_value=255), min_size=4, max_size=4),
     )
-    def test_masking_a_window_makes_it_free(self, base: bytes, patch: list[int]) -> None:
+    def test_masking_a_window_makes_it_free(self, base: bytes, patch: list[int]) -> None:  # type: ignore[misc]
         """Mutating exactly one 4-byte window at a masked offset keeps a match."""
         patch_bytes = bytes(patch)
         offset = 0  # window must start within base
@@ -184,7 +184,7 @@ class TestRelocMasking:
         assert invalid == []
 
     @given(st.binary(min_size=4, max_size=64), reloc_offsets(64))
-    def test_mutating_all_reloc_windows_keeps_match(self, base: bytes, offsets: list[int]) -> None:
+    def test_mutating_all_reloc_windows_keeps_match(self, base: bytes, offsets: list[int]) -> None:  # type: ignore[misc]
         """Mutating every masked window still matches — relocs are free."""
         if not offsets:
             return
@@ -206,7 +206,7 @@ class TestRelocMasking:
         st.binary(min_size=4, max_size=64),
         st.lists(st.integers(min_value=0, max_value=255), min_size=4, max_size=4),
     )
-    def test_out_of_bounds_reloc_ignored(self, base: bytes, patch: list[int]) -> None:
+    def test_out_of_bounds_reloc_ignored(self, base: bytes, patch: list[int]) -> None:  # type: ignore[misc]
         """Reloc offsets beyond the common prefix are dropped, not fatal."""
         obj = bytearray(base)
         obj[0:4] = bytes(patch)  # mutate a real window
@@ -227,7 +227,7 @@ class TestZeroSpanDetection:
         st.binary(min_size=4, max_size=64),
         st.binary(min_size=4, max_size=64),
     )
-    def test_zero_spans_masked_when_target_differs(self, target: bytes, tail: bytes) -> None:
+    def test_zero_spans_masked_when_target_differs(self, target: bytes, tail: bytes) -> None:  # type: ignore[misc]
         """obj = target with a 4-byte window replaced by 00 00 00 00.
 
         The zero-span detector masks the FIRST aligned 00 00 00 00 run where
@@ -263,7 +263,7 @@ class TestZeroSpanDetection:
         )
 
     @given(st.binary(min_size=4, max_size=64))
-    def test_no_false_zero_span_when_target_also_zero(self, data: bytes) -> None:
+    def test_no_false_zero_span_when_target_also_zero(self, data: bytes) -> None:  # type: ignore[misc]
         """obj == target (identical) → zero bytes are not treated as relocs."""
         matched, count, total, valid, invalid = smart_reloc_compare(data, data, None)
         assert matched is True
@@ -309,7 +309,7 @@ class TestRelocWidthMask:
 
 class TestReturnedRelocBounds:
     @given(st.binary(min_size=4, max_size=64), st.lists(st.integers(min_value=0, max_value=200)))
-    def test_valid_relocs_within_prefix(self, base: bytes, offsets: list[int]) -> None:
+    def test_valid_relocs_within_prefix(self, base: bytes, offsets: list[int]) -> None:  # type: ignore[misc]
         """Valid relocs must satisfy offset + 4 <= min_len (the only ones usable)."""
         _, _, _, valid, _ = smart_reloc_compare(
             base, base, offsets, name_to_va=None, section_va=None
@@ -326,7 +326,7 @@ class TestRelocMaskCoverage:
         st.lists(st.integers(min_value=0, max_value=64)),
     )
     @settings(max_examples=200)
-    def test_reloc_mask_is_union_of_windows(
+    def test_reloc_mask_is_union_of_windows(  # type: ignore[misc]
         self, obj: bytes, target: bytes, offsets: list[int]
     ) -> None:
         """The reloc mask covers exactly the 4-byte windows of valid offsets.
@@ -351,7 +351,7 @@ class TestRelocMaskCoverage:
 
 class TestStabilityUnderSeededRNG:
     @given(st.binary(min_size=1, max_size=64), st.binary(min_size=1, max_size=64))
-    def test_deterministic_output(self, obj: bytes, target: bytes) -> None:
+    def test_deterministic_output(self, obj: bytes, target: bytes) -> None:  # type: ignore[misc]
         """Pure function: same inputs → same outputs (no hidden RNG)."""
         r1 = smart_reloc_compare(obj, target, None)
         r2 = smart_reloc_compare(obj, target, None)
@@ -385,7 +385,7 @@ class TestTypedRecordBounds:
 
     @given(blob_and_records(), st.integers(min_value=0, max_value=0x7FFFFFFF), st.booleans())
     @settings(max_examples=300)
-    def test_typed_offsets_are_always_real_slots(
+    def test_typed_offsets_are_always_real_slots(  # type: ignore[misc]
         self, bundle: tuple[bytes, bytes, list[CoffRelocRecord]], section_va: int, with_map: bool
     ) -> None:
         obj, target, records = bundle
@@ -403,7 +403,7 @@ class TestTypedRecordBounds:
 
     @given(blob_and_dict(), st.booleans())
     @settings(max_examples=300)
-    def test_dict_offsets_are_always_real_slots(
+    def test_dict_offsets_are_always_real_slots(  # type: ignore[misc]
         self, bundle: tuple[bytes, bytes, dict[int, str]], with_map: bool
     ) -> None:
         obj, target, mapping = bundle
@@ -422,7 +422,7 @@ class TestTypedRecordBounds:
         st.booleans(),
     )
     @settings(max_examples=200)
-    def test_record_inputs_keep_the_length_contract(
+    def test_record_inputs_keep_the_length_contract(  # type: ignore[misc]
         self,
         typed: tuple[bytes, bytes, list[CoffRelocRecord]],
         mapped: tuple[bytes, bytes, dict[int, str]],
@@ -455,7 +455,7 @@ class TestApplyRelocationsBounds:
         st.sampled_from(("coff-i386", "elf-mips", "elf-ppc")),
     )
     @settings(max_examples=200)
-    def test_only_in_bounds_slots_change(self, text: bytes, section_va: int, table: str) -> None:
+    def test_only_in_bounds_slots_change(self, text: bytes, section_va: int, table: str) -> None:  # type: ignore[misc]
         """Length is preserved and no byte outside an in-bounds record moves."""
         records = _FIXTURE_RECORDS[:]
         try:
@@ -477,7 +477,7 @@ class TestApplyRelocationsBounds:
 
     @given(st.binary(min_size=0, max_size=64), st.integers(min_value=0, max_value=0x7FFFFFFF))
     @settings(max_examples=100)
-    def test_absolute_records_are_a_noop(self, text: bytes, section_va: int) -> None:
+    def test_absolute_records_are_a_noop(self, text: bytes, section_va: int) -> None:  # type: ignore[misc]
         """A reloc list of ABSOLUTE entries patches nothing."""
         out = apply_coff_relocations(
             text, [CoffRelocRecord(0, _REL_ABSOLUTE, "foo")], _RESOLVER, section_va=section_va

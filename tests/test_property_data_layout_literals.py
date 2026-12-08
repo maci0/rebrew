@@ -76,7 +76,7 @@ def _initializer_lits(text: str) -> list[str]:
 
 
 @given(st.sampled_from(_DECLS), st.sampled_from(_SCALARS), st.sampled_from(_BOUNDS))
-def test_size_and_element_count_agree(decl: str, scalar: str, bound: str) -> None:
+def test_size_and_element_count_agree(decl: str, scalar: str, bound: str) -> None:  # type: ignore[misc]
     """The sizing model and the literal renderer must not drift: fed exactly
     the bytes the declared extent covers, the renderer emits exactly as many
     elements as the catalog will size the symbol by."""
@@ -101,7 +101,7 @@ def test_size_and_element_count_agree(decl: str, scalar: str, bound: str) -> Non
 
 @settings(max_examples=300, deadline=None)
 @given(st.sampled_from(_INT_TYPES), st.binary(min_size=0, max_size=64), _BYTE_ORDERS)
-def test_integer_literals_reparse_to_the_original_bytes(
+def test_integer_literals_reparse_to_the_original_bytes(  # type: ignore[misc]
     ctype: str, data: bytes, order: str
 ) -> None:
     """Pair assertion across the render boundary: every emitted integer
@@ -125,7 +125,7 @@ def test_integer_literals_reparse_to_the_original_bytes(
     st.binary(min_size=0, max_size=48),
     _BYTE_ORDERS,
 )
-def test_float_literals_roundtrip_or_refuse(ctype: str, data: bytes, order: str) -> None:
+def test_float_literals_roundtrip_or_refuse(ctype: str, data: bytes, order: str) -> None:  # type: ignore[misc]
     """A finite float/double literal reproduces the exact original bits when
     widened; a non-finite one raises ``ValueError`` rather than emitting an
     initializer C89 cannot compile."""
@@ -154,7 +154,7 @@ def test_float_literals_roundtrip_or_refuse(ctype: str, data: bytes, order: str)
 
 @settings(max_examples=300, deadline=None)
 @given(st.text(max_size=48), st.binary(min_size=0, max_size=40), _BYTE_ORDERS)
-def test_arbitrary_type_text_always_renders(ctype: str, data: bytes, order: str) -> None:
+def test_arbitrary_type_text_always_renders(ctype: str, data: bytes, order: str) -> None:  # type: ignore[misc]
     """Fuzz: any type text at all yields a size and either a balanced
     initializer or a ``ValueError`` — never a traceback, and never an
     initializer whose element count contradicts its own text."""
@@ -176,7 +176,7 @@ def test_arbitrary_type_text_always_renders(ctype: str, data: bytes, order: str)
 
 
 @given(st.binary(max_size=64))
-def test_hex_list_roundtrips_every_byte(data: bytes) -> None:
+def test_hex_list_roundtrips_every_byte(data: bytes) -> None:  # type: ignore[misc]
     """The byte-wide initializer carries every byte exactly once, in order."""
     text = hex_list(data)
     assert text.startswith("{") and text.endswith("}")
@@ -185,7 +185,7 @@ def test_hex_list_roundtrips_every_byte(data: bytes) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.sampled_from(_SCALARS), st.binary(min_size=0, max_size=32), _BYTE_ORDERS)
-def test_pointer_elements_render_as_void_casts(ctype: str, data: bytes, order: str) -> None:
+def test_pointer_elements_render_as_void_casts(ctype: str, data: bytes, order: str) -> None:  # type: ignore[misc]
     """A pointer element is either the null constant or a ``(void*)`` hex
     cast, and every cast re-parses to the original 4-byte slot."""
     ptype = ctype + " *"
