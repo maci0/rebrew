@@ -287,6 +287,14 @@ def _call(config: WorkerConfig, op: str, request: dict[str, Any]) -> Any:
 RENAME_BODY = b'{"source": "int f(void) { return 0; }\\n", "renames": [{"old": "f", "new": "g"}]}'
 
 
+def _nested_list(depth: int) -> list[Any]:
+    """A list nested *depth* deep, built without recursion."""
+    nested: list[Any] = []
+    for _ in range(depth):
+        nested = [nested]
+    return nested
+
+
 def _refusal(config: WorkerConfig, op: str, body: bytes) -> dict[str, Any]:
     status, reply = dispatch(config, op, body)
     refusal: dict[str, Any] = json.loads(reply)
@@ -5953,8 +5961,14 @@ class TestFailureDetails:
                 True,
                 "rebrew.verify_function produced a reply that is not JSON",
             ),
+            (
+                {"mismatches": _nested_list(100_000)},
+                None,
+                False,
+                "rebrew.verify_function produced a reply that is not JSON",
+            ),
         ],
-        ids=("not-json", "oversize", "schema", "strict-projection"),
+        ids=("not-json", "oversize", "schema", "strict-projection", "too-deep"),
     )
     def test_reply_failure_reports_remote_compiles(
         self,
@@ -5992,6 +6006,38 @@ class TestFailureDetails:
             "billed_undelivered": 1,
             "unsettled": 1,
             "wait_ms": 30,
+        }
+
+    def test_ledger_removal_failure_reports_remote_compiles(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A ledger directory left busy after the compiles keeps their totals on the refusal."""
+        from rebrew.compiler import temp_dirs
+        from rebrew.compiler.compile import current_remote_compiles
+
+        def compiled_reply(_config: WorkerConfig, _request: VerifyRequest) -> dict[str, Any]:
+            remote = current_remote_compiles()
+            assert remote is not None
+            remote.record(remote.begin(), outcome="verdict", wait_ms=13)
+            return _EXACT_VERIFY
+
+        def busy(_path: Path) -> None:
+            raise OSError(16, "Device or resource busy")
+
+        name = "rebrew.verify_function"
+        monkeypatch.setitem(OPS, name, dataclasses.replace(OPS[name], run=compiled_reply))
+        monkeypatch.setattr(temp_dirs, "remove_temp_dir", busy)
+        refusal = _refusal(WorkerConfig(), name, b'{"project_dir":".","source":"src/add.c"}')
+        assert (refusal["status"], refusal["error"], refusal["detail"]) == (
+            500,
+            "engine-error",
+            "rebrew.verify_function failed: its remote compile ledger could not be removed",
+        )
+        assert refusal["remote_compile"] == {
+            "count": 1,
+            "billed_undelivered": 0,
+            "unsettled": 0,
+            "wait_ms": 13,
         }
 
 
