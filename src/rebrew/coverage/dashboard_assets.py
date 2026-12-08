@@ -411,7 +411,10 @@ const rowHtml = (r) => {
 // probe is the caller's seq/abort check, re-read per slice: a target or
 // filter change mid-append supersedes this render, and its remaining slices
 // must not land in the reset table. Counts advance per slice actually
-// inserted, so an abandoned append never claims rows it did not add.
+// inserted, so an abandoned append never claims rows it did not add. The
+// initial (non-append) render inserts through the same slices: its 100-row
+// page is the first paint, so the first slice lands after one 50-row insert
+// instead of after the whole page's join and layout.
 // requestAnimationFrame is absent only in the bun/node test DOM, where the
 // microtask fallback keeps the same completion semantics.
 const APPEND_CHUNK = 50;
@@ -439,8 +442,11 @@ async function renderFunctions(data, options) {
       options.stale, (n) => { loadedCount += n; });
     if (!done) return;
   } else {
-    loadedCount = data.functions.length;
-    body.innerHTML = data.functions.map(rowHtml).join("");
+    body.innerHTML = "";
+    loadedCount = 0;
+    const done = await appendRows(body, data.functions, rowHtml,
+      options && options.stale, (n) => { loadedCount += n; });
+    if (!done) return;
   }
   const total = data.total ?? data.count;
   const shown = append ? loadedCount : data.count;
@@ -1049,7 +1055,7 @@ async function init() {
   if (boot.functions && bootFits && unfiltered) {
     setLoadError("functions", "");
     $("results").hidden = false;
-    renderFunctions(boot.functions);
+    renderFunctions(boot.functions, { stale: () => seq !== initSeq });
   } else {
     functionsLoad = loadFunctions();
   }
@@ -1708,8 +1714,11 @@ async function renderGlobals(data, options) {
       options.stale, (n) => { loadedGlobalsCount += n; });
     if (!done) return;
   } else {
-    loadedGlobalsCount = rows.length;
-    body.innerHTML = rows.map(globalRowHtml).join("");
+    body.innerHTML = "";
+    loadedGlobalsCount = 0;
+    const done = await appendRows(body, rows, globalRowHtml,
+      options && options.stale, (n) => { loadedGlobalsCount += n; });
+    if (!done) return;
   }
   const total = data.total ?? loadedGlobalsCount;
   setGlobalsEmptyMessage();
@@ -1748,8 +1757,11 @@ async function renderHistory(data, options) {
       options.stale, (n) => { loadedHistoryCount += n; });
     if (!done) return;
   } else {
-    loadedHistoryCount = rows.length;
-    body.innerHTML = rows.map(historyRowHtml).join("");
+    body.innerHTML = "";
+    loadedHistoryCount = 0;
+    const done = await appendRows(body, rows, historyRowHtml,
+      options && options.stale, (n) => { loadedHistoryCount += n; });
+    if (!done) return;
   }
   setHistoryEmptyMessage();
   if (!loadedHistoryCount) announceEmpty($("empty-hq"));

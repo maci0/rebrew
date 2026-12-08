@@ -2984,7 +2984,7 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 9939 bytes br-11 against 11420 gzip-9. HTML shell and `/app.js` are
+measures 9943 bytes br-11 against 11426 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
@@ -3000,7 +3000,7 @@ shell's inline stylesheet is squeezed to one line (dead space around
 readable in source; the bun harness runs the commented copy). The served
 body markup likewise drops the template's inter-tag line breaks (only
 whitespace between `>` and the next `<`, never inside text). At this
-checkpoint, both entry assets totaled 11118 bytes zstd / 9939 br / 11420 gzip (the Sections/Globals/History loaders, their panel shells, table skeletons, Globals/History search handlers, their hint/empty/show-more CSS rules, the status meanings and the legend's open-contents rules ride a lazy `/views.js` chunk, 4077 bytes zstd / 3576 br, fetched on first intent only: a lazy-tab hover/focus, opening the Status reference, switching views, or a hash that names a lazy view (its import starts alongside the summary fetch, not after it), which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
+checkpoint, both entry assets totaled 11124 bytes zstd / 9943 br / 11426 gzip (the Sections/Globals/History loaders, their panel shells, table skeletons, Globals/History search handlers, their hint/empty/show-more CSS rules, the status meanings and the legend's open-contents rules ride a lazy `/views.js` chunk, 4102 bytes zstd / 3599 br, fetched on first intent only: a lazy-tab hover/focus, opening the Status reference, switching views, or a hash that names a lazy view (its import starts alongside the summary fetch, not after it), which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
 the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
@@ -3010,10 +3010,10 @@ the RFC 6928
 Gzip size also depends on the host's zlib version. These byte counts are a
 measurement checkpoint; tests enforce the 13600-byte budget on every host.
 
-At the current checkpoint, gzip uses 11420 of 13600 budgeted body
-bytes, leaving 2180
-(zstd has 2482, br has 3661). With the measured response headers (617 shell, 649 `/app.js`)
-the two entry responses total 12686 bytes, 1914 under the 14600-byte window,
+At the current checkpoint, gzip uses 11426 of 13600 budgeted body
+bytes, leaving 2174
+(zstd has 2476, br has 3657). With the measured response headers (617 shell, 649 `/app.js`)
+the two entry responses total 12692 bytes, 1908 under the 14600-byte window,
 the preloaded bootstrap rides past it, as below. Any shell or client growth
 has to come out of that remaining space, so trim copy before adding an asset.
 `test_cold_flight_fits_the_window_against_measured_headers` is the check that
@@ -3094,8 +3094,11 @@ the cold flight is left to absorb a growing first page. Gates:
 `test_bootstrap_stays_inside_its_wire_budget`,
 `test_bootstrap_paginates_past_its_first_page`.
 
-Remaining: 100-row HTML join. Table virtualization and cross-request pooling
-were not measured.
+The initial render inserts through the same 50-row slices as Show more
+(`appendRows`), so the first paint lands after one slice instead of the
+whole 100-row join; each slice re-reads the caller's stale probe, so a
+superseded first load stops instead of landing rows beside its replacement.
+Table virtualization and cross-request pooling were not measured.
 
 Show-more appends insert in 50-row slices with a frame between them
 (`appendRows`, Functions/Globals/History share it; each slice re-reads the

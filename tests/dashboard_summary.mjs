@@ -341,9 +341,9 @@ assert.equal(element("sections-hint").hidden, true);
 assert.equal(element("empty-sections").hidden, false);
 
 // One row reads "1 global shown", not "1 globals shown".
-renderGlobals({ total: 1, globals: [["0x10", "g_one", "int g_one", 4, ""]] });
+await renderGlobals({ total: 1, globals: [["0x10", "g_one", "int g_one", 4, ""]] });
 assert.equal(element("results-status").textContent, "1 global shown");
-renderGlobals({
+await renderGlobals({
 	total: 2,
 	globals: [
 		["0x10", "g_a", "", 4, ""],
@@ -351,7 +351,7 @@ renderGlobals({
 	],
 });
 assert.equal(element("results-status").textContent, "2 globals shown");
-renderGlobals({
+await renderGlobals({
 	total: 3,
 	globals: [
 		["0x10", "g_a", "", 4, ""],
@@ -397,7 +397,7 @@ const when = (iso) =>
 		minute: "2-digit",
 		timeZoneName: "short",
 	}).format(new Date(iso));
-renderHistory({
+await renderHistory({
 	total: 3,
 	history: [
 		["0x10", "f", "STUB", "EXACT", "2026-01-02T03:04:05"],
@@ -431,7 +431,7 @@ assert.deepEqual(stamps, [
 // At the display cap the hint must name the reachable next step, as the
 // Functions and Globals capped hints name their narrowing control: the
 // History search.
-renderHistory({
+await renderHistory({
 	total: 10000,
 	history: Array.from({ length: 5000 }, (_, i) => [
 		`0x${i.toString(16)}`,
@@ -454,7 +454,7 @@ assert.equal(
 // A VA's first recorded transition has no old status, and the server sends ""
 // for it.  An empty status cell reads as a missing value, so the cell says
 // what it means instead.
-renderHistory({
+await renderHistory({
 	total: 1,
 	history: [["0x1c", "i", "", "EXACT", "2026-01-02T03:04:05"]],
 });
@@ -463,6 +463,31 @@ assert.doesNotMatch(
 	element("history-rows").innerHTML,
 	/status-\(first change\)/,
 );
+
+// A superseded initial render stops between slices: the stale probe the
+// loader captured reads true, so no slice lands in a table its replacement
+// has already cleared.
+let historyStale = false;
+await renderHistory(
+	{
+		total: 120,
+		history: Array.from({ length: 120 }, (_, i) => [
+			`0x${i.toString(16)}`,
+			"f",
+			"STUB",
+			"EXACT",
+			"",
+		]),
+	},
+	{
+		stale: () => {
+			historyStale = true;
+			return true;
+		},
+	},
+);
+assert.equal(historyStale, true);
+assert.doesNotMatch(element("history-rows").innerHTML, /<tr>/);
 
 // Status cards filter only Functions. In Globals the Status select is hidden and rows are
 // unfiltered. No card may appear pressed, even if a summary arrives while Globals is

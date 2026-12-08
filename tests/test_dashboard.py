@@ -3044,7 +3044,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11118), ("br", 9939), ("gzip", None)],
+        [("zstd", 11124), ("br", 9943), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
