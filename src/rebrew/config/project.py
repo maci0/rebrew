@@ -1229,11 +1229,9 @@ def load_config(
     cfg = ProjectConfig(
         root=root,
         target_name=target or "",
-        # target
         target_binary=bin_path,
         binary_format=fmt_val,
         arch=arch_name,
-        # sources
         reversed_dir=reversed_dir,
         shared_dir=shared_dir,
         bin_dir=bin_dir,

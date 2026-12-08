@@ -129,6 +129,10 @@ def _blank_error(target: type[RebrewError], message: str) -> RebrewError:
     return exc
 
 
+#: Exceptions a parse never turns into a domain refusal: the process is ending.
+EXITS = (KeyboardInterrupt, SystemExit, GeneratorExit)
+
+
 def _json_safe(value: Any, _seen: frozenset[int] = frozenset()) -> Any:
     """Convert paths, mapping keys, and nested containers to JSON-friendly values.
 

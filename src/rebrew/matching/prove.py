@@ -1156,7 +1156,6 @@ def prove_equivalence(
                 addend = struct.unpack("<I", compiled_bytes[offset : offset + 4])[0]
                 patched_comp[offset : offset + 4] = struct.pack("<I", (va + addend) & 0xFFFFFFFF)
 
-    # Slice to target range if specified
     if end_offset > 0 or start_offset > 0:
         eff_end = end_offset if end_offset > 0 else len(patched_orig)
         eff_end_comp = end_offset if end_offset > 0 else len(patched_comp)

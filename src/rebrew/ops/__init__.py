@@ -63,6 +63,7 @@ lazy from typing import Any
 import typer
 
 from rebrew.call_progress import ProgressPipe as ProgressPipe
+from rebrew.errors import EXITS as EXITS
 from rebrew.errors import RebrewError as RebrewError
 from rebrew.metadata.bindings import BindingConflictError as BindingConflictError
 from rebrew.ops.core import (
@@ -208,9 +209,6 @@ from rebrew.ops.core import (
 )
 from rebrew.ops.core import (
     ENGINE_STATE_DIRS as ENGINE_STATE_DIRS,
-)
-from rebrew.ops.core import (
-    EXITS as EXITS,
 )
 from rebrew.ops.core import (
     FAILED_STEP_VAR as FAILED_STEP_VAR,

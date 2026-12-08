@@ -31,7 +31,7 @@ from rebrew.cli import (
     require_config,
     untrusted_text,
 )
-from rebrew.errors import ConfigError, RebrewError  # base classes: definition-time use
+from rebrew.errors import EXITS, ConfigError, RebrewError  # base classes: definition-time use
 lazy from rebrew.config import REBREW_FLIRT_SIGS_DIR_ENV, env_dir_path
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.utils import (
@@ -581,10 +581,6 @@ class SignatureIndexKeyError(ConfigError):
     """
 
 
-#: Exceptions a parse never turns into :class:`SignatureFileError`: the process is ending.
-_EXITS = (KeyboardInterrupt, SystemExit, GeneratorExit)
-
-
 #: Most bytes a compressed ``.sig`` body may inflate to.  The largest of the
 #: 3,165 compressed files in the recondb corpus (2026-12-01),
 #: ``flare_msvc_atlmfc_32_64.sig``, inflates to 42,928,316 bytes.
@@ -647,7 +643,7 @@ def parse_signature_file(path: Path) -> list[Any]:
         if is_sig:
             return list(flirt.parse_sig(content))
         return list(flirt.parse_pat(content.decode("utf-8", errors="replace")))
-    except _EXITS:
+    except EXITS:
         raise
     except BaseException as exc:  # a python-flirt panic is a BaseException
         raise SignatureFileError(f"{path.name} is not a signature file python-flirt reads") from exc

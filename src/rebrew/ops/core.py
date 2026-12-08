@@ -1639,7 +1639,6 @@ def _check_decompme_context(raw: dict[str, Any]) -> None:
 
 
 APPLY_METADATA_FILE = "rebrew-functions.toml"
-EXITS = (KeyboardInterrupt, SystemExit, GeneratorExit)
 REPLY_HEADERS_VAR: ContextVar[dict[str, str] | None] = ContextVar(
     "rebrew_ops_reply_headers", default=None
 )

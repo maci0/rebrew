@@ -730,7 +730,6 @@ def import_state(
         # unknown is just skipped.
         if local is None:
             if va in catalog_sizes and is_meaningful(bs_name) and bs_name.strip():
-                # Surface as proposed_missing; optionally create a stub
                 if create_missing:
                     if dry_run:
                         proposed.append(

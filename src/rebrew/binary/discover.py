@@ -1070,9 +1070,7 @@ def discover_functions(binary: Path, *, min_size: int = 8) -> Discovery:
     # output: start all three, then merge in the order below. Cap the pool at
     # the CPUs this process may run on (``utils.available_cpus``): a pinned
     # process must not spawn provider threads past its affinity.
-    pool = ThreadPoolExecutor(
-        max_workers=min(len(_CONCURRENT_PROVIDERS), available_cpus())
-    )
+    pool = ThreadPoolExecutor(max_workers=min(len(_CONCURRENT_PROVIDERS), available_cpus()))
     started = {
         name: pool.submit(providers[name], binary)
         for name in _CONCURRENT_PROVIDERS

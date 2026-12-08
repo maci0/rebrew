@@ -80,7 +80,6 @@ def classify_blockers(diff_summary: dict[str, Any]) -> list[str]:
         t_mnem = t_parts[0] if t_parts else ""
         c_mnem = c_parts[0] if c_parts else ""
 
-        # Loop rotation / jump conditions
         if (t_mnem.startswith("j") and c_mnem.startswith("j")) and t_mnem != c_mnem:
             if t_mnem != "jmp" and c_mnem != "jmp":
                 blockers.add("jump condition swap")

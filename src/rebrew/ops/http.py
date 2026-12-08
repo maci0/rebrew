@@ -24,6 +24,7 @@ lazy from urllib.parse import urlsplit
 
 lazy import msgspec
 
+from rebrew.errors import EXITS as _EXITS
 from rebrew.ops.core import (
     AUTH_THROTTLED,
     BUSY_RETRY_AFTER_SECONDS,
@@ -33,7 +34,6 @@ from rebrew.ops.core import (
     CROSS_ORIGIN,
     DNS_TIMEOUT_SECONDS,
     ENGINE_ERROR,
-    EXITS,
     HOST_NOT_ALLOWED,
     IDEMPOTENCY_HEADER,
     IDEMPOTENCY_KEY_IN_PROGRESS,
@@ -1475,7 +1475,7 @@ class OpsHandler(BaseHTTPRequestHandler):
             status, reply = server.answer(
                 server.config, urlsplit(self.path).path.removeprefix("/"), body
             )
-        except EXITS:
+        except _EXITS:
             self._abandon_idempotency()
             raise
         except BaseException:  # no call ends without a reply
