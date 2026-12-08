@@ -399,12 +399,8 @@ class TestRunDiff:
         )
         monkeypatch.setattr(matcher, "diff_functions", _diff)
         monkeypatch.setattr(matcher, "structural_similarity", _sim)
-        monkeypatch.setattr(
-            "rebrew.compare.coff_reloc.build_name_to_va", lambda _cfg: {}
-        )
-        monkeypatch.setattr(
-            "rebrew.compare.coff_reloc.build_iat_region", lambda _cfg: frozenset()
-        )
+        monkeypatch.setattr("rebrew.compare.coff_reloc.build_name_to_va", lambda _cfg: {})
+        monkeypatch.setattr("rebrew.compare.coff_reloc.build_iat_region", lambda _cfg: frozenset())
         monkeypatch.setattr(
             "rebrew.compare.coff_reloc.smart_reloc_compare",
             lambda *a, **k: (True, 0, 0, [3], []),

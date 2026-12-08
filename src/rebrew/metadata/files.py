@@ -116,9 +116,7 @@ def metadata_fingerprint(
                             hashlib.sha256(Path(entry.path).read_bytes()).hexdigest(),
                         )
                     except OSError as exc:
-                        logger.debug(
-                            "metadata fingerprint: cannot hash %s: %s", entry.path, exc
-                        )
+                        logger.debug("metadata fingerprint: cannot hash %s: %s", entry.path, exc)
                         member = (*member, "unreadable")
                 result.append(member)
     except FileNotFoundError, NotADirectoryError:

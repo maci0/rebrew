@@ -2211,7 +2211,8 @@ class TestDataVerdicts:
         set_data_field(tmp_path, 0x2000, "size", "4", "TEST")
         set_data_field(tmp_path, 0x2000, "status", "DRIFT", "TEST")
         monkeypatch.setattr(
-            "rebrew.status.collect.postlink_copied_ranges", lambda _cfg, _info=None: [(0x2000, 0x2010)]
+            "rebrew.status.collect.postlink_copied_ranges",
+            lambda _cfg, _info=None: [(0x2000, 0x2010)],
         )
         report = collect_status(cfg)
         assert report.data_verified == 1
@@ -2615,8 +2616,12 @@ class TestAccounting:
             encoding="utf-8",
         )
         (tmp_path / "src").mkdir()
-        monkeypatch.setattr("rebrew.status.collect.initialized_data_ranges", lambda _cfg, _info=None: [])
-        monkeypatch.setattr("rebrew.status.collect.postlink_copied_ranges", lambda _cfg, _info=None: [])
+        monkeypatch.setattr(
+            "rebrew.status.collect.initialized_data_ranges", lambda _cfg, _info=None: []
+        )
+        monkeypatch.setattr(
+            "rebrew.status.collect.postlink_copied_ranges", lambda _cfg, _info=None: []
+        )
         monkeypatch.setattr("rebrew.naming.load_data", lambda *_a, **_kw: ([], {}, {}))
         report = collect_status(_make_cfg(tmp_path))
         assert report.load_error == ""

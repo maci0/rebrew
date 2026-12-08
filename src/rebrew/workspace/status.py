@@ -261,9 +261,7 @@ def effective_status(ann_status: str, cached: str | None) -> str:
     # A non-string cached value (hand-edited cache) is not a verdict, and
     # neither is a spelling outside the known vocabularies.
     cache = (
-        canonical_status(cached)
-        if cached and isinstance(cached, str) and cached.strip()
-        else None
+        canonical_status(cached) if cached and isinstance(cached, str) and cached.strip() else None
     )
     if cache is not None and cache not in KNOWN_STATUSES and cache not in INFRASTRUCTURE_STATUSES:
         cache = None

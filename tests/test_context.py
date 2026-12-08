@@ -72,7 +72,9 @@ class TestContext:
         monkeypatch.setattr(
             context, "require_config", lambda target=None, json_mode=False, root=None: cfg
         )
-        monkeypatch.setattr(context, "iter_library_headers", lambda _d, cfg=None, scanned=None: [hdr])
+        monkeypatch.setattr(
+            context, "iter_library_headers", lambda _d, cfg=None, scanned=None: [hdr]
+        )
         monkeypatch.setattr(context, "iter_sources", lambda _d, cfg=None, scanned=None: [src])
         out = tmp_path / "ctx.c"
         r = CliRunner().invoke(context.app, ["--output", str(out), "--sources-only"])

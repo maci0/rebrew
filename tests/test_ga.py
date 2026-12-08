@@ -2376,9 +2376,7 @@ class TestFlagSweepRelocWidths:
                 flag_sensitive=False,
             )
 
-        monkeypatch.setattr(
-            "rebrew.matching.sweep.flag_sweep", lambda *a, **k: [(0.0, "/O2")]
-        )
+        monkeypatch.setattr("rebrew.matching.sweep.flag_sweep", lambda *a, **k: [(0.0, "/O2")])
         monkeypatch.setattr(
             "rebrew.matcher.compiler.build_candidate_obj_only",
             lambda *a, **k: SimpleNamespace(

@@ -1687,9 +1687,7 @@ class TestTomlBackup:
         with pytest.raises(FileNotFoundError):
             backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
 
-    def test_staged_backup_cleanup_failure_releases_the_guard(
-        self, tmp_path: Path
-    ) -> None:
+    def test_staged_backup_cleanup_failure_releases_the_guard(self, tmp_path: Path) -> None:
         # A busy staging tree must not strand the file-transaction lock:
         # cleanup records the failure, always exits the guard, and (on a
         # clean exit) surfaces it; with a body error already in flight it

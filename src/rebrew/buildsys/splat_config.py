@@ -652,17 +652,13 @@ def parse_splat_config(path: Path) -> SplatConfig:
     # them against the project root.
     path = path.resolve()
     if path.stat().st_size > SPLAT_MAX_CONFIG_BYTES:
-        raise ValueError(
-            f"{path}: splat config exceeds {SPLAT_MAX_CONFIG_BYTES} bytes"
-        )
+        raise ValueError(f"{path}: splat config exceeds {SPLAT_MAX_CONFIG_BYTES} bytes")
     try:
         text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as exc:
         raise ValueError(f"{path}: not readable as UTF-8: {exc}") from exc
     if len(text.encode("utf-8", errors="surrogatepass")) > SPLAT_MAX_CONFIG_BYTES:
-        raise ValueError(
-            f"{path}: splat config exceeds {SPLAT_MAX_CONFIG_BYTES} bytes"
-        )
+        raise ValueError(f"{path}: splat config exceeds {SPLAT_MAX_CONFIG_BYTES} bytes")
     return parse_splat_text(text, path)
 
 

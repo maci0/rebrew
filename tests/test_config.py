@@ -1754,9 +1754,7 @@ timeout = -1
         assert cfg.default_jobs == 4
         assert cfg.compile_timeout == 60
 
-    def test_content_window_reads_target_and_defaults_when_absent(
-        self, tmp_path: Path
-    ) -> None:
+    def test_content_window_reads_target_and_defaults_when_absent(self, tmp_path: Path) -> None:
         toml = '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "test.exe"\ncontent_window = {}\n'
         assert load_config(_make_project(tmp_path, toml.format(16))).content_window == 16
         absent = '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "test.exe"\n'

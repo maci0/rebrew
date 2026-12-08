@@ -125,12 +125,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     level = "WARNING" if soft else "ERROR"
     rc = 0 if soft else 1
 
+    # Without the sibling checkout the suggested `uv sync` cannot succeed:
+    # uv resolves the `../resembl` path dep even for a plain sync and dies
+    # with a raw "Distribution not found" naming neither cause nor fix
+    # (the same trap the `audit` preflight documents). Name the clone
+    # before the fix in every failure branch when it is missing.
+    sibling_missing = not (Path(resembl_dir) / "pyproject.toml").is_file()
+    clone_hint = (
+        f"sibling resembl checkout missing at {resembl_dir}; "
+        "run 'make clone-resembl' first (or 'make setup', which checks it), then the sync below."
+    )
+
     # A direct invocation can use an interpreter with angr installed even
     # when the selected project environment is missing.
     venv = _venv_dir()
     if not venv.is_dir():
         print(f"{level}: {venv} does not exist, so no optional group is installed.")
         print("CI installs the 'prove' extra and the 'similarity' group for lint and tests.")
+        if sibling_missing:
+            print(clone_hint)
         print(_GROUPS[0].fix)
         return rc
 
@@ -139,6 +152,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             continue
         print(f"{level}: {venv} is missing dependencies for the {group.label}.")
         print(f"{group.why[context]}.")
+        if sibling_missing and not group.sibling_hint:
+            print(clone_hint)
         print(group.fix)
         if group.sibling_hint:
             print(

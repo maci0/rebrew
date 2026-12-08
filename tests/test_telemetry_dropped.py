@@ -94,9 +94,7 @@ def test_close_waits_for_in_flight_post_before_closing_client(
     monkeypatch.setattr(telemetry, "SHUTDOWN_SECONDS", 0.2)
     exporter = telemetry._Exporter("http://localhost:4318", "svc", "1")
     try:
-        exporter.submit(
-            telemetry.Span("s", telemetry.KIND_INTERNAL, "a" * 32, "b" * 16, "", 0)
-        )
+        exporter.submit(telemetry.Span("s", telemetry.KIND_INTERNAL, "a" * 32, "b" * 16, "", 0))
         assert started.wait(5)
         closer = threading.Thread(target=exporter.close, daemon=True)
         closer.start()
