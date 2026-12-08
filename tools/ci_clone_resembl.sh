@@ -68,15 +68,22 @@ git_safe=(
 )
 
 # Clone into a sibling so exhausted retries preserve dest and an accepted
-# checkout can be renamed into place.
-staging="$(dirname -- "${dest}")/.resembl.clone.$$"
+# checkout can be renamed into place. mktemp -d, not a predictable
+# ".resembl.clone.$$": the PID is guessable, so another local user could
+# pre-plant a symlink there and the clone would land outside the sibling.
+# The clone target is a child of the private staging dir: retry cleanup
+# empties the child, never the staging dir itself, so the 0700 directory
+# mktemp created (and its unpredictability) survive every attempt.
+mkdir -p -- "$(dirname -- "${dest}")"
+staging_root="$(mktemp -d -- "$(dirname -- "${dest}")/.resembl.clone.XXXXXX")"
+staging="${staging_root}/checkout"
 
 git_config_tmp=""
 cleanup() {
   if [[ -n "${git_config_tmp}" && -f "${git_config_tmp}" ]]; then
     rm -f -- "${git_config_tmp}"
   fi
-  rm -rf -- "${staging}"
+  rm -rf -- "${staging_root}"
 }
 trap cleanup EXIT
 

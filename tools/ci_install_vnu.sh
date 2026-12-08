@@ -85,9 +85,12 @@ for tool in curl tar java; do
 done
 
 # Extract into a sibling directory, move it into place, then check the version.
-staging="${dest}.incoming.$$"
-archive="${staging}.tgz"
+# mktemp -d, not a predictable "<dest>.incoming.$$": the PID is guessable, so
+# another local user could pre-plant a symlink there and the tar extraction
+# below would write the jar outside dest (and cleanup would not undo it).
 mkdir -p -- "$(dirname -- "${dest}")"
+staging="$(mktemp -d -- "$(dirname -- "${dest}")/.vnu.incoming.XXXXXX")"
+archive="${staging}.download.tgz"
 cleanup() {
   rm -f -- "${archive}"
   rm -rf -- "${staging}"

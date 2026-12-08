@@ -97,9 +97,12 @@ fi
 
 # A version- or digest-mismatched install was removed above. Stage its replacement
 # beside dest and move it into place only after both checks pass.
-staging="${dest}.incoming.$$"
-archive="${staging}.bin"
+# mktemp -d, not a predictable "<dest>.incoming.$$": the PID is guessable, so
+# another local user could pre-plant a symlink there and the mv below would
+# write the verified binary outside dest (and cleanup would not undo it).
 mkdir -p -- "$(dirname -- "${dest}")"
+staging="$(mktemp -d -- "$(dirname -- "${dest}")/.biome.incoming.XXXXXX")"
+archive="${staging}.download.bin"
 cleanup() {
   rm -f -- "${archive}"
   rm -rf -- "${staging}"
@@ -131,7 +134,6 @@ while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do
       sleep $((attempt * RETRY_BASE_DELAY_SECONDS))
       continue
     fi
-    mkdir -p -- "${staging}"
     mv -- "${archive}" "${staging}/biome"
     chmod +x "${staging}/biome"
     have="$("${staging}/biome" --version 2>/dev/null | sed 's/.*Version: //' || true)"

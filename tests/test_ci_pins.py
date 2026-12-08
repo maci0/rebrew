@@ -710,9 +710,9 @@ class TestCiPins:
         assert 'rm -rf -- "${dest}"' in text
         # The clone lands beside dest and is renamed over it only after the SHA
         # check, so a rejected or failed attempt cannot delete a checkout.
-        assert text.index('staging="$(dirname -- "${dest}")') < text.index(
-            'rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"'
-        )
+        assert text.index(
+            'staging_root="$(mktemp -d -- "$(dirname -- "${dest}")/.resembl.clone.'
+        ) < text.index('rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"')
         assert "bash tools/ci_clone_resembl.sh" in UV_ENV_ACTION.read_text(encoding="utf-8")
         for path in (CI_YML, SYNC_YML):
             wf = path.read_text(encoding="utf-8")
@@ -1301,6 +1301,27 @@ class TestCiPins:
             assert result.returncode == 1, (helper, result.stderr)
             assert f"refusing dest that is not a {tool} install dir" in result.stderr
             assert keep_file.read_text(encoding="utf-8") == "keep"
+
+    def test_install_helpers_stage_in_unpredictable_dirs(self) -> None:
+        """Staging dirs must be ``mktemp -d``, never a predictable ``$$`` path.
+
+        The helpers stage beside dest and rename into place. A predictable
+        ``"<dest>.incoming.$$"`` name lets another local user pre-plant a
+        symlink there (PIDs are guessable), so the verified binary/jar or
+        the tar extraction lands outside dest and cleanup cannot undo it.
+        """
+        for helper, marker in (
+            ("tools/ci_install_biome.sh", ".biome.incoming.XXXXXX"),
+            ("tools/ci_install_vnu.sh", ".vnu.incoming.XXXXXX"),
+            ("tools/ci_clone_resembl.sh", ".resembl.clone.XXXXXX"),
+        ):
+            text = (ROOT / helper).read_text(encoding="utf-8")
+            assert f'mktemp -d -- "$(dirname -- "${{dest}}")/{marker}"' in text, helper
+            code = "\n".join(
+                line for line in text.splitlines() if not line.lstrip().startswith("#")
+            )
+            assert ".incoming.$$" not in code, helper
+            assert ".clone.$$" not in code, helper
 
     def test_downloads_abort_on_stalled_mirror(self) -> None:
         """A hung mirror fails the attempt, not the whole job timeout.
