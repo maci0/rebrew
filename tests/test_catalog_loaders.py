@@ -423,7 +423,10 @@ class TestScanReversedDirStoreReads:
             checked.append(entry)
             return 97.5
 
-        monkeypatch.setattr(verify_hash, "current_similarity", current_similarity)
+        def similarity_checker(_cfg: Any) -> Any:
+            return lambda entry: current_similarity(_cfg, entry)
+
+        monkeypatch.setattr(verify_hash, "similarity_checker", similarity_checker)
         assert [e.similarity for e in scan_reversed_dir(src, cfg=cfg)] == [97.5]
         checked.clear()
         assert [e.similarity for e in scan_reversed_dir(src, cfg=cfg, similarity=False)] == [None]

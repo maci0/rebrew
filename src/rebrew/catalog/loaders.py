@@ -696,9 +696,10 @@ def scan_reversed_dir(
                 seen.add((entry.module, entry.va))
 
     if cfg is not None and similarity:
-        from rebrew.verify.hash import current_similarity
+        from rebrew.verify.hash import similarity_checker
 
+        check_similarity = similarity_checker(cfg)
         for entry in entries:
-            entry.similarity = current_similarity(cfg, metadata.get((entry.module, entry.va), {}))
+            entry.similarity = check_similarity(metadata.get((entry.module, entry.va), {}))
 
     return entries

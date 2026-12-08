@@ -434,6 +434,7 @@ class _Project:
         self._annotations: dict[Path, list[SourceBinding]] = {}
         self._data_rows: dict[tuple[str, int], dict[str, Any]] | None = None
         self._paths_by_stored: dict[str, Path] | None = None
+        self._function_rows: dict[tuple[str, int], dict[str, Any]] | None = None
 
     @property
     def metadata_dir(self) -> Path:
@@ -459,6 +460,14 @@ class _Project:
 
             self._data_rows = load_data_metadata(self.metadata_dir, deepcopy=False)
         return self._data_rows
+
+    def function_rows(self) -> dict[tuple[str, int], dict[str, Any]]:
+        """Function rows loaded once per project (planned reads never mutate)."""
+        if self._function_rows is None:
+            from rebrew.metadata.functions import load_metadata
+
+            self._function_rows = load_metadata(self.metadata_dir, deepcopy=False)
+        return self._function_rows
 
     def stored_file(self, path: Path) -> str:
         from rebrew.metadata.functions import identity_file
@@ -576,7 +585,6 @@ def _row_name_collisions(
     Rows in the current plan are the same identities, even when their names
     already agree with the destination and their restored C source does not.
     """
-    from rebrew.metadata.functions import load_metadata
 
     renamed = renamed or set()
 
@@ -585,7 +593,7 @@ def _row_name_collisions(
 
     taken = [
         f"{module}.0x{va:08x}"
-        for (module, va), row in load_metadata(project.metadata_dir, deepcopy=False).items()
+        for (module, va), row in project.function_rows().items()
         if counted(module)
         and (KIND_FUNCTION, module, va) not in renamed
         and (
@@ -726,7 +734,7 @@ def plan_function_reference_binding(
     """
     from rebrew.metadata.binding_history import historical_source_files
     from rebrew.metadata.bindings import library_bindings_for_file
-    from rebrew.metadata.functions import get_entry, load_metadata
+    from rebrew.metadata.functions import get_entry
     from rebrew.metadata.source_provenance import load_source_files
 
     if selected.store != KIND_FUNCTION or not is_valid_new_name(old_name):
@@ -737,7 +745,7 @@ def plan_function_reference_binding(
     retired = set().union(
         *(
             historical_source_files(entry, project.metadata_dir, root)
-            for entry in load_metadata(project.metadata_dir, deepcopy=False).values()
+            for entry in project.function_rows().values()
         )
     )
     retained = {str(e.get("file") or "") for e in project.data_rows().values()}
@@ -837,7 +845,7 @@ def plan_rebound_references(
     cfg: ProjectConfig, selected: Selection, replacement: dict[str, str]
 ) -> RenamePlan:
     """Plan target-owned references while the selected old definition still exists."""
-    from rebrew.metadata.functions import get_entry, load_metadata
+    from rebrew.metadata.functions import get_entry
     from rebrew.utils import preset_module_key
 
     project = _Project(cfg)
@@ -875,7 +883,7 @@ def plan_rebound_references(
         chosen_modules=frozenset({module}),
         other_modules=frozenset(
             preset_module_key(mod)
-            for (mod, address), entry in load_metadata(project.metadata_dir, deepcopy=False).items()
+            for (mod, address), entry in project.function_rows().items()
             if (mod, address) != (selected.module, selected.va)
             and entry.get("file")
             and entry.get("name") == old_name
@@ -1495,10 +1503,9 @@ def _plan_symbol_rows(
     store: str,
 ) -> None:
     """Function and data rows bound to the renamed symbol, plus left-alone notes."""
-    from rebrew.metadata.functions import load_metadata
 
     old, new = plan.old_name, plan.new_name
-    function_rows = load_metadata(project.metadata_dir, deepcopy=False)
+    function_rows = project.function_rows()
     bound: set[tuple[str, int]] = set()
     for path in sorted(chosen, key=str):
         for entry in project.annotations(path):
@@ -1654,7 +1661,7 @@ def _plan_file_move(
 ) -> None:
     """Rename the definition's file when its stem is the old name (or on request)."""
     from rebrew.metadata.bindings import function_rows_for_file
-    from rebrew.metadata.functions import identity_file, load_metadata, stored_file_matches
+    from rebrew.metadata.functions import identity_file, stored_file_matches
 
     cfg = project.cfg
     metadata_dir = project.metadata_dir
@@ -1691,7 +1698,7 @@ def _plan_file_move(
     project_root = getattr(cfg, "root", None) or metadata_dir
     new_file = identity_file(target, metadata_dir)
 
-    function_rows = load_metadata(metadata_dir, deepcopy=False)
+    function_rows = project.function_rows()
     by_key = {(r.store, r.module, r.va): r for r in plan.rows}
     for module, va, stored in function_rows_for_file(
         filepath, metadata_dir, function_rows, project_root=project_root
@@ -1805,8 +1812,6 @@ def plan_type_rename(
         if change is not None:
             plan.files.append(change)
 
-    from rebrew.metadata.functions import load_metadata
-
     for (module, va), row in sorted(project.data_rows().items()):
         type_text = str(row.get("type") or "")
         if type_text and name_regex(old_name).search(type_text.encode("utf-8")):
@@ -1819,7 +1824,7 @@ def plan_type_rename(
                     {"type": _replace_word(type_text, old_name, new_name)},
                 )
             )
-    for (module, va), row in sorted(load_metadata(project.metadata_dir, deepcopy=False).items()):
+    for (module, va), row in sorted(project.function_rows().items()):
         local_vars = row.get("locals")
         if not isinstance(local_vars, dict):
             continue

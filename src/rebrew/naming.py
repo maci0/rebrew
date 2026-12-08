@@ -392,11 +392,12 @@ def load_data(
         }
         covered_vas[entry.va] = entry.filepath
 
-    from rebrew.verify.hash import current_similarity
+    from rebrew.verify.hash import similarity_checker
 
+    check_similarity = similarity_checker(cfg)
     for va, values in existing.items():
         row = metadata.get((values.get("module", ""), va), {})
-        score = current_similarity(cfg, row)
+        score = check_similarity(row)
         if score is not None:
             values["similarity"] = str(score)
 
