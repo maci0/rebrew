@@ -698,21 +698,6 @@ def _plan_source_level(
         dry_run=dry_run,
     )
     if not plan.files:
-        # A retry after the first run landed, under either name: the old
-        # token is gone because the rename is done.
-        landed = plan_symbol_rename(
-            cfg,
-            new_name,
-            new_name,
-            store=KIND_FUNCTION,
-            all_modules=all_modules,
-            comments=comments,
-            dry_run=dry_run,
-        )
-        if landed.files:
-            for change in landed.files:
-                change.old_text = change.new_text
-            return landed, {"module": None, "va": None, "already_named": True}
         error_exit(
             f"Could not find function matching '{old_name}'", json_mode=json_output, kind="usage"
         )

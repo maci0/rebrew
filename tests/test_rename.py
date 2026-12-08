@@ -1091,6 +1091,29 @@ class TestRenameCli:
         assert data["new_name"] == "new_fn"
         assert data["files_updated"] >= 1
 
+    def test_typo_old_name_onto_an_existing_function_is_not_found(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """No record ties ``existing_fn`` to ``no_such_fn``: refuse, never "already renamed"."""
+        f = tmp_path / "src" / "SERVER" / "other_fn.c"
+        f.parent.mkdir(parents=True)
+        text = (
+            "/* ADDRESS: SERVER 0x1000 */\nint other_fn(void) { return 0; }\n"
+            "int existing_fn(void) { return 1; }\n"
+        )
+        write_source(
+            f, text, encoding="utf-8", metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}}
+        )
+        entries = [
+            SimpleNamespace(name="other_fn", symbol="_other_fn", filepath="other_fn.c", va=0x1000)
+        ]
+        result = self._invoke(
+            tmp_path, monkeypatch, "--json", "no_such_fn", "existing_fn", entries=entries
+        )
+        assert result.exit_code == 2, result.output
+        assert "existing_fn is already used" in result.output
+        assert f.read_text(encoding="utf-8") == text
+
     def test_rerun_is_a_noop(self, tmp_path: Path, monkeypatch: Any) -> None:
         """Running the same rename twice ends where one run ends."""
         f = tmp_path / "src" / "SERVER" / "old_fn.c"

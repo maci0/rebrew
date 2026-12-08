@@ -1162,11 +1162,13 @@ def plan_symbol_rename(
     collisions = _ordinary_collisions(project, new_name, collision_modules)
     if collisions and not plan.files and store == KIND_FUNCTION:
         # A retry of a landed rename: the new name already sits at the
-        # definition, and no old token remains anywhere in the set.
+        # definition file of the identity the caller selected, and no old
+        # token remains.  Without that identity nothing ties an existing
+        # ``new_name`` to ``old_name`` (a typo looks the same), so refuse.
         new_defs = {
             p for p in project.containing(new_name) if definitions(project.parsed(p), new_name)
         }
-        if new_defs and (definition_file is None or definition_file in new_defs):
+        if definition_file is not None and definition_file in new_defs:
             if old_name == new_name:
                 return plan
             landed = RenamePlan(kind=kind, old_name=old_name, new_name=new_name)

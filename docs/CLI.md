@@ -1391,6 +1391,11 @@ member (`--field`) across every source and header, and the metadata rows bound
 to it. The whole rename is planned first; nothing is written when any part is
 refused.
 
+Rerunning a function rename that already landed succeeds without writing when
+a metadata row ties the old name to the definition now carrying the new name.
+A function with no row has no such record: once the old name is gone, a rerun
+is refused like a mistyped name.
+
 Moves and owner-row updates use a coordinated TOML or SQLite transaction;
 other metadata backends are refused for those operations. A move of a file
 with type bindings is refused until the type bindings can be reviewed and
