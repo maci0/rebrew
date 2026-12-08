@@ -60,16 +60,32 @@ def data_shift_scores(
     if step < 1:
         raise ValueError("step must be positive")
     width = len(reference)
-    scores = []
+    scores: list[dict[str, int]] = []
+    if width >= 256 and len(built) >= 256:
+        import numpy as np
+
+        ref_arr = np.frombuffer(reference, dtype=np.uint8)
+        built_arr = np.frombuffer(built, dtype=np.uint8)
+        for delta in range(-shifts * step, shifts * step + 1, step):
+            if delta < 0:
+                ref = ref_arr[-delta:]
+                cand = built_arr[: max(0, width + delta)]
+            else:
+                ref = ref_arr[: max(0, width - delta)]
+                cand = built_arr[delta : delta + len(ref)]
+            limit = min(len(ref), len(cand))
+            matches = int(np.count_nonzero(ref[:limit] == cand[:limit])) if limit > 0 else 0
+            scores.append({"shift": delta, "matches": matches})
+        return scores
     for delta in range(-shifts * step, shifts * step + 1, step):
         if delta < 0:
-            ref = reference[-delta:]
-            cand = built[: width + delta]
+            ref_b = reference[-delta:]
+            cand_b = built[: width + delta]
         else:
-            ref = reference[: width - delta]
-            cand = built[delta : delta + len(ref)]
-        limit = min(len(ref), len(cand))
-        scores.append({"shift": delta, "matches": sum(ref[i] == cand[i] for i in range(limit))})
+            ref_b = reference[: width - delta]
+            cand_b = built[delta : delta + len(ref_b)]
+        limit = min(len(ref_b), len(cand_b))
+        scores.append({"shift": delta, "matches": sum(ref_b[i] == cand_b[i] for i in range(limit))})
     return scores
 
 

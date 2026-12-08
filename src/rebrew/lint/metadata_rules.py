@@ -859,12 +859,15 @@ def check_W037_data_definition(
     if not rows:
         return
     variables = find_extern_variables(text, include_definitions=True)
+    vars_by_name: dict[str, list[Any]] = {}
+    for var in variables:
+        vars_by_name.setdefault(var.name, []).append(var)
     defined, _declared, _uses = find_variable_roles(text)
     arch = str(getattr(cfg, "arch", "") or "x86_32")
 
     def source_extent(name: str, *, span: bool) -> tuple[str, int, int] | None:
         """``(type, bytes, line)`` of *name*'s definition (or span view) here."""
-        named = [v for v in variables if v.name == name]
+        named = vars_by_name.get(name, ())
         externs = [v for v in named if _EXTERN_DECL_RE.match(v.declaration)]
         if name in defined:
             candidates = [v for v in named if v not in externs] or externs

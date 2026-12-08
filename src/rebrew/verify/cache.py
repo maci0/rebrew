@@ -41,7 +41,6 @@ lazy from rebrew.utils import (
     file_lock,
     is_racy_stat,
     load_tomllib,
-    read_json_text,
     read_toml_text,
     sha256_file,
 )
@@ -320,7 +319,9 @@ def _read_verify_json(
     token = [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
     path = cache_path.with_suffix(".json")
     try:
-        payload = json.loads(read_json_text(path))
+        import msgspec
+
+        payload = msgspec.json.decode(path.read_bytes())
     except (OSError, ValueError, TypeError) as exc:
         # A missing sidecar is the normal cold path (no log); a present-but-
         # unreadable/corrupt one is logged so it is not mistaken for cold.
@@ -1060,7 +1061,7 @@ def load_verify_cache(cache_path: Path, cfg: ProjectConfig) -> VerifyCache | Non
     # over every cached entry.  Any other path is read directly.
     root = getattr(cfg, "root", None)
     if root is not None and cache_path == cache_path_for(cfg):
-        raw = load_verify_cache_raw(cfg)
+        raw = load_verify_cache_raw(cfg, isolate=False)
         if raw is None:
             return None
     elif cache_path.exists():

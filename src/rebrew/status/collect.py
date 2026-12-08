@@ -431,9 +431,20 @@ def compare_file_bytes(reference: bytes, built: bytes) -> tuple[int, int]:
     span = max(len(reference), len(built))
     if len(reference) == len(built) and reference == built:
         return span, span
+    size = min(len(reference), len(built))
+    if size >= 65536:
+        import numpy as np
+
+        ref_arr = np.frombuffer(reference, dtype=np.uint8, count=size)
+        built_arr = np.frombuffer(built, dtype=np.uint8, count=size)
+        chunk = 4 * 1024 * 1024
+        matches = 0
+        for off in range(0, size, chunk):
+            end = min(off + chunk, size)
+            matches += int(np.count_nonzero(ref_arr[off:end] == built_arr[off:end]))
+        return matches, span
     # A byte matches where the XOR of the two images is zero: the big-integer XOR and
     # bytes.count run over whole words in C instead of one Python comparison per byte.
-    size = min(len(reference), len(built))
     xor = int.from_bytes(reference[:size], "little") ^ int.from_bytes(built[:size], "little")
     return xor.to_bytes(size, "little").count(0), span
 
@@ -1708,16 +1719,44 @@ def collect_status(
     ranges = initialized_data_ranges(cfg, loaded[1] if loaded is not None else None)
     # Count each byte once. DRIFT beats UNCHECKED beats VERIFIED when
     # overlapping symbols disagree, so uncertainty cannot inflate progress.
-    cumulative: list[tuple[int, int]] = []
+    merged_ranges = merge_claimed(ranges) if ranges else []
+    report.data_total_bytes = sum(end - start for start, end in merged_ranges)
+
+    def _clip_merged(merged_spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        if not merged_spans or not merged_ranges:
+            return []
+        out: list[tuple[int, int]] = []
+        ri = 0
+        n_ranges = len(merged_ranges)
+        for lo, hi in merged_spans:
+            while ri < n_ranges and merged_ranges[ri][1] <= lo:
+                ri += 1
+            rj = ri
+            while rj < n_ranges and merged_ranges[rj][0] < hi:
+                s = max(merged_ranges[rj][0], lo)
+                e = min(merged_ranges[rj][1], hi)
+                if e > s:
+                    out.append((s, e))
+                rj += 1
+        return out
+
+    clipped_buckets: dict[str, list[tuple[int, int]]] = {}
+    for bucket in ("drift", "unchecked", "verified"):
+        raw_spans = data_spans[bucket]
+        clipped_buckets[bucket] = (
+            _clip_merged(merge_claimed(raw_spans)) if (raw_spans and merged_ranges) else []
+        )
+    cumulative_merged: list[tuple[int, int]] = []
     previous = 0
     for bucket in ("drift", "unchecked", "verified"):
-        cumulative.extend(data_spans[bucket])
-        covered, report.data_total_bytes = data_byte_coverage(cumulative, ranges)
+        if clipped_buckets[bucket]:
+            cumulative_merged = merge_claimed(cumulative_merged + clipped_buckets[bucket])
+        covered = sum(end - start for start, end in cumulative_merged)
         report.data_bytes[bucket] = covered - previous
         previous = covered
     report.data_bytes["untracked"] = report.data_total_bytes - previous
     report.data_verified_bytes = report.data_bytes["verified"]
-    verified, _ = data_byte_coverage(data_spans["verified"], ranges)
+    verified = sum(end - start for start, end in clipped_buckets["verified"])
     report.data_conflicting_verified_bytes = verified - report.data_verified_bytes
 
     # Verify info

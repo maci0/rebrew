@@ -595,6 +595,8 @@ def check_W020_asm_dump(
     target_module_name: str | None,
     filepath: Path,
     metadata_dir: Path,
+    *,
+    preloaded_provenance: dict[str, list[Any]] | None = None,
 ) -> None:
     """Warn once per undocumented assembly function, using its own target rows.
 
@@ -645,11 +647,16 @@ def check_W020_asm_dump(
     if target_module_name:
         try:
             relative = resolved_path(filepath).relative_to(resolved_path(metadata_dir)).as_posix()
+            source_records = (
+                preloaded_provenance.get(relative, ())
+                if preloaded_provenance is not None
+                else load_source_provenance(metadata_dir)
+            )
+            mod_key = preset_module_key(target_module_name)
             records = [
                 record
-                for record in load_source_provenance(metadata_dir)
-                if record.file == relative
-                and record.module == preset_module_key(target_module_name)
+                for record in source_records
+                if record.file == relative and record.module == mod_key
             ]
             hashes = function_definition_hashes(source) if records else {}
             documented = {r.symbol for r in records if hashes.get(r.symbol) == r.source_hash}
@@ -666,17 +673,19 @@ def check_W020_asm_dump(
                 rows_by_name.setdefault(spelling, []).append(row)
     selected_ids = {id(row) for row in selected_rows}
     definition_starts = [definition[0] for definition in definitions]
+    sorted_fn_headers = sorted(
+        ((int(keys.get("_LINE", "0")), keys) for keys in function_headers),
+        key=lambda item: item[0],
+    )
+    fn_header_lines = [line_no for line_no, _ in sorted_fn_headers]
     seen: set[int] = set()
     for i, code in enumerate(code_lines, start=1):
         if "_emit" not in code and "__asm" not in code:
             continue
         # Definitions are sorted and non-overlapping spans of one file.
         at = bisect.bisect_right(definition_starts, i) - 1
-        start, end, name = (
-            definitions[at]
-            if at >= 0 and definitions[at][0] <= i <= definitions[at][1]
-            else (0, len(code_lines), "")
-        )
+        in_def = at >= 0 and definitions[at][0] <= i <= definitions[at][1]
+        start, end, name = definitions[at] if in_def else (0, len(code_lines), "")
         if start in seen:
             continue
         seen.add(start)
@@ -684,14 +693,13 @@ def check_W020_asm_dump(
             continue
         definition_rows = rows_by_name.get(name, []) if name else []
         own_rows = [row for row in definition_rows if id(row) in selected_ids]
-        previous_end = max((hi for _, hi, _ in definitions if hi < start), default=0)
-        definition_headers = [
-            keys
-            for keys, _ in headers
-            if start
-            and previous_end < int(keys.get("_LINE", "0")) <= start
-            and keys.get("KIND") in {"FUNCTION", "LIBRARY", "STUB"}
-        ]
+        previous_end = definitions[at - 1][1] if (in_def and at > 0) else 0
+        if start:
+            lo_h = bisect.bisect_right(fn_header_lines, previous_end)
+            hi_h = bisect.bisect_right(fn_header_lines, start)
+            definition_headers = [sorted_fn_headers[idx][1] for idx in range(lo_h, hi_h)]
+        else:
+            definition_headers = []
         own_headers = [
             keys
             for keys in definition_headers
@@ -1452,6 +1460,7 @@ def lint_file(
         _own_module,
         filepath,
         directory,
+        preloaded_provenance=preloaded_provenance,
     )
     check_W021_duplicate_globals(result, lines, filepath, seen_globals, bindings, text)
     check_W022_zero_init_bss(result, code_lines, _data_section_names)

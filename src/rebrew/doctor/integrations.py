@@ -559,12 +559,17 @@ def inventory_spans(cfg: Any) -> list[tuple[int, int]]:
     return spans
 
 
-def _span_at(spans: list[tuple[int, int]], va: int) -> tuple[int, int] | None:
-    for start, size in spans:
+def _span_at(
+    spans: list[tuple[int, int]], va: int, *, starts: list[int] | None = None
+) -> tuple[int, int] | None:
+    from bisect import bisect_right
+
+    keys = starts if starts is not None else [s for s, _ in spans]
+    idx = bisect_right(keys, va) - 1
+    if idx >= 0:
+        start, size = spans[idx]
         if start <= va < start + size:
             return start, size
-        if start > va:
-            break
     return None
 
 
@@ -618,9 +623,10 @@ def library_site_counts(
         return None
     binary = Path(cfg.target_binary)
     matched: dict[int, bool] = {}
+    span_starts = [s for s, _ in spans]
 
     def in_library(va: int) -> bool:
-        span = _span_at(spans, va)
+        span = _span_at(spans, va, starts=span_starts)
         if span is None:
             return False
         start, size = span
@@ -632,7 +638,7 @@ def library_site_counts(
             else:
                 hit = match_bytes(index, data)
                 if not hit and size > prefix_bytes:
-                    hit = match_bytes(index, extract_raw_bytes(binary, start, prefix_bytes))
+                    hit = match_bytes(index, data[:prefix_bytes])
                 if not hit:
                     hit = match_leading_body(index, data)
                 matched[start] = bool(hit)
