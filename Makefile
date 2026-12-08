@@ -877,7 +877,7 @@ coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patc
 lint: warn-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen --no-default-groups ruff check .
+		uv run --frozen --no-default-groups --group dev ruff check .
 
 # Run formatting.  Same scope as `lint` (`.`), minus docs/: `ruff format .`
 # also reformats the Python snippets inside docs/*.md, which the pre-commit
@@ -889,13 +889,13 @@ lint: warn-resembl ensure-uv
 format: warn-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen --no-default-groups ruff format . --exclude docs
+		uv run --frozen --no-default-groups --group dev ruff format . --exclude docs
 
 # Verify formatting without mutating the source tree
 format-check: warn-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen --no-default-groups ruff format --check . --exclude docs
+		uv run --frozen --no-default-groups --group dev ruff format --check . --exclude docs
 
 # Verify every shipped C source is clang-formatted (see .clang-format),
 # derived from `find src -name '*.c' | LC_ALL=C sort` like c-unoptimized-check, so a new
@@ -1054,7 +1054,7 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 SKIP="$${SKIP:-}" \
-		uv run --frozen --no-default-groups pre-commit run --all-files
+		uv run --frozen --no-default-groups --group dev pre-commit run --all-files
 
 # CLI help and schema contract (CI cli-contract job). Same ANSI guards as
 # make test so a local TTY / GITHUB_ACTIONS export cannot break the greps.
@@ -1079,7 +1079,7 @@ cli-contract: warn-resembl ensure-uv
 		uv run --frozen --no-default-groups rebrew prove --help); \
 	printf '%s\n' "$$help" | grep 'NEAR_MATCHING' >/dev/null; \
 	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
-		uv run --frozen --no-default-groups pytest -q -rs --tb=short --durations=20 --junitxml=build/coverage/junit-clispec.xml tests/test_clispec.py; \
+		uv run --frozen --no-default-groups --group dev pytest -q -rs --tb=short --durations=20 --junitxml=build/coverage/junit-clispec.xml tests/test_clispec.py; \
 	echo 'cli-contract OK'
 
 # CI platforms job, spelled as a target so the local command matches the
@@ -1094,7 +1094,7 @@ platforms: warn-resembl ensure-uv
 	mkdir -p build/coverage
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen --no-default-groups python -m pytest tests/test_platforms.py -v -rP -rs --tb=short --durations=20 --junitxml=build/coverage/junit-platforms.xml -p no:xdist
+		uv run --frozen --no-default-groups --group dev python -m pytest tests/test_platforms.py -v -rP -rs --tb=short --durations=20 --junitxml=build/coverage/junit-platforms.xml -p no:xdist
 
 # Clean build artifacts, distribution packages, and local tool/test caches.
 # .sdist-check is the scratch tree sdist-check builds the comparison wheel in;
@@ -1579,7 +1579,7 @@ gen-skills-check: warn-resembl ensure-uv
 		uv run --frozen --no-default-groups python tools/render_skills.py --check
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen --no-default-groups pytest tests/test_skills_sync.py -v -rs --tb=short --durations=20 --junitxml=build/coverage/junit-skills.xml
+		uv run --frozen --no-default-groups --group dev pytest tests/test_skills_sync.py -v -rs --tb=short --durations=20 --junitxml=build/coverage/junit-skills.xml
 
 # Re-sync the MSVC flag axes from decomp.me. This maintainer target reads
 # a remote repository, so it needs
@@ -1663,6 +1663,12 @@ mypy: ensure-resembl ensure-extras ensure-uv
 # construction: their recipes pass `--no-default-groups`, so uv never
 # resolves the `../resembl` path dep (verified on a clean archive without
 # the sibling: `uv sync`, `uv run pytest` and `make test-one` all pass).
+# Gates whose binary lives in the dev group (ruff, pre-commit, pytest)
+# spell `--no-default-groups --group dev`, mirroring `test-one`: without
+# it a clean clone with no `.venv` from `make setup` yet fails inside uv
+# with "Failed to spawn: ruff/pytest" (or "No module named pytest"),
+# naming neither the missing venv nor the fix. CI never sees it because
+# its sync steps install the default groups first.
 # Those carry the soft `warn-resembl` (SKIPPED-resembl) instead of the hard
 # gate, exactly as missing nasm only warns in test-one.  The hard
 # `ensure-resembl` stays on the targets that resolve the similarity group

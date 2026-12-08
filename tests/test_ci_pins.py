@@ -3245,6 +3245,38 @@ unshare() {
         discovered = _makefile_uv_targets()
         assert {"test", "test-one", "mypy", "build", "release-check", "sdist-check"} <= discovered
 
+    def test_dev_group_gates_install_their_own_binaries(self) -> None:
+        """``--no-default-groups`` alone leaves a clean clone without ruff/pytest.
+
+        ``uv run --no-default-groups`` syncs no default groups, so a fresh
+        checkout with no ``.venv`` from ``make setup`` has neither ruff nor
+        pytest: ``make lint`` fails with "Failed to spawn: ruff" and
+        ``make platforms`` with "No module named pytest", naming neither
+        the missing venv nor the fix. CI never sees it because its sync
+        steps install the default groups first; ``make test-one`` already
+        spelled ``--group dev``, so the day-to-day gates now mirror it.
+        The documented Windows/macOS ``platforms`` line in CONTRIBUTING
+        carries the same flag or it fails the same way.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for target, binary in (
+            ("lint:", "ruff check ."),
+            ("format:", "ruff format . --exclude docs"),
+            ("format-check:", "ruff format --check . --exclude docs"),
+            ("check:", "pre-commit run --all-files"),
+            ("cli-contract:", "pytest -q -rs"),
+            ("platforms:", "python -m pytest tests/test_platforms.py"),
+            ("gen-skills-check:", "pytest tests/test_skills_sync.py"),
+        ):
+            recipe = text.split("\n" + target, 1)[1].split("\n\n", 1)[0]
+            assert "--no-default-groups --group dev" in recipe, target
+            assert binary in recipe, target
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        assert (
+            "uv run --frozen --no-default-groups --group dev python -m pytest "
+            "tests/test_platforms.py"
+        ) in contributing
+
     def test_mypy_preflights_the_prove_extra(self) -> None:
         """Without the extra every angr reference is Any: 39 phantom mypy errors, no cause."""
         assert "ensure-extras" in _makefile_prereqs("mypy")
