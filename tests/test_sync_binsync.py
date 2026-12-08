@@ -117,6 +117,10 @@ def _cfg(tmp_path: Path) -> SimpleNamespace:
 def _patch_cfg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     cfg = _cfg(tmp_path)
     monkeypatch.setattr(sync_cli, "require_config", lambda target=None, json_mode=False: cfg)
+    # These route tests stub export/import, but execute_sync gates push/pull/
+    # summary on declib first, so a sync without the binsync extra would
+    # exit 2 before reaching the stub (the watch test below stubs it too).
+    monkeypatch.setattr("rebrew.binsync.serial.require_declib", lambda: None)
     return cfg
 
 

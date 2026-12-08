@@ -3049,9 +3049,15 @@ class TestEncodingNegotiation:
         assert "let a=" in wire
         assert script_for_wire(wire) == wire
 
+    # ids name the encoding only: the expected sizes in the default
+    # "<accept>-<expected_body>" form would rename the nodeid on every
+    # asset edit, stranding the old id in lastfailed (written once,
+    # never pruned by a partial run) and sending `make test-failed`
+    # down its stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
         [("zstd", 11056), ("br", 9881), ("gzip", None)],
+        ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

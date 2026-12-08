@@ -5490,21 +5490,26 @@ unshare() {
         (renamed test, parametrize size moved) falls back the same way,
         so the recipe re-collects the failing files first and refuses
         when no cached id survives; nodeids is equally stale and proves
-        nothing.
+        nothing. The final run names the live ids and truncates
+        lastfailed first: pytest's own pruning drops only selected ids,
+        so a `--lf` run over a mixed live/stale record would pass while
+        leaving the stale tail to refuse the next invocation.
         """
         makefile = MAKEFILE.read_text(encoding="utf-8")
         recipe = makefile.split("\ntest-failed:", 1)[1].split("\n\n", 1)[0]
-        assert "pytest --lf" in recipe
+        assert "pytest $$lf_ok" in recipe
+        assert "printf '{}' > .pytest_cache/v/cache/lastfailed" in recipe
         assert ".pytest_cache/v/cache/lastfailed" in recipe
         assert "found no recorded failures" in recipe
         assert "mkdir -p build/coverage" in recipe
-        assert recipe.index("lastfailed") < recipe.index("pytest --lf")
+        assert recipe.index(".pytest_cache/v/cache/lastfailed") < recipe.index("printf '{}'")
         assert recipe.index("--junitxml=$(TEST_ONE_JUNITXML)") < recipe.index("$(FLAGS)")
         assert "test-failed" in _makefile_prereqs("help") or "make test-failed" in makefile
         assert "--collect-only" in recipe
         assert "no longer exist (stale lastfailed" in recipe
         assert "SKIPPED-stale-failures" in recipe
-        assert recipe.index("--collect-only") < recipe.index("pytest --lf")
+        assert recipe.index("--collect-only") < recipe.index("pytest $$lf_ok")
+        assert recipe.index("printf '{}'") < recipe.index("pytest $$lf_ok")
 
     def test_all_warns_before_shipped_c_gates_skip(self) -> None:
         """``make all`` must name a missing shipped-C tool before its gate skips.

@@ -2991,9 +2991,7 @@ class TestNativeTailAccounting:
             claimed += [(0, 10), (10, 20), (5, 5), (20, 15), (0, 10)]
             assert merge_claimed(claimed) == _scalar(claimed)
 
-    def test_numpy_lanes_forced_when_numpy_imported(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_numpy_lanes_forced_when_numpy_imported(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The lane gate needs numpy imported; forcing it must keep the scalar merge.
 
         ``merge_claimed`` takes the NumPy lanes only when numpy is
