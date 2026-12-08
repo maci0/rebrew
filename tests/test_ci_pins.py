@@ -5172,9 +5172,7 @@ class TestCiAptInstall:
                     encoding="utf-8",
                 )
             else:
-                dpkg.write_text(
-                    f"#!/bin/sh\nprintf '{pins[package]}\\n'\n", encoding="utf-8"
-                )
+                dpkg.write_text(f"#!/bin/sh\nprintf '{pins[package]}\\n'\n", encoding="utf-8")
             dpkg.chmod(0o755)
         apt = bindir / "apt-get"
         apt.write_text(
