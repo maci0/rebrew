@@ -11,9 +11,9 @@ from __future__ import annotations
 import ast
 from functools import cache
 from pathlib import Path
-from typing import Any
 
 import pytest
+from parse_util import assert_scan_parses_once
 
 from rebrew.compiler.temp_dirs import _TEMP_DIR_PREFIXES
 
@@ -64,22 +64,7 @@ def _shipped_prefixes() -> set[str]:
 class TestSandboxPrefixSweep:
     def test_prefix_scan_parses_each_file_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A second call does not parse. The count does not move with load."""
-        _shipped_prefixes.cache_clear()
-        parses = 0
-        real_parse = ast.parse
-
-        def counting(source: str, *args: Any, **kwargs: Any) -> ast.AST:
-            nonlocal parses
-            parses += 1
-            tree: ast.AST = real_parse(source, *args, **kwargs)
-            return tree
-
-        monkeypatch.setattr(ast, "parse", counting)
-        first = _shipped_prefixes()
-        once = parses
-        assert once > 0
-        assert _shipped_prefixes() is first
-        assert parses == once
+        assert_scan_parses_once(monkeypatch, _shipped_prefixes)
 
     def test_every_shipped_prefix_is_swept(self) -> None:
         """No shipped caller creates a sandbox the sweep cannot reclaim."""

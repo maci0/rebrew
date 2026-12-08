@@ -596,31 +596,28 @@ class TestVAHexCase:
 
 
 class TestW016Section:
-    def test_w016_global_missing_section(self, tmp_path: Path) -> None:
-        """GLOBAL without SECTION in metadata fires W016."""
+    @pytest.mark.parametrize(
+        ("filename", "decl", "kind", "size"),
+        [
+            ("g_foo.c", "int g_foo;", "GLOBAL", 4),
+            ("s_hello.c", 'char s_hello[] = "hello";', "DATA", 10),
+        ],
+    )
+    def test_w016_missing_section(
+        self, tmp_path: Path, filename: str, decl: str, kind: str, size: int
+    ) -> None:
+        """GLOBAL/DATA without SECTION in metadata fires W016."""
         metadata_toml = tmp_path / "rebrew-data.toml"
         write_store_fixture(
-            metadata_toml, 'format = 2\n["SERVER.0x10050000"]\nsize = 4\n', encoding="utf-8"
+            metadata_toml,
+            f'format = 2\n["SERVER.0x10050000"]\nsize = {size}\n',
+            encoding="utf-8",
         )
         content = SourceFixture(
-            "/* ADDRESS: SERVER 0x10050000 */\nint g_foo;\n",
-            {"SERVER.0x10050000": {"kind": "GLOBAL"}},
+            f"/* ADDRESS: SERVER 0x10050000 */\n{decl}\n",
+            {"SERVER.0x10050000": {"kind": kind}},
         )
-        f = _write_c(tmp_path, "g_foo.c", content)
-        result = lint_file(f)
-        assert any((c == "W016" for _, c, _ in result.warnings))
-
-    def test_w016_data_missing_section(self, tmp_path: Path) -> None:
-        """DATA without SECTION in metadata fires W016."""
-        metadata_toml = tmp_path / "rebrew-data.toml"
-        write_store_fixture(
-            metadata_toml, 'format = 2\n["SERVER.0x10050000"]\nsize = 10\n', encoding="utf-8"
-        )
-        content = SourceFixture(
-            '/* ADDRESS: SERVER 0x10050000 */\nchar s_hello[] = "hello";\n',
-            {"SERVER.0x10050000": {"kind": "DATA"}},
-        )
-        f = _write_c(tmp_path, "s_hello.c", content)
+        f = _write_c(tmp_path, filename, content)
         result = lint_file(f)
         assert any((c == "W016" for _, c, _ in result.warnings))
 

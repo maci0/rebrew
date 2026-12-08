@@ -51,7 +51,6 @@ def report_cu_map(cfg: ProjectConfig, *, json_output: bool) -> None:
 
     if json_output:
         cluster_dicts = [cluster_to_dict(c, registry) for c in clusters]
-        # Unclustered
         unclustered = []
         for va, entry in sorted(registry.items()):
             if va not in clustered_vas:

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from parse_util import assert_scan_parses_once
 
 from rebrew.metadata.functions import PROVENANCE_TAGS
 
@@ -66,22 +67,7 @@ def _stamped_tags() -> set[str]:
 class TestProvenanceVocabulary:
     def test_tag_scan_parses_each_file_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A second call does not parse. The count does not move with load."""
-        _stamped_tags.cache_clear()
-        parses = 0
-        real_parse = ast.parse
-
-        def counting(source: str, *args: Any, **kwargs: Any) -> ast.AST:
-            nonlocal parses
-            parses += 1
-            tree: ast.AST = real_parse(source, *args, **kwargs)
-            return tree
-
-        monkeypatch.setattr(ast, "parse", counting)
-        first = _stamped_tags()
-        once = parses
-        assert once > 0
-        assert _stamped_tags() is first
-        assert parses == once
+        assert_scan_parses_once(monkeypatch, _stamped_tags)
 
     def test_every_stamped_tag_is_declared(self) -> None:
         """A writer may not stamp a tag ``rebrew lint`` would report against."""

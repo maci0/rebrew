@@ -2655,10 +2655,20 @@ class TestRunVerification:
         assert fail_details[0][1] == "INTERNAL_ERROR: crash"
         assert deferred == []
 
-    def test_stub_not_promoted_to_size_mismatch(self, tmp_path: Path) -> None:
-        """A STUB's placeholder always size-mismatches; the user's STUB
-        classification must survive a verify run (SIZE_MISMATCH would orphan
-        its blocker and empty the stub work queue)."""
+    @pytest.mark.parametrize(
+        ("kind", "status", "expected"),
+        [
+            # A STUB's placeholder always size-mismatches; the user's STUB
+            # classification must survive (SIZE_MISMATCH would orphan its
+            # blocker and empty the stub work queue).
+            ("STUB", "STUB", "STUB"),
+            # EXACT regressing to SIZE_MISMATCH is real signal.
+            ("FUNCTION", "EXACT", "SIZE_MISMATCH"),
+        ],
+    )
+    def test_size_mismatch_promotion(
+        self, tmp_path: Path, kind: str, status: str, expected: str
+    ) -> None:
         from rebrew.metadata.functions import get_entry, update_source_status
         from rebrew.verify.cli import apply_status_updates
 
@@ -2667,29 +2677,12 @@ class TestRunVerification:
             cfg.reversed_dir / "f.c",
             "/* ADDRESS: SERVER 0x1000 */\nint my_func(void) { return 0; }\n",
             encoding="utf-8",
-            metadata_fields={"SERVER.0x1000": {"kind": "STUB"}},
+            metadata_fields={"SERVER.0x1000": {"kind": kind}},
         )
-        update_source_status(cfg.metadata_dir, "STUB", "SERVER", 0x1000)
-        entry = _ann(0x1000, status="STUB")
+        update_source_status(cfg.metadata_dir, status, "SERVER", 0x1000)
+        entry = _ann(0x1000, status=status)
         apply_status_updates([(entry, "SIZE_MISMATCH", 0)], cfg)
-        assert get_entry(cfg.metadata_dir, 0x1000, "SERVER").get("status") == "STUB"
-
-    def test_non_stub_promoted_to_size_mismatch(self, tmp_path: Path) -> None:
-        """EXACT/NEAR_MATCHING regressing to SIZE_MISMATCH is real signal."""
-        from rebrew.metadata.functions import get_entry, update_source_status
-        from rebrew.verify.cli import apply_status_updates
-
-        cfg = _cfg(tmp_path)
-        write_source(
-            cfg.reversed_dir / "f.c",
-            "/* ADDRESS: SERVER 0x1000 */\nint my_func(void) { return 0; }\n",
-            encoding="utf-8",
-            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}},
-        )
-        update_source_status(cfg.metadata_dir, "EXACT", "SERVER", 0x1000)
-        entry = _ann(0x1000, status="EXACT")
-        apply_status_updates([(entry, "SIZE_MISMATCH", 0)], cfg)
-        assert get_entry(cfg.metadata_dir, 0x1000, "SERVER").get("status") == "SIZE_MISMATCH"
+        assert get_entry(cfg.metadata_dir, 0x1000, "SERVER").get("status") == expected
 
 
 class TestDiffReportsVaNormalization:

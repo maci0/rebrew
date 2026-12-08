@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from parse_util import assert_scan_parses_once
 from stmt_walk import iter_statements
 
 from rebrew.compiler.recompile_client import RecompileError
@@ -156,22 +157,7 @@ class TestHierarchyCoverage:
 
     def test_exception_scan_parses_each_file_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A second call does not parse. The count does not move with load."""
-        _exception_classes.cache_clear()
-        parses = 0
-        real_parse = ast.parse
-
-        def counting(source: str, *args: Any, **kwargs: Any) -> ast.AST:
-            nonlocal parses
-            parses += 1
-            tree: ast.AST = real_parse(source, *args, **kwargs)
-            return tree
-
-        monkeypatch.setattr(ast, "parse", counting)
-        first = _exception_classes()
-        once = parses
-        assert once > 0
-        assert _exception_classes() is first
-        assert parses == once
+        assert_scan_parses_once(monkeypatch, _exception_classes)
 
     def test_no_public_error_escapes_rebrew_error(self) -> None:
         classes = _exception_classes()
