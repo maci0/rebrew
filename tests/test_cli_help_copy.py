@@ -53,6 +53,7 @@ class TestHelpCopy:
             "orphans drop",
             "types apply",
         }
+        assert routes, "no resolver routes listed; loop would be vacuous"
         for route in routes:
             command = root
             for part in route.split():

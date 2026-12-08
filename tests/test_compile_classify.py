@@ -482,8 +482,14 @@ class TestClassifyMatchStatus:
 
 class TestIsMatched:
     def test_matched_statuses(self) -> None:
-        for status in ("EXACT", "RELOC"):
-            assert is_matched(status) is True
+        # Pin against the owner set, not a literal duplicate: if
+        # MATCHED_STATUSES gains/loses a member (e.g. PROVEN, ADR 024),
+        # this test must notice via is_matched disagreeing with the set.
+        from rebrew.workspace.status import MATCHED_STATUSES
+
+        assert MATCHED_STATUSES == ("EXACT", "RELOC")
+        for status in MATCHED_STATUSES:
+            assert is_matched(status) is True, status
 
     def test_matched_statuses_canonicalized(self) -> None:
         """Hand-edited lowercase / NEAR_MATCH alias still count as matched."""
@@ -492,8 +498,10 @@ class TestIsMatched:
 
     def test_unmatched_statuses(self) -> None:
         # PROVEN bytes differ from the target: not matched.
-        for status in ("STUB", "NEAR_MATCHING", "SIZE_MISMATCH", "", "COMPILE_ERROR", "PROVEN"):
-            assert is_matched(status) is False
+        unmatched = ("STUB", "NEAR_MATCHING", "SIZE_MISMATCH", "", "COMPILE_ERROR", "PROVEN")
+        assert unmatched, "empty unmatched list would be vacuous"
+        for status in unmatched:
+            assert is_matched(status) is False, status
 
     def test_real_tiny_function_not_stub(self) -> None:
         """A genuinely tiny candidate (5B) against a small target (8B) is not

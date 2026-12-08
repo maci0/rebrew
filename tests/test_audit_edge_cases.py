@@ -327,6 +327,10 @@ class TestAnnotationAllExports:
         """Every name in __all__ must be importable from rebrew.metadata.bindings."""
         import rebrew.metadata.bindings as mod
 
+        # An empty __all__ would make the loop vacuous and pass while
+        # exporting nothing; the core-names test below pins members, this
+        # pins that the collection itself is non-empty.
+        assert annotation_all, "__all__ is empty; export loop would be vacuous"
         for name in annotation_all:
             assert hasattr(mod, name), f"{name} is in __all__ but does not exist"
 

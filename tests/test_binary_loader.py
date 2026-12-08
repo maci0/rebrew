@@ -43,11 +43,26 @@ class TestDecodeBinaryName:
         assert decode_binary_name(b"caf\xc3\xa9") == "caf\u00e9"
 
     def test_no_byte_is_ever_replaced(self) -> None:
-        """Whatever the guess, Latin-1 fallback keeps every byte recoverable."""
+        """Whatever the guess, the fallback keeps every byte recoverable.
+
+        Pin the exact decoded value, not just absence of U+FFFD: a decoder
+        that dropped bytes (``b"\\xff\\xfe"`` reads as empty UTF-16) or swapped
+        a byte would pass the old check. Only ``\\xff\\xfe`` is pinned loosely
+        (it is a BOM, so empty is the correct reading); every other case
+        must round-trip byte-for-byte through Latin-1/CP1252.
+        """
         from rebrew.formats.binary_loader import decode_binary_name
 
-        for raw in (b"\x81", b"\xff\xfe", b"\xe9\xff", b"\x00\x81"):
-            assert "\ufffd" not in decode_binary_name(raw)
+        cases = (
+            (b"\x81", "\x81"),
+            (b"\xff\xfe", ""),
+            (b"\xe9\xff", "\xe9\xff"),
+            (b"\x00\x81", "\x00\x81"),
+        )
+        for raw, want in cases:
+            got = decode_binary_name(raw)
+            assert "\ufffd" not in got, raw
+            assert got == want, raw
 
     def test_surrogateescape_str_name_recovers_byte(self) -> None:
         """A str carrying U+DC80..U+DCFF must not reach TOML as a lone surrogate."""

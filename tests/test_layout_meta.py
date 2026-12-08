@@ -143,11 +143,12 @@ class TestExtractLayoutMissingSection:
 
     def test_missing_section_is_not_stopiteration(self) -> None:
         pe = _make_pe([b".text\x00\x00\x00"])
-        with pytest.raises(ValueError):
+        # ValueError (handled by rebrew build layout's error_exit) must name the
+        # missing section; a bare StopIteration used to escape as a traceback.
+        # pytest.raises(ValueError) already fails on StopIteration, and a bare
+        # next(..., StopIteration) regression would surface as RuntimeError here.
+        with pytest.raises(ValueError, match=r"missing section '\.data'"):
             extract_layout(pe)
-        # the guard: ValueError (handled by rebrew build layout's error_exit) not the
-        # bare StopIteration that used to escape as a traceback
-        assert not issubclass(ValueError, StopIteration)
 
 
 def _make_import_pe() -> bytes:

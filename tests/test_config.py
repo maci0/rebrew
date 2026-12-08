@@ -216,9 +216,13 @@ class TestArchByteOrder:
         and an arch the tool does not know is little-endian by default."""
         from rebrew.config import arch_is_big_endian
 
-        for arch in ("mips32", "mips64", "ppc32", "ppc64", "sh2"):
+        big_endian = ("mips32", "mips64", "ppc32", "ppc64", "sh2")
+        little_endian = ("x86_32", "x86_64", "arm32", "arm64", "z80", "unknown-arch")
+        assert big_endian and little_endian, "empty arch list would be vacuous"
+        assert not set(big_endian) & set(little_endian), "arch listed as both endians"
+        for arch in big_endian:
             assert arch_is_big_endian(arch) is True, arch
-        for arch in ("x86_32", "x86_64", "arm32", "arm64", "z80", "unknown-arch"):
+        for arch in little_endian:
             assert arch_is_big_endian(arch) is False, arch
 
 
@@ -2181,18 +2185,22 @@ class TestPosixStyleProfiles:
     watcom (wcc386, -I/-fo=/-zq) must be POSIX-style, not MSVC."""
 
     def test_posix_profiles(self) -> None:
-        for prof in (
+        posix = (
             "gcc-14.2.0",
             "mingw-16.2.0",
             "clang-18.1.8",
             "watcom-2.0-win32",
             "watcom-2.0-win16",
-        ):
+        )
+        assert posix, "empty posix list would be vacuous"
+        for prof in posix:
             cfg = ProjectConfig(root=Path("."), compiler_profile=prof)
             assert cfg.posix_style is True, prof
 
     def test_msvc_profiles_not_posix(self) -> None:
-        for prof in ("msvc-6.0", "msvc-1.52", "msvc-7.0"):
+        msvc = ("msvc-6.0", "msvc-1.52", "msvc-7.0")
+        assert msvc, "empty msvc list would be vacuous"
+        for prof in msvc:
             cfg = ProjectConfig(root=Path("."), compiler_profile=prof)
             assert cfg.posix_style is False, prof
 
@@ -2716,7 +2724,9 @@ class TestTargetNameValidation:
     """Target names appear in source paths and portable coverage filenames."""
 
     def test_plain_names_accepted(self) -> None:
-        for name in ("main", "SERVER.DLL", "client_exe", "game-1"):
+        names = ("main", "SERVER.DLL", "client_exe", "game-1")
+        assert names, "empty name list would be vacuous"
+        for name in names:
             assert validate_target_name(name) == name
 
     def test_decomposed_name_is_returned_composed(self) -> None:
