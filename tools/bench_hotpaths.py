@@ -56,9 +56,9 @@ MIN_COMPARE_SAMPLES = 3
 
 def compare_verdict(
     old_median: float,
-    old_samples: list[float],
+    old_samples: list[float] | list[bool],
     new_median: float,
-    new_samples: list[float],
+    new_samples: list[float] | list[bool],
 ) -> str:
     """Classify a median ratio, or say the spread swamps it.
 
@@ -79,7 +79,7 @@ def compare_verdict(
     # zero below. ``measure``/``validate_compare_baseline`` refuse these
     # in stored reports; this guards the verdict itself for direct callers.
 
-    def _clean(median: float, samples: list[float]) -> bool:
+    def _clean(median: float, samples: list[float] | list[bool]) -> bool:
         return (
             isinstance(median, int | float)
             and not isinstance(median, bool)

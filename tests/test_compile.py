@@ -2471,9 +2471,7 @@ class TestPinnedImageExecution:
             )
             out = precompile_batch(cfg, entries, cache=None)
             assert len(out) == len(entries), out
-            assert sorted(ran) == sorted(
-                (names[2 * i], names[2 * i + 1]) for i in range(5)
-            )
+            assert sorted(ran) == sorted((names[2 * i], names[2 * i + 1]) for i in range(5))
             assert len(worker_threads) >= 2, worker_threads
             for entry in entries:
                 assert Path(out[id(entry)]).is_file()

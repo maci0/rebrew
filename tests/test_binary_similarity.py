@@ -71,9 +71,7 @@ class TestScoreMatrix:
 
         def _one() -> dict:
             return {
-                "histogram": {
-                    m: rng.randint(0, 3) for m in rng.sample(vocab, rng.randint(0, 8))
-                },
+                "histogram": {m: rng.randint(0, 3) for m in rng.sample(vocab, rng.randint(0, 8))},
                 "calls": rng.randint(0, 4),
                 "branches": rng.randint(0, 4),
             }

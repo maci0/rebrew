@@ -328,13 +328,12 @@ select = [
     "D300",
 ]
 # E501: formatter owns wrapping (line-length=100).  B008: Typer Option/Argument
-# defaults are intentional function calls in signatures.  B901: preview
-# findings owned by later passes (generator return values are StopIteration
-# payloads) -- listed here so the preview ratchet stays blocking for every
-# other code instead of silently uncovered.  B903 is waived only for the two
-# fixture classes that are the subject under test (see per-file-ignores).
-# ASYNC401 is selected but waived under tests/ (see per-file-ignores): it is
-# clean on src/+tools/ and fires only on test raises-group style.
+# defaults are intentional function calls in signatures.  B901: generator
+# return values are StopIteration payloads consumed by c_syntax.parser's
+# walk_tree trampoline (the step protocol's result channel, not a bare
+# return) -- waived here so every other preview code stays blocking.
+# B903 is waived only for the two fixture classes that are the subject
+# under test (see per-file-ignores).
 ignore = ["E501", "B008", "B901"]
 
 [tool.ruff.lint.per-file-ignores]

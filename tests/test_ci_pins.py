@@ -863,9 +863,7 @@ class TestCiPins:
         assert "2>/dev/null || true" not in resolve["run"]
         assert "lookup unavailable" not in resolve["run"]
         jq_install = next(
-            step
-            for step in steps
-            if step["name"] == "Install jq and gh (coverage-timings lookup)"
+            step for step in steps if step["name"] == "Install jq and gh (coverage-timings lookup)"
         )
         assert steps.index(jq_install) < steps.index(resolve)
         assert "bash tools/ci_apt_install.sh jq gh" in jq_install["run"]
@@ -4583,9 +4581,7 @@ class TestRequireExtras:
         # probe, so the declib-gated binsync files collected zero tests
         # and `make test` stayed green on a suite CI does not run.
         monkeypatch.setattr(require_extras, "_venv_dir", lambda: tmp_path)
-        monkeypatch.setattr(
-            require_extras, "_satisfied", lambda modules: "declib" not in modules
-        )
+        monkeypatch.setattr(require_extras, "_satisfied", lambda modules: "declib" not in modules)
         assert require_extras.main([str(tmp_path / "resembl"), "--context=test"]) == 1
         out = capsys.readouterr().out
         assert "'binsync' extra (declib)" in out
@@ -4611,8 +4607,13 @@ class TestRequireExtras:
         assert block.count("uv run --frozen --no-sync python tools/require_extras.py") == 3
         assert "python3 tools/require_extras.py" not in block, block
         assert "command -v python3" not in block, block
-        assert block.count("ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'") == 2
-        assert "WARNING: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'" in block
+        assert (
+            block.count("ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'")
+            == 2
+        )
+        assert (
+            "WARNING: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'" in block
+        )
         assert block.count("extras and 'similarity' group cannot be checked.") == 3
         assert block.count("uv sync --locked --all-extras --group similarity") == 3
         assert block.count("exit 1") == 2

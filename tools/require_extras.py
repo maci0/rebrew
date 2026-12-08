@@ -67,8 +67,7 @@ _GROUPS: tuple[_Group, ...] = (
         label="'binsync' extra (declib)",
         why={
             "mypy": (
-                "mypy permits its absence, but CI's lint job syncs --all-extras,"
-                " which installs it"
+                "mypy permits its absence, but CI's lint job syncs --all-extras, which installs it"
             ),
             "test": (
                 "the binsync tests skip without it, so a green run here is not the"

@@ -307,7 +307,6 @@ _GATED_FILES: dict[str, frozenset[str]] = {
             "test_decompiler",
         }
     ),
-    "resembl": frozenset({"test_scoring", "test_verify_extended"}),
     # Whole-module ``importorskip("declib")`` files collect zero tests
     # without the extra, so ``-rs`` stays silent; ``test_doctor`` gates
     # only two checks on it, named here so a bare run says so.
@@ -326,6 +325,7 @@ _GATED_FILES: dict[str, frozenset[str]] = {
             "test_doctor",
         }
     ),
+    "resembl": frozenset({"test_scoring", "test_verify_extended"}),
 }
 
 
