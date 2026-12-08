@@ -693,6 +693,86 @@ class TestNamedMode:
         assert row["storage_kind"] == "literal"
         assert row["updated_by"] == "inline-strings"
 
+    def test_concurrent_writer_waits_for_the_lock(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A lock-respecting edit landing mid-scan is queued, not overwritten.
+
+        ``inline_named_strings`` reads the owner, decides from the other
+        sources, then replaces the owner file whole.  Without the
+        project lock the ``--named`` driver held across that sequence, a
+        second writer could land between the read and the replace and
+        its edit would vanish under the rename built from older bytes.
+        """
+        import threading
+        import time
+        from types import SimpleNamespace
+
+        from thread_util import join_all
+
+        from rebrew.metadata.locking import file_transaction
+        from rebrew.source import inline_strings
+
+        self._project(tmp_path, monkeypatch)
+        src = tmp_path / "src"
+        a = src / "a.c"
+        a.write_text('char s_x[] = "x";\nint f(void) { return s_x[0]; }\n', encoding="utf-8")
+        other = src / "other.c"
+        other.write_text("int g(void) { return 1; }\n", encoding="utf-8")
+
+        real_text = inline_strings._OtherSourceCache.text
+        reached_scan = threading.Event()
+        release_scan = threading.Event()
+
+        def slow_text(cache: object, path: Path) -> str:
+            result = real_text(cache, path)
+            if not reached_scan.is_set():
+                reached_scan.set()
+                release_scan.wait(timeout=10)
+            return result
+
+        monkeypatch.setattr(inline_strings._OtherSourceCache, "text", slow_text)
+        cfg = SimpleNamespace(root=tmp_path, metadata_dir=tmp_path)
+        errors: list[BaseException] = []
+
+        def run_named() -> None:
+            try:
+                inline_strings._run_named(cfg, [a], [other], "s_", False, True)
+            except BaseException as exc:  # failure surfaces via errors below
+                errors.append(exc)
+
+        def competitor() -> None:
+            try:
+                with file_transaction(tmp_path, "rebrew-project.toml"):
+                    a.write_text(
+                        a.read_text(encoding="utf-8") + "int rival(void) { return 42; }\n",
+                        encoding="utf-8",
+                    )
+            except BaseException as exc:
+                errors.append(exc)
+
+        driver = threading.Thread(target=run_named, name="named-driver")
+        rival = threading.Thread(target=competitor, name="rival-writer")
+        driver.start()
+        try:
+            assert reached_scan.wait(timeout=10)
+            rival.start()
+            # Bounded poll, not a sleep-assert: the rival must still be
+            # queued on the lock while the driver holds it mid-scan.
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and not rival.is_alive():
+                time.sleep(0.01)
+            assert rival.is_alive()
+        finally:
+            release_scan.set()
+            join_all([driver])
+            if rival.is_alive():
+                join_all([rival])
+        assert errors == []
+        assert a.read_text(encoding="utf-8") == (
+            'int f(void) { return "x"[0]; }\nint rival(void) { return 42; }\n'
+        )
+
 
 class TestNamedScanBudget:
     def test_other_source_parsed_once_and_next_call_sees_edits(

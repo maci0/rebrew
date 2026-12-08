@@ -34,6 +34,7 @@ Usage:
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
@@ -57,6 +58,7 @@ lazy from rebrew.metadata.data import (
     module_visible_to_target,
     set_data_fields_batch,
 )
+lazy from rebrew.metadata.locking import file_transaction
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
@@ -923,7 +925,34 @@ def _run_named(
     dry_run: bool,
     json_output: bool,
 ) -> None:
-    """``--named`` driver: inline per file, retype data rows, report."""
+    """``--named`` driver: inline per file, retype data rows, report.
+
+    A non-dry run holds the project-configuration lock across the whole
+    read-decide-write sequence (the same lock every coordinated source
+    edit takes): :func:`inline_named_strings` reads a file, decides from
+    the other sources, then atomically replaces it, so a second
+    ``inline-strings`` process — or any rebrew writer under the lock —
+    landing between the read and the replace would be silently overwritten
+    by a rename built from the older bytes.  The lock is reentrant, so the
+    data-row write inside the loop nests under it.
+    """
+    txn = (
+        contextlib.nullcontext()
+        if dry_run
+        else file_transaction(Path(cfg.root).resolve(), "rebrew-project.toml")
+    )
+    with txn:
+        _run_named_locked(cfg, targets, others, prefix, dry_run, json_output)
+
+
+def _run_named_locked(
+    cfg: Any,
+    targets: list[Path],
+    others: list[Path],
+    prefix: str,
+    dry_run: bool,
+    json_output: bool,
+) -> None:
     files: list[dict[str, Any]] = []
     # One cache for every target: each other is read/parsed once, not once
     # per (target, name).  Writes are applied per target below, so a later
