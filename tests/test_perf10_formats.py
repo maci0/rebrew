@@ -27,6 +27,37 @@ def test_main_refuses_optimized_mode(
     assert "refusing to benchmark under -O" in capsys.readouterr().err
 
 
+def test_main_refuses_current_row_with_unrecomputable_median(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake(work: Path) -> dict[str, object]:
+        return {
+            "workload": "archive_members",
+            "cpu_median_seconds": 0.01,
+            "cpu_samples_seconds": [10.0, 10.0, 10.0],
+            "wall_median_seconds": 0.01,
+            "wall_samples_seconds": [10.0, 10.0, 10.0],
+            "output_sha256": "x",
+            "cache_state": "stub",
+            "inputs": {},
+        }
+
+    def fake_omf16(work: Path) -> dict[str, object]:
+        row = fake(work)
+        row["workload"] = "omf16_relocs"
+        row["cpu_median_seconds"] = 10.0
+        row["wall_median_seconds"] = 10.0
+        return row
+
+    monkeypatch.setattr(bench, "_bench_archive", fake)
+    monkeypatch.setattr(bench, "_bench_omf16", fake_omf16)
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "samples do not recompute its median" in capsys.readouterr().err
+
+
 def _record(rtype: int, body: bytes) -> bytes:
     raw = bytes([rtype]) + struct.pack("<H", len(body) + 1) + body
     return raw + bytes([-sum(raw) & 0xFF])

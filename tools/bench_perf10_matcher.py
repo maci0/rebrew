@@ -433,6 +433,24 @@ def main(argv: list[str] | None = None) -> int:
     for build in WORKLOADS:
         wl = build()
         results[wl["name"]] = _measure(wl)
+    from tools.bench_hotpaths import validate_current_rows
+
+    try:
+        validate_current_rows(
+            results,
+            rows={
+                name: (
+                    (row.get("cpu_ns") or {}).get("median"),
+                    (row.get("cpu_ns") or {}).get("samples"),
+                    (row.get("wall_ns") or {}).get("median"),
+                    (row.get("wall_ns") or {}).get("samples"),
+                )
+                for name, row in results.items()
+            },
+            outputs=dict(EXPECTED_DIGEST),
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     if saved is not None:
         for name, row in results.items():
             if saved[name].get("output_sha256") != row.get("output_sha256"):

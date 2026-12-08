@@ -469,6 +469,23 @@ def main() -> int:
         "native_threads": 1,
         "workloads": {name: bench() for name, bench in _BENCHES.items()},
     }
+    from tools.bench_hotpaths import validate_current_rows
+
+    try:
+        validate_current_rows(
+            report["workloads"],
+            rows={
+                name: (
+                    row.get("cpu_seconds_median"),
+                    row.get("cpu_samples"),
+                    row.get("wall_seconds_median"),
+                    row.get("wall_samples"),
+                )
+                for name, row in report["workloads"].items()
+            },
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     if saved is not None:
         for name, row in report["workloads"].items():
             if saved[name].get("output_sha256") != row.get("output_sha256"):

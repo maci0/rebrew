@@ -683,22 +683,24 @@ def bench_signature_search() -> dict[str, Any]:
             "find_similar returned a truncated ranking on a timed run"
         )
         # Row count alone passes a canned 10-row ranking that never opens
-        # the binary (measured: ~3µs vs ~4ms real). Pin the exact ranking
-        # this fixed fixture decides on every run, after timing.
+        # the binary (measured: ~3µs vs ~4ms real). Pin the ranking this
+        # fixed fixture decides on every run, after timing, at 5dp: score
+        # floats drift 1ulp across BLAS builds, so a 6dp pin fails an
+        # unchanged build while a wrong ranking still differs far beyond.
         expected_ranking = [
-            ("0x00401700", "row56", 32, 90.824829),
+            ("0x00401700", "row56", 32, 90.82483),
             ("0x00401980", "row76", 32, 87.5),
-            ("0x004021e0", "row143", 32, 85.355339),
-            ("0x00401860", "row67", 32, 80.618622),
-            ("0x00401120", "row9", 32, 77.640143),
-            ("0x00401680", "row52", 32, 76.650089),
-            ("0x004020a0", "row133", 32, 76.520691),
+            ("0x004021e0", "row143", 32, 85.35534),
+            ("0x00401860", "row67", 32, 80.61862),
+            ("0x00401120", "row9", 32, 77.64014),
+            ("0x00401680", "row52", 32, 76.65009),
+            ("0x004020a0", "row133", 32, 76.52069),
             ("0x00401900", "row72", 32, 76.04102),
-            ("0x00401340", "row26", 32, 74.514517),
-            ("0x00401940", "row74", 32, 74.480108),
+            ("0x00401340", "row26", 32, 74.51452),
+            ("0x00401940", "row74", 32, 74.48011),
         ]
         for result in sink:
-            ranking = [(r["va"], r["name"], r["size"], round(r["score"], 6)) for r in result]
+            ranking = [(r["va"], r["name"], r["size"], round(r["score"], 5)) for r in result]
             assert ranking == expected_ranking, "find_similar returned a wrong ranking"
         return {"ops": len(rows), "output_sha256": _output_sha256(expected_ranking), **row}
 
@@ -740,8 +742,10 @@ def bench_binary_similarity() -> dict[str, Any]:
         assert len({round(float(v), 6) for v in m.ravel()[::997]}) > 10, (
             "score_matrix returned a constant matrix"
         )
-        # Pin exact cells: a canned non-constant matrix passes the shape
-        # and spread checks above while timing no scoring.
+        # Pin cells: a canned non-constant matrix passes the shape
+        # and spread checks above while timing no scoring. Tolerance is
+        # 1e-5, not 1e-6: BLAS builds drift cells by ~1ulp, so a tighter
+        # pin fails an unchanged build; a canned matrix still misses.
         for _cell, _want in (
             (float(m[0, 0]), 28.230204),
             (float(m[0, 1]), 23.119371),
@@ -750,7 +754,7 @@ def bench_binary_similarity() -> dict[str, Any]:
             (float(m.max()), 70.71247),
             (float(m.mean()), 24.654556),
         ):
-            assert abs(_cell - _want) < 1e-6, f"score_matrix cell {_cell} != {_want}"
+            assert abs(_cell - _want) < 1e-5, f"score_matrix cell {_cell} != {_want}"
     return {
         "ops": 600 * 600,
         "output_sha256": _output_sha256(_binary_similarity_cells(sink[0])),
@@ -1411,6 +1415,55 @@ _BENCHES: dict[str, Callable[[], dict[str, Any]]] = {
     "verify_cached": bench_verify_cached,
     "mutation_apply": bench_mutation_apply,
 }
+
+
+def validate_current_rows(
+    results: dict[str, Any],
+    *,
+    rows: dict[str, Any],
+    outputs: dict[str, Any] | None = None,
+) -> None:
+    """Refuse current rows that cannot verdict or become baselines.
+
+    *rows* maps each workload name to ``(cpu_median, cpu_samples,
+    wall_median, wall_samples)`` as stored by the calling runner. Raises
+    ``ValueError`` when a figure is present but does not recompute its
+    median: ``compare_verdict`` reads such a row as inconclusive, so a CPU
+    regression hid behind exit 0 and the saved report poisoned later
+    baselines. Timing fields absent entirely are left alone (test doubles
+    in this repo return timing-free rows); a present field must be clean.
+    *outputs*, when given, maps each name to its pinned ``output_sha256``.
+    """
+    for name, row in results.items():
+        if outputs is not None and row.get("output_sha256") != outputs.get(name):
+            raise ValueError(f"{name}: workload carries no pinned output_sha256 proof")
+        cpu_median, cpu_samples, wall_median, wall_samples = rows[name]
+        for label, median, samples in (
+            ("cpu", cpu_median, cpu_samples),
+            ("wall", wall_median, wall_samples),
+        ):
+            if median is None and samples is None:
+                continue
+            if (
+                not isinstance(median, int | float)
+                or isinstance(median, bool)
+                or not math.isfinite(median)
+                or median <= 0
+                or not isinstance(samples, list)
+                or not samples
+                or not all(
+                    isinstance(s, int | float)
+                    and not isinstance(s, bool)
+                    and math.isfinite(s)
+                    and s > 0
+                    for s in samples
+                )
+                or median != statistics.median(samples)
+            ):
+                raise ValueError(
+                    f"{name}: {label} samples do not recompute its median"
+                    f" ({median!r}); refusing to report a rate"
+                )
 
 
 def validate_compare_baseline(

@@ -25,6 +25,30 @@ def test_main_refuses_optimized_mode(
     assert "refusing to benchmark under -O" in capsys.readouterr().err
 
 
+def test_main_refuses_current_row_with_unrecomputable_median(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    name = next(iter(matcher_bench.EXPECTED_DIGEST))
+
+    def fake_measure(wl: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "cpu_ns": {"median": 1, "samples": [10, 10, 10]},
+            "wall_ns": {"median": 1, "samples": [10, 10, 10]},
+            "output_sha256": matcher_bench.EXPECTED_DIGEST[name],
+        }
+
+    monkeypatch.setattr(
+        matcher_bench,
+        "WORKLOADS",
+        (lambda: {"name": name},),
+    )
+    monkeypatch.setattr(matcher_bench, "_measure", fake_measure)
+    with pytest.raises(SystemExit) as exc:
+        matcher_bench.main(["--json"])
+    assert exc.value.code == 2
+    assert "samples do not recompute its median" in capsys.readouterr().err
+
+
 _Sig = dict[str, Any]
 
 

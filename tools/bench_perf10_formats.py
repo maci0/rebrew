@@ -423,6 +423,23 @@ def main() -> int:
     with tempfile.TemporaryDirectory(dir=scratch, prefix="bench-perf10-formats-") as tmp:
         work = Path(tmp)
         results = {w["workload"]: w for w in (_bench_archive(work), _bench_omf16(work))}
+    from tools.bench_hotpaths import validate_current_rows
+
+    try:
+        validate_current_rows(
+            results,
+            rows={
+                name: (
+                    row.get("cpu_median_seconds"),
+                    row.get("cpu_samples_seconds"),
+                    row.get("wall_median_seconds"),
+                    row.get("wall_samples_seconds"),
+                )
+                for name, row in results.items()
+            },
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     if saved is not None:
         for name, row in results.items():
             if saved[name].get("output_sha256") != row.get("output_sha256"):

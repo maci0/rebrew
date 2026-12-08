@@ -28,6 +28,26 @@ def test_main_refuses_optimized_mode(
     assert "refusing to benchmark under -O" in capsys.readouterr().err
 
 
+def test_main_refuses_current_row_with_unrecomputable_median(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake() -> dict[str, Any]:
+        return {
+            "cpu_seconds_median": 0.01,
+            "cpu_samples": [10.0, 10.0, 10.0],
+            "wall_seconds_median": 0.01,
+            "wall_samples": [10.0, 10.0, 10.0],
+            "output_sha256": "x",
+        }
+
+    monkeypatch.setattr(bench, "_BENCHES", {"metadata_cold_load_validate": fake})
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "samples do not recompute its median" in capsys.readouterr().err
+
+
 def _project(root: Path, backend: str) -> None:
     route = (
         'read_backends = ["sqlite", "toml"]\nwrite_backends = ["sqlite", "toml"]\n'

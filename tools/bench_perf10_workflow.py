@@ -593,6 +593,24 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             parser.error(str(exc))
     results = {name: fn() for name, fn in WORKLOADS.items()}
+    from tools.bench_hotpaths import validate_current_rows
+
+    try:
+        validate_current_rows(
+            results,
+            rows={
+                name: (
+                    row.get("cpu_median_seconds"),
+                    row.get("cpu_samples"),
+                    row.get("wall_median_seconds"),
+                    row.get("wall_samples"),
+                )
+                for name, row in results.items()
+            },
+            outputs={name: exp["digest"] for name, exp in EXPECTED.items()},
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     if saved is not None:
         for name, row in results.items():
             if saved[name].get("output_sha256") != row.get("output_sha256"):

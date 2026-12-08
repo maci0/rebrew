@@ -27,6 +27,34 @@ def test_main_refuses_optimized_mode(
     assert "refusing to benchmark under -O" in capsys.readouterr().err
 
 
+def test_main_refuses_current_row_with_unrecomputable_median(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A current row whose samples disagree with its median read as
+    # inconclusive (exit 0) hiding a CPU regression, unlike the baseline
+    # side which validate_compare_baseline refuses. Refuse whole.
+    def fake() -> dict[str, Any]:
+        return {
+            "cpu_median_seconds": 0.01,
+            "cpu_samples": [10.0, 10.0, 10.0],
+            "wall_median_seconds": 0.01,
+            "wall_samples": [10.0, 10.0, 10.0],
+            "output_sha256": bench._output_sha256(tuple(next(iter(bench.EXPECTED.values())))),
+        }
+
+    monkeypatch.setattr(bench, "WORKLOADS", {"depgraph_build": fake})
+    monkeypatch.setattr(
+        bench,
+        "EXPECTED",
+        {"depgraph_build": next(iter(bench.EXPECTED.values()))},
+    )
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "samples do not recompute its median" in capsys.readouterr().err
+
+
 def _once(
     fn: Any, *, cache_state: str, repeat: int | None = None, reset: Any = None
 ) -> dict[str, Any]:

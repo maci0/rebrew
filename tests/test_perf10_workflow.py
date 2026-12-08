@@ -26,6 +26,26 @@ def test_main_refuses_optimized_mode(
     assert "refusing to benchmark under -O" in capsys.readouterr().err
 
 
+def test_main_refuses_current_row_with_unrecomputable_median(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake() -> dict[str, Any]:
+        return {
+            "cpu_median_seconds": 0.01,
+            "cpu_samples": [10.0, 10.0, 10.0],
+            "wall_median_seconds": 0.01,
+            "wall_samples": [10.0, 10.0, 10.0],
+            "output_sha256": bench.EXPECTED["todo_rank"]["digest"],
+        }
+
+    monkeypatch.setattr(bench, "WORKLOADS", {"todo_rank": fake})
+    monkeypatch.setattr(bench, "EXPECTED", {"todo_rank": bench.EXPECTED["todo_rank"]})
+    with pytest.raises(SystemExit) as exc:
+        bench.main(["--json"])
+    assert exc.value.code == 2
+    assert "samples do not recompute its median" in capsys.readouterr().err
+
+
 def test_measure_refuses_negative_cpu_median(monkeypatch: pytest.MonkeyPatch) -> None:
     # A backwards clock gave a negative median that ``not cpu_median``
     # accepted, so a rate over it read as a speedup. Refuse whole.
