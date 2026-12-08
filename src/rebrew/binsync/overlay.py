@@ -274,7 +274,8 @@ def _source_signatures(cfg_src: ProjectConfig, vas: list[int]) -> dict[int, dict
     sizes: dict[int, int] = {}
     for va in vas:
         entry = entries.get(va)
-        size = int(entry.get("canonical_size") or 0) if entry is not None else 0
+        # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+        size = (try_parse_int(entry.get("canonical_size") or 0) or 0) if entry is not None else 0
         if size > 0:
             sizes[va] = size
     sizeless = [va for va in vas if va not in sizes]

@@ -264,7 +264,7 @@ def sizeless_dest_vas(
         va
         for va, reg in entries.items()
         if (only_va is None or va == only_va)
-        and not int(reg.get("canonical_size") or 0)
+        and not (try_parse_int(reg.get("canonical_size") or 0) or 0)
         and eligible(va)
     ]
     return disasm_sizes(cfg, sizeless)
@@ -444,10 +444,12 @@ def unmatched_dest_bytes(
     if only_va is not None:
         entries = {only_va: entries.get(only_va, {})}
     candidates = {va: entry for va, entry in entries.items() if eligible(va)}
+    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12);
+    # a non-integral size falls back to the disassembly-derived extent below.
     vas = {
-        va: int(reg["canonical_size"])
+        va: size
         for va, reg in candidates.items()
-        if reg.get("canonical_size")
+        if (size := try_parse_int(reg.get("canonical_size") or 0) or 0) > 0
     }
     missing = list(candidates.keys() - vas.keys())
     if missing:

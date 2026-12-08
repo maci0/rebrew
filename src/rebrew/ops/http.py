@@ -125,9 +125,18 @@ def _finite_latency_ms(value: Any) -> float:
         if value == float("inf"):
             return sys.float_info.max
         return value if math.isfinite(value) else 0.0
-    if isinstance(value, int):
+    if isinstance(value, int) and not isinstance(value, bool):
         return _latency_ms_from_ns(value * 1_000_000)
     return 0.0
+
+
+def _finite_count(value: Any) -> int:
+    """Counter as int, or 0 when corrupt: ``int(2.9)`` truncates, ``int(inf)`` raises."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) and value.is_integer() else 0
+    return value
 
 
 #: One claimed ``Idempotency-Key``: in flight (``done`` unset) or holding the
@@ -1684,7 +1693,7 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# HELP rebrew_ops_per_op_slow_requests_total Slow requests per op.",
                 "# TYPE rebrew_ops_per_op_slow_requests_total counter",
                 *(
-                    f'rebrew_ops_per_op_slow_requests_total{{op="{op}"}} {int(entry.get("slow_requests", 0.0))}'
+                    f'rebrew_ops_per_op_slow_requests_total{{op="{op}"}} {_finite_count(entry.get("slow_requests", 0.0))}'
                     for op, entry in sorted(per_op.items())
                 ),
             ]

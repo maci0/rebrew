@@ -43,7 +43,13 @@ lazy from rebrew.binsync.state import (
 lazy from rebrew.catalog import scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.bindings import span_contains_factory
-lazy from rebrew.utils import is_safe_c_ident, md5_file, parse_int_literal, strip_body
+lazy from rebrew.utils import (
+    is_safe_c_ident,
+    md5_file,
+    parse_int_literal,
+    strip_body,
+    try_parse_int,
+)
 
 app = typer.Typer(
     help="Export Rebrew symbols and types to a BinSync state directory.",
@@ -458,7 +464,8 @@ def export_state(
             # Skip IAT thunks — they are not user functions
             if reg_entry.get("is_thunk"):
                 continue
-            size = int(reg_entry.get("canonical_size", 0) or 0)
+            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+            size = try_parse_int(reg_entry.get("canonical_size", 0) or 0) or 0
             if size <= 0:
                 continue
             # Fabricate a minimal annotation-like object for export.

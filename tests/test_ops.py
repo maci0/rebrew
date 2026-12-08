@@ -9552,6 +9552,19 @@ def test_record_request_counts_slow_requests_per_op(tmp_path: Path) -> None:
         server.server_close()
 
 
+def test_finite_count_rejects_truncating_and_nonfinite() -> None:
+    """Prometheus counter: 2.9 must not truncate to 2, inf must not crash the scrape."""
+    from rebrew.ops.http import _finite_count
+
+    assert _finite_count(2) == 2
+    assert _finite_count(2.0) == 2
+    assert _finite_count(2.9) == 0
+    assert _finite_count(float("inf")) == 0
+    assert _finite_count(float("nan")) == 0
+    assert _finite_count(True) == 0
+    assert _finite_count("3") == 0
+
+
 def test_slow_ops_request_warns_with_its_request_id(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

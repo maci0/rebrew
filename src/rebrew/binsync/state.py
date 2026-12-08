@@ -342,7 +342,8 @@ def index_local_and_catalog(
                 continue
             if reg_entry.get("is_thunk"):
                 continue
-            size = int(reg_entry.get("canonical_size", 0) or 0)
+            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+            size = try_parse_int(reg_entry.get("canonical_size", 0) or 0) or 0
             if size <= 0:
                 continue
             catalog_sizes[va] = size

@@ -31,7 +31,7 @@ import typer
 from rebrew.cli import MIN_STRING_LEN_HELP, TargetOption, console, json_print, untrusted_ident
 lazy from rebrew.binary.analysis import SCAN_FAILED
 lazy from rebrew.config import load_config
-lazy from rebrew.utils import TerminalTable, truncate_text
+lazy from rebrew.utils import TerminalTable, truncate_text, try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -250,7 +250,8 @@ def _function_list_stats(cfg: Any) -> tuple[int, int]:
     from rebrew.catalog import cached_function_list
 
     funcs = cached_function_list(cfg)
-    return len(funcs), sum(int(f.get("size") or 0) for f in funcs)
+    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+    return len(funcs), sum(try_parse_int(f.get("size") or 0) or 0 for f in funcs)
 
 
 def _collect_functions(cfg: Any) -> dict[str, Any] | None:

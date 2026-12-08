@@ -38,7 +38,7 @@ lazy from pathlib import Path
 
 import typer
 
-lazy from rebrew.utils import TerminalTable, untrusted_ident
+lazy from rebrew.utils import TerminalTable, try_parse_int, untrusted_ident
 
 if TYPE_CHECKING:
     import numpy as np
@@ -445,7 +445,8 @@ def _load_side(
     image = None
     for f in funcs:
         va = f.get("va")
-        size = int(f.get("size", 0) or 0)
+        # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+        size = try_parse_int(f.get("size", 0) or 0) or 0
         # VA 0 is a real address on 16-bit targets; only a missing or negative
         # VA means the row is unusable.
         if not isinstance(va, int) or va < 0 or size <= 0:
