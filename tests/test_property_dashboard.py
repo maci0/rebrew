@@ -342,6 +342,14 @@ class TestContentNegotiation:
         for coding in ("gzip", "zstd"):
             if _encoding_q(accepted, coding) == 0.0:
                 assert encoding != coding
+        # Random text almost never spells an explicit refusal; pin those
+        # headers directly so a negotiator serving q=0 codings cannot pass.
+        for refused, other in (("gzip", "zstd"), ("zstd", "gzip")):
+            direct = f"{refused};q=0, {other}"
+            assert _encoding_q(_parse_accept_encoding(direct), refused) == 0.0
+            assert _negotiate_encoding(direct) == other
+            assert _negotiate_encoding(f"{refused};q=0") is None
+        assert _negotiate_encoding("zstd;q=0, gzip;q=0") is None
 
     @given(body=st.binary(max_size=4096), header=_HEADER_TEXT)
     @settings(max_examples=100)
@@ -407,8 +415,10 @@ class TestHostAllowList:
         allowed = allowed_hosts_for("127.0.0.1", 8080)
         header = f"{host}:{port}"
         # Anything not minted for this exact bind is a rebinding attempt.
-        if f"{host}:{8080}".lower() not in allowed and header.lower() not in allowed:
-            assert not _host_allowed(header, allowed)
+        # Assert the equivalence outright: guarding on "host at 8080 not in
+        # allowed" skipped loopback hosts at other ports entirely, since
+        # 127.0.0.1:8080 is always minted for a 127.0.0.1:8080 bind.
+        assert _host_allowed(header, allowed) == (header.lower() in allowed)
 
     @given(
         bind=st.sampled_from(["127.0.0.1", "0.0.0.0", "::1"]),

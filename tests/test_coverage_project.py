@@ -152,10 +152,19 @@ class TestLiveProjectCoverage:
             == 0
         )
         adjacency = site / "adjacency.txt"
-        if adjacency.exists():
-            assert "[EXACT]" not in adjacency.read_text()
-            assert "forged" not in adjacency.read_text()
+        # The bound node survives with UNKNOWN (no verdict); the forged
+        # node is filtered out. Pinning existence + content keeps this
+        # from passing vacuously if the file stops being written.
+        assert adjacency.exists()
+        empty_text = adjacency.read_text()
+        assert "foo [UNKNOWN] 0x00401000" in empty_text
+        assert "[EXACT]" not in empty_text
+        assert "forged" not in empty_text
         assert generate_report(cfg, site, trusted=verdict)["summary"]["status_counts"]["EXACT"] == 1
+        adjacency_text = adjacency.read_text()
+        assert "foo [EXACT] 0x00401000" in adjacency_text
+        assert "forged" not in adjacency_text
+        assert "forged" not in (site / "graph.html").read_text()
         mismatch = TrustedCoverage(
             (TrustedVerification("src/function.c", 0x401000, 1, "SIZE_MISMATCH"),)
         )

@@ -68,10 +68,14 @@ class TestHelpCopy:
 
     def test_examples_fit_eighty_columns_without_splitting_commands(self) -> None:
         root = typer.main.get_command(app)
+        checked = 0
         for route, command in _surfaces(root):
             for line in Text.from_markup(command.epilog or "").plain.splitlines():
                 if line.lstrip().startswith(("rebrew ", "execute_process(", "# ")):
+                    checked += 1
                     assert cell_len(line.rstrip()) <= 76, (route, line)
+        # An empty walk (no surfaces or no example lines) must not pass.
+        assert checked > 0, "no example lines were checked"
 
     def test_fallback_summaries_match_the_available_command(self) -> None:
         root = typer.main.get_command(app)

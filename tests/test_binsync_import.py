@@ -515,22 +515,33 @@ class TestBinsyncRoundTrip:
             },
         )
         monkeypatch.chdir(tmp_path)
-        runner.invoke(app, ["binsync", "export", str(tmp_path / "state")])
-        # Rename the global in the exported BinSync state.
+        export_result = runner.invoke(app, ["binsync", "export", str(tmp_path / "state")])
+        assert export_result.exit_code == 0, export_result.output
+        # Rename the global in the exported BinSync state. The fixture has
+        # one GLOBAL, so the file and the rename must both land; guarding
+        # on existence would let a broken export pass vacuously.
         gv = tmp_path / "state" / "global_vars.toml"
-        if gv.exists():
-            gv.chmod(0o644)
-            doc = tomlkit.parse(gv.read_text(encoding="utf-8"))
-            for entry in doc.values():
-                if isinstance(entry, dict) and "name" in entry:
-                    entry["name"] = "g_renamed"
-            gv.write_text(tomlkit.dumps(doc), encoding="utf-8")
+        assert gv.exists(), "export wrote no global_vars.toml for the GLOBAL fixture"
+        gv.chmod(0o644)
+        doc = tomlkit.parse(gv.read_text(encoding="utf-8"))
+        renamed = 0
+        for entry in doc.values():
+            if isinstance(entry, dict) and "name" in entry:
+                entry["name"] = "g_renamed"
+                renamed += 1
+        assert renamed == 1, f"expected exactly one global to rename, got {renamed}"
+        gv.write_text(tomlkit.dumps(doc), encoding="utf-8")
 
-            result = _invoke_import(tmp_path, tmp_path / "state", monkeypatch, "--json")
-            assert result.exit_code == 0
-            data = cli_payload(result)
-            # Either applied or skipped if name considered non-meaningful — just check no crash
-            assert "applied_globals" in data
+        result = _invoke_import(tmp_path, tmp_path / "state", monkeypatch, "--json")
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert data["applied_globals"] == 1
+        assert data["skipped"] == 0
+        from rebrew.metadata.data import get_data_entry
+
+        stored = get_data_entry(tmp_path, 0x01008000, "SERVER")
+        assert stored.get("name") == "g_renamed"
+        assert stored.get("size") == 4
 
     def test_catalog_aware_import_proposes_missing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
