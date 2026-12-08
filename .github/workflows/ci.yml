@@ -68,15 +68,21 @@ jobs:
         # --group similarity installs the sibling resembl path dep (not a
         # PyPI extra — see pyproject.toml [dependency-groups]).
         shell: bash
-        run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
+        run: |
+          set -euo pipefail
+          bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
       # Gates call the Makefile targets so local `make all` and CI run the
       # same command lines (the audit ignore list lives only there).
       - name: Ruff lint
         shell: bash
-        run: make lint
+        run: |
+          set -euo pipefail
+          make lint
       - name: Ruff format check
         shell: bash
-        run: make format-check
+        run: |
+          set -euo pipefail
+          make format-check
       - name: Install C gate host tools
         # One apt round trip for every C gate below: the helper refreshes
         # the package lists before each install, so a call per step paid
@@ -102,22 +108,34 @@ jobs:
           pkg-config --modversion json-c
       - name: C format check
         shell: bash
-        run: make clang-format-check
+        run: |
+          set -euo pipefail
+          make clang-format-check
       - name: C analysis check
         shell: bash
-        run: make clang-tidy-check
+        run: |
+          set -euo pipefail
+          make clang-tidy-check
       - name: C unoptimized check
         shell: bash
-        run: make c-unoptimized-check
+        run: |
+          set -euo pipefail
+          make c-unoptimized-check
       - name: C optimized check
         shell: bash
-        run: make c-optimized-check
+        run: |
+          set -euo pipefail
+          make c-optimized-check
       - name: C sanitizer check
         shell: bash
-        run: make c-sanitizer-check
+        run: |
+          set -euo pipefail
+          make c-sanitizer-check
       - name: Mypy type check
         shell: bash
-        run: make mypy
+        run: |
+          set -euo pipefail
+          make mypy
       - name: Dependency vulnerability audit
         # Blocking gate: `uv audit` exits 1 on known-vulnerable packages, so
         # CI audits the checked-in lock.  diskcache's
@@ -126,7 +144,9 @@ jobs:
         # stores only compiled .obj bytes, never untrusted input, and a
         # fixed release flips this step red to force the upgrade.
         shell: bash
-        run: make audit
+        run: |
+          set -euo pipefail
+          make audit
 
   test:
     runs-on: ubuntu-24.04
@@ -171,7 +191,9 @@ jobs:
         # installed the group, so the real-subprocess decompiler path ran
         # nowhere while the job stayed green.
         shell: bash
-        run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c
+        run: |
+          set -euo pipefail
+          bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c
       - name: Install native test prerequisites
         # apt mirrors flake under load; the helper retries update and install
         # (same posture as the resembl clone) instead of failing the job.
@@ -467,7 +489,9 @@ jobs:
             ${{ hashFiles('.scratch/coverage-timings/junit-*.xml') != ''
             && '.scratch/coverage-timings' || '' }}
         shell: bash
-        run: make coverage
+        run: |
+          set -euo pipefail
+          make coverage
       - name: Upload per-test timings
         # coverage_shards.py writes build/coverage/junit-*.xml (per-test
         # times) even for a failed shard; without this the gate's only timing
@@ -500,11 +524,15 @@ jobs:
       - name: Fixture freshness (checked-in fixtures match the generator)
         if: matrix.python-version == '3.15.2'
         shell: bash
-        run: make gen-fixtures-check
+        run: |
+          set -euo pipefail
+          make gen-fixtures-check
       - name: Idempotency sweep (read-only commands and the write commands, run twice)
         if: matrix.python-version == '3.15.2'
         shell: bash
-        run: make idempotency-check
+        run: |
+          set -euo pipefail
+          make idempotency-check
 
   # Import every Rebrew module and check that `rebrew ops serve` answers on
   # Linux, macOS and Windows. The full test job runs on Linux.
@@ -531,7 +559,9 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install dependencies
         shell: bash
-        run: bash tools/ci_uv_sync.sh --locked
+        run: |
+          set -euo pipefail
+          bash tools/ci_uv_sync.sh --locked
       - name: Run the platform tests
         # Spelled out rather than `make`: the Windows runner has no make.
         # Keep in step with `make platforms`, including the uv flags:
@@ -601,7 +631,9 @@ jobs:
         # The lint job runs mypy with the prove extra. --locked still
         # checks that pyproject.toml and uv.lock agree.
         shell: bash
-        run: bash tools/ci_uv_sync.sh --locked
+        run: |
+          set -euo pipefail
+          bash tools/ci_uv_sync.sh --locked
       - name: Cache pre-commit hook environments
         id: cache-pre-commit
         # Remote hook repos (pre-commit-hooks) are cloned and installed on
@@ -799,13 +831,17 @@ jobs:
         # with runtime dependencies from uv.lock. The `require-dist` check
         # keeps this step from rebuilding the artifacts it inspects.
         shell: bash
-        run: make smoke-wheel
+        run: |
+          set -euo pipefail
+          make smoke-wheel
       - name: Verify the sdist ships what the wheel ships
         # Build a wheel from the sdist with the same pinned constraints and
         # compare its members and payloads with the source-tree wheel. This
         # catches runtime files lost through MANIFEST.in or normalization.
         shell: bash
-        run: make sdist-check
+        run: |
+          set -euo pipefail
+          make sdist-check
       - name: Generate CycloneDX SBOM from uv.lock
         # Offline inventory for consumers/scanners.  `make sbom` owns the
         # command line (`uv run --no-project --offline`): no prior
@@ -903,11 +939,15 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install package
         shell: bash
-        run: bash tools/ci_uv_sync.sh --locked
+        run: |
+          set -euo pipefail
+          bash tools/ci_uv_sync.sh --locked
       - name: CLI contract (round-trip / verify flags)
         # The Makefile target owns the greps so local `make all` and CI agree.
         shell: bash
-        run: make cli-contract
+        run: |
+          set -euo pipefail
+          make cli-contract
       - name: Skills sync check
         # test_skills_sync.py runs in the test job's full suite, but its
         # dedicated junit-skills.xml record (per-test times from
@@ -917,7 +957,9 @@ jobs:
         # Run the check here so the record exists and a growing or
         # skipped skills test stays visible in CI.
         shell: bash
-        run: make gen-skills-check
+        run: |
+          set -euo pipefail
+          make gen-skills-check
       - name: Upload per-test timings (cli-contract)
         # junit-clispec.xml is per-test times; without this upload it died
         # with the runner and a growing clispec test was invisible.

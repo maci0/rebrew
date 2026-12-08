@@ -62,7 +62,9 @@ runs:
         RESEMBL_REF: ${{ inputs.resembl-ref }}
         RESEMBL_SHA: ${{ inputs.resembl-sha }}
         GH_TOKEN: ${{ inputs.github-token }}
-      run: bash tools/ci_clone_resembl.sh ../resembl
+      run: |
+        set -euo pipefail
+        bash tools/ci_clone_resembl.sh ../resembl
 
     # The runner applies `clone-resembl: "false"` before any step starts and
     # prints nothing for it; name the skip so a job that later resolves the

@@ -867,7 +867,7 @@ class TestCiPins:
         that target's whole point.
         """
         workflows = CI_YML.read_text(encoding="utf-8") + SYNC_YML.read_text(encoding="utf-8")
-        installs = re.findall(r"(?m)^\s*run: bash tools/ci_uv_sync\.sh (.*)$", workflows)
+        installs = re.findall(r"(?m)^\s*(?:run: )?bash tools/ci_uv_sync\.sh (.*)$", workflows)
         assert installs, "no uv sync install step found in the workflows"
         assert [step for step in installs if "--locked" not in step] == []
 
@@ -938,7 +938,11 @@ class TestCiPins:
         # in the same run; without overwrite v7 rejects the duplicate
         # and the newest timings never replace the stale ones.
         assert upload["with"]["overwrite"] is True
-        coverage = next(i for i, step in enumerate(steps) if step.get("run") == "make coverage")
+        coverage = next(
+            i
+            for i, step in enumerate(steps)
+            if (step.get("run") or "").strip().endswith("make coverage")
+        )
         assert steps.index(upload) > coverage
 
     def test_coverage_timings_are_restored_to_balance_shards(self) -> None:
@@ -1013,7 +1017,9 @@ class TestCiPins:
         assert restore["continue-on-error"] is True
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
         assert upload["with"]["name"] == "coverage-timings"
-        coverage = next(step for step in steps if step.get("run") == "make coverage")
+        coverage = next(
+            step for step in steps if (step.get("run") or "").strip().endswith("make coverage")
+        )
         assert steps.index(restore) < steps.index(coverage) < steps.index(upload)
         assert ".scratch/coverage-timings" in coverage["env"]["COVERAGE_TIMINGS_DIR"]
         assert (
@@ -1997,29 +2003,44 @@ class TestCiPins:
             assert f" {name} " in step["run"] or f" {name}\n" in step["run"], name
 
     def test_single_line_run_steps_pin_bash(self) -> None:
-        """Every single-line `run:` step names its shell.
+        """No `run:` step is single-line; every step is a fail-fast block.
 
-        A one-line `run: make ...` / `run: bash tools/...` inherits the
-        runner default: on windows-2025 that is pwsh, which cannot parse
-        the POSIX steps the block steps spell with `shell: bash`, so the
-        leg fails before its gate runs and reads as a platform failure.
-        Pin `shell: bash` on every single-line run in both workflows.
+        A one-line `run: make ...` inherits GitHub's `bash -e` only (no
+        pipefail), so a future pipeline in it would swallow a failing
+        stage and report success; on windows-2025 it would also inherit
+        pwsh. Every run step is therefore block form starting
+        ``set -euo pipefail`` (checked by
+        ``test_workflow_multiline_steps_fail_fast``) with ``shell: bash``
+        pinned. This guard forbids reintroducing the single-line form.
         """
         import yaml
 
         checked = 0
-        for doc in (CI_YML, ROOT / ".github/workflows/toolchain-sync.yml"):
-            jobs = yaml.safe_load(doc.read_text(encoding="utf-8"))["jobs"]
-            for job_name, job in jobs.items():
-                for step in job.get("steps") or []:
-                    run = step.get("run")
-                    if run and "\n" not in run.strip():
-                        checked += 1
-                        assert step.get("shell") == "bash", (doc.name, job_name, step.get("name"))
-        # Non-vacuity: both workflows carry single-line runs today; if a
-        # reformat made every step multi-line this guard would pass over
-        # an empty set and stop pinning anything.
-        assert checked > 0, "no single-line run steps found in either workflow"
+        for doc in (CI_YML, ROOT / ".github/workflows/toolchain-sync.yml", UV_ENV_ACTION):
+            parsed = yaml.safe_load(doc.read_text(encoding="utf-8"))
+            jobs = parsed.get("jobs") or {}
+            steps = []
+            for job in jobs.values():
+                steps.extend(job.get("steps") or [])
+            if "runs" in parsed:  # composite action
+                steps.extend(parsed["runs"].get("steps") or [])
+            for step in steps:
+                run = step.get("run")
+                if not run:
+                    continue
+                checked += 1
+                assert "\n" in run.strip(), (
+                    doc.name,
+                    step.get("name"),
+                    "single-line run step lacks set -euo pipefail (GitHub bash -e only)",
+                )
+                assert run.strip().splitlines()[0] == "set -euo pipefail", (
+                    doc.name,
+                    step.get("name"),
+                )
+                if "shell" in step:
+                    assert step["shell"] == "bash", (doc.name, step.get("name"))
+        assert checked > 0, "no run steps found in either workflow"
 
     def test_every_recipe_drops_ambient_uv_config(self) -> None:
         """No recipe may inherit the caller's uv configuration.
@@ -3632,7 +3653,9 @@ class TestCiPins:
         setup = next(step for step in steps if step["name"] == "Enable native namespace tests")
         assert "if" not in setup
         assert steps.index(setup) < next(
-            i for i, step in enumerate(steps) if step.get("run") in {"make test", "make coverage"}
+            i
+            for i, step in enumerate(steps)
+            if (step.get("run") or "").strip().endswith(("make test", "make coverage"))
         )
         stubs = """
 sysctl() {
@@ -4616,8 +4639,8 @@ unshare() {
         assert "format-check" in _makefile_prereqs("lint")
         ci = CI_YML.read_text(encoding="utf-8")
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
-        assert "run: make lint" in lint_job
-        assert "run: make format-check" in lint_job
+        assert "make lint" in lint_job
+        assert "make format-check" in lint_job
 
     def test_documented_uv_run_lines_pin_the_managed_interpreter(self) -> None:
         """Copy-paste ``uv run`` lines execute on the interpreter CI runs.
@@ -5100,7 +5123,7 @@ unshare() {
         assert "make c-unoptimized-check" in lint_job
         assert lint_job.index(
             "bash tools/ci_apt_install.sh clang-format clang-tidy pkg-config libjson-c-dev"
-        ) < lint_job.index("        run: make c-unoptimized-check")
+        ) < lint_job.index("make c-unoptimized-check")
 
     def test_shipped_c_compiles_optimized_in_a_gate(self) -> None:
         """Every shipped C source must compile at -O2 in a gate, from the graph.
@@ -5202,7 +5225,7 @@ unshare() {
         """
         ci = CI_YML.read_text(encoding="utf-8")
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
-        tidy = lint_job.index("        run: make clang-tidy-check")
+        tidy = lint_job.index("make clang-tidy-check")
         install = lint_job[:tidy].index("Install C gate host tools")
         assert "libjson-c-dev" in lint_job[install:tidy]
         # Both C gates warn-and-skip without their binary, so the install
@@ -5337,7 +5360,7 @@ unshare() {
 
         ci = CI_YML.read_text(encoding="utf-8")
         job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  # Package build:", 1)[0]
-        installs = re.findall(r"(?m)^\s*run: bash tools/ci_uv_sync\.sh (.*)$", job)
+        installs = re.findall(r"(?m)^\s*(?:run: )?bash tools/ci_uv_sync\.sh (.*)$", job)
         # Retried by the helper (run 46510346097): still no extra.
         assert installs == ["--locked"], installs
 
@@ -5884,7 +5907,7 @@ class TestCiUvSync:
         for path in (CI_YML, SYNC_YML):
             text = path.read_text(encoding="utf-8")
             assert not re.search(r"(?m)^\s*(- )?run:.*\buv sync\b", text), path.name
-            assert "run: bash tools/ci_uv_sync.sh --locked" in text, path.name
+            assert "bash tools/ci_uv_sync.sh --locked" in text, path.name
         helper = self.HELPER.read_text(encoding="utf-8")
         apt = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
