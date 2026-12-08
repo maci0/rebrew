@@ -23,7 +23,11 @@ import typer
 
 from rebrew.cli import EXIT_MISMATCH, TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.config import target_module
-lazy from rebrew.metadata.bindings import FUNCTION_KINDS, read_source_bindings
+lazy from rebrew.metadata.bindings import (
+    FUNCTION_KINDS,
+    iter_source_bindings,
+    read_source_bindings,
+)
 lazy from rebrew.source.discovery import iter_sources, source_exts
 lazy from rebrew.utils import atomic_write_text, preset_module_key, read_source_text
 
@@ -148,6 +152,7 @@ def order_sources(
     known: list[tuple[int, Path]] = []
     unknown: list[Path] = []
     excluded: list[str] = []
+    need_va: list[Path] = []
     for f in files:
         base = _base_key(f.name)
         if base in exclude_bases:
@@ -158,20 +163,33 @@ def order_sources(
         # key matching this file's path suffix beats the basename table.
         path_key = _first_va_path_match(f, first_by_suffix)
         if path_key is not None:
-            va: int | None = first_by_suffix[path_key]
+            known.append((first_by_suffix[path_key], f))
         elif base in first_by_base:
-            va = first_by_base[base]
+            known.append((first_by_base[base], f))
+        elif f.is_file():
+            need_va.append(f)
         else:
-            va = file_va(
-                f,
-                target_module_name,
-                metadata_dir=metadata_dir,
-                function_entries=function_entries,
-            )
-        if va is None:
             unknown.append(f)
-        else:
-            known.append((va, f))
+    if need_va:
+        target_key = (
+            preset_module_key(target_module_name) if target_module_name is not None else None
+        )
+        for f, anns in iter_source_bindings(
+            need_va,
+            metadata_dir=metadata_dir,
+            inventory_only=True,
+            function_entries=function_entries,
+        ):
+            vas = [
+                ann.va
+                for ann in anns
+                if ann.kind in FUNCTION_KINDS
+                and (target_key is None or preset_module_key(ann.module) == target_key)
+            ]
+            if vas:
+                known.append((min(vas), f))
+            else:
+                unknown.append(f)
     known.sort(key=lambda t: t[0])
     unknown.sort(key=str)
     return [f for _, f in known] + unknown, excluded

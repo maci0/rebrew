@@ -44,7 +44,7 @@ from rebrew.cli import (
 lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.lint.cflags import codegen_cflags_key
-lazy from rebrew.metadata.bindings import read_source_bindings
+lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import atomic_write_text, preset_module_key
 lazy from rebrew.workspace.config import config_path
@@ -109,22 +109,29 @@ def collect(
     from rebrew.metadata.functions import load_metadata
 
     function_entries = load_metadata(metadata_dir, deepcopy=False)
+    target_key = preset_module_key(target_module_name)
     # iter_sources (not a bare reversed_dir rglob): shared sources serve every
     # target and need CMake flags too, and the glob honours source_ext
     # (a bare "*.c" drops every .cpp source).
+    candidates: list[tuple[Path, Path]] = []
     for src in iter_sources(cfg.reversed_dir, cfg):
         resolved_src = src.resolve()
         if source_paths is not None and resolved_src not in source_paths:
             continue
+        candidates.append((src, resolved_src))
+    resolved_by_src = dict(candidates)
+    for src, parsed in iter_source_bindings(
+        [src for src, _ in candidates],
+        metadata_dir=metadata_dir,
+        project_root=project_root,
+        inventory_only=True,
+        function_entries=function_entries,
+    ):
+        resolved_src = resolved_by_src[src]
         entries = [
             e
-            for e in read_source_bindings(
-                src,
-                metadata_dir=metadata_dir,
-                project_root=project_root,
-                function_entries=function_entries,
-            )
-            if preset_module_key(e.module) == preset_module_key(target_module_name)
+            for e in parsed
+            if preset_module_key(e.module) == target_key
             and (not e.kind or e.kind.upper() in CODE_KINDS)
         ]
         if not entries:
