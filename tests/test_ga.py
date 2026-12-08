@@ -1153,6 +1153,116 @@ class TestRunAllParallel:
         ga.run()
         assert scored == expected
 
+    def test_threaded_run_matches_serial_trajectory(self, tmp_path: Path) -> None:
+        """A threaded GA run must follow the serial run generation for generation.
+
+        ``run()`` scores the population on ``interruptible_pool`` workers and
+        collects in submission order so one seed replays identically;
+        ``test_scoring_follows_population_order_not_completion_order`` pins
+        one generation's scoring order, but a completion-order leak in a
+        later generation would divert breeding, the checkpoint, and the
+        replay record while leaving that single-generation test green.
+        This compares the whole trajectory: the ``--collect-pairs`` append
+        order (scored order per generation, hashed so a reordering anywhere
+        in the run fails), the final population, best, RNG state, and the
+        on-disk checkpoint. The hashes are golden values for seed 7: a
+        fault shared by both runs (scoring the wrong value, breeding from
+        hashes) still diverges from them, which a serial-vs-threaded
+        comparison alone cannot catch.
+        """
+        import hashlib
+        import threading
+
+        from rebrew.matcher import BuildResult
+        from rebrew.matcher.core import EXACT_SCORE_THRESHOLD
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        floor = EXACT_SCORE_THRESHOLD + 100.0
+
+        def _run(num_jobs: int) -> tuple[Any, Any]:
+            out_dir = tmp_path / f"ga-{num_jobs}"
+            out_dir.mkdir()
+            ga = BinaryMatchingGA(
+                seed_source="int f(void){return 0;}",
+                target_bytes=b"\x55\x8b\xec\x5d\xc3",
+                cl_cmd="cl",
+                inc_dir=str(tmp_path),
+                cflags="/O2",
+                symbol="_f",
+                out_dir=out_dir,
+                pop_size=5,
+                num_generations=3,
+                num_jobs=num_jobs,
+                elitism=2,
+                stagnation_limit=40,
+                rng_seed=7,
+                verbose=0,
+                collect_pairs_path=out_dir / "pairs.jsonl",
+            )
+            worker_threads: set[int] = set()
+            lock = threading.Lock()
+
+            def _compile(src: str) -> BuildResult:
+                with lock:
+                    worker_threads.add(threading.get_ident())
+                # Delay inversely by population index so threaded completion
+                # runs off submission order; the sleep only perturbs
+                # scheduling, the assertion below is on equality.
+                time.sleep(max(0, 4 - ga.population.index(src)) * 0.003)
+                return BuildResult(
+                    ok=True, obj_bytes=b"\x55\x8b\xec\x5d\xc3" + src.encode(), reloc_offsets=None
+                )
+
+            def _fitness(res: BuildResult, src_hash: str, src: str) -> float:
+                ga._write_pair(src, res.obj_bytes or b"", 1.0)
+                assert res.obj_bytes is not None
+                return floor + float(res.obj_bytes[-1] % 13)
+
+            ga.compile_source = _compile  # type: ignore[method-assign]
+            ga._compute_fitness = _fitness  # type: ignore[method-assign]
+            result = ga.run()
+            pairs = (out_dir / "pairs.jsonl").read_text(encoding="utf-8")
+            checkpoint = json.loads(
+                (out_dir / "checkpoints" / "_f.json").read_text(encoding="utf-8")
+            )
+            pair_sources = [
+                json.loads(line)["source"] for line in pairs.splitlines() if line.strip()
+            ]
+            pairs_digest = hashlib.sha256(
+                b"\x00".join(s.encode() for s in pair_sources)
+            ).hexdigest()
+            pop_digest = hashlib.sha256(json.dumps(ga.population).encode()).hexdigest()
+            state = (
+                result,
+                list(ga.population),
+                ga.best_source,
+                ga.best_score,
+                ga.rng.getstate(),
+                checkpoint.get("population"),
+                checkpoint.get("best_source"),
+                checkpoint.get("generation"),
+                pairs_digest,
+                pop_digest,
+            )
+            return state, (worker_threads, pairs)
+
+        serial_state, serial_extra = _run(1)
+        threaded_state, threaded_extra = _run(3)
+        # The threaded run really used worker threads, so the equality
+        # below compares two paths, not the serial path with itself.
+        assert len(threaded_extra[0]) > 1, threaded_extra[0]
+        assert threaded_state == serial_state
+        assert threaded_extra[1] == serial_extra[1]
+        # Golden trajectory for seed 7 (serial run): catches a fault the
+        # serial and threaded runs share, e.g. breeding from the wrong
+        # scored value, which equality between the two runs cannot.
+        assert serial_state[8] == (
+            "3c9b7c1793ef8a392a5fc8a812340246b3828ed8e8699491eaa1733dd1f1ffb9"
+        )
+        assert serial_state[9] == (
+            "580ef0a1df7e88d49d2a29d12759831f0c7dc2531fd41ae89bfebd487879aca2"
+        )
+
     def test_collect_pairs_is_forwarded_to_each_stub_ga(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

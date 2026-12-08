@@ -1662,6 +1662,52 @@ class TestWarmSessions:
         assert result.exit_code == 2
         assert 'execution_backend = "unshare"' in result.output
 
+    def test_default_workers_follow_affinity_not_machine_cpus(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A pinned process must not warm a full-machine set of sandboxes.
+
+        ``os.cpu_count()`` ignores affinity, so ``taskset -c 0-1`` still
+        defaulted to every CPU on the box. The default must come from the
+        CPUs this process may run on.
+        """
+        from rebrew.app.main import app
+
+        (tmp_path / "rebrew-project.toml").write_text('[compiler]\nexecution_backend = "unshare"\n')
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(os, "cpu_count", lambda: 32)
+        monkeypatch.delattr(os, "process_cpu_count", raising=False)
+        monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1})
+        seen: list[int] = []
+
+        def _serve(command: list[str], *, workers: int) -> int:
+            seen.append(workers)
+            return 0
+
+        monkeypatch.setattr("rebrew.compiler.unshare.serve_sessions", _serve)
+        result = CliRunner().invoke(app, ["build", "warm-sessions", "--", "true"])
+        assert result.exit_code == 0, result.output
+        assert seen == [2]
+
+    def test_explicit_workers_override_affinity(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from rebrew.app.main import app
+
+        (tmp_path / "rebrew-project.toml").write_text('[compiler]\nexecution_backend = "unshare"\n')
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1})
+        seen: list[int] = []
+
+        def _serve(command: list[str], *, workers: int) -> int:
+            seen.append(workers)
+            return 0
+
+        monkeypatch.setattr("rebrew.compiler.unshare.serve_sessions", _serve)
+        result = CliRunner().invoke(app, ["build", "warm-sessions", "--workers", "3", "--", "true"])
+        assert result.exit_code == 0, result.output
+        assert seen == [3]
+
 
 @pytest.mark.parametrize("mode", [0o755, 0o555], ids=["writable", "readonly"])
 def test_unpack_preserves_image_timestamps(tmp_path: Path, mode: int) -> None:

@@ -682,7 +682,10 @@ def warm_sessions_main(
         ..., metavar="COMMAND...", help="Build command to run (place it after --)"
     ),
     workers: int | None = typer.Option(
-        None, "--workers", min=1, help="Most warm sandboxes at once (default: CPU count)"
+        None,
+        "--workers",
+        min=1,
+        help="Most warm sandboxes at once (default: CPUs this process may run on)",
     ),
 ) -> None:
     """Run a build command with warm Wine sessions for its unshare tool runs."""
@@ -697,8 +700,24 @@ def warm_sessions_main(
         )
     from rebrew.compiler.unshare import UnshareError, serve_sessions
 
+    if workers is None:
+        # Size the default pool from the CPUs this process may run on, not
+        # every CPU on the machine: ``os.cpu_count()`` ignores affinity, so a
+        # pinned build (``taskset -c 0-1``) would still warm a full-machine
+        # set of sandboxes. An explicit ``--workers`` is honoured as given.
+        pinned = getattr(os, "process_cpu_count", None)
+        if pinned is not None:
+            workers = pinned()
+        elif hasattr(os, "sched_getaffinity"):
+            try:
+                workers = len(os.sched_getaffinity(0))
+            except OSError:
+                workers = os.cpu_count() or 1
+        else:
+            workers = os.cpu_count() or 1
+
     try:
-        rc = serve_sessions(command, workers=workers or os.cpu_count() or 1)
+        rc = serve_sessions(command, workers=workers)
     except (UnshareError, OSError) as exc:
         error_exit(f"rebrew build warm-sessions: {exc}")
     # A command killed by a signal exits the way a shell reports it.
