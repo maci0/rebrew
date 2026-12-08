@@ -3537,6 +3537,18 @@ class TestCiPins:
         assert "exec biome check' --" in hook, (
             'biome hook must run `biome check` over biome.json includes, not "$@"'
         )
+        # `make biome` installs the CLI; `make biome-check` is the only
+        # discoverable local gate (help- and warn-biome-adjacent) and
+        # `make biome-format` / `make fix` are the only write paths, so
+        # a drifted dashboard .mjs names its fix instead of failing
+        # `make check` with a bare biome diff. Both keep the skip shape:
+        # warn without the pin, blocking only where CI installs it.
+        assert "\nbiome-check:" in text and "\nbiome-format:" in text
+        assert "make biome-check" in text and "make biome-format" in text
+        assert "biome-format" in _makefile_prereqs("fix")
+        for target in ("biome-check:", "biome-format:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            assert "SKIPPED-biome" in recipe, target
 
     def test_native_runner_prerequisites_cover_every_python_matrix_entry(self) -> None:
         import yaml

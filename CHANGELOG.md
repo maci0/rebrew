@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** `make check` passes on a clean tree again (`tests/dashboard_empty_clear.mjs` and `tests/dashboard_summary.mjs` reformatted with the pinned Biome), and the dashboard-JS gate is now discoverable locally: `make biome-check` reports, `make biome-format` writes, and `make fix` includes `biome-format`, so formatting drift names its fix instead of failing the pre-commit mirror with a bare diff. Pinned in `tests/test_ci_pins.py::TestCiPins::test_biome_pin_aligned_across_makefile_ci_and_schema`.
 - **Fixed:** the managed-interpreter pin check in `tests/test_ci_pins.py` no longer fails on Makefile comment lines mentioning a frozen run: it scanned every line in the pin loop, so the `test` recipe header comment failed the gate though no command ran unpinned.
 - **Fixed:** `rebrew doctor` now names the pinned ghidra-cli install (version 0.2.1 with `--locked`, the version the cli backend documents its argv shapes against) instead of a bare floating install that resolved whatever crates.io published that day.
 - **Fixed:** `tools/ci_apt_install.sh` logs the apt Release date beside the archive URI/suites snapshot, so two CI runs installing the same version pins from different list dates name their underlying drift instead of reading as the same snapshot.

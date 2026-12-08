@@ -62,6 +62,7 @@ make clone-resembl            # clones sibling resembl pin (tag v6.0.0) into ../
 make setup                    # uv sync --locked --all-extras --group similarity --group m2c + pre-commit/pre-push hooks
 make vnu                      # optional: the W3C HTML gate skips without it, CI runs it
 make biome                    # optional: the dashboard-JS hook skips without it, CI runs it
+make biome-check              # optional local mirror of that gate; make biome-format writes fixes
 make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop
 ```
 

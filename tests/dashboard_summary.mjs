@@ -341,7 +341,10 @@ assert.equal(element("sections-hint").hidden, true);
 assert.equal(element("empty-sections").hidden, false);
 
 // One row reads "1 global shown", not "1 globals shown".
-await renderGlobals({ total: 1, globals: [["0x10", "g_one", "int g_one", 4, ""]] });
+await renderGlobals({
+	total: 1,
+	globals: [["0x10", "g_one", "int g_one", 4, ""]],
+});
 assert.equal(element("results-status").textContent, "1 global shown");
 await renderGlobals({
 	total: 2,
