@@ -849,6 +849,40 @@ class TestProjectConfig:
         assert cfg.pointer_size == 4
         assert cfg.padding_bytes == [0x00]
 
+    @pytest.mark.parametrize(
+        ("machine", "pe32_plus"),
+        [
+            (0x14C, False),  # I386
+            (0x8664, True),  # AMD64
+            (0x1C0, False),  # ARM
+            (0xAA64, True),  # ARM64
+            (0x166, False),  # R4000
+            (0x1F0, False),  # POWERPC
+            (0x184, False),  # ALPHA: NT on Alpha AXP is PE32
+            (0x284, True),  # ALPHA64
+            (0x200, True),  # IA64
+        ],
+    )
+    def test_pe_preset_pointer_size_agrees_with_the_loader(
+        self, tmp_path: Path, machine: int, pe32_plus: bool
+    ) -> None:
+        """The configured pointer width of a detected PE arch equals the image's own."""
+        import struct
+
+        from bin_util import make_pe
+
+        from rebrew.formats.binary_loader import load_binary
+
+        image = bytearray(make_pe(b"\xc3", pe32_plus=pe32_plus))
+        (e_lfanew,) = struct.unpack_from("<I", image, 0x3C)
+        struct.pack_into("<H", image, e_lfanew + 4, machine)
+        path = tmp_path / "image.exe"
+        path.write_bytes(bytes(image))
+        info = load_binary(path)
+        assert info.arch in ARCH_PRESETS
+        cfg = ProjectConfig(root=tmp_path, arch=info.arch)
+        assert cfg.pointer_size == info.pointer_size == (8 if pe32_plus else 4)
+
     def test_unknown_arch_falls_back_to_the_default_profile(self) -> None:
         """An arch with no preset sizes like x86_32, but validate() still fails it."""
         cfg = ProjectConfig(root=Path("."), arch="powerpc64")

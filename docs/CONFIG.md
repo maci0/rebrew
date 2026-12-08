@@ -134,7 +134,7 @@ broken profiles or partial configurations.
 | `ppc32` | `CS_ARCH_PPC, CS_MODE_32 \| CS_MODE_BIG_ENDIAN` | 4 | `0x60, 0x00, 0x00, 0x00` (`nop`) |
 | `ppc64` | `CS_ARCH_PPC, CS_MODE_64 \| CS_MODE_BIG_ENDIAN` | 8 | `0x60, 0x00, 0x00, 0x00` (`nop`) |
 | `sh2` | `CS_ARCH_SH, CS_MODE_SH2 \| CS_MODE_BIG_ENDIAN` | 4 | `0x00` |
-| `alpha` | `CS_ARCH_ALPHA, CS_MODE_LITTLE_ENDIAN` (layout only)* | 8 | `0x00` |
+| `alpha` | `CS_ARCH_ALPHA, CS_MODE_LITTLE_ENDIAN` (layout only)* | 4 | `0x00` |
 | `alpha64` | `CS_ARCH_ALPHA64, CS_MODE_LITTLE_ENDIAN` (layout only)* | 8 | `0x00` |
 | `ia64` | `CS_ARCH_IA64, CS_MODE_LITTLE_ENDIAN` (layout only)* | 8 | `0x00` |
 
