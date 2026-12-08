@@ -673,19 +673,20 @@ def scan_reversed_dir(
             function_entries=metadata,
             inventory_only=inventory_only,
         )
-        if cfg:
-            parsed = [
-                bind_compiled_source(cfg, entry, metadata.get((entry.module, entry.va), {}))
-                for entry in parsed
-                if not target_module_name
-                or preset_module_key(entry.module or "") in ("", target_module_name)
-            ]
-        entries.extend(
-            e
-            for e in parsed
+        # One filter pass: binding then re-testing the same predicate below
+        # re-normalized every kept row's module for nothing.
+        kept = [
+            entry
+            for entry in parsed
             if not target_module_name
-            or preset_module_key(e.module or "") in ("", target_module_name)
-        )
+            or preset_module_key(entry.module or "") in ("", target_module_name)
+        ]
+        if cfg:
+            kept = [
+                bind_compiled_source(cfg, entry, metadata.get((entry.module, entry.va), {}))
+                for entry in kept
+            ]
+        entries.extend(kept)
 
     seen = {(entry.module, entry.va) for entry in entries}
     if cfg and metadata_root is not None:

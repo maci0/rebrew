@@ -439,7 +439,9 @@ def build_coverage_data(
 
     functions = {}
     emitted_by_va: dict[int, list[SourceBinding]] = {}
-    for va in sorted(unique_vas):
+    # Filtering the sorted superset above keeps order: one sort serves the
+    # next-start bisect and this emission walk.
+    for va in [start for start in function_starts if start in unique_vas]:
         elist = by_va[va]
         e = next(
             (entry for group in _STATUS_PRIORITY for entry in elist if entry["status"] in group),
