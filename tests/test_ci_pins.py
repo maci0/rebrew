@@ -3535,8 +3535,9 @@ class TestCiPins:
         """``cmake``/``objdump``/``clang``-gated tests must not skip in every CI run.
 
         The generated-toolchain tests skip on ``shutil.which("cmake")``,
-        the objdump COFF-parse test on ``which("objdump")`` and the
-        multi-arch cross-compile tests on ``shutil.which("clang")``;
+        the objdump COFF-parse test on ``which("objdump")``, the
+        stripped-ELF discovery test on ``which("nm")``/``which("strip")``
+        and the multi-arch cross-compile tests on ``shutil.which("clang")``;
         without pinned installs and probes those skips hold in every gate
         while the job stays green, the same shape as the m2c gap above.
         """
@@ -3550,6 +3551,8 @@ class TestCiPins:
             assert package in install["run"].split(), package
         assert "cmake --version" in install["run"]
         assert "objdump --version" in install["run"]
+        assert "nm --version" in install["run"]
+        assert "strip --version" in install["run"]
         assert "clang --version" in install["run"]
         # Locally the same skips must be named before the suite (like
         # warn-clang), not only in the trailing -rs lines: warn-level
@@ -3560,6 +3563,7 @@ class TestCiPins:
         makefile = MAKEFILE.read_text(encoding="utf-8")
         assert "SKIPPED-cmake:" in makefile
         assert "SKIPPED-objdump:" in makefile
+        assert "SKIPPED-strip:" in makefile
         # objconv has no apt package and tools/objconv/ is gitignored, so
         # CI cannot install it: the step names the skip instead.
         assert "SKIPPED-objconv:" in install["run"]

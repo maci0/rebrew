@@ -591,6 +591,10 @@ warn-objdump:
 	if ! command -v objdump >/dev/null 2>&1; then \
 	  echo "SKIPPED-objdump: objdump not on PATH (objdump COFF-parse test skips; tests/test_objdiff_project.py)"; \
 	  echo "Install it before running the full suite: apt install binutils / pacman -S binutils / dnf install binutils"; \
+	fi; \
+	if ! command -v nm >/dev/null 2>&1 || ! command -v strip >/dev/null 2>&1; then \
+	  echo "SKIPPED-strip: nm/strip not on PATH (stripped-ELF discovery test skips; tests/test_discover.py)"; \
+	  echo "Install binutils before running the full suite: apt install binutils / pacman -S binutils / dnf install binutils"; \
 	fi
 
 # The C check skips itself when clang-format is absent, so a contributor
@@ -908,7 +912,7 @@ doctor:
 	    warn-biome) label='biome on PATH (pre-commit dashboard-JS hook)' ;; \
 	    warn-clang) label='clang on PATH (multi-arch fixture assembly)' ;; \
 	    warn-cmake) label='cmake on PATH (generated-toolchain tests)' ;; \
-	    warn-objdump) label='objdump on PATH (binutils; objdump parse test)' ;; \
+	    warn-objdump) label='objdump/nm/strip on PATH (binutils; objdump parse + stripped-ELF tests)' ;; \
 	    warn-clang-format) label='clang-format on PATH (C format check, CI lint job; make check)' ;; \
 	    warn-clang-tidy) label='clang-tidy on PATH (C analysis check, CI lint job; make check)' ;; \
 	    warn-gcc) label='gcc on PATH (C sanitizer check, CI lint job; make check)' ;; \

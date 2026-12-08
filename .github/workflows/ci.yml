@@ -175,10 +175,12 @@ jobs:
       - name: Install native test prerequisites
         # apt mirrors flake under load; the helper retries update and install
         # (same posture as the resembl clone) instead of failing the job.
-        # cmake and binutils (objdump) are probed too: the generated-
-        # toolchain tests and the objdump COFF-parse test skip when their
-        # binary is absent, so an install that left either off PATH would
-        # read green having never run them (same posture as nasm/cc above).
+        # cmake and binutils (objdump/nm/strip) are probed too: the
+        # generated-toolchain tests, the objdump COFF-parse test and the
+        # stripped-ELF discovery test skip when their binary is absent, so
+        # an install that left any off PATH would read green having never
+        # run them (same posture as nasm/cc above; locally warn-objdump
+        # names the same three).
         # clang is probed for the same reason: the multi-arch cross-compile
         # tests skip on `shutil.which("clang")`, so an install that left it
         # off PATH (or at the wrong pin) would read green having never run.
@@ -192,6 +194,8 @@ jobs:
           clang --version
           cmake --version
           objdump --version
+          nm --version
+          strip --version
           # objconv converts the OMF fixtures for test_parsers_relocs_full.py.
           # No apt package carries it and tools/objconv/ is gitignored, so CI
           # has neither: name the skip here, not only in the -rs lines.
