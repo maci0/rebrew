@@ -189,8 +189,9 @@ def _require_objconv() -> None:
     if shutil.which("objconv") is None and not vendored.exists():
         pytest.skip(
             "objconv not present (tools/objconv is gitignored; "
-            "build from github.com/gitGNU/objconv with "
-            "'g++ -O2 src/objconv.cpp -o tools/objconv/objconv' "
+            "clone github.com/gitGNU/objconv, then run "
+            "'mkdir -p tools/objconv && g++ -O2 <objconv-checkout>/src/objconv.cpp "
+            "-o tools/objconv/objconv' "
             "or put objconv on PATH; see CONTRIBUTING.md prerequisites)"
         )
 

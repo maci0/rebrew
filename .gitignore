@@ -142,7 +142,8 @@ rebrew-metadata.sqlite3.lock
 /tools/MSVC152/
 
 # Vendored objconv (OMF→COFF converter) — kept out of git (>500KB).
-# Build from github.com/gitGNU/objconv (g++ -O2 src/objconv.cpp).
+# Clone github.com/gitGNU/objconv, then from this repo:
+#   mkdir -p tools/objconv && g++ -O2 <objconv-checkout>/src/objconv.cpp -o tools/objconv/objconv
 /tools/objconv/
 
 # Staged compiler files in local toolchain-image build contexts.

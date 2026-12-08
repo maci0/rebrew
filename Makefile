@@ -3,7 +3,7 @@
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
 	warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check \
-	warn-vnu warn-java warn-curl warn-tar ensure-git \
+	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git \
 	vnu biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
 	smoke-wheel \
@@ -570,6 +570,17 @@ warn-gcc:
 	  echo "  apt install gcc / pacman -S gcc / dnf install gcc"; \
 	fi
 
+# The OMF-to-COFF tests skip without objconv (vendored tools/objconv/objconv
+# is gitignored, so a fresh clone never has it; CI skips too). Doctor names
+# the build once, like warn-clang, instead of leaving it to -rs skip lines.
+warn-objconv:
+	@set -eu; \
+	if ! command -v objconv >/dev/null 2>&1 && [ ! -x tools/objconv/objconv ]; then \
+	  echo "WARNING: objconv not on PATH and no vendored tools/objconv/objconv; OMF-to-COFF tests (tests/test_parsers_relocs_full.py) skip."; \
+	  echo "Build it: clone github.com/gitGNU/objconv, then mkdir -p tools/objconv && g++ -O2 <objconv-checkout>/src/objconv.cpp -o tools/objconv/objconv"; \
+	  echo "Or install objconv on PATH. See CONTRIBUTING.md prerequisites."; \
+	fi
+
 # The dashboard JavaScript hook skips formatting and lint checks when Biome is absent.
 warn-biome:
 	@set -eu; \
@@ -780,7 +791,7 @@ warn-test-extras: ensure-uv
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; uv_rc=0; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy warn-gcc warn-vnu warn-java warn-curl warn-tar ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy warn-gcc warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv $(UV_VERSION) on PATH (CI pin)" ;; \
@@ -803,6 +814,7 @@ doctor:
 	    warn-java) label='java on PATH (JDK for make vnu)' ;; \
 	    warn-curl) label='curl on PATH (make biome, make vnu downloads)' ;; \
 	    warn-tar) label='tar on PATH (make vnu archive extraction)' ;; \
+	    warn-objconv) label='objconv on PATH or vendored tools/objconv/objconv (OMF-to-COFF tests)' ;; \
 	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl, m2c)" ;; \
 	  esac; \
 	  case $$check in \
@@ -1807,7 +1819,10 @@ mypy: ensure-resembl ensure-extras ensure-uv
 # Targets that never resolve the similarity group run sibling-free by
 # construction: their recipes pass `--no-default-groups`, so uv never
 # resolves the `../resembl` path dep (verified on a clean archive without
-# the sibling: `uv sync`, `uv run pytest` and `make test-one` all pass).
+# the sibling: bare `uv run pytest` and `make test-one` pass there;
+# bare `uv sync` does not -- it resolves the full lock and fails with
+# "Distribution not found" naming neither cause nor fix, which is why
+# contributors must use `make setup`, never bare `uv sync`).
 # Gates whose binary lives in the dev group (ruff, pre-commit, pytest)
 # spell `--no-default-groups --group dev`, mirroring `test-one`: without
 # it a clean clone with no `.venv` from `make setup` yet fails inside uv
