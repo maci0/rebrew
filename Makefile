@@ -2,7 +2,7 @@
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
-	warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check c-sanitizer-check \
+	warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check \
 	warn-vnu warn-java warn-curl ensure-git \
 	vnu biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
@@ -207,6 +207,7 @@ help:
 		'  make clang-format-check # clang-format on shipped C source (CI lint job; warns and skips without it)' \
 		'  make clang-tidy-check       # clang-tidy the shipped C source (warns and skips without clang-tidy)' \
 		'  make c-unoptimized-check  # cc -O0 syntax-check every shipped C source (warns and skips without cc/json-c)' \
+		'  make c-optimized-check    # cc -O2 shipped-mode compile+link+usage run of the unshare runner C helper (warns and skips without cc/json-c)' \
 		'  make c-sanitizer-check  # ASan/UBSan usage run of the unshare runner C helper (warns and skips without gcc/pkg-config/json-c)' \
 		'  make mypy               # mypy (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
@@ -973,6 +974,40 @@ c-unoptimized-check:
 	  echo "SKIPPED-c-unoptimized: cc/pkg-config/json-c not available; unoptimized C check skipped (see warn-unshare-build; CI installs them)"; \
 	fi
 
+# Compile and link the one shipped C binary in its shipped mode (-O2 with
+# fortify, in compiler/unshare.py) and smoke its no-argument contract, so
+# an error only the optimized build hits — a fortify abort, a link or
+# hardening-flag failure, a compiler crash at -O2 — fails a gate instead
+# of the first unshare-backend build that reaches it. c-unoptimized-check
+# syntax-checks at -O0 without fortify and c-sanitizer-check links at
+# -O1 with sanitizers, so neither compiles the shipped mode; the native
+# unshare tests that would are skipped where namespaces are unavailable.
+# The output lands in a temp dir and is removed on exit: this gate
+# installs nothing and leaves any cached helper untouched. Warns and
+# skips without cc/pkg-config/json-c, like the other native gates; CI's
+# lint job installs them, so the check is blocking there.
+c-optimized-check:
+	@set -eu; \
+	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
+	    && pkg-config --exists json-c; then \
+	  tmp=$$(mktemp -d); \
+	  trap 'rm -rf "$$tmp"' EXIT; \
+	  echo "cc -O2 (optimized, shipped flags): src/rebrew/compiler/unshare_runner.c"; \
+	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	    -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	    LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    cc -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
+	    -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
+	    -fno-ident -Wdate-time -Wl,--build-id=none -s -std=c11 \
+	    src/rebrew/compiler/unshare_runner.c -o "$$tmp/runner" \
+	    $$(pkg-config --cflags --libs json-c); \
+	  out=$$("$$tmp/runner" 2>&1) && rc=0 || rc=$$?; \
+	  printf '%s\n' "$$out"; \
+	  [ "$$rc" -eq 125 ] || { echo "ERROR: helper usage run exited $$rc, want 125" >&2; exit 1; }; \
+	else \
+	  echo "SKIPPED-c-optimized: cc/pkg-config/json-c not available; optimized C check skipped (see warn-unshare-build; CI installs them)"; \
+	fi
+
 # Build the shipped namespace helper with ASan/UBSan and smoke its argument
 # handling, so a memory error in the one shipped C binary is a CI failure
 # rather than a helper crash. gcc, not cc: a clang cc without the sanitizer
@@ -1014,7 +1049,7 @@ c-sanitizer-check:
 
 # Run pre-commit checks on all files.  Match CI workflow env so Rich/typer
 # ANSI cannot split option names when GITHUB_ACTIONS/FORCE_COLOR is set.
-check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check c-sanitizer-check warn-resembl ensure-uv
+check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check warn-resembl ensure-uv
 	@set -eu; \
 	if [ "$${SKIP:-}" ]; then \
 	  echo "SKIPPED-hooks: $$SKIP (from SKIP env; hooks skipped by pre-commit)"; \
@@ -1533,7 +1568,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # `make check` before a PR.
 # `all` checks .agents/skills/ directly. CI covers test_skills_sync.py via make
 # coverage, and the pre-commit pytest hook covers it only on push.
-all: format-check clang-format-check clang-tidy-check c-unoptimized-check c-sanitizer-check lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
+all: format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
 # Mirror CI locally. `sdist-check` and `build-repro` depend on the
 # dist/rebrew.buildinfo file rule. `smoke-wheel` installs the built wheel,

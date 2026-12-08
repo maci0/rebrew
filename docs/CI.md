@@ -57,8 +57,10 @@ directly.
   `--fixture-dir` when the existing directory lacks its ownership marker.
 - The lint job runs `make audit` against the lock. See the
   [security policy](../SECURITY.md) for the scope of dependency checks.
-- The lint job also runs `make clang-format-check`, `make clang-tidy-check`, and
-  `make c-unoptimized-check` (-O0 syntax check) on the shipped C source.
+- The lint job also runs `make clang-format-check`, `make clang-tidy-check`,
+  `make c-unoptimized-check` (-O0 syntax check), `make c-optimized-check`
+  (shipped `-O2` compile/link/usage run), and `make c-sanitizer-check` on the
+  shipped C source.
 - Help and shell-output assertions use consistent terminal settings.
   `make test`, `make check`, and `make cli-contract` disable forced ANSI
   output, and the pytest plugin applies the same settings to

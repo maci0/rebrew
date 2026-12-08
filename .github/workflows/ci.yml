@@ -94,6 +94,15 @@ jobs:
           set -euo pipefail
           bash tools/ci_apt_install.sh pkg-config libjson-c-dev
           make c-unoptimized-check
+      - name: C optimized check
+        # `make c-optimized-check` warns and skips without cc/pkg-config/
+        # json-c, so this step installs the latter two (build-essential
+        # above already provides cc) or the shipped -O2 mode never
+        # compiles in CI.
+        run: |
+          set -euo pipefail
+          bash tools/ci_apt_install.sh pkg-config libjson-c-dev
+          make c-optimized-check
       - name: C sanitizer check
         # `make c-sanitizer-check` warns and skips without gcc/pkg-config/
         # json-c, so install them (build-essential above provides gcc) or

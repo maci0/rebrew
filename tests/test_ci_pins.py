@@ -3811,6 +3811,55 @@ unshare() {
             "bash tools/ci_apt_install.sh pkg-config libjson-c-dev"
         ) < lint_job.index("          make c-unoptimized-check")
 
+    def test_shipped_c_compiles_optimized_in_a_gate(self) -> None:
+        """The shipped C helper must compile and link at -O2 in a gate.
+
+        ``compiler/unshare.py`` builds ``unshare_runner.c`` at ``-O2`` with
+        ``-D_FORTIFY_SOURCE=2``; ``c-unoptimized-check`` only syntax-checks
+        at ``-O0`` without fortify and ``c-sanitizer-check`` links at
+        ``-O1`` with sanitizers, so an ``-O2``-only error (fortify, link,
+        hardening flags) reached the first unshare-backend build first —
+        and the native unshare tests that would catch it skip where
+        namespaces are unavailable. Pin the shipped flags, the temp-dir
+        output (the gate installs nothing), the usage-exit smoke, and the
+        wiring into ``all``/``check`` and the CI lint job; run the gate
+        itself when cc/pkg-config/json-c are present.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "c-optimized-check" in _makefile_prereqs("all")
+        assert "c-optimized-check" in _makefile_prereqs("check")
+        recipe = text.split("\nc-optimized-check:\n", 1)[1].split("\n\n", 1)[0]
+        assert "-O2" in recipe
+        assert "-D_FORTIFY_SOURCE=2" in recipe
+        assert "unshare_runner.c" in recipe
+        assert '-o "$$tmp/runner"' in recipe
+        assert "env -u CPATH" in recipe
+        assert "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)" in recipe
+        assert '[ "$$rc" -eq 125 ]' in recipe
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
+        step = next(step for step in job["steps"] if step["name"] == "C optimized check")
+        assert "make c-optimized-check" in step["run"]
+        assert "pkg-config libjson-c-dev" in step["run"]
+        if not (
+            shutil.which("cc")
+            and shutil.which("pkg-config")
+            and subprocess.run(["pkg-config", "--exists", "json-c"], capture_output=True).returncode
+            == 0
+        ):
+            pytest.skip("cc/pkg-config/json-c not available")
+        result = subprocess.run(
+            ["make", "--no-print-directory", "c-optimized-check"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=ROOT,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "unshare_runner.c" in result.stdout
+
     def test_json_c_headers_are_installed_before_clang_tidy(self) -> None:
         """clang-tidy parses `unshare_runner.c`, which includes `<json-c/json.h>`.
 
