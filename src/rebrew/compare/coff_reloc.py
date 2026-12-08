@@ -1414,17 +1414,21 @@ def smart_reloc_compare(
         and min_len >= _RELOC_ALIGNMENT
         and b"\x00" * _RELOC_ALIGNMENT in obj_bytes[:min_len]
     ):
-        i = 0
-        while i <= min_len - _RELOC_ALIGNMENT:
-            if (
-                i % _RELOC_ALIGNMENT == 0
-                and obj_bytes[i : i + _RELOC_ALIGNMENT] == b"\x00" * _RELOC_ALIGNMENT
-                and obj_bytes[i : i + _RELOC_ALIGNMENT] != target_bytes[i : i + _RELOC_ALIGNMENT]
-            ):
-                valid_relocs.append(i)
-                i += _RELOC_ALIGNMENT
-            else:
-                i += 1
+        if _RELOC_ALIGNMENT == 4:
+            import numpy as np
+
+            n_dwords = min_len // 4
+            ou4 = np.frombuffer(obj_bytes, dtype="<u4", count=n_dwords)
+            tu4 = np.frombuffer(target_bytes, dtype="<u4", count=n_dwords)
+            valid_relocs.extend((np.flatnonzero((ou4 == 0) & (tu4 != 0)) * 4).tolist())
+        else:
+            zero_slot = b"\x00" * _RELOC_ALIGNMENT
+            for i in range(0, min_len - _RELOC_ALIGNMENT + 1, _RELOC_ALIGNMENT):
+                if (
+                    obj_bytes[i : i + _RELOC_ALIGNMENT] == zero_slot
+                    and target_bytes[i : i + _RELOC_ALIGNMENT] != zero_slot
+                ):
+                    valid_relocs.append(i)
 
     # Ambiguous claims cannot inherit the tolerant policy for unknown names.
     claimed_records = (
@@ -1458,16 +1462,23 @@ def smart_reloc_compare(
         if isinstance(coff_relocs, (list, tuple))
         else {}
     )
-    for r in valid_relocs:
-        end = min(r + width_by_offset.get(r, 4), min_len)
-        if r < min_len:
-            reloc_mask[r:end] = True
+    if valid_relocs and not width_by_offset:
+        r_arr = np.asarray(valid_relocs, dtype=np.intp)
+        r_arr = r_arr[(r_arr >= 0) & (r_arr < min_len)]
+        if r_arr.size:
+            for delta in range(4):
+                pos = r_arr + delta
+                reloc_mask[pos[pos < min_len]] = True
+    else:
+        for r in valid_relocs:
+            if 0 <= r < min_len:
+                reloc_mask[r : min(r + width_by_offset.get(r, 4), min_len)] = True
 
-    obj_arr = np.frombuffer(obj_bytes[:min_len], dtype=np.uint8)
-    target_arr = np.frombuffer(target_bytes[:min_len], dtype=np.uint8)
+    obj_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=min_len)
+    target_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
     match_mask = reloc_mask | (obj_arr == target_arr)
     match_count = int(np.count_nonzero(match_mask))
-    has_mismatch = not np.all(match_mask)
+    has_mismatch = match_count < min_len
 
     masked_match = (
         not has_mismatch

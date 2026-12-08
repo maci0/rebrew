@@ -454,24 +454,29 @@ def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclus
     for path in sorted(paths):
         parts = path.split("/")
         parent = next(
-            ("/".join(parts[:i]) for i in range(1, len(parts)) if "/".join(parts[:i]) in paths),
+            (p for i in range(1, len(parts)) if (p := "/".join(parts[:i])) in paths),
             None,
         )
         if parent is not None:
             raise invalid_request(
                 f"retained source manifest names a file and a path below it: {parent}, {path}"
             )
+    hex64_re = re.compile(r"[0-9a-f]{64}")
+    created_dirs: set[Path] = set()
     for entry in files:
         if (
             entry.size < 0
             or entry.size > max_file_bytes
-            or not re.fullmatch(r"[0-9a-f]{64}", entry.digest)
+            or hex64_re.fullmatch(entry.digest) is None
         ):
             raise invalid_request("invalid retained source manifest entry")
         if ENGINE_STATE_DIRS.intersection(entry.path.split("/")):
             raise invalid_request("retained source manifest names engine state")
         dest = inside_dir(root, entry.path, "source file", "snapshot")
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        parent_dir = dest.parent
+        if parent_dir not in created_dirs:
+            parent_dir.mkdir(parents=True, exist_ok=True)
+            created_dirs.add(parent_dir)
         if exclusive:
             with (
                 binary_file(config, entry.key, entry.url, entry.digest, "key") as src,

@@ -348,12 +348,21 @@ def find_similar(
         return []
 
     candidates: list[tuple[int, int, str, dict[str, Any]]] = []
+    # Size contributes 15.0 * min(q, c) / max(q, c) while all other terms sum to
+    # at most 85.0; when min_score > 85.0, candidates outside the feasible size
+    # ratio band cannot possibly qualify and skip Capstone disassembly entirely.
+    min_size_ratio = (min_score - 85.0) / 15.0 if min_score > 85.0 and query_size > 0 else 0.0
     for va, cand in registry.items():
         if va == query_va:
             continue
         cand_size = cand["canonical_size"]
         if not cand_size:
             continue
+        if min_size_ratio > 0.0:
+            lo = min(cand_size, query_size)
+            hi = max(query_size, cand_size)
+            if lo / hi + 1e-9 < min_size_ratio:
+                continue
         sig = signature(va, cand_size)
         if sig is None:
             continue
@@ -380,8 +389,14 @@ def find_similar(
         if score >= min_score:
             results.append({"va": f"0x{va:08x}", "size": cand_size, "name": name, "score": score})
 
-    results.sort(key=lambda r: r["score"], reverse=True)
-    return results[:top]
+    if top <= 0:
+        return []
+    if len(results) <= top:
+        results.sort(key=lambda r: r["score"], reverse=True)
+        return results
+    import heapq
+
+    return heapq.nlargest(top, results, key=lambda r: r["score"])
 
 
 def submatch_report(

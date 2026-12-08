@@ -17,7 +17,7 @@ lazy import hashlib
 lazy import weakref
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
-lazy from typing import Any
+lazy from typing import Any, Self
 
 from rebrew.utils import (
     BYTES_PER_MIB,
@@ -1008,6 +1008,7 @@ class _SimilarityChecker:
         "_defines",
         "_headers_fp",
         "_lock",
+        "_override_cm",
         "_overrides",
     )
 
@@ -1015,6 +1016,7 @@ class _SimilarityChecker:
         self._cfg = cfg
         self._compiler_hash: str | None = None
         self._defines: str | None = None
+        self._override_cm: Any = None
         # One checker may be shared by pool workers (status/coverage scans):
         # the lazy cfg constants and the two memos are check-then-act
         # sequences, so each fill is under this lock.  Fill work (hash,
@@ -1033,6 +1035,19 @@ class _SimilarityChecker:
         # pinned source bytes from self._bodies and the same cflags, so computing
         # the header closure once per (source, cflags) avoids redundant scans.
         self._headers_fp: dict[tuple[str, str], str] = {}
+
+    def __enter__(self) -> Self:
+        from rebrew.compiler.overrides import batch_override_scope
+
+        self._override_cm = batch_override_scope()
+        self._override_cm.__enter__()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        cm = self._override_cm
+        self._override_cm = None
+        if cm is not None:
+            cm.__exit__(*exc)
 
     def _compiler_current(self, evidence: dict[str, Any]) -> bool:
         try:
