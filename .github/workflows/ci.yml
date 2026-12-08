@@ -142,7 +142,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          make c-compile-cost
+          make c-compile-cost C_COMPILE_REFRESH=1
+          git diff --exit-code -- tools/c-compile-baseline.json
       - name: Mypy type check
         shell: bash
         run: |

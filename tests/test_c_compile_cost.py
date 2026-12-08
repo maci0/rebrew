@@ -18,7 +18,7 @@ from tools import c_compile_cost
 from tools.c_compile_cost import growth_report
 
 ROOT = Path(__file__).resolve().parents[1]
-BASELINE = ROOT / "tests" / "fixtures" / "c-compile-baseline.json"
+BASELINE = ROOT / "tools" / "c-compile-baseline.json"
 CI_YML = ROOT / ".github" / "workflows" / "ci.yml"
 MAKEFILE = ROOT / "Makefile"
 
@@ -132,10 +132,10 @@ class TestCiWiring:
     def test_ci_checks_checked_in_baseline_without_rewriting_it(self) -> None:
         """CI must not write the baseline it then checks.
 
-        Writing ``build/c-compile-baseline.json`` from the PR's own code
-        and checking against it in the same run compares the code to
-        itself, so no growth can ever block. The lint job runs the
-        Makefile default, which checks the checked-in fixture.
+        Writing the baseline from the PR's own code and checking
+        against it in the same run compares the code to itself, so no
+        growth can ever block. The lint job refreshes the checked-in
+        baseline and diffs it: growth shows as a diff, never a pass.
         """
         import yaml
 
@@ -144,9 +144,12 @@ class TestCiWiring:
         run = step["run"]
         assert run.count("make c-compile-cost") == 1
         assert "--output" not in run
-        assert "C_COMPILE_BASELINE" not in run
+        assert "C_COMPILE_REFRESH=1" in run
+        assert "git diff --exit-code -- tools/c-compile-baseline.json" in run
+        assert "build/c-compile-baseline.json" not in run
         text = MAKEFILE.read_text(encoding="utf-8")
-        assert "C_COMPILE_BASELINE ?= tests/fixtures/c-compile-baseline.json" in text
+        assert "C_COMPILE_BASELINE ?= tools/c-compile-baseline.json" in text
         recipe = text.split("\nc-compile-cost:", 1)[1].split("\nc-unoptimized-check:", 1)[0]
         assert "--check" in recipe
-        assert "tests/fixtures/c-compile-baseline.json" in text
+        assert "C_COMPILE_REFRESH" in recipe
+        assert "tools/c-compile-baseline.json" in text

@@ -271,7 +271,7 @@ help:
 		'  make c-optimized-check    # cc -O2 shipped-mode compile of every shipped C source, link+usage run of the unshare helper (warns and skips without cc/json-c)' \
 		'  make c-sanitizer-check  # ASan/UBSan compile of every shipped C source, usage run of the unshare helper (warns and skips without gcc/pkg-config/json-c)' \
 		'  make c-fast             # edit loop: -O0 compile (C_SRC=<file>|all) + link/usage smoke when the file is the shipped binary, then one test (default tests/test_unshare.py -k compiler_exit_125_preserved); installs nothing' \
-		'  make c-compile-cost      # per-source C compile CPU/wall at -O0/-O2 to a temp dir (JSON; gate vs tests/fixtures/c-compile-baseline.json; C_COMPILE_BASELINE= refreshes build/c-compile-baseline.json)' \
+		'  make c-compile-cost      # per-source C compile CPU/wall at -O0/-O2 to a temp dir (JSON; gate vs tools/c-compile-baseline.json; C_COMPILE_REFRESH=1 refreshes it)' \
 		'  make mypy               # mypy (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
@@ -317,7 +317,7 @@ ensure-uv:
 	@set -eu; \
 	if ! command -v uv >/dev/null 2>&1; then \
 	  echo "ERROR: uv not on PATH (required for setup/test/lint; CI pins UV_VERSION=$(UV_VERSION))."; \
-	  echo "Install uv $(UV_VERSION) (CI pin) from https://docs.astral.sh/uv/getting-started/installation/ (e.g. 'curl -LsSf https://astral.sh/uv/install.sh | sh'), then re-run: make doctor"; \
+	  echo "Install uv $(UV_VERSION) exactly (CI pin): download that release (https://github.com/astral-sh/uv/releases/tag/$(UV_VERSION)), verify its checksum, run its installer — not the floating latest installer — then re-run: make doctor"; \
 	  exit 1; \
 	fi
 
@@ -1496,27 +1496,24 @@ c-fast:
 # Per-source compile cost: median CPU (child rusage) + wall over 5
 # compiles at -O0 and -O2 to a temp dir (tools/c_compile_cost.py
 # installs nothing). The checked-in baseline
-# (tests/fixtures/c-compile-baseline.json, measured with the CI
-# runner's gcc) is the gate: CI checks against it and never rewrites
-# it, so a PR that grows compile cost cannot launder its own baseline
-# (writing then checking the same run compared the code to itself).
-# It fails on >25% median CPU growth per source; with
-# C_COMPILE_BASELINE= (empty) it instead refreshes
-# build/c-compile-baseline.json — commit that file into the fixture
-# for a reviewable baseline update. C_COMPILE_BASELINE=<file>
+# (tools/c-compile-baseline.json, measured with the CI runner's gcc)
+# is the gate: it fails on >25% median CPU growth per source.
+# `C_COMPILE_REFRESH=1` regenerates that checked-in file in place;
+# CI then diffs it, so a refresh can never launder its own baseline
+# in the same run that checks it. C_COMPILE_BASELINE=<file>
 # overrides the checked-in baseline. New/removed sources are listed
-# only. Warns and skips without
-# cc/pkg-config/json-c, like the other native gates.
-C_COMPILE_BASELINE ?= tests/fixtures/c-compile-baseline.json
+# only. Warns and skips without cc/pkg-config/json-c, like the other
+# native gates. `build/` is gitignored, so a baseline refreshed only
+# there could never be committed and the budget would block nothing.
+C_COMPILE_BASELINE ?= tools/c-compile-baseline.json
 c-compile-cost: warn-resembl ensure-uv
 	@set -eu; \
 	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
 	    && pkg-config --exists json-c; then \
-	  if [ -n "$(C_COMPILE_BASELINE)" ]; then \
-	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --check "$(C_COMPILE_BASELINE)"; \
+	  if [ -n "$(C_COMPILE_REFRESH)" ]; then \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --output "$(C_COMPILE_BASELINE)"; \
 	  else \
-	    mkdir -p build; \
-	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --output build/c-compile-baseline.json; \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --check "$(C_COMPILE_BASELINE)"; \
 	  fi; \
 	else \
 	  echo "SKIPPED-c-compile-cost: cc/pkg-config/json-c not available (see warn-unshare-build; CI installs them)"; \
