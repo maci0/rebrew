@@ -47,12 +47,9 @@ def ops_binding(name: str, default: Any) -> Any:
 
 logger = logging.getLogger(__name__)
 
-#: Level column width matching the dashboard's server log format.
-_LOG_LEVEL_FORMAT = "%(levelname)-8s"
-_LOG_TIME_FORMAT = "%H:%M:%S UTC"
+#: Handler names, so a re-attach replaces the previous run's handler.
 _OPS_HANDLER_NAME = "rebrew-ops"
 _PACKAGE_HANDLER_NAME = "rebrew-ops-package"
-_PACKAGE_LOGGER_NAME = __name__.partition(".")[0]
 
 #: Correlation id per ops request, mirroring the dashboard's ``r<N>``: the
 #: ``X-Request-Id`` header, the access line, and every error line of one
@@ -94,21 +91,8 @@ def trace_id() -> str:
     return telemetry.current_trace_id()
 
 
-class _EscapingFormatter(logging.Formatter):
-    """A formatter that escapes the rendered line: no forged second log line.
-
-    Both server handlers use it. The ops logger's own records already escape
-    their remote-controlled parts at the call site, but a record that does
-    not (a child-process stderr tail, a library string interpolated by a
-    handler) must not be able to newline-forge an access line or leak a
-    home path / query token into the retained log. A backslash in text a
-    call site already escaped is doubled by the second pass; the escapes
-    themselves survive, so nothing reopens.
-    """
-
-    @override
-    def format(self, record: logging.LogRecord) -> str:
-        return escape_log_text(super().format(record))
+class _EscapingFormatter(telemetry.EscapingFormatter):
+    """The shared escaping formatter (see ``rebrew.telemetry.EscapingFormatter``)."""
 
 
 class CorrelatedFormatter(_EscapingFormatter):
@@ -142,69 +126,15 @@ def attach_server_log_handler() -> Callable[[], None]:
     the rendered line (:class:`_EscapingFormatter`).  Returns a
     disposer restoring both loggers.
     """
-    from rebrew.utils import remove_identity
-
-    handler = logging.StreamHandler(console.file)
-    formatter = _EscapingFormatter(f"%(asctime)s {_LOG_LEVEL_FORMAT} %(message)s", _LOG_TIME_FORMAT)
-    formatter.converter = time.gmtime
-    handler.setFormatter(formatter)
-    handler.set_name(_OPS_HANDLER_NAME)
-    replaced = [h for h in logger.handlers if h.get_name() == handler.get_name()]
-    previous_level = logger.level
-    previous_propagate = logger.propagate
-
-    package_log = logging.getLogger(_PACKAGE_LOGGER_NAME)
-    package_handler = logging.StreamHandler(console.file)
-    package_formatter = CorrelatedFormatter(
-        f"%(asctime)s {_LOG_LEVEL_FORMAT} %(message)s", _LOG_TIME_FORMAT
+    fmt = telemetry.SERVER_LOG_TIME_FORMAT
+    return telemetry.attach_server_log_handler(
+        logger,
+        stream=console.file,
+        handler_name=_OPS_HANDLER_NAME,
+        package_handler_name=_PACKAGE_HANDLER_NAME,
+        own_formatter=telemetry.utc_formatter(fmt, cls=_EscapingFormatter),
+        package_formatter=telemetry.utc_formatter(fmt, cls=CorrelatedFormatter),
     )
-    package_formatter.converter = time.gmtime
-    package_handler.setFormatter(package_formatter)
-    package_handler.set_name(_PACKAGE_HANDLER_NAME)
-    package_replaced = [
-        h for h in package_log.handlers if h.get_name() == package_handler.get_name()
-    ]
-    package_previous_propagate = package_log.propagate
-
-    swapped = False
-    package_swapped = False
-    disposed = False
-
-    def restore() -> None:
-        nonlocal disposed, swapped, package_swapped
-        if disposed:
-            return
-        disposed = True
-        if swapped:
-            remove_identity(logger.handlers, handler)
-            for existing in replaced:
-                logger.addHandler(existing)
-            logger.setLevel(previous_level)
-            logger.propagate = previous_propagate
-            swapped = False
-        if package_swapped:
-            remove_identity(package_log.handlers, package_handler)
-            for existing in package_replaced:
-                package_log.addHandler(existing)
-            package_log.propagate = package_previous_propagate
-            package_swapped = False
-
-    try:
-        for existing in replaced:
-            logger.removeHandler(existing)
-        swapped = True
-        logger.addHandler(handler)
-        logger.setLevel(logging.INFO)
-        logger.propagate = False
-        for existing in package_replaced:
-            package_log.removeHandler(existing)
-        package_swapped = True
-        package_log.addHandler(package_handler)
-        package_log.propagate = False
-    except BaseException:
-        restore()
-        raise
-    return restore
 
 
 # ---------------------------------------------------------------------------

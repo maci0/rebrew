@@ -151,7 +151,6 @@ lazy from rebrew.utils import (
     html_safe_text,
     parse_header_q,
     preset_module_key,
-    remove_identity,
 )
 lazy from rebrew.workspace import VA_MAX
 lazy from rebrew.workspace.status import COVERAGE_DB_STATUSES
@@ -312,16 +311,11 @@ def _warn_request(message: str, *args: Any) -> None:
 #: DST zone the error lines would sit an hour away from the access lines for
 #: half the year and repeat a stamp on a fall-back night, and neither would
 #: line up with the UTC stamps ``main`` writes.
-_LOG_TIME_FORMAT = "%H:%M:%S UTC"
-#: Level column, padded to the width of the longest name we emit (CRITICAL).
-_LOG_LEVEL_FORMAT = "%(levelname)-8s"
+_LOG_TIME_FORMAT = telemetry.SERVER_LOG_TIME_FORMAT
 #: Handler names, so a re-attach replaces the previous run's handler instead of
 #: stacking a second one on the same stream.
 _DASHBOARD_HANDLER_NAME = "rebrew-dashboard"
 _PACKAGE_HANDLER_NAME = "rebrew-dashboard-package"
-#: The package logger, parent of this module's, for the records a request's
-#: library code raises (see :func:`_attach_server_log_handler`).
-_PACKAGE_LOGGER_NAME = __name__.partition(".")[0]
 
 #: The ``function_stats`` byte counts the summary percentages divide by.  All
 #: three are validated the same way, so they are read as one set: a count the
@@ -1740,20 +1734,8 @@ def _server_notice(level: str, message: str) -> None:
     console.print(_stamped(level, message), soft_wrap=not console.is_terminal)
 
 
-class _EscapingFormatter(logging.Formatter):
-    """A formatter that escapes the rendered line: no forged second log line.
-
-    Both server handlers use it. The dashboard's own lines already escape
-    their remote-controlled parts at the call site, but a record that does
-    not must not be able to newline-forge an access line or leak a home
-    path / query token into the retained log. A backslash in text a call
-    site already escaped is doubled by the second pass; the escapes
-    themselves survive, so nothing reopens.
-    """
-
-    @override
-    def format(self, record: logging.LogRecord) -> str:
-        return escape_log_text(super().format(record))
+class _EscapingFormatter(telemetry.EscapingFormatter):
+    """The shared escaping formatter (see ``rebrew.telemetry.EscapingFormatter``)."""
 
 
 class _CorrelatedFormatter(_EscapingFormatter):
@@ -1793,71 +1775,15 @@ def _attach_server_log_handler() -> Callable[[], None]:
     Return an idempotent disposer that restores the replaced handlers,
     propagation settings, and dashboard log level.
     """
-    handler = logging.StreamHandler(console.file)
-    handler_formatter = _EscapingFormatter(
-        f"%(asctime)s {_LOG_LEVEL_FORMAT} %(message)s", _LOG_TIME_FORMAT
+    return telemetry.attach_server_log_handler(
+        log,
+        stream=console.file,
+        handler_name=_DASHBOARD_HANDLER_NAME,
+        package_handler_name=_PACKAGE_HANDLER_NAME,
+        own_formatter=telemetry.utc_formatter(_LOG_TIME_FORMAT, cls=_EscapingFormatter),
+        package_formatter=telemetry.utc_formatter(_LOG_TIME_FORMAT, cls=_CorrelatedFormatter),
+        set_level_info=False,
     )
-    handler_formatter.converter = time.gmtime
-    handler.setFormatter(handler_formatter)
-    handler.set_name(_DASHBOARD_HANDLER_NAME)
-    replaced = [existing for existing in log.handlers if existing.get_name() == handler.get_name()]
-    previous_level = log.level
-    previous_propagate = log.propagate
-
-    package_log = logging.getLogger(_PACKAGE_LOGGER_NAME)
-    package_handler = logging.StreamHandler(console.file)
-    package_formatter = _CorrelatedFormatter(
-        f"%(asctime)s {_LOG_LEVEL_FORMAT} %(message)s", _LOG_TIME_FORMAT
-    )
-    package_formatter.converter = time.gmtime
-    package_handler.setFormatter(package_formatter)
-    package_handler.set_name(_PACKAGE_HANDLER_NAME)
-    package_replaced = [
-        existing
-        for existing in package_log.handlers
-        if existing.get_name() == _PACKAGE_HANDLER_NAME
-    ]
-    package_previous_propagate = package_log.propagate
-
-    log_swapped = False
-    package_swapped = False
-    disposed = False
-
-    def restore() -> None:
-        nonlocal disposed, log_swapped, package_swapped
-        if disposed:
-            return
-        disposed = True
-        if log_swapped:
-            remove_identity(log.handlers, handler)
-            for existing in replaced:
-                log.addHandler(existing)
-            log.setLevel(previous_level)
-            log.propagate = previous_propagate
-            log_swapped = False
-        if package_swapped:
-            remove_identity(package_log.handlers, package_handler)
-            for existing in package_replaced:
-                package_log.addHandler(existing)
-            package_log.propagate = package_previous_propagate
-            package_swapped = False
-
-    try:
-        for existing in replaced:
-            log.removeHandler(existing)
-        log_swapped = True
-        log.addHandler(handler)
-        log.setLevel(logging.INFO)
-        log.propagate = False
-        for existing in package_replaced:
-            package_log.removeHandler(existing)
-        package_swapped = True
-        package_log.addHandler(package_handler)
-        package_log.propagate = False
-    except BaseException:
-        restore()
-        raise
-    return restore
 
 
 def _log_failed_request(reason: str, path: str, exc: BaseException, request_id: str) -> None:
