@@ -97,6 +97,27 @@ def _pythonoptimize_mode(line: str) -> str | None:
     return mode
 
 
+def _cmake_bool_last(line: str, name: str) -> bool | None:
+    """True/False for the last ``-D<name>[:TYPE]=<v>`` on *line*, else None.
+
+    CMake booleans accept ``1/ON/YES/TRUE/Y`` (case-insensitive) as
+    true and ``0/OFF/NO/FALSE/N/IGNORE/NOTFOUND``/``*-NOTFOUND`` as
+    false; any other value is true unless it ends in ``-NOTFOUND``.
+    The ``(ON|OFF)``-only shape read ``=on``/``=true``/typed
+    ``:BOOL=ON`` as absent, so a timed configure enabling debug info
+    priced an unshipped build unseen.
+    """
+    values = re.findall(
+        r"-D\s*" + re.escape(name) + r"(?::[A-Za-z_]+)?\s*=\s*['\"]?([^\s'\"]+)", line
+    )
+    if not values:
+        return None
+    value = values[-1].strip("'\"").upper()
+    if value in {"0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND"}:
+        return False
+    return not value.endswith("-NOTFOUND")
+
+
 def _makefile_uv_targets() -> set[str]:
     """Targets whose recipe actually executes ``uv``, read from the Makefile.
 
@@ -6943,19 +6964,26 @@ class TestBenchBuildModeGate:
                         continue
                 if _cmake is not None:
                     _msvc_line = True
-                    _config = re.search(r"--config(?:=|\s+)([A-Za-z]+)", line)
-                    _debug_info = re.search(r"REBREW_DEBUG_INFO\s*=\s*(ON|OFF)\b", line)
+                    _config = re.search(r"--config(?:=|\s+)['\"]?([A-Za-z]+)", line)
+                    # ``-DVAR:TYPE=value`` and any CMake boolean
+                    # spelling (``ON``/``TRUE``/``YES``/``1``/``on``/
+                    # ``true``): only the matching last assignment
+                    # decides, so a later shipped ``=OFF``/``=Release``
+                    # override clears an earlier wrong-mode one.
+                    _debug_info = _cmake_bool_last(line, "REBREW_DEBUG_INFO")
                     # A timed configure+build prices the configure's
                     # build type, not the ``--build`` line's: the
                     # ``--build``-anchored scan never saw
                     # ``-DCMAKE_BUILD_TYPE=Debug``, so its compile
                     # cost read as shipped Release. Last assignment
                     # wins (a later -D overrides an earlier one).
-                    _types = re.findall(r"-DCMAKE_BUILD_TYPE\s*=\s*([A-Za-z]+)", line)
+                    _types = re.findall(
+                        r"-D\s*CMAKE_BUILD_TYPE(?::[A-Za-z]+)?\s*=\s*['\"]?([A-Za-z]+)", line
+                    )
                     if (
                         (_config is not None and _config.group(1) != "Release")
                         or (_types and _types[-1] != "Release")
-                        or (_debug_info is not None and _debug_info.group(1) == "ON")
+                        or _debug_info is True
                     ):
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
@@ -6975,7 +7003,7 @@ class TestBenchBuildModeGate:
             # nobody ships. A shipped-mode timed compile continues
             # past the Python scans exactly like an MSVC line.
             _cc_any = re.search(
-                r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?CC\b|\$\([^)]*\bCC\b)",
+                r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b)",
                 line,
             )
             if (
@@ -7030,7 +7058,7 @@ class TestBenchBuildModeGate:
                 or (
                     self._TIMED.search(line) is not None
                     and re.search(
-                        r"\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?CC\b",
+                        r"\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b",
                         line,
                     )
                     is not None
@@ -7055,7 +7083,7 @@ class TestBenchBuildModeGate:
                     # too, so a timed wrong-mode ``$(CC) -O0`` fails
                     # instead of reading as a no-compiler gate target.
                     _cc = re.search(
-                        r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?CC\b|\$\([^)]*\bCC\b)",
+                        r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b)",
                         line,
                     )
                     if _cc is None:
@@ -7624,6 +7652,32 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 8, offenders
+
+    def test_offenders_catch_typed_cmake_and_cxx_driver_spellings(self, tmp_path: Path) -> None:
+        # Typed/boolean CMake spellings read clean: ``:STRING=Debug``,
+        # ``-DREBREW_DEBUG_INFO:BOOL=ON``/``=on``/``=true``, a quoted
+        # ``--config "Debug"``, and a ``$(CXX)`` timed compile each
+        # priced an unshipped build whole. Shipped spellings in the
+        # same shapes (typed Release, ``:BOOL=OFF``, quoted Release,
+        # a later ``=OFF`` override) stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time cmake -B build -DCMAKE_BUILD_TYPE:STRING=Debug && cmake --build build\n"
+            "time cmake -B build -DREBREW_DEBUG_INFO:BOOL=ON && cmake --build build\n"
+            "time cmake -B build -DREBREW_DEBUG_INFO=on && cmake --build build\n"
+            "time cmake -B build -DREBREW_DEBUG_INFO=true && cmake --build build\n"
+            'time cmake --build build --config "Debug"\n'
+            "time $(CXX) -O0 -c foo.cpp -o foo.o\n"
+            "time ${CXX} -O3 -c foo.cpp -o foo.o\n"
+            "time cmake -B build -DCMAKE_BUILD_TYPE:STRING=Release && cmake --build build\n"
+            "time cmake -B build -DREBREW_DEBUG_INFO:BOOL=OFF && cmake --build build\n"
+            "time cmake -B build -DREBREW_DEBUG_INFO=ON -DREBREW_DEBUG_INFO=OFF && cmake --build build\n"
+            'time cmake --build build --config "Release"\n'
+            "time $(CXX) -O2 -c foo.cpp -o foo.o\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 7, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
