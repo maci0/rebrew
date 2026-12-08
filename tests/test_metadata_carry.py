@@ -12,6 +12,7 @@ lazy from pathlib import Path
 
 import pytest
 from decompiler_engine import offer_decompilers
+from ops_in_process import install_in_process_rebrew
 from session_cache import build_once
 from test_analysis_capture_inventory import _copied_intake, _session_intake
 from test_ops import KEY, SHA256, _analyse_request, _op_schema, _store, _validate, _worker_dirs
@@ -42,6 +43,7 @@ def real_intake(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Intake]:
     """
     real = ops._run_intake
     with pytest.MonkeyPatch.context() as patch:
+        install_in_process_rebrew(patch)
         patch.setattr(ops, "_run_intake", _copied_intake(*_session_intake(tmp_path_factory)))
         yield real
 

@@ -49,25 +49,21 @@ def _records_over(min_chars: int) -> int:
 
 @functools.cache
 def _store_text(records: int) -> str:
-    doc = tomlkit.document()
-    doc["format"] = 3
+    parts = ["format = 3\n"]
     for index in range(records):
         key = f"GAME.0x{0x1000 + index * 16:08x}"
-        entry = tomlkit.table()
-        entry["name"] = f"fcn_{index:05x}"
-        entry["status"] = "RELOC"
-        entry["note"] = 'quoted "text" with \\ backslash'
-        verification = tomlkit.table()
-        verification["aligned_pairs"] = index
-        entry["verification"] = verification
-        history = tomlkit.aot()
-        row = tomlkit.table()
-        row["old_status"] = "STUB"
-        row["new_status"] = "RELOC"
-        history.append(row)
-        entry["status_history"] = history
-        doc[key] = entry
-    return tomlkit.dumps(doc)
+        parts.append(
+            f'\n["{key}"]\n'
+            f'name = "fcn_{index:05x}"\n'
+            'status = "RELOC"\n'
+            'note = "quoted \\"text\\" with \\\\ backslash"\n'
+            f'\n["{key}".verification]\n'
+            f"aligned_pairs = {index}\n"
+            f'\n[["{key}".status_history]]\n'
+            'old_status = "STUB"\n'
+            'new_status = "RELOC"\n'
+        )
+    return "".join(parts)
 
 
 @pytest.fixture
@@ -366,8 +362,10 @@ _INVALID_IN_TOML_COMMENTS = ("\v", "\f", "\x1c")
 def _store_with_comment_separator(separator: str) -> str:
     """A store past ``LAZY_MIN_CHARS`` whose first comment holds *separator* then ``[b]``."""
     head = f'[a]\nx = 1 # note{separator}[b]\ny = "smuggled"\n\n'
+    pad = "x" * 400
     filler = "".join(
-        f'[f{i:05d}]\nname = "func_{i:05d}"\nsize = {i}\nstatus = "EXACT"\n\n' for i in range(6000)
+        f'[f{i:05d}]\nname = "func_{i:05d}"\nsize = {i}\nstatus = "EXACT"\nnote = "{pad}"\n\n'
+        for i in range(600)
     )
     text = head + filler
     assert len(text) >= LAZY_MIN_CHARS
