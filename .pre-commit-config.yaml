@@ -161,7 +161,7 @@ repos:
         name: yamllint config (.yamllint.yml)
         entry: >-
           bash -c 'command -v yamllint 2>/dev/null ||
-          { echo "SKIPPED-yaml: not on PATH (CI installs it)"; exit 0; };
+          { echo "SKIPPED-yaml-config: not on PATH (CI installs it)"; exit 0; };
           exec yamllint --strict -c .yamllint.yml .yamllint.yml' --
         language: system
         pass_filenames: false

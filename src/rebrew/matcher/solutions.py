@@ -772,7 +772,9 @@ def record_ga_run(
         # range; that reads as non-finite here, not as a crash after the run.
         try:
             finite = (
-                isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score)
+                isinstance(score, (int, float))
+                and not isinstance(score, bool)
+                and math.isfinite(score)
             )
         except OverflowError:
             finite = False

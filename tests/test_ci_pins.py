@@ -167,6 +167,14 @@ class TestCiPins:
         assert credential.startswith("${{ inputs.cache-suffix }}")
         assert "tools/ci_install_rust.sh" in credential
         assert "rust-toolchain.toml" in credential
+        # Makefile carries the third RUST_VERSION pin site (see the
+        # rust-pin alignment test); a bump there alone must miss too.
+        assert "'Makefile'" in credential
+        # Interpreter and uv binaries are inputs too: a .python-version
+        # bump or uv-version bump must miss the source-built cache.
+        assert "inputs.python-version" in credential
+        assert "inputs.uv-version" in credential
+        assert ".python-version" in credential
 
     def test_python_version_pinned_once(self) -> None:
         """`.python-version` is the pin site; the composite action mirrors it.
@@ -3902,6 +3910,12 @@ unshare() {
         assert "yamllint --strict -c .yamllint.yml .yamllint.yml" in yml_hook, (
             "yamllint-config must run yamllint with the config as config, on itself"
         )
+        # Distinct token: the generic SKIPPED-yaml line belongs to the data
+        # hook above; reusing it here let a config-only skip read as the
+        # data gate skipping (and vice versa) in a merged log.
+        assert "SKIPPED-yaml-config: not on PATH" in yml_hook, (
+            "yamllint-config skip must not reuse the yamllint data-hook token"
+        )
 
     def test_make_check_names_skipped_hooks_and_c_checks(self) -> None:
         """A skip inside `make check` prints what it skipped and why.
@@ -3924,6 +3938,13 @@ unshare() {
         assert "SKIPPED-biome:" in recipe
         assert "SKIPPED-clang-format:" in recipe
         assert "SKIPPED-clang-tidy:" in recipe
+        # Under SKIP=clang-config (the CI pre-commit job) the recipe must
+        # not also warn the tools are missing: those gates are not run by
+        # `make check` at all, and the warn-* prerequisites name the skip.
+        assert '*",clang-config,"*' in recipe
+        warn_fmt = makefile.split("\nwarn-clang-format:\n", 1)[1].split("\n\n", 1)[0]
+        warn_tidy = makefile.split("\nwarn-clang-tidy:\n", 1)[1].split("\n\n", 1)[0]
+        assert "SKIPPED-clang-config:" in warn_fmt and "SKIPPED-clang-config:" in warn_tidy
         # The compile modes are not `check` prerequisites (see the
         # c-*-check prereq pins): no SKIPPED-c-* line, and none may creep
         # back without also re-owning the duplicate build.

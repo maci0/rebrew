@@ -89,7 +89,8 @@ runs:
         # flirt build is restored under the new pin. Fold the pin files in.
         cache-credential-key: >-
           ${{ inputs.cache-suffix }}-rust-${{ hashFiles('tools/ci_install_rust.sh',
-          'rust-toolchain.toml') }}
+          'rust-toolchain.toml', 'Makefile', '.python-version') }}-${{
+          inputs.python-version }}-${{ inputs.uv-version }}
         cache-suffix: ${{ inputs.cache-suffix }}
         # Also cache the managed CPython itself (cache-python, off by default).
         # The interpreter is pinned to an exact patch, so the cached install is

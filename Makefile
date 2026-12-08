@@ -542,22 +542,34 @@ warn-clang:
 # without it sees `make check` pass and CI (which installs it) fail.
 warn-clang-format:
 	@set -eu; \
+	case ",$(SKIP),${SKIP:-}," in \
+	*",clang-config,"*) \
+	  echo "SKIPPED-clang-config: clang-format gate not run by 'make check' (SKIP env; lint job / make all owns it)"; \
+	  ;; \
+	*) \
 	if ! command -v clang-format >/dev/null 2>&1; then \
 	  echo "WARNING: clang-format not on PATH; the C format check skips itself locally."; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install clang-format / pacman -S clang-format / dnf install clang-format"; \
-	fi
+	fi ;; \
+	esac
 
 # The C analysis check skips itself when clang-tidy is absent, so a
 # contributor without it sees `make check` pass and CI (which installs
 # it) fail.
 warn-clang-tidy:
 	@set -eu; \
+	case ",$(SKIP),${SKIP:-}," in \
+	*",clang-config,"*) \
+	  echo "SKIPPED-clang-config: clang-tidy gate not run by 'make check' (SKIP env; lint job / make all owns it)"; \
+	  ;; \
+	*) \
 	if ! command -v clang-tidy >/dev/null 2>&1; then \
 	  echo "WARNING: clang-tidy not on PATH; the C analysis check skips itself locally."; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install clang-tidy / pacman -S clang-tidy / dnf install clang-tools-extra"; \
-	fi
+	fi ;; \
+	esac
 
 # The C sanitizer check compiles with gcc specifically (cc may be clang,
 # which lacks libclang_rt.asan on many hosts), so it skips itself when gcc
@@ -1181,12 +1193,14 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	if ! command -v biome >/dev/null 2>&1; then \
 	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI installs it)"; \
 	fi; \
+	case ",$${SKIP:-}," in *",clang-config,"*) ;; *) \
 	if ! command -v clang-format >/dev/null 2>&1; then \
 	  echo "SKIPPED-clang-format: not on PATH (C format check skipped; CI installs it)"; \
 	fi; \
 	if ! command -v clang-tidy >/dev/null 2>&1; then \
 	  echo "SKIPPED-clang-tidy: not on PATH (C analysis check skipped; CI installs it)"; \
-	fi; \
+	fi ;; \
+	esac; \
 	if ! command -v unshare >/dev/null 2>&1; then \
 	  echo "SKIPPED-unshare: unshare not on PATH (native namespace tests will skip in 'make test'; CI probes it)"; \
 	elif ! unshare --user --map-root-user true >/dev/null 2>&1; then \
