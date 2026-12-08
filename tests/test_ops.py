@@ -3800,7 +3800,11 @@ class TestReconstructionOps:
         doc["project"]["jobs"] = 10_000
         doc.setdefault("compiler", {})["recompile_concurrency"] = 10_000
         config_file.write_text(tomlkit.dumps(doc), encoding="utf-8")
+        from rebrew.config import project as project_mod
+
+        monkeypatch.setattr(project_mod, "_available_cpus", lambda: 1024)
         # Config load clamps oversized project limits to 1024; the worker clamps further.
+        # Pin affinity so the schema clamp is observable on any host core count.
         analyst = load_config(project)
         assert (analyst.default_jobs, analyst.recompile_concurrency) == (1024, 1024)
 

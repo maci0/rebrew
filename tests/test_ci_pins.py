@@ -4166,8 +4166,23 @@ unshare() {
             encoding="utf-8"
         )
 
+    def test_lint_covers_format_check(self) -> None:
+        """``make lint`` must run the formatter check CI runs.
+
+        CI's lint job runs `make lint` and `make format-check` as
+        separate steps; a contributor running only the documented
+        `make lint` used to pass while `format-check` failed after
+        push. `lint` depends on `format-check` so one local command
+        covers both steps, keeping the two spellings equivalent.
+        """
+        assert "format-check" in _makefile_prereqs("lint")
+        ci = CI_YML.read_text(encoding="utf-8")
+        lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
+        assert "run: make lint" in lint_job
+        assert "run: make format-check" in lint_job
+
     def test_documented_uv_run_lines_pin_the_managed_interpreter(self) -> None:
-        """Copy-paste ``uv run`` lines run the interpreter CI runs.
+        """Copy-paste ``uv run`` lines execute on the interpreter CI runs.
 
         The Makefile gates pin ``--managed-python --python $(PYTHON_PIN)``
         so a system CPython reporting the same version string cannot change

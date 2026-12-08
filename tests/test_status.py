@@ -2938,9 +2938,7 @@ class TestNativeTailAccounting:
 
         rng = random.Random(4)
         for n in (4096, 5000, 10000):
-            claimed = [
-                (s := rng.randint(0, 100_000), s + rng.randint(-5, 5000)) for _ in range(n)
-            ]
+            claimed = [(s := rng.randint(0, 100_000), s + rng.randint(-5, 5000)) for _ in range(n)]
             claimed += [(0, 10), (10, 20), (5, 5), (20, 15), (0, 10)]
             assert merge_claimed(claimed) == _scalar(claimed)
 

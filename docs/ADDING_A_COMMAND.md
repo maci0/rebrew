@@ -106,8 +106,8 @@ After `make setup` (bootstrap in [CONTRIBUTING.md](../CONTRIBUTING.md#bootstrap-
 uv run --frozen --managed-python --python 3.15.2 rebrew <route> --help  # replace with the complete route, such as build layout
 make test-one T="tests/test_<name>.py tests/test_docs_hygiene.py tests/test_cli_contract.py"
 make cli-contract
-make lint  # ruff check over the tree
-make format-check  # reached by CI's lint job, not by `make lint`
+make lint  # ruff check + ruff format --check over the tree
+make format-check  # ruff format --check only (also reached by `make lint`)
 uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev mypy <module-path>  # focused; run `make mypy` for the full gate
 ```
 
