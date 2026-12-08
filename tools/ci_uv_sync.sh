@@ -15,8 +15,9 @@
 # python), so the venv that builds python-flirt and runs shipped code
 # drifts with the host while Makefile/CI `uv run` lines all pin 3.15.2.
 # Passing the flags here keeps every caller (make setup, CI, smoke-wheel)
-# on the one interpreter buildinfo records. Callers' own UV_* scrub keeps
-# ambient UV_PYTHON from overriding the pin.
+# on the one interpreter buildinfo records. This helper drops the ambient
+# compiler/Python/git/UV_* knobs below (the Makefile's full env -u list), so
+# every direct CI caller syncs hermetically without a caller-side scrub.
 #
 # The helper also owns the lock policy: every caller must pass exactly one
 # of --locked (refuse a lock drifted from pyproject.toml) or --frozen (the
@@ -74,13 +75,18 @@ unset CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL
 unset RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME
 
 # Same ownership for the uv/Python/git/C families the Makefile scrubs
-# everywhere else: CI invokes this helper directly, so an ambient
-# UV_INDEX_URL / UV_PYTHON / PYTHONPATH / GIT_DIR / CFLAGS exported by a
-# workflow step would change what `uv sync` resolves or builds while the
-# step still records only the pin. Drop the full Makefile list (sans the
-# Rust vars above) here so every caller — make setup, CI, smoke-wheel —
-# inherits it, not only the Makefile-scrubbed ones. UV_PROJECT_ENVIRONMENT
-# stays: smoke-wheel exports it deliberately for its overlay venv.
+# everywhere else (tests/test_ci_pins.py holds the lists equal): CI
+# invokes this helper directly, and the six workflow steps bare
+# (without the Makefile scrub), so an ambient UV_INDEX_URL /
+# UV_NO_SOURCES / UV_PYTHON / PYTHONPATH / GIT_DIR / CFLAGS / CPATH
+# exported by a workflow step would repoint the index, shadow the
+# source under sync, or change the python-flirt compile while the
+# step still records only the pin — none of it reaching the uv cache
+# key or dist/rebrew.buildinfo. Drop the full Makefile list (sans
+# the Rust vars above) here so every caller — make setup, CI,
+# smoke-wheel — inherits it, not only the Makefile-scrubbed ones.
+# UV_PROJECT_ENVIRONMENT stays: smoke-wheel exports it deliberately
+# for its overlay venv.
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH
 unset GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH
 unset GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS

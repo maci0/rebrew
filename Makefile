@@ -1777,6 +1777,7 @@ build: warn-uv-version
 # The CI package job runs this target; do not re-inline the recipe there.
 build-repro: dist/rebrew.buildinfo
 	@set -eu; \
+	unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_SHALLOW_FILE; \
 	repro="$(BUILD_REPRO_DIR)"; \
 	if git rev-parse --git-dir >/dev/null 2>&1 && [ -n "$$(git status --porcelain)" ]; then \
 	  echo "ERROR: build-repro rebuilds HEAD, so an uncommitted tree cannot be compared." >&2; \

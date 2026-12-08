@@ -2035,6 +2035,30 @@ class TestCiPins:
         # The helper unsets before its sync loop, so no attempt inherits them.
         assert helper.index("unset RUSTFLAGS") < helper.index("uv sync --managed-python")
 
+    def test_every_sync_drops_the_full_ambient_env_list(self) -> None:
+        """The sync helper drops every var the Makefile scrubs, no fewer.
+
+        CI steps invoke ``tools/ci_uv_sync.sh`` directly with only the
+        cargo knobs dropped, so UV_INDEX_URL / UV_NO_SOURCES could repoint
+        the index, CFLAGS/CPATH could change the python-flirt compile, and
+        PYTHONPATH/GIT_DIR could shadow the tree under sync — none of it
+        reaching the uv cache key or dist/rebrew.buildinfo. The helper now
+        owns the Makefile's full list; keep the two lists equal.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        full: list[str] = []
+        for line in text.splitlines():
+            names = re.findall(r"-u ([A-Z_]+)", line)
+            if len(names) >= 40:
+                full = names
+                break
+        assert full, "no Makefile env scrub found"
+        helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        seg = helper[helper.index("unset RUSTFLAGS") : helper.index("MAX_ATTEMPTS=")]
+        dropped = set(re.findall(r"[A-Z][A-Z_]{2,}", seg))
+        assert set(full) <= dropped, sorted(set(full) - dropped)
+        assert helper.index("unset CPATH") < helper.index("uv sync --managed-python")
+
     def test_every_make_recipe_drops_ambient_pythonoptimize(self) -> None:
         """Every ``env -u`` recipe drops PYTHONOPTIMIZE, not only timing ones.
 
@@ -2914,6 +2938,24 @@ class TestCiPins:
         # so a diffoscope failure must not mask it or hide it.
         assert "|| true" in branch
         assert "install diffoscope" in branch
+
+    def test_repro_drops_ambient_git_env_before_archiving(self) -> None:
+        """``git archive HEAD`` must archive this tree, not the ambient one.
+
+        Pre-commit hooks export GIT_DIR/GIT_WORK_TREE; without the unset the
+        archive (and the dirty check) resolve against that other repository,
+        so the comparison builds a different tree and blames the build.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        recipe = re.search(
+            r"(?m)^build-repro:.*?^\t@set -eu; \\$(?P<body>.*?)(?=\n\n)",
+            text,
+            re.S,
+        )
+        assert recipe is not None, "build-repro target not found"
+        body = recipe.group("body")
+        assert body.index("unset GIT_DIR") < body.index("git archive")
+        assert body.index("unset GIT_DIR") < body.index("git status --porcelain")
 
     def test_repro_compares_the_buildinfo_manifest(self) -> None:
         """The provenance record ships, so the second build must reproduce it.
