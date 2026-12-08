@@ -98,6 +98,10 @@ def conditional_fragments(
 _LEXICAL_VIEW_LOCAL = threading.local()
 
 
+_LEXICAL_BLANK_KINDS = frozenset({"comment", "string_literal", "char_literal"})
+_LEXICAL_SCAN_RE = re.compile(rb'["\']|/[/*]')
+
+
 def _lexical_view(raw: bytes, tree: Any) -> tuple[bytes, tuple[tuple[int, int, bytes], ...]]:
     """Blank comments, literals and directive lines selected from *tree*.
 
@@ -110,15 +114,20 @@ def _lexical_view(raw: bytes, tree: Any) -> tuple[bytes, tuple[tuple[int, int, b
     if cached is not None and cached[0] is tree and cached[1] == raw:
         return cached[2], cached[3]
     lexical = bytearray(raw)
-    pending = [tree.root_node]
-    while pending:
-        node = pending.pop()
-        if node.type in {"comment", "string_literal", "char_literal"}:
-            lexical[node.start_byte : node.end_byte] = raw[
-                node.start_byte : node.end_byte
-            ].translate(_MASK)
-        else:
-            pending.extend(node.named_children)
+    search = _LEXICAL_SCAN_RE.search
+    if search(raw) is not None:
+        pending = [tree.root_node]
+        pop = pending.pop
+        extend = pending.extend
+        blank_kinds = _LEXICAL_BLANK_KINDS
+        while pending:
+            node = pop()
+            if node.type in blank_kinds:
+                start_byte = node.start_byte
+                end_byte = node.end_byte
+                lexical[start_byte:end_byte] = raw[start_byte:end_byte].translate(_MASK)
+            elif search(raw, node.start_byte, node.end_byte) is not None:
+                extend(node.named_children)
 
     directives: list[tuple[int, int, bytes]] = []
     consumed = 0

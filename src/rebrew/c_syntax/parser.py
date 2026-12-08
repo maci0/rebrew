@@ -3025,11 +3025,12 @@ def _mask_cc(source: str) -> str:
     """Hide compiler extensions while retaining AST byte offsets in the original text."""
 
     def blank(text: str) -> str:
+        if text.isascii() and "\n" not in text and "\r" not in text:
+            return " " * len(text)
         raw = text.encode("utf-8", errors="surrogateescape")
         return _NON_NEWLINE_RE.sub(b" ", raw).decode("ascii")
 
-    if any(cc in source for cc in _CALLING_CONVENTIONS):
-        source = _CC_PATTERN.sub(lambda match: blank(match[0]), source)
+    source = _CC_PATTERN.sub(lambda match: blank(match[0]), source)
     return _replace_declspecs(source, blank)
 
 

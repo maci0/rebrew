@@ -5021,7 +5021,7 @@ def _child_pid(path: Path) -> int:
     deadline = time.monotonic() + WAIT_SECONDS
     while not path.is_file() or not path.read_text().strip():
         assert time.monotonic() < deadline, "the child command never started"
-        time.sleep(0.05)
+        time.sleep(0.005)
     return int(path.read_text())
 
 
@@ -5054,7 +5054,7 @@ def _stopped(pid: int, within: float) -> bool:
             return True
         if time.monotonic() >= deadline:
             return False
-        time.sleep(0.05)
+        time.sleep(0.005)
 
 
 def _kill_leftover(pid: int) -> None:
@@ -5831,7 +5831,7 @@ class TestOpDeadlines:
             deadline = time.monotonic() + 10
             while not pid_file.is_file() or not pid_file.read_text().strip():
                 assert time.monotonic() < deadline, "the escaped helper never started"
-                time.sleep(0.05)
+                time.sleep(0.005)
             raise subprocess.TimeoutExpired(process.args, timeout)
 
         monkeypatch.setattr(ops, "_communicate", time_out_after_the_helper_starts)

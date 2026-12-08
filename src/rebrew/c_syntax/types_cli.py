@@ -87,12 +87,11 @@ def check(
     from rebrew.c_syntax.type_metadata import check_types
     from rebrew.c_syntax.types import check_struct, parse_structs
     from rebrew.source.discovery import iter_sources
+    from rebrew.utils import read_source_text
 
     declared: dict[str, Any] = {}
     for src in iter_sources(cfg.reversed_dir, cfg):
         try:
-            from rebrew.utils import read_source_text
-
             text = read_source_text(src)[0]
         except OSError as exc:
             logging.getLogger(__name__).warning("skipping unreadable source %s: %s", src, exc)
