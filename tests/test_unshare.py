@@ -384,6 +384,22 @@ class TestHelperCacheProvenance:
         assert len(builds) == 2
         assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\npath=/fake/gcc\n")
 
+    def test_two_line_manifest_without_provenance_rebuilds(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import hashlib
+
+        flags = ["-I/usr/include/json-c -ljson-c"]
+        builds = self._fake_toolchain(monkeypatch, tmp_path, flags)
+        helper = unshare._helper(tmp_path)
+        manifest = helper.parent / "sha256"
+        digest = hashlib.sha256(b"runner-bytes").hexdigest()
+        # Pre-provenance 2-line form: must not short-circuit cc/epoch/pkg/path.
+        manifest.write_text(f"{digest}\nlegacy\n", encoding="utf-8")
+        assert unshare._helper(tmp_path) == helper
+        assert len(builds) == 2
+        assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\npath=/fake/gcc\n")
+
 
 class TestUnshareCacheIdentity:
     def test_oci_runtime_separates_container_cache_keys(

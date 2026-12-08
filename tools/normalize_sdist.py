@@ -239,6 +239,14 @@ def normalize_wheel(path: Path, epoch: int) -> None:
                 info.create_system = _ZIP_CREATE_UNIX
                 info.create_version = _ZIP_CREATE_VERSION
                 info.extract_version = _ZIP_CREATE_VERSION
+                # Fresh ZipInfo defaults these to 0/empty; assign explicitly
+                # so a builder-stamped value cannot ride through a stdlib
+                # default change (this normalizer decides the shipped bytes).
+                info.volume = 0
+                info.internal_attr = 0
+                info.flag_bits = 0
+                info.extra = b""
+                info.comment = b""
                 kind = stat.S_IFDIR if is_dir else stat.S_IFREG
                 # Same collapsing rule as the sdist: keep the executable
                 # bit an entry carried, drop every other mode bit that

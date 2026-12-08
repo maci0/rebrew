@@ -237,8 +237,10 @@ def _helper(root: Path) -> Path:
                 and recorded[4] == f"path={cc}"
             ):
                 return helper
-            if len(recorded) == 2:
-                return helper
+            # A 2-line manifest predates the provenance lines: it proves
+            # only the helper digest, not cc/epoch/pkg/path, so reuse
+            # would let a flags/toolchain change ride a stale helper.
+            # Fall through to rebuild (rewrites a full manifest).
         else:
             raise UnshareError(f"experimental helper failed its digest check; remove {directory}")
     # Reproducible helper build: honor SOURCE_DATE_EPOCH (gcc uses it for
