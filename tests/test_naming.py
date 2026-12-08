@@ -353,6 +353,44 @@ class TestNeighborFileSkipsHeaders:
         )
 
 
+class TestInsideAnnotatedVasLanes:
+    def test_numpy_lanes_match_scalar_on_random_spans(self) -> None:
+        """At/above the numpy threshold the lanes equal the scalar predicate.
+
+        ``inside_annotated_vas`` switches at >=4096 spans and >=1024 probes
+        to searchsorted over prefix-max ends; a lane drift there drops or
+        invents pseudo-functions in status/todo. Compared exactly against
+        the strict-interior scalar form on random overlapping, inverted
+        and duplicate spans, including probes on span boundaries.
+        """
+        import random
+
+        from rebrew.naming import inside_annotated_vas
+
+        rng = random.Random(3)
+        for n_spans in (4096, 5000):
+            existing: dict[int, dict[str, str]] = {}
+            for _ in range(n_spans):
+                va = rng.randint(0, 100_000)
+                existing[va] = {"size": str(rng.randint(-5, 5000))}
+            funcs = [SimpleNamespace(va=rng.randint(0, 100_000)) for _ in range(2000)]
+            funcs += [SimpleNamespace(va=v) for v in list(existing)[:50]]
+            # Endpoint probes: span end itself is outside, end-1 inside.
+            # A dedicated isolated span guarantees probe==end hits a lane
+            # whose prefix-max end is exactly that probe (random spans can
+            # nest an endpoint inside a wider span, hiding an off-by-one).
+            existing[900_000] = {"size": "100"}
+            funcs += [SimpleNamespace(va=900_100), SimpleNamespace(va=900_099)]
+            spans = [
+                (va, va + int(info["size"]))
+                for va, info in existing.items()
+                if info["size"].strip().isdecimal()
+            ]
+            probes = {f.va for f in funcs if f.va not in existing}
+            want = {p for p in probes if any(s < p < e for s, e in spans)}
+            assert inside_annotated_vas(funcs, existing) == want
+
+
 class TestUnmatchableStopsAtFunctionEnd:
     def test_next_functions_bytes_do_not_mark_this_one(self, monkeypatch) -> None:
         """`raw` is max(size, 8) bytes; scanning past `size` let the NEXT

@@ -2914,6 +2914,36 @@ class TestNativeTailAccounting:
         assert claims == [(0, 30), (35, 50), (60, 70)]
         assert unclaimed(20, 60, claims) == [(30, 35), (50, 60)]
 
+    def test_numpy_lanes_match_scalar_on_random_claims(self) -> None:
+        """At/above the numpy threshold ``merge_claimed`` equals the scalar merge.
+
+        ``merge_claimed`` switches at >=4096 claims to argsort plus
+        ``maximum.accumulate`` gap lanes; a drift there miscounts claimed
+        tail bytes in status accounting. Random overlapping, touching,
+        inverted and duplicate claims must agree exactly.
+        """
+        import random
+
+        from rebrew.status.collect import merge_claimed
+
+        def _scalar(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
+            spans = sorted(r for r in claimed if r[1] > r[0])
+            out: list[tuple[int, int]] = []
+            for start, end in spans:
+                if out and start <= out[-1][1]:
+                    out[-1] = (out[-1][0], max(out[-1][1], end))
+                else:
+                    out.append((start, end))
+            return out
+
+        rng = random.Random(4)
+        for n in (4096, 5000, 10000):
+            claimed = [
+                (s := rng.randint(0, 100_000), s + rng.randint(-5, 5000)) for _ in range(n)
+            ]
+            claimed += [(0, 10), (10, 20), (5, 5), (20, 15), (0, 10)]
+            assert merge_claimed(claimed) == _scalar(claimed)
+
     def test_claims_touching_the_span_are_not_inside_it(self) -> None:
         from rebrew.status.collect import merge_claimed, unclaimed
 
