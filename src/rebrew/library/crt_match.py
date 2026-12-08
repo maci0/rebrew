@@ -16,6 +16,7 @@ import logging
 import re
 import threading
 from dataclasses import dataclass
+from typing import override
 lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
@@ -200,6 +201,12 @@ class CrtIndex(list[CrtSourceEntry]):
                 self._raw.get((module_upper, binary_raw), ()),
                 self._norm.get((module_upper, binary_norm), ()),
             )
+
+    @override
+    def __add__(self, other: list[Any], /) -> CrtIndex:  # type: ignore[override]
+        if isinstance(other, list):
+            return CrtIndex([*self, *other])
+        return NotImplemented
 
 
 def build_crt_index(source_dir: Path, module: str) -> CrtIndex:

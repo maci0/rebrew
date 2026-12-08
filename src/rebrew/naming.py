@@ -316,6 +316,7 @@ def load_data(
         project_root=getattr(cfg, "root", None),
         inventory_only=True,
         function_entries=metadata,
+        include_evidence=False,
     ):
         rel_name = rel_display_path(cfile, src_dir)
         for entry in entries:
@@ -376,7 +377,7 @@ def load_data(
     from rebrew.function_providers import compiled_source_annotations
 
     floor = min_valid_va_for(cfg)
-    for entry in compiled_source_annotations(cfg, metadata=metadata):
+    for entry in compiled_source_annotations(cfg, metadata=metadata, include_evidence=False):
         if entry.va < floor:
             continue
         existing[entry.va] = {

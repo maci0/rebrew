@@ -263,6 +263,7 @@ def compiled_source_annotations(
     cfg: ProjectConfig,
     *,
     metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
+    include_evidence: bool = True,
 ) -> list[SourceBinding]:
     """Read target-scoped compiled identities independently of source-tree discovery.
 
@@ -302,7 +303,7 @@ def compiled_source_annotations(
             symbol=str(entry.get("symbol") or ""),
             kind=str(kind),
         )
-        apply_metadata_entry(annotation, entry)
+        apply_metadata_entry(annotation, entry, include_evidence=include_evidence)
         cache_key = (kind == "LIBRARY", stored)
         cached_rel = filepath_cache.get(cache_key)
         if cached_rel is not None:

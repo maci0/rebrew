@@ -1108,6 +1108,7 @@ def _function_annotations_from_metadata(
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     rows: list[tuple[str, int, dict[str, Any]]] | None = None,
     library_only: bool = False,
+    include_evidence: bool = True,
 ) -> list[SourceBinding]:
     """Function rows from ``rebrew-functions.toml`` whose ``file`` matches."""
     from rebrew.metadata.functions import apply_metadata_entry, load_metadata
@@ -1152,7 +1153,7 @@ def _function_annotations_from_metadata(
             name=str(entry.get("name", "")),
             filepath=rel,
         )
-        apply_metadata_entry(ann, entry)
+        apply_metadata_entry(ann, entry, include_evidence=include_evidence)
         if prototypes_needed:
             if anchored_prototypes is not None and ann.name in anchored_prototypes:
                 ann.prototype = anchored_prototypes[ann.name]
@@ -1283,6 +1284,7 @@ def iter_source_bindings(
     base_dir: Path | None = None,
     inventory_only: bool = False,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    include_evidence: bool = True,
 ) -> list[tuple[Path, list[SourceBinding]]]:
     """Load bindings from each source in *sources*, skipping failures.
 
@@ -1302,6 +1304,8 @@ def iter_source_bindings(
         inventory_only: Read stored identities without source prototypes or
             anchor validation. Parse sources absent from both stores.
         function_entries: Optional preloaded function store, keyed by module and VA.
+        include_evidence: When False, skip cloning nested provenance/evidence dicts
+            (``origins``, ``verification``, ``locals``, ``comments``, ``prove_constraints``).
     """
     from rebrew.metadata.functions import resolve_metadata_dir
     from rebrew.utils import posix_child
@@ -1361,6 +1365,7 @@ def iter_source_bindings(
                         project_root=project_root,
                         prototypes_needed=False,
                         rows=rows,
+                        include_evidence=include_evidence,
                     )
                     annos.extend(
                         _data_annotations_from_metadata(

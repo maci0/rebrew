@@ -109,6 +109,7 @@ def collect_target_sources(
             project_root=project_root,
             inventory_only=True,
             function_entries=function_entries,
+            include_evidence=False,
         )
     )
     for src in source_files:

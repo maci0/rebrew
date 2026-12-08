@@ -314,6 +314,7 @@ def build_graph(
         project_root=project_root,
         inventory_only=True,
         function_entries=function_entries,
+        include_evidence=False,
     ):
         fn_annos = [entry for entry in annos if not entry.is_data]
         if not fn_annos:

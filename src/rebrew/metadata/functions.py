@@ -1801,19 +1801,28 @@ def _copy_flat_or_clone(value: dict[Any, Any], *, deep_fallback: bool) -> dict[A
     return copy.deepcopy(value) if deep_fallback else clone_plain(value)
 
 
-def apply_metadata_entry(ann: SourceBinding, entry: dict[str, Any]) -> None:
+def apply_metadata_entry(
+    ann: SourceBinding,
+    entry: dict[str, Any],
+    *,
+    include_evidence: bool = True,
+) -> None:
     """Overlay one ``{field: value}`` metadata *entry* onto *ann* in place.
 
     Used by :func:`merge_into_binding` and the binding loaders, which can load
-    a store once and apply its rows to multiple definitions.
+    a store once and apply its rows to multiple definitions. Pass
+    ``include_evidence=False`` for inventory-only scans that do not read
+    ``origins``, ``verification``, ``locals``, ``comments``, or
+    ``prove_constraints``.
     """
-    origins = entry.get("origins")
-    if isinstance(origins, dict):
-        ann.origins = _copy_flat_or_clone(origins, deep_fallback=False)
+    if include_evidence:
+        origins = entry.get("origins")
+        if isinstance(origins, dict):
+            ann.origins = _copy_flat_or_clone(origins, deep_fallback=False)
 
-    verification = entry.get("verification")
-    if isinstance(verification, dict):
-        ann.verification = _copy_flat_or_clone(verification, deep_fallback=True)
+        verification = entry.get("verification")
+        if isinstance(verification, dict):
+            ann.verification = _copy_flat_or_clone(verification, deep_fallback=True)
 
     raw_size = entry.get("size")
     if raw_size is not None or "size" in entry:
@@ -1899,17 +1908,18 @@ def apply_metadata_entry(ann: SourceBinding, entry: dict[str, Any]) -> None:
         elif isinstance(raw_g, str):
             ann.globals_list = [g.strip() for g in raw_g.split(",") if g.strip()]
 
-    raw_locals = entry.get("locals")
-    if isinstance(raw_locals, dict):
-        ann.locals = {
-            k if type(k) is str else str(k): clone_plain(v) for k, v in raw_locals.items()
-        }
+    if include_evidence:
+        raw_locals = entry.get("locals")
+        if isinstance(raw_locals, dict):
+            ann.locals = {
+                k if type(k) is str else str(k): clone_plain(v) for k, v in raw_locals.items()
+            }
 
-    raw_comments = entry.get("comments")
-    if isinstance(raw_comments, dict):
-        ann.comments = {
-            k if type(k) is str else str(k): clone_plain(v) for k, v in raw_comments.items()
-        }
+        raw_comments = entry.get("comments")
+        if isinstance(raw_comments, dict):
+            ann.comments = {
+                k if type(k) is str else str(k): clone_plain(v) for k, v in raw_comments.items()
+            }
 
     src_val = entry.get("source")
     if src_val is not None or "source" in entry:
@@ -1923,9 +1933,10 @@ def apply_metadata_entry(ann: SourceBinding, entry: dict[str, Any]) -> None:
     if callers_val is not None or "callers" in entry:
         ann.callers = callers_val if type(callers_val) is str else str(callers_val)
 
-    raw_pc = entry.get("prove_constraints")
-    if isinstance(raw_pc, dict):
-        ann.prove_constraints = clone_plain(raw_pc)
+    if include_evidence:
+        raw_pc = entry.get("prove_constraints")
+        if isinstance(raw_pc, dict):
+            ann.prove_constraints = clone_plain(raw_pc)
 
     updated_by = entry.get("updated_by")
     if updated_by is not None or "updated_by" in entry:
