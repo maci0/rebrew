@@ -19,6 +19,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+import threading
 lazy import hashlib
 lazy import importlib
 lazy import importlib.util
@@ -313,11 +314,15 @@ def rich_header_hash(path: str | Path) -> str | None:
 
 _NP_BINCOUNT_CHECKED = False
 _NP_MOD: Any = None
+#: Guards the (_NP_BINCOUNT_CHECKED, _NP_MOD) pair: publishing the flag
+#: before the module leaves a peer on the pure-Python path for the process
+#: life (a failed import under one thread would freeze it for all), so the
+#: probe and both assignments are one section.
+_NP_PROBE_LOCK = threading.Lock()
 
 
 def _shannon_entropy(data: bytes) -> float:
     """Shannon entropy of *data* in bits per byte (0.0 for empty input)."""
-    global _NP_BINCOUNT_CHECKED, _NP_MOD
     total = len(data)
     if not total:
         return 0.0
@@ -326,14 +331,16 @@ def _shannon_entropy(data: bytes) -> float:
         for byte in data:
             counts[byte] += 1
     else:
-        if not _NP_BINCOUNT_CHECKED:
-            _NP_BINCOUNT_CHECKED = True
-            try:
-                import numpy as np
+        global _NP_BINCOUNT_CHECKED, _NP_MOD
+        with _NP_PROBE_LOCK:
+            if not _NP_BINCOUNT_CHECKED:
+                try:
+                    import numpy as np
 
-                _NP_MOD = np
-            except ImportError:
-                _NP_MOD = None
+                    _NP_MOD = np
+                except ImportError:
+                    _NP_MOD = None
+                _NP_BINCOUNT_CHECKED = True
         if _NP_MOD is not None:
             counts = _NP_MOD.bincount(_NP_MOD.frombuffer(data, dtype=_NP_MOD.uint8), minlength=256)
             nonzero = counts[counts > 0]

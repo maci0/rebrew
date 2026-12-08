@@ -1000,12 +1000,18 @@ class _SimilarityChecker:
     file agree on the body read.
     """
 
-    __slots__ = ("_bodies", "_cfg", "_compiler_hash", "_defines", "_overrides")
+    __slots__ = ("_bodies", "_cfg", "_compiler_hash", "_defines", "_lock", "_overrides")
 
     def __init__(self, cfg: Any) -> None:
         self._cfg = cfg
         self._compiler_hash: str | None = None
         self._defines: str | None = None
+        # One checker may be shared by pool workers (status/coverage scans):
+        # the lazy cfg constants and the two memos are check-then-act
+        # sequences, so each fill is under this lock.  Fill work (hash,
+        # stat/read, override resolve) runs inside it once per key; repeats
+        # are dict hits.
+        self._lock = threading.Lock()
         # resolved source path spelling -> (bytes, digest) or None (unreadable),
         # the order _source_body returns.
         self._bodies: dict[str, tuple[bytes, str] | None] = {}
@@ -1017,34 +1023,37 @@ class _SimilarityChecker:
 
     def _compiler_current(self, evidence: dict[str, Any]) -> bool:
         try:
-            if self._compiler_hash is None:
-                self._compiler_hash = compiler_config_hash(self._cfg)
-            if self._compiler_hash != evidence["compiler_hash"]:
-                return False
-            if self._defines is None:
-                self._defines = defines_fingerprint(getattr(self._cfg, "defines", None))
-            return self._defines == evidence.get("defines")
+            with self._lock:
+                if self._compiler_hash is None:
+                    self._compiler_hash = compiler_config_hash(self._cfg)
+                compiler_hash = self._compiler_hash
+                if compiler_hash != evidence["compiler_hash"]:
+                    return False
+                if self._defines is None:
+                    self._defines = defines_fingerprint(getattr(self._cfg, "defines", None))
+                return self._defines == evidence.get("defines")
         except OSError, AttributeError, TypeError, ValueError:
             return False
 
     def _body(self, source: Path) -> tuple[bytes, str] | None:
         key = str(source)
-        if key in self._bodies:
-            return self._bodies[key]
-        result: tuple[bytes, str] | None
-        try:
-            st = source.stat()
-            result = _source_body(
-                str(resolved_path(source)),
-                st.st_mtime_ns,
-                st.st_size,
-                st.st_ino,
-                st.st_ctime_ns,
-            )
-        except OSError:
-            result = None
-        self._bodies[key] = result
-        return result
+        with self._lock:
+            if key in self._bodies:
+                return self._bodies[key]
+            result: tuple[bytes, str] | None
+            try:
+                st = source.stat()
+                result = _source_body(
+                    str(resolved_path(source)),
+                    st.st_mtime_ns,
+                    st.st_size,
+                    st.st_ino,
+                    st.st_ctime_ns,
+                )
+            except OSError:
+                result = None
+            self._bodies[key] = result
+            return result
 
     def __call__(self, entry: dict[str, Any]) -> float | None:
         """Return the row's similarity only while its inputs are current."""
@@ -1079,16 +1088,17 @@ class _SimilarityChecker:
             str(entry.get("cflags", "")),
             str(evidence.get("module", "")),
         )
-        resolved = self._overrides.get(override_key)
-        if resolved is None:
-            resolved = resolve_compile_overrides_cached(
-                cfg,
-                source.parent,
-                entry.get("toolchain", ""),
-                entry.get("cflags", ""),
-                evidence.get("module", ""),
-            )
-            self._overrides[override_key] = resolved
+        with self._lock:
+            resolved = self._overrides.get(override_key)
+            if resolved is None:
+                resolved = resolve_compile_overrides_cached(
+                    cfg,
+                    source.parent,
+                    entry.get("toolchain", ""),
+                    entry.get("cflags", ""),
+                    evidence.get("module", ""),
+                )
+                self._overrides[override_key] = resolved
         toolchain, cflags = resolved
         if (toolchain or DEFAULT_TOOLCHAIN) != evidence.get("toolchain") or cflags != evidence.get(
             "cflags"

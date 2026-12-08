@@ -1,6 +1,6 @@
 """Optional whole-image angr analysis in Rebrew's linked address space."""
 
-from functools import cached_property
+import threading
 from typing import TYPE_CHECKING, Any
 lazy import importlib.util
 lazy import logging
@@ -57,14 +57,28 @@ class AngrImage:
             raise AngrAnalysisError(f"angr could not load {binary.name}: {exc}") from exc
         obj = self.project.loader.main_object
         self._delta = int(obj.mapped_base - obj.linked_base)
+        self._cfg: Any = None
+        self._cfg_lock = threading.Lock()
 
-    @cached_property
+    @property
     def cfg(self) -> Any:
-        """Recover the main image's normalized control-flow graph and data references."""
-        try:
-            return self.project.analyses.CFGFast(normalize=True, data_references=True)
-        except Exception as exc:
-            raise AngrAnalysisError(f"angr CFG recovery failed: {exc}") from exc
+        """Recover the main image's normalized control-flow graph and data references.
+
+        Guarded lazy fill: a bare ``cached_property`` computes once per
+        thread racing first access (each thread runs ``CFGFast`` and
+        publishes its own graph), so concurrent readers on one image
+        duplicate the whole CFG recovery and can observe two graphs.
+        """
+        if self._cfg is None:
+            with self._cfg_lock:
+                if self._cfg is None:
+                    try:
+                        self._cfg = self.project.analyses.CFGFast(
+                            normalize=True, data_references=True
+                        )
+                    except Exception as exc:
+                        raise AngrAnalysisError(f"angr CFG recovery failed: {exc}") from exc
+        return self._cfg
 
     def mapped(self, va: int) -> int:
         """Translate a linked VA to angr's mapped VA."""

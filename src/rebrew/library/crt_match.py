@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from dataclasses import dataclass
 lazy import unicodedata
 lazy from pathlib import Path
@@ -174,25 +175,31 @@ class CrtIndex(list[CrtSourceEntry]):
         self._raw: dict[tuple[str, str], tuple[CrtSourceEntry, ...]] | None = None
         self._norm: dict[tuple[str, str], tuple[CrtSourceEntry, ...]] | None = None
         self._built_for = -1
+        # Guards the (_raw, _norm, _built_for) triple: publishing _raw
+        # before _norm / _built_for let a peer answer from a torn pair
+        # (new raw with stale norm, or a stale length).  Build and read
+        # are one section; appends after a build still rebuild below.
+        self._hits_lock = threading.Lock()
 
     def hits(
         self, module_upper: str, binary_raw: str, binary_norm: str
     ) -> tuple[tuple[CrtSourceEntry, ...], tuple[CrtSourceEntry, ...]]:
         """Entries of *module_upper* whose raw or normalized name matches."""
-        if self._raw is None or self._built_for != len(self):
-            raw: dict[tuple[str, str], list[CrtSourceEntry]] = {}
-            norm: dict[tuple[str, str], list[CrtSourceEntry]] = {}
-            for entry in self:
-                raw.setdefault((entry.module_upper, entry.name_raw), []).append(entry)
-                norm.setdefault((entry.module_upper, entry.name_norm), []).append(entry)
-            self._raw = {key: tuple(items) for key, items in raw.items()}
-            self._norm = {key: tuple(items) for key, items in norm.items()}
-            self._built_for = len(self)
-        assert self._norm is not None
-        return (
-            self._raw.get((module_upper, binary_raw), ()),
-            self._norm.get((module_upper, binary_norm), ()),
-        )
+        with self._hits_lock:
+            if self._raw is None or self._built_for != len(self):
+                raw: dict[tuple[str, str], list[CrtSourceEntry]] = {}
+                norm: dict[tuple[str, str], list[CrtSourceEntry]] = {}
+                for entry in self:
+                    raw.setdefault((entry.module_upper, entry.name_raw), []).append(entry)
+                    norm.setdefault((entry.module_upper, entry.name_norm), []).append(entry)
+                self._raw = {key: tuple(items) for key, items in raw.items()}
+                self._norm = {key: tuple(items) for key, items in norm.items()}
+                self._built_for = len(self)
+            assert self._norm is not None and self._raw is not None
+            return (
+                self._raw.get((module_upper, binary_raw), ()),
+                self._norm.get((module_upper, binary_norm), ()),
+            )
 
 
 def build_crt_index(source_dir: Path, module: str) -> CrtIndex:
