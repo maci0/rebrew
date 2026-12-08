@@ -1772,6 +1772,14 @@ class TestCiPins:
         # BUILD_INPUTS) but the doc loop above names only LICENSE; an edit
         # there changes the wheel/sdist bytes exactly as a LICENSE edit does.
         assert "LICENSE.containerd" in build_inputs
+        # The CI workflow and pre-commit config pin the toolchain (uv/Rust/
+        # biome/bun) and hook env that build the artifacts, and
+        # rust-toolchain.toml pins the Rust channel `make setup` builds
+        # python-flirt with; an edit there changes what CI verifies
+        # although no shipped byte moves, so a stale buildinfo would let
+        # `sdist-check` re-verify previous artifacts under the new pins.
+        for pin in (".github/workflows/ci.yml", ".pre-commit-config.yaml", "rust-toolchain.toml"):
+            assert pin in build_inputs, f"{pin} pins the build but is not a build input"
 
     def test_buildinfo_rule_rebuilds_on_a_source_add_or_delete(self) -> None:
         """`BUILD_INPUTS` alone cannot see a file appearing or disappearing.
