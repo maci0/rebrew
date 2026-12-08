@@ -172,11 +172,11 @@ def _yaml_steps(doc: dict[object, object], path: Path) -> list[object]:
         return list(steps)
     jobs = doc.get("jobs")
     if isinstance(jobs, dict):
-        steps: list[object] = []
-        for steps_value in jobs.values():
-            if isinstance(steps_value, dict) and isinstance(steps_value.get("steps"), list):
-                steps.extend(steps_value["steps"])
-        return steps
+        job_steps: list[object] = []
+        for job in jobs.values():
+            if isinstance(job, dict) and isinstance(job.get("steps"), list):
+                job_steps.extend(job["steps"])
+        return job_steps
     raise ValueError(f"{path}: neither runs.steps nor jobs.*.steps (not a workflow/action?)")
 
 

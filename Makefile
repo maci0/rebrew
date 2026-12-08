@@ -53,7 +53,10 @@ RESEMBL_SHA ?= 453916018b58fd417a0ea89132c23376d389d9e3
 # Overridable (like RESEMBL_REF/SHA) so a checkout in another layout -- e.g.
 # a worktree whose sibling already exists at a shared path -- can point at
 # it without re-cloning; a relative override resolves against CURDIR.
+# pyproject pins ../resembl, so ensure-resembl links a non-sibling override
+# there before any locked sync resolves the wrong path (see ensure-resembl).
 RESEMBL_DIR ?= $(abspath $(CURDIR)/../resembl)
+RESEMBL_LINK := $(abspath $(CURDIR)/../resembl)
 # Match the CI uv pin so local sync/audit behavior tracks CI.
 UV_VERSION ?= 0.13.10
 # Match the CI bun pin (tools/ci_install_bun.sh). Bun or
@@ -257,7 +260,7 @@ help:
 		'     Bash, GNU patch (vendor tests), cc, pkg-config, json-c headers (native runner tests), and clang (multi-arch fixtures).' \
 		'     Rust (cargo + rustc, make rust) only where python-flirt builds from its sdist: non-wheel hosts. glibc 2.28+ Linux x86_64/aarch64 installs the prebuilt wheel.' \
 		'     Optional, install only for the gate that needs them: shellcheck/yamllint (pre-commit hooks), clang-format/clang-tidy/gcc (make check, shipped-C gates in make all), Biome (make biome), Nu/vnu (make vnu) — each prints its export PATH= line.' \
-		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl (or make clone-resembl; another layout: make setup RESEMBL_DIR=<path>)' \
+		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl (or make clone-resembl; another layout: RESEMBL_DIR=<path> links it to ../resembl, since pyproject pins that path)' \
 		'     git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git ../resembl' \
 		'     setup fails unless that checkout HEAD is $(RESEMBL_SHA) (CI resembl-sha)' \
 		'  3. make setup && make test-one T=tests/test_annotation_roundtrip.py  # day-to-day loop; bare uv sync/run work without ../resembl (default groups only) — use make setup for the full gate' \
@@ -310,6 +313,20 @@ ensure-resembl: ensure-uv
 	  echo "  git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git $(RESEMBL_DIR)"; \
 	  exit 1; \
 	fi; \
+	bridge_link=0; \
+	if [ "$(RESEMBL_DIR)" != "$(RESEMBL_LINK)" ]; then \
+	  dir_real=$$(readlink -f "$(RESEMBL_DIR)" 2>/dev/null || echo "$(RESEMBL_DIR)"); \
+	  if [ -e "$(RESEMBL_LINK)" ] || [ -L "$(RESEMBL_LINK)" ]; then \
+	    link_real=$$(readlink -f "$(RESEMBL_LINK)" 2>/dev/null || echo "$(RESEMBL_LINK)"); \
+	    if [ "$$link_real" != "$$dir_real" ]; then \
+	      echo "ERROR: RESEMBL_DIR=$(RESEMBL_DIR) conflicts with existing $(RESEMBL_LINK)"; \
+	      echo "pyproject.toml [tool.uv.sources] resolves ../resembl regardless of RESEMBL_DIR, so a locked sync would read the wrong checkout. Point RESEMBL_DIR at $(RESEMBL_LINK), or replace that checkout/link with this one, then re-run."; \
+	      exit 1; \
+	    fi; \
+	  else \
+	    bridge_link=1; \
+	  fi; \
+	fi; \
 	resembl_ver=$$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$(RESEMBL_DIR)/pyproject.toml" | head -n 1); \
 	want="$(RESEMBL_REF)"; want=$${want#v}; \
 	if [ -z "$$resembl_ver" ] || [ "$$resembl_ver" != "$$want" ]; then \
@@ -333,6 +350,17 @@ ensure-resembl: ensure-uv
 	else \
 	  echo "WARNING: $(RESEMBL_DIR) is not a git checkout; RESEMBL_SHA=$(RESEMBL_SHA) was not verified."; \
 	  echo "CI refuses a $(RESEMBL_REF) tag that does not resolve to that commit."; \
+	fi; \
+	if [ "$$bridge_link" = "1" ]; then \
+	  link_dir=$$(dirname "$(RESEMBL_LINK)"); \
+	  mkdir -p "$$link_dir"; \
+	  if ! ln -s "$(RESEMBL_DIR)" "$(RESEMBL_LINK)" 2>/dev/null; then \
+	    echo "ERROR: cannot link RESEMBL_DIR=$(RESEMBL_DIR) to pinned sibling $(RESEMBL_LINK)"; \
+	    echo "pyproject.toml [tool.uv.sources] resolves ../resembl only. Clone the pin there instead:"; \
+	    echo "  git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git $(RESEMBL_LINK)"; \
+	    exit 1; \
+	  fi; \
+	  echo "Linked RESEMBL_DIR $(RESEMBL_DIR) -> $(RESEMBL_LINK) (pyproject source pin)"; \
 	fi
 
 # Soft counterpart of ensure-resembl for default-group targets: those

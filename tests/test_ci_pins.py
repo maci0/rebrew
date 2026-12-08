@@ -222,6 +222,14 @@ class TestCiPins:
         assert "rev-parse HEAD" in recipe
         assert "RESEMBL_SHA" in recipe
         assert "RESEMBL_SHA" in (ROOT / "tools" / "ci_clone_resembl.sh").read_text(encoding="utf-8")
+        # RESEMBL_DIR override must bridge to the pyproject-pinned sibling:
+        # uv resolves ../resembl regardless of the Makefile variable, so
+        # validating RESEMBL_DIR without linking it let `make setup
+        # RESEMBL_DIR=<path>` pass ensure-resembl then fail inside uv.
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        assert "RESEMBL_LINK := $(abspath $(CURDIR)/../resembl)" in makefile
+        assert 'ln -s "$(RESEMBL_DIR)" "$(RESEMBL_LINK)"' in recipe
+        assert "conflicts with existing" in recipe
         for path in (CI_YML, SYNC_YML):
             assert "RESEMBL_REF" not in _workflow_env(path), (
                 f"{path.name}: resembl is pinned in {UV_ENV_ACTION.name}; a workflow copy drifts"

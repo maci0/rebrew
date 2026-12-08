@@ -1172,7 +1172,8 @@ def fetch_angr(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
     try:
         image = AngrImage(binary)
         addr = image.mapped(va)
-        if not image.project.loader.main_object.contains_addr(addr):
+        main_object: Any = image.project.loader.main_object
+        if not main_object.contains_addr(addr):
             return None
         cfg = image.cfg
         function = cfg.kb.functions.get(addr)
