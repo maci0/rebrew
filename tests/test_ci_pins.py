@@ -4365,9 +4365,13 @@ unshare() {
         position of an ``env`` chain or assignment list, or inside
         hyperfine's quoted command).
         Bench and pytest runners refuse ``-O`` fail-closed, so their
-        lines need no pin; prose mentions of ``perf stat`` naming no
-        command are not recipes, and prose about holding time is not a
-        ``time`` recipe (only command-position ``time`` counts). An
+        lines need no pin; prose ``perf stat`` naming no command and no
+        timed table (``counted retired instructions``) is not a recipe,
+        and prose about holding time is not a ``time`` recipe (only
+        command-position ``time`` counts). A fragment naming its timed
+        command (``on `rebrew status```) or a timed table (``-r 15``
+        beside ``same host:``) is a recipe and needs the pin on the
+        fragment line. An
         ``export ... PYTHONOPTIMIZE=0`` above a loop counts for the
         loop body only until a later ``export ... PYTHONOPTIMIZE=[12]``
         assignment replaces it. Packaged skills join the scanned
@@ -4396,8 +4400,10 @@ unshare() {
         )
         # Silent-mix recipes: a timed/profiled command whose figure a
         # gate or record takes, with no fail-closed runner in between.
-        # ``perf stat``/``perf record`` name their command after ``--``
-        # or as the first operand (``perf stat -e ... <cmd>``);
+        # ``perf stat``/``perf record`` name their command after ``--``,
+        # as the first operand (``perf stat -e ... <cmd>``), or in prose
+        # (``perf stat -e ...`` on ``rebrew status``; a ``perf stat -r N``
+        # fragment whose table names the commands it timed);
         # hyperfine carries it as a quoted argument; cProfile is the
         # ``-m cProfile`` module invocation. A backslash-continued
         # recipe pins mode on its first line, so the check joins
@@ -4407,6 +4413,8 @@ unshare() {
             r"perf\s+(?:stat|record)\b[^`]*?"
             r"(?:--\s*|(?<=\s)(?:-\S+\s+)*?(?:taskset\s+(?:-\S+\s+)*\S+\s+)?"
             r"(?:\S*/(?:python3?|pytest|rebrew)\b|rebrew\b|python3?\b))"
+            r"|`?perf\s+(?:stat|record)\b[^\n]*?\bon\s+`?rebrew\b"
+            r"|`?perf\s+(?:stat|record)\s+-[A-Za-z]*r\s+\d+`?[^\n]*,\s*same\s+host:"
             r"|\bhyperfine\b[^`]*?(?:rebrew|python)"
             r"|-m\s+cProfile\b"
             # Shell ``time`` timing a python/pytest/rebrew command, and

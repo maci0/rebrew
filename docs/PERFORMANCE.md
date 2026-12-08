@@ -1889,7 +1889,7 @@ UV_OFFLINE=1 PIP_NO_INDEX=1 strace -f -s 1000 -e trace=execve -o "$trace" \
 
 guild-rebrew has 2,631 compiled sources and a replicated SQLite metadata store
 whose functions document is 25 MB (803,420 lines, about 36,000 records).
-`perf stat -e instructions:u` on `rebrew status`. "Warm" is the second of two
+`PYTHONOPTIMIZE=0 perf stat -e instructions:u` on `rebrew status`. "Warm" is the second of two
 runs. "Cold" bypasses the parsed-document cache (`document._read_doc_cache`
 and `_write_doc_cache` stubbed), as the first command after a metadata edit
 pays. Output was byte-identical at every step.
@@ -1938,7 +1938,7 @@ modules (about half of startup under cProfile), and typer converted the whole
 command tree to click (another quarter). `main()` now mounts only the invoked
 built-in when argv names one after root options alone, and
 `rebrew.app.builtins` builds each domain sub-app on first access. Base
-`22e0bd7b` against the candidate, `perf stat -r 15`, same host:
+`22e0bd7b` against the candidate, `PYTHONOPTIMIZE=0 perf stat -r 15`, same host:
 
 | command | instructions | CPU (task-clock) |
 |---|---|---|
