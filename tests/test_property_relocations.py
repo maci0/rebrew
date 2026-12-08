@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from fuzz_harness import apply_mutations
 from hypothesis import event, given, settings
 from hypothesis import strategies as st
 
@@ -30,21 +31,7 @@ _SETTINGS = settings(max_examples=150, deadline=None)
 @st.composite
 def _mutated(draw: st.DrawFn, seed: bytes) -> bytes:
     """The fixture with drawn byte patches and an optional truncation."""
-    data = bytearray(seed)
-    span = min(0x800, len(data))
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
-            ),
-            max_size=10,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return bytes(data)
+    return apply_mutations(draw, seed, span_limit=0x800)
 
 
 def _spans_or_refuse(blob: bytes, suffix: str) -> list[tuple[int, int]] | None:

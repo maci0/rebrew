@@ -14,7 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fuzz_harness import load_run_one_input
+from fuzz_harness import load_run_one_input, mutated_seed
 from fuzz_seeds import run_seed_corpus
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -56,22 +56,7 @@ def _token_sources(draw: st.DrawFn) -> bytes:
 @st.composite
 def _mutated_seeds(draw: st.DrawFn) -> bytes:
     """A committed seed with drawn byte patches and an optional truncation."""
-    seed = draw(st.sampled_from(_SEEDS)).read_bytes()
-    data = bytearray(seed)
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=len(data) - 1),
-                st.binary(min_size=1, max_size=4),
-            ),
-            max_size=10,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return bytes(data)
+    return mutated_seed(draw, _SEEDS)
 
 
 @settings(max_examples=100, deadline=None)

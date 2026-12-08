@@ -14,12 +14,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fuzz_harness import load_run_one_input
+from fuzz_harness import load_run_one_input, mutated_seed, on_disk_rich
 from fuzz_seeds import run_seed_corpus
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
-
-from rebrew.binary.fingerprints import rich_header_bytes_from_parts
 
 if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
     from fuzz_rich_header import run_one_input as _run_one_input
@@ -38,17 +36,6 @@ _entry = st.tuples(st.integers(min_value=0, max_value=_UINT32), st.integers(0, _
 _entries = st.lists(_entry, max_size=6)
 
 
-def _on_disk_rich(key: int, entries: list[tuple[int, int]]) -> bytes:
-    """A Rich header as the linker writes it: ``DanS`` and the padding XORed
-    with *key* as well (the canonical encoder leaves them as zero bytes)."""
-    canonical = rich_header_bytes_from_parts(key, entries)
-    head = b"".join(
-        (int.from_bytes(canonical[i : i + 4], "little") ^ key).to_bytes(4, "little")
-        for i in range(0, 4 + _PADDING_BYTES, 4)
-    )
-    return head + canonical[4 + _PADDING_BYTES :]
-
-
 @st.composite
 def _stub(draw: st.DrawFn) -> bytes:
     """A DOS stub: arbitrary bytes, or one carrying a plausible Rich header
@@ -59,28 +46,13 @@ def _stub(draw: st.DrawFn) -> bytes:
         return prefix + draw(st.binary(max_size=128))
     if choice == 1:
         return prefix + _DANS + draw(st.binary(max_size=64))
-    return prefix + _on_disk_rich(draw(_key), draw(_entries))
+    return prefix + on_disk_rich(draw(_key), draw(_entries), padding_bytes=_PADDING_BYTES)
 
 
 @st.composite
 def _mutated_seeds(draw: st.DrawFn) -> bytes:
     """A committed seed with drawn byte patches and optional truncation."""
-    seed = draw(st.sampled_from(_SEEDS)).read_bytes()
-    data = bytearray(seed)
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=len(data) - 1),
-                st.binary(min_size=1, max_size=4),
-            ),
-            max_size=10,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return bytes(data)
+    return mutated_seed(draw, _SEEDS)
 
 
 @settings(max_examples=100, deadline=None)
@@ -106,7 +78,7 @@ def test_encoded_headers_round_trip(key: int, entries: list[tuple[int, int]]) ->
     # declines: it only reports a Rich header that carries at least one
     # comp_id/count pair.
     assume(entries)
-    blob = _on_disk_rich(key, entries)
+    blob = on_disk_rich(key, entries, padding_bytes=_PADDING_BYTES)
     # A pair whose XORed bytes spell the marker makes the decoder's forward
     # search land inside the entry list, which is a decoder limitation, not
     # the round trip under test.

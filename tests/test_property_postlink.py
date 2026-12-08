@@ -32,6 +32,7 @@ from pathlib import Path
 lazy from collections.abc import Callable
 
 import pytest
+from fuzz_harness import apply_mutations
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from memory_cap import address_space_cap
@@ -268,20 +269,7 @@ _MUTATE_SPAN = 0x800
 @st.composite
 def _mutated_pe(draw: st.DrawFn) -> bytes:
     """The seed PE with drawn byte patches and an optional truncation."""
-    data = bytearray(_SEED_PE)
-    span = min(_MUTATE_SPAN, len(data))
-    for offset, chunk in draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
-            ),
-            max_size=10,
-        )
-    ):
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return bytes(data)
+    return apply_mutations(draw, _SEED_PE, span_limit=_MUTATE_SPAN)
 
 
 def _forged_header_examples(test: Callable[..., None]) -> Callable[..., None]:

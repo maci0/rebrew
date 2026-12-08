@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fuzz_harness import load_run_one_input
+from fuzz_harness import apply_mutations, load_run_one_input
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -36,21 +36,7 @@ _MUTATE_SPAN = 1024
 
 def _mutated(seed: bytes, draw: st.DrawFn) -> bytes:
     """*seed* with drawn byte patches and an optional truncation."""
-    data = bytearray(seed)
-    span = min(_MUTATE_SPAN, len(data)) or 1
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
-            ),
-            max_size=10,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return bytes(data)
+    return apply_mutations(draw, seed, span_limit=_MUTATE_SPAN, floor_one=True)
 
 
 @st.composite

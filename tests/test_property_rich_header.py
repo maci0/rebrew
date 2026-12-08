@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import struct
 
+from fuzz_harness import on_disk_rich
 from hypothesis import assume, event, given, settings
 from hypothesis import strategies as st
 
@@ -35,17 +36,6 @@ _entry = st.tuples(st.integers(min_value=0, max_value=_UINT32), st.integers(0, _
 _entries = st.lists(_entry, max_size=6)
 
 
-def _on_disk_rich(key: int, entries: list[tuple[int, int]]) -> bytes:
-    """A Rich header as the linker writes it: ``DanS`` and the padding XORed
-    with *key* as well (the canonical encoder leaves them as zero bytes)."""
-    canonical = rich_header_bytes_from_parts(key, entries)
-    head = b"".join(
-        (int.from_bytes(canonical[i : i + 4], "little") ^ key).to_bytes(4, "little")
-        for i in range(0, 4 + _PADDING_BYTES, 4)
-    )
-    return head + canonical[4 + _PADDING_BYTES :]
-
-
 @st.composite
 def _stub(draw: st.DrawFn) -> bytes:
     """A DOS stub: arbitrary bytes, or one carrying a plausible Rich header
@@ -56,7 +46,7 @@ def _stub(draw: st.DrawFn) -> bytes:
         return prefix + draw(st.binary(max_size=128))
     if choice == 1:
         return prefix + _DANS + draw(st.binary(max_size=64))
-    return prefix + _on_disk_rich(draw(_key), draw(_entries))
+    return prefix + on_disk_rich(draw(_key), draw(_entries), padding_bytes=_PADDING_BYTES)
 
 
 @settings(max_examples=200, deadline=None)
@@ -66,7 +56,7 @@ def test_encoded_header_decodes_back_to_its_parts(key: int, entries: list[tuple[
     # declines: it only reports a Rich header that carries at least one
     # comp_id/count pair.
     assume(entries)
-    blob = _on_disk_rich(key, entries)
+    blob = on_disk_rich(key, entries, padding_bytes=_PADDING_BYTES)
     # A pair whose XORed bytes spell the marker makes the decoder's forward
     # search land inside the entry list, which is a decoder limitation, not
     # the round trip under test.  The entry list ends 8 bytes before the end
@@ -94,7 +84,7 @@ def test_decoder_declines_or_returns_re_encodable_parts(noise: bytes, stub: byte
         assert len(entries) <= len(blob) // 8
         # Re-encoding the decoded parts and decoding again is a fixed point:
         # a second pass cannot disagree with the first about what it read.
-        rebuilt = _on_disk_rich(key, entries)
+        rebuilt = on_disk_rich(key, entries, padding_bytes=_PADDING_BYTES)
         again = _rich_header_parts_from_dos_stub(rebuilt)
         if _MARKER not in rebuilt[4 + _PADDING_BYTES : -8]:
             assert again == (key, entries)

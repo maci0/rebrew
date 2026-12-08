@@ -15,6 +15,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from fuzz_harness import balanced_parens
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -101,18 +102,6 @@ def _c_source(draw: st.DrawFn) -> bytes:
     return ("\n".join(chunks) + "\n").encode("utf-8", "surrogateescape")
 
 
-def _balanced_parens(text: str) -> bool:
-    depth = 0
-    for ch in text:
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth < 0:
-                return False
-    return depth == 0
-
-
 def _write(tmp: str, data: bytes) -> Path:
     path = Path(tmp) / "fuzz.c"
     path.write_bytes(data)
@@ -143,7 +132,7 @@ def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:
             assert not sig.startswith((" ", "\t")), sig
             # A definition always keeps its parameter list after the body is
             # cut off, and the parens must balance for Ghidra to parse it.
-            assert _balanced_parens(sig), sig
+            assert balanced_parens(sig), sig
             assert sig.endswith(")"), sig
             # An inline function-pointer parameter is rewritten to ``void *``.
             assert "(*" not in sig, sig
@@ -165,7 +154,7 @@ def test_struct_extraction_yields_balanced_bodies(data: bytes) -> None:
         structs = list(extract_structs_from_file(path))
         for text in structs:
             assert "{" in text and "}" in text, text
-            assert _balanced_parens(text), text
+            assert balanced_parens(text), text
             assert text.count("{") == text.count("}"), text
             assert "\x00" not in text
         # The all-typedefs mode is a superset: it also yields standalone

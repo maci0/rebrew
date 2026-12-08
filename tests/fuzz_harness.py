@@ -47,6 +47,71 @@ def run_main(test_one_input: Callable[[bytes], None]) -> None:
     _atheris.Fuzz()
 
 
+def apply_mutations(
+    draw: Any, seed: bytes, *, span_limit: int | None, max_patches: int = 10, floor_one: bool = False
+) -> bytes:
+    """*seed* with drawn byte patches in the span and optional truncation."""
+    from hypothesis import strategies as st
+
+    data = bytearray(seed)
+    span = len(data) if span_limit is None else min(span_limit, len(data))
+    if span == 0 and floor_one:
+        span = 1
+    patches = draw(
+        st.lists(
+            st.tuples(
+                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
+            ),
+            max_size=max_patches,
+        )
+    )
+    for offset, chunk in patches:
+        data[offset : offset + len(chunk)] = chunk
+    if draw(st.booleans()):
+        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
+    return bytes(data)
+
+
+def mutated_seed(
+    draw: Any,
+    seeds: Any,
+    *,
+    span_limit: int | None = None,
+    empty_span_fallback: bool = False,
+) -> bytes:
+    """Drawn seed (Path or bytes) with drawn patches/truncation applied."""
+    from hypothesis import strategies as st
+
+    seed = draw(st.sampled_from(seeds))
+    raw = seed.read_bytes() if hasattr(seed, "read_bytes") else seed
+    return apply_mutations(draw, raw, span_limit=span_limit, floor_one=empty_span_fallback)
+
+
+def balanced_parens(text: str) -> bool:
+    """True when *text*'s parentheses never dip below zero and end balanced."""
+    depth = 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
+
+def on_disk_rich(key: int, entries: list[tuple[int, int]], *, padding_bytes: int = 12) -> bytes:
+    """A Rich header as the linker writes it: ``DanS`` and padding XORed with *key*."""
+    from rebrew.binary.fingerprints import rich_header_bytes_from_parts
+
+    canonical = rich_header_bytes_from_parts(key, entries)
+    head = b"".join(
+        (int.from_bytes(canonical[i : i + 4], "little") ^ key).to_bytes(4, "little")
+        for i in range(0, 4 + padding_bytes, 4)
+    )
+    return head + canonical[4 + padding_bytes :]
+
+
 def load_harness(stem: str) -> Any:
     """Load ``tests/<stem>.py`` by file location; return its module.
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fuzz_harness import load_run_one_input
+from fuzz_harness import load_run_one_input, mutated_seed
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -34,22 +34,8 @@ _MUTATE_SPAN = 1024
 @st.composite
 def _mutated_seeds(draw: st.DrawFn) -> bytes:
     """A seed behind a drawn selector, with patches and truncation."""
-    seed = draw(st.sampled_from(_SEEDS)).read_bytes()
-    data = bytearray(seed)
-    span = min(_MUTATE_SPAN, len(data)) or 1
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
-            ),
-            max_size=10,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return draw(st.sampled_from(_SELECTORS)) + bytes(data)
+    data = mutated_seed(draw, _SEEDS, span_limit=_MUTATE_SPAN, empty_span_fallback=True)
+    return draw(st.sampled_from(_SELECTORS)) + data
 
 
 @settings(max_examples=50, deadline=None)
