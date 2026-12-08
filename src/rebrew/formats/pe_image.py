@@ -110,7 +110,6 @@ def parse_pe(
         for raw, s in zip(table, binary.sections, strict=True)
     ]
 
-    # ---- exports ----
     exports: list[dict[str, Any]] = []
     exp = binary.get_export()
     if exp is not None:
@@ -128,14 +127,12 @@ def parse_pe(
                 }
             )
 
-    # ---- imports (IAT order, per DLL descriptor) ----
     imports = [
         PeImport(dll, name, ordinal)
         for dll, name, ordinal, _entry in walk_import_slots(binary)
         if name is not None or ordinal is not None
     ]
 
-    # ---- PE normalization params ----
     reloc_dir = binary.data_directory(lief.PE.DataDirectory.TYPES.BASE_RELOCATION_TABLE)
     reloc_rva = int(reloc_dir.rva) if reloc_dir is not None else 0
     reloc_size = int(reloc_dir.size) if reloc_dir is not None else 0

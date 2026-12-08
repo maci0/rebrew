@@ -914,7 +914,6 @@ def main(
             console.print(f"[green]Included function drill for 0x{fn_dossier['va']:08x}[/green]")
         return
 
-    # --- Rich terminal rendering ---
     meta = dossier["meta"]
     console.print(
         f"[bold]{untrusted_ident(dossier['binary'])}[/bold] ([cyan]{meta['format']}[/cyan], "

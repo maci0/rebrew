@@ -250,6 +250,28 @@ def _call_graph_boost(
     return boost, evidence
 
 
+def _gap_class(
+    info: BinaryInfo,
+    gap_start: int,
+    gap_len: int,
+    text_va: int,
+    text_size: int,
+    padding_bytes: tuple[int, ...],
+    arch: str,
+    endian: str,
+) -> str:
+    if gap_len == 0:
+        return "padding"
+    gap_data = extract_bytes_at_va(info, gap_start, gap_len, trim_padding=False)
+    # ``b""`` means the section's file-backed bytes are exhausted (a
+    # zero-filled tail with VirtualSize > SizeOfRawData): unavailable,
+    # NOT padding.  Classifying it as padding kept two functions in one
+    # TU on a positive signal that is absent.
+    if not gap_data:
+        return "unknown"
+    return classify_gap(gap_data, text_va, text_size, padding_bytes, arch, endian)
+
+
 def cluster_functions(
     registry: dict[int, RegistryEntry],
     info: BinaryInfo,
@@ -295,7 +317,6 @@ def cluster_functions(
     arch = configured or getattr(info, "arch", "") or "x86_32"
     endian = getattr(info, "endian", "") or ""
 
-    # --- Pass 1: contiguity clustering ---
     clusters_raw: list[list[tuple[int, RegistryEntry]]] = [[eligible[0]]]
     gap_classes_raw: list[list[str]] = [[]]
 
@@ -315,28 +336,15 @@ def cluster_functions(
                 f"overlapping functions 0x{prev_va:08x} (ends 0x{prev_end:08x}) "
                 f"and 0x{curr_va:08x}: fix the registry before clustering"
             )
-        if gap_len == 0:
-            gc = "padding"
-        else:
-            gap_data = extract_bytes_at_va(info, gap_start, gap_len, trim_padding=False)
-            # ``b""`` means the section's file-backed bytes are exhausted (a
-            # zero-filled tail with VirtualSize > SizeOfRawData): unavailable,
-            # NOT padding.  Classifying it as padding kept two functions in one
-            # TU on a positive signal that is absent.
-            if not gap_data:
-                gc = "unknown"
-            else:
-                gc = classify_gap(gap_data, text_va, text_size, padding_bytes, arch, endian)
+        gc = _gap_class(info, gap_start, gap_len, text_va, text_size, padding_bytes, arch, endian)
 
         if gc == "large_nonpadding":
-            # TU boundary — start new cluster
             clusters_raw.append([(curr_va, curr_entry)])
             gap_classes_raw.append([])
         else:
             clusters_raw[-1].append((curr_va, curr_entry))
             gap_classes_raw[-1].append(gc)
 
-    # --- Pass 2: call-graph refinement ---
     call_map = scan_call_targets(info, registry, cfg)
     caller_map = _invert_call_map(call_map) if call_map else {}
 

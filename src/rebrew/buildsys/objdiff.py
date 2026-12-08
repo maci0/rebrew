@@ -289,14 +289,12 @@ def write_coff_object(
     body, placed = _pack_placed_functions(functions)
     symbols = [(name, offset) for name, offset, _size in placed]
 
-    # --- section header ---
     raw_offset = 20 + 40  # file header + one section header
     sec_name = b".text"
     sec_hdr = sec_name.ljust(8, b"\x00") + struct.pack(
         "<IIIIIIHHI", len(body), 0, len(body), raw_offset, 0, 0, 0, 0, _SECTION_CHARS
     )
 
-    # --- symbol table ---
     sym_entries: list[bytes] = []
     long_names: list[bytes] = []
 
