@@ -298,6 +298,9 @@ from rebrew.ops.core import (
     NO_DECOMPILATION as NO_DECOMPILATION,
 )
 from rebrew.ops.core import (
+    NOT_ACCEPTABLE as NOT_ACCEPTABLE,
+)
+from rebrew.ops.core import (
     OP_PROBLEMS as OP_PROBLEMS,
 )
 from rebrew.ops.core import (

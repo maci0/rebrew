@@ -243,6 +243,11 @@
         422
       ]
     },
+    "not-acceptable": {
+      "status": [
+        406
+      ]
+    },
     "project-import-refused": {
       "status": [
         422
@@ -371,6 +376,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "readset-too-large": {
@@ -744,6 +754,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "toolchain-rejected": {
@@ -1468,6 +1483,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "readset-too-large": {
@@ -2381,6 +2401,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -2537,6 +2562,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "toolchain-rejected": {
@@ -2709,6 +2739,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "readset-too-large": {
@@ -4120,6 +4155,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "resource-limit": {
           "status": [
             422
@@ -4280,6 +4320,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -4391,6 +4436,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "toolchain-rejected": {
@@ -4617,6 +4667,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "readset-too-large": {
@@ -5140,6 +5195,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -5334,6 +5394,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "readset-too-large": {
@@ -5924,6 +5989,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -6150,6 +6220,11 @@
             422
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -6301,6 +6376,11 @@
         "no-decompilation": {
           "status": [
             422
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "toolchain-rejected": {
@@ -6550,6 +6630,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "toolchain-rejected": {
@@ -6931,6 +7016,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -7065,6 +7155,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -7183,6 +7278,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "toolchain-rejected": {
@@ -7463,6 +7563,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "readset-too-large": {
@@ -7876,6 +7981,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -8137,6 +8247,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "resource-limit": {
           "status": [
             422
@@ -8380,6 +8495,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "toolchain-rejected": {
@@ -8752,6 +8872,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "project-import-refused": {
@@ -9149,6 +9274,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -9336,6 +9466,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "toolchain-rejected": {
@@ -9646,6 +9781,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -9785,6 +9925,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "readset-too-large": {
@@ -10040,6 +10185,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "readset-too-large": {
           "status": [
             422
@@ -10213,6 +10363,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "readset-too-large": {
@@ -10542,6 +10697,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "toolchain-rejected": {
@@ -11686,6 +11846,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "readset-too-large": {
           "status": [
             422
@@ -11846,6 +12011,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "resource-limit": {
@@ -12087,6 +12257,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -12194,6 +12369,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "resource-limit": {
@@ -12371,6 +12551,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "readset-too-large": {
@@ -12812,6 +12997,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "readset-too-large": {
@@ -13805,6 +13995,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -14011,6 +14206,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "toolchain-rejected": {
@@ -14353,6 +14553,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "resource-limit": {
           "status": [
             422
@@ -14481,6 +14686,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "toolchain-rejected": {
@@ -14781,6 +14991,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -14973,6 +15188,11 @@
         "no-decompilation": {
           "status": [
             422
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "toolchain-rejected": {
@@ -15214,6 +15434,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "readset-too-large": {
@@ -16151,6 +16376,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "readset-too-large": {
@@ -17532,6 +17762,11 @@
             405
           ]
         },
+        "not-acceptable": {
+          "status": [
+            406
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -17745,6 +17980,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "not-acceptable": {
+          "status": [
+            406
           ]
         },
         "toolchain-rejected": {

@@ -6882,6 +6882,40 @@ class TestHttpTransport:
             finally:
                 connection.close()
 
+    def test_identity_refused_answers_406_not_acceptable(
+        self, slot_free_server: tuple[int, Path]
+    ) -> None:
+        port, _workspace = slot_free_server
+        refused = {"Authorization": f"Bearer {TOKEN}", "Accept-Encoding": "identity;q=0"}
+        for method, path, body in (
+            ("POST", "/rebrew.fingerprint", b"{}"),
+            ("GET", "/health", None),
+            ("GET", "/metrics", None),
+        ):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            try:
+                headers = {**refused, "Content-Type": "application/json"} if body else refused
+                connection.request(method, path, body=body, headers=headers)
+                response = connection.getresponse()
+                payload = json.loads(response.read())
+                assert response.status == 406, (method, path)
+                assert payload["error"] == "not-acceptable", (method, path)
+                assert response.getheader("Vary") == "Accept-Encoding", (method, path)
+            finally:
+                connection.close()
+        for encoding in ("identity", ""):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            try:
+                headers = {"Authorization": f"Bearer {TOKEN}"}
+                if encoding:
+                    headers["Accept-Encoding"] = encoding
+                connection.request("GET", "/health", headers=headers)
+                response = connection.getresponse()
+                response.read()
+                assert response.status == 200, encoding
+            finally:
+                connection.close()
+
     @pytest.mark.parametrize(
         ("headers", "expected"),
         [

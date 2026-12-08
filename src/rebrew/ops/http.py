@@ -45,6 +45,7 @@ from rebrew.ops.core import (
     MAX_CONNECTIONS,
     MAX_REQUEST_BYTES,
     METHOD_NOT_ALLOWED,
+    NOT_ACCEPTABLE,
     PROGRESS_MEDIA_TYPE,
     PROGRESS_VAR,
     REPLY_HEADERS_VAR,
@@ -716,6 +717,43 @@ def accepts_progress(accept: str) -> bool:
     return wildcard > 0
 
 
+def identity_refused(accept_encoding: str) -> bool:
+    """Whether ``Accept-Encoding`` refuses identity, the only coding sent here.
+
+    Per RFC 9110 an explicit ``identity;q=0`` (or ``*;q=0`` with no
+    identity entry) refuses the uncompressed form too; serving it anyway
+    hands the client bytes it said it cannot accept, so the caller
+    answers 406 like the dashboard does.  An unparsable or out-of-range
+    weight reads as a refusal, as in :func:`accepts_progress`.
+    """
+    identity: float | None = None
+    wildcard: float | None = None
+    for part in accept_encoding.split(","):
+        coding, *parameters = part.split(";")
+        coding = coding.strip().lower()
+        if coding not in ("identity", "*"):
+            continue
+        weight = 1.0
+        for parameter in parameters:
+            name, _, value = parameter.partition("=")
+            if name.strip().lower() == "q":
+                text = value.strip()
+                try:
+                    weight = 0.0 if "_" in text else float(text)
+                except ValueError:
+                    weight = 0.0
+                if not math.isfinite(weight) or not 0 <= weight <= 1:
+                    weight = 0.0
+                break
+        if coding == "identity":
+            identity = weight
+        else:
+            wildcard = weight
+    if identity is not None:
+        return identity <= 0
+    return wildcard is not None and wildcard <= 0
+
+
 class ProgressStream:
     """A ``serve`` answer as :data:`PROGRESS_MEDIA_TYPE`, started by the call's first count.
 
@@ -1118,6 +1156,18 @@ class OpsHandler(BaseHTTPRequestHandler):
         # stays first, as it was for POST ops.
         if not self._require_bearer(server):
             return
+        # Identity refused: this server sends identity only, so a caller
+        # that refused it has no representation here (406, like the
+        # dashboard).  Checked before admission/dispatch: no slot taken,
+        # no op run, no body read.
+        if identity_refused(self.headers.get("Accept-Encoding", "")):
+            self._refuse(
+                NOT_ACCEPTABLE,
+                "no acceptable encoding (identity refused)",
+                406,
+                {"Vary": "Accept-Encoding"},
+            )
+            return
         # /health and /metrics are GET/HEAD on this server: a POST is a
         # wrong method for a served resource (405), not an unknown op (404).
         # Other paths fall through to the server's answer, which refuses a name
@@ -1409,6 +1459,21 @@ class OpsHandler(BaseHTTPRequestHandler):
         # anonymous GET answers 401 on a probe, an op and an unknown
         # path alike, exactly as an anonymous POST already did.
         if not self._require_bearer(server):
+            return
+        # Identity refused (406): only /health and /metrics have a GET/HEAD
+        # representation; an unknown path keeps its 404 and a wrong method
+        # on a served op keeps its 405, like the dashboard's routing.
+        if (
+            self.command in ("GET", "HEAD")
+            and urlsplit(self.path).path in ("/health", "/metrics")
+            and identity_refused(self.headers.get("Accept-Encoding", ""))
+        ):
+            self._refuse(
+                NOT_ACCEPTABLE,
+                "no acceptable encoding (identity refused)",
+                406,
+                {"Vary": "Accept-Encoding"},
+            )
             return
         path = urlsplit(self.path).path
         if path in ("/health", "/metrics") and self.command in ("GET", "HEAD"):

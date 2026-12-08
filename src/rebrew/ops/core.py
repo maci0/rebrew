@@ -268,7 +268,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "d184e2852634b3fbd8329c174b9d71e187460f86ce67b744b892f2700fc6bebe"
+DISPATCH_SCHEMA_SHA256 = "1f15a44ce86251b3d8d02a4ee04ed58bd9ed57f18d283c1ca1c763ee1234d5f4"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -758,6 +758,9 @@ UNAUTHORIZED = "unauthorized"
 HOST_NOT_ALLOWED = "host-not-allowed"
 CROSS_ORIGIN = "cross-origin"
 METHOD_NOT_ALLOWED = "method-not-allowed"
+#: No representation the caller accepts (406): ``Accept-Encoding`` refused
+#: identity (the only coding this server sends).
+NOT_ACCEPTABLE = "not-acceptable"
 AUTH_THROTTLED = "auth-throttled"
 #: An ``Idempotency-Key`` reused with a different request (409).
 IDEMPOTENCY_KEY_REUSED = "idempotency-key-reused"
@@ -776,6 +779,7 @@ PROBLEMS: dict[str, tuple[int, ...]] = {
     INVALID_REQUEST: (400, 411, 413, 414, 415, 431, 505),
     UNKNOWN_OP: (404,),
     METHOD_NOT_ALLOWED: (405,),
+    NOT_ACCEPTABLE: (406,),
     UNAUTHORIZED: (401,),
     AUTH_THROTTLED: (429,),
     IDEMPOTENCY_KEY_REUSED: (409,),
@@ -816,6 +820,7 @@ DISPATCH_PROBLEMS = frozenset(
     {
         INVALID_REQUEST,
         METHOD_NOT_ALLOWED,
+        NOT_ACCEPTABLE,
         UNAUTHORIZED,
         AUTH_THROTTLED,
         IDEMPOTENCY_KEY_REUSED,

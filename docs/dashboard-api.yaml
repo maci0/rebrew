@@ -1316,11 +1316,11 @@ components:
         a `failures` map); healthy targets remain readable. Answered 503 so
         a probe that reads only the status code stops routing here; a
         body-reading client still gets the full `Health` schema to debug
-        which targets failed.
+        which targets failed. Like every error, it carries no
+        `Server-Timing`: that header marks a timed 200 only.
       headers:
         Cache-Control: { $ref: "#/components/headers/CacheControl" }
         Vary: { $ref: "#/components/headers/Vary" }
-        Server-Timing: { $ref: "#/components/headers/ServerTiming" }
         X-Request-Id: { $ref: "#/components/headers/XRequestId" }
       content:
         application/json:

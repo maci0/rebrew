@@ -5991,6 +5991,17 @@ class TestOpenApiSpec:
             declared = responses.get(name, ok)
             assert "Server-Timing" in declared.get("headers", {}), (method, name)
 
+    def test_health_degraded_declares_no_server_timing(self) -> None:
+        spec = _spec()
+        responses = spec["components"]["responses"]
+        assert "Server-Timing" not in responses["HealthDegraded"]["headers"]
+        assert spec["paths"]["/api/health"]["get"]["responses"]["503"] == {
+            "$ref": "#/components/responses/HealthDegraded"
+        }
+        assert spec["paths"]["/api/health"]["head"]["responses"]["503"] == {
+            "$ref": "#/components/responses/HealthDegraded"
+        }
+
     def test_error_codes_are_all_reachable(self) -> None:
         """A documented code the server can never emit is a lie to branch on."""
         from rebrew.coverage import dashboard
