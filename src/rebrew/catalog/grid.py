@@ -446,7 +446,6 @@ def build_coverage_data(
             elist[0],
         )
 
-        # Find which section this VA belongs to (O(log n) via bisect)
         sec_name = ".text"
         file_off = 0
         text_off = 0

@@ -784,7 +784,6 @@ def derive_c_symbol(name: str, c_func_proto: str) -> str:
         if param_size is not None:
             symbol = f"@{name}@{param_size}"
     elif name and head and _STDCALL_RE.search(head):
-        # Calculate parameter stack size from prototype for decorated name
         param_size = _calc_stdcall_param_size(c_func_proto)
         if param_size is not None:
             symbol = f"_{name}@{param_size}"

@@ -605,14 +605,12 @@ def render_mermaid(
 
     lines.append("")
 
-    # Direct call edges (solid)
     for caller, callee in edges:
         key = (_sanitize_id(caller), _sanitize_id(callee))
         if key not in seen_edges:
             seen_edges.add(key)
             lines.append(f"    {key[0]} --> {key[1]}")
 
-    # Dispatch edges (dashed)
     for caller, callee in dispatch_edges or []:
         key = (_sanitize_id(caller), _sanitize_id(callee))
         if key not in seen_edges:

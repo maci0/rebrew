@@ -162,11 +162,11 @@ def mut_inject_block_register(s: str, rng: random.Random) -> str | None:
     b_source = encode_source(s)
     tree = parse_c_ast(b_source)
 
-    # Strategy 1: wrap a loop body in a register block
+    # Wrap a loop body in a register block.
     cursor = query_cursor(_QUERY_LOOP_BODY_BLOCK)
     loop_matches = cursor.matches(tree.root_node)
 
-    # Strategy 2: wrap 2-4 adjacent expression_statements in a block
+    # Wrap 2-4 adjacent expression_statements in a block.
     cursor2 = query_cursor(QUERY_ADJACENT_EXPR_STMTS)
     adj_matches = cursor2.matches(tree.root_node)
 
@@ -543,7 +543,7 @@ def mut_extract_complex_args(s: str, rng: random.Random) -> str | None:
 
     candidates: list[tuple[ts.Node, ts.Node, bytes]] = []
 
-    # Strategy 1: nested function calls in arguments
+    # Nested function calls in arguments.
     nc_cursor = query_cursor(_QUERY_NESTED_CALL_ARG)
     for m in nc_cursor.matches(tree.root_node):
         caps = first_caps(m[1])
@@ -552,7 +552,7 @@ def mut_extract_complex_args(s: str, rng: random.Random) -> str | None:
         inner_text = b_source[inner_call_node.start_byte : inner_call_node.end_byte]
         candidates.append((call_node, inner_call_node, inner_text))
 
-    # Strategy 2: binary expressions as arguments (ptr arithmetic, shifts, etc.)
+    # Binary expressions as arguments (ptr arithmetic, shifts, etc.).
     ca_cursor = query_cursor(_QUERY_COMPLEX_ARG)
     for m in ca_cursor.matches(tree.root_node):
         caps = first_caps(m[1])

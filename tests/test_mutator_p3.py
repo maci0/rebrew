@@ -178,7 +178,7 @@ class TestToggleDllimport:
 
 
 class TestMemcpyToLoop:
-    def test_basic(self) -> None:
+    def test_memcpy_becomes_loop(self) -> None:
         src = "void f(char *dst, char *src) {\n    memcpy(dst, src, 16);\n}"
         res = mut_memcpy_to_loop(src, _rng())
         assert res is not None
@@ -200,7 +200,7 @@ class TestMemcpyToLoop:
 
 
 class TestLoopToMemcpy:
-    def test_basic(self) -> None:
+    def test_loop_becomes_memcpy(self) -> None:
         src = "void f() {\n    for (_ci_0 = 0; _ci_0 < 16; _ci_0++) ((char*)dst)[_ci_0] = ((char*)src)[_ci_0];\n}"
         res = mut_loop_to_memcpy(src, _rng())
         assert res is not None

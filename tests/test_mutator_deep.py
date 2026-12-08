@@ -57,7 +57,7 @@ int __cdecl my_func(int a, int b) {
 
 
 class TestMutateCode:
-    def test_basic(self) -> None:
+    def test_mutates_corpus(self) -> None:
         result = mutate_code(FULL_SOURCE, random.Random(42))
         assert isinstance(result, str)
         assert result != FULL_SOURCE  # seed 42 must actually mutate this corpus

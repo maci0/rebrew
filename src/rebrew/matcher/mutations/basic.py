@@ -1880,12 +1880,10 @@ def mut_compound_assign_toggle(s: str, rng: random.Random) -> str | None:
     """Toggle between x = x + n and x += n."""
     b_source = encode_source(s)
 
-    # Try expanding compound (x += n -> x = x + n)
     expand_cursor = query_cursor(QUERY_COMPOUND_ASSIGN)
     tree = parse_c_ast(b_source)
     expand_matches = [(m, "expand") for m in expand_cursor.matches(tree.root_node)]
 
-    # Try shortening expanded (x = x + n -> x += n)
     short_cursor = query_cursor(QUERY_EXPANDED_COMPOUND)
     short_matches = []
     for m in short_cursor.matches(tree.root_node):

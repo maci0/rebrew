@@ -1383,7 +1383,7 @@ def main(
     max_ambiguous = _MAX_AMBIGUOUS
 
     # Guard: FLIRT signatures need at least _MIN_MATCH_WINDOW bytes to match.
-    # Note: this is a warning only — the shared JSON block below still emits
+    # Warning only — the shared JSON block below still emits
     # the full schema (and the --va single-function check still runs).
     if total_code < _MIN_MATCH_WINDOW:
         console.print(
