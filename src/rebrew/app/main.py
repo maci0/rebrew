@@ -15,7 +15,7 @@ version request needs no command mounts.
 from __future__ import annotations
 
 import contextlib
-from typing import override
+from typing import TYPE_CHECKING, override
 lazy import gc
 lazy import os
 lazy import re
@@ -59,6 +59,9 @@ lazy from rebrew.app.plugin import (
 )
 lazy from rebrew.utils import make_stdout_console
 
+if TYPE_CHECKING:
+    from typer.core import TyperCommand, TyperGroup
+
 _stdout_console = make_stdout_console()
 _OUTPUT_FORMATS = frozenset({"auto", "text", "json"})
 
@@ -81,7 +84,7 @@ class _RootGroup(VersionedGroup):
                 route = args[index + 1 :]
                 if route and route[-1] in ("--help", "-h"):
                     route = route[:-1]
-                command: typer.core.TyperGroup | typer.core.TyperCommand | None = self
+                command: TyperGroup | TyperCommand | None = self
                 for name in route:
                     command = getattr(command, "commands", {}).get(name)
                     if command is None or command.hidden:

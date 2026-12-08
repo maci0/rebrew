@@ -950,6 +950,8 @@ def test_rule_files_name_real_cli_commands() -> None:
     command there either, so rule-file prose must say "Rebrew" (capitalised)
     when it means the product, never "rebrew <word>".
     """
+    import typer
+
     from rebrew.app.main import app
 
     groups = {
@@ -957,14 +959,14 @@ def test_rule_files_name_real_cli_commands() -> None:
     }
     top = {c.name for c in app.registered_commands if c.name} | set(groups)
 
-    def subs_of(group: object) -> set[str]:
-        subs = {c.name for c in group.registered_commands if c.name}  # type: ignore[attr-defined]
-        subs |= {g.name for g in group.registered_groups if g.name}  # type: ignore[attr-defined]
+    def subs_of(group: typer.Typer) -> set[str]:
+        subs = {c.name for c in group.registered_commands if c.name}
+        subs |= {g.name for g in group.registered_groups if g.name}
         # A callback-declared subcommand reports no name; its function
         # name is the command word.
         subs |= {
-            c.callback.__name__.replace("_", "-")
-            for c in group.registered_commands  # type: ignore[attr-defined]
+            vars(c.callback).get("__name__", getattr(c.callback, "__name__", "")).replace("_", "-")
+            for c in group.registered_commands
             if c.callback is not None
         }
         return subs

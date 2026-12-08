@@ -508,7 +508,7 @@ def _throttling_recompile(retry_after: str) -> Generator[str]:
             self.wfile.write(body)
 
         @override
-        def log_message(self, *_args: Any) -> None:
+        def log_message(self, *_args: Any, **_kwargs: Any) -> None:
             return
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Throttle)
@@ -885,7 +885,7 @@ def _recompile(
                 self.wfile.write(obj)
 
         @override
-        def log_message(self, *_args: Any) -> None:
+        def log_message(self, *_args: Any, **_kwargs: Any) -> None:
             return
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Service)

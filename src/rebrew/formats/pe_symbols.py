@@ -366,7 +366,7 @@ def _read_cfg_targets(
     if table_va is None:
         return [], [f"/guard:cf target table address ({_pointer_text(table)}) is not mapped"]
     raw_funcs = list(getattr(config, "guard_cf_functions", ()))[:_MAX_TABLE_ENTRIES]
-    entries = [
+    entries: list[int] = [
         va
         for fn in raw_funcs
         if (rva := _int_or_none(getattr(fn, "rva", None))) is not None

@@ -54,6 +54,8 @@ def _assert_decoded_fields(cls: type, raw: Any, value: Any) -> None:
     its own coercions there (tuples, nested instances).
     """
     assert isinstance(value, cls)
+    assert is_dataclass(value)
+    assert is_dataclass(value)
     assert type(raw) is dict
     for spec in fields(cast("type[Any]", cls)):
         if spec.name not in raw:
@@ -119,12 +121,12 @@ def TestOneInput(data: bytes) -> None:
     if type(raw) is dict:
         _assert_decoded_fields(cls, raw, value)
         # Int fields never escape the signed 64-bit wire range.
-        for spec in fields(cls):
+        for spec in fields(value):
             got = getattr(value, spec.name)
             if isinstance(got, int) and not isinstance(got, bool):
                 assert _INT64_MIN <= got <= _INT64_MAX
     # Nested shape: list-of-dataclass fields hold dataclass instances.
-    for spec in fields(cls):
+    for spec in fields(value):
         got = getattr(value, spec.name)
         if isinstance(got, list) and got and is_dataclass(got[0]):
             assert all(is_dataclass(item) for item in got)

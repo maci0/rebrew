@@ -47,7 +47,7 @@ import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, override
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, override
 lazy import resource
 lazy from collections.abc import Callable, Mapping
 
@@ -471,7 +471,12 @@ def _monotonic() -> float:
     return time.monotonic()
 
 
-def _received(receiver: Connection, deadline: float | None = None) -> Any:
+class _Receiver(Protocol):
+    def recv(self) -> Any: ...
+    def poll(self, timeout: float, /) -> bool: ...
+
+
+def _received(receiver: _Receiver, deadline: float | None = None) -> Any:
     """The probe child's next message, or None once it has ended (or timed out).
 
     With *deadline* (monotonic), poll instead of blocking in ``recv`` so a
@@ -533,10 +538,16 @@ def _set_limit(limit: int, values: tuple[int, int]) -> str | None:
     return None if held == values else f"set to {values}, it reads back as {held}"
 
 
+class _PosixMmap(Protocol):
+    def __call__(self, fd: int, length: int, /, *, flags: int, prot: int) -> mmap.mmap: ...
+
+
 def _reserve(size: int) -> None:
     """Map *size* bytes of address space and unmap them: a read-only private mapping, which
     takes no memory and no overcommit charge, only address space."""
-    mmap.mmap(-1, size, flags=mmap.MAP_PRIVATE, prot=mmap.PROT_READ).close()
+    if sys.platform == "win32":
+        raise OSError("address-space probes require a POSIX private mapping")
+    cast("_PosixMmap", mmap.mmap)(-1, size, flags=mmap.MAP_PRIVATE, prot=mmap.PROT_READ).close()
 
 
 def _sweep_missing() -> str | None:

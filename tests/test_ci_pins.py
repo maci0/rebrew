@@ -425,7 +425,7 @@ class TestCiPins:
         assert ": write" not in without_package
 
     def test_gh_token_scoped_to_needing_steps(self) -> None:
-        """Do not expose secrets.GITHUB_TOKEN to pytest/ruff/mypy via workflow env.
+        """Do not expose secrets.GITHUB_TOKEN to pytest/ruff/ty via workflow env.
 
         Map GH_TOKEN only onto resembl-clone steps (and toolchain check-updates).
         The package job never needs it.
@@ -1606,7 +1606,7 @@ class TestCiPins:
         """`setup`/`check`/extras probes ran `uv` bare like `test` once did.
 
         `make setup` compiles python-flirt from source and `make check`
-        runs the pre-commit hooks (ruff/mypy/pytest children), but both
+        runs the pre-commit hooks (ruff/ty/pytest children), but both
         invoked `uv` with the caller's PYTHONPATH/GIT_*/TZ/LC_ALL intact,
         so the environment they built or judged depended on the shell
         that launched them while every other recipe neutralized it.
@@ -3176,29 +3176,29 @@ unshare() {
     def test_uv_target_discovery_finds_every_recipe_caller(self) -> None:
         """The derived set must not silently go empty and pass the gate above."""
         discovered = _makefile_uv_targets()
-        assert {"test", "test-one", "mypy", "build", "release-check", "sdist-check"} <= discovered
+        assert {"test", "test-one", "types", "build", "release-check", "sdist-check"} <= discovered
 
-    def test_mypy_preflights_the_prove_extra(self) -> None:
-        """Without the extra every angr reference is Any: 39 phantom mypy errors, no cause."""
-        assert "ensure-extras" in _makefile_prereqs("mypy")
+    def test_types_preflights_the_prove_extra(self) -> None:
+        """Without the extra every angr reference is Any: 39 phantom ty errors, no cause."""
+        assert "ensure-extras" in _makefile_prereqs("types")
         hook = (
             (ROOT / ".pre-commit-config.yaml")
             .read_text(encoding="utf-8")
-            .split("- id: mypy\n", 1)[1]
+            .split("- id: ty\n", 1)[1]
             .split("- id:", 1)[0]
         )
-        assert re.search(r"(?m)^\s*entry: make --no-print-directory mypy\s*$", hook)
+        assert re.search(r"(?m)^\s*entry: make --no-print-directory types\s*$", hook)
 
-    def test_mypy_preflights_the_similarity_group(self) -> None:
+    def test_types_preflights_the_similarity_group(self) -> None:
         """scoring.py imports rapidfuzz/resembl, both typed: silence would hide a real gap."""
-        assert "ensure-extras" in _makefile_prereqs("mypy")
+        assert "ensure-extras" in _makefile_prereqs("types")
         guard = (ROOT / "tools" / "require_extras.py").read_text(encoding="utf-8")
         assert '"rapidfuzz", "resembl"' in guard
         assert "--group similarity" in guard
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        overrides = pyproject.split("[[tool.mypy.overrides]]", 1)[1]
+        overrides = pyproject.split("[tool.ty.analysis]", 1)[1]
         assert '"rapidfuzz"' not in overrides, (
-            "rapidfuzz ships type information; an ignore_missing_imports entry would "
+            "rapidfuzz ships type information; an allowed-unresolved-imports entry would "
             "mute the check instead of asking for the group to be installed"
         )
 
@@ -3320,13 +3320,13 @@ unshare() {
         assert "SKIPPED-pre-push: $$missing" in recipe
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
-        assert "SKIPPED-hooks: ruff-check,ruff-format,mypy" in pre_commit_job
+        assert "SKIPPED-hooks: ruff-check,ruff-format,ty" in pre_commit_job
 
     def test_make_check_names_pre_push_skips_under_any_skip_env(self) -> None:
         """``make check`` must name its pre-push skips even when SKIP is set.
 
         The CI pre-commit job runs ``make check`` with
-        ``SKIP=ruff-check,ruff-format,mypy``. The old recipe suppressed the
+        ``SKIP=ruff-check,ruff-format,ty``. The old recipe suppressed the
         ``SKIPPED-pre-push`` naming whenever ``SKIP`` was non-empty, so that
         job's log never named ``pytest,idempotency-check`` as not run by
         ``make check`` (only the SKIPPED-hooks line printed). The recipe now
@@ -3606,7 +3606,7 @@ unshare() {
         """
         import yaml
 
-        skipped = {"ruff-check", "ruff-format", "mypy"}
+        skipped = {"ruff-check", "ruff-format", "ty"}
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  # Package build:", 1)[0]
         match = re.search(r"(?m)^\s*SKIP: (?P<ids>[^\n#]+)$", pre_commit_job)
@@ -3616,21 +3616,21 @@ unshare() {
         config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
         ids = {hook["id"] for repo in config["repos"] for hook in repo["hooks"]}
         assert not skipped - ids, f"SKIP names hooks the config no longer defines: {skipped - ids}"
-        # Every Ruff/mypy target the lint job runs is one of the skipped hooks, so the
+        # Every Ruff/ty target the lint job runs is one of the skipped hooks, so the
         # pre-commit job never re-runs a gate rather than dropping one.
         # `make clang-format-check` is not a pre-commit hook; the lint job runs it
         # directly, and `make check` / `make all` run it locally.
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
-        for target in ("make lint", "make format-check", "make mypy", "make clang-format-check"):
+        for target in ("make lint", "make format-check", "make types", "make clang-format-check"):
             assert target in lint_job, target
 
     def test_pre_commit_job_installs_only_what_its_hooks_need(self) -> None:
-        """The extras exist for the mypy hook, and this job skips mypy.
+        """The extras exist for the ty hook, and this job skips ty.
 
         ``uv sync --locked --all-extras --group similarity`` installs the
         ``prove`` extra (angr, claripy, pyvex, the largest tree in the lock)
         and the ``resembl`` path dependency, which the pre-commit job then
-        never uses: its ``SKIP`` list removes the mypy hook, the only hook
+        never uses: its ``SKIP`` list removes the ty hook, the only hook
         that type-checks against the extras, and the rest are file hygiene,
         the two SKILL.md validators, the AST import checks (stdlib ``ast``,
         no rebrew import), and shellcheck/yamllint. On a cold cache that is
@@ -3657,10 +3657,10 @@ unshare() {
         # rebrew, so a hook added to the skip list is the only way the install
         # shape has to change.
         config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
-        skipped = {"ruff-check", "ruff-format", "mypy"}
+        skipped = {"ruff-check", "ruff-format", "ty"}
         ran = [h for r in config["repos"] for h in r["hooks"] if h["id"] not in skipped]
         assert "angr" not in str(ran) and "claripy" not in str(ran)
-        assert re.search(r"(?m)^\s*SKIP: ruff-check,ruff-format,mypy$", job)
+        assert re.search(r"(?m)^\s*SKIP: ruff-check,ruff-format,ty$", job)
 
     @pytest.mark.parametrize(
         "path",
@@ -4362,9 +4362,9 @@ uv() {
 
 
 class TestRequireExtras:
-    """tools/require_extras.py — the `ensure-extras` preflight behind `make mypy`.
+    """tools/require_extras.py — the `ensure-extras` preflight behind `make types`.
 
-    Without the extras, mypy's failure is a wall of phantom import errors with
+    Without the extras, ty's failure is a wall of phantom import errors with
     no cause; this names the missing group and the command that installs it.
     """
 
@@ -4527,8 +4527,8 @@ class TestRequireExtras:
         assert probed == ["angr", "rapidfuzz", "resembl"]
 
     def test_probe_resolves_without_importing(self) -> None:
-        """find_spec, not import: mypy only needs the package to resolve, and
-        importing angr costs seconds on every `make mypy`."""
+        """find_spec, not import: ty only needs the package to resolve, and
+        importing angr costs seconds on every `make types`."""
         assert require_extras._satisfied(("json", "os", "re"))
         assert not require_extras._satisfied(("rebrew_no_such_module",))
 

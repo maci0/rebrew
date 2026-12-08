@@ -41,7 +41,7 @@ build/coverage`); the full gates run in CI.
 | **clang-tidy** | | `make clang-tidy-check` on every shipped C source under `src/` (CI lint job); `make check` also warns | warns: the check skips itself locally, so `make all` / `make check` can pass where CI's lint job fails |
 | **clang** | | multi-arch fixture assembly (`tests/test_multi_arch_p0.py`, `clang --target=<triple>`) | `make test`/`make coverage` skip those assemblies; `make doctor`/`make test-one` warn |
 | **vnu** (W3C validator) | `tools/ci_install_vnu.sh` | `tests/html_validate.py` validates the dashboard shell and reports | Local tests skip with a warning. CI runs them. `make vnu` needs `curl`, `tar`, and `java` and installs into `~/.cache/rebrew/vnu`. The launcher needs `java`. |
-| venv `prove` extra and `similarity` group | | `make mypy`, `make test`, `make coverage` | Bare `uv sync` omits them. Those targets fail and give the fix. `make test-one` warns. |
+| venv `prove` extra and `similarity` group | | `make types`, `make test`, `make coverage` | Bare `uv sync` omits them. Those targets fail and give the fix. `make test-one` warns. |
 
 `ensure-unshare-build` also probes `unshare --user --map-root-user true` (the
 probe CI runs after relaxing AppArmor's
@@ -68,7 +68,7 @@ Add dependencies with `make add-dep ADD_DEP_SPEC='<spec>'`, which runs
 `uv add --bounds major` to update `pyproject.toml` and `uv.lock` together
 (the major cap keeps the written floor inside the ceiling the metadata
 gate requires). Every dependency carries a floor and a major ceiling
-(`mypy<3`, `skills-ref<1` included); do not hand-write a tighter
+(`ty<2`, `skills-ref<1` included); do not hand-write a tighter
 sub-major ceiling. `make setup` and lockfile gates reject drift with `--locked`. Use
 `make add-dep ADD_DEP_SPEC='--dev pytest-timeout'` for the contributor group,
 or `ADD_DEP_SPEC='--group similarity <pkg>'` for the similarity group.

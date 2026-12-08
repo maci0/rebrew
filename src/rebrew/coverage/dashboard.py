@@ -2332,7 +2332,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     @override
-    def log_message(self, fmt: str, *args: Any) -> None:  # quiet default logging
+    def log_message(self, format: str, *args: Any) -> None:  # quiet default logging
         # markup=False: the logged request line is remote-controlled text; a
         # path like "/[bold]x" must not be interpreted as Rich markup (log
         # tampering / terminal escape injection).  soft_wrap: a long request
@@ -2344,7 +2344,7 @@ class _Handler(BaseHTTPRequestHandler):
         # logs is personal data with no investigation use the request id,
         # route, and trace id do not already give.
         console.print(
-            escape_log_text(_stamped("INFO", fmt % args)),
+            escape_log_text(_stamped("INFO", format % args)),
             markup=False,
             soft_wrap=not console.is_terminal,
         )

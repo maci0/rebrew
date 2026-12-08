@@ -1151,30 +1151,30 @@ class TestImmutability:
     ) -> None:
         cell = self._snap(write, data, tmp_path).sections[".text"].cells[0]
         with pytest.raises(FrozenInstanceError):
-            cell.start = 1  # type: ignore[misc]
+            cell.start = 1  # ty: ignore[invalid-assignment]
         with pytest.raises(FrozenInstanceError):
-            cell.functions += ("x",)  # type: ignore[misc]
+            cell.functions += ("x",)  # ty: ignore[invalid-assignment]
 
     def test_sections_mapping_is_immutable(
         self, write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
     ) -> None:
         snap = self._snap(write, data, tmp_path)
         with pytest.raises(TypeError):
-            snap.sections[".text"] = None  # type: ignore[index]
+            snap.sections[".text"] = None  # ty: ignore[invalid-assignment]
 
     def test_buckets_mapping_is_immutable(
         self, write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
     ) -> None:
         section = self._snap(write, data, tmp_path).sections[".text"]
         with pytest.raises(TypeError):
-            section.buckets["exact"] = 0  # type: ignore[index]
+            section.buckets["exact"] = 0  # ty: ignore[invalid-assignment]
 
     def test_function_stats_is_immutable_including_nested_tables(
         self, write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
     ) -> None:
         stats = self._snap(write, data, tmp_path).function_stats
         with pytest.raises(TypeError):
-            stats["total"] = 0  # type: ignore[index]
+            stats["total"] = 0  # ty: ignore[invalid-assignment]
         with pytest.raises(TypeError):
             stats["by_status"]["EXACT"] = 0
 
@@ -1186,7 +1186,7 @@ class TestImmutability:
         snap = self._snap(write, data, tmp_path)
         assert weakref.ref(snap)() is snap
         with pytest.raises(FrozenInstanceError):
-            snap.target = "other"  # type: ignore[misc]
+            snap.target = "other"  # ty: ignore[invalid-assignment]
 
 
 class TestMemo:

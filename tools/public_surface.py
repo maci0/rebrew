@@ -689,7 +689,11 @@ def _appended_only(before: ast.expr, after: ast.expr) -> bool:
     old entry is still there at its old index, or under its old key, so nothing
     that read the old value breaks.  A dropped, edited or reordered entry does.
     """
-    if isinstance(before, (ast.Tuple, ast.List)) and type(before) is type(after):
+    if (
+        isinstance(before, (ast.Tuple, ast.List))
+        and isinstance(after, type(before))
+        and type(before) is type(after)
+    ):
         old = [ast.dump(e) for e in before.elts]
         return [ast.dump(e) for e in after.elts[: len(old)]] == old
     if isinstance(before, ast.Dict) and isinstance(after, ast.Dict):

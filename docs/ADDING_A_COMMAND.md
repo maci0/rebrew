@@ -105,7 +105,7 @@ uv run --frozen rebrew <route> --help  # replace with the complete route, such a
 make test-one T="tests/test_<name>.py tests/test_docs_hygiene.py tests/test_cli_contract.py"
 make cli-contract
 uv run --frozen ruff check <module-path> tests/test_<name>.py
-uv run --frozen mypy <module-path>
+uv run --frozen ty check <module-path>
 ```
 
 Keep `--frozen` in the uv commands to preserve `uv.lock`. `make test-one`

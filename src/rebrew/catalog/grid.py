@@ -5,7 +5,7 @@ detection, gap absorption, padding classification, and thunk identification.
 """
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 lazy import bisect
 lazy import hashlib
 lazy from collections.abc import Mapping, Sequence
@@ -44,6 +44,39 @@ _GRID_COLUMNS = 64
 #: enforces (LNK1248) and the 32-bit user address space.  The walk over a
 #: zero-fill extent has no file bytes to bound it.
 _MAX_ZERO_FILL_BYTES = 0x80000000
+
+
+class _GridItem(TypedDict):
+    size: int
+    status: str
+    name: str
+    verified_extent: NotRequired[int]
+
+
+class _GridFunction(TypedDict):
+    name: Any
+    vaStart: str
+    size: int
+    status: str
+    module: Any
+    markerType: Any
+    cflags: Any
+    symbol: Any
+    fileOffset: int
+    textOffset: int
+    sha256: str
+    files: list[str]
+    detected_by: Any
+    size_by_tool: Any
+    ghidra_name: str
+    list_name: Any
+    is_thunk: Any
+    is_export: Any
+    blocker: Any
+    blockerDelta: Any
+    size_reason: Any
+    updated_by: str
+    updated_at: str
 
 
 def _walk_extent(
@@ -432,7 +465,7 @@ def build_coverage_data(
     # all annotated VAs fall outside the fallback section.
     layout_omitted = 0
 
-    functions = {}
+    functions: dict[str, _GridFunction] = {}
     emitted_by_va: dict[int, list[SourceBinding]] = {}
     for va in sorted(unique_vas):
         elist = by_va[va]
@@ -545,7 +578,7 @@ def build_coverage_data(
             unit_bytes = _DEFAULT_CELL_BYTES
         columns = _GRID_COLUMNS
 
-        items_by_off = {}
+        items_by_off: dict[int, _GridItem] = {}
         if sec_name == ".text":
             for fname, fdata in functions.items():
                 off = int(fdata["vaStart"], 16) - sec_va
@@ -728,13 +761,13 @@ def build_coverage_data(
                 # size that reaches past the neighbor would otherwise swallow
                 # the neighbor's cell and miscredit its bytes.
                 next_start = item_starts[idx + 1] if idx + 1 < len(item_starts) else sec_size
-                e = min(sec_size, off + item["size"], next_start)
+                end = min(sec_size, off + item["size"], next_start)
                 state = item["status"].lower()
-                verified_end = min(e, s + item.get("verified_extent", item["size"]))
+                verified_end = min(end, s + item.get("verified_extent", item["size"]))
                 segments.append((s, verified_end, state, [item["name"]], None, None))
-                if verified_end < e:
-                    segments.append((verified_end, e, "unknown", [item["name"]], None, None))
-                off = e
+                if verified_end < end:
+                    segments.append((verified_end, end, "unknown", [item["name"]], None, None))
+                off = end
                 continue
 
             next_off = item_starts[idx] if idx < len(item_starts) else sec_size

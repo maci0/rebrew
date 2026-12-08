@@ -371,7 +371,7 @@ def _collect_flirt(
     arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
     unstated: list[tuple[Path, str]] = []
     sigs = load_signatures_for(signature_roots(cfg.root), arch, unstated=unstated)
-    matchers = [(flirt.compile(sigs), "")] if sigs else []
+    matchers = [(flirt.__dict__["compile"](sigs), "")] if sigs else []
     if include_unknown_architecture:
         matchers += unstated_matchers(unstated)
     if not matchers:

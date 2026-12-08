@@ -193,11 +193,11 @@ def resolve_metadata_dir(directory: Path | str | Any) -> Path:
         # the Path cost more than the rest of the function.
         p = directory
     elif hasattr(directory, "metadata_dir"):
-        return Path(directory.metadata_dir)
+        return Path(getattr(directory, "metadata_dir"))  # noqa: B009
     elif hasattr(directory, "reversed_dir"):
         if hasattr(directory, "root") and directory.root is not None:
-            return Path(directory.root)
-        rev = Path(directory.reversed_dir)
+            return Path(getattr(directory, "root"))  # noqa: B009
+        rev = Path(getattr(directory, "reversed_dir"))  # noqa: B009
         return rev.parent.parent if rev.parent.name == "src" else rev.parent
     else:
         p = Path(directory)
