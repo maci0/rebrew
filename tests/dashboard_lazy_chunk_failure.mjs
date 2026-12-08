@@ -53,7 +53,15 @@ await start();
 assert.match(document.getElementById("rows").innerHTML, /WinMain/);
 
 // The status meanings ride the chunk too: core-only, the disclosure shows
-// the failure note instead of silently staying empty.
+// a loading row on the cold flight (no eager download), and opening it is
+// the intent that fetches the chunk and surfaces the failure note instead
+// of silently staying empty.
+assert.match(
+	document.getElementById("status-reference-list").innerHTML,
+	/Loading status meanings/,
+	"status reference waits on intent, not the cold flight",
+);
+document.getElementById("status-reference").ontoggle({ newState: "open" });
 await new Promise((resolve) => setTimeout(resolve, 50));
 assert.match(
 	document.getElementById("status-reference-list").innerHTML,

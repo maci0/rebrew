@@ -1054,10 +1054,12 @@ class TestHandle:
             in html
         )
         assert f'rel="preload" href="/app.js?v={_APP_JS_VERSION}" as="script"' in html
-        # The lazy chunk is modulepreloaded at low priority: fetched in
-        # parallel from the head instead of discovered only after the
-        # deferred client runs and idles, without queueing ahead of paint.
-        assert f'<link rel="modulepreload" href="{VIEWS_JS_URL}" fetchpriority="low">' in html
+        # The lazy chunk is not on the cold flight at all: no modulepreload,
+        # so a Functions-only visit downloads only the entry assets plus the
+        # preloaded bootstrap. It is fetched on first intent (lazy-tab
+        # hover/focus, opening the Status reference, or switching views).
+        assert "modulepreload" not in html
+        assert VIEWS_JS_URL not in html
         assert 'fetchpriority="high"' in html
         assert "content-visibility:auto" in html
         assert "const $" in js
@@ -1210,11 +1212,12 @@ class TestHandle:
         assert "renderStatusReference" in body
         assert "__STATUS_REFERENCE__" not in body
         # The meanings ride the lazy chunk, not the cold entry script: the
-        # closed disclosure never paints, so its bytes wait for the idle warm.
-        # Browsers without requestIdleCallback warm on the same 2 s timer
-        # bound, or the modulepreloaded chunk never executes there.
+        # closed disclosure never paints, so its bytes wait for first intent
+        # (opening the disclosure, hovering/focusing a lazy tab, switching).
         _, _, app_js_body = dashboard.handle("GET", APP_JS_URL, {})
-        assert "setTimeout(warmLazyViews, 2000)" in app_js_body
+        assert "ontoggle" in app_js_body
+        assert "warmLazyViews" not in app_js_body
+        assert "requestIdleCallback" not in app_js_body
         assert "Compiled bytes match the target exactly" not in app_js_body
         _, _, lazy_js_body = dashboard.handle("GET", VIEWS_JS_URL, {})
         assert "STATUS_REFERENCE" in lazy_js_body
@@ -2938,7 +2941,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11819), ("gzip", None)],
+        [("zstd", 11652), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

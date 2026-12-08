@@ -307,23 +307,26 @@ function syncCardActive() {
   });
 }
 let statusReferenceByStatus = null;
+function loadStatusReference() {
+  if (!statusReferenceByStatus || globalThis.STATUS_REFERENCE) return;
+  void ensureLazyViews().then(() => {
+    if (!statusReferenceByStatus) return;
+    if (globalThis.STATUS_REFERENCE) renderStatusReference(statusReferenceByStatus);
+    else $("status-reference-list").innerHTML =
+      "<dd>Status meanings failed to load. <button type='button' id='empty-r-ref' class='link-button'>Reload dashboard</button> to try again.</dd>";
+  });
+}
 function renderStatusReference(byStatus) {
   statusReferenceByStatus = byStatus;
   const reference = globalThis.STATUS_REFERENCE;
   if (!reference) {
-    // The meanings ride /views.js (warmed on idle): keep the disclosure
-    // visible with a loading row instead of flashing it away, and paint
-    // the real rows when the chunk lands; a failed chunk swaps in a note.
+    // The meanings ride /views.js, fetched on first intent (opening this
+    // disclosure or switching views), never on the cold flight: keep the
+    // disclosure visible with a loading row instead of flashing it away,
+    // and paint the real rows when the chunk lands; a failed chunk swaps
+    // in a note. bindControls wires the details toggle to loadStatusReference.
     $("status-reference-list").innerHTML = "<dd>Loading status meanings…</dd>";
     $("status-reference").hidden = false;
-    if (typeof ensureLazyViews === "function") {
-      void ensureLazyViews().then(() => {
-        if (statusReferenceByStatus !== byStatus) return;
-        if (globalThis.STATUS_REFERENCE) renderStatusReference(byStatus);
-        else $("status-reference-list").innerHTML =
-          "<dd>Status meanings failed to load. <button type='button' id='empty-r-ref' class='link-button'>Reload dashboard</button> to try again.</dd>";
-      });
-    }
     return;
   }
   const rows = reference.filter(([status]) =>
@@ -918,6 +921,21 @@ function bindControls() {
     if (!btn) return;
     setView(btn.getAttribute("data-view"));
   };
+  // First-intent warm for the lazy chunk: hovering or focusing a lazy tab,
+  // or opening the Status reference, starts its download while the reader
+  // is still deciding, so the switch itself does not wait on the network.
+  // A Functions-only visit downloads nothing. loadCurrentView and the
+  // WhenReady wrappers import on use either way, with a visible Retry when
+  // the chunk fails; these handlers only move that fetch earlier.
+  const warmOnIntent = (ev) => {
+    const btn = ev.target.closest && ev.target.closest("button[data-view]");
+    if (btn && btn.getAttribute("data-view") !== "functions") void ensureLazyViews();
+  };
+  $("views").onpointerenter = warmOnIntent;
+  $("views").onfocusin = warmOnIntent;
+  $("status-reference").ontoggle = (ev) => {
+    if (ev.newState === "open" || $("status-reference").open) loadStatusReference();
+  };
   $("views").onkeydown = (ev) => {
     const tab = ev.target.closest("button[data-view]");
     if (!tab || !$("views").contains(tab)) return;
@@ -1083,18 +1101,10 @@ async function init() {
   }
   const viewLoad = currentView === "functions" ? null : loadCurrentView(false);
   await Promise.all([summaryLoad, functionsLoad, viewLoad]);
-  // Warm the lazy chunk on idle so a first tab switch does not wait on it;
-  // off the cold flight either way, and a failure here only costs that
-  // later switch its retryable error. The warm also lands the status
-  // meanings renderStatusReference is waiting on. Browsers without
-  // requestIdleCallback (Safari before 18.4) get the same 2 s bound as a
-  // timer, or the modulepreloaded chunk is fetched but never executed and
-  // the meanings stay on their loading row until a tab switch.
-  const warmLazyViews = () => { void ensureLazyViews().then(() => {
-    if (globalThis.STATUS_REFERENCE && statusReferenceByStatus) renderStatusReference(statusReferenceByStatus);
-  }); };
-  if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(warmLazyViews, { timeout: 2000 });
-  else setTimeout(warmLazyViews, 2000);
+  // No idle warm: /views.js (2690 B zstd) is fetched on first intent only
+  // (lazy-tab hover/focus, opening the Status reference, or switching to a
+  // lazy view, which imports in loadCurrentView). A Functions-only cold
+  // visit pays only the entry flight plus bootstrap.
 }
 function start() {
   return init().catch(error => {
@@ -1176,7 +1186,6 @@ INDEX_HTML = """<!doctype html>
 <title>Rebrew coverage dashboard</title>
 <link rel="preload" href="/api/bootstrap" as="fetch" crossorigin fetchpriority="high">
 <link rel="preload" href="__APP_JS_URL__" as="script" fetchpriority="high">
-<link rel="modulepreload" href="__VIEWS_JS_URL__" fetchpriority="low">
 <link rel="icon" href="__FAVICON__" type="image/svg+xml" sizes="16x16" fetchpriority="low">
 <style>
   [hidden] { display: none !important; }
@@ -1384,13 +1393,7 @@ __STATUS_FORCED__
 <div id="empty-sections" hidden><span id="sections-empty" role="status">No section stats for this target yet. Check the target binary, then Reload.</span> <span><button type="button" id="empty-r-sections" class="link-button">Reload</button>.</span></div>
 <div id="sections-results" class="table-scroll" tabindex="0" role="region"
   aria-label="Section results" aria-busy="false" hidden>
-<table id="sections-rows"><caption class="visually-hidden">Per-section cell stats</caption><thead><tr>
-  <th scope="col">Section</th><th scope="col">Size</th><th scope="col">Cells</th>
-  <th scope="col">Exact</th><th scope="col">Reloc</th><th scope="col">Near</th>
-  <th scope="col">Stub</th><th scope="col">Proven</th><th scope="col">Size mismatch</th>
-  <th scope="col">Thunk</th><th scope="col">Data</th><th scope="col">Padding</th>
-  <th scope="col">Unclassified</th><th scope="col">Other</th>
-</tr></thead><tbody></tbody></table>
+
 </div>
 </div>
 <div id="view-globals" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-globals" hidden>
@@ -1399,10 +1402,7 @@ __STATUS_FORCED__
 <div id="empty-gq" hidden><span id="globals-empty" role="status"></span> <span id="empty-gq-action"></span></div>
 <div id="globals-results" class="table-scroll" tabindex="0" role="region"
   aria-label="Global results" aria-busy="false" hidden>
-<table id="globals-rows"><caption class="visually-hidden">Global data symbols</caption><thead><tr>
-  <th scope="col">VA</th><th scope="col">Name</th><th scope="col">Decl</th>
-  <th scope="col">Size</th><th scope="col">Module</th>
-</tr></thead><tbody></tbody></table>
+
 </div>
 <div id="globals-show-more-wrap" hidden>
 <button type="button" class="btn" id="show-more-globals">Show more globals</button>
@@ -1414,11 +1414,7 @@ __STATUS_FORCED__
 <div id="empty-hq" hidden><span id="history-empty" role="status">No status changes recorded for this target yet. Comparisons record history, then Reload.</span> <span id="empty-hq-action"></span></div>
 <div id="history-results" class="table-scroll" tabindex="0" role="region"
   aria-label="History results" aria-busy="false" hidden>
-<table id="history-rows"><caption class="visually-hidden">Recent status changes</caption><thead><tr>
-  <th scope="col">VA</th><th scope="col">Name</th>
-  <th scope="col">Old status</th><th scope="col">New status</th>
-  <th scope="col">When</th>
-</tr></thead><tbody></tbody></table>
+
 </div>
 <div id="history-show-more-wrap" hidden>
 <button type="button" class="btn" id="show-more-history">Show more history</button>
@@ -1469,8 +1465,26 @@ def script_for_wire(source: str) -> str:
 VIEWS_JS = """
 // The status meanings ride this chunk: the closed Status reference is never
 // first paint, so their bytes stay out of the cold entry flight. The core
-// reads them off globalThis once the chunk lands (idle warm or first tab).
+// reads them off globalThis once the chunk lands (first intent or tab).
 globalThis.STATUS_REFERENCE = __STATUS_REFERENCE__;
+// The three lazy views' table skeletons ride this chunk with their loaders:
+// the shell carries only the hidden panel shells, hints and empty states,
+// so a Functions-only cold visit downloads none of this markup (the table
+// heads alone were 1048 raw bytes). ensureLazyTable runs at loader entry,
+// and the ids the core toggles in the no-targets path all stay in the shell.
+const LAZY_TABLES = {
+  "sections-results": "<table id='sections-rows'><caption class='visually-hidden'>Per-section cell stats</caption><thead><tr><th scope='col'>Section</th><th scope='col'>Size</th><th scope='col'>Cells</th><th scope='col'>Exact</th><th scope='col'>Reloc</th><th scope='col'>Near</th><th scope='col'>Stub</th><th scope='col'>Proven</th><th scope='col'>Size mismatch</th><th scope='col'>Thunk</th><th scope='col'>Data</th><th scope='col'>Padding</th><th scope='col'>Unclassified</th><th scope='col'>Other</th></tr></thead><tbody></tbody></table>",
+  "globals-results": "<table id='globals-rows'><caption class='visually-hidden'>Global data symbols</caption><thead><tr><th scope='col'>VA</th><th scope='col'>Name</th><th scope='col'>Decl</th><th scope='col'>Size</th><th scope='col'>Module</th></tr></thead><tbody></tbody></table>",
+  "history-results": "<table id='history-rows'><caption class='visually-hidden'>Recent status changes</caption><thead><tr><th scope='col'>VA</th><th scope='col'>Name</th><th scope='col'>Old status</th><th scope='col'>New status</th><th scope='col'>When</th></tr></thead><tbody></tbody></table>",
+};
+// Called at loader/render entry, not at module top level: $ is the core
+// script's const, initialized before any loader runs (and after this chunk
+// in the concatenated test harness). Idempotent: a host that already holds
+// a table (a second import, or the harness stub) is left alone.
+function ensureLazyTable(hostId) {
+  const host = $(hostId);
+  if (host && !host.querySelector("table")) host.innerHTML = LAZY_TABLES[hostId];
+}
 function formatWhen(value) {
   if (!value) return "";
   // Zone-less date-times are stored in UTC.
@@ -1503,6 +1517,7 @@ const sectionRowHtml = (r) => {
     + esc(r[13] ?? 0) + "</td></tr>";
 };
 function renderSections(data) {
+  ensureLazyTable("sections-results");
   const rows = data.sections || [];
   const body = $("sections-rows").querySelector("tbody");
   body.innerHTML = rows.map(sectionRowHtml).join("");
@@ -1527,6 +1542,7 @@ const globalRowHtml = (r) => {
     + "</td><td>" + esc(r[4] || "") + "</td></tr>";
 };
 function renderGlobals(data, options) {
+  ensureLazyTable("globals-results");
   const append = !!(options && options.append);
   const body = $("globals-rows").querySelector("tbody");
   const rows = data.globals || [];
@@ -1565,6 +1581,7 @@ const historyRowHtml = (r) => {
     + "<td>" + esc(formatWhen(r[4])) + "</td></tr>";
 };
 function renderHistory(data, options) {
+  ensureLazyTable("history-results");
   const append = !!(options && options.append);
   const body = $("history-rows").querySelector("tbody");
   const rows = data.history || [];
@@ -1597,6 +1614,7 @@ function renderHistory(data, options) {
   });
 }
 async function loadSections() {
+  ensureLazyTable("sections-results");
   const t = $("target").value; if (!t) return;
   const seq = ++viewSeq;
   if (viewController) viewController.abort();
@@ -1622,6 +1640,7 @@ async function loadSections() {
   }
 }
 async function loadGlobals(options) {
+  ensureLazyTable("globals-results");
   const grow = !!(options && options.append && viewLoaded.globals);
   clearTimeout(globalsSearchTimer);
   const t = $("target").value; if (!t) return;
@@ -1670,6 +1689,7 @@ async function loadGlobals(options) {
   }
 }
 async function loadHistory(options) {
+  ensureLazyTable("history-results");
   const grow = !!(options && options.append);
   clearTimeout(historySearchTimer);
   const t = $("target").value; if (!t) return;
