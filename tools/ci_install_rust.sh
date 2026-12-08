@@ -95,7 +95,8 @@ fi
 # present too. Key the line on whether the first attempt ran at all:
 # a retry means attempt 1 failed, so the pin was not reused.
 host_triple="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
-if [[ "${attempt}" -eq 1 ]] && rustup toolchain list 2>/dev/null | grep -q "^${RUST_VERSION}-${host_triple}"; then
+toolchains="$(rustup toolchain list 2>/dev/null || true)"
+if [[ "${attempt}" -eq 1 ]] && grep -q "^${RUST_VERSION}-${host_triple}" <<<"${toolchains}"; then
   echo "REUSED-rust: rustc ${rustc_out} (pin already installed by a prior step)"
 else
   echo "installed: rustc ${rustc_out}"

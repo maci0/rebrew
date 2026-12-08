@@ -133,6 +133,7 @@
 - **Breaking:** `rebrew.catalog.loaders.cached_function_by_va` (re-exported as `rebrew.catalog.cached_function_by_va`) returns a read-only `Mapping[int, Mapping[str, Any]]` (`types.MappingProxyType`) instead of a `dict`, and `rebrew.coverage.toml.load_all_coverage_from` (re-exported as `rebrew.coverage.dashboard.load_all_coverage_from`) returns a read-only `Mapping[str, CoverageSnapshot]`; callers that mutate the result copy it first with `dict(...)`.
 - **Breaking:** `rebrew.init_profiles.DEFAULT_REBREW_TOML` (re-exported as `rebrew.init.DEFAULT_REBREW_TOML`) changed value: the `arch` comment lists every `ARCH_PRESETS` key instead of the five x86/ARM presets.
 - **Fixed:** `test_cli_run_collects_young_objects_less_often` passes again: its `run_cli` stand-in accepts the `skip_metadata` keyword `rebrew.app.main.main` now passes.
+- **Fixed:** `make check` passes shellcheck again: `tools/ci_install_rust.sh` reads `rustup toolchain list` into a variable before `grep -q`, clearing SC2337 (a `grep -q` exit under `pipefail` races its writer).
 
 ## [6.118.0] - 2026-12-08
 
