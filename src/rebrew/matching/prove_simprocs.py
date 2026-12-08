@@ -286,6 +286,17 @@ def _build_win32_simprocs() -> dict[str, type]:
                     )
             return res
 
+    class RefusePointerWrite(angr.SimProcedure):
+        """An API that writes through a pointer argument: the model cannot write what
+        it writes, so the state errors (the proof is INCONCLUSIVE) instead of comparing
+        memory the call would have set."""
+
+        @override
+        def run(self, *args: Any, **kwargs: Any) -> Never:
+            raise angr.errors.SimProcedureError(
+                f"{type(self).__name__} writes through a pointer argument the prover does not model"
+            )
+
     class ReturnVoid(angr.SimProcedure):
         """Void return — no value, no side effects."""
 
@@ -354,12 +365,9 @@ def _build_win32_simprocs() -> dict[str, type]:
     for name in ("CreateFileA", "CreateFileW", "_lopen", "_lcreat"):
         procs[name] = ReturnSymbolicHandle
     for name in (
-        "ReadFile",
-        "WriteFile",
         "CloseHandle",
         "FlushFileBuffers",
         "SetEndOfFile",
-        "SetFilePointer",
         "DeleteFileA",
         "DeleteFileW",
     ):
@@ -412,9 +420,6 @@ def _build_win32_simprocs() -> dict[str, type]:
         "CallWindowProcA",
         "CallWindowProcW",
         "GetDlgItem",
-        "GetDlgItemInt",
-        "GetDlgItemTextA",
-        "GetDlgItemTextW",
         "SetDlgItemTextA",
         "SetDlgItemTextW",
         "SetDlgItemInt",
@@ -422,12 +427,8 @@ def _build_win32_simprocs() -> dict[str, type]:
         "DialogBoxParamW",
         "GetDlgCtrlID",
         "ChildWindowFromPoint",
-        "GetCursorPos",
-        "ScreenToClient",
         "WinHelpA",
         "WinHelpW",
-        "GetSaveFileNameA",
-        "GetSaveFileNameW",
         "MessageBoxA",
         "MessageBoxW",
         "CreateDCW",
@@ -437,23 +438,15 @@ def _build_win32_simprocs() -> dict[str, type]:
 
     # --- Registry ---
     for name in (
-        "RegOpenKeyExA",
-        "RegOpenKeyExW",
-        "RegQueryValueExA",
-        "RegQueryValueExW",
         "RegSetValueExA",
         "RegSetValueExW",
         "RegCloseKey",
-        "RegCreateKeyExA",
-        "RegCreateKeyExW",
         "RegDeleteKeyA",
         "RegDeleteValueA",
     ):
         procs[name] = ReturnSymbolicDword  # LONG error code
 
     # --- String ---
-    for name in ("lstrcpyA", "lstrcpyW", "lstrcatA", "lstrcatW"):
-        procs[name] = ReturnSymbolicDword
     for name in (
         "lstrcmpA",
         "lstrcmpW",
@@ -498,8 +491,28 @@ def _build_win32_simprocs() -> dict[str, type]:
     ):
         procs[name] = ReturnSymbolicDword
 
-    # --- Format / print (avoid deep execution) ---
+    # --- Writes through a pointer argument (unmodelled: fail closed) ---
     for name in (
+        "ReadFile",
+        "WriteFile",
+        "SetFilePointer",
+        "GetDlgItemInt",
+        "GetDlgItemTextA",
+        "GetDlgItemTextW",
+        "GetCursorPos",
+        "ScreenToClient",
+        "GetSaveFileNameA",
+        "GetSaveFileNameW",
+        "RegOpenKeyExA",
+        "RegOpenKeyExW",
+        "RegQueryValueExA",
+        "RegQueryValueExW",
+        "RegCreateKeyExA",
+        "RegCreateKeyExW",
+        "lstrcpyA",
+        "lstrcpyW",
+        "lstrcatA",
+        "lstrcatW",
         "wsprintfA",
         "wsprintfW",
         "sprintf",
@@ -508,7 +521,7 @@ def _build_win32_simprocs() -> dict[str, type]:
         "wvsprintfW",
         "_snprintf",
     ):
-        procs[name] = ReturnSymbolicDword
+        procs[name] = type(name, (RefusePointerWrite,), {})
 
     for name in ("GlobalLock", "LocalAlloc"):
         procs[name] = SimAllocZeroed

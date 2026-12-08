@@ -63,6 +63,23 @@ class TestStringImports:
         )
         assert proven, message
 
+    def test_unmodelled_pointer_write_is_inconclusive(self, tmp_path: Path) -> None:
+        """``lstrcpyA`` writes its destination, which the model cannot: no proof, not PROVEN."""
+        from bin_util import make_import_call_pe
+
+        from rebrew.matching.prove import prove_equivalence
+
+        def body(slot: int, unused: int) -> str:
+            # lstrcpyA(0, 0), drop both arguments, return 0.
+            return "6a006a00ff15" + slot.to_bytes(4, "little").hex() + "83c40831c0c3"
+
+        binary, slot, _ = make_import_call_pe(tmp_path, body, names=("lstrcpyA", "LocalAlloc"))
+        code = bytes.fromhex(body(slot, 0))
+        proven, message = prove_equivalence(code, code, None, "int f(void)", binary_path=binary)
+        assert not proven
+        assert message.startswith("INCONCLUSIVE")
+        assert "lstrcpyA writes through a pointer argument" in message
+
     def test_wide_length_counts_utf16_units(self, state: Any) -> None:
         state.memory.store(0x1000, "a\u0100\0".encode("utf-16le"))
         assert state.solver.eval_one(_run(state, "_wcslen", claripy.BVV(0x1000, 32))) == 2
