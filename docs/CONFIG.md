@@ -825,7 +825,8 @@ rebrew receives.
   upload ledger, so the host that receives it belongs in the environment
   rather than in a retyped flag. A set-but-empty value reads as unset; a
   non-empty one must be an http(s) URL with a host, and
-  `rebrew cfg effective` reports a malformed value.
+  `rebrew cfg effective` reports a malformed value. An ops worker passes its
+  value to each supervised op child, so the ops decompme upload goes there too.
 - `REBREW_PROJECTS_ROOT`: root directory scanned by `tools/audit_projects.py` (default: parent of this install).
 - `REBREW_BIOME_DIR` / `REBREW_BUN_DIR` / `REBREW_VNU_DIR`: install
   destination for `tools/ci_install_biome.sh` / `tools/ci_install_bun.sh` /

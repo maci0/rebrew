@@ -57,7 +57,7 @@ lazy from rebrew.compiler.compile import (
     counting_remote_compiles,
     current_remote_compiles,
 )
-lazy from rebrew.config.constants import OTLP_ALLOW_HTTP_ENV, OTLP_ENDPOINT_ENV
+lazy from rebrew.config.constants import DECOMPME_API_ENV, OTLP_ALLOW_HTTP_ENV, OTLP_ENDPOINT_ENV
 lazy from rebrew.metadata.bindings import binding_conflicts, note_skipped_records
 lazy from rebrew.ops.core import (
     CALL_DIR_PREFIX,
@@ -699,7 +699,9 @@ def _answer_in_child(
     # under the call's trace: the endpoint rides the scrubbed environment and
     # the open span's traceparent is passed explicitly, because the fork
     # server's child never sees the worker's contextvars.
-    for knob in (OTLP_ENDPOINT_ENV, OTLP_ALLOW_HTTP_ENV):
+    # A decomp.me upload goes to the worker's instance: the scrub would leave the child
+    # the public decomp.me default.
+    for knob in (OTLP_ENDPOINT_ENV, OTLP_ALLOW_HTTP_ENV, DECOMPME_API_ENV):
         if knob in os.environ:
             environment[knob] = os.environ[knob]
     environment.update(telemetry.child_environment())

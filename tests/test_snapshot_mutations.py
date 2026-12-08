@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import http.server
 import json
+import os
 import threading
 from email import policy
 from email.parser import BytesParser
@@ -615,6 +616,30 @@ def test_a_decompme_upload_leaves_every_retained_operation_on_the_worker_as_it_w
         assert issued == ["slug1", "slug2"]
     assert config.workspace is not None
     assert not (config.workspace / ".rebrew").exists()
+
+
+@pytest.mark.supervised
+def test_a_supervised_decompme_upload_goes_to_the_workers_decompme_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The op's supervised child, and the ``rebrew export decompme`` it starts, upload where the
+    worker's ``REBREW_DECOMPME_API`` points, never to the public decomp.me it defaults to.
+
+    The test session itself points ``REBREW_DECOMPME_API`` at a closed loopback port
+    (``tests/pytest_ansi_env.py``), so a test without its own double reaches no real host.
+    """
+    from rebrew.config import DECOMPME_API_ENV
+
+    assert os.environ[DECOMPME_API_ENV].startswith("http://127.0.0.1:")
+    config, upload = _renamed_candidate_request(tmp_path, "decompme")
+    upload.update(context_mode="none", dry_run=False)
+    with _scratch_service(monkeypatch) as issued:
+        status, body = ops.dispatch(
+            config, "rebrew.retained_source_operation", json.dumps(upload).encode()
+        )
+    assert status == 200, body
+    assert json.loads(body)["result"]["slug"] == "slug1"
+    assert issued == ["slug1"]
 
 
 @pytest.mark.parametrize(

@@ -6,6 +6,7 @@
 - **Fixed:** the verify-cache serialization test sets its transient attribute on an unslotted subclass; `VerifyCacheEntry` is slotted since 6.126.0, so `vars()` on it raised `TypeError`.
 - **Changed:** `depgraph.build_graph` parses sources on the calling thread again. The thread pool added in 6.127.0 gave no wall-time gain on the `depgraph_build` benchmark (median CPU 0.159 s, wall 0.164 s) and made its CPU samples exceed wall time, which the benchmark refuses as unpaired.
 - **Fixed:** the SQLite metadata restore looks up `rebrew.utils.atomic_write_bytes` when it writes, as it did before 6.128.0. A module-level binding resolved once, so the restore failure tests' injected write failure reached it only when no earlier test had resolved it first.
+- **Fixed:** the ops decompme upload (`rebrew.retained_source_operation`, operation `decompme`) goes to the decomp.me instance the worker's `REBREW_DECOMPME_API` names. Since 6.116.0 the op's supervised child kept only an allow-list of variables that left it out, so the `rebrew export decompme` it starts uploaded the snapshot's source to the public https://decomp.me whatever the worker was configured for. The worker now passes the variable to each child call, beside the OTLP endpoint. The test suite points `REBREW_DECOMPME_API` at a closed loopback port for every process it starts (`tests/pytest_ansi_env.py`): the CLI tests had been querying the real decomp.me compiler registry. (D-engines15-022)
 
 ## [6.134.0] - 2026-12-09
 

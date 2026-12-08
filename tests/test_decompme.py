@@ -843,7 +843,8 @@ class TestCli:
         )
         r = runner.invoke(decompme.app, ["--publish", str(src)])
         assert r.exit_code == 0
-        assert "https://decomp.me/scratch/abc/claim?token=tok" in r.output
+        api = os.environ["REBREW_DECOMPME_API"]
+        assert f"{api}/scratch/abc/claim?token=tok" in r.output
 
     def test_upload_requires_publish_consent(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -904,7 +905,7 @@ class TestCli:
         data = cli_payload(second)
         assert data["reused"] is True
         assert data["slug"] == "abc1"
-        assert calls == ["https://decomp.me/api/scratch"]
+        assert calls == [f"{os.environ['REBREW_DECOMPME_API']}/api/scratch"]
 
     def test_the_ledger_keeps_wall_clock_time_under_source_date_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -38,6 +38,9 @@ cannot encode 1970. Explicit caller values win (``monkeypatch.setenv`` in a test
 overrides either way); ``PYTHONHASHSEED`` is not defaulted because it only takes
 effect before interpreter startup, which ``make`` controls and a plugin cannot.
 
+It sets ``REBREW_DECOMPME_API`` to a closed loopback port, overriding the caller's value, so
+no test (and no child process a test starts) uploads to or queries the real decomp.me.
+
 Every test gets a private ``XDG_CACHE_HOME`` path, created on first use. Rebrew keeps the unshare
 image-tag record, exported images, its temp dirs, Wine prefixes and the PE layout
 cache there: a test that faked an image digest read the id a real compile had
@@ -68,6 +71,9 @@ for _name, _value in (("TZ", "UTC"), ("LC_ALL", "C"), ("SOURCE_DATE_EPOCH", "315
 del _name, _value
 # A reply member an op builds and rebrew.ops.replies does not declare fails the test.
 os.environ["REBREW_OPS_STRICT_REPLIES"] = "1"
+# No test reaches the real decomp.me: every process the suite starts talks to this closed
+# loopback port unless a test points REBREW_DECOMPME_API at its own double.
+os.environ["REBREW_DECOMPME_API"] = "http://127.0.0.1:9"
 os.environ["TERM"] = "dumb"
 os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
