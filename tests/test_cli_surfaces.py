@@ -39,31 +39,43 @@ def mounted_root(tmp_path_factory: pytest.TempPathFactory) -> Command:
     return root
 
 
+@pytest.fixture(scope="module")
+def mounted_commands(mounted_root: Command) -> list[tuple[Any, tuple[str, ...]]]:
+    """All mounted commands and their routes, walked once per module."""
+    return list(_commands(mounted_root))
+
+
 class TestMountedHelp:
     @pytest.mark.parametrize("width", [60, 80, 100, 120])
     def test_every_help_page_renders_without_project_state(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mounted_root: Command, width: int
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mounted_root: Command,
+        mounted_commands: list[tuple[Any, tuple[str, ...]]],
+        width: int,
     ) -> None:
+        import contextlib
+        import io
+
         monkeypatch.chdir(tmp_path)
-        runner = CliRunner()
+        monkeypatch.setenv("NO_COLOR", "1")
+        monkeypatch.setenv("TERM", "dumb")
+        monkeypatch.setenv("_TYPER_FORCE_DISABLE_TERMINAL", "1")
+        monkeypatch.setenv("COLUMNS", str(width))
         missing_flags = []
-        for command, path in _commands(mounted_root):
+        for command, path in mounted_commands:
             route = " ".join(("rebrew", *path))
             assert command.help, route
             assert "Example" in (command.epilog or ""), route
-            with runner.isolation(
-                env={
-                    "NO_COLOR": "1",
-                    "TERM": "dumb",
-                    "_TYPER_FORCE_DISABLE_TERMINAL": "1",
-                    "COLUMNS": str(width),
-                }
-            ) as streams:
+            out_buf = io.StringIO()
+            err_buf = io.StringIO()
+            with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
                 with pytest.raises(SystemExit) as exited:
                     mounted_root.main([*path, "--help"], prog_name="rebrew", terminal_width=width)
                 assert exited.value.code == 0, route
-                rendered = streams[0].getvalue().decode()
-                errors = streams[1].getvalue().decode()
+            rendered = out_buf.getvalue()
+            errors = err_buf.getvalue()
             assert not errors, (route, errors)
             assert "Usage: rebrew" in rendered, route
             assert "--help" in rendered and "-h" in rendered, route

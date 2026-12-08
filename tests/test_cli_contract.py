@@ -780,7 +780,8 @@ class TestComposedHelp:
     def test_every_route_renders_help_and_version(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
     ) -> None:
-        from click.testing import CliRunner
+        import contextlib
+        import io
 
         from rebrew.app.main import app
 
@@ -796,7 +797,6 @@ class TestComposedHelp:
         command = typer.main.get_command(app)
         pending = [((), command)]
         routes = set()
-        runner = CliRunner()
         while pending:
             path, current = pending.pop()
             routes.add(" ".join(path))
@@ -804,9 +804,11 @@ class TestComposedHelp:
             assert exit_code == 0, (path, output)
             assert "Examples:" in output, path
             assert "Exit codes:" in output, path
-            version = runner.invoke(command, [*path, "--version"])
-            assert version.exit_code == 0, (path, version.output)
-            assert version.stdout.startswith("rebrew "), path
+            out_buf = io.StringIO()
+            with contextlib.redirect_stdout(out_buf), pytest.raises(SystemExit) as exited:
+                command.main([*path, "--version"], prog_name="rebrew")
+            assert exited.value.code == 0, (path, out_buf.getvalue())
+            assert out_buf.getvalue().startswith("rebrew "), path
             for name, child in getattr(current, "commands", {}).items():
                 pending.append(((*path, name), child))
         assert routes == set(pages)
@@ -868,30 +870,35 @@ class TestComposedHelp:
 
 
 class TestStandaloneEvidenceCommands:
-    @pytest.mark.parametrize(
-        "module,expected",
-        [
+    def test_module_execution_registers_complete_commands(self, tmp_path: Path) -> None:
+        """Standalone execution must print useful help without project state."""
+        import subprocess
+        import sys
+        from concurrent.futures import ThreadPoolExecutor
+
+        cases = [
             ("c_syntax.types_cli", ["contracts", "reconcile"]),
             ("source.binding", ["retire", "rebind"]),
             ("source.organize", ["review", "check"]),
             ("binary.inventory_repair", ["--reason", "--dry-run"]),
-        ],
-    )
-    def test_module_execution_registers_complete_commands(
-        self, tmp_path: Path, module: str, expected: list[str]
-    ) -> None:
-        """Standalone execution must print useful help without project state."""
-        import subprocess
-        import sys
+        ]
 
-        result = subprocess.run(
-            [sys.executable, "-m", f"rebrew.{module}", "--help"],
-            cwd=tmp_path,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
-        assert result.returncode == 0, result.stderr
-        assert all(word in result.stdout for word in expected), result.stdout
-        assert list(tmp_path.iterdir()) == []
+        def _run(case: tuple[str, list[str]]) -> tuple[str, list[str], Path, Any]:
+            module, expected = case
+            workdir = tmp_path / module.replace(".", "_")
+            workdir.mkdir()
+            result = subprocess.run(
+                [sys.executable, "-m", f"rebrew.{module}", "--help"],
+                cwd=workdir,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            return module, expected, workdir, result
+
+        with ThreadPoolExecutor(max_workers=len(cases)) as pool:
+            for module, expected, workdir, result in pool.map(_run, cases):
+                assert result.returncode == 0, (module, result.stderr)
+                assert all(word in result.stdout for word in expected), (module, result.stdout)
+                assert list(workdir.iterdir()) == [], module

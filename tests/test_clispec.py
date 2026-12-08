@@ -248,25 +248,40 @@ def test_no_input_refuses_watch_even_with_a_terminal(
     assert "Remove --no-input" in error["hint"]
 
 
-@pytest.mark.parametrize(
-    ("args", "usage"),
-    [
+def test_console_help_takes_priority_over_invalid_arguments(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from rebrew.app.main import main as app_main
+
+    cases = [
         (["--bad", "-h"], "Usage:"),
         (["--bad", "status", "--target", "--help"], "status"),
         (["binary", "ne-compare", "--bad", "--help"], "ne-compare"),
         (["-ojson", "help", "skills", "list"], "skills list"),
-    ],
-)
-def test_console_help_takes_priority_over_invalid_arguments(args: list[str], usage: str) -> None:
+    ]
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("TERM", "dumb")
+    monkeypatch.setenv("_TYPER_FORCE_DISABLE_TERMINAL", "1")
+    for args, usage in cases:
+        monkeypatch.setattr(sys, "argv", ["rebrew", *args])
+        with pytest.raises(SystemExit) as exited:
+            app_main()
+        captured = capsys.readouterr()
+        assert exited.value.code == 0, (args, captured.err)
+        assert usage in captured.out, (args, captured.out)
+        assert "\x1b[" not in captured.out, args
+        assert not captured.err, (args, captured.err)
+
+    # Real subprocess smoke check for `python -m rebrew.app.main` entry point.
     result = subprocess.run(
-        [sys.executable, "-m", "rebrew.app.main", *args],
+        [sys.executable, "-m", "rebrew.app.main", "--bad", "-h"],
         capture_output=True,
         text=True,
         timeout=30,
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert usage in result.stdout
+    assert "Usage:" in result.stdout
     assert "\x1b[" not in result.stdout
     assert not result.stderr
 
