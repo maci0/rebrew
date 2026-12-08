@@ -1965,7 +1965,6 @@ class TestCiPins:
         pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
         for target in (
             "add-dep:",
-            "check:",
             "ensure-extras:",
             "ensure-test-extras:",
             "warn-test-extras:",
@@ -1974,10 +1973,13 @@ class TestCiPins:
             assert ambient in recipe, target
             assert pinned in recipe, target
             assert "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1" in recipe, target
-        # `setup` compiles python-flirt: it also drops the compiler family.
-        recipe = text.split("\nsetup:", 1)[1].split("\n\n", 1)[0]
-        assert cpath_ambient in recipe, "setup:"
-        assert pinned in recipe, "setup:"
+        # `setup` compiles python-flirt and `check` runs the pre-commit
+        # hooks (clang-tidy/cc children): both also drop the compiler family.
+        for target in ("check:", "setup:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            assert cpath_ambient in recipe, target
+            assert pinned in recipe, target
+            assert "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1" in recipe, target
 
     def test_every_ambient_neutralization_drops_pythonoptimize(self) -> None:
         """No recipe may inherit an optimized interpreter posture.
@@ -2377,9 +2379,21 @@ class TestCiPins:
             'export SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" TZ=UTC LC_ALL=C PYTHONHASHSEED=0'
             in recipe
         ), "cli-contract:"
-        assert "unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONOPTIMIZE GIT_DIR" in recipe, (
-            "cli-contract:"
-        )
+        assert (
+            "unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH "
+            "GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH "
+            "GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS "
+            "LDFLAGS CXXFLAGS CCACHE_DISABLE PYTHONPATH" in recipe
+        ), "cli-contract:"
+        # `check` (pre-commit -> clang-tidy/cc) and `idempotency-check`
+        # (mingw-gcc fixtures) spawn a compiler through the Python
+        # tools, so their env lines carry the same C-family scrub as
+        # `test`/`platforms`: a shadow header on CPATH or flags in
+        # CFLAGS must not change the local verdict versus CI.
+        for target in ("check:", "idempotency-check:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            assert timing_ambient in recipe, target
+        recipe = text.split("\ncli-contract:", 1)[1].split("\n\n", 1)[0]
         # Bare names only: dash/busybox `unset` has no `-u` option (that is
         # `env -u`); a `-u` token fails the gate on POSIX-sh hosts with
         # "bad variable name" before any check runs.
