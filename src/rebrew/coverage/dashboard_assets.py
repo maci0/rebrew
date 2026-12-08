@@ -63,7 +63,6 @@ let pendingModuleBlank = false;
 // Hash writes start once init has restored state, so a reload keeps it.
 let hashReady = false;
 let lastNav = "";
-let whenFormat = null;
 const VIEWS = ["functions", "sections", "globals", "history"];
 const PAGE_LIMIT = 100;
 const PAGE_STEP = 500;
@@ -1492,6 +1491,7 @@ function ensureLazyPanels() {
     restoreFocus(["show-more-history", "retry-view", "history-results", "main"]);
   };
 }
+let whenFormat = null;
 function formatWhen(value) {
   if (!value) return "";
   // Zone-less date-times are stored in UTC.
@@ -1850,7 +1850,6 @@ INDEX_HTML = (
     .replace("__VIEWS_JS_URL__", VIEWS_JS_URL)
     .replace("__BOOT_GUARD_JS__", script_for_wire(BOOT_GUARD_JS))
     .replace("__FAVICON__", FAVICON_URL)
-    .replace("__SOCIAL__", SOCIAL_URL)
     # Browser chrome rides the ink token like the report head and the
     # favicon chip: a retune of ``ink`` moves the tab with the title band
     # instead of leaving a stale literal behind.
