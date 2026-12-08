@@ -29,6 +29,48 @@ def test_no_color_disables_stdout_consoles() -> None:
     assert out.no_color is True
 
 
+def test_configure_rich_utils_wraps_once_under_concurrency(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Help/error hooks call _configure_rich_utils from whichever thread
+    # formats first; racing threads must not stack rich_format_error hooks
+    # (each layer would re-enter _write_error for one error).
+    import threading
+
+    from typer import rich_utils as ru
+
+    import rebrew.cli as cli
+
+    original = ru.rich_format_error
+    monkeypatch.setattr(cli, "_rich_utils_configured", False)
+    monkeypatch.setattr(ru, "rich_format_error", original, raising=False)
+    barrier = threading.Barrier(16)
+
+    def run() -> None:
+        barrier.wait()
+        cli._configure_rich_utils()
+
+    threads = [threading.Thread(target=run) for _ in range(16)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    wrapped = ru.rich_format_error
+    assert getattr(wrapped, "_rebrew_hook", False)
+    depth = 0
+    seen = wrapped
+    while getattr(seen, "_rebrew_hook", False):
+        depth += 1
+        cells = [cell.cell_contents for cell in (seen.__closure__ or ())]
+        nested = [cell for cell in cells if getattr(cell, "_rebrew_hook", False)]
+        if not nested:
+            break
+        seen = nested[0]
+    assert depth == 1
+    monkeypatch.setattr(ru, "rich_format_error", original, raising=False)
+    monkeypatch.setattr(cli, "_rich_utils_configured", True)
+
+
 def _console(monkeypatch: pytest.MonkeyPatch, module: object) -> StringIO:
     buf = StringIO()
     monkeypatch.setattr(

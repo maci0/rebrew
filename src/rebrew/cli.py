@@ -647,6 +647,8 @@ _invocation_no_input = False
 #: threads can reach :func:`error_exit`/:func:`_write_error` from more than
 #: one thread (the ops server embeds commands in-process), and an
 #: unserialized ``sys.stderr.write`` tears the one-line JSON envelope.
+#: The rich color/config globals below share it: ``_configure_rich_utils``
+#: runs from help/error hooks on whichever thread formats first.
 _invocation_lock = threading.Lock()
 
 #: Message of the envelope :func:`run_cli` appends when a JSON-mode command
@@ -762,41 +764,49 @@ _rich_utils_configured = False
 
 
 def _configure_rich_utils() -> None:
-    """Apply rebrew's padding, color settings, and JSON error hook to ``typer.rich_utils``."""
+    """Apply rebrew's padding, color settings, and JSON error hook to ``typer.rich_utils``.
+
+    Serialized on :data:`_invocation_lock`: the help/error hooks call this
+    from whichever thread formats first, and the check-then-set on
+    ``_rich_utils_configured`` plus the ``rich_format_error`` wrap must be
+    one atomic step or two threads stack hooks (each re-entering
+    ``_write_error`` for one error).
+    """
     global _rich_utils_configured
     try:
         from typer import rich_utils as _ru
     except ImportError:
         return
-    if _rich_force_terminal_off:
-        _ru.FORCE_TERMINAL = False
-    if _rich_color_disabled:
-        _ru.FORCE_TERMINAL = False
-        _ru.COLOR_SYSTEM = None
-    if _rich_utils_configured:
-        return
-    _rich_utils_configured = True
-    # Rich accepts four-sided padding; one column gap keeps full flags visible at 60 columns.
-    _ru.__dict__["STYLE_OPTIONS_TABLE_PADDING"] = (0, 1, 0, 0)
     from typer._click.exceptions import UsageError as _TyperUsageError
 
-    original_rich = _ru.rich_format_error
-    if not getattr(original_rich, "_rebrew_hook", False):
+    with _invocation_lock:
+        if _rich_force_terminal_off:
+            _ru.FORCE_TERMINAL = False
+        if _rich_color_disabled:
+            _ru.FORCE_TERMINAL = False
+            _ru.COLOR_SYSTEM = None
+        if _rich_utils_configured:
+            return
+        _rich_utils_configured = True
+        # Rich accepts four-sided padding; one column gap keeps full flags visible at 60 columns.
+        _ru.__dict__["STYLE_OPTIONS_TABLE_PADDING"] = (0, 1, 0, 0)
+        original_rich = _ru.rich_format_error
+        if not getattr(original_rich, "_rebrew_hook", False):
 
-        def rich_show(self: Any) -> None:
-            if json_mode_active(getattr(self, "ctx", None)):
-                click_mod = sys.modules.get("click.exceptions")
-                click_usage = getattr(click_mod, "UsageError", None) if click_mod else None
-                is_usage = isinstance(self, _TyperUsageError) or (
-                    click_usage is not None and isinstance(self, click_usage)
-                )
-                kind = "usage" if is_usage else "failure"
-                _write_error(kind, self.format_message(), "")
-                return
-            original_rich(self)
+            def rich_show(self: Any) -> None:
+                if json_mode_active(getattr(self, "ctx", None)):
+                    click_mod = sys.modules.get("click.exceptions")
+                    click_usage = getattr(click_mod, "UsageError", None) if click_mod else None
+                    is_usage = isinstance(self, _TyperUsageError) or (
+                        click_usage is not None and isinstance(self, click_usage)
+                    )
+                    kind = "usage" if is_usage else "failure"
+                    _write_error(kind, self.format_message(), "")
+                    return
+                original_rich(self)
 
-        rich_show._rebrew_hook = True  # type: ignore[attr-defined]
-        _ru.rich_format_error = rich_show
+            rich_show._rebrew_hook = True  # type: ignore[attr-defined]
+            _ru.rich_format_error = rich_show
 
 
 def _install_click_error_hook() -> None:
@@ -1200,7 +1210,8 @@ def disable_color() -> None:
     flag must clear it as well as the shared consoles' cached verdicts.
     """
     global _rich_color_disabled
-    _rich_color_disabled = True
+    with _invocation_lock:
+        _rich_color_disabled = True
     ru: Any = sys.modules.get("typer.rich_utils")
     if ru is not None:
         ru.FORCE_TERMINAL = False
@@ -1706,7 +1717,8 @@ def honor_force_color_off() -> None:
     if os.environ.get("FORCE_COLOR", "").casefold() not in {"0", "false", "no", "off"}:
         return
     del os.environ["FORCE_COLOR"]
-    _rich_force_terminal_off = True
+    with _invocation_lock:
+        _rich_force_terminal_off = True
     ru: Any = sys.modules.get("typer.rich_utils")
     if ru is not None:
         ru.FORCE_TERMINAL = False
