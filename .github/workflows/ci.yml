@@ -631,10 +631,10 @@ jobs:
         # so compiling them here too paid three builds per mode per push
         # for no new verdict. Name that skip the same way.
         env:
-          SKIP: ruff-check,ruff-format,mypy
+          SKIP: ruff-check,ruff-format,ruff-config,mypy
         run: |
           set -euo pipefail
-          echo "SKIPPED-hooks: ruff-check,ruff-format,mypy (lint job runs them; see Lint job)"
+          echo "SKIPPED-hooks: ruff-check,ruff-format,ruff-config,mypy (lint job runs them; see Lint job)"
           echo "SKIPPED-c-checks: c-unoptimized-check,c-optimized-check,c-sanitizer-check"
           echo "(lint job runs each once; make all owns them)"
           make check

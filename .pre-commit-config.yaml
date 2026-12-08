@@ -68,6 +68,24 @@ repos:
         language: system
         types: [python]
 
+      # pyproject.toml carries the [tool.ruff] and [tool.ruff.format]
+      # config both hooks above read, but it is not a python file, so a
+      # config-only edit triggers neither locally (pre-commit runs them
+      # on "(no files to check) Skipped"); a typo'd key then reaches CI,
+      # where `make lint` (`ruff check .`) fails on the parse. This hook
+      # runs both commands on the config edit itself, mirroring the
+      # .shellcheckrc hook below: the config is checked as config, and
+      # ruff parses it the same way it does for a code file (exit 2 on
+      # an unknown field or bad type), so a broken edit fails here.
+      - id: ruff-config
+        name: Ruff config (pyproject.toml)
+        entry: >-
+          bash -c 'uv run --frozen ruff check "$@" &&
+          uv run --frozen ruff format --check "$@"' --
+        language: system
+        pass_filenames: true
+        files: ^pyproject\.toml$
+
       - id: import-cycles
         name: Detect module-level import cycles
         entry: uv run --frozen python tools/detect_cycles.py

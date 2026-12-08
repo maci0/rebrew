@@ -3596,6 +3596,26 @@ unshare() {
         # is one no gate invokes.
         assert "pre-commit run --all-files" in MAKEFILE.read_text(encoding="utf-8")
 
+    def test_ruff_config_hook_covers_pyproject_toml(self) -> None:
+        """A pyproject-only edit must run ruff, not skip both ruff hooks.
+
+        pyproject.toml carries [tool.ruff]/[tool.ruff.format], but it is
+        not a python file: ruff-check/ruff-format (types: [python]) report
+        "(no files to check) Skipped" for it, so a typo'd key (unknown
+        field, bad type) passed locally and only failed CI's `make lint`
+        (`ruff check .`, exit 2). The ruff-config hook names the file and
+        runs both commands on it; this pin fails if the `files:` pattern
+        or either command drops out, mirroring the .shellcheckrc pin.
+        """
+        text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        hook = text.split("- id: ruff-config\n", 1)[1].split("- id:", 1)[0]
+        assert r"files: ^pyproject\.toml$" in hook, (
+            "ruff-config hook files must name pyproject.toml ([tool.ruff] lives there)"
+        )
+        assert "ruff check" in hook and "ruff format --check" in hook, (
+            "ruff-config must run both commands the lint job runs, on the config itself"
+        )
+
     def test_shellcheck_hook_is_installed_before_it_runs(self) -> None:
         """The hook exits 0 without shellcheck, so CI must install it or the gate is silent."""
         text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
@@ -3709,7 +3729,7 @@ unshare() {
         assert "SKIPPED-pre-push: $$missing" in recipe
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
-        assert "SKIPPED-hooks: ruff-check,ruff-format,mypy" in pre_commit_job
+        assert "SKIPPED-hooks: ruff-check,ruff-format,ruff-config,mypy" in pre_commit_job
         # The lint job owns each compile mode once; this job must name
         # the skip instead of silently recompiling them via `make check`.
         assert "SKIPPED-c-checks:" in pre_commit_job
@@ -3721,7 +3741,7 @@ unshare() {
         """``make check`` must name its pre-push skips even when SKIP is set.
 
         The CI pre-commit job runs ``make check`` with
-        ``SKIP=ruff-check,ruff-format,mypy``. The old recipe suppressed the
+        ``SKIP=ruff-check,ruff-format,ruff-config,mypy``. The old recipe suppressed the
         ``SKIPPED-pre-push`` naming whenever ``SKIP`` was non-empty, so that
         job's log never named ``pytest,idempotency-check`` as not run by
         ``make check`` (only the SKIPPED-hooks line printed). The recipe now
@@ -4148,7 +4168,7 @@ unshare() {
         """
         import yaml
 
-        skipped = {"ruff-check", "ruff-format", "mypy"}
+        skipped = {"ruff-check", "ruff-format", "ruff-config", "mypy"}
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  # Package build:", 1)[0]
         match = re.search(r"(?m)^\s*SKIP: (?P<ids>[^\n#]+)$", pre_commit_job)
@@ -4199,10 +4219,10 @@ unshare() {
         # rebrew, so a hook added to the skip list is the only way the install
         # shape has to change.
         config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
-        skipped = {"ruff-check", "ruff-format", "mypy"}
+        skipped = {"ruff-check", "ruff-format", "ruff-config", "mypy"}
         ran = [h for r in config["repos"] for h in r["hooks"] if h["id"] not in skipped]
         assert "angr" not in str(ran) and "claripy" not in str(ran)
-        assert re.search(r"(?m)^\s*SKIP: ruff-check,ruff-format,mypy$", job)
+        assert re.search(r"(?m)^\s*SKIP: ruff-check,ruff-format,ruff-config,mypy$", job)
 
     @pytest.mark.parametrize(
         "path",
