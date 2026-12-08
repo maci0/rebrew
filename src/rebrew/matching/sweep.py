@@ -771,6 +771,9 @@ def run_single_toolchain_sweep(
         # 16-bit targets must be scored in 16-bit mode with 2-byte reloc
         # slots (omf16 emits rel16/disp16); the 32-bit defaults would
         # produce wrong mnemonics and mask the bytes after every reloc.
+        reloc_widths = {
+            rec.offset: rec.width for rec in (getattr(res, "typed_relocs", None) or []) if rec.width
+        } or None
         score = score_candidate(
             p.target_bytes,
             obj,
@@ -780,6 +783,7 @@ def run_single_toolchain_sweep(
             cs_arch=cs_arch,
             cs_mode=cs_mode,
             pointer_size=ptr_size,
+            reloc_widths=reloc_widths,
         )
         score_val: float = score.total
         # As compile_and_compare compares: typed records (a REL32 call is checked against its

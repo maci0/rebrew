@@ -173,6 +173,9 @@ class CoffRelocRecord:
     format: str = "coff-i386"
     addend: int = 0
     local_offset: int | None = None
+    #: Slot width in bytes when the format carries narrower-than-pointer
+    #: fixups (ELF reloc.size); 0 means the consumer's default width.
+    width: int = 0
 
 
 def object_relocation_digest(records: Sequence[CoffRelocRecord]) -> str:
@@ -186,6 +189,7 @@ def object_relocation_digest(records: Sequence[CoffRelocRecord]) -> str:
             rec.addend,
             rec.local_offset is not None,
             rec.local_offset or 0,
+            rec.width,
         )
         for rec in records
     )
@@ -1444,8 +1448,17 @@ def smart_reloc_compare(
     import numpy as np  # Defer to save ~60 ms on non-compile startup.
 
     reloc_mask = np.zeros(min_len, dtype=bool)
+    width_by_offset = (
+        {
+            rec.offset: rec.width
+            for rec in coff_relocs
+            if isinstance(rec, CoffRelocRecord) and rec.width
+        }
+        if isinstance(coff_relocs, (list, tuple))
+        else {}
+    )
     for r in valid_relocs:
-        end = min(r + 4, min_len)
+        end = min(r + width_by_offset.get(r, 4), min_len)
         if r < min_len:
             reloc_mask[r:end] = True
 

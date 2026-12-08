@@ -868,6 +868,9 @@ class BinaryMatchingGA:
                 res.typed_relocs or [],
                 name_to_va=self._mips_bindings,
             )
+        reloc_widths = {
+            rec.offset: rec.width for rec in (getattr(res, "typed_relocs", None) or []) if rec.width
+        } or None
         sc = score_candidate(
             self.target_bytes,
             score_bytes,
@@ -876,6 +879,7 @@ class BinaryMatchingGA:
             _pre_target_mnems=self._pre_target_mnems,
             cs_arch=self.cs_arch,
             cs_mode=self.cs_mode,
+            reloc_widths=reloc_widths,
             # 16-bit targets carry 2-byte reloc slots (omf16 rel16/disp16) —
             # the 4-byte default would mask the bytes after every slot.
             pointer_size=4

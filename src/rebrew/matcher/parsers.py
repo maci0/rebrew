@@ -505,13 +505,21 @@ def _parse_elf_symbol_bytes(
     for reloc in section_relocs:
         if not func_start <= reloc.address < func_end:
             continue
-        # shortcut: the scorer masks four bytes, add variable widths before 16-bit fixups.
-        if elf.header.machine_type in (lief.ELF.ARCH.I386, lief.ELF.ARCH.M68K) and reloc.size != 32:
-            log.warning("ELF relocation width is unsupported by the four-byte matcher")
-            return None, None
         offset = reloc.address - func_start
         name = _extract_reloc_name(reloc)
         reloc_offsets[offset] = name
+        width = max(int(getattr(reloc, "size", 32)) // 8, 1)
+        if elf.header.machine_type not in (lief.ELF.ARCH.I386, lief.ELF.ARCH.M68K):
+            width = 0
+        # A records-less caller gets only offsets, which the four-byte
+        # matcher cannot narrow; keep refusing sub-word I386/M68K fixups there.
+        if (
+            records is None
+            and elf.header.machine_type in (lief.ELF.ARCH.I386, lief.ELF.ARCH.M68K)
+            and reloc.size != 32
+        ):
+            log.warning("ELF relocation width is unsupported by the four-byte matcher")
+            return None, None
         big_endian = elf.header.identity_data == lief.ELF.Header.ELF_DATA.MSB
         if records is not None and elf.header.machine_type == lief.ELF.ARCH.PPC and big_endian:
             # The raw r_info type: LIEF warns on reading ``type`` for one it has no
@@ -521,7 +529,10 @@ def _parse_elf_symbol_bytes(
         if records is not None and elf.header.machine_type == lief.ELF.ARCH.I386:
             # REL: the addend is the slot's own bytes, which the comparison reads.
             rtype = reloc.r_info(lief.ELF.Header.CLASS.ELF32) & 0xFF
-            records.append(CoffRelocRecord(offset, rtype, name, "elf-i386"))
+            records.append(CoffRelocRecord(offset, rtype, name, "elf-i386", width=width))
+        if records is not None and elf.header.machine_type == lief.ELF.ARCH.M68K:
+            rtype = reloc.r_info(lief.ELF.Header.CLASS.ELF32) & 0xFF
+            records.append(CoffRelocRecord(offset, rtype, name, "elf-m68k", width=width))
         if records is not None and elf.header.machine_type == lief.ELF.ARCH.MIPS:
             fmt = "elf-mips" if big_endian else "elf-mipsel"
             # A call to a static function names the section symbol, so its

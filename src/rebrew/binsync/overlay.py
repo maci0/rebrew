@@ -120,6 +120,7 @@ _JSON_KEYS: tuple[str, ...] = (
     "applied_typedefs",
     "applied_locals",
     "applied_comments",
+    "applied_ghidra",
     "skipped",
     "touched_vas",
     "conflicts",
@@ -382,6 +383,7 @@ def overlay_state(
     applied_notes = 0
     applied_locals = 0
     applied_comments = 0
+    applied_ghidra = 0
     skipped = 0
     touched: set[int] = set()
     conflicts: list[dict[str, str]] = []
@@ -393,7 +395,7 @@ def overlay_state(
 
     def _apply_effect(effect: tuple[dict[str, Any], int, str, int]) -> None:
         """Record one successfully written deferred field in the report."""
-        nonlocal applied_notes, applied_locals, applied_comments
+        nonlocal applied_notes, applied_locals, applied_comments, applied_ghidra
         row, va, field, count = effect
         touched.add(va)
         row["fields"] = f"{row['fields']},{field}" if row["fields"] else field
@@ -403,6 +405,8 @@ def overlay_state(
             applied_locals += count
         elif field == "comments":
             applied_comments += count
+        elif field == "ghidra":
+            applied_ghidra += count
 
     # Per-instruction comments (provenance comments are skipped here: note and
     # ghidra travel through the function entry instead).
@@ -801,6 +805,7 @@ def overlay_state(
         "applied_typedefs": applied_typedefs,
         "applied_locals": applied_locals,
         "applied_comments": applied_comments,
+        "applied_ghidra": applied_ghidra,
         "skipped": skipped,
         "touched_vas": [_hex(va) for va in sorted(touched)],
         "conflicts": conflicts,
@@ -837,7 +842,8 @@ def _print_result(result: dict[str, Any], *, resolved: bool) -> None:
         f"{result['applied_prototypes']} prototype(s), {result['applied_notes']} note(s), "
         f"{result['applied_globals']} global(s), {result['applied_structs']} struct(s), "
         f"{result['applied_enums']} enum(s), {result['applied_typedefs']} typedef(s), "
-        f"{result['applied_locals']} locals, {result['applied_comments']} comment(s) "
+        f"{result['applied_locals']} locals, {result['applied_comments']} comment(s), "
+        f"{result['applied_ghidra']} ghidra provenance "
         f"from [cyan]{result['from_target']}[/cyan]"
     )
     if result["conflicts"] and not resolved:

@@ -1048,6 +1048,11 @@ def flag_sweep(
                 binds, _, _, offsets, _ = smart_reloc_compare(
                     res.obj_bytes, target_bytes, res.typed_relocs or [], name_to_va=bindings
                 )
+            reloc_widths = {
+                rec.offset: rec.width
+                for rec in (getattr(res, "typed_relocs", None) or [])
+                if rec.width
+            } or None
             score = score_candidate(
                 target_bytes,
                 res.obj_bytes,
@@ -1057,6 +1062,7 @@ def flag_sweep(
                 cs_arch=sweep_cs_arch,
                 cs_mode=sweep_cs_mode,
                 pointer_size=sweep_ptr_size,
+                reloc_widths=reloc_widths,
             )
             if bindings is not None and not mips and score.total < EXACT_SCORE_THRESHOLD:
                 # Only a would-be exact candidate needs the check; it must also be whole.

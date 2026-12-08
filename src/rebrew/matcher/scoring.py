@@ -113,13 +113,17 @@ _DISP_ABS_MIN = 0x10000  # |disp32| on a memory operand
 
 
 def normalize_with_reloc_offsets(
-    code: bytes, reloc_offsets: dict[int, str] | list[int] | None, pointer_size: int = 4
+    code: bytes,
+    reloc_offsets: dict[int, str] | list[int] | None,
+    pointer_size: int = 4,
+    reloc_widths: dict[int, int] | None = None,
 ) -> bytes:
     """Zero relocation slots described by explicit relocation offsets.
 
     For each offset, zeros ``pointer_size`` consecutive bytes starting at
-    that position.  When *reloc_offsets* is a dict, only the integer keys
-    are used; the symbol-name values are ignored.
+    that position (or the per-offset width from *reloc_widths* when given).
+    When *reloc_offsets* is a dict, only the integer keys are used; the
+    symbol-name values are ignored.
     """
     if reloc_offsets is None:
         return code
@@ -131,15 +135,19 @@ def normalize_with_reloc_offsets(
         # [0, pointer_size) span.
         if ro < 0:
             continue
+        width = reloc_widths.get(ro, pointer_size) if reloc_widths else pointer_size
         start = ro
-        end = min(ro + pointer_size, code_len)
+        end = min(ro + width, code_len)
         if start < end:
             out[start:end] = b"\x00" * (end - start)
     return bytes(out)
 
 
 def _build_invalid_reloc_mask(
-    code: bytes, invalid_relocs: list[int] | None, pointer_size: int = 4
+    code: bytes,
+    invalid_relocs: list[int] | None,
+    pointer_size: int = 4,
+    reloc_widths: dict[int, int] | None = None,
 ) -> list[bool]:
     """Return a per-byte boolean mask of the invalid relocation spans in *code*.
 
@@ -156,7 +164,8 @@ def _build_invalid_reloc_mask(
         if ro < 0:
             continue
         start = ro
-        end = min(ro + pointer_size, len(code))
+        width = reloc_widths.get(ro, pointer_size) if reloc_widths else pointer_size
+        end = min(ro + width, len(code))
         if start < end:
             for i in range(start, end):
                 mask[i] = True
@@ -596,6 +605,7 @@ def score_candidate(
     cs_arch: int = _DEFAULT_CS_ARCH,
     cs_mode: int = _DEFAULT_CS_MODE,
     pointer_size: int = 4,
+    reloc_widths: dict[int, int] | None = None,
     *,
     _pre_norm_target: bytes | None = None,
     _pre_target_mnems: list[str] | None = None,
@@ -651,8 +661,21 @@ def score_candidate(
         # [-2,-1,0,1] → 0,1 survive) and mask bytes no reloc covers.
         offsets = np.asarray([ro for ro in list(reloc_offsets) if ro >= 0], dtype=np.int64)
         if offsets.size:
-            idx = (offsets[:, None] + np.arange(pointer_size)).ravel()
-            idx = idx[(idx >= 0) & (idx < min_len)]
+            if reloc_widths:
+                valid = offsets[offsets < min_len]
+                if valid.size:
+                    widths = np.asarray(
+                        [reloc_widths.get(int(ro), pointer_size) for ro in valid], dtype=np.int64
+                    )
+                    max_w = int(widths.max())
+                    spans = np.arange(max_w)[None, :]
+                    idx = (valid[:, None] + spans)[spans < widths[:, None]].ravel()
+                    idx = idx[(idx >= 0) & (idx < min_len)]
+                else:
+                    idx = valid
+            else:
+                idx = (offsets[:, None] + np.arange(pointer_size)).ravel()
+                idx = idx[(idx >= 0) & (idx < min_len)]
             if idx.size:
                 reloc_mask[idx] = True
 
@@ -813,6 +836,7 @@ def diff_functions(
     cs_arch: int = _DEFAULT_CS_ARCH,
     cs_mode: int = _DEFAULT_CS_MODE,
     pointer_size: int = 4,
+    reloc_widths: dict[int, int] | None = None,
 ) -> dict[str, Any] | None:
     r"""Diff target and candidate disassembly side-by-side.
 
@@ -837,6 +861,7 @@ def diff_functions(
         cs_arch: Capstone architecture (default x86).
         cs_mode: Capstone mode (default 32-bit).
         pointer_size: Pointer size in bytes (default 4).
+        reloc_widths: Optional per-offset slot widths overriding *pointer_size*.
 
     Returns:
         A dict with diff data when ``as_dict`` is True, otherwise None.
@@ -860,8 +885,12 @@ def diff_functions(
     ]
 
     if reloc_offsets is not None:
-        norm_target = normalize_with_reloc_offsets(target_bytes, reloc_offsets, pointer_size)
-        norm_cand = normalize_with_reloc_offsets(candidate_bytes, reloc_offsets, pointer_size)
+        norm_target = normalize_with_reloc_offsets(
+            target_bytes, reloc_offsets, pointer_size, reloc_widths
+        )
+        norm_cand = normalize_with_reloc_offsets(
+            candidate_bytes, reloc_offsets, pointer_size, reloc_widths
+        )
     elif cs_arch == _DEFAULT_CS_ARCH and cs_mode == _DEFAULT_CS_MODE:
         norm_target_buf = bytearray(target_bytes)
         norm_cand_buf = bytearray(candidate_bytes)
@@ -913,7 +942,9 @@ def diff_functions(
 
     # Precompute a boolean "invalid reloc" byte mask once instead of scanning
     # invalid_relocs per instruction (O(insns × invalid_relocs) → O(bytes)).
-    invalid_mask = _build_invalid_reloc_mask(target_bytes, invalid_relocs, pointer_size)
+    invalid_mask = _build_invalid_reloc_mask(
+        target_bytes, invalid_relocs, pointer_size, reloc_widths
+    )
 
     # Both human and machine reports use the same instruction records.
     insn_data: list[dict[str, Any]] = []
@@ -1095,6 +1126,7 @@ def structural_similarity(
     cs_arch: int = _DEFAULT_CS_ARCH,
     cs_mode: int = _DEFAULT_CS_MODE,
     pointer_size: int = 4,
+    reloc_widths: dict[int, int] | None = None,
     _summary: dict[str, Any] | None = None,
 ) -> StructuralSimilarity:
     """Compute structural similarity to distinguish flag-fixable vs structural diffs.
@@ -1116,6 +1148,7 @@ def structural_similarity(
             cs_arch=cs_arch,
             cs_mode=cs_mode,
             pointer_size=pointer_size,
+            reloc_widths=reloc_widths,
         )
     if summary is None:
         raise RuntimeError(
