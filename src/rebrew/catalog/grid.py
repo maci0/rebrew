@@ -749,12 +749,10 @@ def build_coverage_data(
                         end_to_parent[new_end_off] = (parent_name, parent_off)
                         next_worklist.append(new_end_off)
 
-                # next_worklist holds one new end per absorbed gap; sorting
-                # it whole each round re-sorts ends the previous round already
-                # ordered. insort keeps it sorted in O(n) shifts per insert.
-                worklist = []
-                for new_end in next_worklist:
-                    bisect.insort(worklist, new_end)
+                # next_worklist holds one new end per absorbed gap in nearly
+                # sorted order; Timsort runs in O(n) on already-ordered runs
+                # instead of O(n^2) list shifts from repeated bisect.insort.
+                worklist = sorted(next_worklist)
             # Absorption only grows sizes; item starts (keys) never change,
             # so item_starts stays sorted and needs no re-sort here.
 

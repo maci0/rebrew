@@ -226,11 +226,17 @@ def binary_call_edges(info: Any, ranges: list[tuple[int, int, str]]) -> list[tup
 
     ordered = sorted(ranges, key=lambda r: r[0])
     starts = [lo for lo, _, _ in ordered]
+    prefix_max_hi: list[int] = []
+    max_hi = -1
+    for _lo, hi, _name in ordered:
+        max_hi = max(max_hi, hi)
+        prefix_max_hi.append(max_hi)
 
     def func_at(va: int) -> str | None:
         idx = bisect.bisect_right(starts, va) - 1
-        # A shorter range nested in a longer one must not hide the outer tail.
-        while idx >= 0:
+        # A shorter range nested in a longer one must not hide the outer tail;
+        # prefix_max_hi stops the scan as soon as no earlier range can reach va.
+        while idx >= 0 and prefix_max_hi[idx] > va:
             lo, hi, name = ordered[idx]
             if lo <= va < hi:
                 return name

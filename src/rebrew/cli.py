@@ -1137,7 +1137,7 @@ def _print_version(ctx: TyperContext, _param: TyperParameter, value: bool) -> No
 #: (``rebrew -vv diff``, ``rebrew diff -vv``) agree and neither resets the
 #: other to its default.
 _verbosity: dict[str, int] = {"verbose": 0, "quiet": 0}
-_log_level: int = DEFAULT_LOG_LEVEL
+_log_level: int = logging.WARNING
 _verbosity_lock = threading.Lock()
 
 
@@ -1158,7 +1158,7 @@ def reset_verbosity() -> None:
     with _verbosity_lock:
         _verbosity["verbose"] = 0
         _verbosity["quiet"] = 0
-        _log_level = DEFAULT_LOG_LEVEL
+        _log_level = logging.WARNING
 
 
 def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
@@ -1176,16 +1176,18 @@ def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
         elif _verbosity["verbose"] == 1:
             level = logging.INFO
         else:
-            try:
-                level = parse_env_log_level(
-                    os.environ.get("REBREW_LOG_LEVEL", ""), default=DEFAULT_LOG_LEVEL
-                )
-            except ConfigError as exc:
-                # Warn and keep the default rather than exit: `rebrew cfg effective`
-                # is the command that names the bad knob, and it is unusable while
-                # every run aborts on one.
-                console.print(f"[yellow]warning:[/yellow] {untrusted_text(exc)}")
-                level = DEFAULT_LOG_LEVEL
+            raw_env = os.environ.get("REBREW_LOG_LEVEL", "")
+            if not raw_env.strip():
+                level = logging.WARNING
+            else:
+                try:
+                    level = parse_env_log_level(raw_env, default=DEFAULT_LOG_LEVEL)
+                except ConfigError as exc:
+                    # Warn and keep the default rather than exit: `rebrew cfg effective`
+                    # is the command that names the bad knob, and it is unusable while
+                    # every run aborts on one.
+                    console.print(f"[yellow]warning:[/yellow] {untrusted_text(exc)}")
+                    level = DEFAULT_LOG_LEVEL
         _log_level = level
     logging.basicConfig(format=LOG_FORMAT, datefmt=LOG_DATE_FORMAT, level=level)
     # basicConfig is a no-op when root already has handlers; still force UTC
@@ -1884,6 +1886,13 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
         # error_exit() outside click's handler: the message is already out.
         _close_unreported_failure(e.exit_code)
         raise SystemExit(e.exit_code) from None
+    except SystemExit:
+        # Handle normal exits (--help, --version, sys.exit) before evaluating
+        # lazy exception classes like BindingConflictError below.
+        raise
+    except KeyboardInterrupt:
+        _report_interrupt()
+        raise SystemExit(EXIT_INTERRUPTED) from None
     except BindingConflictError as e:
         if _active_json_mode():
             _write_error(
@@ -1905,9 +1914,6 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
                 f"[red]error:[/red] {untrusted_text(str(e))}", soft_wrap=not console.is_terminal
             )
         raise SystemExit(EXIT_ERROR) from None
-    except KeyboardInterrupt:
-        _report_interrupt()
-        raise SystemExit(EXIT_INTERRUPTED) from None
 
 
 def option_default(value: Any, default: Any) -> Any:

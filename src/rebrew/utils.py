@@ -72,10 +72,10 @@ lazy import tomllib
 lazy import unicodedata
 lazy from collections.abc import Callable, Generator, Sequence
 
-from cachetools import LRUCache
 from rich.console import Console
 lazy import httpx
 lazy import tomlkit
+lazy from cachetools import LRUCache
 lazy from rich.console import ConsoleOptions, RenderResult
 lazy from rich.errors import MarkupError
 lazy from rich.markup import escape as rich_escape
@@ -1232,35 +1232,47 @@ class BoundedLRU[K, V]:
         *,
         getsizeof: Callable[[V], int] | None = None,
     ) -> None:
-        self._cache: LRUCache[K, V] = LRUCache(maxsize=maxsize, getsizeof=getsizeof)
+        self._maxsize = maxsize
+        self._getsizeof = getsizeof
+        self._cache: LRUCache[K, V] | None = None
         self.lock = threading.Lock()
+
+    def _ensure_cache(self) -> LRUCache[K, V]:
+        cache = self._cache
+        if cache is None:
+            cache = LRUCache(maxsize=self._maxsize, getsizeof=self._getsizeof)
+            self._cache = cache
+        return cache
 
     def get(self, key: K, default: V | None = None) -> V | None:
         """Cached value for *key*, or *default*; thread-safe."""
         with self.lock:
-            if key in self._cache:
-                return self._cache[key]
+            cache = self._cache
+            if cache is not None and key in cache:
+                return cache[key]
             return default
 
     def put(self, key: K, value: V) -> None:
         """Store *value*; silently drops when the size bound is exceeded."""
         with self.lock, contextlib.suppress(ValueError):
-            self._cache[key] = value
+            self._ensure_cache()[key] = value
 
     def clear(self) -> None:
         """Drop every entry; thread-safe."""
         with self.lock:
-            self._cache.clear()
+            if self._cache is not None:
+                self._cache.clear()
 
     def replace_where(self, key: K, value: V, predicate: Callable[[K], bool]) -> V:
         """Return existing *key* if present, else drop matching keys and store *value*."""
         with self.lock:
-            if key in self._cache:
-                return self._cache[key]
-            for old in [k for k in self._cache if predicate(k)]:
-                self._cache.pop(old, None)
+            cache = self._ensure_cache()
+            if key in cache:
+                return cache[key]
+            for old in [k for k in cache if predicate(k)]:
+                cache.pop(old, None)
             with contextlib.suppress(ValueError):
-                self._cache[key] = value
+                cache[key] = value
             return value
 
 
