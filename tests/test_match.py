@@ -677,6 +677,30 @@ class TestGAMutationRateRamp:
         ga.stagnant_gens = 100
         assert ga._effective_mutation_prob() == _MUTATION_PROB_MAX
 
+    @pytest.mark.parametrize(
+        ("given", "expected"),
+        [
+            (float("nan"), 0.0),
+            (float("-inf"), 0.0),
+            (-1.0, 0.0),
+            (True, 0.0),
+            (2.0, 1.0),
+            (float("inf"), 1.0),
+            (10**400, 1.0),
+            (0.5, 0.5),
+        ],
+    )
+    def test_probabilities_clamp_to_unit_interval(
+        self, tmp_path: Path, given: float, expected: float
+    ) -> None:
+        from rebrew.matching.ga import _clamp_probability
+
+        assert _clamp_probability(given) == expected
+        ga = _make_ga(tmp_path, mutation_prob=given, crossover_prob=given)
+        assert ga.mutation_prob == expected
+        assert ga.crossover_prob == expected
+        assert 0.0 <= ga._effective_mutation_prob() <= 1.0
+
 
 class TestGAStagnationRestart:
     """A flat search reseeds part of its population instead of stopping."""

@@ -190,10 +190,13 @@ class BinaryInfo:
                         if bound and _stat_identity(opened) != expected:
                             raise ValueError(f"Binary changed after it was loaded: {self.path}")
                         if opened.st_size > MAX_BINARY_SIZE:
-                            raise ValueError(
-                                f"Binary file too large "
-                                f"({opened.st_size / BYTES_PER_MIB:.0f} MiB): {self.path}"
-                            )
+                            # Ceiling in integers, not ``:.0f`` on the float
+                            # quotient: round-half-even read a 512.5 MiB file
+                            # as "512 MiB" — under the 512 MiB cap it had just
+                            # exceeded — and a past-2**53-byte sparse file
+                            # lost whole MiB to float rounding.
+                            mib = -(-opened.st_size // BYTES_PER_MIB)
+                            raise ValueError(f"Binary file too large ({mib} MiB): {self.path}")
                         raw = stream.read(opened.st_size + 1)
                         if len(raw) > opened.st_size or (
                             bound and _stat_identity(os.fstat(stream.fileno())) != expected

@@ -349,10 +349,11 @@ def find_similar(
         return []
 
     candidates: list[tuple[int, int, str, dict[str, Any]]] = []
-    # Size contributes 15.0 * min(q, c) / max(q, c) while all other terms sum to
-    # at most 85.0; when min_score > 85.0, candidates outside the feasible size
+    # Size contributes 20.0 * min(q, c) / max(q, c) while all other terms sum to
+    # at most 80.0 (see ``_weighted_score``: 50 hist + 15 calls + 15 branches);
+    # when min_score > 80.0, candidates outside the feasible size
     # ratio band cannot possibly qualify and skip Capstone disassembly entirely.
-    min_size_ratio = (min_score - 85.0) / 15.0 if min_score > 85.0 and query_size > 0 else 0.0
+    min_size_ratio = (min_score - 80.0) / 20.0 if min_score > 80.0 and query_size > 0 else 0.0
     for va, cand in registry.items():
         if va == query_va:
             continue

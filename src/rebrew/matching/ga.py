@@ -173,6 +173,32 @@ _MUTATION_PROB_STEP = 0.05
 _MUTATION_PROB_BOOST_CAP = 0.25
 _MUTATION_PROB_MAX = 0.95
 
+
+def _clamp_probability(value: float) -> float:
+    """A GA draw probability confined to ``[0.0, 1.0]``.
+
+    Comparison precedes ``isfinite``/float conversion so a huge int clamps
+    to ``1.0`` instead of raising ``OverflowError``; NaN and other
+    non-finite values read as unmeasured (``0.0``), and ``bool`` is not a
+    probability — mirroring ``verify.cache._clamp_percent``.
+    """
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        if value <= 0:
+            return 0.0
+        if value >= 1:
+            return 1.0
+    except OverflowError, TypeError:
+        return 0.0
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0.0
+    try:
+        return float(value)
+    except OverflowError, TypeError, ValueError:
+        return 0.0
+
+
 #: Stagnation restart: once half the stagnation budget has elapsed with no
 #: improvement, this fraction of the population is replaced by fresh random
 #: walks from the seed.  Capped at `_MAX_STAGNATION_RESTARTS` per run, so a
@@ -493,6 +519,15 @@ class BinaryMatchingGA:
         self.out_dir = Path(out_dir)
         self.pop_size = pop_size
         self.num_generations = num_generations
+        # Clamp to [0, 1] before the args hash and every draw: a NaN
+        # probability makes ``rng.random() < prob`` silently False
+        # (crossover/mutation never fire) while ``min(cap, nan + boost)``
+        # order-dependently saturated mutation to the cap; a negative
+        # never fires and >1 always fires, none of which the caller asked
+        # for. Non-finite reads as unmeasured (0.0), like the other
+        # probability clamps; bool is not a probability.
+        mutation_prob = _clamp_probability(mutation_prob)
+        crossover_prob = _clamp_probability(crossover_prob)
         self.mutation_prob = mutation_prob
         self.crossover_prob = crossover_prob
         self.elitism = elitism

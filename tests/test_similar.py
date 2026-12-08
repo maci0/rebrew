@@ -168,6 +168,43 @@ class TestFindSimilar:
         results = run(min_score=70.0)
         assert [r["va"] for r in results] == ["0x00002000"]
 
+    def test_size_prefilter_skips_infeasible_candidate(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """At ``min_score=95`` a size ratio of 0.70 cannot qualify: max score
+        is 80 + 20 * 0.70 = 94 (``_weighted_score`` weights). The pre-filter
+        must skip its disassembly instead of keeping it on the old 85/15
+        threshold (0.667), which scored-and-discarded it."""
+        seen: list[int] = []
+
+        def extract(binary: Any, va: int, size: int, *, trim_padding: bool) -> bytes:
+            seen.append(va)
+            return _CALL_RET
+
+        registry: dict[int, dict[str, Any]] = {
+            0x1000: {"canonical_size": 100, "list_name": "_query"},
+            0x2000: {"canonical_size": 70, "list_name": "_twin"},
+        }
+        monkeypatch.setattr("rebrew.catalog.cached_function_list", lambda cfg: [])
+        monkeypatch.setattr(
+            "rebrew.catalog.build_function_registry",
+            lambda funcs, cfg, bin_path: registry,
+        )
+        monkeypatch.setattr(binary_loader, "load_binary", lambda _: object())
+        monkeypatch.setattr("rebrew.formats.binary_loader.extract_bytes_at_va", extract)
+        cfg = type(
+            "Cfg",
+            (),
+            {
+                "capstone_arch": "CS_ARCH_X86",
+                "capstone_mode": "CS_MODE_32",
+                "reversed_dir": Path("/tmp"),
+                "target_binary": Path("/tmp/target.dll"),
+            },
+        )()
+        assert similar_mod.find_similar(cfg, 0x1000, min_score=95.0) == []
+        assert 0x2000 not in seen
+
     def test_top_limits(self, monkeypatch: pytest.MonkeyPatch) -> None:
         run, _reg = self._setup(
             monkeypatch,
