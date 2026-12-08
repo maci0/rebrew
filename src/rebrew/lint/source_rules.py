@@ -1433,7 +1433,9 @@ def lint_file(
     check_W021_duplicate_globals(result, lines, filepath, seen_globals, bindings, text)
     check_W022_zero_init_bss(result, code_lines, _data_section_names)
     if cfg is not None:
-        check_W037_data_definition(result, text, filepath, cfg, directory)
+        check_W037_data_definition(
+            result, text, filepath, cfg, directory, data_entries=preloaded_data_metadata
+        )
     check_body_rules(
         result,
         lines,

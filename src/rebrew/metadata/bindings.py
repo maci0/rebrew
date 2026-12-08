@@ -1698,6 +1698,14 @@ def source_bindings(
         anchors = parse_address_anchors(text, syntax=syntax)
     except ValueError as exc:
         raise SourceRefusal(f"{filepath}: {exc}") from exc
+    if preloaded_data_rows is None and data_entries is not None and metadata_dir is not None:
+        from rebrew.metadata.data import data_file_index, data_rows_for_path
+
+        preloaded_data_rows = data_rows_for_path(
+            metadata_dir,
+            filepath,
+            index=data_file_index(metadata_dir, copy=False, data_entries=data_entries),
+        )
     rows = _annotations_from_metadata(
         filepath,
         target_name,

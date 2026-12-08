@@ -104,6 +104,7 @@ def data_file_index(
     directory: Path | str | Any,
     *,
     copy: bool = True,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
     """Index ``rebrew-data.toml`` rows by their stored ``file`` path.
 
@@ -112,18 +113,22 @@ def data_file_index(
     cache, so a caller mutating a returned row (status overlays do) must not
     rewrite the cached document or strand the row under its old path.
     Read-only callers may pass ``copy=False`` to avoid cloning the full table.
-    An empty store returns an empty index.
+    When *data_entries* is supplied, it is indexed directly without re-reading
+    or hashing the store on disk.  An empty store returns an empty index.
     """
-    dir_path = resolve_metadata_dir(directory)
-    path = resolved_path(dir_path / DATA_METADATA_FILENAME)
-    cached = load_metadata_doc(
-        path,
-        _data_metadata_cache,
-        "data metadata",
-        deepcopy=False,
-        known_fields=DATA_METADATA_FIELDS,
-        resolved=True,
-    )
+    if data_entries is not None:
+        cached = data_entries
+    else:
+        dir_path = resolve_metadata_dir(directory)
+        path = resolved_path(dir_path / DATA_METADATA_FILENAME)
+        cached = load_metadata_doc(
+            path,
+            _data_metadata_cache,
+            "data metadata",
+            deepcopy=False,
+            known_fields=DATA_METADATA_FIELDS,
+            resolved=True,
+        )
     if not cached:
         return {}
     key = id(cached)

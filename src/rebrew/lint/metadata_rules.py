@@ -789,7 +789,13 @@ def tiled_extent(
 
 
 def check_W037_data_definition(
-    result: LintResult, text: str, filepath: Path, cfg: ProjectConfig, directory: Path
+    result: LintResult,
+    text: str,
+    filepath: Path,
+    cfg: ProjectConfig,
+    directory: Path,
+    *,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> None:
     """W037: a data row's ``type`` / ``size`` disagree with its owning source.
 
@@ -830,10 +836,19 @@ def check_W037_data_definition(
     """
     from rebrew.c_syntax.parser import find_extern_variables, find_variable_roles
     from rebrew.data.layout import data_symbol_size
-    from rebrew.metadata.data import data_rows_for_path, module_visible_to_target
+    from rebrew.metadata.data import (
+        data_file_index,
+        data_rows_for_path,
+        module_visible_to_target,
+    )
 
     try:
-        rows = data_rows_for_path(directory, filepath)
+        index = (
+            data_file_index(directory, copy=False, data_entries=data_entries)
+            if data_entries is not None
+            else None
+        )
+        rows = data_rows_for_path(directory, filepath, index=index)
     except OSError, ValueError:
         return  # W031 reports an unreadable store.
     rows = [
