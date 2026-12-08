@@ -29,9 +29,10 @@ def _image(tmp_path: Path, kind: lief.PE.RelocationEntry.BASE_TYPES) -> BinaryIn
     else:
         binary = lief.PE.parse(_FIXTURE)
         assert binary is not None
-        section = binary.get_section(".text")
-        assert section is not None
-        section.virtual_size = 16
+        found = binary.get_section(".text")
+        assert found is not None
+        found.virtual_size = 16
+        section = found
     block = lief.PE.Relocation()
     block.virtual_address = 0x1000
     block.add_entry(lief.PE.RelocationEntry(4, kind))
@@ -160,15 +161,15 @@ def _elf_image(tmp_path: Path, kind: lief.ELF.Relocation.TYPE) -> BinaryInfo:
     binary.write(path)
     binary = lief.ELF.parse(path)
     assert binary is not None
-    section = binary.get_section(".dynamic")
-    assert section is not None
+    found = binary.get_section(".dynamic")
+    assert found is not None
     segment = lief.ELF.Segment()
     segment.type = lief.ELF.Segment.TYPE.DYNAMIC
     segment.flags = lief.ELF.Segment.FLAGS.R | lief.ELF.Segment.FLAGS.W
-    segment.content = list(section.content)
-    segment.virtual_address = section.virtual_address
-    segment.physical_address = section.virtual_address
-    segment.file_offset = section.offset
+    segment.content = list(found.content)
+    segment.virtual_address = found.virtual_address
+    segment.physical_address = found.virtual_address
+    segment.file_offset = found.offset
     segment.alignment = 4
     binary.add(segment)
     binary.write(path)

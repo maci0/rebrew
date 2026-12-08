@@ -77,7 +77,7 @@ class TestParseHelpers:
 
     def test_resolve_warns_on_bad_type(self) -> None:
         with pytest.warns(UserWarning, match="Expected path string"):
-            assert resolve_path(Path("/tmp"), 42) is None
+            assert resolve_path(Path("/tmp"), 42) is None  # type: ignore[arg-type]
         assert resolve_path(Path("/tmp"), "rel") == Path("/tmp/rel")
         assert resolve_path(Path("/tmp"), Path("/abs")) == Path("/abs")
         assert resolve_path(Path("/tmp"), None) is None

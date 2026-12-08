@@ -2,6 +2,8 @@
 
 lazy from pathlib import Path
 
+import pytest
+
 from rebrew.c_syntax.signature_parser import extract_function_signatures
 
 
@@ -137,7 +139,9 @@ class TestNormalizeSignature:
 
 
 class TestTsUnavailable:
-    def test_parser_import_failure_returns_empty(self, tmp_path: Path, monkeypatch: object) -> None:
+    def test_parser_import_failure_returns_empty(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         import rebrew.c_syntax.parser
         import rebrew.c_syntax.signature_parser as sp
 

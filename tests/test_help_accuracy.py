@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import typer
 from typer._click.core import Command, Context
-from typer.core import TyperGroup
+from typer.core import TyperGroup, TyperOption
 
 import rebrew.app.main as main_mod
 
@@ -23,7 +23,8 @@ def _command(path: list[str]) -> Command:
 def _option_help(path: list[str], flag: str) -> str:
     for param in _command(path).params:
         if flag in getattr(param, "opts", ()):
-            return getattr(param, "help", None) or ""
+            help_text: str | None = getattr(param, "help", None)
+            return help_text or ""
     raise AssertionError(f"{' '.join(path)} has no {flag}")
 
 
@@ -31,7 +32,11 @@ class TestHelpAccuracy:
     def test_score_built_claims_no_default(self) -> None:
         """`binary score --built` is required, so its help names no default."""
         cmd = _command(["binary", "score"])
-        built = next(p for p in cmd.params if "--built" in getattr(p, "opts", ()))
+        built = next(
+            p
+            for p in cmd.params
+            if isinstance(p, TyperOption) and "--built" in getattr(p, "opts", ())
+        )
         assert built.required
         assert "default" not in (built.help or "")
 

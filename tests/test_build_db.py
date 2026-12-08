@@ -179,10 +179,11 @@ def _json_payload(output: str) -> dict[str, Any]:
     before the JSON payload.
     """
     start = output.index("{")
-    return json.loads(output[start:])
+    payload: dict[str, Any] = json.loads(output[start:])
+    return payload
 
 
-def _build(runner: CliRunner, root_dir: Path, *args: str):
+def _build(runner: CliRunner, root_dir: Path, *args: str) -> Any:
     return runner.invoke(app, ["--root", str(root_dir), "--output", str(root_dir / "db"), *args])
 
 

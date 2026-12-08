@@ -106,7 +106,9 @@ class TestCatalogCli:
         assert r.exit_code == 0
         assert "get-functions" in r.output
 
-    def test_export_ghidra_json_refused(self, tmp_path: Path, monkeypatch) -> None:
+    def test_export_ghidra_json_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """--export-ghidra prints instructions and emits no JSON document —
         combining it with --json would break the JSON contract, so the
         combination is refused up front."""
@@ -234,7 +236,7 @@ class TestCatalogCli:
 
 
 class TestCatalogCliSummary:
-    def _entries(self) -> list[dict]:
+    def _entries(self) -> list[dict[str, object]]:
         # Shape mirrors SourceBinding.to_dict() (which always emits size +
         # is_function/is_data alongside kind).
         return [

@@ -59,6 +59,7 @@ __all__ = [
     "function_definition_hashes",
     "load_source_files",
     "load_source_provenance",
+    "metadata_write_lock",
     "move_definition_provenance",
     "move_source_provenance",
     "plan_source_rehome",

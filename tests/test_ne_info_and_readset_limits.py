@@ -7,6 +7,7 @@ import json
 import struct
 from pathlib import Path  # noqa: TC003
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from bin_util import make_ne
@@ -61,9 +62,11 @@ def test_ne_headers_are_reported(tmp_path: Path) -> None:
     assert (info["entry_segment"], info["entry_offset"], info["entry_point"]) == (1, 0x20, 0x20)
     assert info["entry_address"] == "1:0020"
     assert info["image_base"] is None  # a segmented image has no single base
-    assert info["imported_modules"] == ["KERNEL", "USER", "GDI"]
+    imported: object = info["imported_modules"]
+    assert imported == ["KERNEL", "USER", "GDI"]
     assert info["segment_count"] == 2
-    assert [(s["index"], s["size"], s["kind"]) for s in info["segments"]] == [
+    segments: Any = info["segments"]
+    assert [(s["index"], s["size"], s["kind"]) for s in segments] == [
         (1, 48, "code"),
         (2, 64, "data"),
     ]

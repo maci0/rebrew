@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -17,6 +17,7 @@ from rebrew.metadata.source_provenance import (
     set_source_file,
 )
 from rebrew.utils import read_source_text
+lazy from rebrew.config import ProjectConfig
 
 
 class TestBindingWork:
@@ -340,7 +341,7 @@ class TestLocalSyncWork:
         monkeypatch.setattr(state, "resolve_global_types", lambda *_args, **_kwargs: {})
         monkeypatch.setattr(state, "type_sync_records", lambda *_args, **_kwargs: {})
         records = state.local_sync_records(
-            SimpleNamespace(metadata_dir=tmp_path, module="GAME"), entries
+            cast("ProjectConfig", SimpleNamespace(metadata_dir=tmp_path, module="GAME")), entries
         )
         assert len(records) == len(entries)
         assert loads == ["data", "functions"]

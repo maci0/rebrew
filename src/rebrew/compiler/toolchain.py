@@ -2238,6 +2238,7 @@ __all__ = [
     "cached_image_digest",
     "check_experimental_unshare",
     "compiler_backend_identity",
+    "container_runtime",
     "containerd_image_id",
     "docker_available",
     "docker_hardening_args",

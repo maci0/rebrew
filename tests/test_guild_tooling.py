@@ -104,7 +104,9 @@ class TestArtifacts:
     ) -> None:
         binary = tmp_path / "game.dll"
         binary.write_bytes(make_pe(b"\xc3"))
-        monkeypatch.setattr(artifact_checks.shutil, "which", lambda tool: tool)
+        import shutil
+
+        monkeypatch.setattr(shutil, "which", lambda tool: tool)
         calls = []
 
         def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:

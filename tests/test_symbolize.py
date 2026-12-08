@@ -117,7 +117,11 @@ def _run(cfg: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, *args: str) -> t
 
 def _error_text(output: str) -> str:
     error = json.loads(output)["error"]
-    return error["message"] if isinstance(error, dict) else error
+    if isinstance(error, dict):
+        message: str = error["message"]
+        return message
+    text: str = str(error)
+    return text
 
 
 def _source(cfg: SimpleNamespace) -> str:

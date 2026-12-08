@@ -2,7 +2,7 @@
 
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 lazy from pathlib import Path
 
 import pytest
@@ -10,6 +10,7 @@ from source_util import write_source
 
 from rebrew.depgraph import build_graph
 from tools import bench_perf10_analysis as bench
+lazy from rebrew.config import ProjectConfig
 
 
 def _once(
@@ -99,7 +100,7 @@ class TestBuildGraphEdges:
                 "SERVER.0x10002000": {"status": "STUB"},
             },
         )
-        _, edges, _ = build_graph(tmp_path, cfg=self._cfg(tmp_path))
+        _, edges, _ = build_graph(tmp_path, cfg=cast("ProjectConfig", self._cfg(tmp_path)))
         first, second = "va:0x10001000", "va:0x10002000"
         assert edges == [
             (first, "Alpha"),

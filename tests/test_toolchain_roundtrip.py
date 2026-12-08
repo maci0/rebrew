@@ -17,10 +17,12 @@ import os
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
 from rebrew.compiler.compile import _extract_and_compare, compile_to_obj
+lazy from rebrew.config import ProjectConfig
 lazy from rebrew.errors import RebrewError
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -79,7 +81,7 @@ def _compile_extract_compare(tmp_path: Path, profile: str, cflags: list[str]) ->
 
     not_run: list[RebrewError] = []
     obj_path, err = compile_to_obj(
-        cfg, src, cflags, workdir, use_cache=False, backend_errors=not_run
+        cast("ProjectConfig", cfg), src, cflags, workdir, use_cache=False, backend_errors=not_run
     )
     # A runtime that could not start the container (docker exit 125) is no verdict on the
     # source: the product records it as a backend error, and so does this message.

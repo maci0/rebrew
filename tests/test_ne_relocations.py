@@ -10,7 +10,11 @@ import pytest
 from bin_util import make_ne
 
 from rebrew.formats.ne_loader import NeParseError, parse_segments, read_ne_header
-from rebrew.formats.ne_relocations import build_ne_slice, read_segment_fixups
+from rebrew.formats.ne_relocations import (
+    build_ne_slice,
+    read_segment_fixups,
+    walk_fixup_chain,
+)
 
 CODE_FLAGS = 0x0100
 DATA_FLAGS = 0x0001
@@ -225,7 +229,7 @@ def test_far_calls_walk_each_chain_word_a_bounded_number_of_times(
     path = tmp_path / "chain.exe"
     path.write_bytes(_ne(bytes(code), _records(*records)))
     steps = 0
-    walk = ne_analysis.walk_fixup_chain
+    walk = walk_fixup_chain
 
     def counted(raw: bytes, location: int) -> Iterator[int]:
         nonlocal steps

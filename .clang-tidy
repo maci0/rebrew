@@ -33,6 +33,9 @@
 # defect or these readability defects must not merge unseen. Checks that
 # still fire (readability-magic-numbers/-isolate-declaration/
 # -identifier-length, readability-function-cognitive-complexity) stay off.
+# cppcoreguidelines pro-type/bounds tail, hicpp-*, google-readability-* and
+# readability-identifier-naming verified zero-finding with
+# clang-tidy --checks=<check> on this file (2026-12).
 # - clang-analyzer-security.insecureAPI.*: snprintf/memcpy/fprintf are the
 #   bounded idiom here (sizes are sizeof buffers / checked returns);
 #   the analyzer's C11 _s replacements do not exist on glibc/Linux.
@@ -96,7 +99,36 @@ Checks: >
   readability-redundant-preprocessor,
   readability-simplify-subscript-expr,
   readability-string-compare,
-  readability-suspicious-call-argument
+  readability-suspicious-call-argument,
+  readability-identifier-naming,
+  readability-use-anyofallof,
+  misc-header-include-cycle,
+  cppcoreguidelines-avoid-do-while,
+  cppcoreguidelines-macro-to-enum,
+  cppcoreguidelines-macro-usage,
+  cppcoreguidelines-narrowing-conversions,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  cppcoreguidelines-pro-bounds-constant-array-index,
+  cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  cppcoreguidelines-pro-type-const-cast,
+  cppcoreguidelines-pro-type-cstyle-cast,
+  cppcoreguidelines-pro-type-reinterpret-cast,
+  cppcoreguidelines-pro-type-static-cast-downcast,
+  cppcoreguidelines-pro-type-union-access,
+  hicpp-avoid-c-arrays,
+  hicpp-avoid-goto,
+  hicpp-braces-around-statements,
+  hicpp-explicit-conversions,
+  hicpp-named-parameter,
+  hicpp-no-array-decay,
+  hicpp-no-assembler,
+  hicpp-static-assert,
+  google-build-using-namespace,
+  google-readability-braces-around-statements,
+  google-readability-casting,
+  google-readability-todo
 WarningsAsErrors: '*'
 # The gate derives its file set from `find src -name '*.c'` (Makefile), so a
 # second shipped .c must be analysed too: filter on the src/ tree, not on
