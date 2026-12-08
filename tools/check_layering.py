@@ -1024,20 +1024,34 @@ def _rebrew_targets(
     module: str, is_package: bool, node: ast.Import | ast.ImportFrom, known: set[str]
 ) -> set[str]:
     """The in-tree modules an import statement reaches."""
-    names: list[str] = []
-    if isinstance(node, ast.Import):
-        names = [alias.name for alias in node.names]
-    elif node.level:
-        # `.` names the enclosing package, so a package's own ``__init__`` keeps
-        # one more segment than a plain module.
-        parts = module.split(".")
-        cut = len(parts) - node.level + 1 if is_package else len(parts) - node.level
-        names = [".".join(parts[:cut] + (node.module.split(".") if node.module else []))]
-    elif node.module:
-        names = [node.module]
+    if isinstance(node, ast.ImportFrom):
+        if node.level:
+            # `.` names the enclosing package, so a package's own ``__init__`` keeps
+            # one more segment than a plain module.
+            parts = module.split(".")
+            cut = len(parts) - node.level + 1 if is_package else len(parts) - node.level
+            name = ".".join(parts[:cut] + (node.module.split(".") if node.module else []))
+            if name != "rebrew" and not name.startswith("rebrew."):
+                return set()
+            rest = name
+            while rest:
+                if rest in known:
+                    return {rest}
+                rest = rest.rsplit(".", 1)[0] if "." in rest else ""
+            return set()
+        mod = node.module
+        if not mod or (mod != "rebrew" and not mod.startswith("rebrew.")):
+            return set()
+        rest = mod
+        while rest:
+            if rest in known:
+                return {rest}
+            rest = rest.rsplit(".", 1)[0] if "." in rest else ""
+        return set()
 
     targets: set[str] = set()
-    for name in names:
+    for alias in node.names:
+        name = alias.name
         if name != "rebrew" and not name.startswith("rebrew."):
             continue
         rest = name
@@ -1089,7 +1103,28 @@ def _owning_package(module: str) -> str | None:
 def _is_declared_external(package: str, target: str) -> bool:
     """Whether *package* lists *target* (a name relative to ``rebrew``) as an external."""
     allowed = PACKAGE_EXTERNALS[package]
-    return any(target == name or target.startswith(name + ".") for name in allowed)
+    if target in allowed:
+        return True
+    rest = target
+    while "." in rest:
+        rest = rest.rsplit(".", 1)[0]
+        if rest in allowed:
+            return True
+    return False
+
+
+_BODY_ONLY_STMTS = (
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+    ast.With,
+    ast.AsyncWith,
+    ast.ExceptHandler,
+    ast.match_case,
+)
+_BODY_ORELSE_STMTS = (ast.If, ast.For, ast.AsyncFor, ast.While)
+_TRY_STMTS = (ast.Try, ast.TryStar)
+_COMPOUND_STMT_SET = frozenset((*_BODY_ONLY_STMTS, *_BODY_ORELSE_STMTS, *_TRY_STMTS, ast.Match))
 
 
 def _statement_nodes(tree: ast.Module) -> Iterator[ast.AST]:
@@ -1098,8 +1133,22 @@ def _statement_nodes(tree: ast.Module) -> Iterator[ast.AST]:
     while pending:
         node = pending.pop()
         yield node
-        for field in ("body", "orelse", "finalbody", "handlers", "cases"):
-            pending.extend(getattr(node, field, ()))
+        if isinstance(node, _BODY_ONLY_STMTS):
+            pending.extend(node.body)
+        elif isinstance(node, _BODY_ORELSE_STMTS):
+            pending.extend(node.body)
+            if node.orelse:
+                pending.extend(node.orelse)
+        elif isinstance(node, _TRY_STMTS):
+            pending.extend(node.body)
+            if node.orelse:
+                pending.extend(node.orelse)
+            if node.finalbody:
+                pending.extend(node.finalbody)
+            if node.handlers:
+                pending.extend(node.handlers)
+        elif isinstance(node, ast.Match):
+            pending.extend(node.cases)
 
 
 def _package_externals(
@@ -1175,20 +1224,23 @@ def _all_runtime_imports(tree: ast.Module) -> Iterator[ast.Import | ast.ImportFr
                 stack.append(list(getattr(node, "finalbody", [])))
 
 
+def _is_command_node(node: ast.AST) -> bool:
+    """True when *node* defines ``main_entry`` or assigns ``app = ...Typer(...)``."""
+    if isinstance(node, ast.FunctionDef) and node.name == "main_entry":
+        return True
+    if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+        func = node.value.func
+        if getattr(func, "attr", getattr(func, "id", "")) != "Typer":
+            return False
+        return any(isinstance(t, ast.Name) and t.id == "app" for t in node.targets) or any(
+            isinstance(t, ast.Attribute) and t.attr == "app" for t in node.targets
+        )
+    return False
+
+
 def _is_command_module(tree: ast.Module) -> bool:
     """Whether *tree* defines ``main_entry`` or assigns a ``typer.Typer`` app."""
-    for node in _statement_nodes(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == "main_entry":
-            return True
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
-            func = node.value.func
-            if getattr(func, "attr", getattr(func, "id", "")) != "Typer":
-                continue
-            if any(isinstance(t, ast.Name) and t.id == "app" for t in node.targets) or any(
-                isinstance(t, ast.Attribute) and t.attr == "app" for t in node.targets
-            ):
-                return True
-    return False
+    return any(_is_command_node(node) for node in _statement_nodes(tree))
 
 
 #: Library modules reaching a command for a name the command does not own, one
@@ -1238,66 +1290,185 @@ def check_layering(root: str) -> list[Violation]:
         except SyntaxError:
             continue
         has_import_module = b"import_module" in raw
-        runtime_imports = list(_all_runtime_imports(parsed))
-        if (
-            (b"main_entry" in raw or b"Typer" in raw) and _is_command_module(parsed)
-        ) or module in COMMAND_DISPATCH_MODULES:
-            commands.add(module)
-        else:
-            # Collect edges now and filter against the complete command set below.
-            for node in runtime_imports:
-                for target in _rebrew_targets(module, is_package, node, known):
-                    if target != module and (module, target) not in DEFERRED_LIBRARY_COMMAND_EDGES:
-                        library_edges.append(
-                            Violation(module, "library imports a command", target, node.lineno)
-                        )
-            if has_import_module:
-                for stmt in _runtime_statements(parsed):
-                    for target in _statement_string_load_targets(stmt, known):
-                        if (
-                            target != module
-                            and (module, target) not in DEFERRED_LIBRARY_COMMAND_EDGES
-                        ):
-                            library_edges.append(
-                                Violation(module, "library imports a command", target, stmt.lineno)
-                            )
+        is_command = module in COMMAND_DISPATCH_MODULES
+        check_command = not is_command and (b"main_entry" in raw or b"Typer" in raw)
         is_leaf = module in LEAF_MODULES
-        for node in _module_scope_imports(parsed):
-            for target in _rebrew_targets(module, is_package, node, known):
-                if target == module:
+        in_composition = module in COMPOSITION_LAYER
+        package = _owning_package(module)
+        check_externals = package is not None and package in PACKAGE_EXTERNALS
+        mod_library_edges: list[Violation] = []
+
+        # Single-pass AST walk tracking (module_scope, runtime_scope) flags
+        # equivalent to _module_scope_imports, _all_runtime_imports,
+        # _is_command_module, and _package_externals.
+        stack: list[tuple[list[ast.stmt], bool, bool]] = [(parsed.body, True, True)]
+        while stack:
+            stmts, mod_scope, runtime = stack.pop()
+            for node in stmts:
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    targets = _rebrew_targets(module, is_package, node, known)
+                    if targets:
+                        lineno = node.lineno
+                        for target in targets:
+                            if target != module:
+                                if (
+                                    runtime
+                                    and not is_command
+                                    and (module, target) not in DEFERRED_LIBRARY_COMMAND_EDGES
+                                ):
+                                    mod_library_edges.append(
+                                        Violation(
+                                            module,
+                                            "library imports a command",
+                                            target,
+                                            lineno,
+                                        )
+                                    )
+                                if mod_scope:
+                                    if is_leaf and target not in LEAF_ALLOWED_IMPORTS:
+                                        violations.append(
+                                            Violation(module, "leaf module", target, lineno)
+                                        )
+                                    elif target in COMPOSITION_LAYER and not in_composition:
+                                        violations.append(
+                                            Violation(
+                                                module,
+                                                "composition-layer import",
+                                                target,
+                                                lineno,
+                                            )
+                                        )
+                                if (
+                                    runtime
+                                    and target in COMPOSITION_LAYER
+                                    and not in_composition
+                                    and (module, target) not in COMPOSITION_DEFERRED_EDGES
+                                ):
+                                    violations.append(
+                                        Violation(
+                                            module,
+                                            "composition-layer import",
+                                            target,
+                                            lineno,
+                                        )
+                                    )
+                            if check_externals and target not in (module, "rebrew"):
+                                rest = target[7:]
+                                if rest.partition(".")[0] != package and not _is_declared_external(
+                                    package, rest
+                                ):
+                                    violations.append(
+                                        Violation(
+                                            module,
+                                            "undeclared package external",
+                                            target,
+                                            lineno,
+                                        )
+                                    )
                     continue
-                if is_leaf and target not in LEAF_ALLOWED_IMPORTS:
-                    violations.append(Violation(module, "leaf module", target, node.lineno))
-                elif target in COMPOSITION_LAYER and module not in COMPOSITION_LAYER:
-                    violations.append(
-                        Violation(module, "composition-layer import", target, node.lineno)
-                    )
-        if has_import_module:
-            for stmt in _module_scope_statements(parsed):
-                for target in _statement_string_load_targets(stmt, known):
-                    if target == module:
-                        continue
-                    if is_leaf and target not in LEAF_ALLOWED_IMPORTS:
-                        violations.append(Violation(module, "leaf module", target, stmt.lineno))
-                    elif target in COMPOSITION_LAYER and module not in COMPOSITION_LAYER:
-                        violations.append(
-                            Violation(module, "composition-layer import", target, stmt.lineno)
-                        )
-        for node in runtime_imports:
-            for target in _rebrew_targets(module, is_package, node, known):
-                if (
-                    target in COMPOSITION_LAYER
-                    and module not in COMPOSITION_LAYER
-                    and (module, target) not in COMPOSITION_DEFERRED_EDGES
-                ):
-                    violations.append(
-                        Violation(module, "composition-layer import", target, node.lineno)
-                    )
-        violations.extend(
-            _package_externals(
-                module, is_package, known, parsed, has_import_module=has_import_module
-            )
-        )
+
+                if check_command and not is_command and _is_command_node(node):
+                    is_command = True
+                if has_import_module:
+                    str_targets = _statement_string_load_targets(node, known)
+                    if str_targets:
+                        lineno = node.lineno
+                        for target in str_targets:
+                            if target != module:
+                                if (
+                                    runtime
+                                    and not is_command
+                                    and (module, target) not in DEFERRED_LIBRARY_COMMAND_EDGES
+                                ):
+                                    mod_library_edges.append(
+                                        Violation(
+                                            module,
+                                            "library imports a command",
+                                            target,
+                                            lineno,
+                                        )
+                                    )
+                                if mod_scope:
+                                    if is_leaf and target not in LEAF_ALLOWED_IMPORTS:
+                                        violations.append(
+                                            Violation(module, "leaf module", target, lineno)
+                                        )
+                                    elif target in COMPOSITION_LAYER and not in_composition:
+                                        violations.append(
+                                            Violation(
+                                                module,
+                                                "composition-layer import",
+                                                target,
+                                                lineno,
+                                            )
+                                        )
+                            if check_externals and target not in (module, "rebrew"):
+                                rest = target[7:]
+                                if rest.partition(".")[0] != package and not _is_declared_external(
+                                    package, rest
+                                ):
+                                    violations.append(
+                                        Violation(
+                                            module,
+                                            "undeclared package external",
+                                            target,
+                                            lineno,
+                                        )
+                                    )
+
+                ntype = type(node)
+                if ntype not in _COMPOUND_STMT_SET:
+                    continue
+                if ntype is ast.If:
+                    assert isinstance(node, ast.If)
+                    is_tc = isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"
+                    c_mod = mod_scope and not is_tc
+                    c_run = runtime and not is_tc
+                    if node.orelse:
+                        stack.append((node.orelse, c_mod, c_run))
+                    stack.append((node.body, c_mod, c_run))
+                elif ntype is ast.Try:
+                    assert isinstance(node, ast.Try)
+                    if node.finalbody:
+                        stack.append((node.finalbody, mod_scope, runtime))
+                    for handler in node.handlers:
+                        stack.append((handler.body, mod_scope, runtime))
+                    if node.orelse:
+                        stack.append((node.orelse, mod_scope, runtime))
+                    stack.append((node.body, mod_scope, runtime))
+                elif ntype is ast.ClassDef:
+                    assert isinstance(node, ast.ClassDef)
+                    stack.append((node.body, mod_scope, runtime))
+                elif ntype is ast.FunctionDef:
+                    assert isinstance(node, ast.FunctionDef)
+                    c_run = runtime and node.name != "main_entry"
+                    stack.append((node.body, False, c_run))
+                elif ntype is ast.With:
+                    assert isinstance(node, ast.With)
+                    stack.append((node.body, False, runtime))
+                elif isinstance(node, _BODY_ONLY_STMTS):
+                    stack.append((node.body, False, False))
+                elif isinstance(node, _BODY_ORELSE_STMTS):
+                    if node.orelse:
+                        stack.append((node.orelse, False, False))
+                    stack.append((node.body, False, False))
+                elif isinstance(node, ast.TryStar):
+                    if node.finalbody:
+                        stack.append((node.finalbody, False, False))
+                    for handler in node.handlers:
+                        stack.append((handler.body, False, False))
+                    if node.orelse:
+                        stack.append((node.orelse, False, False))
+                    stack.append((node.body, False, False))
+                elif isinstance(node, ast.Match):
+                    for case in node.cases:
+                        stack.append((case.body, False, False))
+
+        if is_command:
+            commands.add(module)
+        elif mod_library_edges:
+            library_edges.extend(mod_library_edges)
+
     violations.extend(edge for edge in library_edges if edge.target in commands)
     unique = list(dict.fromkeys(violations))
     return sorted(unique, key=lambda v: (v.module, v.line, v.target))
