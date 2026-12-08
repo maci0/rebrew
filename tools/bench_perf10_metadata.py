@@ -390,6 +390,15 @@ _BENCHES: dict[str, Callable[[], dict[str, Any]]] = {
 }
 
 
+def _compare_verdict(old: dict[str, Any], new: dict[str, Any]) -> str:
+    """Shared spread verdict: a shift inside either side's sample span is inconclusive."""
+    from tools.bench_hotpaths import compare_verdict
+
+    return compare_verdict(
+        old["cpu_seconds_median"], old["cpu_samples"], new["cpu_seconds_median"], new["cpu_samples"]
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
@@ -441,6 +450,10 @@ def main() -> int:
     if saved is not None:
         for name, row in report["workloads"].items():
             row["speedup"] = saved[name]["cpu_seconds_median"] / row["cpu_seconds_median"]
+            _verdict = _compare_verdict(saved[name], row)
+            row["verdict"] = _verdict
+            if _verdict == "inconclusive":
+                del row["speedup"]
     if args.json:
         json.dump(report, sys.stdout, indent=2, allow_nan=False)
         sys.stdout.write("\n")

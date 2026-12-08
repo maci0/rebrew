@@ -341,6 +341,18 @@ def _bench_omf16(work: Path) -> dict[str, Any]:
     }
 
 
+def _compare_verdict(old: dict[str, Any], new: dict[str, Any]) -> str:
+    """Shared spread verdict: a shift inside either side's sample span is inconclusive."""
+    from tools.bench_hotpaths import compare_verdict
+
+    return compare_verdict(
+        old["cpu_median_seconds"],
+        old["cpu_samples_seconds"],
+        new["cpu_median_seconds"],
+        new["cpu_samples_seconds"],
+    )
+
+
 def main() -> int:
     import rebrew
 
@@ -387,6 +399,10 @@ def main() -> int:
     if saved is not None:
         for name, row in results.items():
             row["speedup"] = saved[name]["cpu_median_seconds"] / row["cpu_median_seconds"]
+            _verdict = _compare_verdict(saved[name], row)
+            row["verdict"] = _verdict
+            if _verdict == "inconclusive":
+                del row["speedup"]
     report = {
         "benchmark": "bench_perf10_formats",
         "benchmark_sha256": fingerprint,

@@ -206,6 +206,19 @@ def _serialize(value: Any) -> Any:
     raise TypeError(type(value).__name__)
 
 
+def _compare_fields(old: dict[str, Any], timing: dict[str, Any]) -> dict[str, Any]:
+    """Spread verdict beside the ratio; a shift inside either span is inconclusive."""
+    from tools.bench_hotpaths import compare_verdict
+
+    verdict = compare_verdict(
+        old["cpu_seconds"], old["cpu_samples"], timing["cpu_seconds"], timing["cpu_samples"]
+    )
+    fields: dict[str, Any] = {"verdict": verdict}
+    if verdict != "inconclusive":
+        fields["speedup"] = old["cpu_seconds"] / timing["cpu_seconds"]
+    return fields
+
+
 def main() -> None:
     """Emit one report with medians, raw samples, output identity and profiled work."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -332,7 +345,7 @@ def main() -> None:
                     "output_sha256": hashlib.sha256(output).hexdigest(),
                     "runner_sha256": fingerprint,
                     **timing,
-                    **({"speedup": saved[args.case]["cpu_seconds"] / cpu_median} if saved else {}),
+                    **(_compare_fields(saved[args.case], timing) if saved else {}),
                     "calls": calls,
                 },
                 indent=2,

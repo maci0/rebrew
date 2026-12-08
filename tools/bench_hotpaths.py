@@ -48,6 +48,40 @@ _FIXTURE = _REPO_ROOT / "tests" / "fixtures" / "mini_pe.exe"
 #: shipped (standard) interpreter without saying so.
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
+#: Minimum timed samples for a baseline that may verdict. A one-sample
+#: median recomputes trivially and carries no spread, so it cannot
+#: distinguish a code change from noise; every runner here takes nine.
+MIN_COMPARE_SAMPLES = 3
+
+
+def compare_verdict(
+    old_median: float,
+    old_samples: list[float],
+    new_median: float,
+    new_samples: list[float],
+) -> str:
+    """Classify a median ratio, or say the spread swamps it.
+
+    A signed shift smaller than either side's own sample spread (the
+    full ``max - min`` span of its CPU samples, in relative terms) is
+    marked ``inconclusive``, never a pass or a speedup: with no A/A
+    floor recorded, the sides' own spreads are the only noise evidence
+    a saved report carries, and a shift inside both spans is exactly
+    what an unchanged build produces run to run. Spans are scale-free
+    (``(max - min) / median``), so the rule needs no tuned threshold
+    and invents no noise floor the repo never measured.
+    """
+    if len(old_samples) < MIN_COMPARE_SAMPLES or len(new_samples) < MIN_COMPARE_SAMPLES:
+        return "inconclusive"
+    if new_median == old_median:
+        return "inconclusive"
+    shift = abs(old_median - new_median) / old_median
+    old_spread = (max(old_samples) - min(old_samples)) / old_median
+    new_spread = (max(new_samples) - min(new_samples)) / new_median
+    if shift < old_spread or shift < new_spread:
+        return "inconclusive"
+    return "speedup" if new_median < old_median else "regression"
+
 
 def measure(
     fn: Callable[[], Any],
@@ -1025,6 +1059,16 @@ def validate_compare_baseline(
                 "refusing to compare against an unverifiable baseline"
             )
     for name, (cpu_median, cpu_samples, wall_median, wall_samples) in rows.items():
+        if (
+            isinstance(cpu_samples, list)
+            and isinstance(wall_samples, list)
+            and len(cpu_samples) != len(wall_samples)
+        ):
+            raise ValueError(
+                f"{name}: baseline CPU/wall sample counts differ"
+                f" ({len(cpu_samples)} != {len(wall_samples)});"
+                " refusing to compare against an unverifiable baseline"
+            )
         for label, median, samples in (
             ("CPU", cpu_median, cpu_samples),
             ("wall", wall_median, wall_samples),
@@ -1048,6 +1092,13 @@ def validate_compare_baseline(
                 raise ValueError(
                     f"{name}: baseline {label} samples do not recompute its median"
                     f" ({median!r}); refusing to compare against an unverifiable baseline"
+                )
+            if len(samples) < MIN_COMPARE_SAMPLES:
+                raise ValueError(
+                    f"{name}: baseline {label} carries too few samples"
+                    f" ({len(samples)} < {MIN_COMPARE_SAMPLES});"
+                    " a median over fewer samples has no spread and cannot"
+                    " verdict a change over noise; re-measure the baseline"
                 )
     return saved
 
@@ -1165,6 +1216,11 @@ def main() -> int:
                     f"{name}: baseline CPU samples do not recompute its median "
                     f"({median!r}); refusing to compare against an unverifiable baseline"
                 )
+            if len(samples) < MIN_COMPARE_SAMPLES:
+                parser.error(
+                    f"{name}: baseline CPU carries too few samples "
+                    f"({len(samples)} < {MIN_COMPARE_SAMPLES}); re-measure the baseline"
+                )
             # Wall time is printed beside every speedup as the labeled
             # second clock, so it owes the same recomputation: a baseline
             # whose wall samples disagree with its wall median (or carry
@@ -1194,6 +1250,16 @@ def main() -> int:
                 parser.error(
                     f"{name}: baseline wall samples do not recompute its median "
                     f"({wall_median!r}); refusing to compare against an unverifiable baseline"
+                )
+            if len(wall_samples) < MIN_COMPARE_SAMPLES:
+                parser.error(
+                    f"{name}: baseline wall carries too few samples "
+                    f"({len(wall_samples)} < {MIN_COMPARE_SAMPLES}); re-measure the baseline"
+                )
+            if len(samples) != len(wall_samples):
+                parser.error(
+                    f"{name}: baseline CPU/wall sample counts differ "
+                    f"({len(samples)} != {len(wall_samples)})"
                 )
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=_REPO_ROOT, capture_output=True, text=True, check=True
@@ -1258,10 +1324,20 @@ def main() -> int:
             ):
                 parser.error(f"{name}: baseline CPU median is not positive ({old_cpu!r})")
             row["speedup"] = old_cpu / cpu
+            # A ratio inside both sides' sample spreads is noise, not a
+            # verdict: label it inconclusive and drop the bare speedup so
+            # no reader can credit an unchanged build with a gain.
+            verdict = compare_verdict(
+                old_cpu, old.get("cpu_samples") or [], cpu, row.get("cpu_samples") or []
+            )
+            row["verdict"] = verdict
+            if verdict == "inconclusive":
+                del row["speedup"]
         results[name] = row
         if not args.json:
             speedup = row.get("speedup")
-            suffix = f"  {speedup:.2f}x" if speedup is not None else ""
+            verdict_suffix = "  inconclusive" if row.get("verdict") == "inconclusive" else ""
+            suffix = f"  {speedup:.2f}x" if speedup is not None else verdict_suffix
             print(
                 f"{name:24} CPU {cpu:.6f}s  wall {row['wall_seconds']:.6f}s{suffix}  [{BUILD_MODE}]"
             )

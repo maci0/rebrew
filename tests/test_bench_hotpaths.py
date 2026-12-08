@@ -41,8 +41,8 @@ class TestMeasurement:
                 "ops": 10,
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -55,7 +55,10 @@ class TestMeasurement:
         assert first["benchmarks"]["unit"]["ops_per_cpu_second"] == 5
         monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
         assert bench.main() == 0
-        assert json.loads(capsys.readouterr().out)["benchmarks"]["unit"]["speedup"] == 1
+        compared = json.loads(capsys.readouterr().out)["benchmarks"]["unit"]
+        # Identical medians verdict nothing: no speedup is credited.
+        assert compared["verdict"] == "inconclusive"
+        assert "speedup" not in compared
 
     def test_compare_rejects_baseline_without_build_mode(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -152,8 +155,8 @@ class TestMeasurement:
                 "ops": 10,
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -479,9 +482,9 @@ class TestSharedCompareValidator:
 
         row = {
             "cpu_seconds_median": 2.0,
-            "cpu_samples": [2.0],
+            "cpu_samples": [1.9, 2.0, 2.1],
             "wall_seconds_median": 4.0,
-            "wall_samples": [4.0],
+            "wall_samples": [3.9, 4.0, 4.1],
         }
         before = {
             "benchmark_sha256": "fp",
@@ -491,7 +494,7 @@ class TestSharedCompareValidator:
             "python": sys.version,
             "workloads": {"unit": row},
         }
-        rows: dict[str, tuple[Any, ...]] = {"unit": (2.0, [2.0], 4.0, [4.0])}
+        rows: dict[str, tuple[Any, ...]] = {"unit": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
         return before, rows
 
     def test_accepts_matching_baseline(self) -> None:
@@ -536,6 +539,72 @@ class TestSharedCompareValidator:
         before, rows = self._baseline()
         rows["unit"] = (9.0, [2.0], 4.0, [4.0])
         with pytest.raises(ValueError, match="do not recompute"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit",), rows=rows
+            )
+
+
+class TestCompareVerdict:
+    def test_shift_inside_spread_is_inconclusive(self) -> None:
+        # A 1% median shift inside a 39x sample spread is noise, not a gain.
+        assert (
+            bench.compare_verdict(2.0, [0.1, 2.0, 3.9], 1.98, [0.1, 1.98, 3.86]) == "inconclusive"
+        )
+
+    def test_clear_shift_outside_spread_verdicts(self) -> None:
+        assert bench.compare_verdict(2.0, [1.9, 2.0, 2.1], 1.0, [0.9, 1.0, 1.1]) == "speedup"
+        assert bench.compare_verdict(1.0, [0.9, 1.0, 1.1], 2.0, [1.9, 2.0, 2.1]) == "regression"
+
+    def test_equal_medians_are_inconclusive(self) -> None:
+        assert bench.compare_verdict(2.0, [1.9, 2.0, 2.1], 2.0, [1.9, 2.0, 2.1]) == "inconclusive"
+
+    def test_short_samples_are_inconclusive(self) -> None:
+        assert bench.compare_verdict(2.0, [2.0], 1.0, [1.0]) == "inconclusive"
+
+    def test_validator_refuses_short_baseline(self) -> None:
+        import platform as _platform
+
+        before = {
+            "benchmark_sha256": "fp",
+            "build_mode": bench.BUILD_MODE,
+            "native_threads": 1,
+            "platform": _platform.platform(),
+            "python": sys.version,
+            "workloads": {
+                "unit": {
+                    "cpu_seconds_median": 2.0,
+                    "cpu_samples": [2.0],
+                    "wall_seconds_median": 4.0,
+                    "wall_samples": [4.0],
+                }
+            },
+        }
+        rows = {"unit": (2.0, [2.0], 4.0, [4.0])}
+        with pytest.raises(ValueError, match="too few samples"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit",), rows=rows
+            )
+
+    def test_validator_refuses_mismatched_sample_counts(self) -> None:
+        import platform as _platform
+
+        before = {
+            "benchmark_sha256": "fp",
+            "build_mode": bench.BUILD_MODE,
+            "native_threads": 1,
+            "platform": _platform.platform(),
+            "python": sys.version,
+            "workloads": {
+                "unit": {
+                    "cpu_seconds_median": 2.0,
+                    "cpu_samples": [1.9, 2.0, 2.1],
+                    "wall_seconds_median": 4.0,
+                    "wall_samples": [4.0],
+                }
+            },
+        }
+        rows = {"unit": (2.0, [1.9, 2.0, 2.1], 4.0, [4.0])}
+        with pytest.raises(ValueError, match="sample counts differ"):
             bench.validate_compare_baseline(
                 before, fingerprint="fp", workload_names=("unit",), rows=rows
             )

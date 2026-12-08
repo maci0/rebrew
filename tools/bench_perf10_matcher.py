@@ -347,6 +347,18 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
 WORKLOAD_NAMES = ("binary_similarity_aggregate", "score_candidate_heuristic")
 
 
+def _compare_verdict(old: dict[str, Any], new: dict[str, Any]) -> str:
+    """Shared spread verdict: a shift inside either side's sample span is inconclusive."""
+    from tools.bench_hotpaths import compare_verdict
+
+    return compare_verdict(
+        old["cpu_ns"]["median"],
+        old["cpu_ns"]["samples"],
+        new["cpu_ns"]["median"],
+        new["cpu_ns"]["samples"],
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
@@ -391,6 +403,10 @@ def main(argv: list[str] | None = None) -> int:
     if saved is not None:
         for name, row in results.items():
             row["speedup"] = saved[name]["cpu_ns"]["median"] / row["cpu_ns"]["median"]
+            _verdict = _compare_verdict(saved[name], row)
+            row["verdict"] = _verdict
+            if _verdict == "inconclusive":
+                del row["speedup"]
     doc = {
         "benchmark_sha256": fingerprint,
         "python": sys.version,
