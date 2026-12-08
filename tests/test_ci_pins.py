@@ -5078,8 +5078,8 @@ unshare() {
             # ``PYTHONOPTIMIZE=1`` or explicit ``-O``) escaped this
             # ambient-pin check while the sibling bench gate already
             # globbed workflows. Pin every file on disk instead.
-            *sorted((ROOT / ".github" / "workflows").glob("*.yml")),
-            *sorted((ROOT / ".github" / "actions").glob("*/action.yml")),
+            *sorted((ROOT / ".github" / "workflows").glob("*.y*ml")),
+            *sorted((ROOT / ".github" / "actions").glob("*/action.y*ml")),
             ROOT / "README.md",
             ROOT / "CONTRIBUTING.md",
             ROOT / "pyproject.toml",
@@ -7369,7 +7369,14 @@ class TestBenchBuildModeGate:
             MAKEFILE,
             CI_YML,
             SYNC_YML,
-            *sorted((ROOT / ".github" / "workflows").glob("*.yml")),
+            *sorted((ROOT / ".github" / "workflows").glob("*.y*ml")),
+            # Composite actions carry `run:` recipes every workflow job
+            # inherits (uv-env runs in each job); glob them like the
+            # workflows so a timed wrong-mode recipe in a new action
+            # fails closed instead of reading clean unscanned. Both
+            # globs take `.y*ml`: a `.yaml` workflow/action would
+            # otherwise evade the scan whole.
+            *sorted((ROOT / ".github" / "actions").glob("*/action.y*ml")),
             *sorted((ROOT / "tools").glob("*.py")),
             *sorted((ROOT / "tools").glob("*.sh")),
             # Docs recipes wrap perf/hyperfine/cProfile around the
