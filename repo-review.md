@@ -87,7 +87,7 @@ Review the following:
    over `AGENTS.md src/rebrew/AGENTS.md.template src/rebrew/*/AGENTS.md` alone (dropping
    `docs/ SECURITY.md PRINCIPLES.md CLAUDE.md .cursorrules .github/copilot-instructions.md rebrew-project.toml.example .env.example` from that
    command's file list, not merely swapping the word `docs/`)
-   rather than from a list written here. (That sweep as written does not name `.windsurfrules`; add it there only when it exists, as at items 1, 2, 5, and 9.) Check the argument syntax the docs give against
+   rather than from a list written here. (No sweep in items 1, 2, 3, 5, or 9 names `.windsurfrules` as written; add it to each only when it exists, per the applicability gate.) Check the argument syntax the docs give against
    the recipe, for example `make test-one T=tests/test_annotation_roundtrip.py` and the
    `::TestClass` node id form, and `RESEMBL_REF` and `RESEMBL_SHA` as named in the
    `Makefile` and in `CONTRIBUTING.md`.
