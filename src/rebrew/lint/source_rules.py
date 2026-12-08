@@ -166,6 +166,7 @@ def build_function_index(
         return None
     starts: set[int] = set()
     spans: list[tuple[int, int, str]] = []
+    min_va = min_valid_va_for(cfg)
     for f in funcs:
         # try_parse_int: bare int() truncates a hand-edited float VA/size
         # (12.9 -> 12) and raises on inf/NaN/str/None; corrupt rows skip.
@@ -175,7 +176,7 @@ def build_function_index(
         # 16-bit DOS targets address code from segment 0, so VA 0 is legitimate
         # there (min_valid_va_for returns 0); dropping it fired a false W028 on
         # a legitimate function at VA 0.
-        if va < min_valid_va_for(cfg):
+        if va < min_va:
             continue
         starts.add(va)
         spans.append(
@@ -887,10 +888,9 @@ _STRIP_ALL_RE = re.compile(
 
 def _strip_all_match(m: re.Match[str]) -> str:
     s = m.group(0)
-    c0 = s[0]
-    if c0 == "/":
-        if len(s) > 1 and s[1] == "*":
-            return "\n" * s.count("\n")
+    if s[0] == "/":
+        if s[1] == "*":
+            return "\n" * s.count("\n") if "\n" in s else ""
         return ""
     if "\\" not in s:
         return " " * len(s)
@@ -913,12 +913,16 @@ def _strip_all_with_text(
     lines: list[str],
     *,
     strip_line: Callable[[str, bool], tuple[str, bool]] | None = None,
+    source: str | None = None,
 ) -> tuple[list[str], str]:
     """Return ``(code_lines, code_text)`` from one comment/string-stripping pass."""
     if not lines:
         return [], ""
     if strip_line is None or strip_line is strip_c_comments_strings:
-        joined = "\n".join(lines)
+        if source is not None:
+            joined = source[:-1] if source.endswith("\n") else source
+        else:
+            joined = "\n".join(lines)
         if '"' not in joined and "'" not in joined and "/" not in joined:
             return list(lines), joined
         code_text = _STRIP_ALL_RE.sub(_strip_all_match, joined)
@@ -955,6 +959,12 @@ def _is_zero_initializer_node(val_node: Any, raw: bytes) -> bool:
     return compact in ("0", "{0}")
 
 
+def _eq_could_be_zero_init(line: str, eq_idx: int) -> bool:
+    """True when text after ``=`` at *eq_idx* could start a ``0`` or ``{ 0 }`` initializer."""
+    rest = line[eq_idx + 1 :].lstrip()
+    return not rest or rest[0] in ("0", "{")
+
+
 def check_W022_zero_init_bss(
     result: LintResult,
     code_lines: list[str],
@@ -973,37 +983,44 @@ def check_W022_zero_init_bss(
             return
         # File-scope zero initializers only occur at brace depth 0. Skip
         # tree-sitter parsing when every '=' in stripped code sits inside a
-        # function body (90%+ of translation units).
+        # function body or initializes to a non-zero non-brace expression.
         depth = 0
         has_top_eq = False
         for line in code_lines:
             if depth == 0:
                 if "=" in line:
                     if "{" not in line:
-                        has_top_eq = True
-                        break
-                    for ch in line:
-                        if ch == "{":
-                            depth += 1
-                        elif ch == "}":
-                            if depth > 0:
-                                depth -= 1
-                        elif ch == "=" and depth == 0:
-                            has_top_eq = True
+                        pos = line.find("=")
+                        while pos >= 0:
+                            if _eq_could_be_zero_init(line, pos):
+                                has_top_eq = True
+                                break
+                            pos = line.find("=", pos + 1)
+                        if has_top_eq:
                             break
-                    if has_top_eq:
-                        break
+                    else:
+                        for idx, ch in enumerate(line):
+                            if ch == "{":
+                                depth += 1
+                            elif ch == "}":
+                                if depth > 0:
+                                    depth -= 1
+                            elif ch == "=" and depth == 0 and _eq_could_be_zero_init(line, idx):
+                                has_top_eq = True
+                                break
+                        if has_top_eq:
+                            break
                 elif "{" in line or "}" in line:
                     depth = max(line.count("{") - line.count("}"), 0)
             elif "}" in line:
                 if "=" in line and depth <= line.count("}"):
-                    for ch in line:
+                    for idx, ch in enumerate(line):
                         if ch == "{":
                             depth += 1
                         elif ch == "}":
                             if depth > 0:
                                 depth -= 1
-                        elif ch == "=" and depth == 0:
+                        elif ch == "=" and depth == 0 and _eq_could_be_zero_init(line, idx):
                             has_top_eq = True
                             break
                     if has_top_eq:
@@ -1482,6 +1499,7 @@ def lint_file(
             if _row_status:
                 _file_statuses.add(_row_status)
 
+    _min_va = min_valid_va_for(cfg) if cfg else MIN_VALID_VA
     for found_keys, flags in all_headers:
         result.binding_line = int(found_keys.get("_LINE", "1"))
 
@@ -1526,9 +1544,7 @@ def lint_file(
             kind = found_keys.get("KIND", "")
             check_E001_kind(result, kind)
 
-            va_int = check_E002_va(
-                result, va_str, min_va=min_valid_va_for(cfg) if cfg else MIN_VALID_VA
-            )
+            va_int = check_E002_va(result, va_str, min_va=_min_va)
 
             # EVERY block of a multi-function file, keyed on (module, va) so
             # a multi-module file whose blocks share a VA is not flagged.
@@ -1610,7 +1626,9 @@ def lint_file(
             check_E017_contradictory(result, status, kind)
             check_E004_status_value(result, status)
             check_E008_size_value(result, _metadata_size)
-            check_config_rules(result, found_keys, cfg)
+            check_config_rules(
+                result, found_keys, cfg, own_key=_own_key, known_folded=_known_folded
+            )
 
             check_W015_va_case(result, va_str)
             check_W016_section(
@@ -1640,7 +1658,7 @@ def lint_file(
     )
     if _needs_strip:
         code_lines, code_text = _strip_all_with_text(
-            lines, strip_line=strip_line
+            lines, strip_line=strip_line, source=text
         )  # one strip pass shared by E023/W020/W022
     else:
         code_lines, code_text = [], ""
@@ -1696,7 +1714,11 @@ def lint_file(
     check_W022_zero_init_bss(
         result, code_lines, _data_section_names, source=text, code_text=code_text
     )
-    if cfg is not None:
+    if cfg is not None and not (
+        preloaded_data_index is not None
+        and relative.isascii()
+        and relative not in preloaded_data_index
+    ):
         check_W037_data_definition(
             result,
             text,

@@ -406,7 +406,12 @@ def check_W015_va_case(result: LintResult, va_str: str) -> None:
 
 
 def check_config_rules(
-    result: LintResult, found_keys: dict[str, str], cfg: ProjectConfig | None
+    result: LintResult,
+    found_keys: dict[str, str],
+    cfg: ProjectConfig | None,
+    *,
+    own_key: str | None = None,
+    known_folded: frozenset[str] | set[str] | None = None,
 ) -> None:
     """Config-aware checks (E012).
 
@@ -421,18 +426,22 @@ def check_config_rules(
 
     module = found_keys.get("MODULE", "")
     target_module_name = getattr(cfg, "module", None)
-    if (
-        module
-        and target_module_name
-        and preset_module_key(module) != preset_module_key(str(target_module_name))
-    ):
-        known = {preset_module_key(str(target_module_name))} | {
-            preset_module_key(str(item))
-            for item in (getattr(cfg, "target_modules", None) or ())
-            if item
-        }
-        if preset_module_key(module) in known:
-            return
+    if not module or not target_module_name:
+        return
+    mod_key = preset_module_key(module)
+    target_key = own_key if own_key is not None else preset_module_key(str(target_module_name))
+    if mod_key != target_key:
+        if known_folded is not None:
+            if mod_key in known_folded:
+                return
+        else:
+            known = {target_key} | {
+                preset_module_key(str(item))
+                for item in (getattr(cfg, "target_modules", None) or ())
+                if item
+            }
+            if mod_key in known:
+                return
         result.error(
             result.binding_line,
             "E012",
@@ -887,6 +896,15 @@ def check_W037_data_definition(
     against the source's: a spelling difference with equal size (``[0x104]``
     against ``[260]``, a typedef against its expansion) is not reported.
     """
+    if data_index is not None and relative_path is not None:
+        candidate = (
+            relative_path
+            if relative_path.isascii()
+            else unicodedata.normalize("NFC", relative_path)
+        )
+        raw_rows = data_index.get(candidate)
+        if not raw_rows:
+            return
     from rebrew.c_syntax.parser import find_extern_variables, find_variable_roles
     from rebrew.data.layout import data_symbol_size
     from rebrew.metadata.data import (
