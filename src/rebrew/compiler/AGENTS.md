@@ -39,7 +39,7 @@ Externals (the only allowed imports from other Rebrew packages): `compare.coff_r
 - **One include search order.** `local_include_order` gives every local compile, single-file (`compile_to_obj`) and batch (`precompile_batch`), the source's directory first, then the flags' include directories in order, then `[compiler] includes` (MSVC's `INCLUDE` position); `remote_include_bundle` ships the headers that order reaches and spells the directories relative to the source, and the compile cache key (`_cache_key_for`) and the verification fingerprint (`verify.hash.entry_headers_fp`) resolve headers in the same order. A change to one changes all of them, or they compile, hash or ship different headers.
 - **Service pacing state is bounded.** Compiles and compiler-listing reads lease the same gate for each `(URL, concurrency)`. The registry evicts least-recently-used idle gates but never an active gate, so one service keeps its concurrency and `Retry-After` hold-off without a long-lived process retaining every URL it has visited.
 - **Execution selection stays explicit.** `cfg.execution_backend` selects Docker,
-  Podman or experimental unshare. Image admission, compile and timeout cleanup
+  Podman, experimental unshare, or the containerd shims `edera`/`sbx`. Image admission, compile and timeout cleanup
   use the same frontend. Unshare requires a pinned image ID and supported
   MSVC/Wine profile; never fall back after setup failure. Every invocation owns
   its private overlay; PID-namespace teardown kills detached Wine descendants.
