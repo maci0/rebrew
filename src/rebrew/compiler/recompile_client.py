@@ -1781,11 +1781,14 @@ def compile_source(
             failures += 1
         if not exc.retryable or (not no_room and failures > retries):
             # Log the service and elapsed time even when no retries were allowed.
+            elapsed_s = time.perf_counter() - started_at
+            if not math.isfinite(elapsed_s) or elapsed_s < 0:
+                elapsed_s = 0.0
             log.warning(
                 "recompile %s gave up after %d attempt(s) over %.1fs (%s%s): %s",
                 safe_url,
                 failures + waits,
-                time.perf_counter() - started_at,
+                elapsed_s,
                 exc.kind,
                 "" if exc.status_code is None else f" {exc.status_code}",
                 retry_log_detail(exc),
@@ -1808,12 +1811,15 @@ def compile_source(
         resumes = now() + max(delay, exc.retry_after or 0.0)
         until = no_room_until if no_room else deadline
         if until is not None and resumes > until:
+            elapsed_s = time.perf_counter() - started_at
+            if not math.isfinite(elapsed_s) or elapsed_s < 0:
+                elapsed_s = 0.0
             log.warning(
                 "recompile %s gave up after %d attempt(s) over %.1fs: its next attempt "
                 "would start past %s (%s%s): %s",
                 safe_url,
                 failures + waits,
-                time.perf_counter() - started_at,
+                elapsed_s,
                 "the call's deadline" if deadline is not None else "the wait for room",
                 exc.kind,
                 "" if exc.status_code is None else f" {exc.status_code}",

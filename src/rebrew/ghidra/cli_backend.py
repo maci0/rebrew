@@ -9,6 +9,7 @@ bridge across calls. Data-label pulls use ReVa MCP.
 from __future__ import annotations
 
 import logging
+import math
 lazy import os
 lazy import shutil
 lazy import subprocess
@@ -185,6 +186,8 @@ def apply_commands_via_cli(
     # One record per run on the logging stream: how long the apply took, how
     # many ops failed, and which op class and reason the console suppressed.
     elapsed_s = time.perf_counter() - started
+    if not math.isfinite(elapsed_s) or elapsed_s < 0:
+        elapsed_s = 0.0
     if errors:
         log.error(
             "ghidra-cli apply: %d of %d op(s) failed, %d applied, %.1fs",

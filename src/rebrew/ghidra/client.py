@@ -7,6 +7,7 @@ and data fetching via ReVa HTTP endpoints.
 from __future__ import annotations
 
 import logging
+import math
 import re
 from typing import Any, Literal, NamedTuple, Protocol, runtime_checkable
 lazy import contextlib
@@ -835,6 +836,9 @@ def _paginate_mcp_list(
     def finish(outcome: str) -> list[dict[str, Any]]:
         """Log the one record this walk produces, then hand back its items."""
         record = logger.warning if outcome != "complete" else logger.info
+        elapsed_s = time.perf_counter() - started
+        if not math.isfinite(elapsed_s) or elapsed_s < 0:
+            elapsed_s = 0.0
         record(
             "MCP %s pull of %s: %s (%d page(s), %d item(s), %.1fs)",
             tool_name,
@@ -842,7 +846,7 @@ def _paginate_mcp_list(
             outcome,
             pages,
             len(items),
-            time.perf_counter() - started,
+            elapsed_s,
         )
         return items
 
@@ -1260,12 +1264,15 @@ def apply_commands_via_mcp(
                     # landed server-side before the transport died):
                     # re-running the full list via a fallback would duplicate
                     # them.  Report progress and let the caller decide.
+                    elapsed_s = time.perf_counter() - started
+                    if not math.isfinite(elapsed_s) or elapsed_s < 0:
+                        elapsed_s = 0.0
                     logger.exception(
                         "MCP apply to %s aborted at op %d/%d after %.1fs: %d applied, %d error(s)",
                         endpoint,
                         i + 1,
                         total,
-                        time.perf_counter() - started,
+                        elapsed_s,
                         success,
                         errors,
                     )
@@ -1321,6 +1328,10 @@ def apply_commands_via_mcp(
     # how long the apply took, how many ops failed, and which op class and
     # reason the console stream stopped printing.
     elapsed_s = time.perf_counter() - started
+    # A backwards/non-finite clock step (fake clocks in tests, exotic
+    # platforms) must not log "nans"/"-1.0s" as the run duration.
+    if not math.isfinite(elapsed_s) or elapsed_s < 0:
+        elapsed_s = 0.0
     if errors:
         logger.error(
             "MCP apply to %s: %d of %d op(s) failed, %d applied, %.1fs",
