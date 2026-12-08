@@ -150,7 +150,7 @@ __STATUS_CSS__
   th { background: var(--rb-sunken); white-space: nowrap; font-weight: 600;
     position: sticky; top: 0; z-index: 1; }
   tbody tr:hover { background: var(--rb-hover); }
-  td.va, code { font-family: var(--rb-mono); }
+  td.va { font-family: var(--rb-mono); }
   td.va { white-space: nowrap; }
   #dashboard-error { color: var(--rb-note-ink); background: var(--rb-note-bg);
     border: 1px solid var(--rb-note-ink); border-radius: var(--rb-radius);

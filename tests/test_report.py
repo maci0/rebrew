@@ -1363,6 +1363,10 @@ class TestChromeTokens:
 
         plain_table = _stylesheet(plain_table=True)
         assert ".cards" not in plain_table
+        # The function-table cell classes ride only the index function
+        # rows, so plain tables never match them (19 gzip B measured).
+        assert "td.file{" not in plain_table
+        assert "td.blocker{" not in plain_table
         assert "h3{" not in plain_table
         assert ".legend" not in plain_table
         assert ".s-EXACT" not in plain_table

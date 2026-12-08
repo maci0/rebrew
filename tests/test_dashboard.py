@@ -3056,7 +3056,7 @@ class TestEncodingNegotiation:
     # down its stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11064), ("br", 9883), ("gzip", None)],
+        [("zstd", 11059), ("br", 9878), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3130,6 +3130,10 @@ class TestEncodingNegotiation:
         from rebrew.coverage.dashboard import INDEX_HTML
 
         assert "td.va{white-space:nowrap}" in INDEX_HTML
+        # No surface paints a <code> element (shell, app.js and views.js
+        # templates carry none), so the mono rule is td.va only: the dead
+        # "code" alternative cost 5 B on every cold shell at each encoding.
+        assert ",code{" not in INDEX_HTML
         # It is inert on `th`, which is nowrap, so it shares the rule with `td`.
         assert "th,td{" in INDEX_HTML
         assert "overflow-wrap:anywhere}" in INDEX_HTML

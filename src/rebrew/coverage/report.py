@@ -240,9 +240,20 @@ _TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
 #: Selector prefixes no plain table page matches: strings/imports tables
 #: render no cards, status legend, or status marks, so those rules paid
 #: 429 gzip B on every such page (measured: full 1733 vs plain-table
-#: 1304 gzip).  Dropped comma-aware by :func:`_stylesheet`'s ``plain_table``
+#: 1304 gzip).  The function-row cell classes (``td.file`` / ``td.blocker``)
+#: ride only the index function table, so plain tables paid 19 gzip B for
+#: them too.  Dropped comma-aware by :func:`_stylesheet`'s ``plain_table``
 #: path.  Index pages keep them: their body carries cards and the legend.
-_PLAIN_TABLE_DROP_PREFIXES: tuple[str, ...] = (".cards", ".card", ".legend", ".s-", ".st", "h3")
+_PLAIN_TABLE_DROP_PREFIXES: tuple[str, ...] = (
+    ".cards",
+    ".card",
+    ".legend",
+    ".s-",
+    ".st",
+    "h3",
+    "td.file",
+    "td.blocker",
+)
 
 #: Selector prefixes a note page matches none of (heading + note only):
 #: the full stylesheet paid 810 gzip B there for table, card, legend,
