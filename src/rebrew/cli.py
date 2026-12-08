@@ -1628,9 +1628,9 @@ class VersionedGroup(TyperGroup):
     """
 
     @override
-    def get_command(self, ctx: TyperContext, cmd_name: str) -> TyperBaseCommand | None:
-        """Resolve *cmd_name*, injecting shared global options into the command."""
-        cmd = super().get_command(ctx, cmd_name)
+    def get_command(self, ctx: TyperContext, name: str) -> TyperBaseCommand | None:  # ty: ignore[lost-keyword-for-regular-parameter]
+        """Resolve *name*, injecting shared global options into the command."""
+        cmd = super().get_command(ctx, name)
         return None if cmd is None else add_global_options(cmd)
 
 

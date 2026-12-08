@@ -43,7 +43,8 @@ lazy from rebrew.binsync.state import (
 )
 lazy from rebrew.catalog import scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.metadata.bindings import SourceBinding, span_contains_factory
+lazy from rebrew.metadata.bindings import SourceBinding as _SourceBinding
+lazy from rebrew.metadata.bindings import span_contains_factory
 lazy from rebrew.utils import (
     is_safe_c_ident,
     md5_file,
@@ -517,7 +518,7 @@ def export_state(
         }
 
     # Merge annotation funcs + catalog-only funcs for export
-    all_func_entries: list[SourceBinding | _CatalogFunction] = [
+    all_func_entries: list[_SourceBinding | _CatalogFunction] = [
         *func_entries,
         *catalog_func_entries,
     ]
