@@ -978,6 +978,33 @@ class TestCMakeFileApiAndCompileCommands:
         assert tc3 == "msvc-6.0"
         assert flags3 == "/O2"
 
+    def test_per_file_pin_cache_sees_a_reconfigured_reply_tree(self, tmp_path: Path) -> None:
+        """The memoized File API model must not serve stale pins after a reconfigure."""
+        import json
+        import os
+
+        from rebrew.buildsys.check import per_file_pin
+
+        build = _file_api_tree(tmp_path)
+        tc, _flags = per_file_pin(tmp_path / "src/a/one.c", build)
+        assert tc == "msvc-6.0-sp5-pp"
+
+        reply = build / ".cmake" / "api" / "v1" / "reply"
+        target = json.loads((reply / "target-server_dll.json").read_text(encoding="utf-8"))
+        target["compileGroups"][0]["compileCommandFragments"][1] = {
+            "fragment": "/REBREW_TOOLCHAIN:msvc-5.0"
+        }
+        target_path = reply / "target-server_dll.json"
+        target_path.write_text(json.dumps(target), encoding="utf-8")
+        # Invalidate by identity, not by wall-clock luck: bump mtime past any
+        # coarse-grained filesystem tick the first write landed on.
+        st = target_path.stat()
+        os.utime(target_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+
+        tc2, flags2 = per_file_pin(tmp_path / "src/a/one.c", build)
+        assert tc2 == "msvc-5.0"
+        assert "/O2" in flags2
+
     def test_compile_commands_only_with_ninja_checks_drift_and_freshness(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

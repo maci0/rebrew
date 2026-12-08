@@ -18,9 +18,11 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
+lazy import contextlib
 lazy import json
 lazy import shutil
 lazy import subprocess
+lazy import threading
 lazy from collections.abc import Iterable, Iterator, Mapping
 lazy from typing import Any
 
@@ -180,7 +182,90 @@ def _load_json_file(path: Path) -> Any:
     return json.loads(read_json_text(path))
 
 
+#: Parsed File API models keyed by (build dir, artifact); the reply files'
+#: stat identity revalidates each hit, so a reconfigure never serves stale
+#: pins.  ``test``/``verify`` ask for one file's pin per function, and the
+#: uncached path re-read and re-parsed every target document per ask.
+_GROUPS_CACHE_MAX = 8
+_GROUPS_CACHE: dict[
+    tuple[str, str],
+    tuple[
+        tuple[tuple[str, int, int, int], ...],
+        tuple[Path | None, dict[str, list[list[str]]]] | None,
+    ],
+] = {}
+_GROUPS_CACHE_LOCK = threading.Lock()
+_CC_CACHE: dict[str, tuple[tuple[int, int, int, int], list[dict[str, Any]] | None]] = {}
+_CC_CACHE_LOCK = threading.Lock()
+_GROUPS_INDEX_CACHE: dict[
+    tuple[str, str], tuple[tuple[tuple[str, int, int, int], ...], _SourceKeyIndex]
+] = {}
+_GROUPS_INDEX_CACHE_LOCK = threading.Lock()
+
+
+def _groups_exact_index(
+    build_dir: Path, artifact: Path | None, groups: dict[str, list[list[str]]], root: Path | None
+) -> _SourceKeyIndex:
+    """Exact-match index over *groups* keys, cached against the reply identity.
+
+    ``per_file_pin`` runs per function; rebuilding the index would re-resolve
+    every source path on each call.
+    """
+    key = (str(build_dir), "" if artifact is None else str(artifact))
+    identity = _reply_identity(build_dir / _CMAKE_REPLY_DIR)
+    if identity is not None:
+        with _GROUPS_INDEX_CACHE_LOCK:
+            hit = _GROUPS_INDEX_CACHE.get(key)
+        if hit is not None and hit[0] == identity:
+            return hit[1]
+    index = _source_key_index(groups, root)
+    if identity is not None:
+        with _GROUPS_INDEX_CACHE_LOCK:
+            if len(_GROUPS_INDEX_CACHE) >= _GROUPS_CACHE_MAX:
+                _GROUPS_INDEX_CACHE.clear()
+            _GROUPS_INDEX_CACHE[key] = (identity, index)
+    return index
+
+
+def _reply_identity(reply_dir: Path) -> tuple[tuple[str, int, int, int], ...] | None:
+    """Stat identity of every reply JSON; None when the reply dir is absent."""
+    if not reply_dir.is_dir():
+        return None
+    identity: list[tuple[str, int, int, int]] = []
+    try:
+        for path in sorted(reply_dir.glob("*.json")):
+            st = path.stat()
+            identity.append((path.name, st.st_mtime_ns, st.st_size, st.st_ino))
+    except OSError:
+        return None
+    return tuple(identity)
+
+
 def _cmake_source_groups(
+    build_dir: Path, artifact: Path | None = None
+) -> tuple[Path | None, dict[str, list[list[str]]]] | None:
+    """Read ordered compile groups per source, optionally scoped to a linked artifact.
+
+    Memoized against the reply files' stat identity: a ``test``/``verify`` run
+    resolves pins per function, and one configure's reply tree is parsed once.
+    """
+    key = (str(build_dir), "" if artifact is None else str(artifact))
+    identity = _reply_identity(build_dir / _CMAKE_REPLY_DIR)
+    if identity is None:
+        return None
+    with _GROUPS_CACHE_LOCK:
+        hit = _GROUPS_CACHE.get(key)
+    if hit is not None and hit[0] == identity:
+        return hit[1]
+    model = _build_cmake_source_groups(build_dir, artifact)
+    with _GROUPS_CACHE_LOCK:
+        if len(_GROUPS_CACHE) >= _GROUPS_CACHE_MAX:
+            _GROUPS_CACHE.clear()
+        _GROUPS_CACHE[key] = (identity, model)
+    return model
+
+
+def _build_cmake_source_groups(
     build_dir: Path, artifact: Path | None = None
 ) -> tuple[Path | None, dict[str, list[list[str]]]] | None:
     """Read ordered compile groups per source, optionally scoped to a linked artifact."""
@@ -306,8 +391,31 @@ def parse_compile_commands(build_dir: Path) -> list[dict[str, Any]] | None:
     Each entry has ``file``, ``directory``, ``output`` (possibly ``""``), and
     ``tokens``. Return ``None`` for an absent or unreadable file, invalid
     JSON, or a root that is not a list. Skip entries without a string ``file``.
+
+    Memoized on the file's stat identity (see :func:`_cmake_source_groups`);
+    callers treat the returned entries as read-only.
     """
     cc_path = build_dir / "compile_commands.json"
+    try:
+        st = cc_path.stat()
+    except OSError:
+        return None
+    identity = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_dev)
+    key = str(cc_path)
+    with _CC_CACHE_LOCK:
+        hit = _CC_CACHE.get(key)
+    if hit is not None and hit[0] == identity:
+        return hit[1]
+    entries = _parse_compile_commands_uncached(cc_path)
+    with _CC_CACHE_LOCK:
+        if len(_CC_CACHE) >= _GROUPS_CACHE_MAX:
+            _CC_CACHE.clear()
+        _CC_CACHE[key] = (identity, entries)
+    return entries
+
+
+def _parse_compile_commands_uncached(cc_path: Path) -> list[dict[str, Any]] | None:
+    """Parse one ``compile_commands.json`` file; see :func:`parse_compile_commands`."""
     if not cc_path.is_file():
         return None
     try:
@@ -371,33 +479,53 @@ def _match_source_key(
     source_path: Path, candidates: Iterable[str], root: Path | None
 ) -> str | None:
     """Find the key in *candidates* naming *source_path* (resolved path, then basename)."""
-    cand_list = list(candidates)
-    exact = _exact_source_key(source_path, cand_list, root)
-    if exact is not None:
-        return exact
-    want = source_path.name
-    for key in cand_list:
-        if Path(key).name == want:
-            return key
-    return None
+    return _lookup_source_key(_source_key_index(candidates, root), source_path)
 
 
-def _exact_source_key(source_path: Path, cand_list: list[str], root: Path | None) -> str | None:
-    """The key in *cand_list* naming *source_path* itself (resolved, or equal as given)."""
-    resolved = source_path.resolve() if source_path.is_absolute() else None
-    for key in cand_list:
+#: ``(by_spelling, by_resolved, by_basename)``: first candidate key per token.
+_SourceKeyIndex = tuple[dict[str, tuple[int, str]], dict[str, tuple[int, str]], dict[str, str]]
+
+
+def _source_key_index(candidates: Iterable[str], root: Path | None) -> _SourceKeyIndex:
+    """Index candidate keys once, so each lookup is O(1) instead of O(candidates).
+
+    The per-candidate ``resolve()`` this replaces cost one filesystem walk per
+    (rule, source) pair on every build-tree check.  First candidate wins per
+    token, matching the former linear scan's order.
+    """
+    by_spelling: dict[str, tuple[int, str]] = {}
+    by_resolved: dict[str, tuple[int, str]] = {}
+    by_basename: dict[str, str] = {}
+    for index, key in enumerate(candidates):
         kp = Path(key)
         if not kp.is_absolute() and root is not None:
             kp = root / kp
-        if resolved is not None:
-            try:
-                if kp.resolve() == resolved:
-                    return key
-            except OSError:
-                pass
-        if kp == source_path:
-            return key
-    return None
+        by_spelling.setdefault(str(kp), (index, key))
+        with contextlib.suppress(OSError):
+            by_resolved.setdefault(str(kp.resolve()), (index, key))
+        by_basename.setdefault(Path(key).name, key)
+    return by_spelling, by_resolved, by_basename
+
+
+def _exact_in_index(index: _SourceKeyIndex, source_path: Path) -> str | None:
+    """The index candidate naming *source_path* itself (resolved, or equal as given)."""
+    by_spelling, by_resolved, _by_basename = index
+    hits: list[tuple[int, str]] = []
+    spelling = by_spelling.get(str(source_path))
+    if spelling is not None:
+        hits.append(spelling)
+    if source_path.is_absolute():
+        with contextlib.suppress(KeyError, OSError):
+            hits.append(by_resolved[str(source_path.resolve())])
+    return min(hits)[1] if hits else None
+
+
+def _lookup_source_key(index: _SourceKeyIndex, source_path: Path) -> str | None:
+    """The candidate naming *source_path* itself (resolved, or equal as given), else basename."""
+    exact = _exact_in_index(index, source_path)
+    if exact is not None:
+        return exact
+    return index[2].get(source_path.name)
 
 
 def _ninja_flag_drift(
@@ -408,14 +536,17 @@ def _ninja_flag_drift(
     """Flag tokens in *build_ninja* compile rules missing from *known_by_source*."""
     drift: list[dict[str, str]] = []
     checked = 0
+    index = _source_key_index(known_by_source, root)
     for obj, src, flag_tokens in _parse_ninja_compile_flags(
         build_ninja.read_text(encoding="utf-8", errors="replace")
     ):
-        key = _match_source_key(Path(src), known_by_source, root)
+        key = _lookup_source_key(index, Path(src))
         if key is None:
             continue
         checked += 1
-        known = set(known_by_source[key])
+        known = known_by_source[key]
+        if not isinstance(known, (set, frozenset)):
+            known = set(known)
         for token in _codegen_flags(flag_tokens):
             if token not in known:
                 drift.append({"obj": obj, "flag": token})
@@ -512,7 +643,7 @@ def per_file_pin(
     model = _cmake_source_groups(build_dir, artifact.resolve() if artifact else None)
     if model is not None and model[1]:
         root, groups = model
-        key = _exact_source_key(source_path, list(groups), root)
+        key = _exact_in_index(_groups_exact_index(build_dir, artifact, groups, root), source_path)
         if key is not None:
             pins = {_extract_pin(_codegen_flags(tokens)) for tokens in groups[key]}
             if len(pins) == 1:
@@ -524,7 +655,8 @@ def per_file_pin(
     cc = parse_compile_commands(build_dir)
     if cc is not None:
         by_file = {entry["file"]: entry["tokens"] for entry in cc}
-        key = _exact_source_key(source_path, list(by_file), build_dir.parent)
+        index = _source_key_index(by_file, build_dir.parent)
+        key = _exact_in_index(index, source_path)
         if key is not None:
             return _extract_pin(_codegen_flags(by_file[key]))
         return None, ""
@@ -615,9 +747,10 @@ def _check_file_api(
     if build_ninja.is_file():
         checked, drift = _ninja_flag_drift(build_ninja, sources_map, root)
     elif cc is not None:
+        index = _source_key_index(sources_map, root)
         for entry in cc:
             src = entry["file"]
-            key = _match_source_key(Path(src), sources_map, root)
+            key = _lookup_source_key(index, Path(src))
             if key is None:
                 continue
             checked += 1

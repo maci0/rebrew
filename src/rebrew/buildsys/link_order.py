@@ -496,11 +496,12 @@ def main(
     current = normalize_listed(cfg.root, block.managed, by_key)
     # A listed source outside the scanned trees (a vendored library the build
     # compiles) is kept, after the ordered sources, in its listed order.
-    computed += [
-        tok
-        for tok in block.managed
-        if not any(Path(_abs_key(cfg.root, tok)).resolve().is_relative_to(t) for t in trees)
-    ]
+    # Resolve each listed token once: the former per-tree resolve() inside
+    # ``any(...)`` re-walked the path for every tree.
+    for tok in block.managed:
+        resolved = Path(_abs_key(cfg.root, tok)).resolve()
+        if not any(resolved.is_relative_to(t) for t in trees):
+            computed.append(tok)
     in_sync = current == computed
     dropped = [
         tok for tok, norm in zip(block.managed, current, strict=True) if norm not in computed
