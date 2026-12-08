@@ -578,23 +578,10 @@ jobs:
         # Same reason as shellcheck: the yamllint hook skips itself when the
         # binary is missing, so the YAML gate exists only if this runs.
         run: bash tools/ci_apt_install.sh yamllint
-      - name: Install clang-tidy
-        # `make check` runs clang-tidy-check, which warns and skips when
-        # the binary is absent (same posture as clang-format). The lint
-        # job installs it for its own step; this job needs it too or its
-        # `make check` reports green having never run the C analysis gate.
-        # clang-tidy needs the json-c headers unshare_runner.c includes,
-        # and build-essential (cc) pins clang-tidy's compile database the
-        # same way the lint job pins it. The shipped-C compile modes
-        # (-O0/-O2/ASan) run only in the lint job: `make check` no longer
-        # repeats them, so this job installs no compiler gate twice.
-        run: bash tools/ci_apt_install.sh clang-tidy pkg-config libjson-c-dev build-essential
-      - name: Install clang-format
-        # `make check` runs clang-format-check, which warns and skips when
-        # the binary is absent (same posture as the hooks above). The lint
-        # job installs it for its own step; this job needs it too or its
-        # `make check` reports green having never run the C format gate.
-        run: bash tools/ci_apt_install.sh clang-format
+      # No clang-format/clang-tidy install here: the clang-config hook
+      # (the only consumer) is SKIPPED below because the lint job runs
+      # both C gates. Installing them anyway paid apt time for binaries
+      # no step in this job executed.
       - name: Cache biome
         id: cache-biome
         # The binary is ~92 MB and the helper is idempotent, so a warm cache
@@ -643,7 +630,8 @@ jobs:
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/biome" --version
       - name: Run pre-commit hooks
-        # SKIP drops ruff/mypy because the lint job runs them. pre-commit
+        # SKIP drops ruff/mypy/clang-config because the lint job runs
+        # them. pre-commit
         # reports a skipped hook only under --verbose, so echo the skip
         # and its reason first: an unrecorded SKIP reads as every hook ran.
         # `make check` no longer depends on the shipped-C compile gates
@@ -651,10 +639,11 @@ jobs:
         # so compiling them here too paid three builds per mode per push
         # for no new verdict. Name that skip the same way.
         env:
-          SKIP: ruff-check,ruff-format,ruff-config,mypy
+          SKIP: ruff-check,ruff-format,ruff-config,mypy,clang-config
         run: |
           set -euo pipefail
           echo "SKIPPED-hooks: ruff-check,ruff-format,ruff-config,mypy (lint job runs them; see Lint job)"
+          echo "SKIPPED-clang-config: lint job runs clang-format-check and clang-tidy-check (see Lint job)"
           echo "SKIPPED-c-checks: c-unoptimized-check,c-optimized-check,c-sanitizer-check"
           echo "(lint job runs each once; make all owns them)"
           make check

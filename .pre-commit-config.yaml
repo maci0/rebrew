@@ -199,6 +199,25 @@ repos:
         always_run: true
         stages: [pre-push]
 
+      # .clang-format/.clang-tidy carry the rules clang-format-check /
+      # clang-tidy-check judge the shipped C by, but neither file itself
+      # runs either gate: a config-only edit (a wrong ColumnLimit, a
+      # disabled check) triggered no hook locally and `make check` never
+      # re-judged the C either, since those targets are prerequisites of
+      # `make all`, not of `check`. This hook runs both gates on such an
+      # edit, mirroring the ruff-config hook above; the gates themselves
+      # warn-and-skip without their binaries, so the skip stays named.
+      # The CI pre-commit job SKIPs it (the lint job runs both gates); a
+      # local `make check` runs it, so `check` no longer depends on the
+      # C gates directly and never pays them twice.
+      - id: clang-config
+        name: Clang config (.clang-format/.clang-tidy)
+        entry: >-
+          bash -c 'make --no-print-directory clang-format-check && make --no-print-directory clang-tidy-check' --
+        language: system
+        pass_filenames: false
+        files: ^\.(clang-format|clang-tidy)$
+
       - id: validate-skill-commands
         name: Validate SKILL.md command lines
         # Pre-commit stage, not manual: a manual-stage hook runs from no

@@ -1140,7 +1140,12 @@ c-sanitizer-check:
 # Keeping them out of `check` stops a `make all && make check` sequence —
 # and the CI lint + pre-commit jobs on one push — from compiling the one
 # shipped .c three times per mode for the same commit.
-check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check warn-resembl ensure-uv
+# clang-format-check / clang-tidy-check likewise run through the
+# clang-config hook on a .clang-format/.clang-tidy edit (and through
+# `make all` / the CI lint job otherwise), never as prerequisites here:
+# a prerequisite would pay each gate twice on a config edit and judge
+# the shipped C on every unrelated edit.
+check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy warn-gcc warn-resembl ensure-uv
 	@set -eu; \
 	if [ "$${SKIP:-}" ]; then \
 	  echo "SKIPPED-hooks: $$SKIP (from SKIP env; hooks skipped by pre-commit)"; \

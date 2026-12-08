@@ -3798,6 +3798,7 @@ unshare() {
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
         assert "SKIPPED-hooks: ruff-check,ruff-format,ruff-config,mypy" in pre_commit_job
+        assert "SKIPPED-clang-config:" in pre_commit_job
         # The lint job owns each compile mode once; this job must name
         # the skip instead of silently recompiling them via `make check`.
         assert "SKIPPED-c-checks:" in pre_commit_job
@@ -3809,7 +3810,7 @@ unshare() {
         """``make check`` must name its pre-push skips even when SKIP is set.
 
         The CI pre-commit job runs ``make check`` with
-        ``SKIP=ruff-check,ruff-format,ruff-config,mypy``. The old recipe suppressed the
+        ``SKIP=ruff-check,ruff-format,ruff-config,mypy,clang-config``. The old recipe suppressed the
         ``SKIPPED-pre-push`` naming whenever ``SKIP`` was non-empty, so that
         job's log never named ``pytest,idempotency-check`` as not run by
         ``make check`` (only the SKIPPED-hooks line printed). The recipe now
@@ -3887,30 +3888,42 @@ unshare() {
         assert recipe.index('case "$(T)" in') < recipe.index("pytest $(T)")
 
     def test_clang_format_is_installed_before_make_check(self) -> None:
-        """`make check` skips the C format gate without clang-format.
+        """The lint job installs the C gates' tools; the pre-commit job must not.
 
         Same contract as shellcheck/yamllint: `clang-format-check` warns
-        and exits 0 when the binary is absent, so a pre-commit job that
-        never installs it reports green having never run the gate. The
-        lint job installs it separately; this pins the pre-commit job's
-        own install, before its `make check`.
+        and exits 0 when the binary is absent, so a job that runs the
+        gate without installing it reports green having never run it.
+        The lint job runs both gates directly and installs both tools.
+        The pre-commit job SKIPs the clang-config hook (the only local
+        consumer), so it installs neither binary: apt time for tools no
+        step in that job executes, and a dead install reads as a gate
+        that ran. The hook itself is pinned here too: it must name both
+        gates and both config files, mirroring the ruff-config hook, so
+        a .clang-format/.clang-tidy-only edit re-judges the shipped C
+        instead of triggering no gate at the commit stage.
         """
+        import yaml
+
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = next(
             block
             for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", ci)
             if block.splitlines()[0].strip().rstrip(":") == "pre-commit"
         )
-        assert "clang-format" in pre_commit_job
-        assert pre_commit_job.index(
-            "bash tools/ci_apt_install.sh clang-format"
-        ) < pre_commit_job.index("\n          make check")
-        assert "bash tools/ci_apt_install.sh clang-format" in pre_commit_job
-        assert "clang-tidy" in pre_commit_job
-        assert pre_commit_job.index(
-            "bash tools/ci_apt_install.sh clang-tidy"
-        ) < pre_commit_job.index("\n          make check")
-        assert "bash tools/ci_apt_install.sh clang-tidy" in pre_commit_job
+        assert "ci_apt_install.sh clang-format" not in pre_commit_job
+        assert "ci_apt_install.sh clang-tidy" not in pre_commit_job
+        lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
+        assert "bash tools/ci_apt_install.sh clang-format" in lint_job
+        assert "bash tools/ci_apt_install.sh clang-tidy" in lint_job
+        assert "make clang-format-check" in lint_job
+        assert "make clang-tidy-check" in lint_job
+        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        hooks = {h["id"]: h for r in config["repos"] for h in r["hooks"]}
+        hook = hooks["clang-config"]
+        assert "make --no-print-directory clang-format-check" in hook["entry"]
+        assert "make --no-print-directory clang-tidy-check" in hook["entry"]
+        assert hook["files"] == r"^\.(clang-format|clang-tidy)$", hook["files"]
+        assert hook["pass_filenames"] is False
 
     def test_profiling_recipes_use_shipped_standard_mode(self) -> None:
         """Docs must not prescribe ``python -O`` for profiles/benchmarks.
@@ -4093,7 +4106,10 @@ unshare() {
         assert shipped, "no shipped C source under src/"
         for target in ("clang-format-check", "clang-tidy-check"):
             assert target in _makefile_prereqs("all"), target
-            assert target in _makefile_prereqs("check"), target
+            # Not `check` prerequisites: the clang-config hook runs both
+            # on a .clang-format/.clang-tidy edit, and a prerequisite
+            # would pay each twice on exactly that edit.
+            assert target not in _makefile_prereqs("check"), target
             recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
             assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe, target
             if target == "clang-tidy-check":
@@ -4180,21 +4196,17 @@ unshare() {
 
         Without libjson-c-dev the header is missing and `clang-tidy-check`
         fails with a compiler error (run 47753778610). The lint job runs the
-        gate as its own step; the pre-commit job runs it inside `make check`,
-        whose `c-unoptimized-check` also needs pkg-config and json-c or it
-        warns and skips.
+        gate as its own step with the headers installed. The pre-commit
+        job no longer runs the gate at all (clang-config is SKIPPED
+        there), so it installs neither clang-tidy nor the headers.
         """
         ci = CI_YML.read_text(encoding="utf-8")
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         tidy = lint_job.index("          make clang-tidy-check")
         assert "libjson-c-dev" in lint_job[:tidy].rsplit("- name:", 1)[1]
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
-        check = pre_commit_job.index("\n          make check")
-        install = "bash tools/ci_apt_install.sh clang-tidy pkg-config libjson-c-dev build-essential"
-        assert install in pre_commit_job[:check]
-        # build-essential pins cc/gcc for clang-tidy in this job; the
-        # compile modes themselves run only in the lint job (see above).
-        assert "build-essential already provides cc" in ci or install in pre_commit_job[:check]
+        assert "libjson-c-dev" not in pre_commit_job
+        assert "clang-tidy" not in pre_commit_job.split("make check")[0].rsplit("- name:", 1)[-1]
 
     def test_every_tracked_yaml_passes_the_configured_rules(self) -> None:
         """`.yamllint.yml` is the rule set; the tree must already pass it.
@@ -4274,7 +4286,7 @@ unshare() {
         """
         import yaml
 
-        skipped = {"ruff-check", "ruff-format", "ruff-config", "mypy"}
+        skipped = {"ruff-check", "ruff-format", "ruff-config", "mypy", "clang-config"}
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  # Package build:", 1)[0]
         match = re.search(r"(?m)^\s*SKIP: (?P<ids>[^\n#]+)$", pre_commit_job)
@@ -4286,8 +4298,10 @@ unshare() {
         assert not skipped - ids, f"SKIP names hooks the config no longer defines: {skipped - ids}"
         # Every Ruff/mypy target the lint job runs is one of the skipped hooks, so the
         # pre-commit job never re-runs a gate rather than dropping one.
-        # `make clang-format-check` is not a pre-commit hook; the lint job runs it
-        # directly, and `make check` / `make all` run it locally.
+        # `make clang-format-check` is the lint job's directly and the
+        # clang-config hook's locally (the hook is in the skip set above,
+        # so this job never re-runs it); `make check` / `make all` run it
+        # locally.
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         for target in ("make lint", "make format-check", "make mypy", "make clang-format-check"):
             assert target in lint_job, target
@@ -4325,10 +4339,12 @@ unshare() {
         # rebrew, so a hook added to the skip list is the only way the install
         # shape has to change.
         config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
-        skipped = {"ruff-check", "ruff-format", "ruff-config", "mypy"}
+        skipped = {"ruff-check", "ruff-format", "ruff-config", "mypy", "clang-config"}
         ran = [h for r in config["repos"] for h in r["hooks"] if h["id"] not in skipped]
         assert "angr" not in str(ran) and "claripy" not in str(ran)
-        assert re.search(r"(?m)^\s*SKIP: ruff-check,ruff-format,ruff-config,mypy$", job)
+        assert re.search(
+            r"(?m)^\s*SKIP: ruff-check,ruff-format,ruff-config,mypy,clang-config$", job
+        )
 
     @pytest.mark.parametrize(
         "path",
@@ -4467,7 +4483,7 @@ class TestCiAptInstall:
                 f"{path.name}: call tools/ci_apt_install.sh instead"
             )
         ci = CI_YML.read_text(encoding="utf-8")
-        assert ci.count("bash tools/ci_apt_install.sh") == 13, ci
+        assert ci.count("bash tools/ci_apt_install.sh") == 11, ci
         for pkg in (
             "nasm",
             "shellcheck",
