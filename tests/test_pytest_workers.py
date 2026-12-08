@@ -239,6 +239,58 @@ class TestMissingExtrasWarning:
     def test_selection_paths_normalize_separators(self) -> None:
         assert _selection_paths(self._config(["tests\\test_prove.py"])) == ["tests/test_prove.py"]
 
+    def test_gated_files_match_actual_gates(self) -> None:
+        # ``_GATED_FILES`` is hand-copied: a new ``importorskip`` file added
+        # without an entry collects zero tests without the extra and ``-rs``
+        # stays silent, so a bare run reads as full green while CI (which
+        # syncs the extras) runs the file. Derive the expected map from the
+        # test sources' gate spellings and require exact equality;
+        # ``test_binsync_init`` was listed without any declib gate and
+        # named a skip its tests never take. Duplicated dict keys and
+        # ``_MISSING_GROUPS`` entries are invisible to equality alone, so
+        # it also fails on either: a shadowed entry silently drops the
+        # files only the first copy named.
+        import re
+
+        import pytest_ansi_env
+
+        source = Path(pytest_ansi_env.__file__).read_text(encoding="utf-8")
+        missing_groups = pytest_ansi_env._MISSING_GROUPS
+        modules = [module for module, _label, _skip in missing_groups]
+        assert len(modules) == len(set(modules)), "duplicate _MISSING_GROUPS module"
+        # Each ``_GATED_FILES`` key appears once in source (the dict literal).
+        for module in modules:
+            count = len(re.findall(rf'(?m)^    "{re.escape(module)}":', source))
+            assert count == 1, f"_GATED_FILES repeats {module!r} ({count} keys)"
+
+        probes = {
+            module: re.compile(rf'(?:importorskip|find_spec)\(\s*["\']{re.escape(module)}["\']')
+            for module in modules
+        }
+        expected: dict[str, set[str]] = {module: set() for module in modules}
+        for path in sorted((_ROOT / "tests").glob("test_*.py")):
+            if path.name == Path(__file__).name:
+                continue
+            text = path.read_text(encoding="utf-8")
+            for module, pattern in probes.items():
+                if pattern.search(text):
+                    expected[module].add(path.stem)
+        # ``test_pytest_workers`` / ``test_package_metadata`` mention the
+        # gate strings in prose and in ``_warn_missing_test_extras`` mocks;
+        # they do not gate their own tests on the extras, so their prose
+        # hits name no skip. Drop files whose only hit is prose: a file
+        # that references this plugin's map by name is not itself gated.
+        for module in modules:
+            expected[module].discard("test_pytest_workers")
+            expected[module].discard("test_package_metadata")
+        actual = {module: set(files) for module, files in pytest_ansi_env._GATED_FILES.items()}
+        assert actual == expected, (
+            "_GATED_FILES drifted from the test gates; update"
+            " tests/pytest_ansi_env.py _GATED_FILES to match:"
+            f" expected={ {k: sorted(v) for k, v in expected.items()} }"
+            f" actual={ {k: sorted(v) for k, v in actual.items()} }"
+        )
+
 
 def test_the_frozen_graph_is_released_at_session_end(tmp_path: Path) -> None:
     """A pytest run under the suite's plugins leaves nanobind nothing to report at exit.

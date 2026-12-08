@@ -215,6 +215,26 @@ def _shard_records(out_dir: Path) -> list[Path]:
     )
 
 
+def _balancing_records(out_dir: Path) -> list[Path]:
+    """Records that may balance shards: shard records plus ``make test``'s.
+
+    ``make test`` runs the whole suite and writes ``junit-test.xml``;
+    its per-test times are a valid balancing input for the next local
+    ``make coverage`` run, which otherwise balances by byte size alone
+    despite the test's own docstring promising those records are read.
+    They never prove a file ran (``junit_problems`` stays shard-only):
+    a partial or stale ``make test`` record only misbalances, never a
+    false pass. ``junit-test-one.xml`` stays excluded on both paths: a
+    single-file run's times for one file must not stand in for the
+    suite, and its file would win every least-loaded pick.
+    """
+    records = _shard_records(out_dir)
+    full = out_dir / "junit-test.xml"
+    if full.is_file() and full not in records:
+        records = [*records, full]
+    return records
+
+
 def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     """Per-file seconds summed from the previous run's ``junit-*.xml``.
 
@@ -230,7 +250,7 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     case carrying no time must not be credited as a measured zero load.
     """
     weights: dict[Path, float] = {}
-    for record in _shard_records(out_dir):
+    for record in _balancing_records(out_dir):
         try:
             tree = ET.parse(record)
         except (OSError, ET.ParseError) as error:

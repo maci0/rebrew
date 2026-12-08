@@ -459,6 +459,26 @@ def test_non_shard_junit_records_are_ignored(tmp_path: Path) -> None:
     assert recorded_weights(tmp_path, tmp_path) == {}
 
 
+def test_make_test_record_balances_but_never_proves(tmp_path: Path) -> None:
+    # ``make test`` writes the whole-suite junit-test.xml beside the shard
+    # records. Its times must balance the next local coverage run (the
+    # digit-only filter discarded them, so that run balanced by byte
+    # size alone despite the record sitting beside it), but it must not
+    # prove a file ran: proof stays with this gate's own shard records,
+    # or a stale full-suite record would certify a coverage run that
+    # never executed the file.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    case = '<testcase classname="tests.test_alpha" name="test_a" time="4"/>'
+    (tmp_path / "junit-test.xml").write_text(
+        f"<testsuites><testsuite>{case}</testsuite></testsuites>", encoding="utf-8"
+    )
+    files = [tmp_path / "tests" / "test_alpha.py"]
+    assert shards._shard_records(tmp_path) == []
+    assert junit_problems(tmp_path, tmp_path, files) == ["no testcase ran from tests/test_alpha.py"]
+    assert recorded_weights(tmp_path, tmp_path) == {tmp_path / "tests" / "test_alpha.py": 4.0}
+
+
 def test_main_balances_from_separate_timings_dir_without_clearing_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
