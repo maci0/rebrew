@@ -304,7 +304,7 @@ assert.equal(pending.length, 0);
 // count: clear the function filters this harness left on the controls.
 element("status").value = "";
 element("q").value = "";
-renderSections({
+await renderSections({
 	sections: [[".text", 64, 66, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]],
 });
 const cells = [
@@ -335,10 +335,32 @@ assert.equal(
 assert.equal(element("results-status").textContent, "1 section shown");
 assert.equal(element("sections-hint").textContent, "Showing 1 section");
 assert.equal(element("sections-hint").hidden, false);
-renderSections({ sections: [] });
+await renderSections({ sections: [] });
 assert.equal(element("results-status").textContent, "No sections yet");
 assert.equal(element("sections-hint").hidden, true);
 assert.equal(element("empty-sections").hidden, false);
+// More than one 50-row slice lands every row (the chunked append path),
+// not just the first frame's worth.
+await renderSections({
+	sections: Array.from({ length: 120 }, (_, i) => [
+		`.s${i}`,
+		1,
+		1,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+	]),
+});
+assert.equal(element("sections-rows").innerHTML.match(/<tr>/g).length, 120);
+assert.equal(element("results-status").textContent, "120 sections shown");
 
 // One row reads "1 global shown", not "1 globals shown".
 await renderGlobals({

@@ -1653,11 +1653,17 @@ const sectionRowHtml = (r) => {
     + esc(r[11] ?? 0) + "</td><td>" + esc(r[12] ?? 0) + "</td><td>"
     + esc(r[13] ?? 0) + "</td></tr>";
 };
-function renderSections(data) {
+async function renderSections(data, options) {
   ensureLazyPanels(); ensureLazyTable("sections-results");
   const rows = data.sections || [];
   const body = $("sections-rows").querySelector("tbody");
-  body.innerHTML = rows.map(sectionRowHtml).join("");
+  // Sections is unpaged, so a target with hundreds of sections would render
+  // in one synchronous join-and-layout task. Ride the same 50-row slices
+  // (with the caller's stale probe) as the paged views instead.
+  body.innerHTML = "";
+  const done = await appendRows(body, rows, sectionRowHtml,
+    options && options.stale, () => {});
+  if (!done) return;
   if (!rows.length) announceEmpty($("empty-sections"));
   else $("empty-sections").hidden = true;
   $("sections-results").hidden = rows.length === 0;
@@ -1801,7 +1807,9 @@ async function loadSections() {
       get("/api/sections?target=" + encodeURIComponent(t), signal));
     if (seq !== viewSeq || signal.aborted) return;
     viewLoaded.sections = true;
-    renderSections(data);
+    await renderSections(data, {
+      stale: () => seq !== viewSeq || signal.aborted,
+    });
   } catch (error) {
     if (seq !== viewSeq || signal.aborted) return;
     $("sections-results").hidden = true;
