@@ -259,11 +259,14 @@ class TestConstraints:
     def test_gcc_mentions_elf(self) -> None:
         assert "ELF" in GCC_CONSTRAINTS
 
-    def test_msvc_mentions_wine(self) -> None:
-        assert "wine" in MSVC_CONSTRAINTS
-
-    def test_msvc7_mentions_wine(self) -> None:
-        assert "wine" in MSVC7_CONSTRAINTS
+    @pytest.mark.parametrize("block", [MSVC_CONSTRAINTS, MSVC7_CONSTRAINTS])
+    def test_msvc_blocks_execute_in_the_pinned_image(self, block: str) -> None:
+        """The only line naming wine is the pinned-image line that rules it out."""
+        execution = (
+            "- **Execution**: CL.EXE/LINK.EXE use the pinned toolchain image via the configured "
+            "docker, podman or experimental unshare backend; no host wine/wibo fallback"
+        )
+        assert [line for line in block.splitlines() if "wine" in line] == [execution]
 
 
 # ---------------------------------------------------------------------------
