@@ -337,14 +337,20 @@ def test_rel32_target_roundtrip(disp: int, fn_va: int, b0: int) -> None:
 @settings(max_examples=50, deadline=None)
 @given(st.binary(max_size=64), st.integers(min_value=0, max_value=2**31))
 def test_rel32_target_bounds(blob: bytes, fn_va: int) -> None:
-    """A field past the end returns None; a complete field decodes to an int."""
+    """A field past the end returns None; a complete field decodes to the
+    absolute target ``fn_va + 4 + disp`` (next-IP-relative signed disp)."""
+    import struct as _struct
+
     from rebrew.matching.round_trip import _rel32_target
 
     result = _rel32_target(blob, 0, fn_va)
     if len(blob) < 4:
         assert result is None  # the 4-byte field lies past the end
     else:
-        assert isinstance(result, int)
+        # A bare ``isinstance(result, int)`` passes with the sign flipped,
+        # the +4 dropped, or the disp read big-endian: pin the exact value.
+        disp = _struct.unpack("<i", blob[:4])[0]
+        assert result == fn_va + 4 + disp
 
 
 # ---------------------------------------------------------------------------

@@ -110,12 +110,10 @@ class TestIfElseCallToTernaryArg:
     def test_collapses_to_single_call_with_ternary_arg(self) -> None:
         src = "if (flag) {\n    SetText(hwnd, strA);\n} else {\n    SetText(hwnd, strB);\n}"
         res = mut_if_else_call_to_ternary_arg(src, _rng())
-        assert res is not None
-        assert "SetText(" in res
-        assert "?" in res
-        assert "strA" in res
-        assert "strB" in res
-        assert res.count("SetText(") == 1
+        # Exact output: substring/count checks alone pass with the arms
+        # swapped (strB in the true arm), the condition dropped, or the
+        # ternary rebuilt as ``flag ? strB : strA``.
+        assert res == "SetText(hwnd, (flag) ? strA : strB);"
 
     def test_different_functions_no_match(self) -> None:
         src = "if (flag) {\n    FuncA(x);\n} else {\n    FuncB(x);\n}"
