@@ -5538,9 +5538,9 @@ unshare() {
         recipe = re.compile(
             r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*"
             r"\s+(?:-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer|profile)"
-            r"|.*(?:bench_|cProfile|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark))"
-            r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?(?:python3?(?:\.\d+)*|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|coverage)\s+"
-            r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark)"
+            r"|.*(?:bench_|cProfile|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark))"
+            r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?(?:python3?(?:\.\d+)*|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|coverage)\s+"
+            r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark)"
         )
         # Silent-mix recipes: a timed/profiled command whose figure a
         # gate or record takes, with no fail-closed runner in between.
@@ -5571,7 +5571,7 @@ unshare() {
             # profiler list: it times the command named after its
             # flags (``viztracer -o out.json python x.py`` or with
             # ``--``), so an ambient export silently strips asserts.
-            r"|\b(?:py[-_]spy|viztracer|memray|scalene|line_profiler|pyinstrument)\b[^`\n]*?(?:rebrew|python)"
+            r"|\b(?:py[-_]spy|viztracer|memray|scalene|line_profiler|pyinstrument|valgrind)\b[^`\n]*?(?:rebrew|python)"
             r"|\b(?:python3?(?:\.\d+)*\s+-m\s+pytest|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*\s+-m\s+pytest|pytest)\b[^`\n]*?--benchmark(?:-only)?\b"
             # Bare slipcover only: ``tools/coverage_shards.py`` refuses
             # ``-O`` for its own entry (like the bench runners), so its
@@ -7208,7 +7208,7 @@ class TestBenchBuildModeGate:
         # ``line_profiler``) take the same speed figure with no runner
         # refusal in between, and ``pytest --benchmark-only`` is a
         # bench figure command, not a plain test run.
-        r"|\bpy[-_]spy\b|\bmemray\b|\bscalene\b|\bline_profiler\b|\bpyinstrument\b|\bviztracer\b|--benchmark(?:-only)?\b"
+        r"|\bpy[-_]spy\b|\bmemray\b|\bscalene\b|\bline_profiler\b|\bpyinstrument\b|\bviztracer\b|\bvalgrind\b|--benchmark(?:-only)?\b"
         # Any ``timeit`` figure command, not only ``python -m timeit``:
         # ``python -O -m timeit``, a path/versioned interpreter, and a
         # ``uv run`` prefix all timed shipped code under -O while the
@@ -7580,7 +7580,7 @@ class TestBenchBuildModeGate:
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
             if not re.match(
-                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|perf\s+(?:stat|record)|hyperfine)\b",
+                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|perf\s+(?:stat|record)|hyperfine)\b",
                 line[figure.start() :],
             ):
                 sep = -1
@@ -7605,7 +7605,7 @@ class TestBenchBuildModeGate:
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
             if re.match(
-                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|coverage\s+run)\b",
+                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|coverage\s+run)\b",
                 line[figure.start() :],
             ):
                 # External profilers name the timed command as their
@@ -8122,6 +8122,27 @@ class TestBenchBuildModeGate:
         probe.write_text(probe_text, encoding="utf-8")
         offenders = self._offenders(probe)
         assert len(offenders) == expected, (label, offenders)
+
+    def test_offenders_catch_valgrind_spellings(self, tmp_path: Path) -> None:
+        # ``valgrind`` (callgrind/cachegrind) profiles its command with
+        # no runner refusal in between, like ``py-spy``: named no
+        # figure token, so ``valgrind --tool=callgrind python -O …``
+        # and an optimized ambient assignment before a plain
+        # ``valgrind … rebrew`` recipe read clean. A standard valgrind
+        # line stays clean here (the profiling-recipes gate requires
+        # its standard pin, as for the other external profilers).
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "valgrind --tool=callgrind python -O tools/bench_hotpaths.py\n"
+            "PYTHONOPTIMIZE=1 valgrind .venv/bin/rebrew status\n"
+            "valgrind --tool=cachegrind python -O -m cProfile x.py\n"
+            "valgrind .venv/bin/rebrew status\n"
+            "PYTHONOPTIMIZE=0 valgrind .venv/bin/rebrew status\n"
+            "env -u PYTHONOPTIMIZE valgrind .venv/bin/rebrew status\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 3, offenders
 
     def test_offenders_catch_gnu_time_wrapped_optimized_figures(self, tmp_path: Path) -> None:
         # GNU time (``/usr/bin/time -v``) and a nested timer
