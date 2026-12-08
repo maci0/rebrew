@@ -879,7 +879,7 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
     it with 0; an unusable percent becomes ``None``. An explicit
     ``match_percent`` takes precedence over byte counts and is clamped to the
     finite percentage range; recomputing ``match_count / total`` disagrees with
-    :func:`rebrew.compiler.compile.classify_compare_result` whenever lengths differ
+    :func:`rebrew.compiler.result.classify_compare_result` whenever lengths differ
     (SIZE_MISMATCH / truncated compare), and status/todo would then rank ROI
     from a wrong percent until the next full verify.
 

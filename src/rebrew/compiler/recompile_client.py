@@ -73,11 +73,11 @@ _MAX_ARTIFACT_BYTES = 32 * 1024**2
 _MAX_COMPILE_REPLY_BYTES = 16 * 1024**2
 
 #: Random bytes in one ``Idempotency-Key``; the service takes exactly 12
-#: lowercase hex digits (recompile ``docs/API.md``).
+#: lowercase hex digits (recompile ``docs/API.md`` in the sibling checkout).
 _IDEMPOTENCY_KEY_BYTES = 6
 
 #: Include bundle bounds mirrored from the service (recompile ``models.py``
-#: ``MAX_INCLUDE_*``, ``docs/API.md`` "Include bundles"): a larger bundle 422s.
+#: ``MAX_INCLUDE_*``; API doc "Include bundles" in the sibling checkout): a larger bundle 422s.
 MAX_INCLUDE_FILES = 256
 MAX_INCLUDE_FILE_BYTES = 2_000_000
 MAX_INCLUDE_TOTAL_BYTES = 6_000_000
@@ -89,8 +89,8 @@ MAX_INCLUDE_PATH_BYTES = 1024
 INCLUDE_BUNDLES_FEATURE = "include-bundles"
 _PE_RUNNER_FEATURE = "pe-runner"
 
-#: Where the service lists its optional request features (recompile
-#: ``docs/API.md``).  Not ``/``: a hosted ingress sends that to Platform.
+#: Where the service lists its optional request features (recompile API doc
+#: in the sibling checkout).  Not ``/``: a hosted ingress sends that to Platform.
 _FEATURES_PATH = "/api/v1/features"
 
 #: Longest features reply read; the document is a few dozen bytes.
@@ -140,7 +140,7 @@ _feature_inflight: dict[str, threading.Event] = {}
 _FEATURES_WAIT_TIMEOUT_S = 30.0
 
 #: Where the service lists its compilers and whether this deployment can run
-#: each (recompile ``docs/API.md``, ``GET /api/v1/compilers``).
+#: each (recompile API doc in the sibling checkout, ``GET /api/v1/compilers``).
 _COMPILERS_PATH = "/api/v1/compilers"
 
 #: The ``execution_status`` of a listed compiler this deployment has installed.
@@ -236,7 +236,7 @@ _Route = Literal["compile", "artifact"]
 
 @dataclass(frozen=True)
 class _AnswerRule:
-    """How the client reads one recompile answer (recompile ``docs/API.md``, "Client rules")."""
+    """How the client reads one recompile answer (recompile API doc, "Client rules")."""
 
     #: What the answer says the key cost; ``None`` says nothing of it, so the key
     #: keeps what earlier answers left (a refused credential, a throttle).
@@ -250,7 +250,7 @@ _ANY_CODE = "*"
 
 #: recompile compile/artifact responses key on route, HTTP status and body ``code``. For compile
 #: 200 use ``error_code`` (``None`` for ``status: "ok"``). Costs follow client rule 4 and next
-#: steps follow rules 3, 5 and 7 (recompile 14.0.1 ``docs/API.md``). Mark a key free only if
+#: steps follow rules 3, 5 and 7 (recompile 14.0.1 API doc in the sibling checkout). Mark a key free only if
 #: every supported release (12.0.0 to 14.x) agrees it was unbilled. Rows stricter than 14.0.1
 #: name the release requiring caution.
 #:
@@ -492,7 +492,7 @@ class HttpClient(Protocol):
 
 
 #: The request header that names the Workbench work a compile is for (recompile
-#: ``docs/API.md``, "Request"; recompile before 13 ignores it).
+#: API doc "Request" in the sibling checkout; recompile before 13 ignores it).
 ATTRIBUTION_HEADER = "X-Relumea-Attribution"
 
 #: Longest attribution member, in characters: recompile 13's bound, which it

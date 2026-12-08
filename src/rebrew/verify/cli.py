@@ -1,7 +1,7 @@
 """Batch compile-and-compare for eligible function bindings in the selected scope.
 
 Reuse eligible cached verdicts and compile the remaining bound sources.
-:class:`~rebrew.compiler.compile.CompareResult` supplies byte-comparison
+:class:`~rebrew.compiler.result.CompareResult` supplies byte-comparison
 verdicts. Setup and compilation can report failures before comparison.
 
 Record STATUS through :func:`~rebrew.metadata.functions.update_statuses_batch`
@@ -142,7 +142,7 @@ def _comparison_fields(result: CompareResult, size: int) -> dict[str, int | None
     """A row's byte counts, as ``rebrew test --json`` reports them; null without compiled bytes.
 
     ``match_count``, ``total`` and ``obj_size`` come from
-    :func:`~rebrew.compiler.compile.comparison_counts` against the annotated
+    :func:`~rebrew.compiler.result.comparison_counts` against the annotated
     *size*; ``reloc_count`` is the number of masked relocation slots.
     """
     if result.obj_bytes is None:
