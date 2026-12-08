@@ -99,11 +99,24 @@ def branch_targets(code: bytes, md: Any) -> dict[int, tuple[int, int]]:
         code: The function's bytes, starting at offset 0.
         md: A capstone ``Cs`` instance for the target arch (x86 branch mnemonics).
     """
+    out: dict[int, tuple[int, int]] = {}
+    has_detail = bool(getattr(md, "detail", False))
+    code_len = len(code)
+    if not has_detail and hasattr(md, "disasm_lite"):
+        for address, size, mnemonic, op_str in md.disasm_lite(code, 0):
+            if not mnemonic.startswith("j"):
+                continue
+            op = op_str.strip()
+            try:
+                target = parse_int_literal(op)
+            except ValueError:
+                continue  # indirect (register/memory) branch: no static target
+            if 0 <= target < code_len:
+                out[address] = (size, target)
+        return out
     from capstone import CS_GRP_JUMP
     from capstone.x86 import X86_OP_IMM
 
-    out: dict[int, tuple[int, int]] = {}
-    has_detail = bool(getattr(md, "detail", False))
     for insn in md.disasm(code, 0):
         if has_detail:
             if not insn.group(CS_GRP_JUMP):
@@ -120,7 +133,7 @@ def branch_targets(code: bytes, md: Any) -> dict[int, tuple[int, int]]:
                 target = parse_int_literal(op)
             except ValueError:
                 continue  # indirect (register/memory) branch: no static target
-        if not 0 <= target < len(code):
+        if not 0 <= target < code_len:
             continue  # leaves the function body
         out[insn.address] = (insn.size, target)
     return out

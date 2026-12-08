@@ -546,13 +546,10 @@ def build_name_to_va(
 
         metadata_dir = cfg.metadata_dir
         meta = load_data_metadata(metadata_dir, deepcopy=False)
-        functions = load_metadata(metadata_dir, deepcopy=False)
+        functions = load_metadata(metadata_dir, deepcopy=False, slim=True)
+        active_module_key = preset_module_key(active_module) if active_module else ""
         for (_module, va), entry in meta.items():
-            if (
-                active_module
-                and _module
-                and preset_module_key(_module) != preset_module_key(active_module)
-            ):
+            if active_module_key and _module and preset_module_key(_module) != active_module_key:
                 continue
             for field in ("name", "link_symbol"):
                 name = entry.get(field, "")

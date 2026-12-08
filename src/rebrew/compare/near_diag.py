@@ -247,7 +247,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
     project_root = getattr(cfg, "root", None)
     # Read the store once per walk. Otherwise read_source_bindings repeats
     # resolution and fingerprinting per source.
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     candidates: list[tuple[Path, Any]] = []
     all_annos: list[Any] = []
     skipped_files: list[str] = []

@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 lazy import hashlib
 lazy from types import SimpleNamespace
 lazy from typing import Any
@@ -60,8 +61,9 @@ lazy from typing import Any
 from rebrew.binary.analysis import (
     DEFAULT_CS_ARCH,
     DEFAULT_CS_MODE,
-    disasm_insns,
+    capstone_handle,
     normalized_operands,
+    resolve_capstone,
 )
 lazy from rebrew.utils import try_parse_int
 
@@ -164,6 +166,7 @@ class DuplicateCluster:
 # ---------------------------------------------------------------------------
 
 
+@lru_cache(maxsize=4096)
 def normalize_operands(op_str: str) -> str:
     """Operand text with registers and immediates replaced by placeholders.
 
@@ -172,6 +175,8 @@ def normalize_operands(op_str: str) -> str:
     the comparison key's operand part: it is identical for two instructions
     that differ only in register allocation or in the address they name.
     """
+    if not op_str:
+        return ""
     return _IMMEDIATE_RE.sub("IMM", normalized_operands(SimpleNamespace(op_str=op_str)))
 
 
@@ -182,18 +187,16 @@ def normalized_instructions(
     cs_mode: int | str = DEFAULT_CS_MODE,
 ) -> list[NormalizedInsn]:
     """Disassemble *code* at *va* into normalized instructions."""
-    out: list[NormalizedInsn] = []
-    for insn in disasm_insns(code, va, cs_arch, cs_mode):
-        text = f"{insn.mnemonic} {insn.op_str}".rstrip()
-        out.append(
-            NormalizedInsn(
-                va=insn.va,
-                size=insn.size,
-                text=text,
-                key=f"{insn.mnemonic} {normalize_operands(insn.op_str)}".rstrip(),
-            )
+    md = capstone_handle(resolve_capstone(cs_arch), resolve_capstone(cs_mode))
+    return [
+        NormalizedInsn(
+            va=address,
+            size=size,
+            text=f"{mnemonic} {op_str}" if op_str else mnemonic,
+            key=f"{mnemonic} {normalize_operands(op_str)}" if op_str else mnemonic,
         )
-    return out
+        for address, size, mnemonic, op_str in md.disasm_lite(code, va)
+    ]
 
 
 # ---------------------------------------------------------------------------

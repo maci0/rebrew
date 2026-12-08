@@ -94,14 +94,31 @@ def reference_window(cfg: Any, va: int) -> int | None:
     return (nxt - va) if nxt else None
 
 
-def _masked_key(insn: Any, relocated: Collection[int]) -> bytes:
+_EMPTY_INT_SET: frozenset[int] = frozenset()
+
+
+def _masked_key(
+    insn: Any,
+    relocated: Collection[int],
+    *,
+    grp_call: int | None = None,
+    grp_jump: int | None = None,
+) -> bytes:
     """Arch-neutral key of a Capstone *insn*: its bytes with those at *relocated*
     offsets (into the instruction) and a branch's target operand blanked."""
-    raw = bytes(0 if at in relocated else byte for at, byte in enumerate(insn.bytes))
-    from capstone import CS_GRP_CALL, CS_GRP_JUMP
+    raw = (
+        bytes(0 if at in relocated else byte for at, byte in enumerate(insn.bytes))
+        if relocated
+        else bytes(insn.bytes)
+    )
+    if grp_call is None or grp_jump is None:
+        from capstone import CS_GRP_CALL, CS_GRP_JUMP
+
+        grp_call = CS_GRP_CALL
+        grp_jump = CS_GRP_JUMP
 
     try:
-        is_branch = bool(insn.group(CS_GRP_JUMP) or insn.group(CS_GRP_CALL))
+        is_branch = bool(insn.group(grp_jump) or insn.group(grp_call))
     except Exception:
         logging.getLogger(__name__).debug(
             "capstone groups unreadable for %r at %s; falling back to mnemonic",
@@ -133,6 +150,8 @@ def first_fault(
     """
 
     def unrelocated(off: int, key: bytes) -> bytes:
+        if not relocated:
+            return key
         return bytes(0 if off + at in relocated else byte for at, byte in enumerate(key))
 
     ref_at = {off: (raw, mnemonic, op) for off, raw, mnemonic, op in ref_insns}
@@ -140,11 +159,7 @@ def first_fault(
     for off in sorted(set(ref_at) | set(obj_at)):
         ref = ref_at.get(off)
         obj = obj_at.get(off)
-        if (
-            ref is None
-            or obj is None
-            or (ref[1], unrelocated(off, ref[0])) != (obj[1], unrelocated(off, obj[0]))
-        ):
+        if ref is None or obj is None or ref[1] != obj[1]:
             return {
                 "ref_off": off if ref is not None else None,
                 "obj_off": off if obj is not None else None,
@@ -154,6 +169,13 @@ def first_fault(
                 "object": None
                 if obj is None
                 else {"mnemonic": obj[1], "op_str": obj[2], "size": len(obj[0])},
+            }
+        if ref[0] != obj[0] and unrelocated(off, ref[0]) != unrelocated(off, obj[0]):
+            return {
+                "ref_off": off,
+                "obj_off": off,
+                "reference": {"mnemonic": ref[1], "op_str": ref[2], "size": len(ref[0])},
+                "object": {"mnemonic": obj[1], "op_str": obj[2], "size": len(obj[0])},
             }
     return None
 
@@ -212,11 +234,23 @@ def _key_seq(
 ) -> list[tuple[int, bytes, str, str]]:
     """``(offset, key, mnemonic, op_str)`` per instruction of *code* at *va*; *relocated*
     holds the offsets of relocated bytes, wherever they fall in an instruction."""
+    from capstone import CS_GRP_CALL, CS_GRP_JUMP
+
     seq: list[tuple[int, bytes, str, str]] = []
+    has_relocs = bool(relocated)
     for insn in md.disasm(code, va):
         off = insn.address - va
-        inside = {at - off for at in relocated if off <= at < off + insn.size}
-        seq.append((off, _masked_key(insn, inside), insn.mnemonic, insn.op_str))
+        inside: Collection[int] = (
+            {k for k in range(insn.size) if off + k in relocated} if has_relocs else _EMPTY_INT_SET
+        )
+        seq.append(
+            (
+                off,
+                _masked_key(insn, inside, grp_call=CS_GRP_CALL, grp_jump=CS_GRP_JUMP),
+                insn.mnemonic,
+                insn.op_str,
+            )
+        )
     return seq
 
 
