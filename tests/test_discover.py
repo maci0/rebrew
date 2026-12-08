@@ -319,6 +319,64 @@ class TestDiscovererPlugins:
         assert threaded.functions == serial.functions  # type: ignore[attr-defined]
         assert threaded.sources == serial.sources  # type: ignore[attr-defined]
 
+    def test_concurrent_pool_caps_at_available_cpus_and_runs_each_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The provider pool must not exceed affinity, and start each job once.
+
+        ``discover_functions`` sizes its pool from
+        ``utils.available_cpus`` (affinity-aware), capped at the three
+        concurrent providers.  A pinned process (one CPU) must run a
+        one-worker pool yet still start every provider exactly once —
+        dropping the cap check would let a second thread run on a core
+        the process may not use, and a dropped ``submit`` would silently
+        lose a provider's candidates from the merge.
+        """
+        import threading
+
+        import rebrew.binary.discover as disc
+
+        max_workers_seen: list[int] = []
+        real_pool = disc.ThreadPoolExecutor
+
+        class _RecordingPool(real_pool):  # type: ignore[misc, valid-type]
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                max_workers_seen.append(int(kwargs.get("max_workers", 0)))  # type: ignore[arg-type]
+                super().__init__(*args, **kwargs)
+
+        calls: list[str] = []
+        lock = threading.Lock()
+
+        def _counter(name: str):
+            def _run(binary: Path) -> list[tuple[int, int, str]]:
+                with lock:
+                    calls.append(name)
+                return []
+
+            return _run
+
+        names = list(disc._CONCURRENT_PROVIDERS)
+        monkeypatch.setattr(disc, "ThreadPoolExecutor", _RecordingPool)
+        monkeypatch.setattr(disc, "available_cpus", lambda: 1)
+        monkeypatch.setattr(
+            disc,
+            "_DISCOVERER_MAP",
+            {name: _counter(name) for name in names},
+        )
+        monkeypatch.setattr("rebrew.binary.discover.load_binary", lambda b: _mk_info(b""))
+        monkeypatch.setattr(
+            "rebrew.binary.discover._validate_and_refine", lambda info, funcs: funcs
+        )
+        monkeypatch.setattr("rebrew.formats.binary_loader.iat_slot_vas", lambda b: [])
+        monkeypatch.setattr("rebrew.formats.import_table.find_import_stubs", lambda b: set())
+        monkeypatch.setattr("rebrew.binary.discover.find_import_stubs", lambda b: set())
+
+        disc.discover_functions(Path("x.exe"), min_size=1)
+
+        assert max_workers_seen == [1]
+        assert sorted(calls) == sorted(names)
+        assert len(calls) == len(names)
+
     def test_broken_plugin_skipped(self, monkeypatch) -> None:
         import rebrew.binary.discover as disc
 

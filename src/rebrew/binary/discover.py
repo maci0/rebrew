@@ -66,6 +66,7 @@ lazy from rebrew.formats.import_table import IMPORT_THUNK_SIZE, find_import_stub
 lazy from rebrew.utils import (
     argv_operand,
     atomic_write_text,
+    available_cpus,
     file_lock,
     read_json_text,
     run_process_group,
@@ -1066,8 +1067,12 @@ def discover_functions(binary: Path, *, min_size: int = 8) -> Discovery:
         return d
 
     # The rizin analyses are child processes and the sweep needs none of their
-    # output: start all three, then merge in the order below.
-    pool = ThreadPoolExecutor(max_workers=len(_CONCURRENT_PROVIDERS))
+    # output: start all three, then merge in the order below. Cap the pool at
+    # the CPUs this process may run on (``utils.available_cpus``): a pinned
+    # process must not spawn provider threads past its affinity.
+    pool = ThreadPoolExecutor(
+        max_workers=min(len(_CONCURRENT_PROVIDERS), available_cpus())
+    )
     started = {
         name: pool.submit(providers[name], binary)
         for name in _CONCURRENT_PROVIDERS
