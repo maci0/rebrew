@@ -208,8 +208,16 @@ def compare_exit_code(verdicts: Any) -> int:
     decides nothing and must not read as a pass: refuse it with the
     regression exit code. ``None`` (no comparison ran) is the only
     non-verdict allowed through.
+
+    An empty verdict list likewise decides nothing: a run whose
+    workload table emptied measured nothing, and reading it as a
+    pass let the emptied gate exit 0. Runners refuse empty results
+    in ``validate_current_rows`` before reaching here; this guards
+    direct callers the same way unknown verdicts are refused.
     """
     verdict_list = list(verdicts)
+    if not verdict_list:
+        return 1
     if any(v not in ("speedup", "regression", "inconclusive", None) for v in verdict_list):
         return 1
     return 1 if any(v == "regression" for v in verdict_list) else 0
@@ -1589,8 +1597,28 @@ def validate_current_rows(
     without its wall pair likewise decides nothing (the wall veto
     cannot run), so it is refused rather than left to read inconclusive.
     *outputs*, when given, maps each name to its pinned ``output_sha256``.
+
+    An empty *results* is refused: a run that measured no workload
+    carries no verdict, and ``compare_exit_code([])`` reads 0, so an
+    emptied workload table passed every gate reading ``$?`` while
+    timing nothing.
     """
+    if not results:
+        raise ValueError(
+            "run measured no workloads; refusing an empty report a gate would read as a pass"
+        )
     for name, row in results.items():
+        # Every timed row must carry output proof, pinned or not: a row
+        # without ``output_sha256`` compared ``None`` against a baseline
+        # that also lacked one and read as the same work (both formats
+        # and metadata runners validate with ``outputs=None``, checking
+        # equality only in their post-timing compare), so a workload
+        # that stopped proving its output on both sides still verdicted.
+        # Timing-free fingerprint doubles carry no timing figures but do
+        # carry the field in this repo's tests; require it regardless,
+        # as ``validate_compare_baseline`` does of saved rows.
+        if not row.get("output_sha256"):
+            raise ValueError(f"{name}: workload carries no output_sha256 proof")
         if outputs is not None and row.get("output_sha256") != outputs.get(name):
             raise ValueError(f"{name}: workload carries no pinned output_sha256 proof")
         cpu_median, cpu_samples, wall_median, wall_samples = rows[name]

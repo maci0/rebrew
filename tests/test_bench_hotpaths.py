@@ -1036,6 +1036,18 @@ class TestValidateCurrentRows:
         )
         bench.validate_current_rows({"w": row}, rows={"w": (None, None, None, None)})
 
+    def test_refuses_empty_and_proofless_current_rows(self) -> None:
+        # An emptied workload table measured nothing, yet exited 0
+        # through every runner; a row without output proof compared
+        # None-against-None as equal work on the formats/metadata
+        # runners (validated with ``outputs=None``).
+        with pytest.raises(ValueError, match="no workloads"):
+            bench.validate_current_rows({}, rows={})
+        with pytest.raises(ValueError, match="no output_sha256 proof"):
+            bench.validate_current_rows(
+                {"w": {}}, rows={"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])}
+            )
+
     def test_main_refuses_current_row_with_too_few_samples(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -1592,7 +1604,9 @@ class TestCompareExitCode:
         assert bench.compare_exit_code(["speedup", "regression", "inconclusive"]) == 1
 
     def test_non_regression_passes(self) -> None:
-        assert bench.compare_exit_code([]) == 0
+        # No verdicts at all decides nothing: an emptied workload table
+        # read as a pass through ``$?``. Refuse like unknown verdicts.
+        assert bench.compare_exit_code([]) == 1
         assert bench.compare_exit_code(["speedup"]) == 0
         assert bench.compare_exit_code(["inconclusive"]) == 0
         assert bench.compare_exit_code([None]) == 0
@@ -1698,9 +1712,17 @@ class TestDelegatedRunnerFingerprints:
 
         from tools import bench_perf10_formats, bench_perf10_matcher, bench_perf10_metadata
 
-        # metadata: empty bench table emits an empty report document.
+        # metadata: one minimal row (an empty table now refuses as a
+        # verdict-less run instead of emitting an empty report).
         saved_benches = dict(bench_perf10_metadata._BENCHES)
         bench_perf10_metadata._BENCHES.clear()
+        bench_perf10_metadata._BENCHES["unit"] = lambda: {
+            "output_sha256": "unit-output",
+            "cpu_seconds_median": 0.001,
+            "wall_seconds_median": 0.001,
+            "cpu_samples": [0.001, 0.001, 0.001],
+            "wall_samples": [0.001, 0.001, 0.001],
+        }
         try:
             monkeypatch.setattr(sys, "argv", ["bench", "--json"])
             assert bench_perf10_metadata.main() == 0
@@ -1709,11 +1731,26 @@ class TestDelegatedRunnerFingerprints:
                 Path(bench_perf10_metadata.__file__ or "")
             )
         finally:
+            bench_perf10_metadata._BENCHES.clear()
             bench_perf10_metadata._BENCHES.update(saved_benches)
 
-        # matcher: empty workload tuple, JSON document on stdout.
+        # matcher: stub ``_measure`` to one minimal row (an empty tuple
+        # now refuses as a verdict-less run).
         saved_workloads = bench_perf10_matcher.WORKLOADS
-        bench_perf10_matcher.WORKLOADS = ()
+        _digest = bench_perf10_matcher.EXPECTED_DIGEST["binary_similarity_aggregate"]
+        bench_perf10_matcher.WORKLOADS = (lambda: {"name": "binary_similarity_aggregate"},)
+        monkeypatch.setattr(
+            bench_perf10_matcher,
+            "_measure",
+            lambda wl: {
+                "dimensions": {},
+                "cache_state": "unit",
+                "result_sha256": _digest,
+                "output_sha256": _digest,
+                "cpu_ns": {"median": 1000, "samples": [1000, 1000, 1000]},
+                "wall_ns": {"median": 1000, "samples": [1000, 1000, 1000]},
+            },
+        )
         try:
             monkeypatch.setattr(sys, "argv", ["bench", "--json"])
             assert bench_perf10_matcher.main(["--json"]) == 0
@@ -1725,11 +1762,20 @@ class TestDelegatedRunnerFingerprints:
             bench_perf10_matcher.WORKLOADS = saved_workloads
 
         # formats: stub both bench builders to one minimal row each.
+        _minimal = {
+            "output_sha256": "unit-output",
+            "cpu_median_seconds": 0.001,
+            "wall_median_seconds": 0.001,
+            "cpu_samples_seconds": [0.001, 0.001, 0.001],
+            "wall_samples_seconds": [0.001, 0.001, 0.001],
+        }
         monkeypatch.setattr(
-            bench_perf10_formats, "_bench_archive", lambda work: {"workload": "archive"}
+            bench_perf10_formats,
+            "_bench_archive",
+            lambda work: {"workload": "archive", **_minimal},
         )
         monkeypatch.setattr(
-            bench_perf10_formats, "_bench_omf16", lambda work: {"workload": "omf16"}
+            bench_perf10_formats, "_bench_omf16", lambda work: {"workload": "omf16", **_minimal}
         )
         monkeypatch.setattr(sys, "argv", ["bench", "--json"])
         assert bench_perf10_formats.main() == 0
@@ -1746,10 +1792,24 @@ class TestDelegatedRunnerFingerprints:
         for mod in (bench_perf10_analysis, bench_perf10_workflow):
             saved = dict(mod.WORKLOADS)
             mod.WORKLOADS.clear()
+            # One minimal row carrying its pinned output (an empty table
+            # now refuses as a verdict-less run).
+            _name, _exp = next(iter(mod.EXPECTED.items()))
+            _digest = _exp["digest"] if isinstance(_exp, dict) else mod._output_sha256(tuple(_exp))
+            mod.WORKLOADS[_name] = lambda _digest=_digest: {
+                "output_sha256": _digest,
+                "cpu_median_seconds": 0.001,
+                "wall_median_seconds": 0.001,
+                "cpu_samples": [0.001, 0.001, 0.001],
+                "wall_samples": [0.001, 0.001, 0.001],
+                "dimensions": {},
+                "cache_state": "unit",
+            }
             try:
                 monkeypatch.setattr(sys, "argv", ["bench", "--json"])
                 assert mod.main() == 0
                 doc = _json.loads(capsys.readouterr().out)
                 assert doc["benchmark_sha256"] == self._expected(Path(mod.__file__ or ""))
             finally:
+                mod.WORKLOADS.clear()
                 mod.WORKLOADS.update(saved)

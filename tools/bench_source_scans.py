@@ -390,9 +390,14 @@ def main() -> int:
         # perf10 runners' current-row checks.
         from tools.bench_hotpaths import validate_current_rows
 
+        # ``timing`` itself carries no proof; the row is the flat report
+        # below, whose ``output_sha256`` is this run's hash. Validate
+        # that row so a proofless current row refuses here instead of
+        # becoming a baseline a later ``--compare`` rejects.
+        _row = {**timing, "output_sha256": hashlib.sha256(output).hexdigest()}
         try:
             validate_current_rows(
-                {args.case: timing},
+                {args.case: _row},
                 rows={
                     args.case: (
                         timing["cpu_seconds"],
