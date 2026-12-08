@@ -94,10 +94,14 @@ fi
 # them apart -- a first attempt that just downloaded leaves the toolchain
 # present too. Key the line on whether the first attempt ran at all:
 # a retry means attempt 1 failed, so the pin was not reused.
+# The rustup binary itself floats with the runner image (only the
+# toolchain channel is pinned above); name its version in the verdict
+# line so a runner-image bump is visible in the log next to the pin.
+rustup_out="$(rustup --version 2>/dev/null | head -n 1 || true)"
 host_triple="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
 toolchains="$(rustup toolchain list 2>/dev/null || true)"
 if [[ "${attempt}" -eq 1 ]] && grep -q "^${RUST_VERSION}-${host_triple}" <<<"${toolchains}"; then
-  echo "REUSED-rust: rustc ${rustc_out} (pin already installed by a prior step)"
+  echo "REUSED-rust: rustc ${rustc_out} (pin already installed by a prior step; ${rustup_out})"
 else
-  echo "installed: rustc ${rustc_out}"
+  echo "installed: rustc ${rustc_out} (${rustup_out})"
 fi

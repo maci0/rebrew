@@ -2313,6 +2313,42 @@ class TestCiPins:
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
             assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in recipe, target
 
+    def test_artifact_recipes_drop_ambient_compiler_flags(self) -> None:
+        """`sdist-check`/`sbom`/`smoke-wheel` uv lines dropped CPATH/CFLAGS.
+
+        `make build` scrubs the compiler family (CPATH/C_INCLUDE_PATH/
+        CFLAGS/CPPFLAGS/LDFLAGS/CXXFLAGS/CCACHE_DISABLE/...) so an
+        exported flag cannot change the shipped objects, but the three
+        artifact recipes scrubbed only the 82-var PYTHONPATH/GIT_*/UV_*
+        list: the sdist-check wheel build, the SBOM generator's uv run,
+        and smoke-wheel's venv/sync (which compiles python-flirt's
+        sdist fallback on non-wheel hosts) inherited the caller's
+        compiler flags, so the same tree compared differently under
+        `CFLAGS=-O0` than under `make build`.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        family = (
+            "CPATH",
+            "C_INCLUDE_PATH",
+            "CPLUS_INCLUDE_PATH",
+            "OBJC_INCLUDE_PATH",
+            "GCC_EXEC_PREFIX",
+            "COMPILER_PATH",
+            "LIBRARY_PATH",
+            "C_COMPILER_PATH",
+            "GCC_COMPARE_DEBUG",
+            "GCC_COMPARE_DEBUG_SECOND",
+            "CFLAGS",
+            "CPPFLAGS",
+            "LDFLAGS",
+            "CXXFLAGS",
+            "CCACHE_DISABLE",
+        )
+        for target in ("sbom:", "sdist-check:", "smoke-wheel:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            for name in family:
+                assert f"-u {name} " in recipe or f"-u {name}\n" in recipe, (target, name)
+
     def test_platforms_and_cli_contract_pin_locale_timezone_and_hash_seed(self) -> None:
         """`make platforms`/`cli-contract` matched CI only on PYTHONHASHSEED ANSI.
 
@@ -3051,7 +3087,7 @@ class TestCiPins:
         sbom = text.split("\nsbom: warn-uv-version\n", 1)[1].split("\n\n", 1)[0]
         assert "\t@umask 022 && mkdir -p dist" in sbom
         assert (
-            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
+            "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
             in sbom
         )
 
@@ -3087,6 +3123,33 @@ class TestCiPins:
         # test_verify_dist_compares_the_manifest_to_the_files_on_disk.
         package_job = CI_YML.read_text(encoding="utf-8")
         assert "make verify-dist" in package_job
+
+    def test_buildinfo_records_the_rust_toolchain(self) -> None:
+        """The manifest named uv/python/setuptools but no Rust toolchain.
+
+        A host without a python-flirt wheel builds that extension from
+        its sdist with cargo (`make setup`/`smoke-wheel` need it), so the
+        Rust compiler is part of the build environment a rebuild must
+        repeat.  Recording only `python=` left that half unrecorded:
+        a consumer could not attempt a faithful rebuild, and a drifted
+        rustc changed the fallback bytes with no line naming it.  The
+        captures fall back to `n/a`, so a Python-only build never fails
+        or records an empty value for a missing toolchain.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        for var in ("rust_ver", "cargo_ver", "rustup_ver", "maturin_ver"):
+            assert var + "=$$(("[:-1] in build, var
+            assert "|| echo n/a" in build, var
+        for key in (
+            'echo "rustc=$$rust_ver"',
+            'echo "rust-version=$(RUST_VERSION)"',
+            'echo "cargo=$$cargo_ver"',
+            'echo "rustup=$$rustup_ver"',
+            'echo "maturin=$$maturin_ver"',
+            'echo "maturin-version=$(MATURIN_VERSION)"',
+        ):
+            assert key in build, key
 
     @staticmethod
     def _fake_dist_tree(tmp_path: Path) -> Path:
@@ -3556,6 +3619,11 @@ class TestCiPins:
         # and spelled REUSED-rust like the other helpers' fast paths.
         assert 'echo "REUSED-rust:' in helper
         assert 'echo "already present:' not in helper
+        # Only the toolchain channel is pinned; the rustup binary floats
+        # with the runner image, so its version must appear in the
+        # verdict line for an image bump to be visible in the log.
+        assert "rustup --version" in helper
+        assert "${rustup_out}" in helper
 
     def test_biome_pin_aligned_across_makefile_ci_and_schema(self) -> None:
         """Biome version must match in Makefile, CI helper, and biome.json.
