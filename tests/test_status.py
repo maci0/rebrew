@@ -179,6 +179,28 @@ class TestVerifyInfo:
 
 
 class TestCollectStatus:
+    def test_target_binary_parsed_once_per_collection(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One collect_status run parses the target binary once, not once per helper."""
+        from bin_util import make_pe
+
+        import rebrew.status.collect as collect_mod
+
+        cfg = _make_cfg(tmp_path)
+        cfg.target_binary.write_bytes(make_pe(b"\x90" * 0x30))
+        (tmp_path / "src").mkdir()
+        orig = collect_mod.target_binary
+        calls: list[int] = []
+
+        def counting(_cfg: object) -> object:
+            calls.append(1)
+            return orig(cfg)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(collect_mod, "target_binary", counting)
+        collect_status(cfg)  # type: ignore[arg-type]
+        assert len(calls) == 1
+
     def test_empty_project(self, tmp_path: Path) -> None:
         """Fresh project with no data → zeroed report."""
         cfg = _make_cfg(tmp_path)
@@ -2178,7 +2200,7 @@ class TestDataVerdicts:
         set_data_field(tmp_path, 0x2000, "size", "4", "TEST")
         set_data_field(tmp_path, 0x2000, "status", "DRIFT", "TEST")
         monkeypatch.setattr(
-            "rebrew.status.collect.postlink_copied_ranges", lambda _cfg: [(0x2000, 0x2010)]
+            "rebrew.status.collect.postlink_copied_ranges", lambda _cfg, _info=None: [(0x2000, 0x2010)]
         )
         report = collect_status(cfg)
         assert report.data_verified == 1
@@ -2504,10 +2526,10 @@ class TestAccounting:
             for key, value in {"name": f"g_{va}", "size": size, "status": status}.items():
                 set_data_field(tmp_path, va, key, value, "TEST")
         monkeypatch.setattr(
-            "rebrew.status.collect.initialized_data_ranges", lambda _cfg: [(100, 132)]
+            "rebrew.status.collect.initialized_data_ranges", lambda _cfg, _info=None: [(100, 132)]
         )
         monkeypatch.setattr(
-            "rebrew.status.collect.postlink_copied_ranges", lambda _cfg: [(130, 134)]
+            "rebrew.status.collect.postlink_copied_ranges", lambda _cfg, _info=None: [(130, 134)]
         )
         report = collect_status(cfg)
         assert report.data_total == 5  # copied import row excluded, BSS counted
@@ -2536,8 +2558,8 @@ class TestAccounting:
             encoding="utf-8",
         )
         (tmp_path / "src").mkdir()
-        monkeypatch.setattr("rebrew.status.collect.initialized_data_ranges", lambda _cfg: [])
-        monkeypatch.setattr("rebrew.status.collect.postlink_copied_ranges", lambda _cfg: [])
+        monkeypatch.setattr("rebrew.status.collect.initialized_data_ranges", lambda _cfg, _info=None: [])
+        monkeypatch.setattr("rebrew.status.collect.postlink_copied_ranges", lambda _cfg, _info=None: [])
         monkeypatch.setattr("rebrew.naming.load_data", lambda *_a, **_kw: ([], {}, {}))
         report = collect_status(_make_cfg(tmp_path))
         assert report.load_error == ""

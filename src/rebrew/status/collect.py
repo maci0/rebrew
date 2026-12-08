@@ -856,22 +856,25 @@ def classify_unattributed_ranges(
 
 
 def _text_gap_ranges(
-    cfg: ProjectConfig, spans: list[tuple[int, int]]
+    cfg: ProjectConfig, spans: list[tuple[int, int]], info: BinaryInfo | None = None
 ) -> tuple[int, list[tuple[int, int]]] | None:
     """:func:`classify_unattributed_ranges` over the target's ``.text``.
 
     A target without one (NE: ``SEG1``..``SEGn``) is classified over every
-    code section, the set its ``text_size`` sums.
+    code section, the set its ``text_size`` sums. *info* is the caller's
+    already-parsed target binary; passing it saves one full parse per
+    status run.
     """
-    if not cfg.target_binary.is_file():
-        return None
-    try:
-        from rebrew.formats.binary_loader import load_binary
+    if info is None:
+        if not cfg.target_binary.is_file():
+            return None
+        try:
+            from rebrew.formats.binary_loader import load_binary
 
-        info = load_binary(cfg.target_binary)
-    except (OSError, ValueError) as exc:
-        log.warning("cannot load %s for .text gap ranges: %s", cfg.target_binary, exc)
-        return None
+            info = load_binary(cfg.target_binary)
+        except (OSError, ValueError) as exc:
+            log.warning("cannot load %s for .text gap ranges: %s", cfg.target_binary, exc)
+            return None
     text = info.sections.get(".text")
     code = [text] if text is not None else [s for s in info.sections.values() if s.is_code]
     if not code:
@@ -958,21 +961,27 @@ def _matching_embedded_bytes(
 
 
 def _split_tail_fill(
-    cfg: ProjectConfig, ranges: list[tuple[int, int]]
+    cfg: ProjectConfig,
+    ranges: list[tuple[int, int]],
+    info: BinaryInfo | None = None,
 ) -> tuple[int, list[tuple[int, int]]]:
     """Split native tails into ``(fill_bytes, measured_ranges)``.
 
     A native tail beyond the compiled body is either fill or code the compile
     never measured.  Only fill leaves the unverified bucket, so a table is not
-    reclassified as padding by a byte-looking guess.
+    reclassified as padding by a byte-looking guess. *info* is the caller's
+    already-parsed target binary.
     """
-    if not ranges or not cfg.target_binary.is_file():
+    if not ranges or (info is None and not cfg.target_binary.is_file()):
         return 0, list(ranges)
     try:
         from rebrew.binary.sections import is_all_padding
-        from rebrew.formats.binary_loader import PADDING_BYTES, load_binary
+        from rebrew.formats.binary_loader import PADDING_BYTES
 
-        info = load_binary(cfg.target_binary)
+        if info is None:
+            from rebrew.formats.binary_loader import load_binary
+
+            info = load_binary(cfg.target_binary)
         sec = info.sections[".text"]
     except (OSError, KeyError, ValueError) as exc:
         log.warning("cannot load %s for tail fill split: %s", cfg.target_binary, exc)
@@ -1136,7 +1145,9 @@ def target_binary(cfg: ProjectConfig) -> tuple[Path, BinaryInfo] | None:
         return None
 
 
-def initialized_data_ranges(cfg: ProjectConfig) -> list[tuple[int, int]]:
+def initialized_data_ranges(
+    cfg: ProjectConfig, info: BinaryInfo | None = None
+) -> list[tuple[int, int]]:
     """File-backed ``.data`` and ``.rdata`` the link is responsible for.
 
     Virtual size past the raw size is the BSS tail: those bytes are not in
@@ -1146,12 +1157,14 @@ def initialized_data_ranges(cfg: ProjectConfig) -> list[tuple[int, int]]:
 
     The IAT and the import directory through the end of ``.rdata`` are not
     in that overlap. ``postlink`` copies both from the reference, so a raw
-    link that differs there has not lost game data.
+    link that differs there has not lost game data. *info* is the caller's
+    already-parsed target binary.
     """
-    loaded = target_binary(cfg)
-    if loaded is None:
-        return []
-    _path, info = loaded
+    if info is None:
+        loaded = target_binary(cfg)
+        if loaded is None:
+            return []
+        _path, info = loaded
     ranges: list[tuple[int, int]] = []
     rdata_end = 0
     for name in (".data", ".rdata"):
@@ -1176,16 +1189,20 @@ def initialized_data_ranges(cfg: ProjectConfig) -> list[tuple[int, int]]:
     return ranges
 
 
-def postlink_copied_ranges(cfg: ProjectConfig) -> list[tuple[int, int]]:
+def postlink_copied_ranges(
+    cfg: ProjectConfig, info: BinaryInfo | None = None
+) -> list[tuple[int, int]]:
     """IAT, and the import directory through the end of ``.rdata``.
 
     ``postlink`` copies both from the reference. A raw-link difference there
-    is not a data row the status table should call drift.
+    is not a data row the status table should call drift. *info* is the
+    caller's already-parsed target binary.
     """
-    loaded = target_binary(cfg)
-    if loaded is None:
-        return []
-    _path, info = loaded
+    if info is None:
+        loaded = target_binary(cfg)
+        if loaded is None:
+            return []
+        _path, info = loaded
     rdata = info.sections.get(".rdata")
     rdata_end = 0
     if rdata is not None:
@@ -1535,7 +1552,9 @@ def collect_status(
         # alignment fill after the body.  Fill is padding, not function bytes:
         # counting it as unverified code made the coverage table read as if
         # whole functions were missing when only their alignment was.
-        fill_bytes, measured = _split_tail_fill(cfg, tail_ranges)
+        fill_bytes, measured = _split_tail_fill(
+            cfg, tail_ranges, loaded[1] if loaded is not None else None
+        )
         tail_bytes -= fill_bytes
         report.tail_padding_bytes = fill_bytes
         report.unverified_tail_ranges = measured
@@ -1591,7 +1610,9 @@ def collect_status(
     )
 
     data_spans: dict[str, list[tuple[int, int]]] = {"verified": [], "drift": [], "unchecked": []}
-    copied_contains = copied_span_index(postlink_copied_ranges(cfg))
+    copied_contains = copied_span_index(
+        postlink_copied_ranges(cfg, loaded[1] if loaded is not None else None)
+    )
     embedded: list[tuple[int, int]] = []
     for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
         if not module_visible_to_target(module, cfg):
@@ -1638,7 +1659,7 @@ def collect_status(
             cfg, loaded[1], [unclaimed(lo, hi, claimed) for lo, hi in embedded]
         )
         spans.extend((lo, hi - lo) for lo, hi in pieces)
-    gaps = _text_gap_ranges(cfg, spans)
+    gaps = _text_gap_ranges(cfg, spans, loaded[1] if loaded is not None else None)
     if gaps is not None:
         report.padding_bytes = gaps[0] + report.tail_padding_bytes
         report.unattributed_ranges = gaps[1]
@@ -1651,7 +1672,7 @@ def collect_status(
             - report.embedded_data_bytes
             - (report.library_bytes - report.library_verified_bytes)
         )
-    ranges = initialized_data_ranges(cfg)
+    ranges = initialized_data_ranges(cfg, loaded[1] if loaded is not None else None)
     # Count each byte once. DRIFT beats UNCHECKED beats VERIFIED when
     # overlapping symbols disagree, so uncertainty cannot inflate progress.
     cumulative: list[tuple[int, int]] = []

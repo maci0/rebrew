@@ -192,8 +192,10 @@ def _target_view(cfg: ProjectConfig, old: _Target | None, trusted: Any = None) -
             raise ProjectCoverageError(
                 f"{cfg.target_name}: target binary missing: {cfg.target_binary}"
             )
-        load_binary(cfg.target_binary)
-        data = build_catalog_data(cfg, progress=False, trusted=trusted)["data"]
+        # Validate once and hand the parse to the catalog build, which
+        # otherwise re-parses for text_size and again for the grid.
+        bin_info = load_binary(cfg.target_binary)
+        data = build_catalog_data(cfg, progress=False, trusted=trusted, bin_info=bin_info)["data"]
         previous = old.baseline if old is not None else {}
         rows = (
             import_verify_rows(

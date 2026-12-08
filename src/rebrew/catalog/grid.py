@@ -288,6 +288,7 @@ def build_coverage_data(
     metadata_dir: Path | None = None,
     cfg: Any = None,
     trusted: bool = False,
+    bin_info: BinaryInfo | None = None,
 ) -> dict[str, Any]:
     """Build the coverage dict ``rebrew coverage export --output snapshots/`` renders into a document.
 
@@ -310,12 +311,13 @@ def build_coverage_data(
     funcs_by_va: dict[int, Mapping[str, Any]] = {f["va"]: f for f in funcs}
 
     sections: dict[str, Any] = {}
-    _bin_info: BinaryInfo | None = None
-    if bin_path and bin_path.is_file():
+    # Single lazy parse: sections, layout, and raw bytes all come from
+    # one BinaryInfo. A caller-supplied *bin_info* (already parsed for
+    # validation/text-size) is reused instead of re-parsing.
+    _bin_info: BinaryInfo | None = bin_info
+    if _bin_info is None and bin_path and bin_path.is_file():
         from rebrew.formats.binary_loader import load_binary
 
-        # Single lazy parse: sections, layout, and raw bytes all come from
-        # one BinaryInfo.
         try:
             _bin_info = load_binary(bin_path)
         except (OSError, KeyError, ValueError) as exc:
@@ -325,9 +327,9 @@ def build_coverage_data(
             log.warning(
                 "Failed to load binary %s; sections/hashes/thunks omitted: %s", bin_path, exc
             )
-        if _bin_info is not None:
-            sections.update(sections_from_info(_bin_info))
-    elif bin_path:
+    if _bin_info is not None:
+        sections.update(sections_from_info(_bin_info))
+    elif bin_path and not bin_path.is_file():
         log.warning("Configured binary not found; sections/hashes/thunks omitted: %s", bin_path)
     # Pass cfg so global discovery matches the annotation scan: without it
     # iter_sources falls back to ".c" only and never appends cfg.shared_dir, so

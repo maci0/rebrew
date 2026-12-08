@@ -414,7 +414,8 @@ class TestLiveProjectCoverage:
         for route in ("/api/targets", "/api/bootstrap", "/api/health"):
             code, _, body = dashboard.handle("GET", route, {})
             payload = json.loads(body)
-            assert code == 200
+            # Degraded health answers 503 by design (a probe reads the code).
+            assert code == (503 if route == "/api/health" else 200)
             assert "invalid-arch" in payload["failures"]["bad"]
             if route == "/api/health":
                 assert payload["status"] == "degraded"

@@ -29,6 +29,7 @@ def build_catalog_data(
     with_data: bool = True,
     progress: bool = True,
     trusted: TrustedCoverage | None = None,
+    bin_info: Any = None,
 ) -> dict[str, Any]:
     """Build scan, registry, and coverage-grid data without changing canonical metadata.
 
@@ -52,6 +53,8 @@ def build_catalog_data(
 
     # The .text size drives the coverage percentage.  With no binary there
     # is no real denominator, so report 0 (coverage_pct -> 0.0) and say so.
+    # A caller-supplied *bin_info* serves both text_size and the grid parse:
+    # get_text_section_size without a layout package parses the whole binary.
     binary_missing = bin_path is None or not bin_path.is_file()
     if binary_missing:
         if progress:
@@ -61,6 +64,8 @@ def build_catalog_data(
                 style="dim",
             )
         text_size = 0
+    elif bin_info is not None:
+        text_size = bin_info.text_size
     else:
         text_size = get_text_section_size(bin_path)
 
@@ -93,6 +98,7 @@ def build_catalog_data(
             metadata_dir=cfg.metadata_dir,
             cfg=cfg,
             trusted=trusted is not None,
+            bin_info=bin_info,
         )
         if with_data
         else None
