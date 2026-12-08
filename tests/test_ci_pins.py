@@ -3602,6 +3602,7 @@ unshare() {
         assert "SKIPPED-clang-format:" in recipe
         assert "SKIPPED-clang-tidy:" in recipe
         assert "SKIPPED-c-unoptimized:" in recipe
+        assert "SKIPPED-c-optimized:" in recipe
         assert "SKIPPED-c-sanitizer:" in recipe
         assert "SKIPPED-unshare:" in recipe
         # The mypy hook hard-fails without the sibling/extras (make mypy

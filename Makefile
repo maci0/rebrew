@@ -1082,6 +1082,7 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	if ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 \
 	    || ! pkg-config --exists json-c; then \
 	  echo "SKIPPED-c-unoptimized: cc/pkg-config/json-c unavailable (unoptimized C check skipped; CI installs them)"; \
+	  echo "SKIPPED-c-optimized: cc/pkg-config/json-c unavailable (optimized C check skipped; CI installs them)"; \
 	fi; \
 	if ! command -v gcc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 \
 	    || ! pkg-config --exists json-c; then \
