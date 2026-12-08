@@ -29,7 +29,7 @@ lazy from rebrew.metadata.source_schema import validate_source_metadata
 lazy from rebrew.metadata.sqlite import SqliteStore
 lazy from rebrew.metadata.sqlite import reading as sqlite_reading
 lazy from rebrew.metadata.storage import Fingerprint, TomlStore, metadata_store
-lazy from rebrew.utils import atomic_write_bytes, clone_plain, resolved_path
+lazy from rebrew.utils import atomic_write_bytes, clone_plain
 
 FORMAT_KEY = "format"
 FORMAT_VERSION = 2
@@ -503,7 +503,9 @@ def load_metadata_doc(
     in memory.
     """
     if not resolved:
-        path = resolved_path(path)
+        # Not resolved_path: its memo keys on the leaf's lstat and misses a
+        # retargeted ancestor symlink over a hardlinked store link.
+        path = path.resolve()
     version = metadata_format(path)
     store = metadata_store(path)
     # Reuse a single read-only SQLite/PostgreSQL connection across

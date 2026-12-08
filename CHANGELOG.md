@@ -182,6 +182,7 @@
 - **Fixed:** `TestRawCompilerCacheKey.test_compiler_sees_only_keyed_environment` expects the `TZ=UTC0` that every compiler run now carries beside `LC_ALL=C`.
 - **Breaking:** `rebrew.ops.core.EXITS` and `rebrew.ops.http.EXITS` are removed; import `EXITS` from `rebrew.errors`, which defines it.
 - **Fixed:** `rebrew.metadata.storage` re-exports `TomlStore` explicitly, so `metadata.document`'s import of it type-checks.
+- **Fixed:** a metadata store reached through a symlinked directory is read from the directory's current target again. The memoized resolution keyed only on the store link's own `lstat`, so after the directory symlink was retargeted to a tree with a hardlinked store link (same inode), `load_metadata_doc` kept reading the old store.
 
 ## [6.118.0] - 2026-12-08
 
