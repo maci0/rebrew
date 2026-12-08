@@ -54,7 +54,7 @@ def _fsync_dir_best_effort(directory: Path) -> None:
     source has already committed.  Mounts that refuse directory fsync
     (some overlays, Windows) must not fail an otherwise complete
     publish, so errors are suppressed — same discipline as
-    ``rebrew.utils._fsync_path``.
+    ``rebrew.utils.fsync_path``.
     """
     try:
         fd = os.open(directory, os.O_RDONLY)

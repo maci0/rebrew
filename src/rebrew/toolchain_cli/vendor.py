@@ -112,7 +112,7 @@ def trusted_toolchain_download_host(hostname: str | None) -> bool:
 def trusted_toolchain_download_url(url: str) -> str:
     """Return *url* when it is https on an allow-listed download host; else raise.
 
-    Mirrors :func:`rebrew.wibo._trusted_wibo_download_url`: pinned SOURCES URLs
+    Mirrors ``rebrew.wibo._trusted_wibo_download_url``: pinned SOURCES URLs
     and their CDN redirects stay on known publishers; off-list hosts are refused
     before bytes are fetched.
     """

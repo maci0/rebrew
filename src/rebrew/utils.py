@@ -1859,7 +1859,7 @@ def read_json_text(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig", newline="")
 
 
-def _fsync_path(path: Path) -> None:
+def fsync_path(path: Path) -> None:
     """Best-effort ``fsync`` of an openable file or directory path.
 
     A filesystem that refuses the open or the sync (some container overlay
@@ -1919,7 +1919,7 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
     try:
         yield tmp_path
         if durable:
-            _fsync_path(tmp_path)
+            fsync_path(tmp_path)
         try:
             os.replace(tmp_path, filepath)
         except PermissionError as exc:
@@ -1945,7 +1945,7 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
             tmp_path.unlink()
         raise
     if durable:
-        _fsync_path(filepath.parent)
+        fsync_path(filepath.parent)
 
 
 def strip_generated_timestamp(text: str) -> str:
@@ -2151,7 +2151,7 @@ def atomic_write_bytes(
         with fh:
             fh.write(data)
             fh.flush()
-        # Durability comes from _atomic_replace's best-effort _fsync_path on
+        # Durability comes from _atomic_replace's best-effort fsync_path on
         # the temp path, which also syncs the parent directory.  A bare
         # fsync() on the write fd would be redundant there and would fail the
         # whole write on a mount that refuses it (FUSE, virtiofs, some

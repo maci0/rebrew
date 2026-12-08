@@ -336,7 +336,7 @@ def test_atomic_write_bytes_survives_a_refused_fsync(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A FUSE, virtiofs, overlayfs or NFS mount can answer fsync with
-    # EINVAL/ENOTSUP.  Durability is best effort (_fsync_path), so the write
+    # EINVAL/ENOTSUP.  Durability is best effort (fsync_path), so the write
     # must still land instead of the whole call failing.
     real_fsync = os.fsync
 

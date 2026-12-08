@@ -127,14 +127,14 @@ def _llm_budget_parser(leaf: str, parts: list[str]) -> Any | None:
     }.get(leaf)
 
 
-#: Config keys the loader reads as booleans: ``rebrew.config._as_bool`` for
-#: ``compiler.recompile_emit_assembly``, the tri-state parser
-#: ``link.tsaware`` shares with.  ``cfg set`` takes every value as a string,
-#: so a boolean field written as ``yes`` or ``1`` lands in the TOML as a
-#: string; the loader then warns and keeps the default, which is how a flag
-#: someone just turned on ends up off.  Keep in step with the boolean fields
-#: in ``rebrew.config``; ``TestBoolConfigKeysStayInStepWithTheLoader`` fails
-#: when one is added there and missed here.
+#: Config keys the loader reads as booleans: ``rebrew.config.schema.as_bool``
+#: for ``compiler.recompile_emit_assembly`` and ``check_known_bindings``, the
+#: tri-state parser ``link.tsaware`` shares with.  ``cfg set`` takes every
+#: value as a string, so a boolean field written as ``yes`` or ``1`` lands in
+#: the TOML as a string; the loader then rejects it with ``ConfigError``
+#: instead of running with the flag off.  Keep in step with the boolean
+#: fields in ``rebrew.config``; ``TestBoolConfigKeysStayInStepWithTheLoader``
+#: fails when one is added there and missed here.
 _BOOL_CONFIG_KEYS = frozenset({"recompile_emit_assembly", "tsaware", "check_known_bindings"})
 
 

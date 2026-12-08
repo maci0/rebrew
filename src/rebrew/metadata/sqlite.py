@@ -3665,7 +3665,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             # directory O_RDONLY, and the replace above already published.
             # An unguarded open here would fail a good restore and roll
             # back siblings for a durability nicety. Same discipline as
-            # utils._fsync_path.
+            # utils.fsync_path.
             with contextlib.suppress(OSError):
                 dir_fd = os.open(location.parent, os.O_RDONLY)
                 try:

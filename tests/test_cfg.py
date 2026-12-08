@@ -1124,11 +1124,11 @@ class TestCLISet:
 
 
 class TestBoolConfigKeysStayInStepWithTheLoader:
-    """A boolean key missing from ``_BOOL_CONFIG_KEYS`` is a silent no-op.
+    """A boolean key missing from ``_BOOL_CONFIG_KEYS`` escapes ``cfg set``.
 
-    ``cfg set`` accepts any string, the loader drops a stringified boolean and
-    keeps the default, so a key added to the loader and missed here turns a
-    flag the user just set into a no-op that the setter reports as success.
+    ``cfg set`` takes any string; without the guard a stringified boolean
+    reaches the TOML and the loader rejects it later with ``ConfigError``,
+    instead of ``cfg set`` refusing it at write time.
     """
 
     def test_every_as_bool_field_is_guarded(self) -> None:
