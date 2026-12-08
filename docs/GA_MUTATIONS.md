@@ -46,7 +46,7 @@ Source (.c) ──→ mutate_code(source, rng, track_mutation=True)
 - **Population**: Pool of candidates (default 64) evolved over generations
 - **Selection**: The top `elitism` distinct candidates carry over unchanged, and a child already in the next generation is dropped; parents are drawn by tournament (best of 3) from the whole scored population, so breeding is not bottlenecked on the elite
 - **Mutation**: A selected child receives [one or more mutations](#multi-mutation). The per-child rate rises 0.05 per generation without a new best, up to +0.25 and never past 0.95
-- **Crossover**: Line-level: a prefix of one parent joined to a suffix of the other at a cut where their lines align (`difflib`), so a changed line count never drops or repeats a line
+- **Crossover**: Line-level: a prefix of one parent joined to a suffix of the other at a cut where their lines align (rapidfuzz `LCSseq`), so a changed line count never drops or repeats a line
 - **Scope**: Mutations query only the target function, located afresh in each source
 - **Stagnation**: After half the stagnation budget (20 generations by default) without improvement, a quarter of the population is reseeded from the seed, at most twice per run; the run stops after 40 flat generations
 - **Caching**: Same-run memo is an in-memory dict. Native (image-less) toolchains also reuse the shared compile cache (`.rebrew/compile_cache/`) across runs; image-backed candidates compile in a fresh directory and skip it.

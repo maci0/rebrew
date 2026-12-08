@@ -1387,7 +1387,7 @@ def crossover(parent1: str, parent2: str, rng: random.Random) -> str:
 
     The child is a prefix of *parent1*'s body joined to a suffix of
     *parent2*'s at a cut where the two bodies align (inside or at the edge
-    of a run of identical lines, per rapidfuzz ``LCSseq``).  Cutting both at the same
+    of a run of identical lines, per rapidfuzz ``LCSseq``). Cutting both at the same
     line index instead drops or repeats lines whenever a mutation changed
     the line count: a lost ``return``, or a damaged sibling function.
     Returns *parent1* when no cut yields a third source, and *parent2* when

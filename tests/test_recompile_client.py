@@ -3033,7 +3033,7 @@ class TestBadJobCompileSocket:
 
 class TestClientRulesTable:
     """One table reads every answer of recompile's compile and artifact routes
-    (recompile ``docs/API.md``, "Client rules"); the client follows each row."""
+    (recompile API doc in the sibling checkout, "Client rules"); the client follows each row."""
 
     #: Rule 4's costs as recompile 14.0.1 publishes them, where every release from
     #: 12.0.0 on agrees.

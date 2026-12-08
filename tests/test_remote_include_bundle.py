@@ -3,7 +3,7 @@
 The local and remote backends compile the same source, flags and headers to the
 same object bytes.  The remote side here is a stand-in for the recompile
 service. It follows the include-bundle contract in the sibling recompile
-checkout's ``docs/API.md``: headers keep their paths, the source goes at
+checkout's API doc: headers keep their paths, the source goes at
 ``source_dir/filename``, and the compiler runs in ``source_dir``. That checkout's
 ``tests/test_include_bundles.py`` exercises the service itself. Both sides of
 this test run the host C compiler.

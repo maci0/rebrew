@@ -73,11 +73,11 @@ _MAX_ARTIFACT_BYTES = 32 * 1024**2
 _MAX_COMPILE_REPLY_BYTES = 16 * 1024**2
 
 #: Random bytes in one ``Idempotency-Key``; the service takes exactly 12
-#: lowercase hex digits (recompile ``docs/API.md`` in the sibling checkout).
+#: lowercase hex digits (recompile API doc in the sibling checkout).
 _IDEMPOTENCY_KEY_BYTES = 6
 
-#: Include bundle bounds mirrored from the service (recompile ``models.py``
-#: ``MAX_INCLUDE_*``; API doc "Include bundles" in the sibling checkout): a larger bundle 422s.
+#: Include bundle bounds mirrored from the service (sibling recompile
+#: ``models.py`` ``MAX_INCLUDE_*``; API doc "Include bundles"): a larger bundle 422s.
 MAX_INCLUDE_FILES = 256
 MAX_INCLUDE_FILE_BYTES = 2_000_000
 MAX_INCLUDE_TOTAL_BYTES = 6_000_000
