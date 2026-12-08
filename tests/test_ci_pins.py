@@ -839,6 +839,13 @@ class TestCiPins:
         assert "test -s dist/rebrew.cdx.json" in steps[sbom], (
             "the SBOM step must prove it wrote one"
         )
+        # The regen rewrites dist/rebrew.cdx.json after `make build` recorded
+        # sbom-sha256; verify-dist in the same step re-checks those bytes
+        # before attestation, so a drifted regen cannot ship a BOM the
+        # buildinfo does not name.
+        assert "make verify-dist" in steps[sbom], (
+            "the SBOM step must re-verify the regenerated BOM against buildinfo"
+        )
 
         pr_check = MAKEFILE.read_text(encoding="utf-8")
         deps = re.search(r"(?m)^pr-check:(?P<deps>[^\n]*)$", pr_check)
