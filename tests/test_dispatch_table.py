@@ -349,6 +349,50 @@ class TestDispatchTableNumpyLanes:
                     want.append((i * 4, rebased))
             assert self._flat(tables, data_va, 4) == want, code_indices
 
+    def test_chunked_lanes_match_scalar_across_chunk_seams(self) -> None:
+        """Past 4M slots the scan lanes process the section in chunks.
+
+        Hits planted on both sides of the first seam (slot 4_000_000) and
+        in a short final chunk must match the scalar slot rule exactly --
+        a seam off-by-one drops or double-counts the boundary slot.
+        """
+        from types import SimpleNamespace
+
+        text_va, text_size = 0x1000, 0x100
+        ptr_size = 4
+        n_slots = 4_000_003
+        data = bytearray(b"\x00" * (n_slots * ptr_size))
+        hits = {
+            0: text_va,
+            3_999_999: text_va + 0x10,
+            4_000_000: text_va + 0x20,
+            4_000_001: text_va + text_size - 1,
+            4_000_002: text_va + 0x30,
+        }
+        for slot, va in hits.items():
+            struct.pack_into("<I", data, slot * ptr_size, va)
+        sections = {
+            ".text": {"va": text_va, "size": text_size, "file_offset": 0, "raw_size": 0},
+            ".data": {
+                "va": 0x2000,
+                "size": len(data),
+                "file_offset": 0,
+                "raw_size": len(data),
+            },
+        }
+        info = SimpleNamespace(
+            format="elf",
+            arch="x86",
+            endian="little",
+            pointer_size=ptr_size,
+            ne_segments=(),
+        )
+        tables = find_dispatch_tables(
+            bytes(data), sections, {}, min_entries=1, ptr_size=ptr_size, info=info
+        )
+        want = sorted((slot * ptr_size, va) for slot, va in hits.items())
+        assert self._flat(tables, 0x2000, ptr_size) == want
+
 
 class TestNeDispatchTables:
     """find_dispatch_tables with an NE BinaryInfo finds far-pointer VMTs."""
