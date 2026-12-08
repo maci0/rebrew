@@ -2413,7 +2413,7 @@ def main() -> int:
         ):
             median = row.get(clock)
             samples = row.get(samples_key)
-            if not _samples_recompute_median(median, samples):
+            if not isinstance(samples, list) or not _samples_recompute_median(median, samples):
                 parser.error(
                     f"{name}: {clock} samples do not recompute its median "
                     f"({median!r}); refusing to report a rate"
