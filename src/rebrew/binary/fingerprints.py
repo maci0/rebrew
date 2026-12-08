@@ -311,14 +311,35 @@ def rich_header_hash(path: str | Path) -> str | None:
     return rich_header_hash_from_parts(key, entries)
 
 
+_NP_BINCOUNT_CHECKED = False
+_NP_MOD: Any = None
+
+
 def _shannon_entropy(data: bytes) -> float:
     """Shannon entropy of *data* in bits per byte (0.0 for empty input)."""
-    if not data:
-        return 0.0
-    counts = [0] * 256
-    for byte in data:
-        counts[byte] += 1
+    global _NP_BINCOUNT_CHECKED, _NP_MOD
     total = len(data)
+    if not total:
+        return 0.0
+    if total < 512:
+        counts: Any = [0] * 256
+        for byte in data:
+            counts[byte] += 1
+    else:
+        if not _NP_BINCOUNT_CHECKED:
+            _NP_BINCOUNT_CHECKED = True
+            try:
+                import numpy as np
+
+                _NP_MOD = np
+            except ImportError:
+                _NP_MOD = None
+        if _NP_MOD is not None:
+            counts = _NP_MOD.bincount(_NP_MOD.frombuffer(data, dtype=_NP_MOD.uint8), minlength=256)
+            nonzero = counts[counts > 0]
+            probs = nonzero / float(total)
+            return float(-_NP_MOD.sum(probs * _NP_MOD.log2(probs)))
+        counts = [data.count(b) for b in range(256)]
     entropy = 0.0
     for count in counts:
         if count:
