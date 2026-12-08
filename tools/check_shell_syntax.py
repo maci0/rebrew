@@ -1,7 +1,13 @@
 """check_shell_syntax.py — parse-check the shell no other gate parses.
 
-Three shell bodies in this tree are read by no syntax gate today:
+Four shell bodies in this tree are read by no syntax gate today:
 
+* ``tools/*.sh`` gate scripts. The ``shellcheck`` hook reaches them
+  only when shellcheck is installed; without it the hook names a skip
+  and passes, so an unbalanced conditional in a CI helper surfaced
+  only when that helper next ran in CI. This whole-file parse runs
+  regardless of shellcheck (``bash -n`` whenever bash exists, the
+  file's declared interpreter), so the defect class fails locally too.
 * ``Makefile`` recipes. The ``shellcheck`` hook selects
   ``types: [shell]``, and ``identify`` tags the Makefile ``makefile``,
   not ``shell``, so a recipe edit (an unbalanced ``if``, a missing
@@ -262,6 +268,9 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
                 (f"{rel}: {target}", "sh", reduce_make_expressions(body))
                 for target, body in extract_makefile_groups(text)
             ]
+        elif rel.suffix == ".sh":
+            # Whole file is one shell body (tools/*.sh gate scripts).
+            groups = [(f"{rel}: {rel.name}", "bash", text)]
         elif rel.suffix in {".yml", ".yaml"}:
             try:
                 groups = extract_yaml_run_blocks(text, rel)
@@ -269,7 +278,9 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
                 errors.append(f"{rel}: cannot read run blocks ({exc}); refusing to pass unchecked")
                 continue
         else:
-            errors.append(f"{rel}: not a checked gate file (Makefile or workflow/action YAML)")
+            errors.append(
+                f"{rel}: not a checked gate file (Makefile, tools/*.sh or workflow/action YAML)"
+            )
             continue
         if not groups:
             errors.append(f"{rel}: no shell bodies extracted; selector drift refuses to pass")
@@ -300,12 +311,18 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
     return errors
 
 
-DEFAULT_GATE_FILES = [
-    Path("Makefile"),
-    Path(".github/actions/uv-env/action.yml"),
-    Path(".github/workflows/ci.yml"),
-    Path(".github/workflows/toolchain-sync.yml"),
-]
+def gate_files(root: Path) -> list[Path]:
+    """Gate files under *root*: Makefile, tool scripts, workflows, actions."""
+    files = [Path("Makefile")]
+    files += sorted(p.relative_to(root) for p in (root / "tools").glob("*.sh"))
+    files += sorted(p.relative_to(root) for p in (root / ".github" / "workflows").glob("*.y*ml"))
+    files += sorted(
+        p.relative_to(root) for p in (root / ".github" / "actions").glob("*/action.y*ml")
+    )
+    return files
+
+
+DEFAULT_GATE_FILES = gate_files(Path.cwd())
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -313,7 +330,7 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     args = [a for a in args if a != "--check"]
     root = Path.cwd()
-    paths = [Path(a) for a in args] if args else list(DEFAULT_GATE_FILES)
+    paths = [Path(a) for a in args] if args else gate_files(root)
     errors = check_files(paths, root)
     for line in errors:
         print(line, file=sys.stderr)

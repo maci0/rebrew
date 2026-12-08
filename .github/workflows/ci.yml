@@ -91,6 +91,12 @@ jobs:
           # never run (same posture as the nasm/cc probes in the test job).
           clang-format --version
           clang-tidy --version
+          # Probe the compile inputs too: the three compile modes
+          # warn-and-skip without gcc/pkg-config/json-c, so an install
+          # leaving any of them missing would read green (same probes
+          # the test job carries).
+          gcc --version
+          pkg-config --modversion json-c
       - name: C format check
         run: make clang-format-check
       - name: C analysis check

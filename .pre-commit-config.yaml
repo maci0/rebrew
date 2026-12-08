@@ -233,7 +233,7 @@ repos:
         name: ShellCheck
         entry: >-
           bash -c 'command -v shellcheck 2>/dev/null ||
-          { echo "SKIPPED-shellcheck: not on PATH (CI installs it)"; exit 0; };
+          { echo "SKIPPED-shellcheck: not on PATH (CI installs it)" >&2; exit 0; };
           exec shellcheck "$@"' --
         language: system
         types: [shell]
@@ -271,12 +271,14 @@ repos:
       # than passing silently. The parser itself is in `files:` so a
       # parser-only edit re-runs the gate; the entry drops it (the
       # parser is not a gate file check_files would accept) and
-      # checks the four gate files by the tool's no-argument default.
+      # checks the gate files by the tool's no-argument default, which
+      # globs Makefile, tool shell scripts, workflows and actions so a
+      # new gate file is parse-checked without editing this entry.
       - id: shell-syntax
         name: Shell syntax (Makefile recipes, workflow/action run blocks)
         entry: >-
           bash -c 'command -v sh >/dev/null 2>&1 || command -v bash >/dev/null 2>&1 ||
-          { echo "SKIPPED-shell-syntax: no sh/bash on PATH (CI provides both)"; exit 0; };
+          { echo "SKIPPED-shell-syntax: no sh/bash on PATH (CI provides both)" >&2; exit 0; };
           env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u
           GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u
           GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u
@@ -293,18 +295,16 @@ repos:
           UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES
           -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS
           -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE uv run --frozen --managed-python
-          --python 3.15.2 --no-default-groups --group dev python tools/check_shell_syntax.py
-          Makefile .github/actions/uv-env/action.yml .github/workflows/ci.yml
-          .github/workflows/toolchain-sync.yml' --
+          --python 3.15.2 --no-default-groups --group dev python tools/check_shell_syntax.py' --
         language: system
-        files: ^(Makefile|\.github/actions/[^/]+/action\.yml|\.github/workflows/[^/]+\.yml|tools/check_shell_syntax\.py)$
+        files: ^(Makefile|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/[^/]+\.sh)$
 
       # Apply strict YAML lint rules after check-yaml. CI installs yamllint.
       - id: yamllint
         name: yamllint
         entry: >-
           bash -c 'command -v yamllint 2>/dev/null ||
-          { echo "SKIPPED-yaml: not on PATH (CI installs it)"; exit 0; };
+          { echo "SKIPPED-yaml: not on PATH (CI installs it)" >&2; exit 0; };
           exec yamllint --strict "$@"' --
         language: system
         types: [yaml]
@@ -321,7 +321,7 @@ repos:
         name: yamllint config (.yamllint.yml)
         entry: >-
           bash -c 'command -v yamllint 2>/dev/null ||
-          { echo "SKIPPED-yaml-config: not on PATH (CI installs it)"; exit 0; };
+          { echo "SKIPPED-yaml-config: not on PATH (CI installs it)" >&2; exit 0; };
           exec yamllint --strict -c .yamllint.yml .yamllint.yml' --
         language: system
         pass_filenames: false
@@ -343,7 +343,7 @@ repos:
         name: Biome Check (dashboard JS)
         entry: >-
           bash -c 'command -v biome 2>/dev/null ||
-          { echo "SKIPPED-biome: not on PATH (CI installs it)"; exit 0; };
+          { echo "SKIPPED-biome: not on PATH (CI installs it)" >&2; exit 0; };
           exec biome check' --
         language: system
         pass_filenames: false

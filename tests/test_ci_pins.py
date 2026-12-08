@@ -4133,19 +4133,16 @@ unshare() {
         text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         hook = text.split("- id: shell-syntax\n", 1)[1].split("- id:", 1)[0]
         assert (
-            r"files: ^(Makefile|\.github/actions/[^/]+/action\.yml|\.github/workflows/[^/]+\.yml|tools/check_shell_syntax\.py)$"
+            r"files: ^(Makefile|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/[^/]+\.sh)$"
             in hook
-        ), "shell-syntax hook must select the Makefile, composite actions, workflows and its parser"
+        ), (
+            "shell-syntax hook must select the Makefile, composite actions, workflows, tool scripts and its parser"
+        )
         assert "tools/check_shell_syntax.py" in hook
-        # The entry checks the four gate files explicitly (the parser
-        # is a trigger, not an input check_files accepts).
-        for gate_file in (
-            "Makefile",
-            "uv-env/action.yml",
-            "workflows/ci.yml",
-            "workflows/toolchain-sync.yml",
-        ):
-            assert gate_file in hook, gate_file
+        # The entry runs the tool's no-argument default (the parser is
+        # a trigger, not an input check_files accepts); the default
+        # globs every gate file on disk, pinned against disk below.
+        assert "python tools/check_shell_syntax.py' --" in hook
         assert "SKIPPED-shell-syntax:" in hook, (
             "a missing parser must name its skip, not pass silently"
         )
@@ -4155,31 +4152,35 @@ unshare() {
             extract_yaml_run_blocks,
         )
 
-        assert set(DEFAULT_GATE_FILES) == {
+        assert {
             Path("Makefile"),
             UV_ENV_ACTION.relative_to(ROOT),
             CI_YML.relative_to(ROOT),
             SYNC_YML.relative_to(ROOT),
-        }
-        # The hook selector glob covers every workflow and composite
-        # action on disk; DEFAULT_GATE_FILES and the hook entry are
-        # hand-kept lists. A new workflow would trigger the hook yet
-        # never be parse-checked, so pin both lists against disk.
+        } <= set(DEFAULT_GATE_FILES)
+        # The tool's default and the hook selector both glob: a .yaml
+        # workflow/action or a tools/ script must be parse-checked
+        # without editing either list, or the selector drift passes
+        # green. Pin the default against every gate file on disk and
+        # the selector against each extension the default globs.
+        from tools.check_shell_syntax import gate_files
+
+        assert set(gate_files(ROOT)) == set(DEFAULT_GATE_FILES), (
+            "gate_files(ROOT) drifted from DEFAULT_GATE_FILES (import-time cwd)"
+        )
         workflows = ROOT / ".github" / "workflows"
         actions = ROOT / ".github" / "actions"
-        suffix = "." + "yml"
         on_disk = {
             Path("Makefile"),
-            *(path.relative_to(ROOT) for path in workflows.glob("*" + suffix)),
-            *(path.relative_to(ROOT) for path in actions.glob("*/action" + suffix)),
+            *(path.relative_to(ROOT) for path in (ROOT / "tools").glob("*.sh")),
+            *(path.relative_to(ROOT) for path in workflows.glob("*.y*ml")),
+            *(path.relative_to(ROOT) for path in actions.glob("*/action.y*ml")),
         }
         assert set(DEFAULT_GATE_FILES) == on_disk, (
-            "DEFAULT_GATE_FILES drifted from the workflows/actions on disk; "
-            "add the new gate file to tools/check_shell_syntax.py, the "
-            "shell-syntax hook entry, and Makefile BUILD_INPUTS"
+            "DEFAULT_GATE_FILES drifted from the gate files on disk; "
+            "add the new gate file to Makefile BUILD_INPUTS"
         )
-        for gate_file in on_disk:
-            assert str(gate_file) in hook, f"shell-syntax entry does not name {gate_file}"
+        assert ".y(a)?ml" in hook and "tools/[^/]+" in hook, hook
         assert check_files(list(DEFAULT_GATE_FILES), ROOT) == []
         # A broken workflow run block must fail the parse, not be skipped
         # by a selector that only ever looked at the composite action.
@@ -4225,6 +4226,24 @@ unshare() {
             encoding="utf-8",
         )
         assert check_files([Path("ci.yml")], tmp_path) == []
+        # A .yaml workflow parses the same way (the selector widened past
+        # .yml), and a tools/ script is one whole-file bash body: a broken
+        # conditional in either fails here, not on the next CI run.
+        workflow.write_text(
+            "name: x\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    steps:\n"
+            "      - name: Bad\n        shell: bash\n        run: |\n"
+            "          if true; then echo hi\n",
+            encoding="utf-8",
+        )
+        workflow.rename(tmp_path / "ci.yaml")
+        errors = check_files([Path("ci.yaml")], tmp_path)
+        assert any("syntax error" in e for e in errors), errors
+        script = tmp_path / "helper.sh"
+        script.write_text("#!/usr/bin/env bash\nif true; then echo hi\n", encoding="utf-8")
+        errors = check_files([Path("helper.sh")], tmp_path)
+        assert any("syntax error" in e for e in errors), errors
+        script.write_text("#!/usr/bin/env bash\necho hi\n", encoding="utf-8")
+        assert check_files([Path("helper.sh")], tmp_path) == []
         # The pwsh skip is named on stderr, not stdout: pre-commit shows
         # only stderr of a passing hook, so a stdout skip would read as
         # a silent pass in `make check` (verbose-only otherwise).
@@ -4999,6 +5018,11 @@ unshare() {
         # would otherwise read green having never run the format gate.
         assert "clang-format --version" in lint_job[install:tidy]
         assert "clang-tidy --version" in lint_job[install:tidy]
+        # The three compile modes warn-and-skip without gcc/pkg-config/
+        # json-c, so the install must probe those inputs too (the test
+        # job already probes cc + pkg-config --modversion json-c).
+        assert "gcc --version" in lint_job[install:tidy]
+        assert "pkg-config --modversion json-c" in lint_job[install:tidy]
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
         assert "libjson-c-dev" not in pre_commit_job
         assert "clang-tidy" not in pre_commit_job.split("make check")[0].rsplit("- name:", 1)[-1]
