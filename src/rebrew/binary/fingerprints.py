@@ -42,7 +42,7 @@ from rebrew.cli import (
     untrusted_ident,
 )
 from rebrew.errors import RebrewError
-lazy from rebrew.utils import TerminalTable, fold_ident
+lazy from rebrew.utils import TerminalTable, floor_places, fold_ident
 
 log = logging.getLogger(__name__)
 
@@ -381,8 +381,7 @@ def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
         # constant section's true entropy). Floor to 4dp so a just-over-8
         # float excursion cannot round-trip to a plausible 8.0.
         if math.isfinite(raw_entropy) and 0.0 <= raw_entropy <= 8.0:
-            floored = math.floor(raw_entropy * 10000) / 10000
-            entropy = floored + 0.0 if floored else 0.0
+            entropy = floor_places(raw_entropy, 4)
         else:
             entropy = None
         out.append(
@@ -431,14 +430,13 @@ def section_entropies(path: str | Path) -> list[dict[str, object]]:
         # Floor, not round: round(7.99997, 4) reports a perfect 8.0 for a
         # section one ulp short of uniform, like every gated percent.
         raw_entropy = _shannon_entropy(chunk)
-        floored = math.floor(raw_entropy * 10000) / 10000
         out.append(
             {
                 "name": name,
                 "va": section.va,
                 "vsize": section.size,
                 "raw_size": section.raw_size,
-                "entropy": floored + 0.0 if floored else 0.0,
+                "entropy": floor_places(raw_entropy, 4),
             }
         )
     return out

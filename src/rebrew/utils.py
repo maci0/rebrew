@@ -993,6 +993,31 @@ def floor_pct(part: float, whole: float, decimals: int = 1) -> float:
     return result
 
 
+def floor_places(value: float, places: int = 4) -> float:
+    """*value* floored to *places* decimal places on its shortest repr.
+
+    ``math.floor(value * 10**places) / 10**places`` floors the binary
+    product, so a value whose decimal sits exactly on a boundary can drop
+    a whole unit: ``1.005`` floored to 4dp reads ``1.0049``. Measurements
+    arrive as decimals (a LIEF float's shortest repr round-trips through
+    JSON), so floor that decimal in integers instead, like the stored-
+    percent lane of :func:`floor_pct`. Zero normalizes ``-0.0`` to ``0.0``.
+    """
+    from decimal import Decimal
+    from fractions import Fraction
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0.0
+    if isinstance(places, bool) or not isinstance(places, int) or places < 0:
+        return 0.0
+    scale = 10**places
+    scaled = Fraction(Decimal(repr(value))) * scale
+    units = scaled.numerator // scaled.denominator
+    return units / scale if units else 0.0
+
+
 def is_safe_c_ident(name: str) -> bool:
     """True when *name* can be emitted verbatim as a C identifier."""
     return _C_IDENT_RE.match(name) is not None

@@ -4969,6 +4969,22 @@ class TestSlowRequestLine:
         finally:
             _Handler.reset_served_totals()
 
+    def test_json_body_never_emits_nonfinite_tokens(self) -> None:
+        # A corrupt stored measurement reaching _json must read as 0.0,
+        # not a bare NaN/Infinity token strict JSON parsers reject.
+        import json
+
+        from rebrew.coverage.dashboard import Dashboard
+
+        _, _, body = Dashboard._json(
+            200, {"x": float("inf"), "y": [float("nan")], "z": float("-inf")}
+        )
+        assert json.loads(body, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c))) == {
+            "x": 0.0,
+            "y": [0.0],
+            "z": 0.0,
+        }
+
 
 class TestConnectionTimeoutLine:
     """A dropped connection names its request and reaches the probe.

@@ -76,8 +76,23 @@ class TestMatchedByteCount:
             == 4
         )
 
+    def test_floored_percent_never_reads_imperfect_share_as_whole(self) -> None:
+        # (2**54 - 1) / 2**54 * 100 is 100.0 in float: one matching unit
+        # short of whole must stay below 100.0 in integers, and an exact
+        # share keeps 100.0.
+        from rebrew.compiler.result import floored_match_percent
+
+        n = 2**54
+        assert floored_match_percent(n - 1, n) < 100.0
+        assert floored_match_percent(n, n) == 100.0
+        assert floored_match_percent(1, 3) == 33.333333
+        assert floored_match_percent(0, 3) == 0.0
+        assert floored_match_percent(3, 0) == 0.0
+
     def test_huge_int_and_bool_percent_do_not_overflow(self) -> None:
-        assert matched_byte_count(10**400, matched=False, compared_len=10, total=10) == 10
+        assert (
+            matched_byte_count(10**400, matched=False, compared_len=10, total=10) == 10
+        )
         assert matched_byte_count(True, matched=False, compared_len=100, total=100) == 0
 
     def test_epsilon_never_credits_phantom_byte_at_huge_length(self) -> None:
@@ -214,7 +229,9 @@ class TestClassifyCompareResult:
                     masked.update(range(r, min(r + 4, cmp_len)))
             mismatches = sum(1 for i in range(cmp_len) if target[i] != obj[i] and i not in masked)
             matching = cmp_len - mismatches
-            percent = (matching / len(target)) * 100 if target else 0.0
+            # Integer-floored percent: float matching/len*100 rounds a
+            # share one unit short of a whole percent up to it at scale.
+            percent = (matching * 100_000_000 // len(target)) / 1_000_000 if target else 0.0
             delta = max(abs(len(target) - len(obj)), size_delta) + mismatches
             return percent, delta, matching
 

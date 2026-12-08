@@ -7,7 +7,11 @@ lazy import sys
 lazy import uuid
 
 lazy from rebrew.compiler import toolchain as toolchain_registry
-lazy from rebrew.compiler.result import CompareResult, classify_compare_result
+lazy from rebrew.compiler.result import (
+    CompareResult,
+    classify_compare_result,
+    floored_match_percent,
+)
 lazy from rebrew.compiler.toolchain import (
     ToolchainError,
     ToolchainSpec,
@@ -307,9 +311,7 @@ def compile_and_compare_linked(
             return CompareResult(
                 matched=False,
                 status="SIZE_MISMATCH",
-                match_percent=((common - mismatches) / len(target_bytes) * 100)
-                if target_bytes
-                else 0.0,
+                match_percent=floored_match_percent(common - mismatches, len(target_bytes)),
                 delta=abs(len(linked_bytes) - len(target_bytes)) + mismatches,
                 obj_bytes=linked_bytes,
                 reloc_offsets=None,

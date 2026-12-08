@@ -237,6 +237,9 @@ class TestSections:
         # Floor to 4dp: round-half-even of 7.99997 would read a perfect 8.0.
         assert _section_entropy(SimpleNamespace(entropy=7.99997)) == 7.9999
         assert _section_entropy(SimpleNamespace(entropy=8.0)) == 8.0
+        # Floor the decimal, not the binary product: math.floor(1.005 *
+        # 10000) is 10049 because the float product lands below 10050.
+        assert _section_entropy(SimpleNamespace(entropy=1.005)) == 1.005
         # -0.0 normalises to 0.0 for JSON/text consumers.
         negzero = _section_entropy(SimpleNamespace(entropy=-0.0))
         assert negzero == 0.0 and str(negzero) == "0.0"

@@ -57,7 +57,7 @@ lazy from rebrew.formats.pe_symbols import (
 lazy from rebrew.formats.pe_symbols import (
     as_list as _safe_list,
 )
-lazy from rebrew.utils import TerminalTable, untrusted_ident
+lazy from rebrew.utils import TerminalTable, floor_places, untrusted_ident
 
 # ---------------------------------------------------------------------------
 # Named constants
@@ -863,8 +863,7 @@ def _section_entropy(section: Any) -> float | None:
     # 8.00004 reads 8.0 too, hiding an impossible excursion either way.
     if entropy < 0.0 or entropy > 8.0:
         return None
-    floored = math.floor(entropy * 10000) / 10000
-    return floored + 0.0 if floored else 0.0
+    return floor_places(entropy, 4)
 
 
 def _exports(pe: Any) -> list[dict[str, object]]:

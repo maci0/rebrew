@@ -1388,6 +1388,12 @@ def _scrub_invisible(value: Any) -> Any:
         # (a function's ``files``); this response never contains one, but a
         # route that echoed a snapshot field would otherwise raise here.
         return [_scrub_invisible(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        # JSON cannot represent NaN/Infinity: a corrupt stored measurement
+        # must read as unmeasured (0.0), never as a bare ``NaN`` token that
+        # strict parsers reject. ``json_print`` enforces this with
+        # ``allow_nan=False``; this is the dashboard's one choke point.
+        return 0.0
     return value
 
 
