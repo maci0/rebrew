@@ -1,6 +1,8 @@
 """Tests for rebrew.decompiler backend dispatch and helpers."""
 
+import contextlib
 import importlib.util
+import json
 import shutil
 import subprocess
 import threading
@@ -419,11 +421,18 @@ def _mock_httpx_client(response_json: dict | None, status_code: int = 200) -> Ma
     if response_json is not None:
         mock_resp.json.return_value = response_json
         mock_resp.text = "{}"
+        body = json.dumps(response_json).encode()
     else:
         mock_resp.json.side_effect = ValueError
         mock_resp.text = ""
+        body = b""
+    mock_resp.iter_bytes.side_effect = lambda: iter([body])
     mock_client = MagicMock()
     mock_client.post.return_value = mock_resp
+    # tools/call streams; record it in post's call list beside initialize.
+    mock_client.stream.side_effect = lambda _method, url, **kw: contextlib.nullcontext(
+        mock_client.post(url, **kw)
+    )
     mock_client.__enter__ = lambda self: mock_client
     mock_client.__exit__ = lambda self, *a: None
     return mock_client

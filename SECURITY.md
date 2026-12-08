@@ -665,8 +665,8 @@ These are checked behaviors, not guarantees beyond their stated scope.
 - **MCP streaming cap, session echo, argv helper.** Streamed MCP tool
   replies (`src/rebrew/ghidra/client.py` `_read_body_capped` /
   `_post_mcp_tool_streamed`, commit e9ea99b38) stop at
-  `MAX_MCP_RESPONSE_BYTES` plus one chunk instead of buffering whole (a
-  `post`-only client still buffers, then checks); a server-supplied
+  `MAX_MCP_RESPONSE_BYTES` plus one chunk instead of buffering whole (every
+  `tools/call` reads through `stream`; there is no buffered path); a server-supplied
   `Mcp-Session-Id` is echoed only when printable-ASCII `_valid_session_id`
   accepts it, else dropped sessionless. `run_process_group`
   (`src/rebrew/utils.py`) refuses `shell=True`/`executable=` kwargs before

@@ -30,7 +30,7 @@ from hypothesis import strategies as st
 from rebrew.ghidra.client import (
     MAX_MCP_RESPONSE_BYTES,
     _parse_sse_response,
-    _response_within_limit,
+    _read_body_capped,
     is_idempotent_success,
 )
 from rebrew.ghidra.models import JsonRpcResponse, McpToolContent, McpToolResult
@@ -65,11 +65,15 @@ _GOOD_RESULT = {"content": [{"type": "text", "text": "ok"}]}
 
 
 class _FakeResponse:
-    """Minimal ``McpResponse``: headers plus a body, nothing else."""
+    """Minimal streamed ``McpResponse``: headers plus a body in 4 KiB chunks."""
 
     def __init__(self, text: str, headers: dict[str, str] | None = None) -> None:
         self.text = text
         self.headers = headers or {}
+
+    def iter_bytes(self) -> Any:
+        body = self.text.encode()
+        return (body[at : at + 4096] for at in range(0, len(body), 4096))
 
 
 class TestSseParsing:
@@ -195,41 +199,34 @@ class TestSseParsing:
 
 
 class TestResponseSizeLimit:
-    """``_response_within_limit`` is the ceiling on what rebrew will parse."""
+    """``_read_body_capped`` is the ceiling on what rebrew will parse."""
 
     @given(
         length=st.one_of(
             st.integers(min_value=0, max_value=2 * MAX_MCP_RESPONSE_BYTES),
             st.text(max_size=12),
         ),
-        name=st.sampled_from(["content-length", "Content-Length", "X-Nope"]),
+        name=st.sampled_from(["content-length", "X-Nope"]),
     )
     @settings(max_examples=200)
     def test_an_oversized_declared_length_is_refused(self, length: Any, name: str) -> None:
-        resp = _FakeResponse("{}", {} if name == "X-Nope" else {name: str(length)})
-        try:
-            declared = int(str(length))
-        except ValueError:
-            # An unparsable declaration is not a licence to refuse; the
-            # measured body is what decides.
-            assert _response_within_limit(resp, "get-functions", 1)
-            return
-        if name == "X-Nope":
-            # Only the two spellings the parser looks for are honoured, so an
-            # unrelated header cannot be used to smuggle a length in.
-            assert _response_within_limit(resp, "get-functions", 1)
+        resp = _FakeResponse("{}", {name: str(length)})
+        read = _read_body_capped(resp, MAX_MCP_RESPONSE_BYTES)
+        text = str(length)
+        if name == "X-Nope" or not (text.isascii() and text.isdigit()):
+            # An unrelated header or an unparsable declaration is not a licence
+            # to refuse; the measured body is what decides.
+            assert read == b"{}"
         else:
-            assert _response_within_limit(resp, "get-functions", 1) == (
-                declared <= MAX_MCP_RESPONSE_BYTES
-            )
+            assert (read is None) == (int(text) > MAX_MCP_RESPONSE_BYTES)
 
     @given(size=st.integers(min_value=0, max_value=2 * MAX_MCP_RESPONSE_BYTES))
     @settings(max_examples=60)
     def test_the_measured_body_is_the_real_ceiling(self, size: int) -> None:
         # A server that declares nothing (or a chunked reply) still gets the
         # byte check, so the body cannot be grown without limit.
-        resp = _FakeResponse("a" * size)
-        assert _response_within_limit(resp, "get-functions", 1) == (size <= MAX_MCP_RESPONSE_BYTES)
+        read = _read_body_capped(_FakeResponse("a" * size), MAX_MCP_RESPONSE_BYTES)
+        assert (read is None) == (size > MAX_MCP_RESPONSE_BYTES)
 
 
 class TestIdempotentReapply:

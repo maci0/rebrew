@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import importlib
 import importlib.util
 import inspect
@@ -12,6 +13,7 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+lazy from collections.abc import Generator, Iterator
 
 import pytest
 from cli_json import cli_payload
@@ -837,6 +839,9 @@ class TestGhidraClientInjection:
             def raise_for_status(self) -> None:
                 return None
 
+            def iter_bytes(self) -> Iterator[bytes]:
+                return iter([self.text.encode()])
+
             def close(self) -> None:
                 return None
 
@@ -844,13 +849,21 @@ class TestGhidraClientInjection:
             def __init__(self) -> None:
                 self.calls: list[tuple[str, str | None]] = []
 
-            def post(self, url: str, **kwargs: object) -> McpResponse:
+            def _record(self, kwargs: dict[str, object]) -> None:
                 payload = kwargs.get("json") or {}
                 params = payload.get("params") if isinstance(payload, dict) else None
                 name = params.get("name") if isinstance(params, dict) else None
                 method = payload.get("method") if isinstance(payload, dict) else None
                 self.calls.append((str(method), name if isinstance(name, str) else None))
+
+            def post(self, url: str, **kwargs: object) -> McpResponse:
+                self._record(kwargs)
                 return FakeResponse(ok_body)
+
+            @contextlib.contextmanager
+            def stream(self, method: str, url: str, **kwargs: object) -> Generator[McpResponse]:
+                self._record(kwargs)
+                yield FakeResponse(ok_body)
 
             def delete(self, url: str, **kwargs: object) -> McpResponse:
                 return FakeResponse("")
