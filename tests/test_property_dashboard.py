@@ -59,6 +59,7 @@ from rebrew.coverage.dashboard import (
     _va_query,
     allowed_hosts_for,
 )
+from rebrew.coverage.dashboard_assets import APP_JS_VERSION, CACHE_IMMUTABLE, CACHE_REVALIDATE
 from rebrew.coverage.toml import render_coverage_toml
 from rebrew.workspace import VA_MAX
 
