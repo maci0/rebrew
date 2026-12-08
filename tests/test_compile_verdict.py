@@ -217,6 +217,9 @@ def test_a_retained_toolchain_rejection_is_a_verdictless_422(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The retained comparison runs ``rebrew test`` as a child; its rejection keeps its kind."""
+    from ops_in_process import install_in_process_rebrew
+
+    install_in_process_rebrew(monkeypatch)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RejectingRecompile)
     thread = threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True

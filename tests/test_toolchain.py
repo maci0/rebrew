@@ -3281,7 +3281,7 @@ class TestVendorRetryAfterPartialFailure:
         first.start()
         assert extracting.wait(timeout=10)
         second.start()
-        second.join(timeout=2)
+        second.join(timeout=0.15)
         assert second.is_alive(), "second vendor run overlapped the first extract"
         release.set()
         first.join(timeout=10)

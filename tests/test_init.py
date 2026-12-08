@@ -23,6 +23,17 @@ from rebrew.init_profiles import (
     MSVC_CONSTRAINTS,
 )
 
+
+@pytest.fixture(scope="module", autouse=True)
+def _skip_tmp_fsync() -> Any:
+    """Skip disk fsync on ephemeral tmp_path writes (58 fsyncs per ``rebrew init``)."""
+    import rebrew.utils as utils_mod
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(utils_mod, "fsync_path", lambda _path: None)
+        yield
+
+
 # ---------------------------------------------------------------------------
 # COMPILER_DEFAULTS
 # ---------------------------------------------------------------------------

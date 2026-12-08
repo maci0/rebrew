@@ -854,6 +854,8 @@ class TestCollectedTestFiles:
                     "no:cacheprovider",
                     "-p",
                     "no:xdist",
+                    "-p",
+                    "no:slipcover",
                 ],
                 cwd=ROOT,
                 capture_output=True,
