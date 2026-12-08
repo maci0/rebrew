@@ -47,6 +47,7 @@ lazy from rebrew.utils import (
     parse_c_integer_literal,
     preset_module_key,
     read_source_text,
+    resolved_path,
     split_source_lines,
 )
 lazy from rebrew.workspace.config import config_path
@@ -62,16 +63,17 @@ def scan_files(src_dir: Path, shared_dir: Path | None = None) -> list[Path]:
     files = files_with_ext(src_dir, {".c"})
     if shared_dir is not None:
         try:
-            is_same = shared_dir.resolve() == src_dir.resolve()
+            is_same = resolved_path(shared_dir) == resolved_path(src_dir)
         except OSError:
             is_same = False
         if not is_same and shared_dir.is_dir():
-            # Resolve each candidate once: the set build and the membership
-            # test previously resolved every shared file twice (and every
-            # src file once) per scan, each resolve walking path components.
-            seen = {p.resolve() for p in files}
+            # Resolve each candidate once via the lstat memo: the set build
+            # and the membership test previously resolved every shared file
+            # twice (and every src file once) per scan, each resolve walking
+            # path components. Repeated scans (status/todo/layout) reuse it.
+            seen = {resolved_path(p) for p in files}
             for p in files_with_ext(shared_dir, {".c"}):
-                if p.resolve() not in seen:
+                if resolved_path(p) not in seen:
                     files.append(p)
     return files
 

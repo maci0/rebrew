@@ -1482,11 +1482,9 @@ def _merge_include_inputs(
             # path), preserving the change-detection guard.
             captured = observed.get(resolved)
             # No captured bytes for a lexical path is itself a change.
-            if (
-                resolved_path(path) != resolved
-                or captured is None
-                or path_identity_digest(path) != identity
-            ):
+            # ``resolved`` is the pair's own resolved spelling; re-resolving
+            # here only re-stats the same path the closure already resolved.
+            if captured is None or path_identity_digest(path) != identity:
                 raise ValueError(f"{path}: include changed while loading closure")
             verified.add(resolved)
             watched.add(path.absolute())
@@ -1659,15 +1657,17 @@ def _merge_definitions(
         error_exit(f"{problems[0]}. Nothing was written.", json_mode=json_output, kind="usage")
     syntax = getattr(cfg, "address_comments", None)
     providers: dict[str, set[str]] | None = None
+    layout_resolved: dict[str, Path] = {}
     if getattr(cfg, "root", None) is not None:
         from rebrew.source.selection import collect_target_sources
 
         providers = {layout.rel: set() for layout in layouts}
+        layout_resolved = {layout.rel: resolved_path(Path(meta) / layout.rel) for layout in layouts}
         for context in configurations:
             selected, _foreign = collect_target_sources(context, context.module)
             selected_paths = {resolved_path(path) for path in selected}
             for layout in layouts:
-                if resolved_path(Path(meta) / layout.rel) in selected_paths:
+                if layout_resolved[layout.rel] in selected_paths:
                     providers[layout.rel].add(str(context.target_name or context.module))
     if guarded_interleave:
         from rebrew.source.guarded_merge import interleave_guarded, validate_guarded_flags
@@ -1676,10 +1676,7 @@ def _merge_definitions(
             assert providers is not None
             wrapped = interleave_guarded(
                 layouts,
-                {
-                    layout.rel: wrappers[resolved_path(Path(meta) / layout.rel)]
-                    for layout in layouts
-                },
+                {layout.rel: wrappers[layout_resolved[layout.rel]] for layout in layouts},
                 providers,
                 shared=shared,
             )

@@ -632,7 +632,6 @@ def build_coverage_data(
                 end_to_parent[end_off] = (item_data["name"], item_off)
 
             worklist = sorted(end_to_parent)
-            absorbed_any = False
             while worklist:
                 next_worklist: list[int] = []
                 for func_end_off in worklist:
@@ -716,11 +715,15 @@ def build_coverage_data(
                         new_end_off = func_end_off + absorb_size
                         end_to_parent[new_end_off] = (parent_name, parent_off)
                         next_worklist.append(new_end_off)
-                        absorbed_any = True
 
-                worklist = sorted(set(next_worklist))
-            if absorbed_any:
-                item_starts = sorted(items_by_off)
+                # next_worklist holds one new end per absorbed gap; sorting
+                # it whole each round re-sorts ends the previous round already
+                # ordered. insort keeps it sorted in O(n) shifts per insert.
+                worklist = []
+                for new_end in next_worklist:
+                    bisect.insort(worklist, new_end)
+            # Absorption only grows sizes; item starts (keys) never change,
+            # so item_starts stays sorted and needs no re-sort here.
 
         # Rebuild func_end_to_name after absorption
         func_end_to_name.clear()

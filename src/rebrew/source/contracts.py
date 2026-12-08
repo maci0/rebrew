@@ -204,13 +204,19 @@ def contract_contexts(
         tuple[Path, str | None, str], tuple[bool, tuple[str, ...], str | None]
     ] = {}
     resolved_cache: dict[Path, Path] = {}
+    resolved_source: Path | None = None
     with batch_override_scope():
         for source in sources:
             # One read serves the race guard; read_source_bytes_text also
             # publishes the source-text memo.
             if observed_contents is not None:
                 source_bytes, text, _encoding = read_source_bytes_text(source)
-                previous = observed_contents.setdefault(resolved_path(source), source_bytes)
+                cached_source = resolved_cache.get(source)
+                if cached_source is None:
+                    cached_source = resolved_path(source)
+                    resolved_cache[source] = cached_source
+                resolved_source = cached_source
+                previous = observed_contents.setdefault(cached_source, source_bytes)
                 if previous != source_bytes:
                     raise ValueError(f"{source}: source changed while scanning includes")
             else:
@@ -300,11 +306,15 @@ def contract_contexts(
             for path in sorted({source, *headers}):
                 # Headers repeat across every source that includes them;
                 # resolved_path memoizes on lstat, so reuse it per path.
-                resolved = resolved_cache.get(path)
-                if resolved is None:
-                    resolved = resolved_path(path)
-                    resolved_cache[path] = resolved
-                contexts.setdefault(resolved, set()).add(source)
+                hit: Path | None = None
+                if path == source:
+                    hit = resolved_source
+                if hit is None:
+                    hit = resolved_cache.get(path)
+                if hit is None:
+                    hit = resolved_path(path)
+                    resolved_cache[path] = hit
+                contexts.setdefault(hit, set()).add(source)
     return contexts, unknown
 
 
