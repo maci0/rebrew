@@ -2841,6 +2841,11 @@ _BATCH_OBJ_DIRS: list[Path] = []
 _BATCH_LASTING_DIRS: list[Path] = []
 _BATCH_ATEXIT_REGISTERED = False
 _BATCH_OBJ_DIRS_LOCK = threading.Lock()
+#: Serializes stores into a caller-supplied batch ``image_receipts`` dict:
+#: group workers publish disjoint keys concurrently (see
+#: ``precompile_batch``), and uncoordinated dict stores can lose an entry
+#: when two workers resize the dict at once on a free-threaded interpreter.
+_BATCH_RECEIPTS_LOCK = threading.Lock()
 #: Cap on :data:`_BATCH_OBJ_DIRS`.  Only ``verify`` drains it per pass, so a
 #: long ``rebrew match batch`` or GA run against a runtime that keeps a bind
 #: mount busy past :func:`~rebrew.compiler.temp_dirs.remove_temp_dir`'s retry window
@@ -3347,7 +3352,14 @@ def precompile_batch(
                 lasting.write_bytes(obj_bytes)
                 lasting_path = str(lasting)
                 if image_receipts is not None and group_receipts:
-                    image_receipts[lasting_path] = group_receipts[0]
+                    # Concurrent group workers each write disjoint
+                    # ``lasting_path`` keys, but a plain dict's store is
+                    # not atomic compound state on a free-threaded
+                    # interpreter: two workers resizing the dict at once
+                    # can lose one entry.  Serialize the merge only;
+                    # the compile above already ran outside any lock.
+                    with _BATCH_RECEIPTS_LOCK:
+                        image_receipts[lasting_path] = group_receipts[0]
                 for e in staged[name]:
                     group_out[id(e)] = lasting_path
                     if cache is None or (group_receipts and group_receipts[0] != admitted):

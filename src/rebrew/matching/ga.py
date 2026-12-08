@@ -880,15 +880,34 @@ class BinaryMatchingGA:
             memoized = self._lru_get(self._fitness_memo, src_hash)
         if memoized is not None:
             return cast("float", memoized)
-        cached_fitness = res.fitness
-        if res.ok and cached_fitness is not None:
+        # Snapshot the payload fields under ``_result_lock``: a peer worker
+        # scoring this same shared ``BuildResult`` (duplicate source)
+        # publishes ``fitness`` then strips ``obj_bytes`` under that lock.
+        # Reading ``res.obj_bytes``/``res.reloc_offsets`` unlocked below
+        # could observe the strip mid-score (bytes gone, relocs still
+        # present) or score against a half-published pair.  The snapshot
+        # is taken with the same lock the publisher holds, so the pair is
+        # either both-live or both-stripped (the latter takes the peer
+        # re-check below and returns the published fitness).  The cached
+        # fitness is read inside the same snapshot so the warm path and
+        # the payload path agree on one generation of the result.
+        with self._result_lock:
+            snapshot_obj = res.obj_bytes
+            snapshot_reloc_offsets = res.reloc_offsets
+            snapshot_typed_relocs = res.typed_relocs
+            snapshot_fitness = res.fitness
+        if res.ok and snapshot_fitness is not None:
             # A corrupt cached fitness (NaN sorts first and wins best.c;
             # a huge int raises OverflowError in float()) saturates to
             # the worst score instead of poisoning selection.
             try:
-                fitness = float(cached_fitness)
+                fitness = float(snapshot_fitness)
             except OverflowError:
-                fitness = sys.float_info.max if cached_fitness >= 0 else -sys.float_info.max
+                fitness = (
+                    sys.float_info.max
+                    if snapshot_fitness >= 0
+                    else -sys.float_info.max
+                )
             if not math.isfinite(fitness):
                 fitness = (
                     sys.float_info.max
@@ -898,8 +917,7 @@ class BinaryMatchingGA:
             with self._memo_lock:
                 self._lru_put(self._fitness_memo, src_hash, fitness)
             return fitness
-
-        if not res.ok or res.obj_bytes is None:
+        if not res.ok or snapshot_obj is None:
             # A peer scoring this same shared BuildResult (duplicate source
             # in one generation) sets ``fitness`` then strips ``obj_bytes``
             # under ``_result_lock``: re-check fitness before reporting a
@@ -923,7 +941,7 @@ class BinaryMatchingGA:
                 return peer_value
             _log(f"[{src_hash[:8]}] Error during compilation/parsing: {res.error_msg}")
             return 10000000.0
-        obj_bytes = res.obj_bytes
+        obj_bytes = snapshot_obj
 
         # Size-ratio floor: reject candidates that are far too small.
         # The GA sometimes "optimizes" by deleting large code blocks;
@@ -942,7 +960,7 @@ class BinaryMatchingGA:
                 f"[{src_hash[:8]}] Candidate {len(obj_bytes)}B > target {target_len}B (+{excess}B excess)"
             )
         score_bytes = obj_bytes[:target_len]
-        offsets: dict[int, str] | list[int] | None = res.reloc_offsets
+        offsets: dict[int, str] | list[int] | None = snapshot_reloc_offsets
         mips_match = True
         if self._mips_bindings is not None:
             from rebrew.compare.coff_reloc import smart_reloc_compare
@@ -950,11 +968,11 @@ class BinaryMatchingGA:
             mips_match, _, _, offsets, _ = smart_reloc_compare(
                 score_bytes,
                 self.target_bytes,
-                res.typed_relocs or [],
+                snapshot_typed_relocs or [],
                 name_to_va=self._mips_bindings,
             )
         reloc_widths = {
-            rec.offset: rec.width for rec in (getattr(res, "typed_relocs", None) or []) if rec.width
+            rec.offset: rec.width for rec in (snapshot_typed_relocs or []) if rec.width
         } or None
         sc = score_candidate(
             self.target_bytes,
