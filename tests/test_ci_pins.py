@@ -6019,6 +6019,36 @@ unshare() {
         )
         assert "make c-compile-cost" in lint_job
 
+    def test_c_compile_cost_baseline_is_checked_in(self) -> None:
+        """The blocking compile-cost baseline must be a committed file.
+
+        ``build/`` is gitignored, so a baseline refreshed only under
+        ``build/c-compile-baseline.json`` could never be committed:
+        ``--check`` against it exits 2 (missing file) on every clean
+        checkout and the >25% CPU budget blocks nothing. The baseline
+        therefore lives checked-in under ``tools/``; the Makefile
+        default, the refresh verb, and CI's refresh-plus-diff all name
+        that path, and the file itself verdicts current rows.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "C_COMPILE_BASELINE ?= tools/c-compile-baseline.json" in text
+        assert "C_COMPILE_REFRESH" in text
+        assert "build/c-compile-baseline.json" not in text
+        baseline = ROOT / "tools/c-compile-baseline.json"
+        assert baseline.is_file(), "checked-in compile-cost baseline missing"
+        import json as _json
+
+        rows = _json.loads(baseline.read_text(encoding="utf-8"))
+        assert isinstance(rows, list) and rows, "baseline must be a non-empty row list"
+        for row in rows:
+            assert row["mode"] in ("-O0", "-O2")
+            assert isinstance(row["cpu_seconds"], (int, float)) and row["cpu_seconds"] > 0
+        ci = CI_YML.read_text(encoding="utf-8")
+        lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
+        assert "make c-compile-cost C_COMPILE_REFRESH=1" in lint_job
+        assert "git diff --exit-code -- tools/c-compile-baseline.json" in lint_job
+        assert "build/c-compile-baseline.json" not in lint_job
+
     def test_c_unoptimized_check_runs_in_the_lint_job(self) -> None:
         """The -O0 gate must run in CI, not only under local `make all`.
 

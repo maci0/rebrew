@@ -1,0 +1,44 @@
+[
+  {
+    "source": "src/rebrew/compiler/unshare_runner.c",
+    "mode": "-O0",
+    "cpu_seconds": 0.046141,
+    "wall_seconds": 0.046424,
+    "cpu_samples_seconds": [
+      0.052129,
+      0.048473,
+      0.046141,
+      0.045598,
+      0.043616
+    ],
+    "wall_samples_seconds": [
+      0.052511,
+      0.048827,
+      0.046424,
+      0.045971,
+      0.04396
+    ],
+    "object_bytes": 50632
+  },
+  {
+    "source": "src/rebrew/compiler/unshare_runner.c",
+    "mode": "-O2",
+    "cpu_seconds": 0.222084,
+    "wall_seconds": 0.222377,
+    "cpu_samples_seconds": [
+      0.223069,
+      0.220772,
+      0.222084,
+      0.220772,
+      0.226983
+    ],
+    "wall_samples_seconds": [
+      0.223429,
+      0.221252,
+      0.222377,
+      0.221119,
+      0.227233
+    ],
+    "object_bytes": 65576
+  }
+]
