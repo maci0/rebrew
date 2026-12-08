@@ -618,6 +618,19 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/ci_install_rust.sh
+      - name: Report pinned Rust skipped on this leg
+        # The runner skips the Linux-gated step above before either
+        # platform leg starts and prints nothing for it; name the skip
+        # and its reason so a green macOS/Windows leg cannot read as
+        # having installed the pin (same posture as the coverage-gate
+        # and attestation reports).
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "SKIPPED-rust: pinned-Rust install is Linux-only (helper probes"
+          echo "rustup/cc on Debian/Ubuntu); macos/windows legs take flirt"
+          echo "wheels, never cargo, so no toolchain is installed here"
       - name: Install dependencies
         shell: bash
         run: |

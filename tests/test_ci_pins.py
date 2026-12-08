@@ -851,6 +851,31 @@ class TestCiPins:
         ), notice
         assert "SKIPPED-attest:" in notice["run"], notice["run"]
 
+    def test_non_linux_platform_legs_name_the_skipped_rust_install(self) -> None:
+        """macOS/Windows legs must say the pinned Rust install ran nowhere there.
+
+        The install step is gated to ``runner.os == 'Linux'`` (the helper
+        probes rustup/cc on Debian/Ubuntu); the runner applies that filter
+        before either non-Linux leg starts and prints nothing for it, so
+        without the complement notice a green macOS/Windows leg reads as
+        having installed the pin it never ran. The notice carries the
+        complement condition, names the skip and the wheel reason, and
+        sits after the gated install step so its line follows the skip.
+        """
+        import yaml
+
+        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        steps = ci["jobs"]["platforms"]["steps"]
+        notice = next(
+            step for step in steps if step["name"] == "Report pinned Rust skipped on this leg"
+        )
+        assert notice["if"] == "runner.os != 'Linux'", notice
+        assert "SKIPPED-rust:" in notice["run"], notice["run"]
+        assert "macos/windows legs take flirt" in notice["run"], notice["run"]
+        install = next(s for s in steps if s["name"] == "Install pinned Rust (Linux leg)")
+        assert install["if"] == "runner.os == 'Linux'", install
+        assert steps.index(install) < steps.index(notice)
+
     def test_platforms_run_step_uses_bash_on_every_leg(self) -> None:
         """The Windows default shell is pwsh, which cannot parse the step.
 
