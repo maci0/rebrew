@@ -693,6 +693,7 @@ class TypeIndex:
 
     def add_source(self, path: str, src: ParsedSource) -> None:
         """Index tag, typedef, and record-member names from one parsed source."""
+
         def anon_key(node: Any) -> str:
             return f"anon:{path}:{node.start_byte}"
 
