@@ -2733,6 +2733,25 @@ class TestFileSimilarity:
         matched, span = compare_file_bytes(b"abcdef", b"abXd")
         assert (matched, span) == (3, 6)
 
+    def test_vector_lanes_match_scalar_at_threshold(self) -> None:
+        """At/above 64 KiB shared size ``compare_file_bytes`` counts in NumPy chunks.
+
+        The reference counts equal bytes one at a time. Equal, unequal and
+        boundary lengths must agree exactly -- a chunk seam or tail drift
+        miscounts matched bytes in status accounting.
+        """
+        import random
+
+        rng = random.Random(2)
+        for ref_len, built_len in ((70_000, 70_000), (70_000, 60_000), (65_536, 65_536)):
+            reference = bytes(rng.randrange(4) for _ in range(ref_len))
+            built = bytes(rng.randrange(4) for _ in range(built_len))
+            scalar = sum(a == b for a, b in zip(reference, built, strict=False))
+            assert compare_file_bytes(reference, built) == (
+                scalar,
+                max(ref_len, built_len),
+            ), (ref_len, built_len)
+
     @given(st.binary(max_size=512), st.binary(max_size=512), st.integers(0, 512))
     def test_equal_byte_count_matches_the_byte_by_byte_count(
         self, reference: bytes, built: bytes, shared: int
