@@ -260,6 +260,9 @@ class _Exporter:
         self._client_lock = threading.Lock()
         self._dropped = 0
         self._export_failed = 0
+        # Spans lost (dropped or failed) since the collector last accepted a
+        # batch: the current state health reports, unlike the lifetime totals.
+        self._losing = False
         # One pooled client for the exporter's lifetime (created lazily in
         # _post): httpx.post per batch opened a fresh TCP/TLS connection
         # (and left TIME_WAIT) every flush.
@@ -284,6 +287,7 @@ class _Exporter:
                 self._queue.put_nowait(opened)
             except queue.Full:
                 self._dropped += 1
+                self._losing = True
                 if self._dropped == 1:
                     logger.warning(
                         "trace queue full (%d); spans dropped until it drains", QUEUE_SIZE
@@ -305,6 +309,12 @@ class _Exporter:
         """How many finished spans were lost to a failed export POST."""
         with self._lock:
             return self._export_failed
+
+    @property
+    def losing_spans(self) -> bool:
+        """True when spans were dropped or failed since the last accepted export."""
+        with self._lock:
+            return self._losing
 
     def close(self) -> None:
         # Serialized: two concurrent closers (a reconfigure racing a
@@ -393,12 +403,15 @@ class _Exporter:
                 if close is not None:
                     with suppress(Exception):
                         close()
+            with self._lock:
+                self._losing = False
         except Exception as exc:
             # The exporter is a long-lived worker. A protocol-level HTTP error
             # must count this batch as lost, not kill the thread and silently
             # fill the queue on every later span.
             with self._lock:
                 self._export_failed += len(batch)
+                self._losing = True
                 first_failure = self._export_failed == len(batch)
                 total_failed = self._export_failed
             # Once per exporter like the queue-full drop above: a dead
@@ -444,6 +457,12 @@ def export_stats() -> dict[str, int]:
         "dropped": exporter.dropped_spans,
         "failed": exporter.export_failed_spans,
     }
+
+
+def export_losing() -> bool:
+    """True while spans dropped or failed since the collector last accepted a batch."""
+    exporter = _current_exporter()
+    return exporter is not None and exporter.losing_spans
 
 
 def configure(endpoint: str, service: str, version: str) -> Callable[[], None]:

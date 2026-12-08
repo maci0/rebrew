@@ -5702,19 +5702,48 @@ class TestHealthRoute:
         assert payload["status"] == "degraded"
         assert payload["failures"]
 
-    def test_trace_loss_degrades_health_to_503(
+    def test_trace_loss_degrades_health_until_an_export_is_accepted(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Lost spans degrade the probe: the pivot from metric to log is gone."""
-        monkeypatch.setattr(
-            "rebrew.coverage.dashboard.telemetry.export_stats",
-            lambda: {"queued": 0, "dropped": 3, "failed": 0},
-        )
+        """A failing collector degrades the probe; the lifetime total does not
+        keep it degraded once the collector accepts a batch again."""
+        import queue
+        import threading
+
+        import httpx
+
+        from rebrew import telemetry
+
+        exporter = telemetry._Exporter.__new__(telemetry._Exporter)
+        exporter._lock = threading.Lock()
+        exporter._client_lock = threading.Lock()
+        exporter._export_failed = 0
+        exporter._dropped = 0
+        exporter._losing = False
+        exporter._queue = queue.Queue(1)
+        exporter._url = "http://collector.invalid/v1/traces"
+        exporter._resource = {}
+        monkeypatch.setattr(telemetry, "_exporter", exporter)
+        batch = [telemetry.Span("s", telemetry.KIND_INTERNAL, "a" * 32, "b" * 16, "", 0)]
+
+        class _Collector:
+            up = False
+
+            def post(self, *_args: object, **_kwargs: object) -> object:
+                if not self.up:
+                    raise httpx.ConnectError("collector down")
+                return httpx.Response(200, request=httpx.Request("POST", exporter._url))
+
+        collector = _Collector()
+        exporter._client = collector
+        exporter._post(batch)
         status, _, body = dashboard.handle("GET", "/api/health", {})
-        assert status == 503
+        assert (status, json.loads(body)["status"]) == (503, "degraded")
+        collector.up = True
+        exporter._post(batch)
+        status, _, body = dashboard.handle("GET", "/api/health", {})
         payload = json.loads(body)
-        assert payload["status"] == "degraded"
-        assert payload["trace_spans_dropped"] == 3
+        assert (status, payload["status"], payload["trace_spans_failed"]) == (200, "ok", 1)
 
     def test_metrics_exposes_the_running_totals_as_prometheus_text(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch

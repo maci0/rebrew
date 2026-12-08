@@ -250,6 +250,10 @@ paths:
         live target fails, healthy targets remain readable. The health response
         reports `degraded`, includes a `failures` map, and answers 503 so a
         probe reading only the status code still sees the partial outage.
+        Trace loss also answers 503 `degraded` while it is current: spans were
+        dropped or failed since the collector last accepted a batch. The
+        `trace_spans_*` totals are lifetime counters and do not decide the
+        status, so one accepted export clears the trace degradation.
       responses:
         "200":
           description: The coverage source was read.

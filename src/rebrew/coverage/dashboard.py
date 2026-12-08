@@ -1226,18 +1226,17 @@ class Dashboard:
                 payload.update(self.served())
             # Whether the traces that explain these requests are actually
             # leaving the process: request totals say nothing about a
-            # collector that stopped accepting them.  Loss degrades the
-            # probe to 503 (not merely a counter in a 200 body): a probe
-            # reading only the status code must not keep routing to a
-            # server whose traces — the pivot from metric to log — are
-            # silently vanishing.
+            # collector that stopped accepting them.  Current loss (spans
+            # dropped or failed since the collector last accepted a batch)
+            # degrades the probe to 503; the totals are lifetime counters,
+            # so one past outage must not keep a recovered server degraded.
             _export_stats = telemetry.export_stats()
             payload.update(
                 trace_spans_queued=_export_stats["queued"],
                 trace_spans_dropped=_export_stats["dropped"],
                 trace_spans_failed=_export_stats["failed"],
             )
-            if payload.get("trace_spans_dropped") or payload.get("trace_spans_failed"):
+            if telemetry.export_losing():
                 payload["status"] = "degraded"
             # Degraded answers 503, not 200: a probe or load balancer reads
             # the status code, not the body, so a 200 here routes traffic to
