@@ -111,10 +111,17 @@ class TestInventoryRepair:
     def test_multiple_rows_publish_once(self, tmp_path: Path) -> None:
         from rebrew.utils import atomic_write_text
 
-        cfg, _inventory = _project(tmp_path)
+        cfg, inventory = _project(tmp_path)
         with patch("rebrew.catalog.inventory.atomic_write_text", wraps=atomic_write_text) as write:
             repair_inventory_extents(cfg, {0x401000: 16, 0x401020: 8}, reason="native boundaries")
         assert write.call_count == 1
+        # Observable effect of the single publish: both extents applied,
+        # other rows/fields untouched. Count alone passes if the one write
+        # persisted an unchanged or truncated document.
+        document = json.loads(inventory.read_text())
+        assert [row["size"] for row in document] == [16, 8]
+        assert [row["name"] for row in document] == ["first", "other"]
+        assert document[0]["reviewed_note"] == "keep"
 
     @pytest.mark.parametrize(
         "document",

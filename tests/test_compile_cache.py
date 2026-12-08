@@ -2196,13 +2196,17 @@ class TestCompileToObjCacheIntegration:
         for i in range(2):
             wd = tmp_path / f"w{i}"
             wd.mkdir()
-            compile_to_obj(
+            obj, err = compile_to_obj(
                 cast("ProjectConfig", cfg),
                 source,
                 ["/O2"],
                 wd,
                 use_cache=False,
             )
+            # Observable result, not just the mock count: a bypass that
+            # recompiled but returned a wrong path/bytes would pass count==2.
+            assert err == ""
+            assert obj is not None and Path(obj).read_bytes() == b"\x00OBJ"
         assert call_count["n"] == 2
 
     def test_different_flags_cache_miss(self, tmp_path: Path, monkeypatch) -> None:
@@ -2231,13 +2235,15 @@ class TestCompileToObjCacheIntegration:
         for i, flags in enumerate([["/O2"], ["/O1"]]):
             wd = tmp_path / f"w{i}"
             wd.mkdir()
-            compile_to_obj(
+            obj, err = compile_to_obj(
                 cast("ProjectConfig", cfg),
                 source,
                 flags,
                 wd,
                 cache=cache,
             )
+            assert err == ""
+            assert obj is not None and Path(obj).read_bytes() == b"\x00OBJ"
         assert call_count["n"] == 2  # different flags = two compiles
 
         cache.close()

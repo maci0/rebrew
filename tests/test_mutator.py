@@ -962,9 +962,9 @@ class TestTempVar:
     def test_remove_temp(self) -> None:
         src = "int f() {\n  tmp = expr;\n  var = tmp;\n}"
         result = mut_remove_temp_var(src, _rng())
-        assert result is not None
-        assert "var = expr;" in result
-        assert "tmp" not in result
+        # Exact: substring checks pass if `tmp` survives on its own line
+        # (e.g. "var = tmp" kept) as long as "tmp" check is dropped later.
+        assert result == "int f() {\n  var = expr;\n}"
 
 
 class TestSignedness:
@@ -985,9 +985,7 @@ class TestDeclarationSplit:
     def test_split(self) -> None:
         src = "int f() {\n  int a = 5;\n  return a;\n}"
         result = mut_split_declaration_init(src, _rng())
-        assert result is not None
-        assert "int a" in result
-        assert "a = 5" in result
+        assert result == "int f() {\n  int a;\n    a = 5;\n  return a;\n}"
 
     def test_merge(self) -> None:
         src = "int f() {\n  int a;\n  a = 5;\n  return a;\n}"
@@ -1436,15 +1434,11 @@ class TestInvertLoopDirection:
 class TestCompoundAssignToggle:
     def test_shorten(self) -> None:
         src = "x = x + 5;"
-        result = mut_compound_assign_toggle(src, _rng())
-        assert result is not None
-        assert "x += 5;" in result
+        assert mut_compound_assign_toggle(src, _rng()) == "x += 5;"
 
     def test_expand(self) -> None:
         src = "x += 5;"
-        result = mut_compound_assign_toggle(src, _rng())
-        assert result is not None
-        assert "x = x + 5;" in result
+        assert mut_compound_assign_toggle(src, _rng()) == "x = x + 5;"
 
     def test_no_match(self) -> None:
         assert mut_compound_assign_toggle("x = 5;", _rng()) is None
@@ -1456,25 +1450,19 @@ class TestCompoundAssignToggle:
 
     def test_simple_subtraction_allowed(self) -> None:
         """Single-term subtraction is always safe: x -= 5 == x = x - 5."""
-        result = mut_compound_assign_toggle("x -= 5;", _rng())
-        assert result is not None
-        assert "x = x - 5;" in result
+        assert mut_compound_assign_toggle("x -= 5;", _rng()) == "x = x - 5;"
 
 
 class TestDemorgan:
     def test_and_to_or(self) -> None:
         src = "if (!(a && b)) {}"
-        result = mut_demorgan(src, _rng())
-        assert result is not None
-        assert "!a" in result
-        assert "||" in result
+        # Exact: "!a" in result also passes if only the first operand is
+        # negated ("!a && b"), which flips semantics.
+        assert mut_demorgan(src, _rng()) == "if ((!a || !b)) {}"
 
     def test_or_to_and(self) -> None:
         src = "if (!(a || b)) {}"
-        result = mut_demorgan(src, _rng())
-        assert result is not None
-        assert "!a" in result
-        assert "&&" in result
+        assert mut_demorgan(src, _rng()) == "if ((!a && !b)) {}"
 
     def test_no_match(self) -> None:
         assert mut_demorgan("if (a && b) {}", _rng()) is None
@@ -1493,21 +1481,15 @@ class TestDemorgan:
 class TestPostpreIncrement:
     def test_post_to_pre(self) -> None:
         src = "i++;"
-        result = mut_postpre_increment(src, _rng())
-        assert result is not None
-        assert "++i" in result
+        assert mut_postpre_increment(src, _rng()) == "++i;"
 
     def test_pre_to_post(self) -> None:
         src = "void f() { i++; }"
-        result = mut_postpre_increment(src, _rng())
-        assert result is not None
-        assert "++i" in result
+        assert mut_postpre_increment(src, _rng()) == "void f() { ++i; }"
 
     def test_dec(self) -> None:
         src = "i--;"
-        result = mut_postpre_increment(src, _rng())
-        assert result is not None
-        assert "--i" in result
+        assert mut_postpre_increment(src, _rng()) == "--i;"
 
     def test_no_match(self) -> None:
         assert mut_postpre_increment("x = 1;", _rng()) is None
@@ -1516,15 +1498,11 @@ class TestPostpreIncrement:
 class TestXorZeroToggle:
     def test_to_xor(self) -> None:
         src = "x = 0;"
-        result = mut_xor_zero_toggle(src, _rng())
-        assert result is not None
-        assert "x ^= x;" in result
+        assert mut_xor_zero_toggle(src, _rng()) == "x ^= x;"
 
     def test_to_zero(self) -> None:
         src = "x ^= x;"
-        result = mut_xor_zero_toggle(src, _rng())
-        assert result is not None
-        assert "x = 0;" in result
+        assert mut_xor_zero_toggle(src, _rng()) == "x = 0;"
 
     def test_no_match(self) -> None:
         assert mut_xor_zero_toggle("x = 5;", _rng()) is None
@@ -1540,10 +1518,9 @@ class TestXorZeroToggle:
         """CRITICAL: for (i = 0; ...) must NOT become for (i ^= i; ...)."""
         src = "for (i = 0; i < 10; i++) { x++; }"
         for seed in range(100):
-            result = mut_xor_zero_toggle(src, random.Random(seed))
-            assert result is None or "^=" not in result, (
-                f"for-loop init corrupted with seed {seed}: {result!r}"
-            )
+            # Exact None: the `or "^=" not in result` escape let a corrupt
+            # non-for result (e.g. "i ^= i < 10") pass for any seed.
+            assert mut_xor_zero_toggle(src, random.Random(seed)) is None, seed
 
 
 class TestNegateCondition:
@@ -1662,10 +1639,7 @@ class TestScopeVariable:
 class TestArrayToPtrArith:
     def test_basic(self) -> None:
         src = "x = arr[i];"
-        result = mut_array_to_ptr_arith(src, _rng())
-        assert result is not None
-        assert "*(" in result
-        assert "+" in result
+        assert mut_array_to_ptr_arith(src, _rng()) == "x = *(arr + i);"
 
     def test_postfix_parent_keeps_deref_grouped(self) -> None:
         """``.`` binds tighter than unary ``*``: ``a[i].f`` needs the deref
@@ -1682,10 +1656,7 @@ class TestArrayToPtrArith:
 class TestPtrArithToArray:
     def test_basic(self) -> None:
         src = "x = *(p + i);"
-        result = mut_ptr_arith_to_array(src, _rng())
-        assert result is not None
-        assert "[" in result
-        assert "]" in result
+        assert mut_ptr_arith_to_array(src, _rng()) == "x = p[i];"
 
     def test_cast_pointer_is_grouped(self) -> None:
         """A cast binds looser than ``[]``: ``(char*)p[i]`` would index the
@@ -1701,10 +1672,12 @@ class TestDecoupleIndexMath:
         # Real GA input is a full function (mutate_code passes the body with
         # its function_definition); the temp declaration is hoisted to the top.
         src = "int f(int *arr, int i) {\n    x = arr[i * 4];\n    return x;\n}"
-        result = mut_decouple_index_math(src, _rng())
-        assert result is not None
-        assert "int _off_" in result
-        assert "_off_" in result
+        # Exact includes the unique _off_3 suffix: a bare "_off_" substring
+        # passed even if the temp was declared but never used in the index.
+        assert mut_decouple_index_math(src, _rng()) == (
+            "int f(int *arr, int i) {\n    int _off_3;\n"
+            "    x = arr[(_off_3 = i * 4, _off_3)];\n    return x;\n}"
+        )
 
     def test_no_match(self) -> None:
         assert (
@@ -1718,10 +1691,9 @@ class TestDecoupleIndexMath:
 class TestPreinitByteLoad:
     def test_basic(self) -> None:
         src = "char c = *ptr;"
-        result = mut_preinit_byte_load(src, _rng())
-        assert result is not None
-        assert "int c = 0" in result
-        assert "c = *ptr" in result
+        # Pre-init splits decl from load; exact form pins the widened decl
+        # and the separate load assignment, not substrings of the input.
+        assert mut_preinit_byte_load(src, _rng()) == "int c = 0;\n    c = *ptr;"
 
     def test_no_match_int(self) -> None:
         src = "int x = 5;"
@@ -1740,10 +1712,11 @@ class TestCastToBitmask:
 class TestSwapRegisterKeywords:
     def test_basic(self) -> None:
         src = "int f() {\n    register int a;\n    int b;\n    return a + b;\n}"
-        result = mut_swap_register_keywords(src, _rng())
-        assert result is not None
-        # register should move from a to b
-        assert "register" in result
+        # Exact: "register" in result passed on the unchanged input — the
+        # swap must move register from a to b and nowhere else.
+        assert mut_swap_register_keywords(src, _rng()) == (
+            "int f() {\n    int a;\n    register int b;\n    return a + b;\n}"
+        )
 
     def test_no_register(self) -> None:
         src = "int f() {\n    int a;\n    int b;\n    return a + b;\n}"
@@ -1757,10 +1730,9 @@ class TestSwapRegisterKeywords:
 class TestAddVolatileIntermediate:
     def test_basic(self) -> None:
         src = "void f() {\n    x = a + b;\n}"
-        result = mut_add_volatile_intermediate(src, _rng())
-        assert result is not None
-        assert "volatile" in result
-        assert "_t_" in result
+        assert mut_add_volatile_intermediate(src, _rng()) == (
+            "void f() {\n    volatile int _t_3;\n    _t_3 = a + b;\n    x = _t_3;\n}"
+        )
 
     def test_no_match(self) -> None:
         assert mut_add_volatile_intermediate("x = 5;", _rng()) is None

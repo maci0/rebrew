@@ -1357,6 +1357,13 @@ def test_apply_parses_metadata_only_under_lock(tmp_path: Path, batch: bool) -> N
                 cfg.metadata_dir, "GAME", 0x401000, reason="proof"
             )
     assert load.call_count == 1
+    # The point of loading under the lock is the persisted history, not the
+    # call count: a load-then-no-write regression keeps count==1 but the
+    # retired binding would still be present unchanged.
+    entry = get_entry(cfg.metadata_dir, module="GAME", va=0x401000)
+    assert entry is not None and "file" not in entry
+    assert entry["binding_history"][0]["action"] == "retire"
+    assert entry["binding_history"][0]["reason"] == "proof"
 
 
 def test_target_selection_loads_the_function_store_once(tmp_path: Path) -> None:
