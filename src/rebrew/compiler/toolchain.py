@@ -1540,8 +1540,8 @@ def docker_hardening_args(
     """Shared ``docker run`` isolation flags for every compile-only container.
 
     One place so a new ``docker run`` call cannot ship without the cap drop,
-    the ``--pull=never`` ban, and resource bounds the Go jobs service already
-    enforces.  ``--read-only`` is deliberately absent: toolchain images write a wineprefix under
+    the ``--pull=never`` ban, and resource bounds.  ``--read-only`` is
+    deliberately absent: toolchain images write a wineprefix under
     ``/opt/wineprefix`` and ``$HOME`` on every compile, and a read-only rootfs
     would need a per-image tmpfs exception for each. The container root and work
     directory are writable. Additional include mounts are read-only. The
