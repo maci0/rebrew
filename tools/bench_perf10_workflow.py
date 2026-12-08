@@ -120,9 +120,9 @@ EXPECTED: dict[str, Any] = {
         "sections": 4,
         "out_of_range": 611,
         "bss_entries": 3557,
-        "bss_gaps": 27,
-        "bss_coverage_bytes": 260494,
-        "digest": "3476a19d97d5de28",
+        "bss_gaps": 41,
+        "bss_coverage_bytes": 259612,
+        "digest": "4672a72346ca21ff",
     },
 }
 

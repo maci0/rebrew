@@ -1233,7 +1233,15 @@ _TYPE_PHRASES = frozenset(
 
 
 def c_type_size(ctype: str) -> int:
-    """Byte size of a C type on the 32-bit target (pointers are 4)."""
+    """Byte size of a C type on the 32-bit target (pointers are 4); a type it
+    cannot size is read as 4-byte elements."""
+    size = _known_type_size(ctype)
+    return 4 if size is None else size
+
+
+def _known_type_size(ctype: str) -> int | None:
+    """Byte size of a C type on the 32-bit target (pointers are 4), or ``None``
+    for a type it cannot size (a struct, an unknown typedef)."""
     if "*" in ctype:
         return 4
     # Strip the declared name (trailing identifier) and any [] suffix, then
@@ -1248,12 +1256,10 @@ def c_type_size(ctype: str) -> int:
         del words[:drop]
     while words and words[-1] not in _TYPE_SIZES and " ".join(words[-2:]) not in _TYPE_PHRASES:
         words.pop()
-    if not words:
-        return 4
     for width in (4, 3, 2, 1):
         if len(words) >= width and " ".join(words[-width:]) in _TYPE_SIZES:
             return _TYPE_SIZES[" ".join(words[-width:])]
-    return 4
+    return None
 
 
 def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
@@ -1393,7 +1399,11 @@ def estimate_type_size(type_str: str) -> int:
             count *= bound
             if count > _MAX_ESTIMATED_BYTES:
                 return 0
-    size = c_type_size(base) * count
+    element = _known_type_size(base)
+    if element is None:
+        # A struct or unknown typedef: unknown extent, as in ``data_symbol_size``.
+        return 0
+    size = element * count
     return size if size <= _MAX_ESTIMATED_BYTES else 0
 
 

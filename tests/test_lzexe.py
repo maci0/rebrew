@@ -313,6 +313,30 @@ class TestUnpackCli:
         assert "must differ" in cli_payload(result)["error"]
         assert packed.read_bytes() == before
 
+    def test_output_naming_a_configured_reference_binary_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Any target's reference binary is refused, not only the default target's."""
+        import shutil
+
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[targets.game]\nbinary = "original/GAME.EXE"\n'
+            '[targets.setup]\nbinary = "original/SETUP.EXE"\n',
+            encoding="utf-8",
+        )
+        reference = tmp_path / "original" / "SETUP.EXE"
+        reference.parent.mkdir()
+        reference.write_bytes(b"MZ reference")
+        packed = tmp_path / "packed.exe"
+        shutil.copy(PACKED, packed)
+        monkeypatch.chdir(tmp_path)
+
+        result = self._run("--json", "--output", "original/SETUP.EXE", str(packed))
+
+        assert result.exit_code != 0
+        assert "configured reference binary" in cli_payload(result)["error"]
+        assert reference.read_bytes() == b"MZ reference"
+
     def test_default_output_sits_beside_the_packed_file(self, tmp_path: Path) -> None:
         import shutil
 

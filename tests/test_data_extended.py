@@ -1167,6 +1167,31 @@ class TestSectionSummary:
         assert data_row["declared_bytes"] == 8
         assert data_row["coverage_pct"] == 1.5  # 4 / 256, floored
 
+    def test_type_of_unknown_size_counts_no_bytes(self, tmp_path: Path) -> None:
+        """A struct or typedef rebrew cannot size is unknown, not a guessed 4 bytes."""
+        cfg = _cfg(tmp_path)
+        write_source(
+            cfg.reversed_dir / "a.c",
+            "/* ADDRESS: SERVER 0x1000 */\nextern struct Big g_big;\n"
+            "/* ADDRESS: SERVER 0x1010 */\nextern struct Big g_bigs[8];\n"
+            "/* ADDRESS: SERVER 0x1100 */\nextern Matrix g_matrix;\n",
+            encoding="utf-8",
+            metadata_fields={
+                "SERVER.0x1000": {"kind": "GLOBAL"},
+                "SERVER.0x1010": {"kind": "GLOBAL"},
+                "SERVER.0x1100": {"kind": "GLOBAL"},
+            },
+        )
+        scan = scan_globals(cfg.reversed_dir, cfg)
+        sections = {".data": {"va": 0x1000, "size": 0x200}}
+        from rebrew.data.scan import enrich_with_sections
+
+        enrich_with_sections(scan, sections)
+        data_row = next(r for r in section_summary(scan, sections) if r["name"] == ".data")
+        assert data_row["annotated"] == 3
+        assert data_row["annotated_bytes"] == 0
+        assert data_row["declared_bytes"] == 0
+
     def test_size_hint_past_the_section_is_clipped(self, tmp_path: Path) -> None:
         """A stale `extern char g[0x8000]` cannot report more bytes than exist."""
         cfg = _cfg(tmp_path)

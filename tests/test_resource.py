@@ -7,6 +7,7 @@ lazy from pathlib import Path
 from bin_util import append_pe_section, make_pe
 from cli_json import cli_payload
 from typer.testing import CliRunner
+lazy import pytest
 
 runner = CliRunner()
 
@@ -163,3 +164,23 @@ def test_extract_refuses_to_replace_its_input(tmp_path: Path) -> None:
     assert result.exit_code != 0
     assert "must differ" in cli_payload(result)["error"]
     assert a.read_bytes() == before
+
+
+def test_extract_refuses_to_replace_a_configured_reference_binary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An output naming any target's reference binary is refused."""
+    from rebrew.binary.resource import app
+
+    (tmp_path / "rebrew-project.toml").write_text(
+        '[targets.game]\nbinary = "original/GAME.EXE"\n', encoding="utf-8"
+    )
+    reference = tmp_path / "original" / "GAME.EXE"
+    reference.parent.mkdir()
+    reference.write_bytes(b"MZ reference")
+    a = _rsrc_pe(tmp_path / "a.exe", b"\xde\xad\xbe\xef" * 16)
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["extract", str(a), "--output", "original/GAME.EXE", "--json"])
+    assert result.exit_code != 0
+    assert "configured reference binary" in cli_payload(result)["error"]
+    assert reference.read_bytes() == b"MZ reference"

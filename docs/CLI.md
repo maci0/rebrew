@@ -2911,7 +2911,10 @@ table early, moving every relocated entry while the score stays flat).
 The window defaults to the reference real body (next function VA), not the
 metadata size, so table bytes are not decoded as phantom instructions.
 Counts include trailing alignment fill: compare code-end offsets, not
-instruction counts.
+instruction counts. Both streams are compared with branch targets and the
+object's relocated bytes blanked, so `fault` (the first instruction whose
+mnemonic or remaining bytes differ) is never a relocated call or global access
+alone.
 
 A positional hex VA or `--va` selects the active target's metadata binding, including
 its symbol and compiler fields. An absent entry in the resolved file errors
@@ -3127,8 +3130,8 @@ Detection matches the decompressor stub (both the canonical and the patched
 this command when it recognizes a packed binary.
 
 The default destination appends `.unpacked.exe` to the input path.
-An existing destination is overwritten. Use a separate path to keep the
-packed input.
+An existing destination is overwritten, except the packed input and, run
+inside a project, any target's configured reference binary: both are refused.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -3816,7 +3819,8 @@ Byte-compare the .rsrc sections of two PEs; exit 1 when they differ.
 
 `rebrew binary resource extract [OPTIONS] PE`
 
-Extract the .rsrc section raw bytes to output.
+Extract the .rsrc section raw bytes to output. An output naming the input PE
+or, run inside a project, any target's configured reference binary is refused.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

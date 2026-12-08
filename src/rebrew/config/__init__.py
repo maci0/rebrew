@@ -407,6 +407,9 @@ from rebrew.config.project import (
     pe_header_layout as pe_header_layout,
 )
 from rebrew.config.project import (
+    reference_binaries as reference_binaries,
+)
+from rebrew.config.project import (
     validate_source_directories as validate_source_directories,
 )
 from rebrew.config.project import (
@@ -604,6 +607,7 @@ __all__ = [
     "project_endpoint_allowed",
     "project_toml_lock",
     "read_project_toml",
+    "reference_binaries",
     "save_project_toml",
     "source_date_epoch",
     "target_module",

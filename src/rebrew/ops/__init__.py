@@ -1194,6 +1194,7 @@ def _counting_remote_compiles(
     from rebrew.compiler.temp_dirs import remove_temp_dir, writable_temp_dir
 
     directory = writable_temp_dir("rebrew-remote-compiles-")
+    totals: dict[str, int] | None = None
     try:
         ledger = directory / "ledger"
         ledger.touch()
@@ -1201,16 +1202,23 @@ def _counting_remote_compiles(
             try:
                 reply = dict(run_parsed(config, name, op, request))
             except OpsError as exc:
-                exc.remote_compile = remote.close()
+                exc.remote_compile = totals = remote.close()
                 raise
-            except (TypeError, ValueError) as exc:
+            except Exception as exc:  # the compiles ran: any reply fault keeps their totals
                 refusal = OpsError(f"{name} produced a reply that is not JSON")
-                refusal.remote_compile = remote.close()
+                refusal.remote_compile = totals = remote.close()
                 raise refusal from exc
-            reply["remote_compile"] = remote.close()
+            reply["remote_compile"] = totals = remote.close()
         return reply
     finally:
-        remove_temp_dir(directory)
+        try:
+            remove_temp_dir(directory)
+        except OSError as exc:
+            if totals is None:
+                raise
+            refusal = OpsError(f"{name} failed: its remote compile ledger could not be removed")
+            refusal.remote_compile = totals
+            raise refusal from exc
 
 
 def _has_lone_surrogate(value: Any) -> bool:

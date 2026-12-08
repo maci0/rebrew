@@ -1077,21 +1077,24 @@ def le32(value: int) -> str:
 
 
 def make_import_call_pe(
-    tmp_path: Path, assemble: Callable[[int, int], str], name: str = "calls.exe"
+    tmp_path: Path,
+    assemble: Callable[[int, int], str],
+    name: str = "calls.exe",
+    names: tuple[str, str] = IMPORT_CALL_NAMES,
 ) -> tuple[Path, int, int]:
     """A PE whose ``.text`` at ``PROBE_TEXT_VA`` is ``assemble(slot_a, slot_b)`` hex.
 
-    ``slot_a`` and ``slot_b`` are the IAT slot VAs of ``IMPORT_CALL_NAMES``.
+    ``slot_a`` and ``slot_b`` are the IAT slot VAs of the two imports *names*.
     They are known only once the code length is, so *assemble* runs twice
     and must give the same length for any slot values.
     """
-    imports = [("KERNEL32.dll", list(IMPORT_CALL_NAMES))]
+    imports = [("KERNEL32.dll", list(names))]
     draft = bytes.fromhex(assemble(0, 0))
-    slot_a, slot_b = _iat_slots(make_pe(draft, imports=imports), IMPORT_CALL_NAMES)
+    slot_a, slot_b = _iat_slots(make_pe(draft, imports=imports), names)
     code = bytes.fromhex(assemble(slot_a, slot_b))
     assert len(code) == len(draft), "assemble must not change the code length"
     final = make_pe(code, imports=imports)
-    assert _iat_slots(final, IMPORT_CALL_NAMES) == [slot_a, slot_b]
+    assert _iat_slots(final, names) == [slot_a, slot_b]
     path = tmp_path / name
     path.write_bytes(final)
     return path, slot_a, slot_b
