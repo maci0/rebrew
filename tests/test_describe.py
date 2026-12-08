@@ -358,11 +358,16 @@ class TestDescribeCli:
             "unread",
         }
         assert data["unread"] == []
-        assert isinstance(data["va"], int)
-        assert isinstance(data["name"], str)
-        assert data["status"] is None or isinstance(data["status"], str)
-        assert data["size"] is None or isinstance(data["size"], int)
-        assert data["cflags"] is None or isinstance(data["cflags"], str)
+        # Exact values, not just types: the fixture pins every field, so a
+        # stale-status or wrong-size dossier must fail here too, not only
+        # in test_known_function_dossier.
+        assert data["va"] == PROBE_VA
+        assert data["name"] == "my_func"
+        assert data["status"] == "EXACT"
+        assert data["size"] == 22
+        assert data["cflags"] is None
+        assert data["pattern"] is None
+        assert data["convention"] == "cdecl"
         # The loops below only run on a populated list, so pin the fixture's
         # cardinality first: an empty dossier would skip every shape check.
         assert data["callers"] == [{"from_va": 0x401017, "name": "caller_fn"}]

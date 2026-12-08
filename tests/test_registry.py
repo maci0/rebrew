@@ -776,6 +776,11 @@ class TestCliRegistry:
 
     def test_stub_fallback_for_broken_plugin(self, monkeypatch: pytest.MonkeyPatch) -> None:
         fresh = typer.Typer()
+
+        @fresh.command(name="dummy")
+        def _dummy() -> None:
+            """Keep the app a multi-command group so the stub body runs."""
+
         monkeypatch.setattr(
             "rebrew.registry.entry_points",
             _fake_entry_points(**{"rebrew.commands": [("broken", "rebrew.no_such_module")]}),
@@ -784,7 +789,10 @@ class TestCliRegistry:
         names = [c.name for c in fresh.registered_commands]
         assert "broken" in names
         result = CliRunner().invoke(fresh, ["broken"])
-        assert result.exit_code == 2  # EXIT_ERROR — stub reports the missing dep
+        # Exit 2 alone also passes a Typer usage error; pin the stub body.
+        assert result.exit_code == 2, result.output  # EXIT_ERROR
+        assert "could not load 'rebrew.no_such_module'" in result.output
+        assert "No module named 'rebrew.no_such_module'" in result.output
 
     def test_registry_error_at_import_degrades_to_stub(
         self, monkeypatch: pytest.MonkeyPatch
@@ -801,13 +809,24 @@ class TestCliRegistry:
         )
 
         fresh = typer.Typer()
+
+        @fresh.command(name="dummy")
+        def _dummy() -> None:
+            """Keep the app a multi-command group so the stub body runs."""
+
         console = Console(stderr=True)
         ctx = Context()
         ctx.provide(CLI_SERVICE, fresh)
         ctx.provide(CONSOLE_SERVICE, console)
 
+        import importlib as _il
+
+        real_import_module = _il.import_module
+
         def _boom(name: str, *args: object, **kwargs: object) -> object:
-            raise RegistryError("duplicate toolchain registration 'x'")
+            if name in {"rebrew.diagnose", "rebrew.library.cli"}:
+                raise RegistryError("duplicate toolchain registration 'x'")
+            return real_import_module(name, *args, **kwargs)
 
         monkeypatch.setattr("rebrew.registry.importlib.import_module", _boom)
         activate(
@@ -828,8 +847,19 @@ class TestCliRegistry:
             ],
             ctx,
         )
-        assert CliRunner().invoke(fresh, ["somecmd"]).exit_code == 2
-        assert CliRunner().invoke(fresh, ["somegroup"]).exit_code == 2
+        # The patch must be gone for invocation: a global ``import_module``
+        # replacement breaks CliRunner's lazy resolution, so the stub never
+        # ran standalone (exit 1, RegistryError escaping) and this test only
+        # passed behind earlier tests that had imported the commands.
+        monkeypatch.undo()
+        cmd = CliRunner().invoke(fresh, ["somecmd"])
+        assert cmd.exit_code == 2, cmd.output
+        assert "could not load 'rebrew.diagnose'" in cmd.output
+        assert "duplicate toolchain registration" in cmd.output
+        grp = CliRunner().invoke(fresh, ["somegroup"])
+        assert grp.exit_code == 2, grp.output
+        assert "could not load 'rebrew.library.cli'" in grp.output
+        assert "duplicate toolchain registration" in grp.output
 
     def test_duplicate_does_not_shadow_builtin(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A colliding plugin must NOT replace the packaged command.
@@ -865,6 +895,11 @@ class TestCliRegistry:
         """A module:attr plugin of the wrong kind (non-callable single
         command) degrades to a stub instead of bricking registration."""
         fresh = typer.Typer()
+
+        @fresh.command(name="dummy")
+        def _dummy() -> None:
+            """Keep the app a multi-command group so the stub body runs."""
+
         _install_fake_module(monkeypatch, "wrong_kind_plugin", not_a_command=42)
         monkeypatch.setattr(
             "rebrew.registry.entry_points",
@@ -876,13 +911,20 @@ class TestCliRegistry:
         names = [c.name for c in fresh.registered_commands]
         assert "wrongkind" in names
         result = CliRunner().invoke(fresh, ["wrongkind"])
-        assert result.exit_code == 2
+        assert result.exit_code == 2, result.output
+        assert "could not load 'wrong_kind_plugin'" in result.output
+        assert "bad CLI plugin 'wrongkind'" in result.output
 
     def test_multi_wrong_kind_plugin_degrades_to_stub(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A non-Typer-app object in rebrew.multicommands degrades to a stub."""
         fresh = typer.Typer()
+
+        @fresh.command(name="dummy")
+        def _dummy() -> None:
+            """Keep the app a multi-command group so the stub body runs."""
+
         _install_fake_module(monkeypatch, "wrong_kind_multi", not_an_app=42)
         monkeypatch.setattr(
             "rebrew.registry.entry_points",
@@ -892,7 +934,9 @@ class TestCliRegistry:
         )
         _activate_cli_plugins(fresh)
         result = CliRunner().invoke(fresh, ["wrongmulti"])
-        assert result.exit_code == 2
+        assert result.exit_code == 2, result.output
+        assert "could not load 'wrong_kind_multi'" in result.output
+        assert "bad CLI plugin 'wrongmulti'" in result.output
 
 
 class TestFlagSetRegistry:

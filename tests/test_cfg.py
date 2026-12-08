@@ -1784,13 +1784,19 @@ class TestCfgWriteCommandsJson:
         assert "jobs = 4" in (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
 
     def test_set_dry_run_json_writes_nothing(self, tmp_path: Path, monkeypatch: object) -> None:
+        # Byte-equal, not a substring absence: a dry run that rewrote the
+        # file without adding ``jobs`` still violates writes-nothing.
+        toml = (
+            '[project]\ndefault_target = "main"\n\n'
+            '[targets.main]\nbinary = "test.exe"\ncompiler_command = "cl"\n'
+        )
         result = _invoke_cfg(
-            tmp_path, monkeypatch, ["set", "project.jobs", "4", "--dry-run", "--json"]
+            tmp_path, monkeypatch, ["set", "project.jobs", "4", "--dry-run", "--json"], toml=toml
         )
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data["dry_run"] is True
-        assert "jobs" not in (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
+        assert (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8") == toml
 
     def test_set_error_json_envelope(self, tmp_path: Path, monkeypatch: object) -> None:
         result = _invoke_cfg(tmp_path, monkeypatch, ["set", "targets.main.arch", "z80", "--json"])
@@ -1815,15 +1821,20 @@ class TestCfgWriteCommandsJson:
     def test_set_cflags_dry_run_json_writes_nothing(
         self, tmp_path: Path, monkeypatch: object
     ) -> None:
+        toml = (
+            '[project]\ndefault_target = "main"\n\n'
+            '[targets.main]\nbinary = "test.exe"\ncompiler_command = "cl"\n'
+        )
         result = _invoke_cfg(
-            tmp_path, monkeypatch, ["module", "set-cflags", "ZLIB", "/O2", "--dry-run", "--json"]
+            tmp_path,
+            monkeypatch,
+            ["module", "set-cflags", "ZLIB", "/O2", "--dry-run", "--json"],
+            toml=toml,
         )
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data["dry_run"] is True
-        assert "cflags_presets" not in (tmp_path / "rebrew-project.toml").read_text(
-            encoding="utf-8"
-        )
+        assert (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8") == toml
 
     def test_set_compiler_json(self, tmp_path: Path, monkeypatch: object) -> None:
         result = _invoke_cfg(
@@ -1831,23 +1842,32 @@ class TestCfgWriteCommandsJson:
         )
         assert result.exit_code == 0
         data = cli_payload(result)
-        assert data["target"] == "main"
-        assert data["profile"] == "msvc-6.0"
-        assert data["command"] == ""
-        assert "Include" in data["includes"] or "include" in data["includes"]
+        assert data == {
+            "target": "main",
+            "profile": "msvc-6.0",
+            "path": str(tmp_path / "rebrew-project.toml"),
+            "command": "",
+            "includes": "toolchain/msvc/6.0-win32/source/VC98/Include",
+            "libs": "toolchain/msvc/6.0-win32/source/VC98/Lib",
+        }
 
     def test_set_compiler_dry_run_json_writes_nothing(
         self, tmp_path: Path, monkeypatch: object
     ) -> None:
+        toml = (
+            '[project]\ndefault_target = "main"\n\n'
+            '[targets.main]\nbinary = "test.exe"\ncompiler_command = "cl"\n'
+        )
         result = _invoke_cfg(
             tmp_path,
             monkeypatch,
             ["target", "set-compiler", "main", "msvc-6.0", "--dry-run", "--json"],
+            toml=toml,
         )
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data["dry_run"] is True
-        assert "profile" not in (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
+        assert (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8") == toml
 
     def test_set_compiler_unknown_profile_json(self, tmp_path: Path, monkeypatch: object) -> None:
         result = _invoke_cfg(

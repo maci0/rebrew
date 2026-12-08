@@ -199,6 +199,9 @@ class TestScanReferences:
         info = load_binary(path)
         refs = scan_references(info)
         froms = [r.from_va for r in refs]
+        # Pin cardinality first: ``[] == sorted([])`` passes vacuously if
+        # the scan regresses to finding nothing.
+        assert len(refs) == 7
         assert froms == sorted(froms)
 
     def test_register_relative_mem_not_absolute(self, tmp_path: Path) -> None:

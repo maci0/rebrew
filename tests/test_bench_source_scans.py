@@ -142,10 +142,13 @@ def test_memoized_workloads_clear_parse_caches_themselves(tmp_path: Path, case: 
     parser_mod.clear_parse_caches = counting_clear
     try:
         run()
+        # Exactly one clear per run: ``>= 2`` over both runs would pass a
+        # workload that clears twice on the first run and never again.
+        assert clears["n"] == 1, case
         run()
     finally:
         parser_mod.clear_parse_caches = orig
-    assert clears["n"] >= 2, case
+    assert clears["n"] == 2, case
 
 
 def test_struct_scan_run_clears_parse_memo_itself(tmp_path: Path) -> None:
@@ -155,17 +158,20 @@ def test_struct_scan_run_clears_parse_memo_itself(tmp_path: Path) -> None:
     import rebrew.c_syntax.parser as parser_mod
 
     run = scans.workload("struct_scan", tmp_path)
-    run()
+    first_result = run()
+    assert len(first_result) == 5
     memo = getattr(parser_mod._tls, "parse_memo", None)
     assert memo, "first struct_scan run must fill the parse memo"
-    run()
+    first_keys = set(memo)
+    second_result = run()
     memo_after = getattr(parser_mod._tls, "parse_memo", None)
-    # The second run clears first, then refills from its own parses:
-    # the memo holds exactly this run's variants, never accumulated
-    # entries from the first run's distinct warm-up state. Pin the
-    # observable contract instead: result is full and repeat-equal.
+    # The second run clears first, then refills from its own parses.
+    # Pin all three: full result, repeat-equal, and memo refilled to
+    # exactly the first run's key set (a run that stopped clearing
+    # would keep accumulating or keep stale entries).
     assert memo_after is not None
-    assert run() == run()
+    assert second_result == first_result
+    assert set(memo_after) == first_keys
 
 
 class TestMainSink:
