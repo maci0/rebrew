@@ -236,10 +236,12 @@ preview = false
 # mypy verifies the same annotations on the src/+tools/ tree it covers,
 # while tests/ is only partially mypy-checked.
 #
-# Deliberately off: D203/D213 (conflict with D211), D300 (formatter),
-# ISC001/ISC002 (ruff format), PT004/PT005 (deprecated upstream). RET504 is
-# selected (tree-clean 2026-12); drop it here only with a named readability
-# counterexample.
+# Deliberately off: D203/D213 (conflict with D211) and PT004/PT005
+# (removed upstream; selecting them fails). D300 and ISC001/ISC002 are
+# selected below and pass because the tree already conforms; the formatter
+# preview stays off (see [tool.ruff.format]), so they gate check only.
+# RET504 is selected (tree-clean 2026-12); drop it here only with a named
+# readability counterexample.
 # PERF403, C416 and C402 disagree on `{k: v for k, v in it}`: index the parsed
 # rows instead (layout_meta). The pylint PLR*/PLW*/PLC* rows below are the
 # zero-finding subset of pylint rules. Individual TRY*/S*/PT*/PTH* rules

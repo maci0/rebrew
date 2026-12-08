@@ -497,6 +497,7 @@ class NeParseError(RebrewError, ValueError):
 
 
 def u16(data: bytes, off: int) -> int:
+    """Little-endian unsigned 16-bit word at *off*; raises on truncation."""
     return int(struct.unpack_from("<H", data, off)[0])
 
 

@@ -2353,11 +2353,18 @@ class TestCiPins:
         # direct-invocation helpers set it the same way.
         assert "export UV_NO_CONFIG := 1" in text
         assert 'echo "UV_NO_CONFIG=1"' in text
-        assert "export UV_NO_CONFIG=1" in (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        assert "export UV_NO_CONFIG=1" in (ROOT / "tools" / "ci_uv_sync.sh").read_text(
+            encoding="utf-8"
+        )
         for workflow in (CI_YML, SYNC_YML):
             assert "export UV_NO_CONFIG=1" in workflow.read_text(encoding="utf-8")
-        assert "UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER=" in UV_ENV_ACTION.read_text(encoding="utf-8")
-        assert "UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=" in (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        assert (
+            "UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER="
+            in UV_ENV_ACTION.read_text(encoding="utf-8")
+        )
+        assert "UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=" in (
+            ROOT / ".pre-commit-config.yaml"
+        ).read_text(encoding="utf-8")
         for line in text.splitlines():
             stripped = line.strip()
             if "uv run --frozen" in stripped and not stripped.startswith("#"):

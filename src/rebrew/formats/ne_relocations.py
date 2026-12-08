@@ -18,11 +18,11 @@ from rebrew.formats.ne_loader import (
     NeHeader,
     NeParseError,
     NeSegment,
-    u16,
     parse_entry_table,
     parse_imports,
     parse_segments,
     read_ne_header,
+    u16,
 )
 
 SEGMENT_HAS_RELOCATIONS = 0x0100
