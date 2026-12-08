@@ -122,7 +122,9 @@ def find_orphans(
     from rebrew.metadata.functions import load_metadata
 
     live: set[tuple[str, int]] = set()
-    for entry in scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=scanned):
+    for entry in scan_reversed_dir(
+        cfg.reversed_dir, cfg=cfg, inventory_only=True, scanned=scanned, similarity=False
+    ):
         module = getattr(entry, "module", "") or ""
         va = getattr(entry, "va", None)
         if module and va is not None:

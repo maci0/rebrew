@@ -1982,7 +1982,7 @@ def decomp_dev_report(
             cfg,
             sources,
             metadata_root,
-            load_metadata(metadata_root, deepcopy=False),
+            load_metadata(metadata_root, deepcopy=False, slim=True),
         )
         trusted.bind(
             cfg,
@@ -1997,6 +1997,8 @@ def decomp_dev_report(
             target=target_module_name,
             metadata_dir=cfg.metadata_dir,
             project_root=getattr(cfg, "root", None),
+            inventory_only=True,
+            include_evidence=False,
         )
     annos_by_file: list[tuple[str, list[Any]]] = []
     for path, annos in bound:

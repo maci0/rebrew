@@ -1031,8 +1031,10 @@ def merge_claimed(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
     :func:`unclaimed` can bisect to the first overlapping claim instead of
     walking every earlier function in the section.
     """
+    import sys
+
     n = len(claimed)
-    if n >= 4096:
+    if n >= 4096 and ("numpy" in sys.modules or n >= 100_000):
         try:
             import itertools
 

@@ -28,7 +28,6 @@ lazy from rebrew.metadata.bindings import (
     iter_source_bindings,
     library_bindings_for_file,
     min_valid_va_for,
-    read_source_bindings,
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, source_exts
 lazy from rebrew.utils import (
@@ -450,8 +449,10 @@ def _clip_to_next_start(funcs: list[FunctionEntry], annotated: Iterable[int]) ->
     annotation.  Summing such sizes counted the neighbour's bytes twice, and
     an unmatched neighbour as matched.
     """
+    import sys
+
     starts = sorted({f.va for f in funcs}.union(annotated))
-    if len(funcs) >= 4096:
+    if len(funcs) >= 4096 and ("numpy" in sys.modules or len(funcs) >= 100_000):
         from rebrew.utils import clip_spans_batch
 
         clipped = clip_spans_batch(starts, [f.va for f in funcs], [max(f.size, 0) for f in funcs])
@@ -598,48 +599,45 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
     target = target_module(cfg)
     # Load once read-only. Otherwise read_source_bindings and library_bindings_for_file
     # fingerprint the same store per source and library header.
-    from rebrew.metadata.bindings import binding_conflicts
-    from rebrew.metadata.data import load_data_metadata
+    from rebrew.metadata.bindings import iter_source_bindings
     from rebrew.metadata.functions import load_metadata
+    from rebrew.source.discovery import scan_files
 
     function_entries = (
         load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir else None
     )
-    data_entries = load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir else None
-    for cfile in iter_sources(src_path, cfg):
+    floor = min_valid_va_for(cfg)
+    tree = scan_files(src_path) if src_path.exists() else []
+    project_root = getattr(cfg, "root", None)
+    for cfile, entries in iter_source_bindings(
+        iter_sources(src_path, cfg, scanned=tree),
+        target=target,
+        metadata_dir=metadata_dir,
+        project_root=project_root,
+        inventory_only=True,
+        function_entries=function_entries,
+        include_evidence=False,
+    ):
         rel_name = rel_display_path(cfile, src_path)
-        with binding_conflicts() as skipped:
-            entries = read_source_bindings(
-                cfile,
-                target_name=target,
-                metadata_dir=metadata_dir,
-                project_root=getattr(cfg, "root", None),
-                function_entries=function_entries,
-                data_entries=data_entries,
-            )
-        # A record whose source names another function is skipped by the read, but its
-        # address stays covered: nothing may generate or identify a second function there.
-        for module, va in skipped:
-            if module == target and va >= min_valid_va_for(cfg):
-                existing[va] = rel_name
         for entry in entries:
             if entry.is_data:
                 continue
-            if entry.va < min_valid_va_for(cfg):
+            if entry.va < floor:
                 continue
             existing[entry.va] = rel_name
 
     # Scan library_*.h files for identified CRT/zlib functions (plus the
     # project's shared root when cfg says this directory is the target tree).
-    for hfile in iter_library_headers(src_path, cfg):
+    for hfile in iter_library_headers(src_path, cfg, scanned=tree):
         lib_entries = library_bindings_for_file(
             hfile,
             metadata_dir=metadata_dir,
             function_entries=function_entries,
-            project_root=getattr(cfg, "root", None),
+            inventory_only=True,
+            project_root=project_root,
         )
         for entry in lib_entries:
-            if entry.va < min_valid_va_for(cfg):
+            if entry.va < floor:
                 continue
             existing[entry.va] = hfile.name
 
@@ -649,8 +647,9 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
     if cfg is not None:
         from rebrew.function_providers import compiled_source_annotations
 
-        floor = min_valid_va_for(cfg)
-        for entry in compiled_source_annotations(cfg):
+        for entry in compiled_source_annotations(
+            cfg, metadata=function_entries, include_evidence=False, skip_vas=existing
+        ):
             if entry.va < floor:
                 continue
             existing[entry.va] = entry.filepath

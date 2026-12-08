@@ -316,6 +316,12 @@ def build_graph(
 
         function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
 
+    from rebrew.source.discovery import scan_files
+    from rebrew.utils import posix_child, resolved_path
+
+    if scanned is None:
+        scanned = scan_files(reversed_dir)
+    reversed_root_str = str(resolved_path(reversed_dir))
     sources = iter_sources(reversed_dir, cfg, scanned=scanned)
     for cfile, annos in iter_source_bindings(
         sources,
@@ -329,7 +335,9 @@ def build_graph(
         fn_annos = [entry for entry in annos if not entry.is_data]
         if not fn_annos:
             continue
-        rel_name = rel_display_path(cfile, reversed_dir)
+        rel_name = posix_child(str(cfile), reversed_root_str) or rel_display_path(
+            cfile, reversed_dir
+        )
         try:
             text = read_source_text(cfile)[0]
         except OSError as exc:
