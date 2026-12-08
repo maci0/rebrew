@@ -568,6 +568,10 @@ def _find_elf_import_stub_slots(
         elif arch.startswith("mips"):
             stubs.update(_disasm_mips_plt_stubs(binary_path, info, blob, sec.va, valid_slots))
 
+    mapped_slots = set(stubs.values())
+    if valid_slots.issubset(mapped_slots):
+        return stubs
+
     import lief
 
     try:
@@ -585,8 +589,6 @@ def _find_elf_import_stub_slots(
     ]
     if not pltgot:
         return stubs
-
-    mapped_slots = set(stubs.values())
     if ".plt.sec" in info.sections:
         sec = info.sections[".plt.sec"]
         if sec.file_offset >= 0 and sec.raw_size >= len(pltgot) * 16:

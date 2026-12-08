@@ -651,13 +651,20 @@ def scan_references(
     that slot (:class:`_RegisterImportCalls` names the rule and its limits).
     """
     names = section_names if section_names is not None else _default_scan_sections(info)
-    md = capstone_for(info)
     starts, ends = _merged_ranges(info)
-    screen = _screens_operands(info, starts)
-    md_lite = capstone_for(info, detail=False) if screen else None
     slots: frozenset[int] = frozenset()
     if info.format == "pe" and info.arch == "x86_32":
-        slots = iat_slot_vas(info.path)
+        all_slots = iat_slot_vas(info.path)
+        if target_va is None or target_va in all_slots:
+            slots = all_slots
+    if target_va is not None and not slots and not _inside_ranges(starts, ends, target_va):
+        return []
+    md = capstone_for(info)
+    screen = _screens_operands(info, starts)
+    md_lite = capstone_for(info, detail=False) if screen else None
+    target_hex = (
+        f"0x{target_va:x}" if (target_va is not None and not slots and md_lite is not None) else ""
+    )
     xrefs: list[Xref] = []
     for name in names:
         rng = section_range(info, name)
@@ -674,26 +681,45 @@ def scan_references(
             # without detail=True CsInsn allocation; only candidates decode
             # full operand details.
             raw_view = memoryview(raw)
-            for address, insn_size, mnemonic, op_str in md_lite.disasm_lite(
-                raw_view[start:], va + start
-            ):
-                if mnemonic != "db" and _prints_image_address(op_str, starts, ends):
-                    off = address - va
-                    insn = next(md.disasm(raw_view[off : off + insn_size], address, count=1), None)
-                    if insn is None:
-                        if held is not None:
-                            held.observe_lite(address, mnemonic, op_str)
-                        continue
-                    refs = _classify_insn(info, insn, include_indexed=include_indexed)
-                    if held is not None:
-                        held.observe(insn, mnemonic, refs, True)
-                    for kind, from_va, to_va in refs:
-                        if target_va is not None and to_va != target_va:
+            if target_hex:
+                for address, insn_size, mnemonic, op_str in md_lite.disasm_lite(
+                    raw_view[start:], va + start
+                ):
+                    if mnemonic != "db" and target_hex in op_str:
+                        off = address - va
+                        insn = next(
+                            md.disasm(raw_view[off : off + insn_size], address, count=1), None
+                        )
+                        if insn is None:
                             continue
-                        if _inside_ranges(starts, ends, to_va):
-                            xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
-                elif held is not None:
-                    held.observe_lite(address, mnemonic, op_str)
+                        for kind, from_va, to_va in _classify_insn(
+                            info, insn, include_indexed=include_indexed
+                        ):
+                            if to_va == target_va:
+                                xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
+            else:
+                for address, insn_size, mnemonic, op_str in md_lite.disasm_lite(
+                    raw_view[start:], va + start
+                ):
+                    if mnemonic != "db" and _prints_image_address(op_str, starts, ends):
+                        off = address - va
+                        insn = next(
+                            md.disasm(raw_view[off : off + insn_size], address, count=1), None
+                        )
+                        if insn is None:
+                            if held is not None:
+                                held.observe_lite(address, mnemonic, op_str)
+                            continue
+                        refs = _classify_insn(info, insn, include_indexed=include_indexed)
+                        if held is not None:
+                            held.observe(insn, mnemonic, refs, True)
+                        for kind, from_va, to_va in refs:
+                            if target_va is not None and to_va != target_va:
+                                continue
+                            if _inside_ranges(starts, ends, to_va):
+                                xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
+                    elif held is not None:
+                        held.observe_lite(address, mnemonic, op_str)
         else:
             for insn in md.disasm(raw[start:], va + start):
                 mnemonic = insn.mnemonic
@@ -757,10 +783,24 @@ def data_references(
     starts, ends = _merged_ranges(info)
     screen = _screens_operands(info, starts)
     out: list[Xref] = []
+    if screen:
+        md_lite = capstone_for(info, detail=False)
+        raw_view = memoryview(raw)
+        for address, insn_size, mnemonic, op_str in md_lite.disasm_lite(
+            raw_view[start:], va + start
+        ):
+            if mnemonic == "db" or not _prints_image_address(op_str, starts, ends):
+                continue
+            off = address - va
+            insn = next(md.disasm(raw_view[off : off + insn_size], address, count=1), None)
+            if insn is None:
+                continue
+            for kind, from_va, to_va in _classify_insn(info, insn, include_indexed=include_indexed):
+                if _inside_ranges(starts, ends, to_va):
+                    out.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
+        return out
     for insn in md.disasm(raw[start:], va + start):
         if insn.mnemonic == "db":  # skipdata placeholder
-            continue
-        if screen and not _prints_image_address(insn.op_str, starts, ends):
             continue
         for kind, from_va, to_va in _classify_insn(info, insn, include_indexed=include_indexed):
             if _inside_ranges(starts, ends, to_va):

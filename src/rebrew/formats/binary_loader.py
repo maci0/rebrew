@@ -1288,6 +1288,46 @@ def capstone_handle(
     return md
 
 
+#: x86 conditional-jump mnemonics (CS_GRP_JUMP excluding unconditional jmp/ljmp).
+_X86_COND_JUMPS = frozenset(
+    {
+        "ja",
+        "jae",
+        "jb",
+        "jbe",
+        "jc",
+        "jcxz",
+        "je",
+        "jecxz",
+        "jg",
+        "jge",
+        "jl",
+        "jle",
+        "jna",
+        "jnae",
+        "jnb",
+        "jnbe",
+        "jnc",
+        "jne",
+        "jng",
+        "jnge",
+        "jnl",
+        "jnle",
+        "jno",
+        "jnp",
+        "jns",
+        "jnz",
+        "jo",
+        "jp",
+        "jpe",
+        "jpo",
+        "jrcxz",
+        "js",
+        "jz",
+    }
+)
+
+
 def function_extent_from_bytes(
     info: BinaryInfo,
     data: bytes,
@@ -1305,16 +1345,15 @@ def function_extent_from_bytes(
     """
     import capstone
 
-    def _disassembler(cs_arch: int, cs_mode: int) -> capstone.Cs:
-        return capstone_handle(cs_arch, cs_mode, detail=(cs_arch == capstone.CS_ARCH_X86))
-
-    # The disassembler arch/mode
-    # comes from the shared arch/endianness table; the function-end
-    # terminators follow the arch.  Unconditional-jump mnemonics are treated
-    # as tail calls (like x86 `jmp`); conditional branches (x86 `j*`, MIPS
-    # `b*`, PPC `bc*`, ARM `b<c>`, SH `bt/bf/bra`) continue the walk.
     arch = getattr(info, "arch", "") or ""
     cs_arch, mode = capstone_config_for(info)
+    total_len = len(data)
+    if total_len == 0:
+        return None
+    is_x86 = cs_arch == capstone.CS_ARCH_X86
+    is_fixed_width = arch.startswith(("mips", "ppc")) or arch in ("arm32", "arm64", "sh2")
+    fixed_step = 2 if arch == "sh2" else 4
+    mv = memoryview(data)
 
     def _walk(
         md: capstone.Cs,
@@ -1322,48 +1361,74 @@ def function_extent_from_bytes(
         jmps: set[str],
         delay_slot: int = 0,
     ) -> int | tuple[int, str] | None:
-        offset = 0
         forward_target = va
-        for insn in md.disasm(data, va):
-            mnem = insn.mnemonic
-            if (
-                cs_arch == capstone.CS_ARCH_X86
-                and mnem not in jmps
-                and insn.group(capstone.CS_GRP_JUMP)
-                and insn.operands
-                and insn.operands[0].type == capstone.x86.X86_OP_IMM
+        pos = 0
+        # Progressive chunking: a 64 KiB max_size buffer otherwise disassembles
+        # ~20k instructions up front in C just to find a 40-byte function's ret.
+        for chunk_limit in (256, 1024, 4096, total_len):
+            chunk_end = min(chunk_limit, total_len)
+            if pos >= chunk_end:
+                continue
+            is_final = chunk_end >= total_len
+            next_pos = pos
+            stopped_at_boundary = False
+            for insn_addr_raw, insn_size_raw, mnem, op_str in md.disasm_lite(
+                mv[pos:chunk_end], va + pos
             ):
-                target = insn.operands[0].imm
-                if target >= va + len(data):
+                insn_addr = int(insn_addr_raw)
+                insn_size = int(insn_size_raw)
+                offset = insn_addr - va
+                if not is_final and not is_fixed_width and offset + 15 > chunk_end:
+                    next_pos = offset
+                    stopped_at_boundary = True
+                    break
+                if is_x86 and mnem not in jmps:
+                    base_mnem = mnem.rsplit(" ", 1)[-1] if " " in mnem else mnem
+                    if base_mnem in _X86_COND_JUMPS:
+                        try:
+                            target = int(op_str, 0)
+                        except ValueError:
+                            target = None
+                        if target is not None:
+                            if target >= va + total_len:
+                                return None
+                            forward_target = max(forward_target, target)
+                is_return = mnem in rets
+                if arch == "arm32":
+                    is_return = (mnem == "bx" and op_str == "lr") or (
+                        mnem == "pop" and "pc" in op_str
+                    )
+                if is_return and insn_addr >= forward_target:
+                    # Delayed terminators keep the following instruction,
+                    # which can restore the stack or finish computing a result.
+                    extent = offset + insn_size + delay_slot
+                    if extent > total_len:
+                        return None
+                    return (extent, "ret") if with_kind else extent
+                if mnem == "int3" and insn_addr >= forward_target:
+                    extent = offset + insn_size
+                    return (extent, "padding") if with_kind else extent
+                if mnem in jmps:
+                    # Unconditional jump: tail call / thunk terminator (a backward
+                    # loop jump underestimates the extent — callers refuse, which is
+                    # the safe direction).
+                    extent = offset + insn_size + delay_slot
+                    if extent > total_len:
+                        return None
+                    return (extent, "jmp") if with_kind else extent
+                if mnem in ("ud2", "hlt"):
+                    extent = offset + insn_size
+                    return (extent, "ud2") if with_kind else extent
+                next_pos = offset + insn_size
+            if is_final:
+                return None
+            if not stopped_at_boundary:
+                if is_fixed_width:
+                    if chunk_end - next_pos >= fixed_step:
+                        return None
+                elif next_pos + 15 <= chunk_end:
                     return None
-                forward_target = max(forward_target, target)
-            is_return = mnem in rets
-            if arch == "arm32":
-                is_return = (mnem == "bx" and insn.op_str == "lr") or (
-                    mnem == "pop" and "pc" in insn.op_str
-                )
-            if is_return and insn.address >= forward_target:
-                # Delayed terminators keep the following instruction,
-                # which can restore the stack or finish computing a result.
-                extent = offset + insn.size + delay_slot
-                if extent > len(data):
-                    return None
-                return (extent, "ret") if with_kind else extent
-            if mnem == "int3" and insn.address >= forward_target:
-                extent = offset + insn.size
-                return (extent, "padding") if with_kind else extent
-            if mnem in jmps:
-                # Unconditional jump: tail call / thunk terminator (a backward
-                # loop jump underestimates the extent — callers refuse, which is
-                # the safe direction).
-                extent = offset + insn.size + delay_slot
-                if extent > len(data):
-                    return None
-                return (extent, "jmp") if with_kind else extent
-            if mnem in ("ud2", "hlt"):
-                extent = offset + insn.size
-                return (extent, "ud2") if with_kind else extent
-            offset += insn.size
+            pos = next_pos
         return None
 
     if arch in ("mips32", "mips64"):
@@ -1382,32 +1447,27 @@ def function_extent_from_bytes(
             ),
         ]
         for cs_mode in modes:
-            md = _disassembler(capstone.CS_ARCH_MIPS, cs_mode)
-            md.skipdata = False
+            md = capstone_handle(capstone.CS_ARCH_MIPS, cs_mode, detail=False, skipdata=False)
             result = _walk(md, rets, jmps, delay_slot=4)
             if result is not None:
                 return result
         return None
 
     if arch in ("ppc32", "ppc64"):
-        md = _disassembler(cs_arch, mode)
-        md.skipdata = True
+        md = capstone_handle(cs_arch, mode, detail=False, skipdata=True)
         return _walk(md, {"blr"}, {"b", "bctr"})
 
     if arch == "arm32":
-        md = _disassembler(cs_arch, mode)
-        md.skipdata = False
+        md = capstone_handle(cs_arch, mode, detail=False, skipdata=False)
         return _walk(md, {"bx"}, {"b", "bx"})
 
     if arch == "sh2":
-        md = _disassembler(cs_arch, mode)
-        md.skipdata = False
+        md = capstone_handle(cs_arch, mode, detail=False, skipdata=False)
         return _walk(md, {"rts"}, {"bra", "jmp"}, delay_slot=2)
 
     # x86_16/x86_32/x86_64 (and unknown arches — default to the historical
     # x86 walker).
-    md = _disassembler(cs_arch, mode)
-    md.skipdata = False
+    md = capstone_handle(cs_arch, mode, detail=False, skipdata=False)
     return _walk(md, {"ret", "retf", "iret", "iretd"}, {"jmp"})
 
 

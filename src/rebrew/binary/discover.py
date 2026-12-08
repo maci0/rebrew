@@ -57,7 +57,6 @@ lazy from rebrew.binary.analysis import (
     direct_call_target,
     is_function_opener,
     is_x86_padding_bytes,
-    iter_instruction_stream,
     iter_instructions,
     x86_multibyte_nop_len,
 )
@@ -554,14 +553,29 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     va_base = text.va
 
     arch = getattr(info, "arch", "") or ""
+    from rebrew.binary.analysis import (
+        capstone_for,
+    )
+    from rebrew.binary.analysis import (
+        iter_instructions as _real_iter_instructions,
+    )
+
+    use_lite = iter_instructions is _real_iter_instructions
+    text_end = text.va + text.size
     if arch and not arch.startswith("x86"):
         # Minimal non-x86 sweep: .text base + direct call targets.
         nstarts: set[int] = {va_base}
-        text_end = text.va + text.size
-        for insn in iter_instructions(info, text.va, text.size):
-            target = _call_target_in_text(insn, text.va, text_end)
-            if target is not None:
-                nstarts.add(target)
+        if use_lite:
+            md_lite = capstone_for(info, detail=False)
+            for _addr, _size, mnem, op_str in md_lite.disasm_lite(raw, text.va):
+                target = direct_call_target(mnem, op_str)
+                if target is not None and text.va <= target < text_end:
+                    nstarts.add(target)
+        else:
+            for insn in iter_instructions(info, text.va, text.size):
+                target = _call_target_in_text(insn, text.va, text_end)
+                if target is not None:
+                    nstarts.add(target)
         return [(va, 0, f"fcn.{va:08x}") for va in sorted(nstarts)]
 
     starts: set[int] = set()
@@ -594,18 +608,18 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     for m in _PROLOGUE_RE.finditer(raw):
         starts.add(va_base + m.start())
     # Direct-call targets (e8 rel32) via capstone
-    from rebrew.binary.analysis import iter_instructions as _real_iter_instructions
-
-    stream_fn = (
-        iter_instruction_stream
-        if iter_instructions is _real_iter_instructions
-        else iter_instructions
-    )
-    text_end = text.va + text.size
-    for insn in stream_fn(info, text.va, text.size):
-        target = _call_target_in_text(insn, text.va, text_end)
-        if target is not None:
-            starts.add(target)
+    if use_lite:
+        md_lite = capstone_for(info, detail=False)
+        for _addr, _size, mnem, op_str in md_lite.disasm_lite(raw, text.va):
+            if mnem == "call":
+                target = direct_call_target(mnem, op_str)
+                if target is not None and text.va <= target < text_end:
+                    starts.add(target)
+    else:
+        for insn in iter_instructions(info, text.va, text.size):
+            target = _call_target_in_text(insn, text.va, text_end)
+            if target is not None:
+                starts.add(target)
 
     funcs: list[tuple[int, int, str]] = [(va, 0, f"fcn.{va:08x}") for va in sorted(starts)]
     return funcs
@@ -706,13 +720,29 @@ def _code_limit(info: Any, va: int) -> int | None:
     import directory follows its last import thunk inside ``.text``),
     whichever comes first.  None when no section holds *va*.
     """
-    for section in getattr(info, "sections", {}).values():
+    from rebrew.formats.binary_model import section_at_va
+
+    sections = getattr(info, "sections", None)
+    if not sections:
+        return None
+    section = section_at_va(info, va)
+    if section is not None:
         sizes = [size for size in (section.size, section.raw_size) if size > 0]
         end: int = section.va + min(sizes) if sizes else section.va
         if section.va <= va < end:
-            starts: list[int] = [
-                d.va for d in getattr(info, "data_directories", ()) if va < d.va < end
-            ]
+            dirs = getattr(info, "data_directories", ())
+            if not dirs:
+                return end
+            starts: list[int] = [d.va for d in dirs if va < d.va < end]
+            return min([end, *starts])
+    for section in sections.values():
+        sizes = [size for size in (section.size, section.raw_size) if size > 0]
+        end = section.va + min(sizes) if sizes else section.va
+        if section.va <= va < end:
+            dirs = getattr(info, "data_directories", ())
+            if not dirs:
+                return end
+            starts = [d.va for d in dirs if va < d.va < end]
             return min([end, *starts])
     return None
 
@@ -760,13 +790,16 @@ def _validate_and_refine(
     # After an interior candidate is dropped, the decode of funcs[i] resumes where it stopped (at
     # that candidate, with no ret before it) instead of starting over: a run of call targets cost
     # one decode per dropped candidate from the function's start.  ``(decoded_end, last mnemonic)``.
-    from rebrew.binary.analysis import iter_instructions as _real_iter_instructions
-
-    stream_fn = (
-        iter_instruction_stream
-        if iter_instructions is _real_iter_instructions
-        else iter_instructions
+    from rebrew.binary.analysis import (
+        capstone_for,
+        extract_bytes,
     )
+    from rebrew.binary.analysis import (
+        iter_instructions as _real_iter_instructions,
+    )
+
+    use_lite = iter_instructions is _real_iter_instructions
+    md_lite = capstone_for(info, detail=False) if use_lite else None
     resume: tuple[int, str] | None = None
     # Reversed stack: pop() = current, pending[-1] = next; dropping or inserting
     # the next candidate is O(1) instead of O(N) list shifting.
@@ -797,17 +830,36 @@ def _validate_and_refine(
         decoded_end, last_mnemonic = resume if resume is not None else (va, "")
         resume = None
         try:
-            for insn in stream_fn(info, decoded_end, max(0, window - (decoded_end - va))):
-                last_mnemonic = insn.mnemonic
-                decoded_end = insn.va + insn.size
-                if not insn.mnemonic.startswith("ret"):
-                    continue
-                if ret_end is None:
-                    ret_end = insn.va + insn.size - va
-                boundary_start = _function_start(info, insn.va + insn.size)
-                if boundary_start is not None:
-                    boundary_end = insn.va + insn.size - va
-                    break
+            rem = max(0, window - (decoded_end - va))
+            if md_lite is not None:
+                if rem > 0:
+                    raw_win = extract_bytes(info, decoded_end, rem)
+                    if raw_win:
+                        for insn_addr, insn_size, mnem, _op_str in md_lite.disasm_lite(
+                            raw_win, decoded_end
+                        ):
+                            last_mnemonic = mnem
+                            decoded_end = insn_addr + insn_size
+                            if not mnem.startswith("ret"):
+                                continue
+                            if ret_end is None:
+                                ret_end = decoded_end - va
+                            boundary_start = _function_start(info, decoded_end)
+                            if boundary_start is not None:
+                                boundary_end = decoded_end - va
+                                break
+            else:
+                for insn in iter_instructions(info, decoded_end, rem):
+                    last_mnemonic = insn.mnemonic
+                    decoded_end = insn.va + insn.size
+                    if not insn.mnemonic.startswith("ret"):
+                        continue
+                    if ret_end is None:
+                        ret_end = insn.va + insn.size - va
+                    boundary_start = _function_start(info, insn.va + insn.size)
+                    if boundary_start is not None:
+                        boundary_end = insn.va + insn.size - va
+                        break
         except Exception:
             # Disassembly failure at this candidate: ret_end stays None, so the
             # size falls back to the raw gap. Log it — a mis-sized function in
