@@ -1306,8 +1306,22 @@ def _shared_recompile_client(timeout: float) -> Any:
             victim = _recompile_clients.pop(next(iter(_recompile_clients)))
             if _recompile_inflight.get(id(victim), 0) > 0:
                 _recompile_retired.append(victim)
+                # Soft cap, like the service gates: a retired client still
+                # held by an in-flight compile is never closed under its
+                # holder (``_recompile_release`` closes it instead); only
+                # an unheld overflow entry is dropped here.
                 while len(_recompile_retired) > _RECOMPILE_RETIRED_MAX:
-                    overflow = _recompile_retired.pop(0)
+                    overflow = next(
+                        (
+                            entry
+                            for entry in _recompile_retired
+                            if _recompile_inflight.get(id(entry), 0) <= 0
+                        ),
+                        None,
+                    )
+                    if overflow is None:
+                        break
+                    _recompile_retired.remove(overflow)
                     _recompile_inflight.pop(id(overflow), None)
                     overflow.close()
             else:
@@ -1322,8 +1336,8 @@ def _shared_recompile_client(timeout: float) -> Any:
 def _recompile_release(client: Any) -> None:
     """Drop one hold; close *client* if eviction already retired it.
 
-    A client the retired cap already closed under its holders is no longer
-    in either registry; releasing it is a no-op, not a second close."""
+    A client no longer in either registry (closed at the atexit sweep)
+    releases as a no-op, not a second close."""
     with _recompile_client_lock:
         key = id(client)
         held = _recompile_inflight.get(key)

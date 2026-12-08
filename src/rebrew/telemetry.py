@@ -308,7 +308,16 @@ class _Exporter:
                 # Blocking put: a full queue at shutdown would silently drop the
                 # drain batch's sentinel and leave the thread parked on get(),
                 # so join() below would time out while the thread was still alive.
-                self._queue.put(None)
+                # Bounded slices while the thread lives: an unbounded put
+                # hangs close() forever if the thread already died (an
+                # unhandled BaseException in _run/_post) with a full queue,
+                # because no consumer will ever free a slot.
+                while self._thread.is_alive():
+                    try:
+                        self._queue.put(None, timeout=0.5)
+                        break
+                    except queue.Full:
+                        continue
             self._thread.join(SHUTDOWN_SECONDS)
             with self._client_lock:
                 client = getattr(self, "_client", None)
