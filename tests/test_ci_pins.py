@@ -4501,8 +4501,8 @@ class TestRequireExtras:
                 result.stdout + result.stderr
             )
             assert f"{level}: no " in result.stdout
-            assert "so the 'prove' extra" in result.stdout
-            assert "and the 'similarity' group cannot be checked." in result.stdout
+            assert "so the 'prove' and 'binsync'" in result.stdout
+            assert "extras and 'similarity' group cannot be checked." in result.stdout
             assert "uv sync --locked --all-extras --group similarity" in result.stdout
             assert "python3" not in result.stdout
             assert not calls.exists()
@@ -4563,11 +4563,26 @@ class TestRequireExtras:
 
         def find_spec(name: str) -> object | None:
             probed.append(name)
-            return object() if name in {"angr", "rapidfuzz", "resembl"} else None
+            return object() if name in {"angr", "declib", "rapidfuzz", "resembl"} else None
 
         monkeypatch.setattr("importlib.util.find_spec", find_spec)
         assert require_extras.main() == 0
-        assert probed == ["angr", "rapidfuzz", "resembl"]
+        assert probed == ["angr", "declib", "rapidfuzz", "resembl"]
+
+    def test_binsync_group_is_named_when_its_the_only_gap(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A venv with prove + similarity but no declib used to pass this
+        # probe, so the declib-gated binsync files collected zero tests
+        # and `make test` stayed green on a suite CI does not run.
+        monkeypatch.setattr(require_extras, "_venv_dir", lambda: tmp_path)
+        monkeypatch.setattr(
+            require_extras, "_satisfied", lambda modules: "declib" not in modules
+        )
+        assert require_extras.main([str(tmp_path / "resembl"), "--context=test"]) == 1
+        out = capsys.readouterr().out
+        assert "'binsync' extra (declib)" in out
+        assert "binsync tests skip" in out
 
     def test_probe_resolves_without_importing(self) -> None:
         """find_spec, not import: mypy only needs the package to resolve, and
@@ -4589,8 +4604,8 @@ class TestRequireExtras:
         assert block.count("uv run --frozen --no-sync python tools/require_extras.py") == 3
         assert "python3 tools/require_extras.py" not in block, block
         assert "command -v python3" not in block, block
-        assert block.count("ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra") == 2
-        assert "WARNING: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra" in block
-        assert block.count("and the 'similarity' group cannot be checked.") == 3
+        assert block.count("ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'") == 2
+        assert "WARNING: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'" in block
+        assert block.count("extras and 'similarity' group cannot be checked.") == 3
         assert block.count("uv sync --locked --all-extras --group similarity") == 3
         assert block.count("exit 1") == 2

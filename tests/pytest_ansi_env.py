@@ -214,6 +214,7 @@ def _refuse_lief_bytes() -> None:
 #: Missing-extra groups by the module a gated test probes for.
 _MISSING_GROUPS: tuple[tuple[str, str, str], ...] = (
     ("angr", "'prove' extra (angr)", "SKIPPED-prove: prove tests not run"),
+    ("declib", "'binsync' extra (declib)", "SKIPPED-binsync: binsync tests not run"),
     ("resembl", "'similarity' group (resembl)", "SKIPPED-similarity: similarity tests not run"),
     ("declib", "'binsync' extra (declib)", "SKIPPED-binsync: binsync tests not run"),
 )
@@ -304,6 +305,18 @@ _GATED_FILES: dict[str, frozenset[str]] = {
             "test_near_diag_cli",
             "test_switch",
             "test_decompiler",
+        }
+    ),
+    "declib": frozenset(
+        {
+            "test_binsync_cli",
+            "test_binsync_diff",
+            "test_binsync_export",
+            "test_binsync_import",
+            "test_binsync_overlay",
+            "test_binsync_reconcile",
+            "test_binsync_roundtrip",
+            "test_property_binsync_serial",
         }
     ),
     "resembl": frozenset({"test_scoring", "test_verify_extended"}),

@@ -43,7 +43,9 @@ class _Group(NamedTuple):
 
 
 # Checked in order: the `prove` extra first, so a venv missing both is told
-# about the larger dependency tree first.
+# about the larger dependency tree first. The `binsync` extra is last: its
+# tests gate whole files on declib (``pytest.importorskip``), so without it
+# they collect nothing and the suite stays green.
 _GROUPS: tuple[_Group, ...] = (
     _Group(
         # angr 10 bundles Claripy; probing its dotted name would import angr.
@@ -55,6 +57,21 @@ _GROUPS: tuple[_Group, ...] = (
             ),
             "test": (
                 "the prove tests skip without it, so a green run here is not the"
+                " coverage CI's test job runs (CI syncs --all-extras)"
+            ),
+        },
+        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run.",
+    ),
+    _Group(
+        modules=("declib",),
+        label="'binsync' extra (declib)",
+        why={
+            "mypy": (
+                "mypy permits its absence, but CI's lint job syncs --all-extras,"
+                " which installs it"
+            ),
+            "test": (
+                "the binsync tests skip without it, so a green run here is not the"
                 " coverage CI's test job runs (CI syncs --all-extras)"
             ),
         },
@@ -141,7 +158,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     venv = _venv_dir()
     if not venv.is_dir():
         print(f"{level}: {venv} does not exist, so no optional group is installed.")
-        print("CI installs the 'prove' extra and the 'similarity' group for lint and tests.")
+        print(
+            "CI installs the 'prove' and 'binsync' extras and the 'similarity'"
+            " group for lint and tests."
+        )
         if sibling_missing:
             print(clone_hint)
         print(_GROUPS[0].fix)

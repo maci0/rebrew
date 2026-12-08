@@ -195,6 +195,16 @@ class TestMissingExtrasWarning:
         out = capsys.readouterr().out
         assert "SKIPPED-similarity:" in out
         assert "SKIPPED-prove:" not in out
+        # declib gates whole binsync files the same way: name it, or a
+        # venv without the binsync extra reads as a full green run.
+        monkeypatch.setattr(
+            "pytest_ansi_env._missing_extras",
+            lambda: [("declib", "'binsync' extra (declib)")],
+        )
+        _warn_missing_test_extras(self._config(["tests/test_binsync_roundtrip.py"]))
+        out = capsys.readouterr().out
+        assert "SKIPPED-binsync:" in out
+        assert "SKIPPED-prove:" not in out
 
     def test_binsync_file_names_declib_skip(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

@@ -699,8 +699,8 @@ ensure-extras: ensure-uv
 	    SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	    uv run --frozen --no-sync python tools/require_extras.py --context=mypy $(RESEMBL_DIR); \
 	else \
-	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra"; \
-	  echo "and the 'similarity' group cannot be checked."; \
+	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"; \
+	  echo "extras and 'similarity' group cannot be checked."; \
 	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run."; \
 	  exit 1; \
 	fi
@@ -717,8 +717,8 @@ ensure-test-extras: ensure-uv
 	    SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	    uv run --frozen --no-sync python tools/require_extras.py --context=test $(RESEMBL_DIR); \
 	else \
-	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra"; \
-	  echo "and the 'similarity' group cannot be checked."; \
+	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"; \
+	  echo "extras and 'similarity' group cannot be checked."; \
 	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run."; \
 	  exit 1; \
 	fi
@@ -732,8 +732,8 @@ warn-test-extras: ensure-uv
 	    SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	    uv run --frozen --no-sync python tools/require_extras.py --context=test --soft $(RESEMBL_DIR); \
 	else \
-	  echo "WARNING: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra"; \
-	  echo "and the 'similarity' group cannot be checked."; \
+	  echo "WARNING: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"; \
+	  echo "extras and 'similarity' group cannot be checked."; \
 	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run."; \
 	fi
 
