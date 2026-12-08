@@ -291,11 +291,19 @@ class TestBinsyncExportComments:
             for p in sorted(outdir.rglob("*.toml"))
             if p.name != "manifest.toml"
         )
+        # Non-vacuity: the scan below is meaningful only if the export
+        # actually carries this function's fields (an empty export_dir
+        # would satisfy every ``not in`` below).
+        assert doc["name"] == "f"
+        assert doc["addr"] == 0x10010000
         assert "[rebrew" not in exported
         assert "STATUS=" not in exported
         assert "CFLAGS=" not in exported
         comments = doc.get("comments")
-        assert comments is None or not any("[rebrew" in str(v) for v in comments.values())
+        # The exported function carries no BinSync comments in this
+        # scenario; pin that instead of a disjunction that also passes if
+        # comments exist but happen to avoid the marker.
+        assert comments is None
 
     def test_note_written_at_va_plus_one(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -562,14 +562,20 @@ class TestMutationSuggestions:
                 assert op in defined, f"{op} (for {category}) not in ALL_MUTATIONS"
 
     def test_analyze_returns_mutations(self) -> None:
-        from rebrew.compare.near_analysis import analyze
+        from rebrew.compare.near_analysis import MUTATION_SUGGESTIONS, analyze
 
         target = bytes.fromhex("55 8b ec 8b 45 08 5d c3")  # mov eax, [ebp+8]
         compiled = bytes.fromhex("55 8b ec 8b 45 0c 5d c3")  # mov eax, [ebp+0xc]
         result = analyze(target, compiled, {}, 0x401000)
         # A pair with a real delta must come back with operators to try, not
-        # an empty list whatever category it is filed under.
-        assert result["mutations"], result["verdict"]
+        # an empty list whatever category it is filed under. Pin the verdict
+        # and the exact operator set: a bare truthiness assert also passes
+        # when every category dumps its list (register ops for a structural
+        # delta send the user chasing the wrong fix).
+        assert result["verdict"] == "STRUCTURAL (100% of delta)"
+        assert result["categories"]["structural"]["bytes"] == 3
+        assert result["mutations"] == MUTATION_SUGGESTIONS["structural"]
+        assert not set(result["mutations"]) & set(MUTATION_SUGGESTIONS["register"])
 
     def test_secondary_category_adds_operators(self) -> None:
         """A structural-dominant delta with a >=15% register component must
