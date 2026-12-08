@@ -63,6 +63,7 @@ lazy from rebrew.utils import (
     CONTAINERD_SHIMS,
     EXECUTION_BACKEND_ERROR,
     atomic_write_text,
+    available_cpus,
     container_backend,
     container_runtime,
     file_lock,
@@ -679,25 +680,10 @@ def driver_main(
 
 def _default_warm_workers() -> int:
     """Warm sandbox count for an unset ``--workers``: the CPUs this process
-    may run on, not the host's.
-
-    ``os.cpu_count()`` ignores affinity (taskset/cgroup cpuset), so a pinned
-    process would mint sandboxes it can never run concurrently.  Prefer
-    ``os.process_cpu_count()`` (affinity and cgroup quota, Python 3.13+),
-    then ``sched_getaffinity``, then ``cpu_count``.
+    may run on, not the host's (see ``utils.available_cpus``). A pinned
+    process must not mint sandboxes it can never run concurrently.
     """
-    process_cpu_count = getattr(os, "process_cpu_count", None)
-    count = process_cpu_count() if process_cpu_count is not None else None
-    if count:
-        return count
-    if hasattr(os, "sched_getaffinity"):
-        try:
-            affinity = len(os.sched_getaffinity(0))
-        except OSError:
-            affinity = 0
-        if affinity:
-            return affinity
-    return os.cpu_count() or 1
+    return available_cpus()
 
 
 def warm_sessions_main(
@@ -725,19 +711,9 @@ def warm_sessions_main(
 
     if workers is None:
         # Size the default pool from the CPUs this process may run on, not
-        # every CPU on the machine: ``os.cpu_count()`` ignores affinity, so a
-        # pinned build (``taskset -c 0-1``) would still warm a full-machine
-        # set of sandboxes. An explicit ``--workers`` is honoured as given.
-        pinned = getattr(os, "process_cpu_count", None)
-        if pinned is not None:
-            workers = pinned()
-        elif hasattr(os, "sched_getaffinity"):
-            try:
-                workers = len(os.sched_getaffinity(0))
-            except OSError:
-                workers = os.cpu_count() or 1
-        else:
-            workers = os.cpu_count() or 1
+        # every CPU on the machine (``utils.available_cpus``). An explicit
+        # ``--workers`` is honoured as given.
+        workers = _default_warm_workers()
 
     try:
         rc = serve_sessions(command, workers=workers or _default_warm_workers())

@@ -27,7 +27,7 @@ groups its commonly used helpers by purpose.
   parser cannot read as a flag), ``git_text`` (checked ``git -C`` stdout, the one
   ``_git`` the source-check commands share), ``interruptible_pool``
   (leaving the pool does not wait on the queue), ``watch_files``
-- **Host environment**: ``xdg_cache_home``, ``container_runtime`` / ``DEFAULT_CONTAINER_RUNTIME`` /
+- **Host environment**: ``available_cpus``, ``xdg_cache_home``, ``container_runtime`` / ``DEFAULT_CONTAINER_RUNTIME`` /
   ``CONTAINER_RUNTIMES``, ``find_install_tool``, ``sha256_file`` / ``md5_file`` / ``files_equal``,
   ``SOURCE_CHECKOUT`` (the contributor checkout, ``None`` in an install),
   ``rel_display_path``
@@ -776,6 +776,29 @@ def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | 
             total += current_end - current_start
             current_start, current_end = start, end
     return total + (current_end - current_start)
+
+
+def available_cpus() -> int:
+    """CPUs this process may run on, not the host's.
+
+    ``os.cpu_count()`` ignores affinity (taskset/cgroup cpuset), so a
+    pinned process would spawn more threads than cores. Prefer
+    ``os.process_cpu_count()`` (affinity and quota, Python 3.13+), then
+    ``sched_getaffinity``, then ``cpu_count``. A report of 0 or ``None``
+    from any rung falls through to the next; the last rung is 1.
+    """
+    process_cpu_count = getattr(os, "process_cpu_count", None)
+    count: int | None = process_cpu_count() if process_cpu_count is not None else None
+    if count:
+        return int(count)
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            affinity = len(os.sched_getaffinity(0))
+        except OSError:
+            affinity = 0
+        if affinity:
+            return affinity
+    return os.cpu_count() or 1
 
 
 def floor_pct(part: float, whole: float, decimals: int = 1) -> float:

@@ -415,6 +415,54 @@ class TestAggregateSimilarity:
         assert r["functions_a"] == 1  # the None-signature function is dropped
         assert r["overall"] == 100.0
 
+    def test_best_matches_blocked_rows_match_score_matrix_argmax(self) -> None:
+        """``_best_matches`` blocked rows equal the ``score_matrix`` argmax.
+
+        ``aggregate_similarity`` streams row blocks through ``_best_matches``
+        (one block of scratch at a time) instead of materialising the full
+        matrix.  A row split at the block boundary (``_SCORE_BLOCK_CELLS //
+        len(b)`` rows) must still pick the same best B function and the
+        same best score, lane for lane, as ``argmax`` over the full
+        ``score_matrix`` — including ties (``argmax`` keeps the first) and
+        an empty first row (cosine 0 everywhere, count points only).  The odd row count
+        (fewer rows than bands, plus a short last batch) catches a band
+        that starts a row late.  The block count is asserted so the test
+        cannot pass by comparing the single-block path with itself.
+        """
+        import random
+
+        import numpy as np
+
+        import rebrew.binary.similarity as sim
+
+        rng = random.Random(23)
+        vocab = [f"op{i}" for i in range(16)]
+
+        def _one() -> dict:
+            return {
+                "histogram": {m: rng.randint(0, 4) for m in rng.sample(vocab, rng.randint(0, 7))},
+                "calls": rng.randint(0, 4),
+                "branches": rng.randint(0, 4),
+            }
+
+        rows, cols = 700, 400
+        sigs_a = [_one() for _ in range(rows)]
+        sigs_b = [_one() for _ in range(cols)]
+        # Ties and an empty row: duplicate the first B signature so two
+        # columns tie exactly, and empty the first A signature so its
+        # cosine lane is 0 everywhere (only count agreement remains).
+        sigs_b[1] = dict(sigs_b[0])
+        sigs_a[0] = {"histogram": {}, "calls": 0, "branches": 0}
+        per_block = max(1, sim._SCORE_BLOCK_CELLS // cols)
+        assert rows > per_block, "rows must span more than one block or the split is untested"
+
+        idx, scores = sim._best_matches(sigs_a, sigs_b)
+        full = score_matrix(sigs_a, sigs_b)
+        want_idx = np.argmax(full, axis=1)
+        want_scores = full[np.arange(rows), want_idx]
+        assert np.array_equal(idx, want_idx)
+        assert np.array_equal(scores, want_scores)
+
 
 class TestCli:
     def _patch(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]:

@@ -1720,3 +1720,35 @@ def test_report_write_pool_caps_workers_at_available_cpus(
     monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", _RecordingPool)
     report_mod.generate_report(load_config(tmp_path), tmp_path / "site")
     assert seen == [1]
+
+
+def test_available_cpus_falls_through_zero_and_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every rung of the affinity ladder falls through on 0 or ``None``.
+
+    ``utils.available_cpus`` (the single sizing source for the report
+    writer pool and the warm-sessions pool) tries
+    ``os.process_cpu_count()``, then ``os.sched_getaffinity``, then
+    ``os.cpu_count``.  A 0 from the first rung must not read as "no
+    CPUs", and a raising ``sched_getaffinity`` must not mask the host
+    count.
+    """
+    import os as _os
+
+    from rebrew.utils import available_cpus
+
+    monkeypatch.setattr(_os, "cpu_count", lambda: 16)
+    monkeypatch.setattr(_os, "process_cpu_count", lambda: 0)
+    monkeypatch.setattr(_os, "sched_getaffinity", lambda pid: {0, 1})
+    assert available_cpus() == 2
+    monkeypatch.setattr(_os, "process_cpu_count", lambda: None)
+
+    def _raising(pid: int) -> set[int]:
+        raise OSError("no affinity")
+
+    monkeypatch.setattr(_os, "sched_getaffinity", _raising)
+    assert available_cpus() == 16
+    monkeypatch.setattr(_os, "sched_getaffinity", lambda pid: set())
+    assert available_cpus() == 16
+    monkeypatch.delattr(_os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(_os, "cpu_count", lambda: None)
+    assert available_cpus() == 1

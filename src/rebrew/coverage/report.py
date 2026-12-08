@@ -86,6 +86,7 @@ lazy from rebrew.theme import FAVICON_SVG, SOCIAL_SVG, TOKENS, inline, squeeze_c
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
+    available_cpus,
     floor_pct,
     html_safe_text,
     parse_int_literal,
@@ -112,27 +113,8 @@ _TABLE_PAGE_SIZE = 250
 
 
 def _available_cpus() -> int:
-    """CPUs this process may run on, not the host's.
-
-    ``os.cpu_count()`` ignores affinity (taskset/cgroup cpuset), so a
-    pinned process would spawn more writer threads than cores.  Prefer
-    ``os.process_cpu_count()`` (affinity and quota, Python 3.13+), then
-    ``sched_getaffinity``, then ``cpu_count``.
-    """
-    import os
-
-    process_cpu_count = getattr(os, "process_cpu_count", None)
-    count = process_cpu_count() if process_cpu_count is not None else None
-    if count:
-        return count
-    if hasattr(os, "sched_getaffinity"):
-        try:
-            affinity = len(os.sched_getaffinity(0))
-        except OSError:
-            affinity = 0
-        if affinity:
-            return affinity
-    return os.cpu_count() or 1
+    """CPUs this process may run on, not the host's (see ``utils.available_cpus``)."""
+    return available_cpus()
 
 
 def _total_pages(total: int) -> int:
