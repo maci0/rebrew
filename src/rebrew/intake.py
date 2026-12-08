@@ -56,7 +56,12 @@ lazy from rebrew.metadata.bindings import derive_c_symbol, iter_source_bindings
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import files_with_ext, iter_sources
 lazy from rebrew.source.rename_ops import is_valid_new_name
-lazy from rebrew.utils import preset_module_key, untrusted_ident, untrusted_text
+lazy from rebrew.utils import (
+    preset_module_key,
+    replace_lone_surrogates,
+    untrusted_ident,
+    untrusted_text,
+)
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -952,7 +957,10 @@ def main(
         inventory,
         msgspec.json.format(
             msgspec.json.encode(
-                [_InventoryFunctionRow(va=va, size=size, name=name) for va, size, name in funcs]
+                [
+                    _InventoryFunctionRow(va=va, size=size, name=replace_lone_surrogates(name))
+                    for va, size, name in funcs
+                ]
             ),
             indent=2,
         ).decode("utf-8")

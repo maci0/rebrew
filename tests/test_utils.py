@@ -732,6 +732,20 @@ class TestDecodeHttpBody:
         headers = {"content-type": "text/plain; charset=bogus-xyz"}
         assert decode_http_body(b"caf\xc3\xa9", headers) == "café"
 
+    def test_bom_outranks_declared_charset(self) -> None:
+        from rebrew.utils import decode_http_body
+
+        headers = {"content-type": "application/json; charset=windows-1252"}
+        assert decode_http_body(b'\xef\xbb\xbf{"a": 1}', headers) == '{"a": 1}'
+        body = '{"a": 1}'.encode("utf-16")
+        assert decode_http_body(body, headers) == '{"a": 1}'
+
+    def test_surrogate_charset_falls_back_to_utf8(self) -> None:
+        from rebrew.utils import decode_http_body
+
+        headers = {"content-type": "text/plain; charset=caf\udce9"}
+        assert decode_http_body(b"caf\xc3\xa9", headers) == "café"
+
 
 class TestAsciiSlug:
     def test_accents_keep_their_base_letter(self) -> None:
@@ -1085,6 +1099,24 @@ class TestSourceEncoding:
 
     def test_detect_utf8_bom_is_sig(self) -> None:
         assert detect_source_encoding(b"\xef\xbb\xbfint x;\n") == "utf-8-sig"
+
+    def test_detect_utf16_bom(self) -> None:
+        for text in ("int f(void) { return 1; }\n", "int f;\n"):
+            raw = text.encode("utf-16")
+            assert detect_source_encoding(raw) == "utf-16"
+            assert raw.decode(detect_source_encoding(raw)) == text
+        raw_be = b"\xfe\xff" + "int f;\n".encode("utf-16-be")
+        assert raw_be.decode(detect_source_encoding(raw_be)) == "int f;\n"
+
+    def test_detect_utf32_bom(self) -> None:
+        raw = "int f;\n".encode("utf-32")
+        assert detect_source_encoding(raw) == "utf-32"
+        assert raw.decode(detect_source_encoding(raw)) == "int f;\n"
+
+    def test_detect_cp932_nec_specials(self) -> None:
+        raw = "// ①② test\n".encode("cp932")
+        assert detect_source_encoding(raw) == "cp932"
+        assert raw.decode(detect_source_encoding(raw)) == "// ①② test\n"
 
     def test_detect_bom_with_legacy_bytes_decodes_strictly(self) -> None:
         """BOM + CP1252 payload must not make strict decoders crash.

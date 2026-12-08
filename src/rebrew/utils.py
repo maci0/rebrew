@@ -1316,6 +1316,18 @@ def md5_file(path: Path) -> str:
 # Latin-1 preserves every byte, including bytes undefined in CP1252.
 _SOURCE_ENCODINGS = ("utf-8", "shift_jis", "cp1252")
 
+#: UTF-16/32 BOMs a Windows editor (Notepad) writes: FF FE / FE FF (UTF-16)
+#: and their four-byte UTF-32 forms.  Checked longest-first so the UTF-32
+#: LE BOM is not read as UTF-16 LE plus a NUL.  Without this a UTF-16
+#: source falls through to cp1252 — NULs and mojibake that round-trip
+#: byte-for-byte but hide every marker, anchor and function signature.
+_UTF_BOMS = (
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+
 #: Japanese ranges a Shift-JIS decode can yield, including half-width
 #: katakana (U+FF61–U+FF9F, from single bytes 0xA1–0xDF), checked in C by
 #: the regex engine instead of a per-character Python scan: this ran over
@@ -1333,6 +1345,19 @@ def _looks_shift_jis(text: str) -> bool:
     return _SHIFT_JIS_MARK_RE.search(text) is not None
 
 
+#: NEC special characters (①, Ⅰ, ㈱, …) exist only in cp932: strict
+#: ``shift_jis`` rejects their leader bytes (0x87-0x9F), so a Windows
+#: Japanese source using one fell through to cp1252 mojibake (``‡@``).
+#: Preferring cp932 only when the decode yields such a character keeps
+#: strict-shift_jis files named exactly as before.
+_NEC_SPECIAL_RE = re.compile(r"[①-⓿Ⅰ-ⅿ㌀-㍿㈀-㏿]")
+
+
+def _looks_cp932_nec(text: str) -> bool:
+    """Whether *text* (a cp932 decode) carries an NEC-special character."""
+    return _NEC_SPECIAL_RE.search(text) is not None
+
+
 def detect_source_encoding(data: bytes) -> str:
     """Return the encoding *data* is in: UTF-8 when it decodes cleanly,
     otherwise Shift-JIS, else CP1252, else Latin-1.
@@ -1348,7 +1373,21 @@ def detect_source_encoding(data: bytes) -> str:
     keeps U+FEFF as the text's first character, which hides a leading
     ``/* ADDRESS: ... */`` anchor from the line-anchored parser, while
     ``utf-8-sig`` strips it on read and re-emits it on write-back.
+
+    A UTF-16/32 BOM answers ``utf-16``/``utf-32`` (the BOM selects the
+    byte order on read and is re-emitted on write-back; a big-endian
+    file re-encodes little-endian, same text) when the payload decodes
+    strictly under it; a corrupt payload falls through like the UTF-8
+    case, so no later strict decode can crash on the returned name.
     """
+    for bom, enc in _UTF_BOMS:
+        if data.startswith(bom):
+            try:
+                data.decode(enc)
+            except UnicodeDecodeError:
+                break
+            else:
+                return enc
     if data.startswith(codecs.BOM_UTF8):
         try:
             data.decode("utf-8-sig")
@@ -1368,6 +1407,15 @@ def detect_source_encoding(data: bytes) -> str:
             continue
         if enc == "shift_jis" and not _looks_shift_jis(decoded):
             continue
+        if enc == "cp1252":
+            # NEC-special bytes only cp932 decodes; a cp932 decode
+            # yielding one outranks cp1252 mojibake for the same bytes.
+            try:
+                decoded932 = data.decode("cp932")
+            except UnicodeDecodeError:
+                decoded932 = ""
+            if _looks_cp932_nec(decoded932):
+                return "cp932"
         return enc
     # Only a CP1252 undefined byte (0x81, 0x8D, 0x8F, 0x90, 0x9D) gets here.
     # Latin-1 maps every byte to one code point, so the write-back encodes to
@@ -3276,6 +3324,15 @@ def decode_http_body(body: bytes, headers: Any) -> str:
     and fails JSON parsing, where ``resp.text`` yields ``café``. An
     unknown or unusable charset name falls back to UTF-8 rather than
     raising into callers that pinned replacement semantics.
+
+    A BOM outranks the declared charset: ``EF BB BF`` under a declared
+    ``windows-1252`` otherwise decodes to ``ï»¿`` glued to the payload
+    (JSON parsers reject it), and a UTF-16 BOM under a declared UTF-8
+    decodes to replacement-soup NULs.  A charset name carrying a lone
+    surrogate or control (a header decoded with ``surrogateescape``)
+    is unusable and falls back too: ``codecs.lookup`` accepts some
+    such names only to raise ``UnicodeEncodeError``/``LookupError``
+    at decode time.
     """
     charset: str | None = None
     get = getattr(headers, "get", None)
@@ -3287,11 +3344,18 @@ def decode_http_body(body: bytes, headers: Any) -> str:
                 if sep and key.strip().lower() == "charset":
                     charset = value.strip().strip('"').strip() or None
                     break
-    if charset:
+    for bom, enc in _UTF_BOMS:
+        if body.startswith(bom):
+            return body.decode(enc, errors="replace")
+    if body.startswith(codecs.BOM_UTF8):
+        return body.decode("utf-8-sig", errors="replace")
+    if charset and charset.isascii() and charset.isprintable():
         try:
             codecs.lookup(charset)
         except LookupError, ValueError:
             charset = None
+    else:
+        charset = None
     return body.decode(charset or "utf-8", errors="replace")
 
 
