@@ -335,7 +335,7 @@ def test_function_catalog_scan_is_marker_scoped(
     seen: list[str | None] = []
     real_parse = annotation_mod.read_source_bindings
 
-    def spy(path, target_name=None, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def spy(path: Path, target_name: str | None = None, *args: Any, **kwargs: Any) -> Any:
         seen.append(target_name)
         return real_parse(path, target_name, *args, **kwargs)
 
