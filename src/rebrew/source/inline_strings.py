@@ -59,11 +59,11 @@ lazy from rebrew.metadata.data import (
     module_visible_to_target,
     set_data_fields_batch,
 )
+lazy from rebrew.metadata.functions import stored_file_matches
 lazy from rebrew.metadata.locking import file_transaction
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
-    fold_ident,
     join_source_lines,
     read_source_text,
     replace_lone_surrogates,
@@ -324,13 +324,10 @@ def inline_g_literal_uses(
 
     resolved: dict[str, tuple[int, str] | str] = {}
     rel = _rel_of(metadata_dir, path)
-    # Fold the stored spelling (separator + case): a row recorded as GAME.C
-    # on a case-insensitive volume is the same file as rel on POSIX.
-    rel_folded = fold_ident(rel)
 
     def _same_file(row: dict[str, Any]) -> bool:
         stored = row.get("file")
-        return not stored or fold_ident(str(stored).replace("\\", "/")) == rel_folded
+        return not stored or stored_file_matches(str(stored), rel)
 
     active = target_module(cfg) if cfg is not None else ""
     for name in externs:

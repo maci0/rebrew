@@ -531,6 +531,20 @@ class TestGLiteralNames:
         assert isinstance(skipped, dict)
         assert "g_6a8428" in skipped
 
+    def test_row_recorded_for_a_file_differing_in_case_is_not_applied(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        src = self._project(tmp_path, monkeypatch)
+        a = src / "game.c"
+        text = "extern char g_6a8428[];\n/* ADDRESS: TEST 0x1000 */\nint f(void) { return g_6a8428[0]; }\n"
+        write_source(
+            a, text, encoding="utf-8", metadata_fields={"TEST.0x1000": {"kind": "FUNCTION"}}
+        )
+        self._set_row(tmp_path, "TEST", 0x10027000, "g_6a8428", 6, file="src/Game.c")
+        payload = self._run()
+        assert payload["inlined"] == 0, payload
+        assert a.read_text(encoding="utf-8") == text
+
 
 class TestNamedMode:
     """``--named`` inlines same-file ``char s_x[] = "...";`` definitions."""
