@@ -1317,9 +1317,12 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
 
         def scan() -> None:
             for path in paths:
-                # Sink only; shape/kind checks run after timing (below).
+                # Sink VA, name and kind; checks run after timing (below).
+                # ``len([b])`` sank nothing reached by the asserts or the
+                # stored hash, so a timed repeat binding the right names
+                # at wrong VAs read as a speedup over work it never proved.
                 for b in read_source_bindings(path, metadata_dir=root):
-                    sink.append((len([b]), b.name, frozenset({b.kind})))
+                    sink.append((b.va, b.name, frozenset({b.kind})))
 
         row = measure(scan, reset=_clear_parse_caches)
         # measure default repeat=7: warm-up + 7 timed = 8 runs.
@@ -1329,12 +1332,15 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
             for run_index in range(8):
                 base = run_index * len(paths) * 2 + i * 2
                 first, second = sink[base], sink[base + 1]
-                assert first[1] == path.stem and first[2] == frozenset({"FUNCTION"}), sink[base]
-                # Pin the DATA binding's name on every run, not only in
-                # the warm-up output hash: timed repeats returning a
-                # wrong DATA name (with the right kind) passed while the
-                # hash below covers only the first run's sink.
-                assert second[1] == f"g{i}" and second[2] == frozenset({"DATA"}), sink[base + 1]
+                # Pin VA beside name/kind on every run: name-only checks
+                # pass a repeat binding every source at a wrong VA (the
+                # anchor/metadata lookup this workload prices), and the
+                # stored hash must cover the VAs or later baselines
+                # compare timings of different bindings as one workload.
+                assert first == (0x10001000 + i * 64, path.stem, frozenset({"FUNCTION"})), sink[
+                    base
+                ]
+                assert second == (0x10080000 + i * 4, f"g{i}", frozenset({"DATA"})), sink[base + 1]
         return {"ops": len(paths), "output_sha256": _output_sha256(sink[: len(paths) * 2]), **row}
 
 

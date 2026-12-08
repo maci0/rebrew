@@ -745,8 +745,37 @@ class TestSharedCompareValidator:
             calls["n"] += 1
             if calls["n"] > 100:  # Past the warm-up pass: timed repeats.
                 return [
-                    types.SimpleNamespace(name="WRONG" if b.kind == "DATA" else b.name, kind=b.kind)
+                    types.SimpleNamespace(
+                        name="WRONG" if b.kind == "DATA" else b.name, kind=b.kind, va=b.va
+                    )
                     for b in out
+                ]
+            return out
+
+        monkeypatch.setattr(bindings_mod, "read_source_bindings", fake)
+        with pytest.raises(AssertionError):
+            bench.bench_bindings_small()
+
+    def test_binding_tree_rejects_wrong_va_on_timed_repeats(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The sink carried ``len([b])`` in place of the VA and the stored
+        # hash covered only that slot: a timed repeat binding the right
+        # names/kinds at wrong VAs passed, so the anchor/metadata lookup
+        # this workload prices was never proved to run on timed repeats.
+        import types
+
+        import rebrew.metadata.bindings as bindings_mod
+
+        real = bindings_mod.read_source_bindings
+        calls = {"n": 0}
+
+        def fake(path: Any, metadata_dir: Any = None) -> Any:
+            out = real(path, metadata_dir=metadata_dir)
+            calls["n"] += 1
+            if calls["n"] > 100:  # Past the warm-up pass: timed repeats.
+                return [
+                    types.SimpleNamespace(name=b.name, kind=b.kind, va=b.va + 0xDEAD) for b in out
                 ]
             return out
 
