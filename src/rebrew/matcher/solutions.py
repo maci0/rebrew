@@ -194,6 +194,7 @@ def _ensure_runs_dir(project_root: Path) -> Path:
 
 
 _SOLUTION_ENTRY_FIELDS: frozenset[str] | None = None
+_SOLUTION_ENTRY_FIELDS_LOCK = threading.Lock()
 
 
 def _entry_from_record(item: dict[str, Any]) -> SolutionEntry | None:
@@ -205,8 +206,12 @@ def _entry_from_record(item: dict[str, Any]) -> SolutionEntry | None:
     global _SOLUTION_ENTRY_FIELDS
     known = _SOLUTION_ENTRY_FIELDS
     if known is None:
-        known = frozenset(f.name for f in dataclasses.fields(SolutionEntry))
-        _SOLUTION_ENTRY_FIELDS = known
+        with _SOLUTION_ENTRY_FIELDS_LOCK:
+            if _SOLUTION_ENTRY_FIELDS is None:
+                _SOLUTION_ENTRY_FIELDS = frozenset(
+                    f.name for f in dataclasses.fields(SolutionEntry)
+                )
+            known = _SOLUTION_ENTRY_FIELDS
     try:
         entry = SolutionEntry(**{k: v for k, v in item.items() if k in known})
     except TypeError:

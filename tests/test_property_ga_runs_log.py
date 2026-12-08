@@ -19,8 +19,10 @@ records, and raw log bytes, and assert:
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
+import threading
 from typing import Any
 
 from hypothesis import given, settings
@@ -237,6 +239,41 @@ def test_entry_from_record_optional_coercions_are_exact() -> None:
     ):
         assert _entry_from_record({**base, **bad}) is None, bad
     assert _entry_from_record({k: v for k, v in base.items() if k != "size"}) is None
+
+
+def test_entry_from_record_field_memo_races_once(monkeypatch: Any) -> None:
+    """Concurrent first touch shares one memo build, not N racing builds."""
+    from rebrew.matcher import solutions as solutions_mod
+
+    calls: list[int] = []
+    orig_fields = dataclasses.fields
+
+    def counting_fields(cls: Any) -> Any:
+        calls.append(1)
+        return orig_fields(cls)
+
+    monkeypatch.setattr(dataclasses, "fields", counting_fields)
+    monkeypatch.setattr(solutions_mod, "_SOLUTION_ENTRY_FIELDS", None)
+    record = {
+        "symbol": "_f",
+        "cflags": "/O2",
+        "size": 32,
+        "source_file": "a.c",
+        "target": "GAME",
+    }
+    barrier = threading.Barrier(8)
+
+    def worker() -> None:
+        barrier.wait()
+        for _ in range(20):
+            solutions_mod._entry_from_record(dict(record))
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(calls) <= 1
 
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
