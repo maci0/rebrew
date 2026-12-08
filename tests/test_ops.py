@@ -2612,6 +2612,36 @@ class TestRefusals:
         refusal = _refusal(WorkerConfig(), op, body)
         assert (refusal["error"], refusal["status"]) == (code, status)
 
+    @pytest.mark.parametrize(
+        ("op", "detail"),
+        [
+            ("_WndProc@16", "unknown op: _WndProc@16"),
+            ("@f@8", "unknown op: @f@8"),
+            ("?f@@YAHH@Z", "unknown op: ?f@@YAHH@Z"),
+            ("?draw@Sprite@@QAEXH@Z", "unknown op: ?draw@Sprite@@QAEXH@Z"),
+            ("alice@example.com", "unknown op: [redacted-email]"),
+        ],
+    )
+    def test_details_keep_decorated_symbols_and_redact_addresses(
+        self, op: str, detail: str
+    ) -> None:
+        assert _refusal(WorkerConfig(), op, b"{}")["detail"] == detail
+
+    def test_linker_diagnostics_keep_the_unresolved_symbol(self) -> None:
+        from rebrew.ops.core import error_body, toolchain_rejected
+
+        diagnostics = (
+            "game.obj : error LNK2001: unresolved external symbol _WndProc@16\n"
+            'game.obj : error LNK2019: unresolved external symbol "int __cdecl f(int)"'
+            " (?f@@YAHH@Z)"
+        )
+        refused = toolchain_rejected(diagnostics)
+        reply = json.loads(
+            error_body(refused.code, str(refused), refused.status, op="rebrew.build")
+        )
+        assert "unresolved external symbol _WndProc@16" in reply["detail"]
+        assert "(?f@@YAHH@Z)" in reply["detail"]
+
     @pytest.mark.parametrize("op", ["rebrew.fingerprint", "rebrew.verify_function"])
     def test_oversized_request(self, op: str, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew import ops

@@ -716,7 +716,8 @@ These are checked behaviors, not guarantees beyond their stated scope.
   cannot be fingerprinted.
 - **Retained-log personal-data redaction.** `escape_log_text` in
   `src/rebrew/utils.py` runs `redact_log_personal_data` before bidi/control
-  escaping: emails become `[redacted-email]`, URLs drop query, fragment and
+  escaping: emails (and bare `user@host`) become `[redacted-email]` while
+  decorated x86 symbols (`_WndProc@16`, `@f@8`, `?f@@YAHH@Z`) stay, URLs drop query, fragment and
   userinfo (scheme/host/path kept), and POSIX (`/home/<user>/…`, `/Users/…`,
   `~`) and Windows (`C:\Users\<user>\…`) home paths lose the user-name
   component. `retry_log_detail` and the LLM `sanitize_log_value` run the

@@ -309,7 +309,12 @@ _LOG_CONTROL_CHARS[ord("\\")] = "\\\\"
 #: fragment (search terms, tokens), or a home-directory path naming the user.
 #: A bare ``user@host`` (no dotted TLD) is an address too: ``alice@localhost``
 #: and ``bob@127.0.0.1`` name a person/host pair a retained log must not keep.
-_LOG_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?")
+#: A decorated x86 symbol is not: an all-digit "host" (stdcall ``_WndProc@16``,
+#: fastcall ``@f@8``) or a name after ``?`` or ``@`` (MSVC C++ ``?f@@YAHH@Z``).
+_LOG_EMAIL_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+\-?@])[A-Za-z0-9._%+\-]+@(?![0-9]+(?![A-Za-z0-9.\-]))"
+    r"[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?"
+)
 _LOG_URL_RE = re.compile(r"https?://[^\s'\"<>\\]+")
 _LOG_HOME_PATH_RE = re.compile(
     r"(?<![\w.~/-])(?:[A-Za-z]:)?/(?:home|Users)/[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
