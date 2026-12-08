@@ -282,7 +282,7 @@ help:
 		'  make c-optimized-check    # cc -O2 shipped-mode compile of every shipped C source, link+usage run of the unshare helper (warns and skips without cc/json-c)' \
 		'  make c-sanitizer-check  # ASan/UBSan compile of every shipped C source, usage run of the unshare helper (warns and skips without gcc/pkg-config/json-c)' \
 		'  make c-fast             # edit loop: -O0 compile (C_SRC=<file>|all) + link/usage smoke when the file is the shipped binary, then one test (default tests/test_unshare.py -k compiler_exit_125_preserved); installs nothing' \
-		'  make c-compile-cost      # per-source C compile CPU/wall at -O0/-O2 to a temp dir (JSON; gate vs tools/c-compile-baseline.json; C_COMPILE_REFRESH=1 refreshes it)' \
+		'  make c-compile-cost      # per-source C compile CPU/wall at -O0/-O2 to a temp dir (JSON; gate vs tools/c-compile-baseline.json, skipped off its compiler; C_COMPILE_REFRESH=1 refreshes it)' \
 		'  make types              # ty (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
@@ -1584,27 +1584,24 @@ c-fast:
 # compiles at -O0 and -O2 to a temp dir (tools/c_compile_cost.py
 # installs nothing). The checked-in baseline
 # (tools/c-compile-baseline.json, measured with the CI runner's gcc;
-# never under gitignored build/, so --check exits 2 on a clean
-# checkout only if the file is deleted)
-# is the gate (the only baseline record): the >25% budget verdicts on
-# every clean checkout. Every row names its cc --version, flags and sample count,
-# and the check refuses a baseline timed by another compiler, flag
-# set or count. It fails on >25% median CPU growth per source;
-# `C_COMPILE_REFRESH=1` regenerates that checked-in file in place
-# for a reviewable baseline update (commit the diff as its own
-# reviewed change);
-# CI then refreshes and diffs it, so a refresh can never launder
-# its own baseline in the same run that checks it.
-# C_COMPILE_BASELINE=<file> overrides the checked-in baseline and
-# checks against another baseline file instead.
-# New/removed sources are
-# listed only. Warns and skips without
-# gcc/cc, pkg-config and json-c, like the other native gates (the tool
-# times gcc, falling back to cc, like the shipped helper). `build/` is
-# gitignored, so a baseline refreshed only there could never be
-# committed and the budget would block nothing.
+# never under gitignored build/, which a clean checkout lacks) is the
+# only baseline record. Every row names its cc --version, flags and
+# sample count; the check fails on median CPU growth past MAX_GROWTH
+# (25%, tools/c_compile_cost.py) per source and refuses a baseline
+# timed by another flag set or count. New/removed sources are listed
+# only. On a compiler other than the baseline's it prints
+# SKIPPED-c-compile-cost naming both and times nothing;
+# C_COMPILE_REQUIRE_VERDICT=1 (CI) turns every skip into exit 2.
+# `C_COMPILE_REFRESH=1` regenerates the checked-in file in place on
+# this host's compiler (commit it as its own reviewed change); CI only
+# checks, so a run never writes the baseline it verdicts against.
+# C_COMPILE_BASELINE=<file> checks against another baseline file.
+# Warns and skips without gcc/cc, pkg-config and json-c, like the
+# other native gates (the tool times gcc, falling back to cc, like the
+# shipped helper).
 C_COMPILE_BASELINE ?= tools/c-compile-baseline.json
 C_COMPILE_REFRESH ?=
+C_COMPILE_REQUIRE_VERDICT ?=
 c-compile-cost: warn-resembl ensure-uv
 	@set -eu; \
 	if { command -v gcc >/dev/null 2>&1 || command -v cc >/dev/null 2>&1; } && command -v pkg-config >/dev/null 2>&1 \
@@ -1612,12 +1609,14 @@ c-compile-cost: warn-resembl ensure-uv
 	  if [ -n "$(C_COMPILE_REFRESH)" ]; then \
 	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --output "$(or $(C_COMPILE_BASELINE),tools/c-compile-baseline.json)"; \
 	  elif [ -n "$(C_COMPILE_BASELINE)" ]; then \
-	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --check "$(C_COMPILE_BASELINE)"; \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --check "$(C_COMPILE_BASELINE)" $(if $(C_COMPILE_REQUIRE_VERDICT),--require-verdict); \
 	  else \
 	    echo "SKIPPED-c-compile-cost: no baseline and no refresh requested (set C_COMPILE_REFRESH=1)"; \
+	    [ -z "$(C_COMPILE_REQUIRE_VERDICT)" ] || exit 2; \
 	  fi; \
 	else \
 	  echo "SKIPPED-c-compile-cost: gcc/cc, pkg-config and json-c not available (see warn-unshare-build; CI installs them)"; \
+	  [ -z "$(C_COMPILE_REQUIRE_VERDICT)" ] || exit 2; \
 	fi
 
 c-unoptimized-check:

@@ -105,6 +105,12 @@ _WARNING_FLAGS = (
 # Compiles per (source, mode); the median decides, so a single outlier
 # cannot fail an unchanged build against the growth budget.
 _SAMPLES = 5
+# Median CPU growth over the baseline row that blocks. Re-timing one
+# tree on one compiler moves a median by a few percent (0.051868 s vs
+# 0.050071 s, 3.5%, for unshare_runner.c -O0) and a single -O2 sample
+# by up to 22%, so the budget sits above that noise and below a real
+# regression.
+MAX_GROWTH = 0.25
 # Flags every timed compile carries, beside the per-mode ``-O`` flag
 # and the pkg-config cflags appended in ``measure``. Recorded in the
 # baseline so edits here refuse against an older baseline instead of
@@ -427,7 +433,7 @@ def _row_index(rows: list[dict[str, Any]], label: str) -> dict[tuple[str, str], 
 
 
 def growth_report(
-    rows: list[dict[str, Any]], baseline: list[dict[str, Any]], *, max_growth: float = 0.25
+    rows: list[dict[str, Any]], baseline: list[dict[str, Any]], *, max_growth: float = MAX_GROWTH
 ) -> list[str]:
     global _BASE_CC_VERSION, _BASE_SAMPLES
     _BASE_CC_VERSION = rows[0].get("cc_version") if rows else None
@@ -466,20 +472,57 @@ def main() -> int:
     parser.add_argument(
         "--max-growth",
         type=float,
-        default=0.25,
-        help="fractional CPU growth over the baseline that blocks (default 0.25)",
+        default=MAX_GROWTH,
+        help=f"fractional CPU growth over the baseline that blocks (default {MAX_GROWTH})",
     )
     parser.add_argument("--check", type=Path, default=None, help="baseline JSON to compare against")
     parser.add_argument("--output", type=Path, default=None, help="write rows JSON here")
+    parser.add_argument(
+        "--require-verdict",
+        action="store_true",
+        help="exit 2 instead of skipping when the baseline names another compiler (CI)",
+    )
     args = parser.parse_args()
     if not math.isfinite(args.max_growth) or args.max_growth < 0:
         parser.error("--max-growth must be a finite non-negative fraction")
+    baseline: Any = None
+    if args.check is not None:
+        try:
+            baseline = json.loads(args.check.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            print(f"c-compile-cost: cannot check baseline {args.check}: {exc}", file=sys.stderr)
+            return 2
+        # Compile cost belongs to one compiler build: off the baseline's
+        # compiler there is no verdict to give, so skip before timing
+        # anything. Rows naming several compilers fall through to the
+        # refusal in ``_row_index``.
+        recorded = (
+            {row.get("cc_version") for row in baseline if isinstance(row, dict)}
+            if isinstance(baseline, list)
+            else set()
+        )
+        host = cc_version()
+        if len(recorded) == 1 and (timed_by := recorded.pop()) and timed_by != host:
+            if args.require_verdict:
+                print(
+                    f"c-compile-cost: baseline {args.check} was timed by {timed_by!r},"
+                    f" this host times {host!r}; refresh the baseline on this compiler"
+                    " (C_COMPILE_REFRESH=1) as its own reviewed change",
+                    file=sys.stderr,
+                )
+                return 2
+            print(
+                f"SKIPPED-c-compile-cost: baseline {args.check} was timed by {timed_by!r},"
+                f" this host times {host!r}; no verdict here (CI checks the budget)"
+            )
+            if args.output is None:
+                return 0
+            args.check = None
     rows = collect()
     if args.output is not None:
         args.output.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
     if args.check is not None:
         try:
-            baseline = json.loads(args.check.read_text(encoding="utf-8"))
             problems = growth_report(rows, baseline, max_growth=args.max_growth)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, KeyError) as exc:
             print(f"c-compile-cost: cannot check baseline {args.check}: {exc}", file=sys.stderr)

@@ -812,7 +812,13 @@ def main(
                 json_mode=json_output,
                 kind=DECOMPILER_NOT_AVAILABLE_KIND,
             )
-    code, backend = fetch_decompilation(decompiler, cfg.target_binary, va, cfg.root)
+    code, backend = fetch_decompilation(
+        decompiler,
+        cfg.target_binary,
+        va,
+        cfg.root,
+        program_path=getattr(cfg, "ghidra_program_path", ""),
+    )
     if not code:
         error_exit(
             f"decompilation failed via '{decompiler}' for 0x{va:x} "

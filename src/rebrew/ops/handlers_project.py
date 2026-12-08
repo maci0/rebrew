@@ -1022,7 +1022,9 @@ def decompile_snapshot(config: WorkerConfig, req: DecompileSnapshotRequest) -> d
         definitions = existing_structs(sources)
         verify_files()
         try:
-            code, backend = fetch_decompilation(req.backend, cfg.target_binary, va, root)
+            code, backend = fetch_decompilation(
+                req.backend, cfg.target_binary, va, root, program_path=cfg.ghidra_program_path
+            )
         except McpError as exc:
             raise ghidra_outage(exc) from None
         if not code:

@@ -331,7 +331,9 @@ def _read_names(
     )
     registries: list[bytes] = []
 
-    def decompile(_backend: str, binary: Path, va: int, root: Path) -> tuple[str, str]:
+    def decompile(
+        _backend: str, binary: Path, va: int, root: Path, **_kw: object
+    ) -> tuple[str, str]:
         assert binary.resolve().is_relative_to(root)
         registries.append(SqliteStore(root / REGISTRY, root).snapshot() or b"")
         return f"void fcn_{va:08x}(void) {{}}\n", "kuna"

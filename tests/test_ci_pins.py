@@ -6272,12 +6272,11 @@ unshare() {
             CI_YML.read_text(encoding="utf-8").split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         )
         assert "make c-compile-cost" in lint_job
-        # One bare check plus one deliberate refresh per lint run: the
-        # check blocks >25% growth against the checked-in baseline,
-        # the refresh-plus-diff fails on any smaller drift. A second
-        # bare check would only re-measure against the same baseline.
-        assert lint_job.count("make c-compile-cost\n") == 1, lint_job
-        assert lint_job.count("make c-compile-cost") == 2, lint_job
+        # One check per lint run, required to verdict: re-timing and
+        # diffing the baseline failed every run (timings never repeat
+        # to the microsecond), and a skip would leave CI ungated.
+        assert lint_job.count("make c-compile-cost") == 1, lint_job
+        assert "make c-compile-cost C_COMPILE_REQUIRE_VERDICT=1\n" in lint_job, lint_job
 
     def test_c_compile_cost_baseline_is_checked_in(self) -> None:
         """The blocking compile-cost baseline must be a committed file.
@@ -6289,9 +6288,9 @@ unshare() {
         therefore lives checked-in at ``tools/c-compile-baseline.json``
         (the only baseline record); the Makefile default checks that
         file, ``C_COMPILE_REFRESH=1`` regenerates it in place for a
-        reviewable commit, and CI refreshes then diffs it so drift
-        fails the lint job. Every row names its compiler, flags and
-        sample count so cost verdicts stay tied to the timed build.
+        reviewable commit, and CI only checks it. Every row names its
+        compiler, flags and sample count so cost verdicts stay tied to
+        the timed build.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "C_COMPILE_BASELINE ?= tools/c-compile-baseline.json" in text
@@ -6311,8 +6310,8 @@ unshare() {
             assert row["samples"] > 0
         ci = CI_YML.read_text(encoding="utf-8")
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
-        assert "make c-compile-cost C_COMPILE_REFRESH=1" in lint_job
-        assert "git diff --exit-code -- tools/c-compile-baseline.json" in lint_job
+        assert "make c-compile-cost C_COMPILE_REFRESH" not in lint_job
+        assert "git diff --exit-code -- tools/c-compile-baseline.json" not in lint_job
         assert (
             "build/c-compile-baseline.json" not in lint_job
             and "build/c-compile-baseline.json" not in text

@@ -187,7 +187,9 @@ def test_named_decompile_uses_only_snapshot(
     live.parent.mkdir(parents=True, exist_ok=True)
     live.write_text("typedef struct unrelated { char x; } unrelated;\n")
 
-    def decompile(_backend: str, binary: Path, _va: int, root: Path) -> tuple[str, str]:
+    def decompile(
+        _backend: str, binary: Path, _va: int, root: Path, **_kw: object
+    ) -> tuple[str, str]:
         assert root != Path(request["project_dir"])
         assert binary.resolve().is_relative_to(root)
         return "int a0;\n*(char *)(a0 + 0x10) = 1;\n", "kuna"
@@ -208,7 +210,7 @@ def test_named_decompile_does_not_read_project_dir(
     config, original = sample
     monkeypatch.setattr(
         "rebrew.decompiler.fetch_decompilation",
-        lambda *_args: ("int a0;\n*(char *)(a0 + 0x10) = 1;\n", "kuna"),
+        lambda *_args, **_kw: ("int a0;\n*(char *)(a0 + 0x10) = 1;\n", "kuna"),
     )
     request = {**original, "project_dir": str(tmp_path / "elsewhere" / "project")}
     status, result = _call(config, request)
@@ -245,7 +247,7 @@ def test_capture_entries_follow_the_readset_bound(
     config, original = sample
     monkeypatch.setattr(
         "rebrew.decompiler.fetch_decompilation",
-        lambda *_args: ("int a0;\n*(char *)(a0 + 0x10) = 1;\n", "kuna"),
+        lambda *_args, **_kw: ("int a0;\n*(char *)(a0 + 0x10) = 1;\n", "kuna"),
     )
     result_status, result = _call(config, _with_entries(original, count))
     assert result_status == status, result
@@ -294,7 +296,7 @@ def test_source_registry_is_accepted_only_with_its_attested_digest(
     config, original = toml_sample
     decompiled: list[str] = []
 
-    def decompile(*_args: object) -> tuple[str, str]:
+    def decompile(*_args: object, **_kw: object) -> tuple[str, str]:
         decompiled.append("ran")
         return "int a0;\n*(char *)(a0 + 0x10) = 1;\n", "kuna"
 
@@ -330,7 +332,7 @@ def test_source_metadata_database_cannot_replace_captured_registry(
     }
     assert b'backend = "sqlite"' in files["rebrew-project.toml"]
 
-    def forbidden(*_args: object) -> tuple[str, str]:
+    def forbidden(*_args: object, **_kw: object) -> tuple[str, str]:
         raise AssertionError("decompiler must not run")
 
     monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", forbidden)
@@ -347,7 +349,7 @@ def test_sqlite_capture_refuses_source_metadata_documents(
     documents = json.loads(original["analysis_manifest"])["metadata"]["documents"]
     assert path in {item["path"] for item in documents}
 
-    def forbidden(*_args: object) -> tuple[str, str]:
+    def forbidden(*_args: object, **_kw: object) -> tuple[str, str]:
         raise AssertionError("decompiler must not run")
 
     monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", forbidden)
@@ -389,7 +391,9 @@ def test_sqlite_capture_accepts_only_the_attested_store(
     )
     staged: list[bytes] = []
 
-    def decompile(_backend: str, _binary: Path, _va: int, root: Path) -> tuple[str, str]:
+    def decompile(
+        _backend: str, _binary: Path, _va: int, root: Path, **_kw: object
+    ) -> tuple[str, str]:
         staged.append((root / DATABASE_FILENAME).read_bytes())
         return "int a0;\n", "kuna"
 
@@ -449,7 +453,7 @@ def test_published_copy_of_captured_inventory_or_binary_is_accepted(
     (binary,) = [e["path"] for e in capture["entries"] if e["kind"] == "binary"]
     (stored,) = [r for r in original["analysis_files"] if r["path"] == inventory]
     monkeypatch.setattr(
-        "rebrew.decompiler.fetch_decompilation", lambda *_args: ("int f(void);", "kuna")
+        "rebrew.decompiler.fetch_decompilation", lambda *_args, **_kw: ("int f(void);", "kuna")
     )
     request = copy.deepcopy(original)
     if op == "rebrew.security_scan_snapshot":
@@ -478,7 +482,7 @@ def test_published_copy_at_other_captured_analysis_path_is_refused(
     if copy_of == "changed inventory":
         data += b"\n"
 
-    def forbidden(*_args: object) -> tuple[str, str]:
+    def forbidden(*_args: object, **_kw: object) -> tuple[str, str]:
         raise AssertionError("decompiler must not run")
 
     monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", forbidden)
@@ -501,7 +505,7 @@ def test_sqlite_capture_descriptor_must_match_its_store(
 ) -> None:
     config, original = sample
 
-    def forbidden(*_args: object) -> tuple[str, str]:
+    def forbidden(*_args: object, **_kw: object) -> tuple[str, str]:
         raise AssertionError("decompiler must not run")
 
     monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", forbidden)
@@ -533,7 +537,7 @@ def test_stored_version_2_capture_remains_readable(
     """A capture the backend stored before version 3 names its store by backend and path."""
     config, original = sample
     monkeypatch.setattr(
-        "rebrew.decompiler.fetch_decompilation", lambda *_args: ("int f(void);", "kuna")
+        "rebrew.decompiler.fetch_decompilation", lambda *_args, **_kw: ("int f(void);", "kuna")
     )
     capture = json.loads(original["analysis_manifest"])
     stored = {key: value for key, value in capture.items() if key not in {"metadata", "entries"}}
@@ -586,7 +590,7 @@ def test_named_decompile_reads_a_store_over_one_mib(
     assert 1024 * 1024 < database["size"] <= rebrew.ops.MAX_READSET_FILE_BYTES
     monkeypatch.setattr(
         "rebrew.decompiler.fetch_decompilation",
-        lambda *_args: ("int a0;\n*(char *)(a0 + 0x10) = 1;\n", "kuna"),
+        lambda *_args, **_kw: ("int a0;\n*(char *)(a0 + 0x10) = 1;\n", "kuna"),
     )
     status, result = _call(config, request)
     assert status == 200, result
@@ -604,7 +608,7 @@ def test_legacy_capture_without_selected_paths_remains_readable(
     request["analysis_manifest_sha256"] = _digest(request["analysis_manifest"])
     monkeypatch.setattr(
         "rebrew.decompiler.fetch_decompilation",
-        lambda *_args: ("int a0;\n*(char *)(a0 + 0x10) = 1;\n", "kuna"),
+        lambda *_args, **_kw: ("int a0;\n*(char *)(a0 + 0x10) = 1;\n", "kuna"),
     )
     status, result = _call(config, request)
     assert status == 200, result
@@ -749,7 +753,9 @@ def test_refuses_source_changed_during_decompilation(
 ) -> None:
     config, request = sample
 
-    def change_source(_backend: str, _binary: Path, _va: int, root: Path) -> tuple[str, str]:
+    def change_source(
+        _backend: str, _binary: Path, _va: int, root: Path, **_kw: object
+    ) -> tuple[str, str]:
         (root / "src/mini/named.c").write_text("changed")
         return "int a0;\n*(char *)(a0 + 0x10) = 1;\n", "kuna"
 
@@ -763,7 +769,9 @@ def test_refuses_symlink_introduced_during_decompilation(
 ) -> None:
     config, request = sample
 
-    def change_source(_backend: str, _binary: Path, _va: int, root: Path) -> tuple[str, str]:
+    def change_source(
+        _backend: str, _binary: Path, _va: int, root: Path, **_kw: object
+    ) -> tuple[str, str]:
         source = root / "src/mini/named.c"
         source.unlink()
         source.symlink_to(root / "rebrew-project.toml")
@@ -811,7 +819,7 @@ def test_refuses_unqualified_selected_capture_path(
     req["analysis_manifest"] = _json(capture)
     req["analysis_manifest_sha256"] = _digest(req["analysis_manifest"])
 
-    def forbidden(*_args: object) -> tuple[str, str]:
+    def forbidden(*_args: object, **_kw: object) -> tuple[str, str]:
         raise AssertionError("decompiler must not run")
 
     monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", forbidden)
@@ -851,7 +859,7 @@ def test_refuses_changed_inputs_before_decompiling(
     else:
         req["unexpected"] = True
 
-    def forbidden(*_args: object) -> tuple[str, str]:
+    def forbidden(*_args: object, **_kw: object) -> tuple[str, str]:
         raise AssertionError("decompiler must not run")
 
     monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", forbidden)
