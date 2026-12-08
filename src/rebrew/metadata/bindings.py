@@ -397,15 +397,24 @@ class SourceBinding:
         else:
             raise KeyError(key)
 
-    # Class-level cache for field names — computed once, not per __contains__ call.
-    _field_names: ClassVar[frozenset[str] | None] = None
+    # Per-class field-name cache — computed once per class, not per
+    # __contains__ call.  Keyed by type: a subclass that adds a field must
+    # not publish its names for the base (or the reverse), and the lock
+    # makes the lazy fill one publication under concurrent workers.
+    _field_names: ClassVar[dict[type[SourceBinding], frozenset[str]]] = {}
+    _field_names_lock: ClassVar[threading.Lock] = threading.Lock()
 
     def __contains__(self, key: str) -> bool:
         """Return True if *key* (or its alias) is a field of this SourceBinding."""
         attr = _FIELD_ALIASES.get(key, key)
-        if SourceBinding._field_names is None:
-            SourceBinding._field_names = frozenset(f.name for f in fields(self))
-        return attr in SourceBinding._field_names
+        names = SourceBinding._field_names.get(type(self))
+        if names is None:
+            with SourceBinding._field_names_lock:
+                names = SourceBinding._field_names.get(type(self))
+                if names is None:
+                    names = frozenset(f.name for f in fields(type(self)))
+                    SourceBinding._field_names[type(self)] = names
+        return attr in names
 
     def get(self, key: str, default: Any = None) -> Any:
         """Return the value for *key*, or *default* if not present."""
