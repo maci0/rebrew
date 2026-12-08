@@ -23,7 +23,7 @@ From an installed contributor checkout ([setup](../CONTRIBUTING.md#bootstrap-cle
 `.scratch/rebrew_cordis_demo.py`, then run:
 
 ```bash
-uv run --frozen python .scratch/rebrew_cordis_demo.py
+uv run --frozen --managed-python --python 3.15.2 python .scratch/rebrew_cordis_demo.py
 ```
 
 ```python
@@ -176,7 +176,7 @@ registering a provider again. See [lifecycle and ownership](CORDIS.md#lifecycle-
 Save this independent example as `.scratch/rebrew_cordis_child.py` and run:
 
 ```bash
-uv run --frozen python .scratch/rebrew_cordis_child.py
+uv run --frozen --managed-python --python 3.15.2 python .scratch/rebrew_cordis_child.py
 ```
 
 The parent declares
@@ -240,7 +240,7 @@ activation then waits for the parent to commit that provision. See
 Save this independent example as `.scratch/rebrew_cordis_failure.py` and run:
 
 ```bash
-uv run --frozen python .scratch/rebrew_cordis_failure.py
+uv run --frozen --managed-python --python 3.15.2 python .scratch/rebrew_cordis_failure.py
 ```
 
 Providing

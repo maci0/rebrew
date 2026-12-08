@@ -1,7 +1,7 @@
 # Toolchain & Environment
 
 `rebrew toolchain list` lists profiles, including plugins. In a contributor
-checkout, use `uv run --frozen rebrew toolchain list`.
+checkout, use `uv run --frozen --managed-python --python 3.15.2 rebrew toolchain list`.
 See the [vendored manifest](../src/rebrew/compiler/toolchains.json) for packaged
 profiles and image pins.
 

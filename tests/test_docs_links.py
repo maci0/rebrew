@@ -1,12 +1,13 @@
 """Relative markdown link gate.
 
-Every ``[label](target)`` link in the rule files and ``docs/`` that names a
-repository file resolves relative to the document containing it, and every
-``#anchor`` names a heading (GitHub slug) or ``id="..."`` in the target
-document. The project template resolves from the generated project root. A
-link into a sibling checkout (``../guild-rebrew/...``) or an external URL is
-out of scope; a link into this tree that no longer exists is drift, because
-it is how a reader finds the evidence behind a claim.
+Every ``[label](target)`` link in the rule files, ``docs/``, ``.github/``,
+and packaged markdown that names a repository file resolves relative to the
+document containing it, and every ``#anchor`` names a heading (GitHub slug)
+or ``id="..."`` in the target document. The project template resolves from
+the generated project root. A link into a sibling checkout
+(``../guild-rebrew/...``) or an external URL is out of scope; a link into
+this tree that no longer exists is drift, because it is how a reader finds
+the evidence behind a claim.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ _NON_SLUG = re.compile(r"[^\w\- ]", flags=re.UNICODE)
 def _doc_files() -> list[Path]:
     return [
         *sorted((ROOT / "docs").rglob("*.md")),
+        *sorted((ROOT / ".github").rglob("*.md")),
         *(ROOT / name for name in RULE_FILES),
         *sorted((ROOT / "src" / "rebrew").rglob("*.md")),
         PROJECT_TEMPLATE,

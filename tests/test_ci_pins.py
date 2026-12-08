@@ -4622,6 +4622,8 @@ unshare() {
             "docs/PERFORMANCE.md",
             "docs/FLIRT_SIGNATURES.md",
             "docs/CORDIS.md",
+            "docs/CORDIS_TUTORIAL.md",
+            "docs/TOOLCHAIN.md",
             "tools/bench_hotpaths.py",
             "tools/bench_source_scans.py",
             "tools/validate_skill_commands.py",
