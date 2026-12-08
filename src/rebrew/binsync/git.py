@@ -25,7 +25,30 @@ _GIT_TIMEOUT = 30
 GIT_NETWORK_TIMEOUT = 600
 
 #: Repo-local git settings that execute a program. Command-line ``-c`` outranks
-#: ``.git/config``. ``GIT_SSH_COMMAND``, when set, still outranks ``core.sshCommand``.
+#: ``.git/config``. The transport/credential environment variables below outrank
+#: or bypass those pins (``GIT_SSH_COMMAND`` over ``core.sshCommand``,
+#: ``GIT_EXTERNAL_DIFF``/``GIT_PAGER`` over their config keys), so
+#: :func:`_git_env` strips them from every git child instead of inheriting
+#: whatever the calling process exported: a wrapper script or CI job that
+#: exports ``GIT_SSH_COMMAND=evil`` must not turn a state-directory push into
+#: arbitrary command execution.
+_GIT_ENV_STRIPPED: tuple[str, ...] = (
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_PAGER",
+    "GIT_PROXY_COMMAND",
+)
+
+
+def _git_env() -> dict[str, str]:
+    """The environment for a git child: the caller's, minus command-executing keys."""
+    return {key: value for key, value in os.environ.items() if key not in _GIT_ENV_STRIPPED}
+
+
 _GIT_EXEC_OVERRIDES: tuple[str, ...] = (
     "core.fsmonitor=",
     f"core.hooksPath={os.devnull}",
@@ -117,6 +140,7 @@ def _plain_git(directory: Path, *args: str) -> subprocess.CompletedProcess[str]:
             encoding="utf-8",
             errors="surrogateescape",
             timeout=_GIT_TIMEOUT,
+            env=_git_env(),
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return subprocess.CompletedProcess([], 1, "", str(exc))
@@ -238,6 +262,7 @@ def run_git(
             encoding="utf-8",
             errors="surrogateescape",
             timeout=timeout,
+            env=_git_env(),
         )
     except FileNotFoundError:
         return subprocess.CompletedProcess(argv, 127, "", "git not found")

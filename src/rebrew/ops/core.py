@@ -94,7 +94,24 @@ def trace_id() -> str:
     return telemetry.current_trace_id()
 
 
-class CorrelatedFormatter(logging.Formatter):
+class _EscapingFormatter(logging.Formatter):
+    """A formatter that escapes the rendered line: no forged second log line.
+
+    Both server handlers use it. The ops logger's own records already escape
+    their remote-controlled parts at the call site, but a record that does
+    not (a child-process stderr tail, a library string interpolated by a
+    handler) must not be able to newline-forge an access line or leak a
+    home path / query token into the retained log. A backslash in text a
+    call site already escaped is doubled by the second pass; the escapes
+    themselves survive, so nothing reopens.
+    """
+
+    @override
+    def format(self, record: logging.LogRecord) -> str:
+        return escape_log_text(super().format(record))
+
+
+class CorrelatedFormatter(_EscapingFormatter):
     """Stamp library records raised inside a request with its id and trace id.
 
     Mirrors the dashboard's formatter: a warning from engine code running
@@ -106,7 +123,7 @@ class CorrelatedFormatter(logging.Formatter):
     @override
     def format(self, record: logging.LogRecord) -> str:
         req_id = request_id()
-        line = escape_log_text(super().format(record))
+        line = super().format(record)
         if req_id == "-":
             return line
         tr_id = trace_id()
@@ -121,13 +138,14 @@ def attach_server_log_handler() -> Callable[[], None]:
     request id, so library warnings raised inside a request cannot be
     pivoted to by id.  Mirrors the dashboard: the ops logger gets an INFO
     handler on the console, the package logger gets the correlated
-    formatter, both stamped in UTC with a level column.  Returns a
+    formatter, both stamped in UTC with a level column and both escaping
+    the rendered line (:class:`_EscapingFormatter`).  Returns a
     disposer restoring both loggers.
     """
     from rebrew.utils import remove_identity
 
     handler = logging.StreamHandler(console.file)
-    formatter = logging.Formatter(f"%(asctime)s {_LOG_LEVEL_FORMAT} %(message)s", _LOG_TIME_FORMAT)
+    formatter = _EscapingFormatter(f"%(asctime)s {_LOG_LEVEL_FORMAT} %(message)s", _LOG_TIME_FORMAT)
     formatter.converter = time.gmtime
     handler.setFormatter(formatter)
     handler.set_name(_OPS_HANDLER_NAME)

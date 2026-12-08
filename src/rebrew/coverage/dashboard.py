@@ -1724,7 +1724,23 @@ def _server_notice(level: str, message: str) -> None:
     console.print(_stamped(level, message), soft_wrap=not console.is_terminal)
 
 
-class _CorrelatedFormatter(logging.Formatter):
+class _EscapingFormatter(logging.Formatter):
+    """A formatter that escapes the rendered line: no forged second log line.
+
+    Both server handlers use it. The dashboard's own lines already escape
+    their remote-controlled parts at the call site, but a record that does
+    not must not be able to newline-forge an access line or leak a home
+    path / query token into the retained log. A backslash in text a call
+    site already escaped is doubled by the second pass; the escapes
+    themselves survive, so nothing reopens.
+    """
+
+    @override
+    def format(self, record: logging.LogRecord) -> str:
+        return escape_log_text(super().format(record))
+
+
+class _CorrelatedFormatter(_EscapingFormatter):
     """Render a record raised inside another ``rebrew`` module for this stream.
 
     The dashboard's own lines put their request id in the message and escape
@@ -1740,7 +1756,7 @@ class _CorrelatedFormatter(logging.Formatter):
     @override
     def format(self, record: logging.LogRecord) -> str:
         request_id, _ = _request_context()
-        line = escape_log_text(super().format(record))
+        line = super().format(record)
         if request_id == "-":
             return line
         # The trace id rides the same prefix as the request id, so a library
@@ -1754,14 +1770,15 @@ def _attach_server_log_handler() -> Callable[[], None]:
     """Route dashboard and library records to the access-log console.
 
     Both handlers use UTC timestamps. The package handler adds the active
-    request ID and available trace ID to library records and escapes the
-    rendered message. The package logger keeps its configured level.
+    request ID and available trace ID to library records; both handlers
+    escape the rendered line (:class:`_EscapingFormatter`). The package
+    logger keeps its configured level.
 
     Return an idempotent disposer that restores the replaced handlers,
     propagation settings, and dashboard log level.
     """
     handler = logging.StreamHandler(console.file)
-    handler_formatter = logging.Formatter(
+    handler_formatter = _EscapingFormatter(
         f"%(asctime)s {_LOG_LEVEL_FORMAT} %(message)s", _LOG_TIME_FORMAT
     )
     handler_formatter.converter = time.gmtime
