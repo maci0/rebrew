@@ -113,6 +113,40 @@ def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
         assert again == first, case
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "signature_walk",
+        "mask_conventions",
+        "variable_text",
+        "variable_lines",
+        "asm_tokens",
+        "pointer_names",
+    ],
+)
+def test_memoized_workloads_clear_parse_caches_themselves(tmp_path: Path, case: str) -> None:
+    # Cold claim travels with the workload: a direct repeat without main()'s
+    # reset must not time memo hits. Spy on the clear the workload itself calls.
+    import rebrew.c_syntax.parser as parser_mod
+
+    clears = {"n": 0}
+    orig_clear = parser_mod.clear_parse_caches
+
+    def counting_clear() -> None:
+        clears["n"] += 1
+        orig_clear()
+
+    run = scans.workload(case, tmp_path)
+    orig = parser_mod.clear_parse_caches
+    parser_mod.clear_parse_caches = counting_clear  # type: ignore[assignment]
+    try:
+        run()
+        run()
+    finally:
+        parser_mod.clear_parse_caches = orig
+    assert clears["n"] >= 2, case
+
+
 def test_struct_scan_run_clears_parse_memo_itself(tmp_path: Path) -> None:
     # Cold claim must travel with the workload: parse_c_source
     # memoizes per source text, so a direct repeat call without the

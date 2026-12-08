@@ -70,20 +70,38 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
         # Distinct source per call: function_signatures memoizes per source,
         # so repeating one source timed the memo after the first call.
         variants = [f"/* {i} */\n" + source for i in range(5)]
-        return lambda: [c_parser.function_signatures(s) for s in variants]
+
+        def run_signature() -> Any:
+            # Cold claim travels with the workload: function_signatures
+            # memoizes per source, so a direct repeat without main()'s
+            # reset times memo hits, not the walk.
+            c_parser.clear_parse_caches()
+            return [c_parser.function_signatures(s) for s in variants]
+
+        return run_signature
     if case == "mask_conventions":
         base = functions.replace("int f", "int __stdcall f")
         variants = [f"/* {i} */\n" + base for i in range(10)] + [
             f"/* {i} */\n" + functions for i in range(10)
         ]
-        return lambda: [c_parser.mask_msvc_syntax(s) for s in variants]
+
+        def run_mask() -> Any:
+            # mask_msvc_syntax memoizes per source (see signature_walk).
+            c_parser.clear_parse_caches()
+            return [c_parser.mask_msvc_syntax(s) for s in variants]
+
+        return run_mask
     if case == "variable_text":
         locals_ = "".join(f'int v{i} = {i}; const char *s{i} = "hello";\n' for i in range(20))
         source = "".join(f"int g{i}; void f{i}(void) {{ {locals_} }}\n" for i in range(100))
         variants = [f"/* {i} */\n" + source for i in range(5)]
-        return lambda: [
-            c_parser.find_extern_variables(s, include_definitions=True) for s in variants
-        ]
+
+        def run_variable_text() -> Any:
+            # find_extern_variables memoizes per source (see signature_walk).
+            c_parser.clear_parse_caches()
+            return [c_parser.find_extern_variables(s, include_definitions=True) for s in variants]
+
+        return run_variable_text
     if case == "anchor_comments":
         source = "".join(
             f"/* ADDRESS: S 0x{0x1000 + i * 16:x} */\n/* {'comment ' * 60}\n */\n"
@@ -137,19 +155,34 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
     if case == "variable_lines":
         source = "".join(f"/* {'padding ' * 10} */\nextern int g{i};\n" for i in range(3000))
         variants = [f"/* {i} */\n" + source for i in range(5)]
-        return lambda: [c_parser.find_extern_variables(s) for s in variants]
+
+        def run_variable_lines() -> Any:
+            c_parser.clear_parse_caches()
+            return [c_parser.find_extern_variables(s) for s in variants]
+
+        return run_variable_lines
     if case == "asm_tokens":
         source = "".join(
             f"int f{i}(void) {{ __asm {{ mov eax, g\n add eax, 1\n }} return 0; }}\n"
             for i in range(300)
         )
         variants = [f"/* {i} */\n" + source for i in range(5)]
-        return lambda: [c_parser.mask_msvc_syntax(s) for s in variants]
+
+        def run_asm() -> Any:
+            c_parser.clear_parse_caches()
+            return [c_parser.mask_msvc_syntax(s) for s in variants]
+
+        return run_asm
     if case == "pointer_names":
         params = ", ".join(f"int p{i}" for i in range(20))
         source = "".join(f"extern int (*callback{i})({params});\n" for i in range(300))
         variants = [f"/* {i} */\n" + source for i in range(5)]
-        return lambda: [c_parser.find_extern_variables(s) for s in variants]
+
+        def run_pointer() -> Any:
+            c_parser.clear_parse_caches()
+            return [c_parser.find_extern_variables(s) for s in variants]
+
+        return run_pointer
     if case == "include_scan":
         from rebrew.source.paths import rebase_includes
 

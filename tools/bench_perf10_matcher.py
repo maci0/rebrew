@@ -320,6 +320,12 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
         wall.append(w1 - w0)
     assert len(timed_results) == SAMPLES, f"{wl['name']}: every timed run must produce output"
     for result in timed_results:
+        # Work proof per timed run, not digest equality alone: a run that
+        # returns the first result from cache without scoring passes the
+        # digest while timing no work (verify pins shape/spread on the
+        # first run only). Re-verifying here, outside the window, refuses
+        # an emptied timed repeat instead of reading it as a speedup.
+        wl["verify"](result)
         assert _canonical_digest(result) == digest, f"{wl['name']}: result changed between runs"
     cpu_median = int(statistics.median(cpu))
     wall_median = int(statistics.median(wall))

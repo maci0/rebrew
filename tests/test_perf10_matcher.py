@@ -221,6 +221,31 @@ class TestMatcherBenchmarkWindow:
         assert state["inside"] == 0, "digest ran inside timed window"
         assert state["outside"] == 4  # first + 3 timed, after timing
 
+    def test_emptied_timed_result_fails_work_check(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Per-run verify must refuse a timed run returning an emptied result.
+        calls = {"n": 0}
+
+        def run_emptied() -> Any:
+            calls["n"] += 1
+            return {"v": [1, 2, 3]} if calls["n"] <= 1 else {"v": []}
+
+        def verify_work(result: Any) -> None:
+            assert result["v"] == [1, 2, 3], "timed run did no work"
+
+        monkeypatch.setattr(matcher_bench, "SAMPLES", 2)
+        monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
+        monkeypatch.setattr(matcher_bench, "EXPECTED_DIGEST", {"wl": ""})
+        with pytest.raises(AssertionError, match="did no work"):
+            matcher_bench._measure(
+                {
+                    "name": "wl",
+                    "run": run_emptied,
+                    "verify": verify_work,
+                    "dimensions": {},
+                    "cache_state": "x",
+                }
+            )
+
     def test_changed_timed_result_still_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = {"n": 0}
 
