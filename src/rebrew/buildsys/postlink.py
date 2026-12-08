@@ -489,7 +489,7 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     def in_range(rva: int) -> bool:
         return lo_r <= rva < hi_r or lo_d <= rva < hi_d
 
-    # ---- 1. absolute data operands (sparse map: every position where the
+    # ---- 1. Absolute data operands (sparse map: every position where the
     # reference holds an image-relative address; only differing positions are
     # rewritten; a position past the end of the built image is skipped, as
     # map_coverage skips it) ----

@@ -276,9 +276,9 @@ def consolidate_declarations(text: str, *, syntax: Any = None) -> tuple[str, Ext
                 externs.append(stripped)
                 lines_to_remove.add(i)
         elif _TYPEDEF_RE.match(stripped):
-            # hoist multi-line typedefs (``typedef struct {...} X_t;``) whole:
+            # Hoist multi-line typedefs (``typedef struct {...} X_t;``) whole;
             # consume until braces balance and the closing semicolon appears,
-            # else leave them in place
+            # else leave them in place.
             chunk = [lines[i]]
             j = i
             depth = stripped.count("{") - stripped.count("}")
