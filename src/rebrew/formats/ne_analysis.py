@@ -332,21 +332,25 @@ def relocation_census(ne: NeImage) -> tuple[collections.Counter[int], collection
 def score_region(data: bytes, windows: WindowIndex) -> dict[str, int | None]:
     """Measure a bounded reference range against exact windows anywhere in a rebuild."""
     window, rebuilt = windows.window, windows.image
-    covered = matched = runs = longest = longest_at = run = end = 0
-    previous = -2
+    covered = matched = runs = longest = longest_at = 0
     total = max(0, len(data) - window + 1)
-    starts = windows.starts(data)
-    for start in range(total):
-        if not starts[start]:
-            continue
-        matched += 1
-        covered += start + window - max(start, end)
-        end = start + window
-        run = run + 1 if start == previous + 1 else 1
-        runs += run == 1
-        if run > longest:
-            longest, longest_at = run, start - run + 1
-        previous = start
+    if total > 0:
+        starts = windows.starts(data)
+        arr = np.frombuffer(starts, dtype=np.uint8, count=total)
+        matched = int(np.count_nonzero(arr))
+        if matched:
+            covered = _covered(starts, window, _gap_pattern(window, starts), 0, len(data))
+            padded = np.empty(total + 2, dtype=np.int8)
+            padded[0] = 0
+            padded[1:-1] = arr
+            padded[-1] = 0
+            edges = np.flatnonzero(np.diff(padded))
+            run_starts = edges[0::2]
+            run_lens = edges[1::2] - run_starts
+            runs = int(run_starts.size)
+            best_idx = int(np.argmax(run_lens))
+            longest = int(run_lens[best_idx])
+            longest_at = int(run_starts[best_idx])
     position = rebuilt.find(data) if data else -1
     return {
         "bytes": len(data),

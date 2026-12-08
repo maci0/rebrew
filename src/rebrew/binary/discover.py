@@ -55,6 +55,7 @@ lazy from rebrew.binary.analysis import (
     direct_call_target,
     is_function_opener,
     is_x86_padding_bytes,
+    iter_instruction_stream,
     iter_instructions,
     x86_multibyte_nop_len,
 )
@@ -71,6 +72,7 @@ lazy from rebrew.utils import (
 #: ``push bp/ebp; mov bp/ebp, sp/esp`` prologue bytes scanned for in the
 #: linear sweep (16-bit and 32-bit forms share the same opcode pair).
 _PROLOGUE_RE = re.compile(rb"\x55\x8b\xec")
+_PADDING_RUN_RE = re.compile(rb"[\xcc\x90]+")
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -536,32 +538,41 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     starts.add(va_base)
     # Bytes after padding runs (int3 / nop alignment, documented
     # multi-byte NOP forms only — never a bare 0x0F, which is a real opcode)
-    i = 0
     n = len(raw)
-    while i < n - 1:
-        b = raw[i]
-        if b in (0xCC, 0x90):
-            j = i
-            while j < n:
-                if raw[j] in (0xCC, 0x90):
-                    j += 1
-                    continue
-                nop_len = x86_multibyte_nop_len(raw, j) if raw[j] in (0x0F, 0x66) else 0
-                if nop_len:
-                    j += nop_len
-                    continue
-                break
-            # a padding run of >= 3 bytes: the byte after it starts a function.
-            if j - i >= 3 and j < n:
-                starts.add(va_base + j)
-            i = j
-        else:
-            i += 1
+    pos = 0
+    for m in _PADDING_RUN_RE.finditer(raw):
+        i = m.start()
+        if i < pos:
+            continue
+        if i >= n - 1:
+            break
+        j = m.end()
+        while j < n:
+            b = raw[j]
+            if b in (0xCC, 0x90):
+                j += 1
+                continue
+            nop_len = x86_multibyte_nop_len(raw, j) if b in (0x0F, 0x66) else 0
+            if nop_len:
+                j += nop_len
+                continue
+            break
+        # a padding run of >= 3 bytes: the byte after it starts a function.
+        if j - i >= 3 and j < n:
+            starts.add(va_base + j)
+        pos = j
     for m in _PROLOGUE_RE.finditer(raw):
         starts.add(va_base + m.start())
     # Direct-call targets (e8 rel32) via capstone
+    from rebrew.binary.analysis import iter_instructions as _real_iter_instructions
+
+    stream_fn = (
+        iter_instruction_stream
+        if iter_instructions is _real_iter_instructions
+        else iter_instructions
+    )
     text_end = text.va + text.size
-    for insn in iter_instructions(info, text.va, text.size):
+    for insn in stream_fn(info, text.va, text.size):
         target = _call_target_in_text(insn, text.va, text_end)
         if target is not None:
             starts.add(target)
@@ -719,14 +730,23 @@ def _validate_and_refine(
     # After an interior candidate is dropped, the decode of funcs[i] resumes where it stopped (at
     # that candidate, with no ret before it) instead of starting over: a run of call targets cost
     # one decode per dropped candidate from the function's start.  ``(decoded_end, last mnemonic)``.
+    from rebrew.binary.analysis import iter_instructions as _real_iter_instructions
+
+    stream_fn = (
+        iter_instruction_stream
+        if iter_instructions is _real_iter_instructions
+        else iter_instructions
+    )
     resume: tuple[int, str] | None = None
-    i = 0
-    while i < len(funcs):
-        va, _s, name = funcs[i]
+    # Reversed stack: pop() = current, pending[-1] = next; dropping or inserting
+    # the next candidate is O(1) instead of O(N) list shifting.
+    pending = list(reversed(funcs))
+    while pending:
+        cur = pending.pop()
+        va, _s, name = cur
         if va in thunks:
-            i += 1
             continue
-        nxt = funcs[i + 1][0] if i + 1 < len(funcs) else None
+        nxt = pending[-1][0] if pending else None
         limit = _code_limit(info, va)
         if nxt is not None and limit is not None and nxt > limit:
             nxt = None
@@ -747,7 +767,7 @@ def _validate_and_refine(
         decoded_end, last_mnemonic = resume if resume is not None else (va, "")
         resume = None
         try:
-            for insn in iter_instructions(info, decoded_end, max(0, window - (decoded_end - va))):
+            for insn in stream_fn(info, decoded_end, max(0, window - (decoded_end - va))):
                 last_mnemonic = insn.mnemonic
                 decoded_end = insn.va + insn.size
                 if not insn.mnemonic.startswith("ret"):
@@ -786,12 +806,12 @@ def _validate_and_refine(
         if hit_nxt:
             # code runs straight into the next candidate with no ret — that
             # candidate is a false positive inside this function: drop it.
-            removed = funcs[i + 1][0]
+            removed = pending.pop()[0]
             starts[removed] -= 1
             if not starts[removed]:
                 del starts[removed]
-            del funcs[i + 1]
             resume = (decoded_end, last_mnemonic)
+            pending.append(cur)
             continue
 
         # A `ret` immediately followed by a real prologue ends the function just
@@ -803,7 +823,7 @@ def _validate_and_refine(
             nxt_va = boundary_start
             if nxt_va not in starts:
                 starts[nxt_va] += 1
-                funcs.insert(i + 1, (nxt_va, 0, f"fcn.{nxt_va:x}"))
+                pending.append((nxt_va, 0, f"fcn.{nxt_va:x}"))
                 logger.info(
                     "discoverer missed a function at 0x%x (inside 0x%x); recovered "
                     "from the ret-then-prologue boundary",
@@ -828,7 +848,6 @@ def _validate_and_refine(
         else:
             size = gap if gap is not None else (ret_end or 0)
         out.append((va, size, name))
-        i += 1
     return out
 
 
