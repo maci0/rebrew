@@ -126,15 +126,15 @@ def _once(
         if reset is not None:
             reset()
         fn()
-    # Paired samples like the real ``measure``: a timing-free row is
-    # refused by ``main``'s current-row validation and cannot stand
-    # in for a measured row here.
-    samples = [0.01] * (runs + 1)
+    # Plausible paired timing so ``main``'s current-row validation sees a
+    # timed row; a timing-free stub read as a pass through exit 0/[None].
+    # Sample count mirrors ``runs`` like the real ``measure``.
+    samples = [1.0] * runs
     return {
         "cache_state": cache_state,
-        "cpu_median_seconds": 0.01,
+        "cpu_median_seconds": 1.0,
         "cpu_samples": samples,
-        "wall_median_seconds": 0.01,
+        "wall_median_seconds": 1.0,
         "wall_samples": list(samples),
     }
 

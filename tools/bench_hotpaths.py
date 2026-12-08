@@ -420,7 +420,16 @@ def measure(
 
     Cyclic gc is frozen across the warm-up and timed samples (see
     ``_GcFrozen``) and restored afterwards.
+
+    *repeat* below ``MIN_COMPARE_SAMPLES`` is refused before timing: a
+    median over fewer samples carries no spread, so ``compare_verdict``
+    could only read it inconclusive (exit 0) over a real regression.
     """
+    if repeat < MIN_COMPARE_SAMPLES:
+        raise RuntimeError(
+            f"too few timed samples ({repeat} < {MIN_COMPARE_SAMPLES});"
+            " refusing to report a rate a gate cannot verdict"
+        )
     with _GcFrozen():
         fn()
         cpu: list[float] = []
@@ -1676,7 +1685,8 @@ def validate_current_rows(
     median: ``compare_verdict`` reads such a row as inconclusive, so a CPU
     regression hid behind exit 0 and the saved report poisoned later
     baselines. Timing fields absent entirely are left alone (test doubles
-    in this repo return timing-free rows in fingerprint tests); a present
+    in this repo once did, but a timing-free row decides nothing and
+    read as a pass through ``compare_exit_code([None])``); a present
     field must be clean, carry at least ``MIN_COMPARE_SAMPLES`` samples,
     and pair CPU/wall counts equal — the same refusals
     ``validate_compare_baseline`` makes of a saved baseline, mirrored
@@ -1751,12 +1761,15 @@ def validate_current_rows(
                 f" ({len(cpu_samples)} != {len(wall_samples)});"
                 " refusing to report a rate"
             )
+        if not cpu_present and not wall_present:
+            raise ValueError(
+                f"{name}: workload carries no timing figures;"
+                " refusing to report a run that timed nothing as a pass"
+            )
         for label, median, samples in (
             ("cpu", cpu_median, cpu_samples),
             ("wall", wall_median, wall_samples),
         ):
-            if median is None and samples is None:
-                continue
             if (
                 not isinstance(median, int | float)
                 or isinstance(median, bool)

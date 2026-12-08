@@ -105,21 +105,21 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
 def test_measure_refuses_negative_cpu_median(monkeypatch: pytest.MonkeyPatch) -> None:
     # A backwards clock gave a negative median that ``not cpu_median``
     # accepted, so a rate over it read as a speedup. Refuse whole.
-    cpu = iter([100, 0])
-    wall = iter([0, 10])
+    cpu = iter([100, 0, 0, 0, 0, 0])
+    wall = iter([0, 10, 10, 10, 10, 10])
     monkeypatch.setattr(bench.time, "process_time_ns", lambda: next(cpu))
     monkeypatch.setattr(bench.time, "perf_counter_ns", lambda: next(wall))
     with pytest.raises(RuntimeError, match="refusing to report a rate"):
-        bench.measure(lambda: None, cache_state="x", repeat=1)
+        bench.measure(lambda: None, cache_state="x", repeat=3)
 
 
 def test_measure_refuses_nonpositive_wall_median(monkeypatch: pytest.MonkeyPatch) -> None:
-    cpu = iter([0, 10])
-    wall = iter([10, 10])
+    cpu = iter([0, 10, 10, 10, 10, 10])
+    wall = iter([10, 10, 10, 10, 10, 0])
     monkeypatch.setattr(bench.time, "process_time_ns", lambda: next(cpu))
     monkeypatch.setattr(bench.time, "perf_counter_ns", lambda: next(wall))
     with pytest.raises(RuntimeError, match="refusing to report a rate"):
-        bench.measure(lambda: None, cache_state="x", repeat=1)
+        bench.measure(lambda: None, cache_state="x", repeat=3)
 
 
 def _measure_once(fn: Any, **kwargs: Any) -> dict[str, Any]:

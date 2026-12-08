@@ -280,14 +280,14 @@ class TestMeasurement:
         import gc
 
         seen: list[bool] = []
-        bench.measure(lambda: seen.append(gc.isenabled()), repeat=2)
-        assert seen == [False, False, False]  # warm-up + 2 timed
+        bench.measure(lambda: seen.append(gc.isenabled()), repeat=3)
+        assert seen == [False, False, False, False]  # warm-up + 3 timed
         assert gc.isenabled()
         gc.disable()
         try:
             seen.clear()
-            bench.measure(lambda: seen.append(gc.isenabled()), repeat=1)
-            assert seen == [False, False]
+            bench.measure(lambda: seen.append(gc.isenabled()), repeat=3)
+            assert seen == [False, False, False, False]
             assert not gc.isenabled()
         finally:
             gc.enable()
@@ -296,16 +296,22 @@ class TestMeasurement:
             raise RuntimeError("boom")
 
         with pytest.raises(RuntimeError, match="boom"):
-            bench.measure(boom, repeat=1)
+            bench.measure(boom, repeat=3)
         assert gc.isenabled()
 
+    def test_measure_refuses_too_few_samples(self) -> None:
+        # A sub-floor repeat timed runs no verdict can read: it read
+        # inconclusive (exit 0) over a doubled median. Refuse before timing.
+        with pytest.raises(RuntimeError, match="too few timed samples"):
+            bench.measure(lambda: None, repeat=2)
+
     def test_measure_refuses_negative_median(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        cpu = iter([100, 0])
-        wall = iter([0, 10])
+        cpu = iter([100, 0, 0, 0, 0, 0])
+        wall = iter([0, 10, 10, 10, 10, 10])
         monkeypatch.setattr("tools.bench_hotpaths.time.process_time_ns", lambda: next(cpu))
         monkeypatch.setattr("tools.bench_hotpaths.time.perf_counter_ns", lambda: next(wall))
         with pytest.raises(RuntimeError, match="refusing to report a rate"):
-            bench.measure(lambda: None, repeat=1)
+            bench.measure(lambda: None, repeat=3)
 
     def test_json_is_a_complete_report_and_can_be_compared(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -1123,15 +1129,14 @@ class TestValidateCurrentRows:
         wall = [3.9, 4.0, 4.1, 4.2]
         with pytest.raises(ValueError, match="sample counts differ"):
             bench.validate_current_rows({"w": row}, rows={"w": (2.0, [1.9, 2.0, 2.1], 4.05, wall)})
-        # Clean paired rows pass. A fully absent timing tuple (a
-        # fingerprint test double) passes only the pairing checks;
-        # the sufficiency rule below refuses it for real reports.
+        # Clean paired rows pass; a timing-free row timed nothing and
+        # read as a pass through ``compare_exit_code([None])``. With
+        # ``require_timing`` it is named as carrying no timing samples.
         bench.validate_current_rows(
             {"w": row}, rows={"w": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
         )
-        bench.validate_current_rows({"w": row}, rows={"w": (None, None, None, None)})
-        # A timing-free row carries nothing to verdict on: a real
-        # report must carry paired samples for every workload.
+        with pytest.raises(ValueError, match="no timing figures"):
+            bench.validate_current_rows({"w": row}, rows={"w": (None, None, None, None)})
         with pytest.raises(ValueError, match="carries no timing samples"):
             bench.validate_current_rows(
                 {"w": row},
