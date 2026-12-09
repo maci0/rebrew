@@ -18,7 +18,7 @@ On Windows AMD64, use CPython 3.15 or later. Install from a release wheel as
 shown in the README, or use a pinned source install in PowerShell.
 
 ```powershell
-uv tool install --python 3.15 git+https://github.com/maci0/rebrew.git@v6.120.0
+uv tool install --python 3.15 git+https://github.com/maci0/rebrew.git@v6.121.0
 rebrew --version
 ```
 

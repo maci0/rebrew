@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.121.0] - 2026-12-09
+
 - **Breaking:** import `iter_instruction_stream` and `disasm_insns` from `rebrew.binary.analysis` instead of `rebrew.binary.discover` and `rebrew.compare.instruction_clones`, respectively. Import `iter_c_nodes` from `rebrew.c_syntax.parser` instead of `rebrew.c_syntax.operand_rewrite`.
 - **Fixed:** coverage rechecks source directory symlinks before applying trusted verdicts, metadata accepts lowercase `z` UTC timestamps, and BinSync export warns about unnamed data rows without a declaration.
 - **Fixed:** image-less Borland profiles find source and configured include directories when compiling staged files. See [local Borland setup](docs/TOOLCHAIN.md#local-borland-50-through-wine) (#80).
