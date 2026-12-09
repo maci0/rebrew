@@ -162,15 +162,33 @@ def collect_active_functions(
                 padded[va] = entry
 
     all_vas = set(existing) | verify_vas
+    use_default_overlay = overlay_status is effective_status
+    matched_statuses = MATCHED_STATUSES
+    fast_statuses = frozenset(
+        {
+            "EXACT",
+            "RELOC",
+            "PROVEN",
+            "NEAR_MATCHING",
+            "STUB",
+            "SKIP",
+            "COMPILE_ERROR",
+            "EXTRACT_ERROR",
+        }
+    )
 
     for va in all_vas:
-        info = existing.get(va, {})
+        info = existing.get(va)
         v_entry = padded.get(va)
         v_status = v_entry.status if v_entry else None
+        raw_status = info.get("status", "STUB") if info is not None else "STUB"
         # Same rule as `rebrew status`: a stale metadata EXACT whose cached
         # verdict no longer matches is live work. Canonical spelling, so a
         # hand-edited "skip" parks the same way SKIP does.
-        status = overlay_status(info.get("status", "STUB"), v_status)
+        if use_default_overlay and v_status is None and raw_status in fast_statuses:
+            status = raw_status
+        else:
+            status = overlay_status(raw_status, v_status)
 
         # User-parked: never actionable (flag sweep / GA / prove) until
         # unparked with force.
@@ -178,8 +196,8 @@ def collect_active_functions(
             continue
 
         # Byte-exact assembly still needs a C reconstruction, so keep it queued.
-        matched = status in MATCHED_STATUSES
-        naked = matched and info.get("source") == "naked"
+        matched = status in matched_statuses
+        naked = matched and info is not None and info.get("source") == "naked"
         if matched and not naked and status != "RELOC":
             continue
 
@@ -187,13 +205,17 @@ def collect_active_functions(
         # can carry alignment padding or run into a missed neighbour.
         # try_parse_int rejects non-integral/non-finite floats instead of
         # truncating them (int(12.9)) or raising OverflowError (int(inf)).
-        raw_size = info.get("size")
+        raw_size = info.get("size") if info is not None else None
         if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
             size = int(raw_size) or size_by_va.get(va) or 0
         else:
             size = try_parse_int(raw_size) or size_by_va.get(va) or 0
-        name = info.get("symbol") or name_by_va.get(va) or f"FUN_{va:08x}"
-        filename = info.get("filename", "")
+        name = (
+            (info.get("symbol") if info is not None else None)
+            or name_by_va.get(va)
+            or f"FUN_{va:08x}"
+        )
+        filename = info.get("filename", "") if info is not None else ""
 
         if matched:
             items.append(
@@ -218,6 +240,9 @@ def collect_active_functions(
                 )
             )
             continue
+
+        if info is None:
+            info = {}
 
         # Documented non-targets (IAT import thunks, Delphi application code):
         # not decomp work, so never a "5B diff, try flag sweep" quick-win.
@@ -725,8 +750,8 @@ def _is_unmatchable(
             iat_set,
             ignored,
             name,
-            cs_arch=getattr(cfg, "capstone_arch", None),
-            cs_mode=getattr(cfg, "capstone_mode", None),
+            cs_arch=getattr(cfg, "capstone_arch", None) if binary_info is not None else None,
+            cs_mode=getattr(cfg, "capstone_mode", None) if binary_info is not None else None,
         )
     )
 

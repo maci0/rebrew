@@ -104,15 +104,53 @@ def collect_all(
     metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[TodoItem]:
     """Collect and rank actions by affected bytes, using effort to break ties."""
-    from rebrew.library.identify import infer_module
-    from rebrew.library.match import index_library, match_bytes, stock_lib_cache, stock_lib_valid
-    from rebrew.matching.prove import angr_available
-    from rebrew.status import (
-        effective_status,
-        find_built_image,
-        postlink_copied_ranges,
-        span_is_copied,
-    )
+    import sys
+
+    from rebrew.workspace.status import effective_status
+
+    def _probe_angr() -> bool:
+        if "rebrew.matching.prove" in sys.modules:
+            return bool(sys.modules["rebrew.matching.prove"].angr_available())
+        import importlib.util
+
+        return importlib.util.find_spec("angr") is not None
+
+    def _infer_module(name: str, mod: str) -> str:
+        from rebrew.library.identify import infer_module
+
+        return infer_module(name, mod)
+
+    def _copied_ranges(target_cfg: ProjectConfig) -> list[tuple[int, int]]:
+        if "rebrew.status" not in sys.modules and not getattr(target_cfg, "raw_link", None):
+            return []
+        from rebrew.status import postlink_copied_ranges
+
+        return postlink_copied_ranges(target_cfg)
+
+    def _span_is_copied(va: int, size: int, copied: list[tuple[int, int]]) -> bool:
+        if not copied and "rebrew.status" not in sys.modules:
+            return False
+        from rebrew.status import span_is_copied
+
+        return span_is_copied(va, size, copied)
+
+    def _find_built_image(
+        root: Path, binary_name: str, explicit: Path | None = None
+    ) -> Path | None:
+        from rebrew.status import find_built_image
+
+        return find_built_image(root, binary_name, explicit)
+
+    stock_lib_fns: tuple[Any, Any, Any, Any] | None = None
+    if "rebrew.library.match" in sys.modules or (Path(cfg.root) / ".scratch").is_dir():
+        from rebrew.library.match import (
+            index_library,
+            match_bytes,
+            stock_lib_cache,
+            stock_lib_valid,
+        )
+
+        stock_lib_fns = (stock_lib_cache, stock_lib_valid, index_library, match_bytes)
 
     return _collect_all_impl(
         cfg,
@@ -123,12 +161,12 @@ def collect_all(
         scanned=scanned,
         metadata=metadata,
         effective_status_fn=effective_status,
-        prover_available_fn=angr_available,
-        infer_module_fn=infer_module,
-        stock_lib_fns=(stock_lib_cache, stock_lib_valid, index_library, match_bytes),
-        copied_ranges_fn=postlink_copied_ranges,
-        span_is_copied_fn=span_is_copied,
-        find_built_image_fn=find_built_image,
+        prover_available_fn=_probe_angr,
+        infer_module_fn=_infer_module,
+        stock_lib_fns=stock_lib_fns,
+        copied_ranges_fn=_copied_ranges,
+        span_is_copied_fn=_span_is_copied,
+        find_built_image_fn=_find_built_image,
     )
 
 

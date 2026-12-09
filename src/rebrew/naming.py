@@ -117,8 +117,10 @@ def detect_unmatchable(
         return f"ignored symbol: {name}"
 
     # Byte-pattern detection (requires binary); every pattern below is x86.
+    if binary_info is None:
+        return None
     arch = cs_arch if cs_arch is not None else capstone.CS_ARCH_X86
-    if binary_info is None or arch != capstone.CS_ARCH_X86:
+    if arch != capstone.CS_ARCH_X86:
         return None
 
     raw = extract_bytes_at_va(binary_info, va, max(size, 8), padding_bytes=())

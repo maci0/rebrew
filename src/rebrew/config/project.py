@@ -859,20 +859,19 @@ def apply_compile_cache_config(cfg: ProjectConfig, raw: dict[str, Any]) -> None:
     unknown_cache = set(cache_raw) - KNOWN_CACHE_KEYS
     if unknown_cache:
         config_warn(f"rebrew-project.toml [cache]: unrecognized keys: {sorted(unknown_cache)}")
-    from rebrew.compiler.cache import DEFAULT_CACHE_BACKEND
-
     if "backend" in cache_raw:
         backend = as_str(cache_raw.get("backend"), "", "cache.backend").strip()
         if not backend:
             raise ConfigError("rebrew-project.toml [cache].backend must not be empty")
     else:
-        backend = DEFAULT_CACHE_BACKEND
-    known_backends = available_cache_backends()
-    if backend not in known_backends:
-        raise ConfigError(
-            f"rebrew-project.toml [cache].backend = {backend!r} is not a "
-            f"registered backend (known: {', '.join(known_backends)})"
-        )
+        backend = "diskcache"
+    if backend not in ("diskcache", "null"):
+        known_backends = available_cache_backends()
+        if backend not in known_backends:
+            raise ConfigError(
+                f"rebrew-project.toml [cache].backend = {backend!r} is not a "
+                f"registered backend (known: {', '.join(known_backends)})"
+            )
     cfg.cache_backend = backend
 
     if "size_limit_mib" in cache_raw:

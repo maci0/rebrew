@@ -79,13 +79,21 @@ def main(
         run_one=lambda n: main(json_output=json_output, target=n, all_targets=False),
     ):
         return
-    from rebrew.compiler.cache import include_closure_cache
-    from rebrew.formats.binary_loader import cache_pe_layouts
+    cfg = require_config(target=target, json_mode=json_output)
+    sidecar = cfg.root / ".rebrew" / "include-closures.json"
+    if sidecar.is_file():
+        from rebrew.compiler.cache import include_closure_cache
+        from rebrew.formats.binary_loader import cache_pe_layouts
 
-    with cache_pe_layouts():
-        cfg = require_config(target=target, json_mode=json_output)
-        with include_closure_cache(cfg.root / ".rebrew" / "include-closures.json"):
+        with cache_pe_layouts(), include_closure_cache(sidecar):
             report = collect_status(cfg)
+    elif getattr(cfg, "target_binary", None) and cfg.target_binary.is_file():
+        from rebrew.formats.binary_loader import cache_pe_layouts
+
+        with cache_pe_layouts():
+            report = collect_status(cfg)
+    else:
+        report = collect_status(cfg)
 
     if json_output:
         json_print(report.to_dict())

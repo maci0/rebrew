@@ -719,6 +719,49 @@ def install_tool_alt(path: Path, root: Path) -> Path | None:
     return find_install_tool(rel)
 
 
+_BUILTIN_IMAGE_MSVC_PROFILES = frozenset(
+    {
+        "msvc-1.0",
+        "msvc-1.5",
+        "msvc-1.52",
+        "msvc-2.0",
+        "msvc-4.0",
+        "msvc-4.1",
+        "msvc-4.2",
+        "msvc-5.0",
+        "msvc-5.0-sp1",
+        "msvc-5.0-sp2",
+        "msvc-5.0-sp3",
+        "msvc-6.0",
+        "msvc-6.0-sp1",
+        "msvc-6.0-sp2",
+        "msvc-6.0-sp3",
+        "msvc-6.0-sp4",
+        "msvc-6.0-sp5",
+        "msvc-6.0-sp5-crt",
+        "msvc-6.0-sp5-pp",
+        "msvc-6.0-sp6",
+        "msvc-6.0-win9x",
+        "msvc-7.0",
+        "msvc-7.0-rtm",
+        "msvc-7.0-sp1",
+        "msvc-7.1",
+        "msvc-7.1-sp1",
+        "msvc-8.0",
+        "msvc-8.0-portable",
+        "msvc-8.0-sp1",
+        "msvc-9.0",
+        "msvc-9.0-sp1",
+        "msvc-10.0",
+        "msvc-10.0-sp1",
+        "msvc-11.0",
+        "msvc-12.0-u4",
+        "msvc-ppc-14.00.2110",
+        "msvc-ppc-16.00.11886",
+    }
+)
+
+
 def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
     """Resolve ``(runner, command)`` without removing the runner from the command.
 
@@ -738,6 +781,8 @@ def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
             default_command = ""
     command_raw = as_str(compiler.get("command"), default_command, "compiler.command")
     if not command_raw.strip():
+        if profile in _BUILTIN_IMAGE_MSVC_PROFILES:
+            return "", ""
         # Image-backed profiles need no host command; native ones are rejected below.
         # Outside the try: the except clause below must be able to name it.
         from rebrew.registry import RegistryError
