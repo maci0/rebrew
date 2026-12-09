@@ -692,6 +692,41 @@ def test_own_data_globals_skips_symbol_the_owner_typed_differently(
     assert "Offer g_count[]" in text
 
 
+def test_own_data_globals_skips_a_struct_stub(tmp_path: Path) -> None:
+    """A struct has no known element size; its bytes must not become an int initializer.
+
+    ``struct Big g_big = {0};`` used to be owned as ``struct Big g_big = 67305985;``,
+    the first 4 bytes read as an int, and ``struct Big g_tbl[3]`` as three ints over
+    12 bytes instead of three 36-byte structs."""
+    from rebrew.data.layout import own_data_globals
+
+    data_base = 0x10027000
+    raw = bytes(range(1, 37)) + b"\x00" * 108
+    binp = _own_fixture(tmp_path, raw, data_base)
+    owner = tmp_path / "src" / "mod.c"
+    owner.write_text(
+        "struct Big { int f[9]; };\nextern struct Big g_big;\nextern struct Big g_tbl[3];\n",
+        encoding="utf-8",
+    )
+    meta = tmp_path / "rebrew-data.toml"
+    write_store_fixture(
+        meta,
+        f'format = 2\n["SERVER.0x{data_base:x}"]\nname = "g_big"\nsection = ".data"\n'
+        f'type = "struct Big"\n["SERVER.0x{data_base + 36:x}"]\nname = "g_tbl"\n'
+        f'section = ".data"\ntype = "struct Big[3]"\n',
+        encoding="utf-8",
+    )
+    stub = tmp_path / "src" / "link_stubs.c"
+    stub.write_text("struct Big g_big = {0};\nstruct Big g_tbl[3] = {0};\n", encoding="utf-8")
+
+    result = own_data_globals(tmp_path, meta, binp, tmp_path / "src", stub, dry_run=False)
+    assert {"g_big", "g_tbl"} <= set(result["skipped"])
+    assert result["owned"] == 0
+    assert owner.read_text(encoding="utf-8") == (
+        "struct Big { int f[9]; };\nextern struct Big g_big;\nextern struct Big g_tbl[3];\n"
+    )
+
+
 def test_own_data_globals_scalar_and_string(tmp_path: Path) -> None:
     from rebrew.data.layout import own_data_globals
 

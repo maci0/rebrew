@@ -1536,7 +1536,11 @@ def own_data_globals(
             continue  # BSS region: zero-init, nothing to materialize
         base = _ARRAY_SUFFIX_RE.sub("", ctype).strip()
         base_ctype = base
-        elemsize = c_type_size(base)
+        elemsize = _known_type_size(base)
+        if elemsize is None:
+            # A struct or unknown typedef: its bytes are not 4-byte ints.
+            skipped.append(name)
+            continue
         cap = min(toml_next.get(name, raw_end), raw_end) - addr
         if cap <= 0 or addr < data_base:
             # Below the section base there are no bytes in ``orig``: slicing
@@ -1885,7 +1889,9 @@ def fix_ownership(
                 # Below the section base ``orig`` has no bytes at this
                 # address; a negative offset would read the section tail.
                 continue
-            elemsize = c_type_size(typ)
+            elemsize = _known_type_size(typ)
+            if elemsize is None:
+                continue  # a struct or unknown typedef: its bytes are not 4-byte ints
             off = addr - data_base
             cap = min(next_va.get(name, raw_end), raw_end) - addr
             if cap < elemsize:

@@ -27,6 +27,7 @@
 - **Breaking:** `rebrew.coverage.toml.clip_span` is gone; the module stopped using it in 6.128.0 and kept the import only as a re-export. Import `clip_span` from `rebrew.utils`. (D-engines16-606)
 - **Fixed:** `rebrew diagnose gap` aligns identical code that reads or writes a relocated global. The reference kept the linked absolute address while the object's relocated bytes were blanked, so `mov eax, [0x12345678]` keyed differently on the two sides and every relocated global access broke the alignment the gap events come from. The reference is now masked at the object's relocation offsets. (D-engines16-1501)
 - **Fixed:** `rebrew coverage serve` answers an unknown path 404 `not_found` when a live project's coverage inputs have become unreadable; it loaded coverage before routing and answered 500 `database_error`. (D-engines16-1502)
+- **Fixed:** `rebrew data layout own` and `rebrew data layout fix-ownership` no longer write a struct or other type they cannot size as 4-byte ints: `struct Big g = {0};` became `struct Big g = 67305985;`, and `struct Big g[3]` three ints over 12 bytes. Such a global is now skipped and stays in the stub file, as the reported size already treats it as unknown. A typedef missing from the size table (`HANDLE`, `UINT`, bare `unsigned`) is skipped the same way. (D-engines16-1504)
 
 ## [6.134.0] - 2026-12-09
 
