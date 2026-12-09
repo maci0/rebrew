@@ -215,6 +215,7 @@ def _merged_flag_sets() -> tuple[dict[str, Flags], dict[str, dict[str, list[str]
                 )
                 continue
             profile_flags, profile_tiers = value
+            reason: str | None = None
             if not (
                 isinstance(name, str)
                 and isinstance(profile_flags, list)
@@ -240,33 +241,21 @@ def _merged_flag_sets() -> tuple[dict[str, Flags], dict[str, dict[str, list[str]
                     for tier, axes in profile_tiers.items()
                 )
             ):
+                reason = "expected (Flags, tiers)"
+            else:
+                axis_ids = {axis.id for axis in profile_flags}
+                if len(axis_ids) != len(profile_flags):
+                    reason = "duplicate flag axis ids"
+                elif any(
+                    axis not in axis_ids
+                    for axes in profile_tiers.values()
+                    if axes is not None
+                    for axis in axes
+                ):
+                    reason = "tier references an unknown flag axis"
+            if reason is not None:
                 log.warning(
-                    "skipping %s provider %r entry %r: expected (Flags, tiers)",
-                    reg.group,
-                    reg.name,
-                    name,
-                )
-                continue
-            axis_ids = {axis.id for axis in profile_flags}
-            if len(axis_ids) != len(profile_flags):
-                log.warning(
-                    "skipping %s provider %r entry %r: duplicate flag axis ids",
-                    reg.group,
-                    reg.name,
-                    name,
-                )
-                continue
-            if any(
-                axis not in axis_ids
-                for axes in profile_tiers.values()
-                if axes is not None
-                for axis in axes
-            ):
-                log.warning(
-                    "skipping %s provider %r entry %r: tier references an unknown flag axis",
-                    reg.group,
-                    reg.name,
-                    name,
+                    "skipping %s provider %r entry %r: %s", reg.group, reg.name, name, reason
                 )
                 continue
             flags[name] = list(profile_flags)

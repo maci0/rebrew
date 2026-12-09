@@ -32,6 +32,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 lazy import logging
+lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
@@ -102,19 +103,21 @@ def _segment_class(body: bytes, t: int, lnames: list[str]) -> str:
     return lnames[cls - 1] if 0 < cls <= len(lnames) else ""
 
 
-def is_omf16(data: bytes) -> bool:
-    """True when *data* looks like the MSVC 1.52 16-bit OMF dialect (an
-    ``0xA0`` or ``0xC2`` code record present)."""
+def _iter_omf_records(data: bytes) -> Iterator[tuple[int, int, bytes]]:
     pos = 0
     while pos + 3 <= len(data):
         t = data[pos]
         ln = _record_len(data, pos)
         if ln == 0:
-            return False
-        if t in (0xA0, 0xC2):
-            return True
+            break
+        yield t, ln, data[pos + 3 : pos + 3 + ln]
         pos += 3 + ln
-    return False
+
+
+def is_omf16(data: bytes) -> bool:
+    """True when *data* looks like the MSVC 1.52 16-bit OMF dialect (an
+    ``0xA0`` or ``0xC2`` code record present)."""
+    return any(t in (0xA0, 0xC2) for t, _ln, _body in _iter_omf_records(data))
 
 
 def parse_omf16(data: bytes) -> Omf16Module:
@@ -133,7 +136,6 @@ def parse_omf16(data: bytes) -> Omf16Module:
     """
     mod = Omf16Module()
     code = bytearray()
-    pos = 0
     saw_code = False
     c2_bodies: list[bytes] = []
     grp_names: list[str] = []
@@ -145,12 +147,7 @@ def parse_omf16(data: bytes) -> Omf16Module:
             return True
         return 0 < index <= len(segment_classes) and segment_classes[index - 1].upper() == "CODE"
 
-    while pos + 3 <= len(data):
-        t = data[pos]
-        ln = _record_len(data, pos)
-        if ln == 0:
-            break
-        body = data[pos + 3 : pos + 3 + ln]
+    for t, ln, body in _iter_omf_records(data):
         if t == 0x96:
             # LNAMES: every name counts toward the index, the empty one too;
             # the last byte is the checksum.
@@ -164,7 +161,6 @@ def parse_omf16(data: bytes) -> Omf16Module:
             saw_code = True
             segment, start = _omf_index(body, 0)
             if not is_code_segment(segment):
-                pos += 3 + ln
                 continue
             off = int.from_bytes(body[start : start + 2], "little")
             code_chunk = body[start + 2 :]
@@ -188,7 +184,6 @@ def parse_omf16(data: bytes) -> Omf16Module:
                 if segment == 0:
                     i += 2  # base frame
                 if not is_code_segment(segment):
-                    pos += 3 + ln
                     continue
             while i + 3 <= len(body):
                 ln2 = body[i]
@@ -213,7 +208,6 @@ def parse_omf16(data: bytes) -> Omf16Module:
             grp_names.extend(_parse_name_list(body[1:]))
         elif t == 0xCA:  # optimized dialect: static (local) name list
             mod.names.extend(_parse_name_list(body))
-        pos += 3 + ln
     if not saw_code:
         raise Omf16Error("no 0xA0/0xC2 code record — not a 16-bit MSVC OMF")
     # Slice the collected 0xC2 bodies now that the code model is known:

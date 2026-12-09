@@ -427,12 +427,7 @@ def mut_loop_to_memcpy(s: str, rng: random.Random) -> str | None:
 
 _QUERY_FLOAT_BINOP = LazyQuery(
     C_LANGUAGE,
-    """
-    (binary_expression
-        left: (_) @left
-        operator: _ @op
-        right: (_) @right) @expr
-""",
+    "(binary_expression left: (_) @left operator: _ @op right: (_) @right) @expr",
 )
 
 # Float-context hints: variable/function names or types
@@ -511,12 +506,7 @@ def mut_commute_float_operands(s: str, rng: random.Random) -> str | None:
 
 _QUERY_FUNC_PARAM = LazyQuery(
     C_LANGUAGE,
-    """
-    (function_definition
-        declarator: (function_declarator
-            parameters: (parameter_list
-                (parameter_declaration) @param)))
-""",
+    "(function_definition declarator: (function_declarator parameters: (parameter_list (parameter_declaration) @param)))",
 )
 
 
@@ -568,24 +558,12 @@ def mut_unregister_param(s: str, rng: random.Random) -> str | None:
 
 _QUERY_BREAK_IN_LOOP = LazyQuery(
     C_LANGUAGE,
-    """
-    [
-        (while_statement body: (compound_statement (break_statement) @brk))
-        (do_statement body: (compound_statement (break_statement) @brk))
-        (for_statement body: (compound_statement (break_statement) @brk))
-    ]
-""",
+    "[(while_statement body: (compound_statement (break_statement) @brk)) (do_statement body: (compound_statement (break_statement) @brk)) (for_statement body: (compound_statement (break_statement) @brk))]",
 )
 
 _QUERY_LOOP_BODY = LazyQuery(
     C_LANGUAGE,
-    """
-    [
-        (while_statement body: (compound_statement) @body)
-        (do_statement body: (compound_statement) @body)
-        (for_statement body: (compound_statement) @body)
-    ]
-""",
+    "[(while_statement body: (compound_statement) @body) (do_statement body: (compound_statement) @body) (for_statement body: (compound_statement) @body)]",
 )
 
 
@@ -637,19 +615,7 @@ def mut_add_loop_break(s: str, rng: random.Random) -> str | None:
 
 _QUERY_IF_ELSE_CALL = LazyQuery(
     C_LANGUAGE,
-    """
-    (if_statement
-        condition: (parenthesized_expression) @cond
-        consequence: [
-            (expression_statement (call_expression function: (_) @fn1 arguments: (argument_list) @args1))
-            (compound_statement (expression_statement (call_expression function: (_) @fn1 arguments: (argument_list) @args1)))
-        ]
-        alternative: (else_clause [
-            (expression_statement (call_expression function: (_) @fn2 arguments: (argument_list) @args2))
-            (compound_statement (expression_statement (call_expression function: (_) @fn2 arguments: (argument_list) @args2)))
-        ])
-    ) @expr
-""",
+    "(if_statement condition: (parenthesized_expression) @cond consequence: [(expression_statement (call_expression function: (_) @fn1 arguments: (argument_list) @args1)) (compound_statement (expression_statement (call_expression function: (_) @fn1 arguments: (argument_list) @args1)))] alternative: (else_clause [(expression_statement (call_expression function: (_) @fn2 arguments: (argument_list) @args2)) (compound_statement (expression_statement (call_expression function: (_) @fn2 arguments: (argument_list) @args2)))])) @expr",
 )
 
 
@@ -771,14 +737,7 @@ def mut_ternary_arg_to_if_else_call(s: str, rng: random.Random) -> str | None:
 
 _QUERY_IF_ELSE_COMPOUND = LazyQuery(
     C_LANGUAGE,
-    """
-    (if_statement
-        condition: (parenthesized_expression) @cond
-        consequence: (compound_statement) @if_body
-        alternative: (else_clause
-            (compound_statement) @else_body)
-    ) @stmt
-""",
+    "(if_statement condition: (parenthesized_expression) @cond consequence: (compound_statement) @if_body alternative: (else_clause (compound_statement) @else_body)) @stmt",
 )
 
 

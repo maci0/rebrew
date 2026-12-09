@@ -1034,31 +1034,43 @@ def mut_change_param_order(s: str, rng: random.Random) -> str | None:
     return decode_changed(apply_query_once(b_source, QUERY_PARAM_ORDER, _repl, rng), s)
 
 
+_CHAR_SIGN_CYCLE: dict[bytes, bytes] = {
+    b"char": b"unsigned char",
+    b"unsigned char": b"signed char",
+    b"signed char": b"char",
+}
+_CMP_BOUNDARY_MAP: dict[tuple[bytes, int], bytes] = {
+    (b">", 0): b" >= 1",
+    (b">=", 1): b" > 0",
+    (b"<", 1): b" <= 0",
+    (b"<=", 0): b" < 1",
+}
+
+
 def mut_toggle_calling_convention(s: str, rng: random.Random) -> str | None:
     """Toggle between __cdecl and __stdcall calling conventions."""
     b_source = encode_source(s)
-
-    def _repl_existing(captures: dict[str, ts.Node]) -> bytes:
-        conv = cap_bytes(b_source, captures, "expr")
-        if conv == b"__cdecl":
-            return b"__stdcall"
-        if conv == b"__stdcall":
-            return b"__cdecl"
-        return conv
-
-    res = apply_query_once(b_source, QUERY_CALL_CONV, _repl_existing, rng)
+    res = apply_query_once(
+        b_source,
+        QUERY_CALL_CONV,
+        lambda c: (
+            b"__stdcall"
+            if (conv := cap_bytes(b_source, c, "expr")) == b"__cdecl"
+            else (b"__cdecl" if conv == b"__stdcall" else conv)
+        ),
+        rng,
+    )
     if res is not None:
         return decode_source(res)
-
     # No convention: insert one after the return type. The query captures the
     # TYPE node as `expr` (see QUERY_NO_CALL_CONV); splicing the whole
     # function_definition destroyed the body.
-    def _repl_insert(captures: dict[str, ts.Node]) -> bytes:
-        t = cap_bytes(b_source, captures, "expr")
-        conv = rng.choice([b"__cdecl", b"__stdcall"])
-        return t + b" " + conv
-
-    return decode_changed(apply_query_once(b_source, QUERY_NO_CALL_CONV, _repl_insert, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_NO_CALL_CONV,
+        lambda b, c: cap_bytes(b, c, "expr") + b" " + rng.choice([b"__cdecl", b"__stdcall"]),
+    )
 
 
 def mut_toggle_char_signedness(s: str, rng: random.Random) -> str | None:
@@ -1067,43 +1079,27 @@ def mut_toggle_char_signedness(s: str, rng: random.Random) -> str | None:
 
     def _repl(captures: dict[str, ts.Node]) -> bytes:
         t = cap_bytes(b_source, captures, "expr")
-        mapping = {
-            b"char": b"unsigned char",
-            b"unsigned char": b"signed char",
-            b"signed char": b"char",
-        }
-        return mapping.get(t, t)
+        return _CHAR_SIGN_CYCLE.get(t, t)
 
     res = apply_query_once(b_source, QUERY_SIZED_CHAR_TYPE, _repl, rng)
     if res is None:
         res = apply_query_once(b_source, QUERY_BARE_CHAR_TYPE, _repl, rng)
-    if res is None or res == b_source:
-        return None
-    return decode_source(res)
+    return decode_changed(res, s)
 
 
 def mut_comparison_boundary(s: str, rng: random.Random) -> str | None:
     """Adjust comparison boundary by toggling between > 0 and >= 1 forms."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        left = cap_bytes(b_source, captures, "left")
-        op = cap_bytes(b_source, captures, "op")
-        num_str = cap_bytes(b_source, captures, "num")
-        num = _parse_int_literal(decode_source(num_str))
-        if num is None:
-            return cap_bytes(b_source, captures, "expr")
-        if op == b">" and num == 0:
-            return left + b" >= 1"
-        if op == b">=" and num == 1:
-            return left + b" > 0"
-        if op == b"<" and num == 1:
-            return left + b" <= 0"
-        if op == b"<=" and num == 0:
-            return left + b" < 1"
-        return cap_bytes(b_source, captures, "expr")
-
-    return decode_changed(apply_query_once(b_source, QUERY_CMP_BOUNDARY, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_CMP_BOUNDARY,
+        lambda b, c: (
+            cap_bytes(b, c, "left") + suffix
+            if (num := _parse_int_literal(decode_source(cap_bytes(b, c, "num")))) is not None
+            and (suffix := _CMP_BOUNDARY_MAP.get((cap_bytes(b, c, "op"), num))) is not None
+            else cap_bytes(b, c, "expr")
+        ),
+    )
 
 
 def mut_insert_noop_block(s: str, rng: random.Random) -> str | None:
@@ -1542,17 +1538,21 @@ def mut_while_to_for(s: str, rng: random.Random) -> str | None:
 
     Changes:  while (cond) { body }  ->  for (; cond; ) { body }
     """
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        cond = cap_bytes(b_source, captures, "cond")
-        body = cap_bytes(b_source, captures, "body")
-        cond_inner = cond
-        if cond_inner.startswith(b"(") and cond_inner.endswith(b")"):
-            cond_inner = cond_inner[1:-1]
-        return b"for (; " + cond_inner.strip() + b"; ) " + body
-
-    return decode_changed(apply_query_once(b_source, QUERY_WHILE, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_WHILE,
+        lambda b, c: (
+            b"for (; "
+            + (
+                cond[1:-1]
+                if (cond := cap_bytes(b, c, "cond")).startswith(b"(") and cond.endswith(b")")
+                else cond
+            ).strip()
+            + b"; ) "
+            + cap_bytes(b, c, "body")
+        ),
+    )
 
 
 def mut_if_to_ternary(s: str, rng: random.Random) -> str | None:

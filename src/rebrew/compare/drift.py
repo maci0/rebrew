@@ -102,16 +102,19 @@ def branch_targets(code: bytes, md: Any) -> dict[int, tuple[int, int]]:
     out: dict[int, tuple[int, int]] = {}
     has_detail = bool(getattr(md, "detail", False))
     code_len = len(code)
+
+    def _parse_direct(mnemonic: str, op_str: str) -> int | None:
+        if not mnemonic.startswith("j"):
+            return None
+        try:
+            return parse_int_literal(op_str.strip())
+        except ValueError:
+            return None  # indirect (register/memory) branch: no static target
+
     if not has_detail and hasattr(md, "disasm_lite"):
         for address, size, mnemonic, op_str in md.disasm_lite(code, 0):
-            if not mnemonic.startswith("j"):
-                continue
-            op = op_str.strip()
-            try:
-                target = parse_int_literal(op)
-            except ValueError:
-                continue  # indirect (register/memory) branch: no static target
-            if 0 <= target < code_len:
+            target = _parse_direct(mnemonic, op_str)
+            if target is not None and 0 <= target < code_len:
                 out[address] = (size, target)
         return out
     from capstone import CS_GRP_JUMP
@@ -126,16 +129,12 @@ def branch_targets(code: bytes, md: Any) -> dict[int, tuple[int, int]]:
                 continue
             target = int(ops[0].imm)
         else:
-            if not insn.mnemonic.startswith("j"):
+            parsed = _parse_direct(insn.mnemonic, insn.op_str)
+            if parsed is None:
                 continue
-            op = insn.op_str.strip()
-            try:
-                target = parse_int_literal(op)
-            except ValueError:
-                continue  # indirect (register/memory) branch: no static target
-        if not 0 <= target < code_len:
-            continue  # leaves the function body
-        out[insn.address] = (insn.size, target)
+            target = parsed
+        if 0 <= target < code_len:
+            out[insn.address] = (insn.size, target)
     return out
 
 

@@ -339,16 +339,8 @@ def _extract_from_obj(
     (Mach-O/OMF/unknown) falls back to the per-helper paths.
     """
     referenced = {r.symbol for r in relocs}
-    try:
-        with open(obj_path, "rb") as fh:
-            magic = fh.read(4)
-    except OSError as exc:
-        _log().warning(
-            "round-trip: cannot read compiled .obj %s for %s (%s); string/label resolution degraded",
-            obj_path,
-            fn_symbol,
-            exc,
-        )
+    magic = _read_obj_magic(obj_path, f"for {fn_symbol}", "string/label resolution")
+    if magic is None:
         return {}, {}
     if magic == b"\x7fELF":
         return _extract_elf_string_symbols(obj_path, referenced), {}
@@ -359,22 +351,10 @@ def _extract_from_obj(
             obj_path, fn_symbol, fn_va, referenced=referenced
         )
 
-    try:
-        coff = lief.COFF.parse(str(obj_path))
-    except Exception as exc:
-        _log().warning(
-            "round-trip: COFF parse of %s for %s failed (%s); string/label resolution degraded",
-            obj_path,
-            fn_symbol,
-            exc,
-        )
-        return {}, {}
+    coff = _parse_lief_obj(
+        lief.COFF.parse, obj_path, "COFF", f" for {fn_symbol}", "string/label resolution"
+    )
     if coff is None:
-        _log().warning(
-            "round-trip: COFF parse of %s for %s returned no object; resolution degraded",
-            obj_path,
-            fn_symbol,
-        )
         return {}, {}
     # Only the function's own referenced labels may be mapped -- sibling
     # functions' labels share the section but not this function's layout.
@@ -383,22 +363,52 @@ def _extract_from_obj(
     )
 
 
-def _extract_elf_string_symbols(obj_path: str | Path, symbol_names: set[str]) -> dict[str, bytes]:
-    """Extract NUL-terminated string bytes from ELF ``.rodata*``/``.data*``/``.sdata*`` sections."""
-
+def _read_obj_magic(obj_path: str | Path, target_ctx: str, effect: str) -> bytes | None:
     try:
-        elf = lief.ELF.parse(str(obj_path))
+        with open(obj_path, "rb") as fh:
+            return fh.read(4)
+    except OSError as exc:
+        ctx = f" {target_ctx}" if target_ctx else ""
+        _log().warning(
+            "round-trip: cannot read compiled .obj %s%s (%s); %s degraded",
+            obj_path,
+            ctx,
+            exc,
+            effect,
+        )
+        return None
+
+
+def _parse_lief_obj(
+    parser: Any, obj_path: str | Path, kind: str, target_ctx: str, effect: str
+) -> Any | None:
+    try:
+        parsed = parser(str(obj_path))
     except Exception as exc:
         _log().warning(
-            "round-trip: ELF parse of %s failed (%s); string symbols degraded",
+            "round-trip: %s parse of %s%s failed (%s); %s degraded",
+            kind,
             obj_path,
+            target_ctx,
             exc,
+            effect,
         )
-        return {}
-    if elf is None:
+        return None
+    if parsed is None:
         _log().warning(
-            "round-trip: ELF parse of %s returned no object; string symbols degraded", obj_path
+            "round-trip: %s parse of %s%s returned no object; %s degraded",
+            kind,
+            obj_path,
+            target_ctx,
+            effect,
         )
+    return parsed
+
+
+def _extract_elf_string_symbols(obj_path: str | Path, symbol_names: set[str]) -> dict[str, bytes]:
+    """Extract NUL-terminated string bytes from ELF ``.rodata*``/``.data*``/``.sdata*`` sections."""
+    elf = _parse_lief_obj(lief.ELF.parse, obj_path, "ELF", "", "string symbols")
+    if elf is None:
         return {}
     out: dict[str, bytes] = {}
     for sym in list(getattr(elf, "symbols", None) or []):
@@ -436,23 +446,14 @@ def _extract_string_symbols(obj_path: str | Path, symbol_names: set[str]) -> dic
     """
     if not symbol_names:
         return {}
-    try:
-        with open(obj_path, "rb") as fh:
-            magic = fh.read(4)
-    except OSError as exc:
-        _log().warning(
-            "round-trip: cannot read compiled .obj %s (%s); string symbols degraded",
-            obj_path,
-            exc,
-        )
+    magic = _read_obj_magic(obj_path, "", "string symbols")
+    if magic is None:
         return {}
     if magic == b"\x7fELF":
         return _extract_elf_string_symbols(obj_path, symbol_names)
 
     coff = lief.COFF.parse(str(obj_path))
-    if coff is None:
-        return {}
-    return _coff_string_symbols(coff, symbol_names)
+    return {} if coff is None else _coff_string_symbols(coff, symbol_names)
 
 
 def _resolve_string_symbols_in_target(
