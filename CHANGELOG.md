@@ -31,6 +31,7 @@
 - **Changed:** the test suite runs every `tools/bench_hotpaths.py` workload once with untimed samples and checks its output proof; five of them (`verify_cache`, `parse_tree`, `compile_cache`, `bindings_large`, `bindings_metadata_only`) had no test since the compare tests were cut to one workload. (D-engines16-607)
 - **Changed:** the concurrent `rebrew toolchain vendor` test fails when the install lock is missing: it releases the first run only after the second reaches a lock or the extract, and requires one extraction. It passed with both locks removed. (D-engines16-608)
 - **Changed:** the optimized-mode profiling-recipe gate catches combined interpreter flags such as `python -BO` and `python -sO`; its prefilter required the substring `-O` and dropped those lines before the pattern saw them. (D-engines16-611)
+- **Changed:** the set-order tests run their script under six `PYTHONHASHSEED` values again, not three: three seeds left a two-string set in one order for 49 of 200 random sets, six for 6. (D-engines16-612)
 
 ## [6.134.0] - 2026-12-09
 

@@ -12,8 +12,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-#: Seeds that order small sets of strings differently from one another.
-HASH_SEEDS = ("1", "2", "3")
+#: Seeds 1 to 6. Over 200 random two-string sets, seeds 1 to 3 iterated 49 of them in one
+#: order (a set-order bug in those tests stays hidden); seeds 1 to 6 did so for 6.
+HASH_SEEDS = ("1", "2", "3", "4", "5", "6")
 
 _TESTS = Path(__file__).resolve().parent
 
