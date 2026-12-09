@@ -15,32 +15,17 @@ version request needs no command mounts.
 from __future__ import annotations
 
 import contextlib
-from typing import TYPE_CHECKING, override
+import threading
+from typing import TYPE_CHECKING, Any, override
 lazy import gc
 lazy import os
-lazy import re
 lazy import sys
-lazy import threading
-lazy from collections.abc import Generator
+lazy from collections.abc import Callable, Generator
 
-import typer
+lazy import typer
 lazy from typer._click.core import Context as TyperContext
 lazy from typer._click.exceptions import UsageError
 
-from rebrew.cli import (
-    NO_COLOR_HELP,
-    NO_INPUT_HELP,
-    QUIET_HELP,
-    VERBOSE_HELP,
-    VERSION_HELP,
-    VersionedGroup,
-    capture_invocation_args,
-    configure_logging,
-    console,
-    disable_color,
-    honor_force_color_off,
-    run_cli,
-)
 lazy from rebrew import telemetry
 lazy from rebrew.app.builtins import (
     BUILTIN_COMPONENTS,
@@ -57,39 +42,72 @@ lazy from rebrew.app.plugin import (
     activate,
     entry_point_components,
 )
+lazy from rebrew.cli import (
+    NO_COLOR_HELP,
+    NO_INPUT_HELP,
+    QUIET_HELP,
+    VERBOSE_HELP,
+    VERSION_HELP,
+    VersionedGroup,
+    capture_invocation_args,
+    configure_logging,
+    console,
+    disable_color,
+    honor_force_color_off,
+    run_cli,
+)
 lazy from rebrew.utils import make_stdout_console
 
 if TYPE_CHECKING:
     from typer.core import TyperCommand, TyperGroup
 
-_stdout_console = make_stdout_console()
 _OUTPUT_FORMATS = frozenset({"auto", "text", "json"})
+_STDOUT_CONSOLE: Any = None
+_ROOT_GROUP_CLS: type[Any] | None = None
+_GLOBAL_OPTIONS_FN: Callable[..., None] | None = None
 
 
-class _RootGroup(VersionedGroup):
-    """Render root help and resolve explicit help paths."""
+def _get_stdout_console() -> Any:
+    """Return the lazily created stdout console."""
+    global _STDOUT_CONSOLE
+    if _STDOUT_CONSOLE is None:
+        _STDOUT_CONSOLE = make_stdout_console()
+    return _STDOUT_CONSOLE
 
-    @override
-    def parse_args(self, ctx: TyperContext, args: list[str]) -> list[str]:
-        capture_invocation_args(ctx, args)
-        if not ctx.resilient_parsing:
-            _validate_root_output(args, ctx)
-            if not args or (_root_command_index(args) is None and _only_root_options(args)):
-                # Bare root (``rebrew`` or only global options): help on
-                # stdout, exit 0, in every format; ``-o json`` alone must not
-                # make it a Missing-command error envelope.
-                args = [*args, "--help"]
-            elif (index := _root_command_index(args)) is not None and args[index] == "help":
-                route = args[index + 1 :]
-                if route and route[-1] in ("--help", "-h"):
-                    route = route[:-1]
-                command: TyperGroup | TyperCommand | None = self
-                for name in route:
-                    command = getattr(command, "commands", {}).get(name)
-                    if command is None or command.hidden:
-                        raise UsageError(f"No such command {' '.join(route)!r}.", ctx)
-                args = [*route, "--help"]
-        return super().parse_args(ctx, args)
+
+def _get_root_group_cls() -> type[Any]:
+    """Build ``_RootGroup`` on first use so importing ``app.main`` avoids ``rebrew.cli``."""
+    global _ROOT_GROUP_CLS
+    if _ROOT_GROUP_CLS is not None:
+        return _ROOT_GROUP_CLS
+
+    class _RootGroup(VersionedGroup):
+        """Render root help and resolve explicit help paths."""
+
+        @override
+        def parse_args(self, ctx: TyperContext, args: list[str]) -> list[str]:
+            capture_invocation_args(ctx, args)
+            if not ctx.resilient_parsing:
+                _validate_root_output(args, ctx)
+                if not args or (_root_command_index(args) is None and _only_root_options(args)):
+                    # Bare root (``rebrew`` or only global options): help on
+                    # stdout, exit 0, in every format; ``-o json`` alone must not
+                    # make it a Missing-command error envelope.
+                    args = [*args, "--help"]
+                elif (index := _root_command_index(args)) is not None and args[index] == "help":
+                    route = args[index + 1 :]
+                    if route and route[-1] in ("--help", "-h"):
+                        route = route[:-1]
+                    command: TyperGroup | TyperCommand | None = self
+                    for name in route:
+                        command = getattr(command, "commands", {}).get(name)
+                        if command is None or command.hidden:
+                            raise UsageError(f"No such command {' '.join(route)!r}.", ctx)
+                    args = [*route, "--help"]
+            return super().parse_args(ctx, args)
+
+    _ROOT_GROUP_CLS = _RootGroup
+    return _ROOT_GROUP_CLS
 
 
 def _accept_output_format(value: str) -> str:
@@ -129,7 +147,7 @@ def _validate_root_output(args: list[str], ctx: TyperContext) -> None:
 def _new_root() -> typer.Typer:
     """An umbrella app with the global options and no commands mounted."""
     root = typer.Typer(
-        cls=_RootGroup,
+        cls=_get_root_group_cls(),
         help="Compiler-in-the-loop decompilation workbench for binary-matching reversing.",
         rich_markup_mode="rich",
         context_settings={"help_option_names": ["--help", "-h"]},
@@ -140,9 +158,15 @@ def _new_root() -> typer.Typer:
         # `rebrew init --write-completions` (docs/CONFIG.md), so hide the flags.
         add_completion=False,
     )
-    root.callback()(_global_options)
+    root.callback()(_get_global_options_fn())
     return root
 
+
+_ROOT_HELP = "Compiler-in-the-loop decompilation workbench for binary-matching reversing."
+_ROOT_OUTPUT_HELP = (
+    "Format before the subcommand: auto, text, or json. auto stays text."
+    " A command's own -o is a path."
+)
 
 _ROOT_EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -194,73 +218,79 @@ def _version_callback(value: bool) -> None:
         if json_mode_active():
             json_print({"name": "rebrew", "version": __version__, "build_mode": build_mode})
         else:
-            _stdout_console.print(f"rebrew {__version__} \\[{build_mode}]")
+            _get_stdout_console().print(f"rebrew {__version__} \\[{build_mode}]")
         raise typer.Exit
 
 
-def _global_options(
-    # --output first and eager: validate before eager --version fires, or
-    # `-o bogus --version` exits 0 ignoring the format (others exit 2).
-    output_format: str = typer.Option(
-        "auto",
-        "--output",
-        "-o",
-        callback=_accept_output_format,
-        is_eager=True,
-        help=(
-            "Format before the subcommand: auto, text, or json. auto stays text."
-            " A command's own -o is a path."
+def _get_global_options_fn() -> Callable[..., None]:
+    """Build the root callback lazily so importing ``app.main`` avoids ``typer``."""
+    global _GLOBAL_OPTIONS_FN
+    if _GLOBAL_OPTIONS_FN is not None:
+        return _GLOBAL_OPTIONS_FN
+
+    def _global_options(
+        # --output first and eager: validate before eager --version fires, or
+        # `-o bogus --version` exits 0 ignoring the format (others exit 2).
+        output_format: str = typer.Option(
+            "auto",
+            "--output",
+            "-o",
+            callback=_accept_output_format,
+            is_eager=True,
+            help=_ROOT_OUTPUT_HELP,
+            rich_help_panel="Global options",
         ),
-        rich_help_panel="Global options",
-    ),
-    version: bool = typer.Option(
-        False,
-        "--version",
-        "-V",
-        callback=_version_callback,
-        is_eager=True,
-        help=VERSION_HELP,
-        rich_help_panel="Global options",
-    ),
-    verbose: int = typer.Option(
-        0,
-        "--verbose",
-        "-v",
-        count=True,
-        metavar="",
-        show_default=False,
-        help=VERBOSE_HELP,
-        rich_help_panel="Global options",
-    ),
-    # Logging only (default WARNING), so it cancels --verbose. Command tables
-    # stay; `lint --quiet` is a different flag.
-    quiet: bool = typer.Option(
-        False,
-        "--quiet",
-        "-q",
-        help=QUIET_HELP,
-        rich_help_panel="Global options",
-    ),
-    no_input: bool = typer.Option(
-        False,
-        "--no-input",
-        help=NO_INPUT_HELP,
-        rich_help_panel="Global options",
-    ),
-    no_color: bool = typer.Option(
-        False,
-        "--no-color",
-        help=NO_COLOR_HELP,
-        rich_help_panel="Global options",
-    ),
-) -> None:
-    """Compiler-in-the-loop decompilation workbench."""
-    del version  # eager callback prints and exits; value unused here
-    del output_format  # read from the click context by cli._apply_output_choice
-    del no_input  # read from the click context by cli.no_input_requested
-    if no_color:
-        disable_color()
-    configure_logging(verbose, quiet=quiet)
+        version: bool = typer.Option(
+            False,
+            "--version",
+            "-V",
+            callback=_version_callback,
+            is_eager=True,
+            help=VERSION_HELP,
+            rich_help_panel="Global options",
+        ),
+        verbose: int = typer.Option(
+            0,
+            "--verbose",
+            "-v",
+            count=True,
+            metavar="",
+            show_default=False,
+            help=VERBOSE_HELP,
+            rich_help_panel="Global options",
+        ),
+        # Logging only (default WARNING), so it cancels --verbose. Command tables
+        # stay; `lint --quiet` is a different flag.
+        quiet: bool = typer.Option(
+            False,
+            "--quiet",
+            "-q",
+            help=QUIET_HELP,
+            rich_help_panel="Global options",
+        ),
+        no_input: bool = typer.Option(
+            False,
+            "--no-input",
+            help=NO_INPUT_HELP,
+            rich_help_panel="Global options",
+        ),
+        no_color: bool = typer.Option(
+            False,
+            "--no-color",
+            help=NO_COLOR_HELP,
+            rich_help_panel="Global options",
+        ),
+    ) -> None:
+        """Compiler-in-the-loop decompilation workbench."""
+        del version  # eager callback prints and exits; value unused here
+        del output_format  # read from the click context by cli._apply_output_choice
+        del no_input  # read from the click context by cli.no_input_requested
+        if no_color:
+            disable_color()
+        configure_logging(verbose, quiet=quiet)
+
+    _GLOBAL_OPTIONS_FN = _global_options
+    return _GLOBAL_OPTIONS_FN
 
 
 # ---------------------------------------------------------------------------
@@ -292,8 +322,16 @@ def _cli_context(root: typer.Typer) -> Context:
 
 
 #: The umbrella app; :func:`compose` mounts every component on it.
-_UMBRELLA = _new_root()
+_UMBRELLA: typer.Typer | None = None
 _COMPOSE_LOCK = threading.Lock()
+
+
+def _get_umbrella() -> typer.Typer:
+    """Return the lazily constructed umbrella Typer app."""
+    global _UMBRELLA
+    if _UMBRELLA is None:
+        _UMBRELLA = _new_root()
+    return _UMBRELLA
 
 
 def compose() -> tuple[Context, CoeffectScope]:
@@ -303,7 +341,7 @@ def compose() -> tuple[Context, CoeffectScope]:
     provided later still activates its dependents); the caller holds the
     fiber for teardown.
     """
-    ctx = _cli_context(_UMBRELLA)
+    ctx = _cli_context(_get_umbrella())
     components, warnings = cli_components()
     for warning in warnings:
         ctx.resolve(CONSOLE_SERVICE).print(f"[yellow]warning:[/yellow] {warning}")
@@ -325,7 +363,7 @@ def __getattr__(name: str) -> object:
     with _COMPOSE_LOCK:
         if "_COMPOSED" not in globals():
             globals()["_COMPOSED"] = compose()
-            globals()["app"] = _UMBRELLA
+            globals()["app"] = _get_umbrella()
     return globals()[name]
 
 
@@ -339,13 +377,18 @@ _ATTACHED_OUTPUT_OPTIONS = frozenset(
 )
 
 
+def _is_verbose_flag(token: str) -> bool:
+    """True for ``-v``, ``-vv``, etc."""
+    return len(token) >= 2 and token[0] == "-" and all(ch == "v" for ch in token[1:])
+
+
 def _inline_root_option(token: str) -> bool:
     """Recognize root options whose value is in the same token, if any."""
     return (
         token in _ROOT_FLAGS
         or token in _ATTACHED_OUTPUT_OPTIONS
         or token.startswith("--output=")
-        or _VERBOSE.fullmatch(token) is not None
+        or _is_verbose_flag(token)
     )
 
 
@@ -395,9 +438,6 @@ def _invoked_builtin(argv: list[str]) -> CliComponent | None:
     if index is None:
         return None
     return next((c for c in BUILTIN_COMPONENTS if c.name == argv[index]), None)
-
-
-_VERBOSE = re.compile(r"-v+")
 
 
 def _asks_only_version(argv: list[str]) -> bool:
@@ -615,14 +655,429 @@ def _traced_command() -> Generator[None]:
         stop()
 
 
+def _plain_box(title: str, body_lines: list[str], width: int) -> list[str]:
+    """Render a Rich-style rounded box border in pure Python."""
+    inner = width - 4
+    dash_count = max(0, width - len(title) - 5)
+    top = f"╭─ {title} {'─' * dash_count}╮"
+    out = [top]
+    for line in body_lines:
+        pad = inner - len(line)
+        out.append(f"│ {line}{' ' * pad} │" if pad >= 0 else f"│ {line} │")
+    out.append(f"╰{'─' * (width - 2)}╯")
+    return out
+
+
+def _wrap_rich_words(text: str, width: int) -> list[str]:
+    """Word-wrap *text* to *width* matching Rich's default word wrapping."""
+    if not text:
+        return [""]
+    if width <= 0:
+        return [text]
+    lines: list[str] = []
+    for raw_line in text.split("\n"):
+        if not raw_line:
+            lines.append("")
+            continue
+        if len(raw_line) <= width:
+            lines.append(raw_line)
+            continue
+        # Preserve leading indentation on the first line (e.g. epilog examples)
+        pos = 0
+        n = len(raw_line)
+        while pos < n:
+            if n - pos <= width:
+                lines.append(raw_line[pos:].rstrip())
+                break
+            split_at = raw_line.rfind(" ", pos, pos + width + 1)
+            if split_at <= pos:
+                # Word longer than width: hard-wrap at width
+                lines.append(raw_line[pos : pos + width])
+                pos += width
+            else:
+                lines.append(raw_line[pos:split_at].rstrip())
+                pos = split_at + 1
+                while pos < n and raw_line[pos] == " ":
+                    pos += 1
+    return lines
+
+
+def _render_root_help_plain(components: list[CliComponent], width: int) -> str:
+    """Render root ``--help`` in pure Python without importing ``rich`` or ``typer``."""
+    lines: list[str] = []
+
+    def _pad_line(text: str, left: int = 1) -> str:
+        s = f"{' ' * left}{text}"
+        rem = width - len(s)
+        return f"{s}{' ' * rem}" if rem > 0 else s
+
+    # Usage banner with 1-cell padding
+    lines.append(" " * width)
+    for ln in _wrap_rich_words("Usage: rebrew [OPTIONS] COMMAND [ARGS]...", width - 2):
+        lines.append(_pad_line(ln, 1))
+    lines.append(" " * width)
+
+    # Help text (Padding(..., (0, 1, 1, 1)))
+    for ln in _wrap_rich_words(_ROOT_HELP, width - 2):
+        lines.append(_pad_line(ln, 1))
+    lines.append(" " * width)
+
+    inner = width - 4
+
+    # Options panel: 6 cols [--help, -h, "", "", "", help], padding=(0,1,0,0), pad_edge=False
+    opt_prefix = "--help -h    "
+    opt_help_w = max(1, inner - len(opt_prefix))
+    opt_wrapped = _wrap_rich_words("Show this message and exit.", opt_help_w)
+    opt_body = [f"{opt_prefix}{opt_wrapped[0]}"] + [
+        f"{' ' * len(opt_prefix)}{w}" for w in opt_wrapped[1:]
+    ]
+    lines.extend(_plain_box("Options", opt_body, width))
+
+    # Global options panel
+    global_specs = [
+        ("--output", "-o", "<str>", f"{_ROOT_OUTPUT_HELP} [default: auto]"),
+        ("--version", "-V", "", "Show version and exit."),
+        ("--verbose", "-v", "", "Increase log verbosity (-v: info, -vv: debug)."),
+        ("--quiet", "-q", "", "Cancel --verbose; leave logs at warning."),
+        ("--no-input", "", "", "Disable interactive prompts and terminal-only modes."),
+        ("--no-color", "", "", "Disable color output (same as NO_COLOR=1)."),
+    ]
+    w_long = max(len(r[0]) for r in global_specs)
+    w_short = max(len(r[1]) for r in global_specs)
+    w_meta = max(len(r[2]) for r in global_specs)
+    # 6 cols with padding=(0,1,0,0): col0 + 1 + col1 + 1 + (0+1) + (0+1) + col4 + 1 + col5
+    g_prefix_w = w_long + 1 + w_short + 3 + w_meta + 1
+    g_help_w = max(1, inner - g_prefix_w)
+    g_body: list[str] = []
+    for long_opt, short_opt, meta, help_str in global_specs:
+        prefix = f"{long_opt:<{w_long}} {short_opt:<{w_short}}   {meta:<{w_meta}} "
+        wrapped = _wrap_rich_words(help_str, g_help_w)
+        g_body.append(f"{prefix}{wrapped[0]}")
+        for cont in wrapped[1:]:
+            g_body.append(f"{' ' * g_prefix_w}{cont}")
+    lines.extend(_plain_box("Global options", g_body, width))
+
+    # Command panels
+    panels: dict[str, list[CliComponent]] = {}
+    max_cmd_len = 0
+    for comp in components:
+        panel_name = comp.panel or "Commands"
+        panels.setdefault(panel_name, []).append(comp)
+        max_cmd_len = max(max_cmd_len, len(comp.name))
+
+    ordered_panels: list[tuple[str, list[CliComponent]]] = []
+    if "Commands" in panels:
+        ordered_panels.append(("Commands", panels["Commands"]))
+    for panel_name, cmds in panels.items():
+        if panel_name != "Commands":
+            ordered_panels.append((panel_name, cmds))
+
+    # Commands table: padding=(0, 1), pad_edge=False -> 2 spaces between col0 and col1
+    cmd_prefix_w = max_cmd_len + 2
+    cmd_help_w = max(1, inner - cmd_prefix_w)
+    for panel_name, cmds in ordered_panels:
+        c_body: list[str] = []
+        for comp in cmds:
+            first_para = (comp.help or "").strip().split("\n\n")[0].strip()
+            wrapped = _wrap_rich_words(first_para, cmd_help_w)
+            c_body.append(f"{comp.name:<{max_cmd_len}}  {wrapped[0]}")
+            for cont in wrapped[1:]:
+                c_body.append(f"{' ' * cmd_prefix_w}{cont}")
+        if c_body:
+            lines.extend(_plain_box(panel_name, c_body, width))
+
+    # Epilog (Padding(..., 1)) — strip [bold]/[/bold] markup in plain text
+    epilog_plain = _ROOT_EPILOG.replace("[bold]", "").replace("[/bold]", "")
+    epilog_blocks = epilog_plain.split("\n\n")
+    epilog_joined = "\n\n".join(block.rstrip() for block in epilog_blocks)
+    lines.append(" " * width)
+    for ln in _wrap_rich_words(epilog_joined, width - 2):
+        lines.append(_pad_line(ln, 1))
+    lines.append(" " * width)
+    return "\n".join(lines) + "\n\n"
+
+
+def _render_root_help_fast(argv: list[str]) -> bool:
+    """Render top-level root help directly, skipping ``typer`` and ``rich.markdown``.
+
+    ``typer.rich_utils`` imports ``rich.markdown`` + ``markdown_it`` + ``rich.syntax``
+    at module load even when ``rich_markup_mode="rich"`` never renders Markdown.
+    When color is disabled or stdout is not a TTY, renders plain UTF-8 boxes in
+    pure Python without importing ``rich`` at all; when color is active, renders
+    with ``rich`` directly.
+    """
+    prog = sys.argv[0].rsplit(os.sep, 1)[-1] if sys.argv else "rebrew"
+    if prog != "rebrew":
+        return False
+
+    no_color = "--no-color" in argv or bool(os.environ.get("NO_COLOR"))
+    force_color_env = os.environ.get("FORCE_COLOR")
+    use_color = False
+    if no_color or force_color_env == "0":
+        use_color = False
+    elif force_color_env is not None and force_color_env != "":
+        use_color = True
+    else:
+        try:
+            use_color = sys.stdout.isatty()
+        except OSError:
+            use_color = False
+
+    components, warnings = cli_components()
+    if warnings:
+        for warning in warnings:
+            console.print(f"[yellow]warning:[/yellow] {warning}")
+
+    # Typer lists registered_commands before registered_groups; preserve that exact order.
+    ordered_components = [c for c in components if not c.is_group] + [
+        c for c in components if c.is_group
+    ]
+
+    if not use_color and all("[" not in (c.help or "") for c in ordered_components):
+        width = 80
+        cols_env = os.environ.get("COLUMNS")
+        if cols_env:
+            try:
+                parsed_w = int(cols_env)
+                if parsed_w > 0:
+                    width = parsed_w
+            except ValueError:
+                pass
+        if width >= 40:
+            try:
+                sys.stdout.write(_render_root_help_plain(ordered_components, width))
+                sys.stdout.flush()
+            except BrokenPipeError:
+                try:
+                    devnull = os.open(os.devnull, os.O_WRONLY)
+                    os.dup2(devnull, sys.stdout.fileno())
+                    os.close(devnull)
+                except OSError:
+                    pass
+                sys.exit(141)
+            except KeyboardInterrupt:
+                sys.exit(130)
+            return True
+
+    from typing import Literal
+
+    from rich.align import Align
+    from rich.console import Console
+    from rich.highlighter import RegexHighlighter
+    from rich.padding import Padding
+    from rich.panel import Panel
+    from rich.table import Table
+    from rich.text import Text
+    from rich.theme import Theme
+
+    class _OptionHighlighter(RegexHighlighter):
+        highlights = (
+            r"(^|\W)(?P<switch>\-\w+)(?![a-zA-Z0-9])",
+            r"(^|\W)(?P<option>\-\-[\w\-]+)(?![a-zA-Z0-9])",
+            r"(?P<types>\<[^\>]+\>)",
+            r"(?P<usage>Usage: )",
+        )
+
+    highlighter = _OptionHighlighter()
+    force_terminal: bool | None = None
+    color_system: Literal["auto"] | None = "auto"
+    if no_color:
+        force_terminal = False
+        color_system = None
+    elif force_color_env == "0":
+        force_terminal = False
+    elif force_color_env is not None and force_color_env != "":
+        force_terminal = True
+
+    out = Console(
+        theme=Theme(
+            {
+                "option": "bold cyan",
+                "switch": "bold green",
+                "negative_option": "bold magenta",
+                "negative_switch": "bold red",
+                "types": "bold yellow",
+                "types_sep": "dim",
+                "usage": "yellow",
+            }
+        ),
+        highlighter=highlighter,
+        color_system=color_system,
+        force_terminal=force_terminal,
+    )
+
+    try:
+        out.print(
+            Padding(highlighter("Usage: rebrew [OPTIONS] COMMAND [ARGS]..."), 1), style="bold"
+        )
+        out.print(
+            Padding(
+                Align(highlighter(Text.from_markup(_ROOT_HELP)), pad=False),
+                (0, 1, 1, 1),
+            )
+        )
+
+        # Options panel
+        opt_table = Table(
+            highlight=True,
+            show_header=False,
+            expand=True,
+            box=None,
+            pad_edge=False,
+            padding=(0, 1, 0, 0),
+        )
+        opt_table.add_row(
+            highlighter("--help"),
+            highlighter("-h"),
+            "",
+            "",
+            Text(style="bold yellow", overflow="fold"),
+            highlighter(Text.from_markup("Show this message and exit.")),
+        )
+        out.print(
+            Panel(
+                opt_table,
+                border_style="dim",
+                title="Options",
+                title_align="left",
+            )
+        )
+
+        # Global options panel
+        global_table = Table(
+            highlight=True,
+            show_header=False,
+            expand=True,
+            box=None,
+            pad_edge=False,
+            padding=(0, 1, 0, 0),
+        )
+        output_help = highlighter(Text.from_markup(_ROOT_OUTPUT_HELP))
+        output_help.append(" ")
+        output_help.append("[default: auto]", style="dim")
+        global_rows: list[tuple[str, str, str, Text]] = [
+            ("--output", "-o", "<str>", output_help),
+            ("--version", "-V", "", highlighter(Text.from_markup("Show version and exit."))),
+            (
+                "--verbose",
+                "-v",
+                "",
+                highlighter(Text.from_markup("Increase log verbosity (-v: info, -vv: debug).")),
+            ),
+            (
+                "--quiet",
+                "-q",
+                "",
+                highlighter(Text.from_markup("Cancel --verbose; leave logs at warning.")),
+            ),
+            (
+                "--no-input",
+                "",
+                "",
+                highlighter(
+                    Text.from_markup("Disable interactive prompts and terminal-only modes.")
+                ),
+            ),
+            (
+                "--no-color",
+                "",
+                "",
+                highlighter(Text.from_markup("Disable color output (same as NO_COLOR=1).")),
+            ),
+        ]
+        for long_opt, short_opt, metavar, help_text in global_rows:
+            global_table.add_row(
+                highlighter(long_opt),
+                highlighter(short_opt),
+                "",
+                "",
+                Text(metavar, style="bold yellow", overflow="fold"),
+                help_text,
+            )
+        out.print(
+            Panel(
+                global_table,
+                border_style="dim",
+                title="Global options",
+                title_align="left",
+            )
+        )
+
+        # Command panels
+        panels: dict[str, list[CliComponent]] = {}
+        max_cmd_len = 0
+        for comp in ordered_components:
+            panel_name = comp.panel or "Commands"
+            panels.setdefault(panel_name, []).append(comp)
+            max_cmd_len = max(max_cmd_len, len(comp.name))
+
+        ordered_panels: list[tuple[str, list[CliComponent]]] = []
+        if "Commands" in panels:
+            ordered_panels.append(("Commands", panels["Commands"]))
+        for panel_name, cmds in panels.items():
+            if panel_name != "Commands":
+                ordered_panels.append((panel_name, cmds))
+
+        for panel_name, cmds in ordered_panels:
+            cmd_table = Table(
+                highlight=False,
+                show_header=False,
+                expand=True,
+                box=None,
+                pad_edge=False,
+                padding=(0, 1),
+            )
+            cmd_table.add_column(style="bold cyan", no_wrap=True, width=max_cmd_len)
+            cmd_table.add_column("Description", justify="left", no_wrap=False, ratio=10)
+            for comp in cmds:
+                first_para = (comp.help or "").strip().split("\n\n")[0].strip()
+                cmd_table.add_row(Text(comp.name), highlighter(Text.from_markup(first_para)))
+            if cmd_table.row_count:
+                out.print(
+                    Panel(
+                        cmd_table,
+                        border_style="dim",
+                        title=panel_name,
+                        title_align="left",
+                    )
+                )
+
+        # Epilog
+        epilog_lines = _ROOT_EPILOG.split("\n\n")
+        epilog_text = "\n\n".join(line.strip() for line in epilog_lines)
+        out.print(
+            Padding(
+                Align(highlighter(Text.from_markup(epilog_text)), pad=False),
+                1,
+            )
+        )
+        sys.stdout.write("\n")
+        sys.stdout.flush()
+    except BrokenPipeError:
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+            os.close(devnull)
+        except OSError:
+            pass
+        sys.exit(141)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    return True
+
+
 def main() -> None:
     """Run the selected command or compose the full CLI when needed."""
+    argv = sys.argv[1:]
+    component = _invoked_builtin(argv)
+    domain_sub = _invoked_domain_subcommand(argv, component) if component else None
+    version_only = not component and _asks_only_version(argv)
+    root_help_only = not component and not version_only and _asks_only_root_help(argv)
+    if root_help_only and not os.environ.get("TRACEPARENT") and _render_root_help_fast(argv):
+        return
     honor_force_color_off()
-    _stdout_console.redetect_color_system()
-    component = _invoked_builtin(sys.argv[1:])
-    domain_sub = _invoked_domain_subcommand(sys.argv[1:], component) if component else None
-    version_only = not component and _asks_only_version(sys.argv[1:])
-    root_help_only = not component and not version_only and _asks_only_root_help(sys.argv[1:])
+    if _STDOUT_CONSOLE is not None:
+        _STDOUT_CONSOLE.redetect_color_system()
     # _fiber holds the single command's scope until the command returns. The
     # module attribute (not a global lookup) reaches the lazy `app`.
     entry, _fiber = (
