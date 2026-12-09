@@ -250,6 +250,40 @@ class TestPairingAndInventory:
             ("0x1e", "0x64", "global-mnemonics")
         ]
 
+    def test_gap_and_global_scores_are_sequence_matcher_ratios(self) -> None:
+        # CLRS's ABCBDAB/BDCABA pair: the longest common subsequence is 4 (8/13),
+        # Ratcliff/Obershelp matching blocks give 3 (6/13).
+        def insns(*mnemonics: str) -> Instructions:
+            return Instructions(
+                mnemonics,
+                tuple(m.encode() for m in mnemonics),
+                ((),) * len(mnemonics),
+                len(mnemonics),
+            )
+
+        a, b, c, d = "push", "mov", "call", "pop"
+        destination = insns(a, b, c, b, d, a, b)
+        donor = insns(b, d, c, a, b, a)
+        gap = pairing_candidates(
+            {0x20: donor},
+            {0x200: destination},
+            {(0x10, 0x100), (0x40, 0x400)},
+            [],
+            min_score=40,
+            min_gap=5,
+        )
+        found = pairing_candidates(
+            {0x20: donor},
+            {0x200: destination},
+            set(),
+            [],
+            min_score=40,
+            min_gap=5,
+            global_search=True,
+        )
+        assert [(r["method"], r["score"]) for r in gap] == [("gap", 46.153846)]
+        assert [(r["method"], r["score"]) for r in found] == [("global-mnemonics", 46.153846)]
+
     def test_global_search_zero_size_never_perfect_match(self) -> None:
         # 0.8*0 <= 0 <= 1.25*0 passes the size gate and SequenceMatcher
         # scores two empty mnemonic lists 1.0; an empty function matches

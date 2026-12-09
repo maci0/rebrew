@@ -1969,7 +1969,10 @@ candidates. Both targets must be 32-bit x86.
 `--global-search` adds link-order-independent candidates to that report:
 among remaining spans within the size window, pairs whose mnemonic scores
 are best both ways and clear the score and gap thresholds. Verify candidate
-identities separately.
+identities separately. A `gap` or `global-mnemonics` candidate's `score`, which
+`--min-score` and `--min-gap` gate in this report, is 100 times
+`difflib.SequenceMatcher(None, destination, source, autojunk=False).ratio()`
+over the two mnemonic sequences.
 
 `--limit 0` selects no imports; omit it for the default.
 
