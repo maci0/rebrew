@@ -942,22 +942,28 @@ class RoutedStore:
 
         def discover(store: MetadataStore, records: dict[str, _Record]) -> tuple[Path, ...]:
             receipts = self._other_receipts(store.name, local)
-            keys = (
-                {
-                    path.relative_to(self.root).as_posix()
-                    for path in store.documents(recursive=recursive)
-                }
-                | set(local)
-                | set(records)
-            )
+            store_keys = {
+                path.relative_to(self.root).as_posix()
+                for path in store.documents(recursive=recursive)
+            }
+            receipt_keys: set[str] = set()
             for replica in receipts.values():
-                keys.update(replica)
+                receipt_keys.update(replica)
+            keys = store_keys | set(local) | set(records) | receipt_keys
             paths = []
             for key in sorted(keys):
                 path = self.root / key
                 if not path.is_relative_to(self.path.parent) or (
                     not recursive and path.parent != self.path.parent
                 ):
+                    continue
+                if (
+                    key in store_keys
+                    and key not in local
+                    and key not in records
+                    and key not in receipt_keys
+                ):
+                    paths.append(path)
                     continue
                 candidates = [local[key]] if key in local else []
                 observed = _observed(self.store(store.name, key), records.get(key))

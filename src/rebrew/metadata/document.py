@@ -782,7 +782,7 @@ def parse_metadata_doc(
             raise ValueError(f"{source}: duplicate metadata keys for {key!r}")
         if "marker_type" in value:
             raise ValueError(f"{source}: unsupported marker_type field; current metadata uses kind")
-        if known_fields is not None:
+        if known_fields is not None and not lowered.issuperset(value):
             unknown = [
                 str(k)
                 for k in value

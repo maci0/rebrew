@@ -108,16 +108,25 @@ _META_INPUTS_TLS = threading.local()
 
 @contextlib.contextmanager
 def _meta_inputs_scope() -> Generator[None]:
-    """Memoize ``metadata_inputs`` and ``stat_identity`` within one coverage poll on this thread."""
+    """Memoize ``metadata_inputs``, scan string pairs, and stats within one coverage poll."""
     prev_meta = getattr(_META_INPUTS_TLS, "cache", None)
     prev_stat = getattr(_META_INPUTS_TLS, "stat_cache", None)
+    prev_pairs = getattr(_META_INPUTS_TLS, "scan_pairs", None)
+    prev_resolved = getattr(_META_INPUTS_TLS, "resolved_roots", None)
+    prev_lib = getattr(_META_INPUTS_TLS, "lib_inputs", None)
     _META_INPUTS_TLS.cache = {}
     _META_INPUTS_TLS.stat_cache = {}
+    _META_INPUTS_TLS.scan_pairs = {}
+    _META_INPUTS_TLS.resolved_roots = {}
+    _META_INPUTS_TLS.lib_inputs = {}
     try:
         yield
     finally:
         _META_INPUTS_TLS.cache = prev_meta
         _META_INPUTS_TLS.stat_cache = prev_stat
+        _META_INPUTS_TLS.scan_pairs = prev_pairs
+        _META_INPUTS_TLS.resolved_roots = prev_resolved
+        _META_INPUTS_TLS.lib_inputs = prev_lib
 
 
 def coverage_inputs(
@@ -129,23 +138,47 @@ def coverage_inputs(
     Covers config, target binary, reversed/shared sources, metadata stores,
     library tables and the link map, to detect input changes between reads.
     """
+    scan_pairs_cache: dict[Path, list[tuple[str, Path]]] | None = getattr(
+        _META_INPUTS_TLS, "scan_pairs", None
+    )
+    resolved_cache: dict[Path, Path] | None = getattr(_META_INPUTS_TLS, "resolved_roots", None)
+    lib_inputs_cache: dict[Path, tuple[Path, ...]] | None = getattr(
+        _META_INPUTS_TLS, "lib_inputs", None
+    )
 
-    def _scan(root: Path) -> tuple[Path, ...]:
-        root = root.resolve()
+    def _resolve(root: Path) -> Path:
+        if resolved_cache is not None:
+            hit = resolved_cache.get(root)
+            if hit is not None:
+                return hit
+            res = root.resolve()
+            resolved_cache[root] = res
+            return res
+        return root.resolve()
+
+    def _scan_pairs(root: Path) -> list[tuple[str, Path]]:
+        resolved = _resolve(root)
         if scans is None:
-            return tuple(scan_files(root))
-        if root not in scans:
-            scans[root] = tuple(scan_files(root))
-        return scans[root]
+            return [(os.fspath(p), p) for p in scan_files(resolved)]
+        if scan_pairs_cache is not None and resolved in scans:
+            cached_pairs = scan_pairs_cache.get(resolved)
+            if cached_pairs is not None:
+                return cached_pairs
+        if resolved not in scans:
+            scans[resolved] = tuple(scan_files(resolved))
+        pairs = [(os.fspath(p), p) for p in scans[resolved]]
+        if scan_pairs_cache is not None:
+            scan_pairs_cache[resolved] = pairs
+        return pairs
 
     paths_by_str: dict[str, Path] = {}
 
     def _add(p: Path) -> None:
-        paths_by_str[str(p)] = p
+        paths_by_str[os.fspath(p)] = p
 
     def _add_all(items: Iterable[Path]) -> None:
         for p in items:
-            paths_by_str[str(p)] = p
+            paths_by_str[os.fspath(p)] = p
 
     _add_all(
         (
@@ -175,18 +208,25 @@ def coverage_inputs(
     if cfg.shared_dir is not None:
         roots.add(cfg.shared_dir)
     for external in (cfg.compiler_includes, cfg.compiler_libs):
-        if external != Path() and external.is_dir() and external.resolve() != cfg.root:
-            _add_all(_scan(external))
+        if external != Path() and external.is_dir() and _resolve(external) != cfg.root:
+            paths_by_str.update(_scan_pairs(external))
     for root in roots:
         # An absent shared_dir (default src/shared) is not an input: the readset
         # contract (rebrew_coverage_paths) is built from this set and retained
         # envelopes never name it. Its files enter the fingerprint once they exist.
         if root != cfg.shared_dir or root.is_dir():
-            _add_all(_scan(root))
+            paths_by_str.update(_scan_pairs(root))
         for parent in (root, *root.parents):
             library = parent / "rebrew-libraries.toml"
             _add(library)
-            _add_all(metadata_store(library).inputs())
+            if lib_inputs_cache is not None:
+                cached_lib = lib_inputs_cache.get(library)
+                if cached_lib is None:
+                    cached_lib = tuple(metadata_store(library).inputs())
+                    lib_inputs_cache[library] = cached_lib
+                _add_all(cached_lib)
+            else:
+                _add_all(metadata_store(library).inputs())
     if cfg.raw_link is not None:
         _add(cfg.raw_link)
         _add(cfg.raw_link.with_suffix(".map"))
@@ -203,9 +243,12 @@ def coverage_inputs(
                 if store.name == "pgsql":
                     remote[path] = store
     # Match ``Path.__lt__`` (``p.parts``) order; on POSIX when every path is
-    # absolute, ``s.split("/")`` orders identically without calling ``Path.parts``.
+    # absolute, ``s.replace("/", "\0")`` orders identically to ``s.split("/")``
+    # (POSIX paths cannot contain NUL, and NUL sorts below every byte).
     if os.name == "posix" and all(s.startswith("/") for s in paths_by_str):
-        ordered_items = sorted(paths_by_str.items(), key=lambda item: item[0].split("/"))
+        ordered_items = [
+            (s, paths_by_str[s]) for s in sorted(paths_by_str, key=lambda s: s.replace("/", "\0"))
+        ]
     else:
         ordered_items = sorted(paths_by_str.items(), key=lambda item: item[1].parts)
     stat_cache: dict[str, tuple[int, int, int, int]] | None = getattr(
