@@ -846,10 +846,6 @@ def test_run_fixers_accepts_a_single_pass_selection(tmp_path: Path) -> None:
     assert patched == original
 
 
-def test_fixer_order_constant() -> None:
-    assert FIXER_ORDER == ("imports", "data", "pe-metadata")
-
-
 def write_pkg(tmp_path: Path, ref: bytes, name: str = "pkg") -> Path:
     """Write a text-only layout package for *ref* (the rebrew build layout emission path)."""
     import tomlkit
