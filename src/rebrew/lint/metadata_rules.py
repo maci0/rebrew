@@ -812,33 +812,20 @@ def check_W031_metadata_store(
                 )
             else:
                 identities[identity] = key
-            has_similarity = False
-            has_updated_by = False
-            has_updated_at = False
-            updated_by_val: Any = None
-            for name, value in entry.items():
-                name_str = name if type(name) is str else str(name)
-                if name_str in known_fields_lower:
-                    name_lower = name_str
-                    canonical_key = True
-                else:
-                    canonical_key = False
-                    name_lower = name_str.lower()
-                    if name_str.upper() not in known_fields_upper:
-                        problems.append(f"{key}: unknown field {name!r} (every reader ignores it)")
-                        continue
-                    if name_str != name_lower:
-                        problems.append(f"{key}: field {name!r} must use lower-case spelling")
-                if name_lower == "similarity":
-                    has_similarity = True
-                elif name_lower == "updated_by":
-                    has_updated_by = True
-                    updated_by_val = value
-                elif name_lower == "updated_at":
-                    has_updated_at = True
-                if canonical_key:
-                    vtype = type(value)
-                    if vtype is str:
+            if entry.keys() <= known_fields_lower:
+                has_similarity = "similarity" in entry
+                has_updated_by = "updated_by" in entry
+                has_updated_at = "updated_at" in entry
+                updated_by_val: Any = entry.get("updated_by") if has_updated_by else None
+                _type = type
+                _str = str
+                _int = int
+                _float = float
+                _list = list
+                _dict = dict
+                for name_lower, value in entry.items():
+                    vtype = _type(value)
+                    if vtype is _str:
                         if name_lower in plain_str_fields:
                             continue
                         if name_lower == "updated_at" and (
@@ -854,43 +841,125 @@ def check_W031_metadata_store(
                                 continue
                         elif name_lower == "status" and value in KNOWN_STATUSES:
                             continue
-                    elif vtype is int:
+                    elif vtype is _int:
                         if name_lower == "size" and value >= 0:
                             continue
                         if not data_store and name_lower == "similarity" and 0 <= value <= 100:
                             continue
                     elif (
-                        vtype is float
+                        vtype is _float
                         and not data_store
                         and name_lower == "similarity"
                         and 0 <= value <= 100
                     ):
                         continue
-                    elif vtype is list and not data_store:
+                    elif vtype is _list and not data_store:
                         if name_lower == "status_history" and _fast_status_history_ok(value):
                             continue
                         if name_lower == "binding_history" and _fast_binding_history_ok(value):
                             continue
-                    elif vtype is dict:
+                    elif vtype is _dict:
                         if name_lower == "verification" and _fast_verification_ok(value):
                             continue
                         if name_lower == "origins" and _fast_origins_ok(value):
                             continue
-                try:
-                    if data_store:
-                        validate_data_field(name_str, value)
-                    elif name_lower in meta_fields_lower:
-                        validate_metadata_field(name_str, value, validate_only=True)
-                        if (
-                            name_lower == "status"
-                            and value not in KNOWN_STATUSES
-                            and canonical_status(value) not in KNOWN_STATUSES
+                    try:
+                        if data_store:
+                            validate_data_field(name_lower, value)
+                        elif name_lower in meta_fields_lower:
+                            validate_metadata_field(name_lower, value, validate_only=True)
+                            if (
+                                name_lower == "status"
+                                and value not in KNOWN_STATUSES
+                                and canonical_status(value) not in KNOWN_STATUSES
+                            ):
+                                raise ValueError(f"unknown STATUS {value!r}")
+                        elif not isinstance(value, str):
+                            raise ValueError(f"{name_lower} must be a string, got {value!r}")
+                    except (TypeError, ValueError) as exc:
+                        problems.append(f"{key}: {exc}")
+            else:
+                has_similarity = False
+                has_updated_by = False
+                has_updated_at = False
+                updated_by_val = None
+                for name, value in entry.items():
+                    name_str = name if type(name) is str else str(name)
+                    if name_str in known_fields_lower:
+                        name_lower = name_str
+                        canonical_key = True
+                    else:
+                        canonical_key = False
+                        name_lower = name_str.lower()
+                        if name_str.upper() not in known_fields_upper:
+                            problems.append(
+                                f"{key}: unknown field {name!r} (every reader ignores it)"
+                            )
+                            continue
+                        if name_str != name_lower:
+                            problems.append(f"{key}: field {name!r} must use lower-case spelling")
+                    if name_lower == "similarity":
+                        has_similarity = True
+                    elif name_lower == "updated_by":
+                        has_updated_by = True
+                        updated_by_val = value
+                    elif name_lower == "updated_at":
+                        has_updated_at = True
+                    if canonical_key:
+                        vtype = type(value)
+                        if vtype is str:
+                            if name_lower in plain_str_fields:
+                                continue
+                            if name_lower == "updated_at" and (
+                                not value or _utc_safe_stamp_match(value) is not None
+                            ):
+                                continue
+                            if data_store:
+                                if (
+                                    (name_lower == "storage_kind" and value in DATA_STORAGE_KINDS)
+                                    or (name_lower == "status" and value in DATA_STATUSES)
+                                    or (name_lower == "kind" and value in DATA_KINDS)
+                                ):
+                                    continue
+                            elif name_lower == "status" and value in KNOWN_STATUSES:
+                                continue
+                        elif vtype is int:
+                            if name_lower == "size" and value >= 0:
+                                continue
+                            if not data_store and name_lower == "similarity" and 0 <= value <= 100:
+                                continue
+                        elif (
+                            vtype is float
+                            and not data_store
+                            and name_lower == "similarity"
+                            and 0 <= value <= 100
                         ):
-                            raise ValueError(f"unknown STATUS {value!r}")
-                    elif not isinstance(value, str):
-                        raise ValueError(f"{name} must be a string, got {value!r}")
-                except (TypeError, ValueError) as exc:
-                    problems.append(f"{key}: {exc}")
+                            continue
+                        elif vtype is list and not data_store:
+                            if name_lower == "status_history" and _fast_status_history_ok(value):
+                                continue
+                            if name_lower == "binding_history" and _fast_binding_history_ok(value):
+                                continue
+                        elif vtype is dict:
+                            if name_lower == "verification" and _fast_verification_ok(value):
+                                continue
+                            if name_lower == "origins" and _fast_origins_ok(value):
+                                continue
+                    try:
+                        if data_store:
+                            validate_data_field(name_str, value)
+                        elif name_lower in meta_fields_lower:
+                            validate_metadata_field(name_str, value, validate_only=True)
+                            if (
+                                name_lower == "status"
+                                and value not in KNOWN_STATUSES
+                                and canonical_status(value) not in KNOWN_STATUSES
+                            ):
+                                raise ValueError(f"unknown STATUS {value!r}")
+                        elif not isinstance(value, str):
+                            raise ValueError(f"{name} must be a string, got {value!r}")
+                    except (TypeError, ValueError) as exc:
+                        problems.append(f"{key}: {exc}")
             if (
                 not data_store
                 and has_similarity

@@ -1857,7 +1857,14 @@ def lint_file(
             else (canonical_status(raw_status) if raw_status else "")
         )
 
-        if kind in ("FUNCTION", "STUB") and va_int is not None:
+        if (
+            function_index is not None
+            and kind in ("FUNCTION", "STUB")
+            and va_int is not None
+            and (not _own_module or not mod or mod == _own_module)
+            and va_int not in function_index[0]
+            and status not in MATCHED_STATUSES
+        ):
             check_W028_stale_annotation(
                 result,
                 va_int,
@@ -1925,7 +1932,10 @@ def lint_file(
             check_E004_status_value(result, status)
         if _metadata_size and not (_metadata_size.isascii() and _metadata_size.isdigit()):
             check_E008_size_value(result, _metadata_size)
-        check_config_rules(result, found_keys, cfg, own_key=_own_key, known_folded=_known_folded)
+        if cfg is not None and module and module != _own_module and module not in _known_folded:
+            check_config_rules(
+                result, found_keys, cfg, own_key=_own_key, known_folded=_known_folded
+            )
 
         if va_str and not va_str.islower():
             check_W015_va_case(result, va_str)
