@@ -12,10 +12,14 @@ converted to COFF with objconv first.
 from __future__ import annotations
 
 import logging
+import os
 import struct
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass
 lazy import bisect
 lazy import warnings
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterable, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -24,6 +28,7 @@ lazy import lief
 from rebrew.formats.binary_loader import PADDING_BYTES
 lazy from rebrew.compare.coff_reloc import CoffRelocRecord
 lazy from rebrew.formats.binary_loader import decode_binary_name
+lazy from rebrew.utils import is_racy_stat as _is_racy_stat
 
 _PADDING_STRIP = bytes(PADDING_BYTES)
 
@@ -51,7 +56,7 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 
-def _next_symbol_end(sec_offsets: list[int], func_start: int, fallback: int) -> int:
+def _next_symbol_end(sec_offsets: Sequence[int], func_start: int, fallback: int) -> int:
     """End offset of the function at *func_start*: the next symbol's offset
     in *sec_offsets* (sorted ascending), or *fallback* (section end) when
     there is no later symbol.  Shared by the COFF/ELF/Mach-O extractors."""
@@ -132,6 +137,10 @@ def parse_obj_symbol_and_relocs(
     compile path parses the object once rather than twice.
     """
 
+    cached_coff = _peek_parsed_coff(str(obj_path))
+    if cached_coff is not None:
+        return _extract_from_parsed_coff(cached_coff, symbol)
+
     # Read the magic prefix to select the parser. OMF needs the full object,
     # so finish reading it from the same handle. LIEF reads other files itself.
     try:
@@ -178,6 +187,192 @@ def parse_obj_symbol_and_relocs(
     return _parse_coff(obj_path, None, symbol)
 
 
+@dataclass(slots=True)
+class _CoffSectionData:
+    """Plain-Python snapshot of one COFF section (retains no LIEF C++ handles)."""
+
+    content: bytes
+    sec_offsets: tuple[int, ...]
+    reloc_addrs: tuple[int, ...]
+    #: Per-relocation tuple: address, symbol name, raw type, and local symbol value.
+    reloc_items: tuple[tuple[int, str, int, int | None], ...]
+    relocs_sorted: bool
+    fmt: str
+
+
+@dataclass(slots=True)
+class _ParsedCoff:
+    """Cached parsed COFF object validated by stat identity (+ bytes when racy)."""
+
+    stat_key: tuple[int, int, int, int]
+    data: bytes | None
+    sections: dict[int, _CoffSectionData]
+    # symbol name -> (section_key, func_start) for first matching symbol with a section
+    sym_lookup: dict[str, tuple[int, int]]
+
+
+_COFF_MEMO_MAX = 8
+_COFF_MEMO: OrderedDict[str, _ParsedCoff] = OrderedDict()
+_COFF_MEMO_LOCK = threading.Lock()
+
+
+def _peek_parsed_coff(path_str: str) -> _ParsedCoff | None:
+    """Return a validated cached COFF snapshot for *path_str*, or None on miss/stale."""
+    with _COFF_MEMO_LOCK:
+        entry = _COFF_MEMO.get(path_str)
+    if entry is None:
+        return None
+    try:
+        st = os.stat(path_str)  # noqa: PTH116 -- hot-path stat without Path churn
+    except OSError:
+        return None
+    stat_key = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
+    if entry.stat_key != stat_key:
+        return None
+    if _is_racy_stat(st.st_mtime_ns):
+        try:
+            current_bytes = Path(path_str).read_bytes()
+        except OSError:
+            return None
+        if entry.data is None or current_bytes != entry.data:
+            return None
+    return entry
+
+
+def _extract_from_parsed_coff(
+    parsed: _ParsedCoff, symbol: str
+) -> tuple[bytes | None, dict[int, str] | None, list[CoffRelocRecord]]:
+    """Extract ``(code, reloc_offsets, records)`` for *symbol* from a cached COFF snapshot."""
+    if symbol.startswith("_"):
+        stripped = symbol[1:]
+        sym_names = (symbol, stripped, stripped + "_")
+    else:
+        sym_names = (symbol, "_" + symbol, symbol + "_")
+
+    sym_lookup = parsed.sym_lookup
+    hit: tuple[int, int] | None = None
+    for candidate in sym_names:
+        hit = sym_lookup.get(candidate)
+        if hit is not None:
+            break
+    if hit is None:
+        return None, None, []
+
+    sec_key, func_start = hit
+    sec = parsed.sections[sec_key]
+    func_end = _next_symbol_end(sec.sec_offsets, func_start, len(sec.content))
+    code = sec.content[func_start:func_end].rstrip(_PADDING_STRIP)
+    if not code:
+        return None, None, []
+
+    offsets: dict[int, str] = {}
+    records: list[CoffRelocRecord] = []
+    reloc_items = sec.reloc_items
+    if reloc_items:
+        fmt = sec.fmt
+        if sec.relocs_sorted:
+            lo = bisect.bisect_left(sec.reloc_addrs, func_start)
+            hi = bisect.bisect_left(sec.reloc_addrs, func_end, lo=lo)
+            for idx in range(lo, hi):
+                rva, name, rtype, sym_val = reloc_items[idx]
+                rel_off = rva - func_start
+                offsets[rel_off] = name
+                records.append(
+                    CoffRelocRecord(
+                        offset=rel_off,
+                        type=rtype,
+                        symbol=name,
+                        format=fmt,
+                        local_offset=None if sym_val is None else sym_val - func_start,
+                    )
+                )
+        else:
+            for rva, name, rtype, sym_val in reloc_items:
+                if not func_start <= rva < func_end:
+                    continue
+                rel_off = rva - func_start
+                offsets[rel_off] = name
+                records.append(
+                    CoffRelocRecord(
+                        offset=rel_off,
+                        type=rtype,
+                        symbol=name,
+                        format=fmt,
+                        local_offset=None if sym_val is None else sym_val - func_start,
+                    )
+                )
+    return code, offsets, records
+
+
+def _build_parsed_coff(
+    parse_path: str, coff: Any, stat_key: tuple[int, int, int, int], raw_data: bytes | None
+) -> _ParsedCoff:
+    """Snapshot all sections, symbols, and relocations from a LIEF COFF object."""
+    symbols = list(coff.symbols)
+    is_ppc = int(coff.header.machine) == _IMAGE_FILE_MACHINE_POWERPCBE
+    fmt = "coff-ppc" if is_ppc else "coff-i386"
+
+    sym_lookup: dict[str, tuple[int, int]] = {}
+    offsets_by_sec: dict[int, list[int]] = {}
+    sec_objs: dict[int, Any] = {}
+    for s in symbols:
+        sec_idx = getattr(s, "section_idx", None)
+        section = s.section
+        if section is None:
+            continue
+        sec_key = sec_idx if sec_idx is not None else id(section)
+        sec_objs.setdefault(sec_key, section)
+        name = s.name
+        if name not in sym_lookup:
+            sym_lookup[name] = (sec_key, s.value)
+        if not str(name).startswith(("$", ".")):
+            offsets_by_sec.setdefault(sec_key, []).append(s.value)
+
+    sections: dict[int, _CoffSectionData] = {}
+    for sec_key, section in sec_objs.items():
+        content = bytes(section.content)
+        sec_offsets = tuple(sorted(offsets_by_sec.get(sec_key, ())))
+        target_off = getattr(section, "offset", None)
+        relocations = list(section.relocations)
+        types = (
+            _coff_reloc_types(parse_path, section, relocations) if is_ppc and relocations else None
+        )
+        reloc_items_list: list[tuple[int, str, int, int | None]] = []
+        reloc_addrs_list: list[int] = []
+        prev_addr = -1
+        relocs_sorted = True
+        for index, reloc in enumerate(relocations):
+            rva = int(reloc.address)
+            if rva < prev_addr:
+                relocs_sorted = False
+            prev_addr = rva
+            reloc_addrs_list.append(rva)
+            rname = _extract_reloc_name(reloc)
+            sym_val: int | None = None
+            rsym = getattr(reloc, "symbol", None)
+            if target_off is not None and rsym is not None:
+                rsec = rsym.section
+                if rsec is not None and getattr(rsec, "offset", None) == target_off:
+                    sym_val = rsym.value
+            rtype = int(reloc.type) & 0xFFFF if types is None else types[index]
+            reloc_items_list.append((rva, rname or "", rtype, sym_val))
+        sections[sec_key] = _CoffSectionData(
+            content=content,
+            sec_offsets=sec_offsets,
+            reloc_addrs=tuple(reloc_addrs_list),
+            reloc_items=tuple(reloc_items_list),
+            relocs_sorted=relocs_sorted,
+            fmt=fmt,
+        )
+
+    return _ParsedCoff(
+        stat_key=stat_key,
+        data=raw_data,
+        sections=sections,
+        sym_lookup=sym_lookup,
+    )
+
+
 def _parse_coff_symbol_and_relocs(
     obj_path: str | Path, symbol: str
 ) -> tuple[bytes | None, dict[int, str] | None, list[CoffRelocRecord]]:
@@ -198,71 +393,53 @@ def _parse_coff(
     owned by the caller) when the source was OMF; ``None`` for a native
     COFF object (parsed in place).
     """
+    if coff_path is None:
+        path_str = str(obj_path)
+        cached = _peek_parsed_coff(path_str)
+        if cached is not None:
+            return _extract_from_parsed_coff(cached, symbol)
+        try:
+            st = os.stat(path_str)  # noqa: PTH116 -- hot-path stat without Path churn
+            stat_key: tuple[int, int, int, int] | None = (
+                st.st_mtime_ns,
+                st.st_ctime_ns,
+                st.st_size,
+                st.st_ino,
+            )
+            raw_data = Path(path_str).read_bytes() if _is_racy_stat(st.st_mtime_ns) else None
+        except OSError:
+            stat_key = None
+            raw_data = None
+        try:
+            coff = lief.COFF.parse(path_str)
+        except Exception as exc:
+            log.debug("LIEF COFF parse failed for %s: %s", path_str, exc)
+            return None, None, []
+        if coff is None:
+            return None, None, []
+        if stat_key is not None:
+            parsed = _build_parsed_coff(path_str, coff, stat_key, raw_data)
+            with _COFF_MEMO_LOCK:
+                _COFF_MEMO[path_str] = parsed
+                _COFF_MEMO.move_to_end(path_str)
+                while len(_COFF_MEMO) > _COFF_MEMO_MAX:
+                    _COFF_MEMO.popitem(last=False)
+            return _extract_from_parsed_coff(parsed, symbol)
+        return _extract_from_parsed_coff(
+            _build_parsed_coff(path_str, coff, (0, 0, 0, 0), None), symbol
+        )
 
-    parse_path = coff_path if coff_path is not None else obj_path
+    parse_path = str(coff_path)
     try:
-        coff = lief.COFF.parse(str(parse_path))
+        coff = lief.COFF.parse(parse_path)
     except Exception as exc:
         log.debug("LIEF COFF parse failed for %s: %s", parse_path, exc)
         return None, None, []
     if coff is None:
         return None, None, []
-
-    # Match MSVC prefix (_name), Watcom/Borland suffix (name_; wcc386 emits
-    # callg_), or bare (name); annotations derive MSVC-style _name symbols.
-    sym_names = [symbol]
-    if symbol.startswith("_"):
-        sym_names.append(symbol[1:])
-        sym_names.append(symbol[1:] + "_")
-    else:
-        sym_names.append("_" + symbol)
-        sym_names.append(symbol + "_")
-    # Materialize symbols once: lazy coff.symbols generators hold nanobind
-    # iterator refs that LIEF's refleak detector flags at shutdown (non-zero
-    # exit).
-    symbols = list(coff.symbols)
-    target_sym = next((s for s in symbols if s.name in sym_names and s.section is not None), None)
-    if target_sym is None:
-        return None, None, []
-
-    section = target_sym.section
-    assert section is not None  # filtered non-None above; LIEF 1.0 stubs type it Optional
-    content = bytes(section.content)
-    func_start = target_sym.value
-    target_off = getattr(section, "offset", None)
-    # Match by COFF section_idx (an int in LIEF 1.0): no per-symbol Section
-    # wrappers, and COMDAT sections sharing ".text" stay separate.
-    target_sec_idx = getattr(target_sym, "section_idx", None)
-    sec_offsets: list[int] = []
-    for s in symbols:
-        # "." names are section symbols and the line-number records .bf/.lf/.ef,
-        # which sit inside a function and do not end it.
-        if str(s.name).startswith(("$", ".")):
-            continue
-        if target_sec_idx is not None:
-            if getattr(s, "section_idx", None) != target_sec_idx:
-                continue
-        else:
-            sym_section = s.section
-            if sym_section is None:
-                continue
-            if target_off is not None and getattr(sym_section, "offset", None) != target_off:
-                continue
-        sec_offsets.append(s.value)
-    sec_offsets.sort()
-    func_end = _next_symbol_end(sec_offsets, func_start, len(content))
-
-    code = content[func_start:func_end].rstrip(_PADDING_STRIP)
-    if not code:
-        return None, None, []
-    relocations = list(section.relocations)
-    types, fmt = None, "coff-i386"
-    if int(coff.header.machine) == _IMAGE_FILE_MACHINE_POWERPCBE:
-        types, fmt = _coff_reloc_types(parse_path, section, relocations), "coff-ppc"
-    reloc_offsets, records = _collect_relocs(
-        relocations, func_start, func_end, target_off, types, fmt
+    return _extract_from_parsed_coff(
+        _build_parsed_coff(parse_path, coff, (0, 0, 0, 0), None), symbol
     )
-    return code, reloc_offsets, records
 
 
 _UNPACK_COFF_RELOC = struct.Struct("<IIH").unpack_from
@@ -729,6 +906,10 @@ def parse_obj_symbol_bytes(
     MSVC 1.52 — via objconv or the built-in 16-bit parser).
     """
     path_str = str(obj_path)
+    cached_coff = _peek_parsed_coff(path_str)
+    if cached_coff is not None:
+        code, relocs, _ = _extract_from_parsed_coff(cached_coff, symbol)
+        return code, relocs
     fmt = detect_obj_format(path_str)
 
     if fmt == "coff":
