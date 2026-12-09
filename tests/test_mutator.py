@@ -1922,7 +1922,7 @@ class TestSwitchToIfChain:
             "    case 2: y += 2; break;\n    }\n}\n"
         )
         for seed in range(8):
-            assert mut_switch_to_if_chain(src, _rng(seed)) is None
+            assert mut_switch_to_if_chain(src, random.Random(seed)) is None
 
     def test_refuses_a_break_that_would_leave_an_enclosing_loop(self) -> None:
         """``if (c) break;`` in a case leaves the switch; in an if chain it leaves the ``for``."""
@@ -1932,7 +1932,7 @@ class TestSwitchToIfChain:
             "        }\n    }\n}\n"
         )
         for seed in range(8):
-            assert mut_switch_to_if_chain(src, _rng(seed)) is None
+            assert mut_switch_to_if_chain(src, random.Random(seed)) is None
 
     def test_keeps_a_break_of_a_loop_inside_a_case(self) -> None:
         src = (
