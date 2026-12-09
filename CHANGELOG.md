@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** `rebrew doctor` and `rebrew toolchain detect` accept every packaged Borland/Turbo C profile for a binary detected as `borlandc`. The family listed only `borland-2.0`, `borland-3.1` and `borland-5.5`, so a project on `borland-5.0` (or `borland-1.0`, `borland-tcpp-1.0`, `borland-5.6`, the decomp.me repacks) failed the toolchain alignment check against a Borland-built binary.
+- **Breaking:** `rebrew.toolchain_detect.PROFILE_COMPAT` (and `rebrew.toolchain_detect.tables.PROFILE_COMPAT`) maps `borlandc` to all nine packaged Borland/Turbo C profiles instead of three. Code that treated that set as exactly `borland-2.0`, `borland-3.1` and `borland-5.5` must expect the others.
 - **Fixed:** `rebrew ops serve` hands `REBREW_RECOMPILE_INSECURE_CLUSTER_HOST` to a compiling op's supervised child. Without it, an op with `REBREW_RECOMPILE_API_KEY` and an `http://` in-cluster `REBREW_RECOMPILE_URL` reported NOT_RUN (`authenticated recompile service requires HTTPS`) and sent no compile.
 - **Fixed:** `make types` passes again with the `pgsql` extra: the PostgreSQL metadata store's row reader takes its query as a `LiteralString`, as psycopg's `execute` requires.
 - **Fixed:** `rebrew.lint.source_rules.__all__` lists `lint_file_deferred` and `replay_cross_file_checks`, the parallel lint's entry points, so the module-surface gate passes.

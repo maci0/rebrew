@@ -906,6 +906,17 @@ class TestBorlandAndWatcomProfileCompat:
         aligned, _ = profile_matches_detection("borland-5.5", info)
         assert aligned is True
 
+    def test_every_packaged_borland_profile_matches_borlandc(self) -> None:
+        from rebrew.compiler.toolchain import registry_snapshot
+
+        toolchains, _origins = registry_snapshot()
+        borland = sorted(name for name in toolchains if name.startswith("borland-"))
+        assert "borland-5.0" in borland
+        info = ToolchainInfo(family="borlandc")
+        for name in borland:
+            aligned, expl = profile_matches_detection(name, info)
+            assert aligned is True, (name, expl)
+
     def test_watcom_2_0_win16_matches_watcom(self) -> None:
         info = ToolchainInfo(family="watcom")
         aligned, _ = profile_matches_detection("watcom-2.0-win16", info)

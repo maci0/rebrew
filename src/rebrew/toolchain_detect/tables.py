@@ -389,9 +389,19 @@ PROFILE_COMPAT: dict[str, set[str] | None] = {
     "zig": {"mingw-16.2.0"},  # may match structurally only (LLVM vs GCC codegen)
     "watcom": {"watcom-2.0-win32", "watcom-2.0-win16"},  # wcc386 (32-bit) + wcc (16-bit DOS)
     "delphi": None,
-    # Turbo C/C++ 3.1 (borland-3.1, 16-bit DOS) and Borland C++ 5.5 (bcc32, 32-bit)
-    # both emit Borland-flavored OMF/COFF that rebrew can byte-match.
-    "borlandc": {"borland-2.0", "borland-3.1", "borland-5.5"},
+    # Every packaged Borland/Turbo C profile; the arch check separates the
+    # 16-bit DOS compilers from the 32-bit bcc32 ones.
+    "borlandc": {
+        "borland-1.0",
+        "borland-tcpp-1.0",
+        "borland-2.0",
+        "borland-2.0-decompme",
+        "borland-3.1",
+        "borland-3.1-decompme",
+        "borland-5.0",
+        "borland-5.5",
+        "borland-5.6",
+    },
     "symantec": None,
     "zortech": None,
     "icc": None,
