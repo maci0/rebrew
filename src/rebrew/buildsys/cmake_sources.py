@@ -20,22 +20,16 @@ Source-purpose scopes, foreign anchors and retired bindings can exclude a file.
 from __future__ import annotations
 
 from pathlib import Path
+lazy import os
 
 import typer
 
-from rebrew.cli import (
-    TargetOption,
-    console,
-    error_exit,
-    json_print,
-    require_config,
-)
+from rebrew.cli import TargetOption
+lazy from rebrew.cli import console, error_exit, json_print, require_config
 lazy from rebrew.config import target_module
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.selection import collect_target_sources
-lazy from rebrew.utils import (
-    atomic_write_text,
-)
+lazy from rebrew.utils import atomic_write_text, posix_child
 lazy from rebrew.workspace.config import config_path
 
 #: Keep RST design notes out of help: Rich displays their double backticks and emphasis markers
@@ -89,7 +83,13 @@ def main(
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
 
-    rels = [p.relative_to(cfg.root).as_posix() for p in own]
+    root_str = os.fspath(cfg.root)
+    rels = [
+        child
+        if (child := posix_child(os.fspath(p), root_str)) is not None
+        else p.relative_to(cfg.root).as_posix()
+        for p in own
+    ]
     # Config order IS link order ("link it at the right place", e.g. a
     # static LIBCMT last), so dedupe without sorting.
     external: list[str] = []

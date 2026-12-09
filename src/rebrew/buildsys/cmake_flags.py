@@ -29,24 +29,35 @@ from __future__ import annotations
 from pathlib import Path
 lazy import os
 lazy import re
+lazy import unicodedata
 lazy from collections.abc import Mapping
+lazy from typing import Any
 
 import typer
 
-from rebrew.cli import (
+from rebrew.cli import TargetOption
+lazy from rebrew.cli import (
     EXIT_ERROR,
-    TargetOption,
     console,
     error_exit,
     json_print,
     require_config,
 )
-lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
+lazy from rebrew.compiler.overrides import (
+    batch_override_scope,
+    resolve_compile_overrides_cached,
+)
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.lint.cflags import codegen_cflags_key
 lazy from rebrew.metadata.bindings import iter_source_bindings
+lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import atomic_write_text, preset_module_key, resolved_path
+lazy from rebrew.utils import (
+    atomic_write_text,
+    posix_child,
+    preset_module_key,
+    resolved_path,
+)
 lazy from rebrew.workspace.config import config_path
 
 _CMAKE_TARGET_RE = re.compile(r"[A-Za-z0-9_.+-]+")
@@ -94,6 +105,35 @@ def _defines(cflags: str) -> set[str]:
 CODE_KINDS = {"FUNCTION", "STUB", "LIBRARY"}
 
 
+def _build_function_file_index(
+    function_entries: Mapping[tuple[str, int], dict[str, Any]],
+) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
+    index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+    for (module, va), entry in function_entries.items():
+        raw_file = entry.get("file")
+        if not raw_file or type(raw_file) is not str:
+            continue
+        norm = raw_file.replace("\\", "/")
+        if not norm.isascii():
+            norm = unicodedata.normalize("NFC", norm)
+        bucket = index.get(norm)
+        if bucket is None:
+            index[norm] = [(module, va, entry)]
+        else:
+            bucket.append((module, va, entry))
+    return index
+
+
+def _rel_nfc(path_str: str, base_str: str) -> str:
+    child = posix_child(path_str, base_str)
+    rel = (
+        (child or ".")
+        if child is not None
+        else os.path.relpath(path_str, base_str).replace(os.sep, "/")
+    )
+    return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
+
+
 def collect(
     cfg: ProjectConfig, target_module_name: str, *, source_paths: set[Path] | None = None
 ) -> tuple[dict[Path, str], list[str], list[str]]:
@@ -108,24 +148,28 @@ def collect(
     notes: list[str] = []
     metadata_dir = cfg.metadata_dir
     project_root = getattr(cfg, "root", None)
-    from rebrew.metadata.functions import load_metadata
-
     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     target_key = preset_module_key(target_module_name)
+    file_index = _build_function_file_index(function_entries)
+    metadata_root_str = os.fspath(resolved_path(metadata_dir))
+    project_root_str = (
+        os.fspath(resolved_path(project_root)) if project_root is not None else metadata_root_str
+    )
+    same_roots = project_root_str == metadata_root_str
 
     # Resolve each parent directory once instead of running Path.resolve()
     # ancestor walks on every leaf file; fall back to resolved_path(src) when
-    # the leaf itself is a symlink.
-    dir_cache: dict[Path, Path] = {}
+    # the leaf itself is a symlink. Key on parent string to avoid Path hashing.
+    dir_cache: dict[str, Path] = {}
 
     def _fast_resolve(src: Path) -> Path:
         if src.is_symlink():
             return resolved_path(src)
-        parent = src.parent
-        res_parent = dir_cache.get(parent)
+        parent_str = os.fspath(src).rpartition(os.sep)[0]
+        res_parent = dir_cache.get(parent_str)
         if res_parent is None:
-            res_parent = resolved_path(parent)
-            dir_cache[parent] = res_parent
+            res_parent = resolved_path(src.parent)
+            dir_cache[parent_str] = res_parent
         return res_parent / src.name
 
     # iter_sources (not a bare reversed_dir rglob): shared sources serve every
@@ -138,76 +182,144 @@ def collect(
             continue
         candidates.append((src, resolved_src))
     resolved_by_src = dict(candidates)
-    from rebrew.compiler.overrides import batch_override_scope
 
-    override_cache: dict[tuple[Path, str | None, str | None, str], str] = {}
+    override_cache: dict[tuple[str, str | None, str | None, str], str] = {}
     flag_strip_cache: dict[str, tuple[set[str], str]] = {}
 
+    def _record_file(
+        src: Path,
+        resolved_src: Path,
+        raw_entries: list[tuple[str, int, str, str | None, str | None]],
+    ) -> None:
+        parent = src.parent
+        parent_str = os.fspath(parent)
+        seen: list[tuple[str, str]] = []
+        for module, va, symbol, tc_in, cflags_in in raw_entries:
+            okey = (parent_str, tc_in, cflags_in, module)
+            flags = override_cache.get(okey)
+            if flags is None:
+                tc, flags = resolve_compile_overrides_cached(cfg, parent, tc_in, cflags_in, module)
+                # A per-function `toolchain` pin rides in COMPILE_FLAGS as the
+                # pseudo-flag `rebrew build driver` selects the compiler from (and
+                # `rebrew test` reads back from the build tree).
+                if tc:
+                    flags = f"/REBREW_TOOLCHAIN:{tc} {flags}".strip()
+                override_cache[okey] = flags
+            seen.append((symbol or f"0x{va:08x}", flags))
+        if len(seen) > 1:
+            distinct = {codegen_cflags_key(f) for _, f in seen}
+            if len(distinct) > 1:
+                detail = "; ".join(f"{n} = '{f}'" for n, f in seen)
+                problems.append(f"{src.relative_to(cfg.root)}: {detail}")
+                return
+        # Drop and report per-function flag defines. The selected target's
+        # configured defines are emitted separately as COMPILE_DEFINITIONS.
+        first_flags = seen[0][1]
+        cached_strip = flag_strip_cache.get(first_flags)
+        if cached_strip is None:
+            cached_strip = (
+                _defines(first_flags),
+                " ".join(t for t in first_flags.split() if not t.startswith(("/D", "-D"))),
+            )
+            flag_strip_cache[first_flags] = cached_strip
+        if len(seen) == 1:
+            dropped = cached_strip[0]
+        else:
+            dropped = set(cached_strip[0])
+            for _, f in seen[1:]:
+                if f != first_flags:
+                    dropped.update(_defines(f))
+        if dropped:
+            notes.append(
+                f"{src.relative_to(cfg.root)}: define(s) "
+                f"{' '.join(sorted(dropped))} not emitted (the shipped "
+                f"build does not define them)"
+            )
+        files[resolved_src] = cached_strip[1]
+
+    unindexed: list[Path] = []
     with batch_override_scope():
-        for src, parsed in iter_source_bindings(
-            [src for src, _ in candidates],
-            target=target_module_name,
-            metadata_dir=metadata_dir,
-            project_root=project_root,
-            inventory_only=True,
-            function_entries=function_entries,
-            include_evidence=False,
-        ):
-            resolved_src = resolved_by_src[src]
-            entries = [
-                e
-                for e in parsed
-                if preset_module_key(e.module) == target_key
-                and (not e.kind or e.kind.upper() in CODE_KINDS)
-            ]
-            if not entries:
+        for src, resolved_src in candidates:
+            src_str = os.fspath(resolved_src)
+            meta_rel = _rel_nfc(src_str, metadata_root_str)
+            rows = file_index.get(meta_rel)
+            if not same_roots:
+                proj_rel = _rel_nfc(src_str, project_root_str)
+                proj_rows = file_index.get(proj_rel)
+                if proj_rows:
+                    lib_rows = [r for r in proj_rows if r[2].get("kind") == "LIBRARY"]
+                    if lib_rows:
+                        rows = (list(rows) if rows else []) + lib_rows
+            if not rows:
+                unindexed.append(src)
                 continue
-            parent = src.parent
-            seen: list[tuple[str, str]] = []
-            for entry in entries:
-                okey = (parent, entry.toolchain or None, entry.cflags or None, entry.module)
-                flags = override_cache.get(okey)
-                if flags is None:
-                    tc, flags = resolve_compile_overrides_cached(
-                        cfg, parent, okey[1], okey[2], okey[3]
-                    )
-                    # A per-function `toolchain` pin rides in COMPILE_FLAGS as the
-                    # pseudo-flag `rebrew build driver` selects the compiler from (and
-                    # `rebrew test` reads back from the build tree).
-                    if tc:
-                        flags = f"/REBREW_TOOLCHAIN:{tc} {flags}".strip()
-                    override_cache[okey] = flags
-                seen.append((entry.symbol or f"0x{entry.va:08x}", flags))
-            if len(seen) > 1:
-                distinct = {codegen_cflags_key(f) for _, f in seen}
-                if len(distinct) > 1:
-                    detail = "; ".join(f"{n} = '{f}'" for n, f in seen)
-                    problems.append(f"{src.relative_to(cfg.root)}: {detail}")
+            code_rows: list[tuple[str, int, str, str | None, str | None]] = []
+            ordered = rows if len(rows) == 1 else sorted(rows, key=lambda r: r[1])
+            for module, va, entry in ordered:
+                if module != target_module_name and preset_module_key(module) != target_key:
                     continue
-            # Drop and report per-function flag defines. The selected target's
-            # configured defines are emitted separately as COMPILE_DEFINITIONS.
-            first_flags = seen[0][1]
-            cached_strip = flag_strip_cache.get(first_flags)
-            if cached_strip is None:
-                cached_strip = (
-                    _defines(first_flags),
-                    " ".join(t for t in first_flags.split() if not t.startswith(("/D", "-D"))),
+                kind = entry.get("kind", "FUNCTION")
+                if kind and str(kind).upper() not in CODE_KINDS:
+                    continue
+                tc_raw = entry.get("toolchain")
+                cf_raw = entry.get("cflags")
+                sym_raw = entry.get("symbol", "")
+                code_rows.append(
+                    (
+                        module,
+                        va,
+                        sym_raw if type(sym_raw) is str else str(sym_raw),
+                        (tc_raw if type(tc_raw) is str else str(tc_raw)) if tc_raw else None,
+                        (cf_raw if type(cf_raw) is str else str(cf_raw)) if cf_raw else None,
+                    )
                 )
-                flag_strip_cache[first_flags] = cached_strip
-            if len(seen) == 1:
-                dropped = cached_strip[0]
-            else:
-                dropped = set(cached_strip[0])
-                for _, f in seen[1:]:
-                    if f != first_flags:
-                        dropped.update(_defines(f))
-            if dropped:
-                notes.append(
-                    f"{src.relative_to(cfg.root)}: define(s) "
-                    f"{' '.join(sorted(dropped))} not emitted (the shipped "
-                    f"build does not define them)"
-                )
-            files[resolved_src] = cached_strip[1]
+            if code_rows:
+                _record_file(src, resolved_src, code_rows)
+
+        if unindexed:
+            # A source absent from rebrew-functions.toml can carry a code binding
+            # only via an explicit non-DATA ADDRESS anchor for this target; skip
+            # files without one so we do not load rebrew-data.toml or parse them.
+            from rebrew.metadata.anchors import parse_address_anchors
+
+            anchored_unindexed: list[Path] = []
+            for src in unindexed:
+                try:
+                    raw = src.read_bytes()
+                except OSError:
+                    continue
+                if b"ADDRESS:" not in raw:
+                    continue
+                anchors = parse_address_anchors(raw.decode("utf-8", errors="replace"))
+                if any(
+                    a.kind != "DATA"
+                    and (
+                        a.module == target_module_name or preset_module_key(a.module) == target_key
+                    )
+                    for a in anchors
+                ):
+                    anchored_unindexed.append(src)
+            if anchored_unindexed:
+                for src, parsed in iter_source_bindings(
+                    anchored_unindexed,
+                    target=target_module_name,
+                    metadata_dir=metadata_dir,
+                    project_root=project_root,
+                    inventory_only=True,
+                    function_entries=function_entries,
+                    include_evidence=False,
+                ):
+                    code_rows = [
+                        (e.module, e.va, e.symbol, e.toolchain or None, e.cflags or None)
+                        for e in parsed
+                        if (
+                            e.module == target_module_name
+                            or preset_module_key(e.module) == target_key
+                        )
+                        and (not e.kind or e.kind.upper() in CODE_KINDS)
+                    ]
+                    if code_rows:
+                        _record_file(src, resolved_by_src[src], code_rows)
     return files, problems, notes
 
 
@@ -289,10 +401,14 @@ def main(
             # Un-annotated build inputs still need their resolved defaults.
             _tc, flags = resolve_compile_overrides_cached(cfg, path.parent, None, None, "")
             emit[rel] = flags
+    root_str = os.fspath(cfg.root)
     for path, flags in files.items():
         if selected is not None and path in selected:
             continue
-        emit[os.path.relpath(path, cfg.root).replace(os.sep, "/")] = flags
+        child = posix_child(os.fspath(path), root_str)
+        emit[
+            child if child is not None else os.path.relpath(path, cfg.root).replace(os.sep, "/")
+        ] = flags
 
     if not json_output:
         for line in notes:
@@ -311,9 +427,13 @@ def main(
             "endif()\n"
         )
     definitions = _cmake_definitions(cfg.defines)
+    quote_cache: dict[str, str] = {}
     for rel, flags in sorted(emit.items()):
         # One quoted CMake argument: a bare `\` is an escape and `"` ends it.
-        quoted_flags = flags.replace("\\", "\\\\").replace('"', '\\"')
+        quoted_flags = quote_cache.get(flags)
+        if quoted_flags is None:
+            quoted_flags = flags.replace("\\", "\\\\").replace('"', '\\"')
+            quote_cache[flags] = quoted_flags
         if cmake_target is not None:
             condition = f"$<STREQUAL:$<TARGET_PROPERTY:NAME>,{cmake_target}>"
             lines.append(

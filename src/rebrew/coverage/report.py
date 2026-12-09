@@ -67,6 +67,7 @@ from rebrew.status_style import (
     status_text_css,
 )
 lazy from rebrew.binary.analysis import StringEntry, Xref, iter_strings, string_refs
+lazy from rebrew.catalog.loaders import scan_reversed_dir, trusted_function_list
 lazy from rebrew.compression import precompress
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.coverage.site_data import SITE_DATA_KINDS as SITE_DATA_KINDS
@@ -74,6 +75,7 @@ lazy from rebrew.coverage.site_data import SiteDataKind as SiteDataKind
 lazy from rebrew.depgraph import NodeInfo, build_graph, render_mermaid
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.import_table import find_import_stubs, parse_imports
+lazy from rebrew.formats.ne_loader import enumerate_ne_functions
 lazy from rebrew.metadata.bindings import (
     SourceBinding,
     iter_source_bindings,
@@ -802,8 +804,6 @@ def _collect_functions(
     sizes: dict[int, int] = {}
     tree = scanned if scanned is not None else scan_files(reversed_path)
     if trusted is not None:
-        from rebrew.catalog.loaders import scan_reversed_dir, trusted_function_list
-
         inventory = trusted_function_list(cfg)
         trusted.bind(cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=tree), inventory)
         sizes = {int(item["va"]): int(item["size"]) for item in inventory}
@@ -916,7 +916,6 @@ def _ne_summary(cfg: ProjectConfig) -> dict[str, Any] | None:
     try:
         from rebrew.data.scan import find_dispatch_tables
         from rebrew.formats.binary_loader import load_binary, section_dict
-        from rebrew.formats.ne_loader import enumerate_ne_functions
 
         info = load_binary(bin_path)
         if info.format != "ne":
@@ -1531,8 +1530,6 @@ def _render_graph(
             bg_kwargs["function_entries"] = function_entries
         nodes, edges, dispatch_edges = build_graph(Path(reversed_dir), cfg=cfg, **bg_kwargs)
         if trusted is not None:
-            from rebrew.catalog.loaders import scan_reversed_dir, trusted_function_list
-
             inventory = trusted_function_list(cfg)
             entries = trusted.bind(
                 cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=scanned), inventory
@@ -1639,7 +1636,6 @@ def _ne_ranges(info: Any) -> list[tuple[int, int, str]]:
     ``build_graph``'s nodes; bare ``fcn_…`` labels rendered disconnected
     phantom nodes.
     """
-    from rebrew.formats.ne_loader import enumerate_ne_functions
 
     return [(f.va, f.va + f.size, f"va:0x{f.va:08x}") for f in enumerate_ne_functions(info)]
 
@@ -1698,6 +1694,8 @@ def _collect_bound_sources(
     speeds up anchor-contradiction checks on multi-thousand-file projects,
     preserving source order, ``strict_bindings()`` and ``binding_conflicts()``.
     """
+    from concurrent.futures import ThreadPoolExecutor
+
     workers = min(_available_cpus(), 8)
     if len(sources) < 256 or workers <= 1:
         return list(
@@ -1714,7 +1712,6 @@ def _collect_bound_sources(
         )
 
     import contextvars
-    from concurrent.futures import ThreadPoolExecutor
 
     from rebrew.metadata.bindings import binding_conflicts, note_skipped_records
 
