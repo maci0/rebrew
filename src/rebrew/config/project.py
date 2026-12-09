@@ -1529,13 +1529,13 @@ def load_config(
         raise ConfigError(str(exc)) from exc
 
     cfg.validate()
-    # Affinity cap: a pinned process (taskset/cgroup cpuset) must not run
-    # more workers than usable cores (``available_cpus``:
-    # sched_getaffinity/process_cpu_count). Only the loaded default clamps;
-    # explicit --jobs wins.
-    affinity = _available_cpus()
-    cfg.default_jobs = min(cfg.default_jobs, affinity)
-    cfg.recompile_concurrency = min(cfg.recompile_concurrency, affinity)
+    # Affinity cap: a pinned process (taskset/cgroup cpuset) must not run more
+    # local compile workers than usable cores (``available_cpus``:
+    # sched_getaffinity/process_cpu_count). Remote compiles wait on the
+    # service, not a core, so ``jobs`` with a recompile URL and
+    # ``recompile_concurrency`` keep their values; explicit --jobs wins.
+    if not cfg.recompile_url:
+        cfg.default_jobs = min(cfg.default_jobs, _available_cpus())
     limit = worker_jobs_limit()
     if limit is not None:
         cfg.default_jobs = min(cfg.default_jobs, limit)

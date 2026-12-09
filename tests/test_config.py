@@ -1386,23 +1386,24 @@ binary = "test.exe"
         root = _make_project(tmp_path, toml)
         with pytest.warns(UserWarning, match=r"Expected at most"):
             cfg = load_config(root)
-        # Parse clamps at 1024; load_config then clamps to CPUs this process may use.
+        # Parse clamps at 1024; load_config then clamps local jobs to CPUs this process may use.
         from rebrew.utils import available_cpus
 
         assert cfg.default_jobs == min(MAX_PROJECT_JOBS, available_cpus())
         assert cfg.compile_timeout == MAX_COMPILE_TIMEOUT
-        assert cfg.recompile_concurrency == min(MAX_RECOMPILE_CONCURRENCY, available_cpus())
+        assert cfg.recompile_concurrency == MAX_RECOMPILE_CONCURRENCY
         assert cfg.cache_size_limit_mib == MAX_CACHE_SIZE_LIMIT_MIB
         assert cfg.cache_size_limit <= 2**63 - 1
 
     def test_load_config_caps_default_jobs_at_affinity(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """``load_config`` clamps default jobs/recompile to CPUs the process may run on.
+        """``load_config`` clamps local default jobs to CPUs the process may run on.
 
         A pinned process (``taskset``/cgroup cpuset) must not spawn more pool
         bands than cores: with affinity 2, ``jobs = 8`` loads as 2; explicit
-        ``--jobs`` still wins at its call site.
+        ``--jobs`` still wins at its call site. Remote compiles wait on the
+        service, so ``recompile_concurrency`` keeps its value.
         """
         from rebrew.config import project as project_mod
 
@@ -1420,7 +1421,29 @@ binary = "test.exe"
 """
         cfg = load_config(_make_project(tmp_path, toml))
         assert cfg.default_jobs == 2
-        assert cfg.recompile_concurrency == 2
+        assert cfg.recompile_concurrency == 8
+
+    def test_remote_compiles_keep_jobs_past_affinity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With a recompile URL, ``jobs`` bounds network waits, not cores, and is not clamped."""
+        from rebrew.config import project as project_mod
+
+        monkeypatch.setattr(project_mod, "_available_cpus", lambda: 2)
+        monkeypatch.setenv("REBREW_RECOMPILE_URL", "http://127.0.0.1:9")
+        toml = """\
+[project]
+default_target = "main"
+jobs = 8
+
+[compiler]
+recompile_concurrency = 8
+
+[targets.main]
+binary = "test.exe"
+"""
+        cfg = load_config(_make_project(tmp_path, toml))
+        assert (cfg.default_jobs, cfg.recompile_concurrency) == (8, 8)
 
     def test_handbuilt_oversized_limits_rejected(self, tmp_path: Path) -> None:
         """``ProjectConfig.validate`` rejects oversized values built in code."""
@@ -1867,7 +1890,7 @@ recompile_concurrency = 8
             cfg = load_config(root)
         assert utils_mod.available_cpus() == 2
         assert cfg.default_jobs == 2
-        assert cfg.recompile_concurrency == 2
+        assert cfg.recompile_concurrency == 8
         monkeypatch.setattr(_os, "process_cpu_count", lambda: 16)
         with pytest.warns(UserWarning):
             cfg = load_config(root)
