@@ -717,6 +717,26 @@ def import_state(
     def _stored_entry(module: str, va: int) -> dict[str, Any]:
         return function_entries.get((unicodedata.normalize("NFC", module), va), {})
 
+    def _record_stub(
+        path: Path, mod: str, va: int, bs_name: str, bs_proto: str, size_hint: int
+    ) -> None:
+        nonlocal applied_names
+        _queue_stub(
+            stub_identities,
+            stub_statuses,
+            stub_field_updates,
+            cfg=cfg,
+            path=path,
+            module=mod,
+            va=va,
+            bs_name=bs_name,
+            proto=bs_proto or "",
+            size_hint=size_hint,
+        )
+        applied_names += 1
+        touched_vas.append(va)
+        created_vas.append(va)
+
     # --- Function names + prototypes ---
     for va, bs_entry in sorted(funcs_by_va.items()):
         bs_name = bs_entry.get("name", "")
@@ -763,21 +783,7 @@ def import_state(
                         # Pure C; identity, STATUS, NOTE go to rebrew-functions.toml
                         # after the loop. If that fails, the next import repairs it.
                         _awt(out_path, stub, encoding="utf-8")
-                        _queue_stub(
-                            stub_identities,
-                            stub_statuses,
-                            stub_field_updates,
-                            cfg=cfg,
-                            path=out_path,
-                            module=mod,
-                            va=va,
-                            bs_name=bs_name,
-                            proto=bs_proto or "",
-                            size_hint=size_hint,
-                        )
-                        applied_names += 1
-                        touched_vas.append(va)
-                        created_vas.append(va)
+                        _record_stub(out_path, mod, va, bs_name, bs_proto, size_hint)
                     except Exception:
                         log.warning("stub write failed for VA 0x%x", va, exc_info=True)
                         skipped += 1
@@ -808,21 +814,7 @@ def import_state(
                 size_hint = int(getattr(local, "size", 0) or 0)
                 if size_hint <= 0:
                     size_hint = _inventory_size(cfg, va)
-                _queue_stub(
-                    stub_identities,
-                    stub_statuses,
-                    stub_field_updates,
-                    cfg=cfg,
-                    path=out_path,
-                    module=mod,
-                    va=va,
-                    bs_name=bs_name,
-                    proto=bs_proto or "",
-                    size_hint=size_hint,
-                )
-                applied_names += 1
-                touched_vas.append(va)
-                created_vas.append(va)
+                _record_stub(out_path, mod, va, bs_name, bs_proto, size_hint)
 
         local_name = getattr(local, "symbol", "") or getattr(local, "name", "") or ""
         raw_proto = getattr(local, "prototype", "") or ""

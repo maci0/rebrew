@@ -1500,6 +1500,17 @@ def _parsed_struct_fields(
     return fields
 
 
+def _typedef_declarator_or_tag(
+    node: Any, spec: Any, raw: bytes, node_text: Callable[[Any, bytes], str]
+) -> str:
+    """Typedef alias on *node*, else the tag name on *spec*, else ``""``."""
+    for decl in node.children_by_field_name("declarator"):
+        if decl.type == "type_identifier":
+            return node_text(decl, raw)
+    tag = spec.child_by_field_name("name")
+    return node_text(tag, raw) if tag is not None else ""
+
+
 def _tag_or_typedef_name(definition: str, specifier_type: str) -> str:
     """Return the typedef alias or tag name for a top-level struct/enum definition."""
     from rebrew.c_syntax.parser import node_text, parse_c_source
@@ -1508,13 +1519,12 @@ def _tag_or_typedef_name(definition: str, specifier_type: str) -> str:
     for node in tree.root_node.named_children:
         if node.type == "type_definition":
             spec = node.child_by_field_name("type")
-            if spec is not None and spec.type == specifier_type:
-                for decl in node.children_by_field_name("declarator"):
-                    if decl.type == "type_identifier":
-                        return node_text(decl, raw)
-                tag = spec.child_by_field_name("name")
-                if tag is not None:
-                    return node_text(tag, raw)
+            if (
+                spec is not None
+                and spec.type == specifier_type
+                and (name := _typedef_declarator_or_tag(node, spec, raw, node_text))
+            ):
+                return name
         elif node.type == specifier_type:
             tag = node.child_by_field_name("name")
             if tag is not None:
@@ -1553,12 +1563,7 @@ def _node_type_name(node: Any, raw: bytes, node_text: Callable[[Any, bytes], str
                     return node_text(declarator, raw)
         spec = node.child_by_field_name("type")
         if spec is not None and spec.type in {"struct_specifier", "enum_specifier"}:
-            for decl in node.children_by_field_name("declarator"):
-                if decl.type == "type_identifier":
-                    return node_text(decl, raw)
-            tag = spec.child_by_field_name("name")
-            if tag is not None:
-                return node_text(tag, raw)
+            return _typedef_declarator_or_tag(node, spec, raw, node_text)
         return ""
     tag = node.child_by_field_name("name")
     return node_text(tag, raw) if tag is not None else ""
@@ -1612,6 +1617,22 @@ def _unsafe_type_names(source: str) -> set[str]:
     return unsafe | {name for name, count in counts.items() if count > 1}
 
 
+def _unsafe_names_for(
+    path: Path, unsafe_cache: dict[Path, set[str]] | None, *, source: str | None = None
+) -> set[str]:
+    """Return (and cache, if *unsafe_cache* is provided) unsafe type names in *path*."""
+    if unsafe_cache is not None and path in unsafe_cache:
+        return unsafe_cache[path]
+    if source is None:
+        from rebrew.utils import read_source_text
+
+        source, _ = read_source_text(path)
+    unsafe = _unsafe_type_names(source)
+    if unsafe_cache is not None:
+        unsafe_cache[path] = unsafe
+    return unsafe
+
+
 def collect_struct_definitions(
     cfg: ProjectConfig,
     *,
@@ -1649,12 +1670,7 @@ def collect_struct_definitions(
             if not definitions:
                 continue
             source, _ = read_source_text(path)
-            if unsafe_cache is not None and path in unsafe_cache:
-                unsafe = unsafe_cache[path]
-            else:
-                unsafe = _unsafe_type_names(source)
-                if unsafe_cache is not None:
-                    unsafe_cache[path] = unsafe
+            unsafe = _unsafe_names_for(path, unsafe_cache, source=source)
             file_aliases = dict(_BUILTIN_TYPE_ALIASES)
             for text in typedefs:
                 if (
@@ -1830,7 +1846,6 @@ def collect_enum_definitions(
     ``(structs, typedefs, enums)`` tuple from :func:`extract_type_blocks`.
     """
     from rebrew.c_syntax.struct_parser import extract_enums_from_file
-    from rebrew.utils import read_source_text
 
     result: dict[str, tuple[str, dict[str, int]]] = {}
     ambiguous: set[str] = set()
@@ -1847,16 +1862,13 @@ def collect_enum_definitions(
                 enum_blocks = list(extract_enums_from_file(path))
                 if not enum_blocks:
                     continue
-            unsafe: set[str] | None = unsafe_cache.get(path) if unsafe_cache is not None else None
+            unsafe: set[str] | None = None
             for text in enum_blocks:
                 name = _enum_name(text)
                 if not name:
                     continue
                 if unsafe is None:
-                    source, _ = read_source_text(path)
-                    unsafe = _unsafe_type_names(source)
-                    if unsafe_cache is not None:
-                        unsafe_cache[path] = unsafe
+                    unsafe = _unsafe_names_for(path, unsafe_cache)
                 members = _enum_members(text)
                 if name in unsafe or not members or (name in result and result[name][1] != members):
                     ambiguous.add(name)
@@ -1916,7 +1928,6 @@ def collect_typedef_definitions(
     ``(structs, typedefs, enums)`` tuple from :func:`extract_type_blocks`.
     """
     from rebrew.c_syntax.struct_parser import extract_type_definitions
-    from rebrew.utils import read_source_text
 
     result: dict[str, tuple[str, str]] = {}
     ambiguous: set[str] = set()
@@ -1933,7 +1944,7 @@ def collect_typedef_definitions(
                 typedef_blocks = list(extract_type_definitions(path))
                 if not typedef_blocks:
                     continue
-            unsafe: set[str] | None = unsafe_cache.get(path) if unsafe_cache is not None else None
+            unsafe: set[str] | None = None
             for text in typedef_blocks:
                 if _STRUCT_OR_ENUM_RE.search(text) or "{" in text:
                     continue
@@ -1942,10 +1953,7 @@ def collect_typedef_definitions(
                     continue
                 name, underlying = parsed
                 if unsafe is None:
-                    source, _ = read_source_text(path)
-                    unsafe = _unsafe_type_names(source)
-                    if unsafe_cache is not None:
-                        unsafe_cache[path] = unsafe
+                    unsafe = _unsafe_names_for(path, unsafe_cache)
                 if name in unsafe:
                     ambiguous.add(name)
                 if name in result and result[name][1] != underlying:

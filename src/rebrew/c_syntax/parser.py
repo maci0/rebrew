@@ -2019,6 +2019,18 @@ def _pointer_kr_parameters_end(body: Any, source: bytes) -> int | None:
     return None
 
 
+def _iter_function_defs(root: Any) -> Iterator[Any]:
+    """Yield ``function_definition`` nodes in document order, descending only into container nodes."""
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        ntype = node.type
+        if ntype == "function_definition":
+            yield node
+        elif ntype in _FN_CONTAINER_TYPES:
+            pending.extend(reversed(node.named_children))
+
+
 def find_c_function_definitions(source: str) -> list[tuple[str, int]]:
     """Find all C function definitions and return ``[(name, line), ...]``.
 
@@ -2039,23 +2051,17 @@ def find_c_function_definitions(source: str) -> list[tuple[str, int]]:
     starts: dict[tuple[str, int], int] = {}
 
     for tree, src_bytes, _regions in trees:
-        pending = [tree.root_node]
-        while pending:
-            node = pending.pop()
-            ntype = node.type
-            if ntype == "function_definition":
-                # The declarator field only: an unknown macro before the name
-                # (``int ZEXPORT deflate(...)``) is an ERROR identifier child.
-                declarator = node.child_by_field_name("declarator")
-                name = find_function_name_in_node(declarator, src_bytes) if declarator else None
-                if name:
-                    key = (name, node.start_point[0] + 1)
-                    start_byte = node.start_byte
-                    prev = starts.get(key)
-                    if prev is None or start_byte < prev:
-                        starts[key] = start_byte
-            elif ntype in _FN_CONTAINER_TYPES:
-                pending.extend(reversed(node.named_children))
+        for node in _iter_function_defs(tree.root_node):
+            # The declarator field only: an unknown macro before the name
+            # (``int ZEXPORT deflate(...)``) is an ERROR identifier child.
+            declarator = node.child_by_field_name("declarator")
+            name = find_function_name_in_node(declarator, src_bytes) if declarator else None
+            if name:
+                key = (name, node.start_point[0] + 1)
+                start_byte = node.start_byte
+                prev = starts.get(key)
+                if prev is None or start_byte < prev:
+                    starts[key] = start_byte
     found = sorted(starts, key=lambda key: (key[1], starts[key], key[0]))
     store_source_value("function_definitions_memo", source, tuple(found))
     return found
@@ -2065,17 +2071,11 @@ def function_definition_spans(source: str) -> list[tuple[str, int, int]]:
     """Return name and byte extent of each unambiguous parsed C definition."""
     spans = []
     for tree, parsed, _regions in _function_trees(source):
-        pending = [tree.root_node]
-        while pending:
-            node = pending.pop()
-            ntype = node.type
-            if ntype == "function_definition":
-                declarator = node.child_by_field_name("declarator")
-                name = find_function_name_in_node(declarator, parsed) if declarator else None
-                if name:
-                    spans.append((name, node.start_byte, node.end_byte))
-            elif ntype in _FN_CONTAINER_TYPES:
-                pending.extend(reversed(node.named_children))
+        for node in _iter_function_defs(tree.root_node):
+            declarator = node.child_by_field_name("declarator")
+            name = find_function_name_in_node(declarator, parsed) if declarator else None
+            if name:
+                spans.append((name, node.start_byte, node.end_byte))
     return sorted(set(spans), key=lambda item: item[1])
 
 
@@ -3609,38 +3609,32 @@ def pointer_cast_literals(source: str) -> list[PointerCastLiteral]:
     cursor = QueryCursor(query)
     found: list[PointerCastLiteral] = []
 
-    pending = [tree.root_node]
-    while pending:
-        node = pending.pop()
-        ntype = node.type
-        if ntype == "function_definition":
-            declarator = node.child_by_field_name("declarator")
-            body = node.child_by_field_name("body")
-            if (
-                declarator is None
-                or body is None
-                or parsed.find(b"*", body.start_byte, body.end_byte) < 0
-            ):
-                continue
-            name = find_function_name_in_node(declarator, parsed)
-            if not name:
-                continue
-            vals = cursor.captures(body).get("val")
-            if not vals:
-                continue
-            if len(vals) > 1:
-                vals = sorted(vals, key=lambda item: item.start_byte)
-            for value in vals:
-                try:
-                    number = parse_c_integer_literal(node_text(value, parsed))
-                except ValueError:
-                    number = None
-                if number is not None:
-                    found.append(
-                        PointerCastLiteral(name, int(value.start_byte), int(value.end_byte), number)
-                    )
-        elif ntype in _FN_CONTAINER_TYPES:
-            pending.extend(reversed(node.named_children))
+    for node in _iter_function_defs(tree.root_node):
+        declarator = node.child_by_field_name("declarator")
+        body = node.child_by_field_name("body")
+        if (
+            declarator is None
+            or body is None
+            or parsed.find(b"*", body.start_byte, body.end_byte) < 0
+        ):
+            continue
+        name = find_function_name_in_node(declarator, parsed)
+        if not name:
+            continue
+        vals = cursor.captures(body).get("val")
+        if not vals:
+            continue
+        if len(vals) > 1:
+            vals = sorted(vals, key=lambda item: item.start_byte)
+        for value in vals:
+            try:
+                number = parse_c_integer_literal(node_text(value, parsed))
+            except ValueError:
+                number = None
+            if number is not None:
+                found.append(
+                    PointerCastLiteral(name, int(value.start_byte), int(value.end_byte), number)
+                )
     return found
 
 

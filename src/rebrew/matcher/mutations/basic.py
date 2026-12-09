@@ -1336,8 +1336,6 @@ def _quick_validate_ast_checks(source: str) -> bool:
     discarded every mutant of such a file.  Raises on parse failure — the
     caller falls back to the whole-source scan.
     """
-    from rebrew.matcher.ast_engine import parse_c_ast
-
     tree = parse_c_ast(encode_source(source))
     # GNU statement expressions `({ ... })` can nest a compound_statement inside
     # an expression; absent that token, only statement containers need traversal.

@@ -806,7 +806,9 @@ def overlay_state(
                 if is_meaningful(local_name):
                     conflicts.append(_conflict(dst_va, src_va, "name", local_name, bs_name))
                     if accept_binsync:
-                        if dry_run:
+                        action_label = "would rename (accept-binsync)"
+                    else:
+                        if accept_local:
                             proposed.append(
                                 _proposal(
                                     dst_va,
@@ -814,30 +816,15 @@ def overlay_state(
                                     "global",
                                     local_name,
                                     bs_name,
-                                    "would rename (accept-binsync)",
+                                    "keep local (accept-local)",
                                 )
                             )
-                            applied_globals += 1
-                        elif _apply_global_or_skip(cfg, dst_va, bs_name, entry, section, mod):
-                            applied_globals += 1
-                            touched.add(dst_va)
-                        else:
-                            skipped += 1
-                    elif accept_local:
-                        proposed.append(
-                            _proposal(
-                                dst_va,
-                                src_va,
-                                "global",
-                                local_name,
-                                bs_name,
-                                "keep local (accept-local)",
-                            )
-                        )
-                    continue
+                        continue
+                else:
+                    action_label = "would update"
                 if dry_run:
                     proposed.append(
-                        _proposal(dst_va, src_va, "global", local_name, bs_name, "would update")
+                        _proposal(dst_va, src_va, "global", local_name, bs_name, action_label)
                     )
                     applied_globals += 1
                 elif _apply_global_or_skip(cfg, dst_va, bs_name, entry, section, mod):
