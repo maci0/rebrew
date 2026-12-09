@@ -56,6 +56,7 @@
 - **Fixed:** in `rebrew build warm-sessions`, a Ctrl-C or `SystemExit` that arrives while the pool stops a sandbox built during shutdown propagates. It was swallowed and replaced by `UnshareError("warm sessions are shutting down")`. Pinned in `tests/test_unshare.py::TestSessionPoolReleaseRace::test_interrupt_while_stopping_a_refused_worker_propagates`. (D-engines15-327)
 - **Fixed:** `rebrew toolchain vendor` keeps its cross-process install lock under the user cache (`rebrew/vendor-locks/<family>/<version>-<arch>.lock`) instead of a `<version>-<arch>.vendor.lock` file beside the host tree in the recompile-toolchains checkout, which that repository does not ignore, so every vendored toolchain left an untracked file a `git add -A` picked up. Existing `*.vendor.lock` files there are no longer used and can be deleted. Pinned in `tests/test_toolchain.py::TestVendorRetryAfterPartialFailure::test_vendor_retries_after_empty_source`. (D-engines15-011)
 - **Fixed:** `CONTRIBUTING.md` says a missing `unshare` or a denied user namespace fails `make test` and `make coverage` through `ensure-unshare-build`, as the recipe does, instead of saying the probe warns. (D-engines15-017)
+- **Fixed:** the `gen-fixtures`, `gen-dispatch-schema`, `gen-skills` and `gen-flags` targets (and their `-check` forms) lose a `@set -eu;` recipe line of its own: without `.ONESHELL` it ran in a separate shell and bound none of the lines after it. (D-engines15-018)
 
 ## [6.142.0] - 2026-12-09
 

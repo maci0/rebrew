@@ -2881,26 +2881,16 @@ class TestCiPins:
         assert "-not -path '*/__pycache__*'" in dirs
         assert "-not -path '*.egg-info*'" in dirs
 
-    def test_checked_in_generators_fail_fast(self) -> None:
-        """Generators that rewrite checked-in trees run under `set -eu`.
+    def test_no_recipe_sets_shell_options_on_a_line_of_its_own(self) -> None:
+        """Without `.ONESHELL` each recipe line runs in its own `/bin/sh`.
 
-        ``gen-fixtures``/``gen-dispatch-schema``/``gen-skills``/``gen-flags``
-        each run a single ``env -u ... uv run`` recipe line with no
-        ``set -eu``: a failing step inside the line would report success.
-        Pin the fail-fast prefix on every such target.
+        A `set -eu;` line with no `\\` continuation sets the options in a shell
+        that exits at once, so it binds none of the lines after it.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        for target in (
-            "gen-fixtures:",
-            "gen-fixtures-check:",
-            "gen-dispatch-schema:",
-            "gen-dispatch-schema-check:",
-            "gen-skills:",
-            "gen-flags:",
-            "gen-flags-check:",
-        ):
-            section = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
-            assert "\t@set -eu;" in section, target
+        assert ".ONESHELL" not in text
+        offenders = re.findall(r"(?m)^\t[@-]*set -\w+;?[ \t]*$", text)
+        assert not offenders, offenders
 
     def test_makefile_is_sequential(self) -> None:
         """Targets that share dist/ must not run concurrently under `make -j`.
