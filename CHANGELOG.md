@@ -22,6 +22,8 @@
 - **Fixed:** `rebrew build objdiff` and `rebrew library match` read every byte of a function's extent again. A change after 6.118.0 read the target through `extract_bytes_at_va` with its default trailing-padding trim, so a function ending in `0xCC` or `0x90` got a shorter objdiff target (a matching function showed a diff), and `library match` reported a native body ending in a real `int3` as the library body that ends in `nop`.
 - **Fixed:** `rebrew coverage serve` serves the page shell, `app.js`, `views.js`, `favicon.svg` and `og.svg` while the live project's coverage inputs are unreadable, so the shell can show its boot-failure screen. A change after 6.118.0 loaded project coverage before every route, so those answered 500 `database_error` too, and each asset fetch paid the input check.
 - **Fixed:** a dashboard poll that lands while `rebrew coverage serve` (or an ops refresh) rebuilds project coverage after a `rebrew-project.toml` change waits for the rebuilt view. A change after 6.118.0 moved the 250 ms fast path out of the project lock, so such a poll failed an assertion (500 `internal_error`), or under `python -O` answered no view.
+- **Fixed:** `rebrew coverage serve` prints its INFO lines again ("client disconnected", the refusal lines) under the CLI's default WARNING level. A change after 6.118.0 stopped raising the dashboard logger to INFO, so those records were dropped.
+- **Breaking:** `attach_server_log_handler` (`rebrew.telemetry`) loses its `set_level_info` parameter: both servers now always log at INFO.
 
 ## [6.142.0] - 2026-12-09
 

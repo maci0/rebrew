@@ -1823,8 +1823,8 @@ def _attach_server_log_handler() -> Callable[[], None]:
 
     Both handlers use UTC timestamps. The package handler adds the active
     request ID and available trace ID to library records; both handlers
-    escape the rendered line (:class:`_EscapingFormatter`). The package
-    logger keeps its configured level.
+    escape the rendered line (:class:`_EscapingFormatter`). The dashboard
+    logger is raised to INFO; the package logger keeps its configured level.
 
     Return an idempotent disposer that restores the replaced handlers,
     propagation settings, and dashboard log level.
@@ -1836,7 +1836,6 @@ def _attach_server_log_handler() -> Callable[[], None]:
         package_handler_name=_PACKAGE_HANDLER_NAME,
         own_formatter=telemetry.utc_formatter(_LOG_TIME_FORMAT, cls=_EscapingFormatter),
         package_formatter=telemetry.utc_formatter(_LOG_TIME_FORMAT, cls=_CorrelatedFormatter),
-        set_level_info=False,
     )
 
 

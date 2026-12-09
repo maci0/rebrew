@@ -572,17 +572,15 @@ def attach_server_log_handler(
     package_handler_name: str,
     own_formatter: logging.Formatter,
     package_formatter: logging.Formatter,
-    set_level_info: bool = True,
 ) -> Callable[[], None]:
     """Route *log* and the ``rebrew`` package logger to *stream* in one format.
 
     Without a handler, records fall back to ``lastResort`` or to the root
     handler ``configure_logging`` installed, in a different format with no
     request id, so library warnings raised inside a request cannot be
-    pivoted to by id. *log* gets *own_formatter* (and an INFO level unless
-    *set_level_info* is false), the package logger gets
-    *package_formatter*, both stamped in UTC with a level column and both
-    escaping the rendered line. Returns an idempotent disposer restoring
+    pivoted to by id. *log* gets *own_formatter* and an INFO level, the
+    package logger gets *package_formatter*, both stamped in UTC with a
+    level column and both escaping the rendered line. Returns an idempotent disposer restoring
     both loggers.
     """
     handler = logging.StreamHandler(stream)
@@ -633,8 +631,7 @@ def attach_server_log_handler(
             log.removeHandler(existing)
         own_swapped = True
         log.addHandler(handler)
-        if set_level_info:
-            log.setLevel(logging.INFO)
+        log.setLevel(logging.INFO)
         log.propagate = False
         for existing in package_replaced:
             package_log.removeHandler(existing)

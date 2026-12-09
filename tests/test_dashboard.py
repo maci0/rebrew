@@ -4149,6 +4149,37 @@ class TestHostValidation:
         assert server_log.propagate == before_propagate
         assert server_log.handlers == before_handlers
 
+    def test_client_disconnect_reaches_the_server_log_at_cli_default_level(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The dashboard's INFO lines print under the CLI's WARNING root level."""
+        import socket
+        from io import StringIO
+
+        from rich.console import Console
+
+        from rebrew.coverage.dashboard import _attach_server_log_handler
+
+        out = StringIO()
+        monkeypatch.setattr(
+            "rebrew.coverage.dashboard.console",
+            Console(file=out, width=200, color_system=None, highlight=False),
+        )
+        root = logging.getLogger()
+        monkeypatch.setattr(root, "level", logging.WARNING)
+        server = _DashboardServer(("127.0.0.1", 0), _Handler)
+        restore = _attach_server_log_handler()
+        try:
+            with socket.socket() as request:
+                try:
+                    raise ConnectionResetError
+                except ConnectionResetError:
+                    server.handle_error(request, ("127.0.0.1", 1))
+        finally:
+            restore()
+            server.server_close()
+        assert "client disconnected" in out.getvalue()
+
     def test_log_handler_dispose_is_idempotent(self) -> None:
         from rebrew.coverage.dashboard import _attach_server_log_handler
 
