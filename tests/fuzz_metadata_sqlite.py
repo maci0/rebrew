@@ -22,9 +22,10 @@ libFuzzer entry point for local/OSSFuzz runs).
     uv run --frozen --group fuzz --group dev python tests/fuzz_metadata_sqlite.py <corpus_dir> [flags]
     uv run --frozen --group fuzz --group dev python tests/fuzz_metadata_sqlite.py tests/fixtures/metadata_sqlite -runs=1000
 
-Seed corpus: ``tests/fixtures/metadata_sqlite/{valid,truncated_header,
+Seed corpus: ``tests/fixtures/metadata_sqlite/{valid,valid_v8,truncated_header,
 mutated_schema}.sqlite3`` (real committed shapes -- a store-written
 database and its truncations/mutations -- never production traffic).
+``valid`` is schema 7 (the layout 6.117.0 and 6.118.0 write); ``valid_v8`` is the current schema.
 """
 
 from __future__ import annotations

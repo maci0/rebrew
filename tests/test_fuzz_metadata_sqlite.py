@@ -51,3 +51,30 @@ def test_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
 def test_seed_corpus_passes() -> None:
     """Every committed seed runs clean through the harness."""
     run_seed_corpus("metadata_sqlite", _run_one_input, glob="*")
+
+
+def test_a_seed_at_the_current_schema_is_accepted(tmp_path: Path) -> None:
+    """A schema bump must regenerate the seeds: a refused seed never reaches the
+    accepted-read invariants, and the harness counts a refusal as a pass."""
+    import sqlite3
+    from contextlib import closing
+
+    from rebrew.metadata.sqlite import DATABASE_FILENAME, metadata_database_documents
+    from rebrew.metadata.storage import metadata_store
+
+    metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path).write(
+        {"format": 3}, "test"
+    )
+
+    def version(path: Path) -> int:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as connection:
+            return int(connection.execute("PRAGMA user_version").fetchone()[0])
+
+    current = [
+        seed
+        for seed in _SEEDS
+        if seed.stat().st_size >= 512 and version(seed) == version(tmp_path / DATABASE_FILENAME)
+    ]
+    assert current
+    for seed in current:
+        assert metadata_database_documents(seed)
