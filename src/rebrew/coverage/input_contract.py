@@ -198,12 +198,16 @@ def verify_coverage_readset(root: Path, value: Any, required_paths: set[str]) ->
             raise CoverageInputError("absent coverage input exists")
         if not stat.S_ISREG(info.st_mode) or info.st_size != entry["size"]:
             raise CoverageInputError("coverage input size or type changed")
-        digest = hashlib.sha256()
-        with (root / name).open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1 << 20), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != entry["digest"]:
+        if _sha256_file(root / name) != entry["digest"]:
             raise CoverageInputError("coverage input digest changed")
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def rebrew_coverage_paths(root: Path, target: str) -> set[str]:
@@ -275,12 +279,13 @@ def plan_coverage_readset(root: Path, target: str) -> list[dict[str, Any]]:
             continue
         if not stat.S_ISREG(info.st_mode):
             raise CoverageInputError("coverage input is not a regular file")
-        digest = hashlib.sha256()
-        with (root / name).open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1 << 20), b""):
-                digest.update(chunk)
         result.append(
-            {"path": name, "present": True, "digest": digest.hexdigest(), "size": info.st_size}
+            {
+                "path": name,
+                "present": True,
+                "digest": _sha256_file(root / name),
+                "size": info.st_size,
+            }
         )
     return result
 

@@ -394,30 +394,33 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
                 or buckets.get("verified", 0) != byte_verified
             ):
                 raise ValueError(f"Inconsistent data accounting for {name}")
-            grown += bar(
-                y + 51 + grown,
-                "Initialized data bytes verified",
-                f"{byte_verified:,} / {byte_total:,} bytes",
-                byte_verified,
-                byte_total,
-                MAP_COLORS["EXACT"][0],
-            )
-            grown += bar(
-                y + 94 + grown,
-                "Verified records (incl. BSS/views)",
-                f"{verified:,} / {total:,} records",
-                verified,
-                total,
-                MAP_COLORS["RELOC"][0],
-            )
-            grown += bar(
-                y + 137 + grown,
-                "EXACT records at reference VA",
-                f"{exact:,} / {total:,} records",
-                exact,
-                total,
-                MAP_COLORS["ASSEMBLY"][0],
-            )
+            for offset, label, detail, count, denom, color in (
+                (
+                    51,
+                    "Initialized data bytes verified",
+                    f"{byte_verified:,} / {byte_total:,} bytes",
+                    byte_verified,
+                    byte_total,
+                    MAP_COLORS["EXACT"][0],
+                ),
+                (
+                    94,
+                    "Verified records (incl. BSS/views)",
+                    f"{verified:,} / {total:,} records",
+                    verified,
+                    total,
+                    MAP_COLORS["RELOC"][0],
+                ),
+                (
+                    137,
+                    "EXACT records at reference VA",
+                    f"{exact:,} / {total:,} records",
+                    exact,
+                    total,
+                    MAP_COLORS["ASSEMBLY"][0],
+                ),
+            ):
+                grown += bar(y + offset + grown, label, detail, count, denom, color)
             alt.append(
                 f"{displaced:,} displaced, {drift - displaced:,} other drift, {unchecked:,} unchecked records. "
                 f"Bytes: {buckets.get('drift', 0):,} drift, {buckets.get('unchecked', 0):,} unchecked, {buckets.get('untracked', 0):,} untracked."
@@ -441,34 +444,39 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             raise ValueError(f"Inconsistent function counts for {name}")
         accounted = target.get("accounted_text_bytes", 0)
         text_total = target.get("total_text_bytes", 0)
-        grown += bar(
-            y + 51 + grown,
-            "Code accounting",
-            f"{accounted:,} / {text_total:,} bytes",
-            accounted,
-            text_total,
-            MAP_COLORS["EXACT"][0],
-        )
-        grown += bar(
-            y + 94 + grown,
-            "C function matches",
-            f"{recovered:,} / {total:,} functions",
-            recovered,
-            total,
-            MAP_COLORS["RELOC"][0],
-        )
         image = target.get("file") or {}
         file_total = image.get("total_bytes", 0)
         file_matched = image.get("matched_bytes", 0)
-        detail = f"{file_matched:,} / {file_total:,} bytes" if file_total else "no image compared"
-        grown += bar(
-            y + 137 + grown,
-            "Raw file, original offsets",
-            detail,
-            file_matched,
-            file_total,
-            STATUS_HEX["NEAR_MATCHING"],
+        file_detail = (
+            f"{file_matched:,} / {file_total:,} bytes" if file_total else "no image compared"
         )
+        for offset, label, detail, count, denom, color in (
+            (
+                51,
+                "Code accounting",
+                f"{accounted:,} / {text_total:,} bytes",
+                accounted,
+                text_total,
+                MAP_COLORS["EXACT"][0],
+            ),
+            (
+                94,
+                "C function matches",
+                f"{recovered:,} / {total:,} functions",
+                recovered,
+                total,
+                MAP_COLORS["RELOC"][0],
+            ),
+            (
+                137,
+                "Raw file, original offsets",
+                file_detail,
+                file_matched,
+                file_total,
+                STATUS_HEX["NEAR_MATCHING"],
+            ),
+        ):
+            grown += bar(y + offset + grown, label, detail, count, denom, color)
         alt.append(
             f"{assembly:,} assembly matches, {total - matched:,} "
             f"function{'s' if total - matched != 1 else ''} still to match."

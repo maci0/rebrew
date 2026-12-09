@@ -322,43 +322,27 @@ def render_terminal(report: StatusReport) -> None:
             f"[{color}]{ticks(part, denominator)}[/{color}]",
         )
 
-    for status in STATUS_ORDER:
-        count = report.status_counts.get(status, 0)
-        if count == 0:
-            continue
-        part = report.status_bytes.get(status, 0) if byte_percentages else count
-        color = STATUS_COLORS.get(status, "white")
+    def add_status_row(label: str, count: int, color: str, byte_key: str) -> None:
+        size = report.status_bytes.get(byte_key, 0)
+        part = size if byte_percentages else count
         status_table.add_row(
-            f"[{color}]{status}[/{color}]",
+            f"[{color}]{label}[/{color}]",
             f"[{color}]{count}[/{color}]",
-            *([f"{report.status_bytes.get(status, 0):,}"] if show_bytes else []),
+            *([f"{size:,}"] if show_bytes else []),
             *ratio_cells(part, color=color),
         )
 
-    other_statuses = sorted(set(report.status_counts) - set(STATUS_ORDER))
-    for status in other_statuses:
-        count = report.status_counts[status]
-        if count == 0:
-            continue
-        part = report.status_bytes.get(status, 0) if byte_percentages else count
-        color = STATUS_COLORS.get(status, "red")
-        status_table.add_row(
-            f"[{color}]{escape(status)}[/{color}]",
-            f"[{color}]{count}[/{color}]",
-            *([f"{report.status_bytes.get(status, 0):,}"] if show_bytes else []),
-            *ratio_cells(part, color=color),
-        )
+    for status in STATUS_ORDER:
+        if count := report.status_counts.get(status, 0):
+            add_status_row(status, count, STATUS_COLORS.get(status, "white"), status)
+
+    for status in sorted(set(report.status_counts) - set(STATUS_ORDER)):
+        if count := report.status_counts[status]:
+            add_status_row(escape(status), count, STATUS_COLORS.get(status, "red"), status)
 
     # Functions without a source file: the rows then add up to the total.
-    no_source = report.total_functions - report.covered_functions
-    if no_source > 0:
-        part = report.status_bytes.get("NO_SOURCE", 0) if byte_percentages else no_source
-        status_table.add_row(
-            "[dim]NO_SOURCE[/dim]",
-            f"[dim]{no_source}[/dim]",
-            *([f"{report.status_bytes.get('NO_SOURCE', 0):,}"] if show_bytes else []),
-            *ratio_cells(part, color="dim"),
-        )
+    if (no_source := report.total_functions - report.covered_functions) > 0:
+        add_status_row("NO_SOURCE", no_source, "dim", "NO_SOURCE")
 
     if show_bytes:
         for label, count_text, size in (

@@ -58,6 +58,7 @@ LETTER_STATUSES = (
     ("STUB", "S", STATUS_COLORS["STUB"]),
 )
 
+_LETTER_STATUS_NAMES = frozenset(name for name, _letter, _color in LETTER_STATUSES)
 _DEFAULT_CODE_ACCOUNT_CAPTION = "Matched functions, identified libraries, and alignment padding."
 
 
@@ -71,10 +72,8 @@ def coverage_status_markup(status_counts: dict[str, int]) -> str:
         f"[{color}]{status_counts.get(name, 0)}{letter}[/{color}]"
         for name, letter, color in LETTER_STATUSES
     ]
-    known = {name for name, _letter, _color in LETTER_STATUSES}
     for name in sorted(status_counts):
-        count = status_counts[name]
-        if name not in known and count:
+        if name not in _LETTER_STATUS_NAMES and (count := status_counts[name]):
             color = STATUS_COLORS.get(name, "dim")
             parts.append(f"[{color}]{count} {name}[/{color}]")
     return " ".join(parts)
@@ -134,22 +133,27 @@ def render_stats_header(
         if reloc
         else ""
     )
+    core = "".join(
+        f"  [{color}]{label}: {val}[/{color}]"
+        for label, val, color in (
+            ("EXACT", exact, STATUS_COLORS["EXACT"]),
+            ("RELOC", reloc, STATUS_COLORS["RELOC"]),
+            ("PROVEN", proven, STATUS_COLORS["PROVEN"]),
+            ("NEAR_MATCHING", matching, STATUS_COLORS["NEAR_MATCHING"]),
+            ("STUB", stub, STATUS_COLORS["STUB"]),
+            ("DOCUMENTED", documented, "dim"),
+        )
+    )
     extra = "".join(
         f"  [{STATUS_COLORS.get(name, 'dim')}]{name}: {status_counts[name]}"
         f"[/{STATUS_COLORS.get(name, 'dim')}]"
         for name in sorted(status_counts)
-        if name not in {row[0] for row in LETTER_STATUSES} and status_counts[name]
+        if name not in _LETTER_STATUS_NAMES and status_counts[name]
     )
     target_console.print(
         f"  [bold]Coverage[/bold]: {covered} covered"
         f"  ({total_funcs} in Ghidra function list)"
-        f"  [{STATUS_COLORS['EXACT']}]EXACT: {exact}[/{STATUS_COLORS['EXACT']}]"
-        f"  [{STATUS_COLORS['RELOC']}]RELOC: {reloc}[/{STATUS_COLORS['RELOC']}]"
-        f"  [{STATUS_COLORS['PROVEN']}]PROVEN: {proven}[/{STATUS_COLORS['PROVEN']}]"
-        f"  [{STATUS_COLORS['NEAR_MATCHING']}]NEAR_MATCHING: {matching}[/{STATUS_COLORS['NEAR_MATCHING']}]"
-        f"  [{STATUS_COLORS['STUB']}]STUB: {stub}[/{STATUS_COLORS['STUB']}]"
-        f"  [dim]DOCUMENTED: {documented}[/dim]"
-        f"{extra}"
+        f"{core}{extra}"
         f"  → [bold]{exact + reloc}/{denominator}[/bold] functions byte-matched{toolchain}"
     )
 

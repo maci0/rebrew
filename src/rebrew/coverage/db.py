@@ -268,9 +268,7 @@ def dedupe_cell_rows(
     """Keep the last cell at each normalized start, in ascending start order."""
     if len(rows) < 2:
         return rows
-    by_start: dict[int, _CellRow] = {}
-    for row in rows:
-        by_start[row[2]] = row
+    by_start = {row[2]: row for row in rows}
     dropped = len(rows) - len(by_start)
     if dropped:
         log.warning(
@@ -439,18 +437,19 @@ def import_verify_rows(
                 keys_by_va[parse_int_literal(str(item.get("va", key)))] = key
             except TypeError, ValueError:
                 continue
-    check_similarity = similarity_checker(cfg)
-    for va, metadata_row in durable.items():
-        score = check_similarity(metadata_row)
-        cache_key = keys_by_va.get(va)
-        if cache_key is not None:
-            entries[cache_key] = {**entries[cache_key], "similarity": score}
-        elif score is not None:
-            entries[str(va)] = {
-                "va": va,
-                "similarity": score,
-                "measured_at": metadata_row["verification"].get("measured_at", now_iso),
-            }
+    if durable:
+        check_similarity = similarity_checker(cfg)
+        for va, metadata_row in durable.items():
+            score = check_similarity(metadata_row)
+            cache_key = keys_by_va.get(va)
+            if cache_key is not None:
+                entries[cache_key] = {**entries[cache_key], "similarity": score}
+            elif score is not None:
+                entries[str(va)] = {
+                    "va": va,
+                    "similarity": score,
+                    "measured_at": metadata_row["verification"].get("measured_at", now_iso),
+                }
 
     # verified_at is the cache file's mtime (last update).
     verified_at = now_iso

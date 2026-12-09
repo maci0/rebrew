@@ -50,11 +50,13 @@ lazy from rebrew.metadata.functions import canonical_status
 lazy from rebrew.utils import (
     BARE_TOML_KEY_CHARS,
     atomic_write_text,
-    clip_span,
     file_lock,
     floor_pct,
     load_tomllib,
     toml_safe,
+)
+lazy from rebrew.utils import (
+    clip_span as clip_span,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
@@ -227,12 +229,12 @@ def _value(value: Any) -> str:
         return str(value)
     if value is None:
         return '""'
-    if value_type is bool or isinstance(value, bool):
+    if isinstance(value, bool):
         # Before the int branch: bool is an int subclass.
         return "true" if value else "false"
     if isinstance(value, int):
         return str(value)
-    if value_type is float or isinstance(value, float):
+    if isinstance(value, float):
         # A Python float repr is always a valid TOML float, specials included.
         return repr(value)
     if isinstance(value, str):
@@ -240,8 +242,7 @@ def _value(value: Any) -> str:
     if isinstance(value, list | tuple):
         return "[" + ", ".join(_value(item) for item in value) + "]"
     if isinstance(value, dict):
-        body = ", ".join(f"{_key(str(k))} = {_value(v)}" for k, v in value.items())
-        return "{" + body + "}"
+        return "{" + ", ".join(f"{_key(str(k))} = {_value(v)}" for k, v in value.items()) + "}"
     raise TypeError(f"coverage_toml: no TOML encoding for {value_type.__name__}")
 
 
@@ -252,12 +253,10 @@ def _kv(key: str, value: Any) -> str:
 
 def _kv_block(key: str, rows: Sequence[Any]) -> list[str]:
     """Render a bulk table: one array of inline tables, one row per line."""
+    k = _key(key)
     if not rows:
-        return [f"{_key(key)} = []"]
-    lines = [f"{_key(key)} = ["]
-    lines.extend(f"{_ROW_INDENT}{_value(row)}," for row in rows)
-    lines.append("]")
-    return lines
+        return [f"{k} = []"]
+    return [f"{k} = [", *(f"{_ROW_INDENT}{_value(row)}," for row in rows), "]"]
 
 
 def _rows_from(columns: tuple[str, ...], row: tuple[Any, ...]) -> dict[str, Any]:
@@ -289,6 +288,16 @@ def _opt_nonneg_int(value: Any, *, absent: int | None) -> int | None:
     return max(0, value)
 
 
+def _parse_row_va(va: Any, row: Any, fallback_key: str) -> int | None:
+    if not isinstance(row, dict):
+        return None
+    # -1 marks "unparseable": VA 0 is real on 16-bit targets.
+    va_int = parse_int(va, -1)
+    if va_int < 0:
+        va_int = parse_int(row.get(fallback_key), -1)
+    return va_int if va_int >= 0 else None
+
+
 def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]]:
     """Build the ``functions`` rows, skipping rows with no parseable VA.
 
@@ -297,22 +306,10 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
     rows: list[tuple[Any, ...]] = []
     bad_va = 0
     for va, fn in data.get("functions", {}).items():
-        if not isinstance(fn, dict):
+        va_int = _parse_row_va(va, fn, "vaStart")
+        if va_int is None:
             bad_va += 1
             continue
-        # -1 marks "unparseable": VA 0 is real on 16-bit targets.
-        va_int = parse_int(va, -1)
-        if va_int < 0:
-            va_int = parse_int(fn.get("vaStart"), -1)
-        if va_int < 0:
-            bad_va += 1
-            continue
-
-        va_start_text = str(fn.get("vaStart") or f"0x{va_int:08x}")
-        fn_size = _opt_nonneg_int(fn.get("size"), absent=None)
-        file_off = _opt_nonneg_int(fn.get("fileOffset"), absent=None)
-        text_off = _opt_nonneg_int(fn.get("textOffset"), absent=None)
-        blocker_delta = _opt_nonneg_int(fn.get("blockerDelta"), absent=None)
         fn_marker = str(fn.get("markerType") or "FUNCTION")
         if fn_marker not in SYMBOL_KINDS:
             fn_marker = "FUNCTION"
@@ -324,9 +321,9 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
                 target_name,
                 va_int,
                 str(fn.get("name") or ""),
-                va_start_text,
-                fn_size,
-                file_off,
+                str(fn.get("vaStart") or f"0x{va_int:08x}"),
+                _opt_nonneg_int(fn.get("size"), absent=None),
+                _opt_nonneg_int(fn.get("fileOffset"), absent=None),
                 fn_status,
                 str(fn.get("module") or fn.get("origin") or ""),
                 fn.get("cflags"),
@@ -340,9 +337,9 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
                 toml_safe(fn.get("files", [])),
                 toml_safe(fn.get("detected_by", [])),
                 toml_safe(fn.get("size_by_tool", {})),
-                text_off,
+                _opt_nonneg_int(fn.get("textOffset"), absent=None),
                 fn.get("blocker", ""),
-                blocker_delta,
+                _opt_nonneg_int(fn.get("blockerDelta"), absent=None),
                 fn.get("size_reason", ""),
                 clamp_unit_interval(fn.get("similarity")),
                 str(fn.get("updated_by") or ""),
@@ -365,17 +362,10 @@ def _global_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]
     rows: list[tuple[Any, ...]] = []
     bad_va = 0
     for va, g in data.get("globals", {}).items():
-        if not isinstance(g, dict):
+        va_int = _parse_row_va(va, g, "va")
+        if va_int is None:
             bad_va += 1
             continue
-        # -1, not 0: 16-bit targets place data at segment 0.
-        va_int = parse_int(va, -1)
-        if va_int < 0:
-            va_int = parse_int(g.get("va"), -1)
-        if va_int < 0:
-            bad_va += 1
-            continue
-        g_size = _opt_nonneg_int(g.get("size"), absent=_GLOBAL_DEFAULT_SIZE)
         g_status = str(g.get("status") or "").strip().upper()
         if g_status not in GLOBAL_DB_STATUSES:
             g_status = ""
@@ -387,7 +377,7 @@ def _global_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]
                 str(g.get("decl") or ""),
                 toml_safe(g.get("files", [])),
                 str(g.get("module") or g.get("origin") or ""),
-                g_size,
+                _opt_nonneg_int(g.get("size"), absent=_GLOBAL_DEFAULT_SIZE),
                 g_status,
                 toml_safe(g.get("owners", [])),
                 toml_safe(g.get("referenced_in", [])),
@@ -1082,21 +1072,13 @@ def _text(value: Any) -> str:
 
 
 def _int(value: Any, default: int) -> int:
-    """An integer column, *default* when it is missing or not an int.
-
-    ``bool`` is excluded before ``int``: ``True`` is an int subclass and would
-    land as 1.
-    """
-    if isinstance(value, bool) or not isinstance(value, int):
-        return default
-    return value
+    """An integer column, *default* when missing or not an int (excluding ``bool``)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else default
 
 
 def _opt_int(value: Any) -> int | None:
     """An optional integer column: absent (``""``) and wrong-typed both read None."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _opt_float(value: Any) -> float | None:
@@ -1227,7 +1209,8 @@ def _derive_function_stats(
     it). Derived, not stored; count maps are sorted for determinism.
     """
     rows = [f for f in functions if f.markerType in FUNCTION_KINDS]
-    starts = sorted(f.va for f in rows)
+    starts = sorted({f.va for f in rows})
+    next_start = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
     by_status: dict[str, int] = {}
     by_module_counts: dict[str, int] = {}
     covered_bytes = 0
@@ -1240,8 +1223,11 @@ def _derive_function_stats(
         by_module_counts[module] = by_module_counts.get(module, 0) + 1
         if fn.size is None:
             continue
-        # Clamp a negative SIZE (as the writer does) before clip_span.
-        size = clip_span(starts, fn.va, max(fn.size, 0))
+        # Clamp a negative SIZE (as the writer does) before clipping at next start.
+        size = max(0, fn.size)
+        nxt = next_start.get(fn.va)
+        if nxt is not None and fn.va + size > nxt:
+            size = nxt - fn.va
         covered_bytes += size
         # LIBRARY rows count as matched whatever their STATUS, as in status's code account.
         if status in MATCHED_STATUSES or fn.markerType == "LIBRARY":

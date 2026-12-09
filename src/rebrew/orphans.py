@@ -230,10 +230,11 @@ def support_orphans(cfg: Any) -> list[dict[str, str]]:
 
     root = Path(cfg.metadata_dir).resolve()
     module = target_module(cfg)
+    module_key = preset_module_key(module) if module else ""
     return [
         {"file": record.file, "module": record.module, "purpose": record.purpose}
         for record in load_source_files(cfg.metadata_dir)
-        if (not module or preset_module_key(record.module) == preset_module_key(module))
+        if (not module_key or preset_module_key(record.module) == module_key)
         and not (root / record.file).is_file()
     ]
 
@@ -262,10 +263,11 @@ def split_prunable(
             "without it every unreversed function's metadata row looks orphaned. "
             "Write it with rebrew intake, or point the target's inventory_file at it."
         )
-    orphans = orphan_dicts(cfg, fn_orphans, data_orphans)
     # Historical transitions survive source retirement; explicit drop is the
     # operation for intentionally discarding that evidence.
-    orphans = [row for row in orphans if not row.get("history_count")]
+    orphans = [
+        row for row in orphan_dicts(cfg, fn_orphans, data_orphans) if not row.get("history_count")
+    ]
     if include_matched:
         return orphans
     return [
@@ -291,23 +293,20 @@ def orphan_dicts(
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
-    fn_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
-    data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+    fn_entries = load_metadata(cfg.metadata_dir, deepcopy=False) if fn_orphans else {}
+    data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False) if data_orphans else {}
     dicts = []
     for module, va, store in fn_orphans + data_orphans:
-        entries = data_entries if store == "rebrew-data.toml" else fn_entries
-        status = str(entries.get((module, va), {}).get("status") or "")
+        entry = (data_entries if store == "rebrew-data.toml" else fn_entries).get((module, va), {})
         row: dict[str, Any] = {
             "module": module,
             "va": f"0x{va:x}",
             "store": store,
-            "status": status,
+            "status": str(entry.get("status") or ""),
         }
-        history = entries.get((module, va), {}).get("status_history", []) + entries.get(
-            (module, va), {}
-        ).get("binding_history", [])
-        if history:
-            row["history_count"] = len(history)
+        history_count = len(entry.get("status_history", ())) + len(entry.get("binding_history", ()))
+        if history_count:
+            row["history_count"] = history_count
         dicts.append(row)
     return dicts
 
@@ -356,24 +355,35 @@ def manage_orphans(
     held_count = total - len(doomed)
     doomed_keys = {(o["module"], o["va"]) for o in doomed}
     doomed_dicts = [o for o in orphans if (o["module"], o["va"]) in doomed_keys]
-    if dry_run:
+
+    def _emit_prune(pruned_count: int, pruned_support_count: int) -> None:
         if json_output:
-            json_print(
-                {
-                    "orphans": doomed_dicts,
-                    "support_files": support,
-                    "pruned": 0,
-                    "pruned_support_files": 0,
-                    "dry_run": True,
-                    "held_back": held_count,
-                }
+            payload: dict[str, Any] = {
+                "orphans": doomed_dicts,
+                "support_files": support,
+                "pruned": pruned_count,
+                "pruned_support_files": pruned_support_count,
+                "held_back": held_count,
+            }
+            if dry_run:
+                payload["dry_run"] = True
+            json_print(payload)
+        elif dry_run:
+            suffix = (
+                f" ({held_count} earned held back)" if held_count and not include_matched else ""
             )
-            return
-        console.print(
-            f"\n[yellow]Dry run:[/yellow] {len(doomed)} orphaned block(s) and "
-            f"{len(support)} support file purpose(s) would be deleted"
-            + (f" ({held_count} earned held back)" if held_count and not include_matched else "")
-        )
+            console.print(
+                f"\n[yellow]Dry run:[/yellow] {len(doomed)} orphaned block(s) and "
+                f"{len(support)} support file purpose(s) would be deleted{suffix}"
+            )
+        else:
+            console.print(
+                f"\n[green]Pruned:[/green] deleted {pruned_count} orphaned block(s) and "
+                f"{pruned_support_count} support file purpose(s)"
+            )
+
+    if dry_run:
+        _emit_prune(0, 0)
         return
     if held_count and not include_matched and not json_output:
         console.print(
@@ -401,21 +411,7 @@ def manage_orphans(
     pruned_support = remove_source_files(
         Path(cfg.metadata_dir), [(s["file"], s["module"]) for s in support]
     )
-    if json_output:
-        json_print(
-            {
-                "orphans": doomed_dicts,
-                "support_files": support,
-                "pruned": pruned,
-                "pruned_support_files": pruned_support,
-                "held_back": held_count,
-            }
-        )
-        return
-    console.print(
-        f"\n[green]Pruned:[/green] deleted {pruned} orphaned block(s) and "
-        f"{pruned_support} support file purpose(s)"
-    )
+    _emit_prune(pruned, pruned_support)
 
 
 @app.command(
@@ -503,6 +499,23 @@ def drop(
 
     fn_hit = bool(get_entry(cfg.metadata_dir, va_int, module))
     data_hit = bool(get_data_entry(cfg.metadata_dir, va_int, module))
+
+    def _emit_drop(
+        stores_str: str, dropped_val: int | bool, msg: str, *, include_dry_run: bool = False
+    ) -> None:
+        if json_output:
+            payload: dict[str, Any] = {
+                "module": module,
+                "va": f"0x{va_int:x}",
+                "stores": stores_str,
+                "dropped": dropped_val,
+            }
+            if include_dry_run:
+                payload["dry_run"] = True
+            json_print(payload)
+        else:
+            console.print(msg)
+
     if not fn_hit and not data_hit:
         # A retry succeeds with ``dropped: 0`` only when a snapshot proves the
         # block was stored; a mistyped VA must not report success.
@@ -511,42 +524,28 @@ def drop(
                 f"No metadata block for {module} 0x{va_int:x} — nothing to drop",
                 json_mode=json_output,
             )
-        if json_output:
-            json_print({"module": module, "va": f"0x{va_int:x}", "stores": "", "dropped": 0})
-        else:
-            console.print(
-                f"[dim]Already dropped:[/dim] {module} 0x{va_int:x} block (nothing to drop)"
-            )
+        _emit_drop(
+            "", 0, f"[dim]Already dropped:[/dim] {module} 0x{va_int:x} block (nothing to drop)"
+        )
         return
     stores = "/".join(
         s for s, hit in (("rebrew-functions.toml", fn_hit), ("rebrew-data.toml", data_hit)) if hit
     )
     if dry_run:
-        if json_output:
-            json_print(
-                {
-                    "module": module,
-                    "va": f"0x{va_int:x}",
-                    "stores": stores,
-                    "dropped": False,
-                    "dry_run": True,
-                }
-            )
-        else:
-            console.print(f"  [dim]Would drop[/dim] {module} 0x{va_int:x} block ({stores})")
+        _emit_drop(
+            stores,
+            False,
+            f"  [dim]Would drop[/dim] {module} 0x{va_int:x} block ({stores})",
+            include_dry_run=True,
+        )
         return
     # Snapshot before deleting, mirroring prune: a mistaken drop must be
     # recoverable (SQLite rows exist nowhere else without the snapshot).
     snapshot_prune_targets(cfg, ["rebrew-functions.toml", "rebrew-data.toml"])
-    dropped = 0
-    if fn_hit:
-        dropped += delete_entries_batch(cfg.metadata_dir, [(module, va_int)])
-    if data_hit:
-        dropped += delete_data_entries_batch(cfg.metadata_dir, [(module, va_int)])
-    if json_output:
-        json_print({"module": module, "va": f"0x{va_int:x}", "stores": stores, "dropped": dropped})
-    else:
-        console.print(f"[green]Dropped:[/green] {module} 0x{va_int:x} block ({stores})")
+    dropped = (delete_entries_batch(cfg.metadata_dir, [(module, va_int)]) if fn_hit else 0) + (
+        delete_data_entries_batch(cfg.metadata_dir, [(module, va_int)]) if data_hit else 0
+    )
+    _emit_drop(stores, dropped, f"[green]Dropped:[/green] {module} 0x{va_int:x} block ({stores})")
 
 
 def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> None:
@@ -576,13 +575,10 @@ def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> N
             json_print(
                 {"file": stored, "module": module, "purpose": "", "dropped": 0, "dry_run": dry_run}
             )
-        elif dry_run:
-            console.print(
-                f"  [dim]Already dropped:[/dim] support file {stored} ({module}, nothing to drop)"
-            )
         else:
+            lead = "  " if dry_run else ""
             console.print(
-                f"[dim]Already dropped:[/dim] support file {stored} ({module}, nothing to drop)"
+                f"{lead}[dim]Already dropped:[/dim] support file {stored} ({module}, nothing to drop)"
             )
         return
     if not dry_run:
@@ -592,19 +588,19 @@ def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> N
         if dry_run
         else remove_source_files(Path(cfg.metadata_dir), [(record.file, record.module)])
     )
-    result = {
-        "file": record.file,
-        "module": record.module,
-        "purpose": record.purpose,
-        "dropped": dropped,
-        "dry_run": dry_run,
-    }
     if json_output:
-        json_print(result)
-    elif dry_run:
-        console.print(f"  [dim]Would drop[/dim] support file {record.file} ({record.module})")
+        json_print(
+            {
+                "file": record.file,
+                "module": record.module,
+                "purpose": record.purpose,
+                "dropped": dropped,
+                "dry_run": dry_run,
+            }
+        )
     else:
-        console.print(f"[green]Dropped:[/green] support file {record.file} ({record.module})")
+        verb = "  [dim]Would drop[/dim]" if dry_run else "[green]Dropped:[/green]"
+        console.print(f"{verb} support file {record.file} ({record.module})")
 
 
 def main_entry() -> None:
