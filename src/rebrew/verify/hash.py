@@ -148,7 +148,9 @@ def entry_fingerprint(cfg: ProjectConfig, entry: Any) -> EntryFingerprint | None
         cflags=cflags,
         defines=defines_fingerprint(getattr(cfg, "defines", None)),
         size=getattr(entry, "size", 0) or 0,
-        headers_fp=entry_headers_fp(cfg, filepath, cflags, source_bytes=source_bytes),
+        headers_fp=entry_headers_fp(
+            cfg, filepath, cflags, source_bytes=source_bytes, toolchain=toolchain
+        ),
         source_hash=source_digest,
         mtime_ns=st.st_mtime_ns,
         path=str(filepath),
@@ -846,6 +848,7 @@ def entry_headers_fp(
     cflags_str: str,
     *,
     source_bytes: bytes | None = None,
+    toolchain: str | None = None,
 ) -> str:
     """Fingerprint the headers a verification entry depends on.
 
@@ -855,12 +858,14 @@ def entry_headers_fp(
     read, which marks the entry stale.
 
     Pass *source_bytes* to reuse a source body the caller already read.
-    A Delphi entry depends on its whole program, so it fingerprints every
-    staged program input instead.
+    *toolchain* is the entry's resolved override (``None`` for the project
+    profile), the same one :func:`rebrew.compiler.compile.compile_and_compare`
+    decides by. A Delphi entry depends on its whole program, so it
+    fingerprints every staged program input instead.
     """
     from rebrew.compiler.delphi_compare import is_delphi, program_inputs_digest
 
-    if is_delphi(cfg):
+    if is_delphi(cfg, toolchain):
         return program_inputs_digest(filepath)
     from rebrew.compiler.cache import (
         forced_include_fingerprint,
@@ -950,7 +955,7 @@ def comparison_inputs(
             "source_hash": source_hash(Path(source)),
             "reference_hash": hashlib.sha256(reference).hexdigest(),
             "reference_size": str(len(reference)),
-            "headers_hash": entry_headers_fp(cfg, Path(source), cflags),
+            "headers_hash": entry_headers_fp(cfg, Path(source), cflags, toolchain=toolchain),
             "compiler_hash": compiler_config_hash(cfg),
             "toolchain": toolchain or DEFAULT_TOOLCHAIN,
             "cflags": cflags,
@@ -978,10 +983,13 @@ def _compiler_inputs_current(cfg: Any, inputs: dict[str, str]) -> bool:
 
 
 def _source_inputs_current(cfg: Any, source: Path, inputs: dict[str, str]) -> bool:
+    stored = inputs.get("toolchain")
+    toolchain = None if stored == DEFAULT_TOOLCHAIN else stored
     try:
         return (
             source_hash(source) == inputs["source_hash"]
-            and entry_headers_fp(cfg, source, inputs["cflags"]) == inputs["headers_hash"]
+            and entry_headers_fp(cfg, source, inputs["cflags"], toolchain=toolchain)
+            == inputs["headers_hash"]
         )
     except OSError, AttributeError, TypeError, ValueError:
         return False
@@ -1040,10 +1048,10 @@ class _SimilarityChecker:
         # library-override fingerprint per row; within one batch scan the
         # same tuple resolves identically, so answer it here.
         self._overrides: dict[tuple[str, str, str, str], tuple[str | None, str]] = {}
-        # (source_str, cflags) -> entry_headers_fp. Multi-function TUs share the
+        # (source_str, cflags, toolchain) -> entry_headers_fp. Multi-function TUs share the
         # pinned source bytes from self._bodies and the same cflags, so computing
         # the header closure once per (source, cflags) avoids redundant scans.
-        self._headers_fp: dict[tuple[str, str], str] = {}
+        self._headers_fp: dict[tuple[str, str, str | None], str] = {}
 
     def __enter__(self) -> Self:
         from rebrew.compiler.overrides import batch_override_scope
@@ -1143,11 +1151,13 @@ class _SimilarityChecker:
         data, digest = body
         if digest != evidence["source_hash"]:
             return None
-        headers_key = (str(source), evidence["cflags"])
+        headers_key = (str(source), evidence["cflags"], toolchain)
         with self._lock:
             headers_fp = self._headers_fp.get(headers_key)
             if headers_fp is None:
-                headers_fp = entry_headers_fp(cfg, source, evidence["cflags"], source_bytes=data)
+                headers_fp = entry_headers_fp(
+                    cfg, source, evidence["cflags"], source_bytes=data, toolchain=toolchain
+                )
                 self._headers_fp[headers_key] = headers_fp
         return float(value) if headers_fp == evidence["headers_hash"] else None
 

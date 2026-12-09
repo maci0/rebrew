@@ -11,7 +11,7 @@ lazy import pytest
 from rebrew.compiler.compile import compile_and_compare, precompile_batch
 from rebrew.compiler.delphi_compare import compare_ne_function, program_inputs_digest
 from rebrew.compiler.toolchain import RunResult, ToolchainError
-from rebrew.verify.hash import entry_headers_fp
+from rebrew.verify.hash import entry_fingerprint, entry_headers_fp
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -242,6 +242,24 @@ class TestInputFingerprint:
         assert before == program_inputs_digest(unit) != ""
         other.write_text("unit Unit2; interface procedure P; implementation end.")
         assert entry_headers_fp(cast("ProjectConfig", cfg), unit, "") != before
+
+    def test_a_function_overridden_to_delphi_fingerprints_its_program(
+        self, tmp_path: Path
+    ) -> None:
+        cfg, unit = _project(tmp_path, _ne())
+        cfg.compiler_profile = "msvc-1.52"
+        other = unit.parent / "UNIT2.PAS"
+        other.write_text("unit Unit2; interface implementation end.")
+        entry = SimpleNamespace(
+            filepath="UNIT1.PAS", toolchain="delphi-1.0", cflags="", module="GAME", size=10
+        )
+        before = entry_fingerprint(cast("ProjectConfig", cfg), entry)
+        assert before is not None
+        assert before.headers_fp == program_inputs_digest(unit) != ""
+        other.write_text("unit Unit2; interface procedure P; implementation end.")
+        after = entry_fingerprint(cast("ProjectConfig", cfg), entry)
+        assert after is not None
+        assert after.headers_fp != before.headers_fp
 
     def test_unreadable_program_marks_the_entry_stale(self, tmp_path: Path) -> None:
         cfg, unit = _project(tmp_path, _ne())
