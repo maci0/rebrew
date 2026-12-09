@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [6.126.0] - 2026-12-09
+
+- **Changed:** sped up `rebrew build cmake-flags --dry-run` to sub-second (946.9ms on `guild-rebrew`, 1.34x faster) via direct slim metadata indexing and `str`-keyed caches, `source/discovery.py:scan_files` by 3.60x (`46.8ms -> 13.0ms`), and `source/selection.py:collect_target_sources` by 1.40x (-119ms).
+- **Changed:** sped up `rebrew data status --json` by 1.65x (`768.3ms -> 465.8ms`, -154 eager module imports) and fixed secretly-eager `lazy` imports across 9 modules (`verify/checkpoint.py` 3.76x faster, -104 modules).
+- **Changed:** added per-call realpath/dir caching in `compiler/cache.py` (-33.6% `lstat`, -27.1% `stat`, -11.5% cold CPU) and `slots=True` on `VerifyCache`/`VerifyCacheEntry`; deduplicated parent `resolved_path` (-5,537 `lstat`s) and deferred `historical_source_paths` in `lint/`.
+- **Changed:** removed 72 net lines across `formats/`, `binary/`, `binsync/`, `metadata/`, `compare/`, `matching/`, `c_syntax/`, and `data/`, and sped up `test_perf10_analysis.py::test_json_document` by 44x (`2.64s -> 0.06s`).
+
 ## [6.125.0] - 2026-12-09
 
 - **Changed:** parallelized large `rebrew lint` batches via `ThreadPoolExecutor` (scales up to 8 cores, 1.52x faster on 2 cores with deterministic diagnostic replay and byte-identical output) and added O(1) substring fast-paths in `c_syntax/parser.py`.
