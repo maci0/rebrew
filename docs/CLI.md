@@ -3045,7 +3045,8 @@ preserved, ordinals as `dll.ord<N>`), the `export_hash` (SHA-256 over the
 sorted, lowercased `<ordinal>:<name>` lines of the PE export table, or over
 the empty string when the image has no exports), the `rich_header_hash`
 (MD5 over the canonical MSVC Rich-header bytes), `section_entropies`
-(per-section Shannon entropy over the raw bytes), and `tlsh` / `ssdeep`
+(per-section Shannon entropy over the raw bytes, `null` when LIEF reports a
+value that is non-finite or outside 0 to 8), and `tlsh` / `ssdeep`
 when their optional backend is installed (PyPI `tlsh` and `ppdeep`; no
 rebrew group or extra requires them, so add them with
 `uv pip install 'tlsh>=4.0,<5' 'ppdeep>=3.5,<4'`). An underivable field is

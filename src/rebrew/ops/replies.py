@@ -853,7 +853,7 @@ class SectionEntropy(TypedDict):
     va: int
     vsize: int
     raw_size: int
-    entropy: float
+    entropy: float | None
 
 
 class FingerprintReply(TypedDict):

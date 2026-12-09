@@ -7405,7 +7405,14 @@
               "additionalProperties": false,
               "properties": {
                 "entropy": {
-                  "type": "number"
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "name": {
                   "type": "string"

@@ -2190,6 +2190,34 @@ class TestScanOps:
         config, _project = world
         assert _call(config, op, _binary_file())[field] == expected
 
+    def test_fingerprint_answers_an_unmeasured_entropy_as_null(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.binary import fingerprints
+        from rebrew.config import STRICT_REPLIES_ENV
+
+        real = fingerprints._section_entropies_from_pe
+
+        def nan_entropy(pe: Any) -> list[dict[str, object]]:
+            # LIEF's value for each section, as a NaN reading.
+            sections = [
+                SimpleNamespace(
+                    entropy=float("nan"),
+                    name=section.name,
+                    virtual_address=section.virtual_address,
+                    virtual_size=section.virtual_size,
+                    sizeof_raw_data=section.sizeof_raw_data,
+                )
+                for section in pe.sections
+            ]
+            return real(SimpleNamespace(optional_header=pe.optional_header, sections=sections))
+
+        monkeypatch.setattr(fingerprints, "_section_entropies_from_pe", nan_entropy)
+        monkeypatch.setenv(STRICT_REPLIES_ENV, "1")
+        config, _project = world
+        reply = _call(config, "rebrew.fingerprint", _binary_file())
+        assert [section["entropy"] for section in reply["section_entropies"]] == [None]
+
     def test_imports(self, world: tuple[WorkerConfig, Path]) -> None:
         config, _project = world
         reply = _call(config, "rebrew.imports", _binary_file())
