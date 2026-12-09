@@ -1147,12 +1147,14 @@ def main(
     # 16-bit NE compare walks per-function objects (OMF via omf16).  That
     # needs a profile registered with bits=16 whose object extension is
     # .obj/.o (MSVC 1.x, Borland 2.0/3.1, Watcom wcc, or a plugin that
-    # declares the same).  Delphi 1.0 is bits=16 but emits a linked NE
-    # (.exe), so it is not this loop.  A 32/64-bit profile short-circuits
-    # too, avoiding guaranteed compile failures for the whole target.
+    # declares the same).  Delphi 1.0 links a whole NE instead, and each
+    # function compares the same span of that build (compiler.delphi_compare).
+    # A 32/64-bit profile short-circuits, avoiding guaranteed compile
+    # failures for the whole target.
     from rebrew.formats.binary_loader import is_ne
 
     if check_functions and getattr(cfg, "target_binary", None) and is_ne(cfg.target_binary):
+        from rebrew.compiler.delphi_compare import is_delphi
         from rebrew.compiler.toolchain import TOOLCHAINS
         from rebrew.toolchain_detect import bitness16_profiles
 
@@ -1161,7 +1163,9 @@ def main(
         object_profiles = tuple(
             name for name in bitness16_profiles() if TOOLCHAINS[name].obj_ext in {".obj", ".o"}
         )
-        emits_object = spec is not None and spec.bits == 16 and spec.obj_ext in {".obj", ".o"}
+        emits_object = is_delphi(cfg) or (
+            spec is not None and spec.bits == 16 and spec.obj_ext in {".obj", ".o"}
+        )
         if not emits_object:
             known = ", ".join(object_profiles) or "msvc-1.52"
             if spec is not None and spec.bits == 16:

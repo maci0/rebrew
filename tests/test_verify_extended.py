@@ -1250,12 +1250,13 @@ class TestVerifyCli:
             "borland-3.1",
             "borland-2.0",
             "watcom-2.0-win16",
+            "delphi-1.0",
         ],
     )
     def test_ne_target_with_bits16_profile_runs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str
     ) -> None:
-        """A bits=16 object profile must NOT short-circuit a 16-bit NE target.
+        """A bits=16 object profile, or Delphi 1.0, must NOT short-circuit a 16-bit NE target.
 
         The gate used to name only msvc-1.52, so msvc-1.0/1.5, Borland, and
         Watcom never reached compile_and_compare. The compile stage is
@@ -1288,27 +1289,6 @@ class TestVerifyCli:
         assert "future work" not in result.output
         assert "skipped" not in result.output
         assert reached, result.output
-
-    def test_ne_target_with_delphi_skips(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """delphi-1.0 is bits=16 but emits a linked NE, not a comparable object."""
-        from rebrew.verify.cli import app
-
-        ne = tmp_path / "game.ne"
-        data = bytearray(0x140)
-        data[0:2] = b"MZ"
-        data[0x3C:0x40] = (0x100).to_bytes(4, "little")
-        data[0x100:0x102] = b"NE"
-        ne.write_bytes(bytes(data))
-        cfg = _cfg(tmp_path, target_binary=ne, compiler_profile="delphi-1.0")
-        monkeypatch.setattr("rebrew.verify.cli.require_config", lambda **kw: cfg)
-        result = CliRunner().invoke(app, ["--json"])
-        assert result.exit_code == 2
-        payload = cli_payload(result)
-        assert payload.get("skipped") is True
-        assert ".exe" in payload["reason"]
-        assert "delphi-1.0" in payload["reason"]
 
     def test_failed_exits_mismatch(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.verify.cli import app

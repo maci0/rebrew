@@ -487,11 +487,19 @@ target's `raw_link` set to the built executable, `rebrew status` shows the same
 content overlap beside its same-offset score, using the target's
 `content_window`.
 
-DCC emits a linked `.exe`, not a per-function object, so this profile does not
-participate in `rebrew verify`'s C function compile/compare loop. That loop needs
-a 16-bit profile emitting `.obj` or `.o`, such as `msvc-1.52`. Intake documents
-Delphi application functions as blockers; whole-program Pascal reconstruction
-uses the build and NE comparison commands above.
+DCC emits a linked `.exe`, not a per-function object. `rebrew verify` and
+`rebrew test` therefore build the program a function's unit belongs to (the one
+`.dpr` beside it) with the configured flags, once per verify batch, and compare
+the function's bytes in the target with the same NE segment and offset of that
+build. Identical bytes are EXACT. Bytes equal outside the locations either NE
+fixes up are RELOC: the loader overwrites those bytes, and a packaged target can
+spell a fixup differently from DCC (a far pointer becomes a stored offset plus a
+selector fixup). Fixup targets are not compared. A function whose position moved
+in the build is a mismatch, not a search. Every staged program input (the `.dpr`
+and its `.pas`, `.inc`, `.dfm`, `.res` and `.dcu` siblings) is part of each
+function's verification fingerprint, since any unit can move another's bytes.
+`--units` and `--cfg` of `rebrew build delphi` have no verify equivalent; verify
+uses the image's library.
 
 `rebrew.compiler.delphi16.compile_ne` exposes the build to Python callers. See
 `recompile-toolchains/delphi/1.0-win16/source/README.md` for the source recipe
@@ -1323,9 +1331,9 @@ intelligence dossier (format, toolchain family, imports, strings),
 `rebrew binary asm show <va>` for disassembly.  For byte matching, set `compiler.profile`
 to a `bits = 16` profile that emits a per-function object (for this MSVC
 16-bit line, `msvc-1.52`, `msvc-1.5`, or `msvc-1.0`; also `borland-2.0`,
-`borland-3.1`, `watcom-2.0-win16`).  `rebrew verify` then runs the full
-compile/compare loop.  A 32-bit profile, or `delphi-1.0` (linked NE, not an
-object), short-circuits with a notice and exits 2. In the recorded SkiFree
+`borland-3.1`, `watcom-2.0-win16`), or `delphi-1.0` for a Pascal program.
+`rebrew verify` then runs the full compile/compare loop.  A 32-bit profile
+short-circuits with a notice and exits 2. In the recorded SkiFree
 run, the `msvc-1.52` image compiled all 137 functions with zero `COMPILE_ERROR`
 results.
 

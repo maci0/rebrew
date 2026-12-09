@@ -160,6 +160,8 @@ lazy from rebrew.compiler.cache import (
     get_project_cache,
 )
 lazy from rebrew.compiler.context import CONTEXT_UNIT_NAME, CompileContext
+lazy from rebrew.compiler.delphi16 import Delphi16Error
+lazy from rebrew.compiler.delphi_compare import build_program, compare_ne_function, is_delphi
 lazy from rebrew.compiler.headless import XVFB_RUN_SERVER_ARGS, ensure_xvfb_session
 lazy from rebrew.compiler.msvc_env import (
     msvc_env_from_config,
@@ -2978,6 +2980,47 @@ def _register_batch_obj_atexit() -> None:
             _BATCH_ATEXIT_REGISTERED = True
 
 
+def _precompile_delphi(cfg: ProjectConfig, entries: list[Any]) -> dict[int, str]:
+    """Build each Delphi program once and hand its NE to every entry whose unit it contains.
+
+    A failed build leaves its entries absent, so the per-entry path reports the compile error.
+    """
+    from rebrew.compiler.delphi_compare import program_source
+    from rebrew.compiler.overrides import resolve_compile_overrides
+
+    log = logging.getLogger(__name__)
+    builds: dict[tuple[Path, str], str | None] = {}
+    out: dict[int, str] = {}
+    roots = source_roots(cfg)
+    for e in entries:
+        cfile = contained_path(roots, e.filepath)
+        if cfile is None or not cfile.is_file():
+            continue
+        toolchain, cflags = resolve_compile_overrides(
+            cfg,
+            cfile.parent,
+            getattr(e, "toolchain", ""),
+            getattr(e, "cflags", ""),
+            getattr(e, "module", ""),
+        )
+        if not is_delphi(cfg, toolchain):
+            continue
+        try:
+            key = (program_source(cfile), cflags)
+            if key not in builds:
+                builds[key] = None
+                builds[key] = str(build_program(cfg, cfile, safe_shlex_split(cflags)))
+        except (Delphi16Error, OSError) as exc:
+            # shortcut: each entry of a failed build recompiles on its own; cache the failure
+            # if broken Delphi builds become common.
+            log.warning("Delphi batch build skipped for %s: %s", cfile.name, exc)
+            continue
+        built = builds[key]
+        if built is not None:
+            out[id(e)] = built
+    return out
+
+
 def precompile_batch(
     cfg: ProjectConfig,
     entries: list[Any],
@@ -3013,6 +3056,8 @@ def precompile_batch(
         or getattr(cfg, "execution_backend", "") == "unshare"
     ):
         return {}
+    if is_delphi(cfg):
+        return _precompile_delphi(cfg, entries)
     try:
         spec_profile = getattr(cfg, "compiler_profile", "")
         base_spec = toolchain_registry.TOOLCHAINS.get(spec_profile) if spec_profile else None
@@ -3735,6 +3780,40 @@ def compile_and_compare(
     backend_errors: list[RebrewError] = []
     remote_compiles: list[dict[str, Any]] = []
     try:
+        if is_delphi(cfg, toolchain):
+            # DCC links the whole program; the verdict compares the function's NE span.
+            if section_va is None:
+                return _pin(
+                    classify_compare_result(
+                        False,
+                        "EXTRACT_ERROR: Delphi compare needs the function VA",
+                        None,
+                        None,
+                        None,
+                    )
+                )
+            if _precompiled_obj is not None and Path(_precompiled_obj).is_file():
+                built = Path(_precompiled_obj)
+            else:
+                from rebrew.compiler.temp_dirs import writable_temp_dir
+
+                workdir = writable_temp_dir("rebrew_cmp_")
+                try:
+                    built = build_program(cfg, Path(source_path), cflags_list, workdir)
+                except Delphi16Error as exc:
+                    return _pin(
+                        classify_compare_result(
+                            False, f"COMPILE_ERROR: {exc}", target_bytes, None, None
+                        )
+                    )
+            return _pin(
+                compare_ne_function(
+                    built.read_bytes(),
+                    Path(cfg.target_binary).read_bytes(),
+                    section_va,
+                    len(target_bytes),
+                )
+            )
         obj_path: str | None
         if _precompiled_obj is not None and Path(_precompiled_obj).is_file():
             # Batch precompile already produced the .obj — skip the

@@ -859,7 +859,13 @@ def entry_headers_fp(
     read, which marks the entry stale.
 
     Pass *source_bytes* to reuse a source body the caller already read.
+    A Delphi entry depends on its whole program, so it fingerprints every
+    staged program input instead.
     """
+    from rebrew.compiler.delphi_compare import is_delphi, program_inputs_digest
+
+    if is_delphi(cfg):
+        return program_inputs_digest(filepath)
     from rebrew.compiler.cache import (
         forced_include_fingerprint,
         header_dependency_hash,

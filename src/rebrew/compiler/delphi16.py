@@ -17,7 +17,8 @@ lazy from rebrew.utils import fold_ident
 if TYPE_CHECKING:
     from rebrew.formats.ne_loader import NeFunction
 
-_UNIT_SUFFIXES = {".pas", ".dcu", ".dfm", ".res", ".inc"}
+#: Suffixes of the sibling files staged with a program: its source inputs besides the program.
+UNIT_SUFFIXES = frozenset({".pas", ".dcu", ".dfm", ".res", ".inc"})
 
 
 class Delphi16Error(RebrewError, RuntimeError):
@@ -53,7 +54,7 @@ def _stage_unit_sources(source: Path, sandbox: Path) -> None:
         if (
             not sibling.is_file()
             or sibling == source
-            or sibling.suffix.lower() not in _UNIT_SUFFIXES
+            or sibling.suffix.lower() not in UNIT_SUFFIXES
         ):
             continue
         if not _is_83_safe(sibling.name):

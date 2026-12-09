@@ -67,6 +67,11 @@ class NeFixup:
     target2: int
     additive: bool
 
+    @property
+    def width(self) -> int:
+        """Bytes the loader overwrites at the location; an unknown source type clears one word."""
+        return _SOURCE_WIDTH.get(self.source, _DEFAULT_WIDTH)
+
 
 @dataclass
 class NeSlice:
@@ -215,7 +220,7 @@ class _Builder:
         return segment, (offset + (addend if fixup.additive else 0)) & 0xFFFF
 
     def apply(self, location: int, fixup: NeFixup) -> None:
-        width = _SOURCE_WIDTH.get(fixup.source, _DEFAULT_WIDTH)
+        width = fixup.width
         if location + width > len(self.image):
             self._skip("past the segment", location, 0, clear=False)
             return

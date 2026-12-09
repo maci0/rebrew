@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Added:** `rebrew verify` and `rebrew test` give Delphi 1.0 (`delphi-1.0`) functions byte verdicts. They build the program a unit belongs to (the one `.dpr` beside it), once per verify batch, and compare each function's target bytes with the same NE segment and offset of the build: EXACT when identical, RELOC when equal outside both sides' fixup locations. Verify used to refuse an NE target with this profile and exit 2. Each Delphi function's verification fingerprint covers every staged program input, so editing any unit invalidates its stored verdict. New module `rebrew.compiler.delphi_compare`; `rebrew.formats.ne_relocations.NeFixup.width` gives the bytes a fixup covers, and `rebrew.compiler.delphi16.UNIT_SUFFIXES` (was private) names the staged sibling suffixes.
+
 ## [6.119.0] - 2026-12-09
 
 - **Changed:** the `similarity` group and CI pin the sibling resembl checkout at v7.0.1 (was v6.0.0); `make clone-resembl` fetches it.
