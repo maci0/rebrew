@@ -594,3 +594,45 @@ class TestInventoryReadChecksTheSource:
             rows = scan_reversed_dir(tmp_path, None, inventory_only=True, similarity=False)
         assert rows == []
         assert conflicts == {("S", 0x1000)}
+
+
+class TestSymlinkedSourceKey:
+    @pytest.mark.parametrize("inventory_only", [False, True])
+    def test_data_rows_stored_under_the_link_name_are_found(
+        self, tmp_path: Path, inventory_only: bool
+    ) -> None:
+        (tmp_path / "real.c").write_text("int g_x;\nvoid f(void) {}\n")
+        link = tmp_path / "link.c"
+        link.symlink_to("real.c")
+        _record(tmp_path, "GAME", 0x401000, "link.c", "f", size=8)
+        save_data_metadata(
+            tmp_path,
+            {("GAME", 0x500000): {"file": "link.c", "name": "g_x", "kind": "DATA", "size": 4}},
+            expected_hash=None,
+        )
+        results = iter_source_bindings(
+            [link], metadata_dir=tmp_path, project_root=tmp_path, inventory_only=inventory_only
+        )
+        assert sorted((ann.kind, ann.va) for _, annos in results for ann in annos) == [
+            ("DATA", 0x500000),
+            ("FUNCTION", 0x401000),
+        ]
+
+    def test_an_anchor_free_link_whose_only_rows_are_data_is_metadata_backed(
+        self, tmp_path: Path
+    ) -> None:
+        from rebrew.metadata.bindings import file_backed_by_metadata
+        from rebrew.metadata.data import load_data_metadata
+
+        (tmp_path / "real.c").write_text("int g_x;\n")
+        link = tmp_path / "link.c"
+        link.symlink_to("real.c")
+        save_data_metadata(
+            tmp_path,
+            {("GAME", 0x500000): {"file": "link.c", "name": "g_x", "kind": "DATA", "size": 4}},
+            expected_hash=None,
+        )
+        assert file_backed_by_metadata(link, tmp_path)
+        assert file_backed_by_metadata(
+            link, tmp_path, data_entries=load_data_metadata(tmp_path, deepcopy=False)
+        )

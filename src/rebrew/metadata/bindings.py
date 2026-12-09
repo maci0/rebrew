@@ -1053,22 +1053,14 @@ def file_backed_by_metadata(
         function_entries = load_metadata(metadata_dir, deepcopy=False)
     if function_rows_for_file(filepath, metadata_dir, function_entries, project_root=project_root):
         return True
-    if data_entries is None:
-        from rebrew.metadata.data import data_rows_for_path
-
-        return bool(data_rows_for_path(metadata_dir, filepath))
     # Indexed by stored file path (NFC, backslashes folded) instead of
     # rescanning every data row per anchor-free file; the index is memoized
-    # per loaded document, as in data_rows_for_path.
-    from rebrew.metadata.data import data_file_index, data_rows_for_path
+    # per loaded document. The key is the file's own path, not its symlink
+    # target, as for function rows and iter_source_bindings.
+    from rebrew.metadata.data import data_file_index
 
-    return bool(
-        data_rows_for_path(
-            metadata_dir,
-            filepath,
-            index=data_file_index(metadata_dir, copy=False, data_entries=data_entries),
-        )
-    )
+    rel = unicodedata.normalize("NFC", os.path.relpath(filepath, metadata_dir).replace(os.sep, "/"))
+    return bool(data_file_index(metadata_dir, copy=False, data_entries=data_entries).get(rel))
 
 
 def _annotations_from_metadata(
