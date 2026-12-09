@@ -2339,6 +2339,19 @@ command = "wine toolchain/msvc/6.0-win32/VC98/Bin/CL.EXE"
             expected = "detected/lib" if detected else "toolchain/msvc/6.0-win32/source/VC98/Lib"
             assert cfg.compiler_libs == tmp_path / expected
 
+    def test_non_msvc_profile_gets_no_msvc_dirs(self, tmp_path: Path) -> None:
+        """An image-backed Borland profile without includes/libs keys gets no
+        directory: an MSVC default became a Docker bind mount, which created a
+        root-owned toolchain/msvc tree in the project."""
+        toml = self.TOML.replace(
+            'profile = "msvc-6.0"\ncommand = "wine toolchain/msvc/6.0-win32/VC98/Bin/CL.EXE"\n',
+            'profile = "borland-5.0"\ncommand = ""\n',
+        )
+        assert 'profile = "borland-5.0"' in toml
+        cfg = load_config(_make_project(tmp_path, toml))
+        assert cfg.compiler_includes == Path("")
+        assert cfg.compiler_libs == Path("")
+
     def test_missing_includes_falls_back(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew import utils as rebrew_utils
 

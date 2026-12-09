@@ -1107,9 +1107,12 @@ def load_config(
         root, project_raw.get("output_dir"), "output", "[project].output_dir"
     )
 
-    from rebrew.compiler.toolchain import resolve_msvc_toolchain
+    from rebrew.compiler.toolchain import profile_family, resolve_msvc_toolchain
 
     msvc_layout = resolve_msvc_toolchain(root, profile_val)
+    # A registered non-MSVC profile gets no MSVC directory default: an image
+    # backend bind-mounts these paths, creating them in the project.
+    msvc_dir_defaults = profile_family(profile_val) in ("", "msvc")
 
     # Explicitly empty includes/libs means "no extra dir" (MinGW, MSVC repacks
     # without Lib); a missing key uses the default path.
@@ -1117,7 +1120,7 @@ def load_config(
         raw = compiler.get(key)
         if raw is not None and not isinstance(raw, str):
             raise ConfigError(f"rebrew-project.toml compiler.{key} must be a path string")
-        if raw is not None and not raw.strip():
+        if (raw is not None and not raw.strip()) or (raw is None and not msvc_dir_defaults):
             return Path("")
         default_dir = (
             msvc_layout[layout_idx]
