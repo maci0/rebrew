@@ -371,41 +371,25 @@ def verify_entry(
     # the source moved during compile; the writer refuses verdicts under an
     # unmeasured source/header state. A batch object's identity is the inputs
     # captured before the batch.
-    if _precompiled_obj is not None:
-        measured_inputs: dict[str, str] = batch_inputs or {}
-        entry.verify_snapshot = (
-            {
-                "source_hash": measured_inputs["source_hash"],
-                "headers_hash": measured_inputs["headers_hash"],
-                "toolchain": measured_inputs["toolchain"],
-                "cflags": measured_inputs["cflags"],
-                "defines": measured_inputs["defines"],
-                "compiler_hash": measured_inputs["compiler_hash"],
-                "context_hash": context.sha256 if context is not None else None,
-                "size": entry.size,
-                "module": getattr(entry, "module", ""),
-                "binary_id": reference_id,
-            }
-            if measured_inputs
-            else {}
-        )
-    else:
-        entry.verify_snapshot = (
-            {
-                "source_hash": entry.comparison_inputs["source_hash"],
-                "headers_hash": entry.comparison_inputs["headers_hash"],
-                "toolchain": entry.comparison_inputs["toolchain"],
-                "cflags": entry.comparison_inputs["cflags"],
-                "defines": entry.comparison_inputs["defines"],
-                "compiler_hash": entry.comparison_inputs["compiler_hash"],
-                "context_hash": context.sha256 if context is not None else None,
-                "size": entry.size,
-                "module": getattr(entry, "module", ""),
-                "binary_id": reference_id,
-            }
-            if entry.comparison_inputs is not None
-            else {}
-        )
+    measured_inputs: dict[str, Any] = (
+        (batch_inputs or {}) if _precompiled_obj is not None else (entry.comparison_inputs or {})
+    )
+    entry.verify_snapshot = (
+        {
+            "source_hash": measured_inputs["source_hash"],
+            "headers_hash": measured_inputs["headers_hash"],
+            "toolchain": measured_inputs["toolchain"],
+            "cflags": measured_inputs["cflags"],
+            "defines": measured_inputs["defines"],
+            "compiler_hash": measured_inputs["compiler_hash"],
+            "context_hash": context.sha256 if context is not None else None,
+            "size": entry.size,
+            "module": getattr(entry, "module", ""),
+            "binary_id": reference_id,
+        }
+        if measured_inputs
+        else {}
+    )
     if _precompiled_obj is not None and (
         not batch_inputs
         or not entry.comparison_inputs
@@ -698,24 +682,32 @@ def diff_reports(
         current_item = current_results[va]
         current_status = str(current_item.get("status", "FAIL"))
 
+        def _change_row(
+            prev_item: Mapping[str, Any],
+            prev_status: str,
+            _va: Any = va,
+            _curr: Mapping[str, Any] = current_item,
+            _curr_status: str = current_status,
+            **extra: Any,
+        ) -> dict[str, Any]:
+            return {
+                "va": _va_display(_va),
+                "name": str(_curr.get("name") or prev_item.get("name", "")),
+                "previous_status": prev_status,
+                "current_status": _curr_status,
+                "delta": _report_int(_curr.get("delta", 0)),
+                **extra,
+            }
+
         # A tooling crash on a previously-passing function IS a regression:
         # fail closed in --compare too (plain verify already exits 1 via the
         # failed total).  INTERNAL_ERROR now lands in fail_details, so the
         # only rows not counted here are ones that also failed before.
         if current_status in ("INTERNAL_ERROR", "NOT_RUN"):
-            previous_status = str(previous_results.get(va, {}).get("status", "FAIL"))
+            prev_item = previous_results.get(va, {})
+            previous_status = str(prev_item.get("status", "FAIL"))
             if va not in previous_results or previous_status != current_status:
-                regressions.append(
-                    {
-                        "va": _va_display(va),
-                        "name": str(
-                            current_item.get("name") or previous_results.get(va, {}).get("name", "")
-                        ),
-                        "previous_status": previous_status,
-                        "current_status": current_status,
-                        "delta": _report_int(current_item.get("delta", 0)),
-                    }
-                )
+                regressions.append(_change_row(prev_item, previous_status))
             else:
                 unchanged_count += 1
             continue
@@ -755,26 +747,17 @@ def diff_reports(
                 and _pct_dropped(prev_pct, curr_pct)
             ):
                 regressions.append(
-                    {
-                        "va": _va_display(va),
-                        "name": str(current_item.get("name") or previous_item.get("name", "")),
-                        "previous_status": previous_status,
-                        "current_status": current_status,
-                        "delta": _report_int(current_item.get("delta", 0)),
-                        "previous_match_percent": floor_pct(prev_pct, 100, 1),
-                        "current_match_percent": floor_pct(curr_pct, 100, 1),
-                    }
+                    _change_row(
+                        previous_item,
+                        previous_status,
+                        previous_match_percent=floor_pct(prev_pct, 100, 1),
+                        current_match_percent=floor_pct(curr_pct, 100, 1),
+                    )
                 )
                 continue
             unchanged_count += 1
             continue
-        change = {
-            "va": _va_display(va),
-            "name": str(current_item.get("name") or previous_item.get("name", "")),
-            "previous_status": previous_status,
-            "current_status": current_status,
-            "delta": _report_int(current_item.get("delta", 0)),
-        }
+        change = _change_row(previous_item, previous_status)
         if current_order < previous_order:
             improvements.append(change)
         else:

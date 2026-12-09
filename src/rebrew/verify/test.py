@@ -2175,76 +2175,79 @@ def _test_multi(
                 )
             objs[(tc_name, cf)] = obj_path
 
+        def _record_issue(
+            err_sym: str,
+            err_ann: Any,
+            status: str,
+            err_json: Any,
+            console_msg: str,
+            *,
+            mark_error: bool = False,
+            size_override: int | None = None,
+            extra: dict[str, Any] | None = None,
+        ) -> None:
+            nonlocal any_extract_error
+            if mark_error:
+                any_extract_error = True
+            if json_output:
+                row: dict[str, Any] = {
+                    "symbol": err_sym,
+                    "va": f"0x{err_ann.va:08x}",
+                    "size": err_ann.size if size_override is None else size_override,
+                    "status": status,
+                    **(extra or {}),
+                    "error": err_json,
+                }
+                results_list.append(row)
+            else:
+                console.print(console_msg)
+
+        def _record_extract_error(err_sym: str, err_ann: Any, err_json: str, err_msg: str) -> None:
+            _record_issue(
+                err_sym,
+                err_ann,
+                "EXTRACT_ERROR",
+                err_json,
+                f"[red]EXTRACT_ERROR[/red] {err_msg}",
+                mark_error=True,
+            )
+
         for ann in annotations:
             sym = ann.symbol
             if not sym:
-                if json_output:
-                    results_list.append(
-                        {
-                            "symbol": "",
-                            "va": f"0x{ann.va:08x}",
-                            "size": ann.size,
-                            "status": "SKIPPED",
-                            "error": "No symbol (missing C function definition)",
-                        }
-                    )
-                else:
-                    console.print(f"[yellow]SKIP[/yellow] 0x{ann.va:08X} — no symbol")
+                _record_issue(
+                    "",
+                    ann,
+                    "SKIPPED",
+                    "No symbol (missing C function definition)",
+                    f"[yellow]SKIP[/yellow] 0x{ann.va:08X} — no symbol",
+                )
                 continue
 
             if not ann.size:
-                if json_output:
-                    results_list.append(
-                        {
-                            "symbol": sym,
-                            "va": f"0x{ann.va:08x}",
-                            "size": 0,
-                            "status": "SKIPPED",
-                            "error": "No SIZE annotation",
-                        }
-                    )
-                else:
-                    console.print(f"[yellow]SKIP[/yellow] {untrusted_ident(sym)} — no SIZE")
+                _record_issue(
+                    sym,
+                    ann,
+                    "SKIPPED",
+                    "No SIZE annotation",
+                    f"[yellow]SKIP[/yellow] {untrusted_ident(sym)} — no SIZE",
+                    size_override=0,
+                )
                 continue
 
             refusal = not_run.get(_effective_overrides(ann))
             if refusal is not None:
-                any_extract_error = True
                 message = f"not run (service unavailable): {refusal}"
-                if json_output:
-                    results_list.append(
-                        {
-                            "symbol": sym,
-                            "va": f"0x{ann.va:08x}",
-                            "size": ann.size,
-                            "status": "NOT_RUN",
-                            "message": message,
-                            "error": refusal.to_dict(),
-                        }
-                    )
-                else:
-                    console.print(
-                        f"[red]NOT_RUN[/red] {untrusted_ident(sym)}: {untrusted_ident(message)}"
-                    )
+                _record_issue(
+                    sym,
+                    ann,
+                    "NOT_RUN",
+                    refusal.to_dict(),
+                    f"[red]NOT_RUN[/red] {untrusted_ident(sym)}: {untrusted_ident(message)}",
+                    mark_error=True,
+                    extra={"message": message},
+                )
                 continue
-
-            def _record_extract_error(
-                err_sym: str, err_ann: Any, err_json: str, err_msg: str
-            ) -> None:
-                nonlocal any_extract_error
-                any_extract_error = True
-                if json_output:
-                    results_list.append(
-                        {
-                            "symbol": err_sym,
-                            "va": f"0x{err_ann.va:08x}",
-                            "size": err_ann.size,
-                            "status": "EXTRACT_ERROR",
-                            "error": err_json,
-                        }
-                    )
-                else:
-                    console.print(f"[red]EXTRACT_ERROR[/red] {err_msg}")
 
             target_bytes = extract_raw_bytes(cfg.target_binary, ann.va, ann.size)
             if not target_bytes:

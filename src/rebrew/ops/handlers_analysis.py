@@ -1405,6 +1405,16 @@ def capture_project(
     if captured_count > max_files:
         raise readset_limit(f"{what} capture", captured_count, max_files)
 
+    def _file_capture_entry(relative: str, role: str, data: bytes) -> dict[str, Any]:
+        return {
+            "path": relative,
+            "kind": "file",
+            "role": role,
+            "size": len(data),
+            "digest": hashlib.sha256(data).hexdigest(),
+            "data": base64.b64encode(data).decode("ascii"),
+        }
+
     def _capture_entry(
         file_path: Path, relative: str, role: str, *, check_size_stable: bool
     ) -> dict[str, Any]:
@@ -1418,14 +1428,7 @@ def capture_project(
         data = file_path.read_bytes()
         if check_size_stable and len(data) != size:
             raise capture_failed(f"{what} input changed during capture")
-        return {
-            "path": relative,
-            "kind": "file",
-            "role": role,
-            "size": len(data),
-            "digest": hashlib.sha256(data).hexdigest(),
-            "data": base64.b64encode(data).decode("ascii"),
-        }
+        return _file_capture_entry(relative, role, data)
 
     for path in sorted(
         paths, key=lambda value: str(value).encode("utf-8", errors="surrogateescape")
@@ -1626,16 +1629,7 @@ def capture_project(
             and total + len(normalized) <= max_bytes
             and len(entries) < max_files
         ):
-            entries.append(
-                {
-                    "path": report_path,
-                    "kind": "file",
-                    "role": "analysis",
-                    "size": len(normalized),
-                    "digest": hashlib.sha256(normalized).hexdigest(),
-                    "data": base64.b64encode(normalized).decode("ascii"),
-                }
-            )
+            entries.append(_file_capture_entry(report_path, "analysis", normalized))
             entries.sort(key=lambda entry: entry["path"].encode("utf-8", errors="surrogateescape"))
             capture["report_path"] = report_path
     return capture, report

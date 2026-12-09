@@ -376,24 +376,14 @@ def _detect_format_and_arch(path: Path) -> tuple[str, str | None]:
     ``(format, arch)``; on ``OSError`` prints a warning to stderr and
     defaults to ``("pe", None)`` instead of raising.
     """
-    from rebrew.formats.binary_loader import is_mz, is_ne
+    from rebrew.formats.binary_loader import detect_format_and_arch, is_mz, is_ne
 
     try:
         if is_ne(path):
             return "ne", "x86_16"
         if is_mz(path):
             return "mz", "x86_16"
-    except OSError:
-        console.print(
-            f"[yellow]warning:[/yellow] cannot read '{path}' for format detection, defaulting to PE"
-        )
-        return "pe", None
-    try:
-        from rebrew.formats.binary_loader import (
-            detect_format_and_arch as _bl_detect_format_and_arch,
-        )
-
-        return _bl_detect_format_and_arch(path)
+        return detect_format_and_arch(path)
     except OSError:
         console.print(
             f"[yellow]warning:[/yellow] cannot read '{path}' for format detection, defaulting to PE"
@@ -1260,6 +1250,21 @@ def add_module(
         _add_module_locked(module, target=target, dry_run=dry_run, json_mode=json_output)
 
 
+def _emit_cfg_result(json_mode: bool, payload: dict[str, Any], message: str) -> None:
+    if json_mode:
+        json_print(payload)
+    else:
+        console.print(message)
+
+
+def _ensure_table(parent: Any, key: str) -> Any:
+    tbl = parent.get(key)
+    if tbl is None:
+        tbl = tomlkit.table()
+        parent[key] = tbl
+    return tbl
+
+
 def _add_module_locked(module: str, *, target: str | None, dry_run: bool, json_mode: bool) -> None:
     """``cfg module add`` implementation; the caller holds ``project_toml_lock``.
 
@@ -1278,59 +1283,38 @@ def _add_module_locked(module: str, *, target: str | None, dry_run: bool, json_m
         tgt["origins"] = origins
 
     module_upper = preset_module_key(module)
+    base = {"module": module_upper, "target": target}
     if any(preset_module_key(str(item)) == module_upper for item in origins):
-        if json_mode:
-            json_print(
-                {
-                    "added": False,
-                    "module": module_upper,
-                    "target": target,
-                    "origins": list(origins),
-                    "already_present": True,
-                    "changed": False,
-                }
-            )
-        else:
-            console.print(f"[yellow]Module '{module_upper}' already exists in {target}.[/yellow]")
+        _emit_cfg_result(
+            json_mode,
+            {
+                "added": False,
+                **base,
+                "origins": list(origins),
+                "already_present": True,
+                "changed": False,
+            },
+            f"[yellow]Module '{module_upper}' already exists in {target}.[/yellow]",
+        )
         return
 
     new_origins = list(origins) + [module_upper]
     if dry_run:
-        if json_mode:
-            json_print(
-                {
-                    "added": False,
-                    "module": module_upper,
-                    "target": target,
-                    "origins": new_origins,
-                    "dry_run": True,
-                    "changed": False,
-                }
-            )
-        else:
-            console.print(
-                f"[cyan]dry-run:[/cyan] would add module '{module_upper}' to {target} "
-                f"(Modules: {new_origins})"
-            )
+        _emit_cfg_result(
+            json_mode,
+            {"added": False, **base, "origins": new_origins, "dry_run": True, "changed": False},
+            f"[cyan]dry-run:[/cyan] would add module '{module_upper}' to {target} (Modules: {new_origins})",
+        )
         return
     origins.append(module_upper)
     # tomlkit copies plain lists on assignment; re-assign so the mutation
     # is visible to the document that save_toml serializes.
     tgt["origins"] = origins
     save_toml(doc, toml_path, json_mode=json_mode)
-    if json_mode:
-        json_print(
-            {
-                "added": True,
-                "module": module_upper,
-                "target": target,
-                "origins": list(origins),
-                "changed": True,
-            }
-        )
-        return
-    console.print(
-        f"[green]Added module '{module_upper}' to {target}. Modules: {list(origins)}[/green]"
+    _emit_cfg_result(
+        json_mode,
+        {"added": True, **base, "origins": list(origins), "changed": True},
+        f"[green]Added module '{module_upper}' to {target}. Modules: {list(origins)}[/green]",
     )
 
 
@@ -1370,42 +1354,23 @@ def _remove_module_locked(
     tgt: Any = targets_table[target]
 
     module_upper = preset_module_key(module)
+    base = {"module": module_upper, "target": target}
     origins = tgt.get("origins")
     if origins is None or not any(preset_module_key(str(item)) == module_upper for item in origins):
-        if json_mode:
-            json_print(
-                {
-                    "removed": False,
-                    "module": module_upper,
-                    "target": target,
-                    "already_removed": True,
-                    "changed": False,
-                }
-            )
-        else:
-            console.print(
-                f"[yellow]Module '{module_upper}' not in {target} (already removed).[/yellow]"
-            )
+        _emit_cfg_result(
+            json_mode,
+            {"removed": False, **base, "already_removed": True, "changed": False},
+            f"[yellow]Module '{module_upper}' not in {target} (already removed).[/yellow]",
+        )
         return
 
     remaining = [o for o in origins if preset_module_key(str(o)) != module_upper]
     if dry_run:
-        if json_mode:
-            json_print(
-                {
-                    "removed": False,
-                    "module": module_upper,
-                    "target": target,
-                    "origins": remaining,
-                    "dry_run": True,
-                    "changed": False,
-                }
-            )
-        else:
-            console.print(
-                f"[cyan]dry-run:[/cyan] would remove module '{module_upper}' from {target} "
-                f"(Modules: {remaining})"
-            )
+        _emit_cfg_result(
+            json_mode,
+            {"removed": False, **base, "origins": remaining, "dry_run": True, "changed": False},
+            f"[cyan]dry-run:[/cyan] would remove module '{module_upper}' from {target} (Modules: {remaining})",
+        )
         return
     if not force:
         # Scripted --json requires --force for confirmation.
@@ -1421,19 +1386,10 @@ def _remove_module_locked(
     for item in [o for o in list(origins) if preset_module_key(str(o)) == module_upper]:
         origins.remove(item)
     save_toml(doc, toml_path, json_mode=json_mode)
-    if json_mode:
-        json_print(
-            {
-                "removed": True,
-                "module": module_upper,
-                "target": target,
-                "origins": list(origins),
-                "changed": True,
-            }
-        )
-        return
-    console.print(
-        f"[green]Removed module '{module_upper}' from {target}. Modules: {list(origins)}[/green]"
+    _emit_cfg_result(
+        json_mode,
+        {"removed": True, **base, "origins": list(origins), "changed": True},
+        f"[green]Removed module '{module_upper}' from {target}. Modules: {list(origins)}[/green]",
     )
 
 
@@ -1477,43 +1433,27 @@ def _set_cflags_locked(
         # merge_cflags_presets reads per-target presets from the compiler table.
         target = _resolve_target(doc, target, json_mode=json_mode)
         targets_table: Any = doc["targets"]
-        tgt: Any = targets_table[target]
-        compiler_tbl = tgt.get("compiler")
-        if compiler_tbl is None:
-            compiler_tbl = tomlkit.table()
-            tgt["compiler"] = compiler_tbl
-        presets = compiler_tbl.get("cflags_presets")
-        if presets is None:
-            presets = tomlkit.table()
-            compiler_tbl["cflags_presets"] = presets
-        presets[preset_key] = flags
+        parent: Any = targets_table[target]
         scope = f'targets."{target}".compiler'
     else:
-        # Global cflags_presets
-        compiler: Any = doc.get("compiler")
-        if compiler is None:
-            compiler = tomlkit.table()
-            doc["compiler"] = compiler
-        presets = compiler.get("cflags_presets")
-        if presets is None:
-            presets = tomlkit.table()
-            compiler["cflags_presets"] = presets
-        presets[preset_key] = flags
+        parent = doc
         scope = "compiler"
+    presets = _ensure_table(_ensure_table(parent, "compiler"), "cflags_presets")
+    presets[preset_key] = flags
 
     if dry_run:
-        if json_mode:
-            json_print({"scope": scope, "module": preset_key, "cflags": flags, "dry_run": True})
-        else:
-            console.print(
-                f"[cyan]dry-run:[/cyan] would set {scope}.cflags_presets.{preset_key} = {flags!r}"
-            )
+        _emit_cfg_result(
+            json_mode,
+            {"scope": scope, "module": preset_key, "cflags": flags, "dry_run": True},
+            f"[cyan]dry-run:[/cyan] would set {scope}.cflags_presets.{preset_key} = {flags!r}",
+        )
         return
     save_toml(doc, toml_path)
-    if json_mode:
-        json_print({"scope": scope, "module": preset_key, "cflags": flags, "path": str(toml_path)})
-        return
-    console.print(f'[green]Set {scope}.cflags_presets.{preset_key} = "{flags}"[/green]')
+    _emit_cfg_result(
+        json_mode,
+        {"scope": scope, "module": preset_key, "cflags": flags, "path": str(toml_path)},
+        f'[green]Set {scope}.cflags_presets.{preset_key} = "{flags}"[/green]',
+    )
 
 
 @target_app.command(
@@ -1571,12 +1511,7 @@ def _set_compiler_locked(
     preset = defaults[profile]
 
     targets_table: Any = doc["targets"]
-    tgt: Any = targets_table[target_name]
-
-    compiler_tbl = tgt.get("compiler")
-    if compiler_tbl is None:
-        compiler_tbl = tomlkit.table()
-        tgt["compiler"] = compiler_tbl
+    compiler_tbl = _ensure_table(targets_table[target_name], "compiler")
 
     # `profile` is the routing key every tool reads (load_config →
     # posix_style, toolchain branches, 16-bit gate).  Writing only
