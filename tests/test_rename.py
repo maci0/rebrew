@@ -1070,7 +1070,7 @@ class TestRenameCli:
             ]
         monkeypatch.setattr(
             "rebrew.source.rename.scan_reversed_dir",
-            lambda d, cfg=None, similarity=True: entries,
+            lambda d, cfg=None, similarity=True, inventory_only=False: entries,
         )
         return CliRunner().invoke(app, list(args))
 
@@ -1319,7 +1319,7 @@ class TestRenameCli:
         monkeypatch.setattr("rebrew.source.rename.require_config", lambda **kw: cfg)
         monkeypatch.setattr(
             "rebrew.source.rename.scan_reversed_dir",
-            lambda d, cfg=None, similarity=True: [
+            lambda d, cfg=None, similarity=True, inventory_only=False: [
                 SimpleNamespace(name="dup", symbol="_dup", filepath="a.c", va=0x1000),
                 SimpleNamespace(name="dup", symbol="_dup", filepath="b.c", va=0x2000),
             ],
@@ -1327,6 +1327,31 @@ class TestRenameCli:
         result = CliRunner().invoke(app, ["--json", "dup", "new_fn"])
         assert result.exit_code != 0
         assert "Be more specific" in result.output
+
+    @pytest.mark.parametrize("flags", [[], ["--data"]])
+    def test_scan_reads_inventory_bindings_without_similarity(
+        self, tmp_path: Path, monkeypatch: Any, flags: list[str]
+    ) -> None:
+        from unittest.mock import Mock
+
+        from typer.testing import CliRunner
+
+        from rebrew.source.rename import app
+
+        src = tmp_path / "src" / "SERVER"
+        src.mkdir(parents=True)
+        cfg = SimpleNamespace(
+            root=tmp_path,
+            reversed_dir=src,
+            module="SERVER",
+            metadata_dir=tmp_path,
+            source_ext=".c",
+        )
+        monkeypatch.setattr("rebrew.source.rename.require_config", lambda **kw: cfg)
+        scan = Mock(return_value=[])
+        monkeypatch.setattr("rebrew.source.rename.scan_reversed_dir", scan)
+        CliRunner().invoke(app, ["--json", *flags, "old_fn", "new_fn"])
+        scan.assert_called_once_with(src, cfg=cfg, inventory_only=True, similarity=False)
 
     def test_rename_onto_existing_symbol_errors(self, tmp_path: Path, monkeypatch: Any) -> None:
         """Renaming onto an existing function's symbol is rejected (duplicate
@@ -1347,7 +1372,7 @@ class TestRenameCli:
         monkeypatch.setattr("rebrew.source.rename.require_config", lambda **kw: cfg)
         monkeypatch.setattr(
             "rebrew.source.rename.scan_reversed_dir",
-            lambda d, cfg=None, similarity=True: [
+            lambda d, cfg=None, similarity=True, inventory_only=False: [
                 SimpleNamespace(name="old_fn", symbol="_old_fn", filepath="old_fn.c", va=0x1000),
                 SimpleNamespace(name="taken", symbol="_taken", filepath="taken.c", va=0x2000),
             ],
@@ -1377,7 +1402,7 @@ class TestRenameCli:
         monkeypatch.setattr("rebrew.source.rename.require_config", lambda **kw: cfg)
         monkeypatch.setattr(
             "rebrew.source.rename.scan_reversed_dir",
-            lambda d, cfg=None, similarity=True: [
+            lambda d, cfg=None, similarity=True, inventory_only=False: [
                 SimpleNamespace(name="old_fn", symbol="_old_fn", filepath="old_fn.c", va=0x1000),
                 SimpleNamespace(name="taken2", symbol="_taken2@8", filepath="taken2.c", va=0x2000),
             ],
@@ -1411,7 +1436,7 @@ class TestRenameCli:
         monkeypatch.setattr("rebrew.source.rename.require_config", lambda **kw: cfg)
 
         def scan_for(symbol: str):
-            return lambda d, cfg=None, similarity=True: [
+            return lambda d, cfg=None, similarity=True, inventory_only=False: [
                 SimpleNamespace(name="old_fn", symbol="_old_fn", filepath="old_fn.c", va=0x1000),
                 SimpleNamespace(name="ghidra_taken", symbol=symbol, filepath="taken.c", va=0x2000),
             ]
@@ -1946,7 +1971,7 @@ class TestRenameData:
         )
 
         def scan_for(symbol: str):
-            return lambda d, cfg=None, similarity=True: [
+            return lambda d, cfg=None, similarity=True, inventory_only=False: [
                 data,
                 SimpleNamespace(
                     name="ghidra_hook",
@@ -1998,7 +2023,7 @@ class TestRenameData:
         monkeypatch.setattr("rebrew.source.rename.require_config", lambda **kw: self._cfg(tmp_path))
 
         def scan_for(symbol: str):
-            return lambda d, cfg=None, similarity=True: [
+            return lambda d, cfg=None, similarity=True, inventory_only=False: [
                 SimpleNamespace(
                     name="ghidra_hook",
                     symbol=symbol,

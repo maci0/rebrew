@@ -1087,7 +1087,7 @@ def test_batch_match_fails_closed_for_unchecked_functions(
         def fail_extract(*args, **kwargs):
             raise ValueError("bad native address")
 
-        monkeypatch.setattr("rebrew.library.match.extract_raw_bytes", fail_extract)
+        monkeypatch.setattr("rebrew.formats.binary_loader.extract_bytes_at_va", fail_extract)
     result = CliRunner().invoke(app, ["--lib", str(lib), "--json"])
     assert result.exit_code == 2, result.output
     report = cli_payload(result)

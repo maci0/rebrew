@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from bin_util import make_elf, make_pe
 from source_util import write_source
 from typer.testing import CliRunner
 
@@ -145,24 +146,21 @@ class TestObjdiffProject:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         cfg = self._cfg(tmp_path)
+        cfg.target_binary.write_bytes(make_pe(b"\x55\x8b\xec\x5d\xc3"))
         (cfg.reversed_dir / "funcs").mkdir(exist_ok=True)
         src_file = cfg.reversed_dir / "funcs" / "a.c"
         write_source(
             src_file,
-            "/* ADDRESS: T 0x1000 */\nint a(void){return 0;}\n",
+            "/* ADDRESS: T 0x401000 */\nint a(void){return 0;}\n",
             encoding="utf-8",
-            metadata_fields={"T.0x1000": {"kind": "FUNCTION"}},
+            metadata_fields={"T.0x401000": {"kind": "FUNCTION"}},
         )
 
         monkeypatch.setattr(
             objdiff_project, "require_config", lambda target=None, json_mode=False: cfg
         )
-        bindings = Mock(return_value=[(src_file, [_fake_ann(0x1000, 5, "a", "_a")])])
+        bindings = Mock(return_value=[(src_file, [_fake_ann(0x401000, 5, "a", "_a")])])
         monkeypatch.setattr(objdiff_project, "iter_source_bindings", bindings)
-        monkeypatch.setattr(
-            "rebrew.formats.binary_loader.extract_raw_bytes",
-            lambda p, va, size: b"\x55\x8b\xec\x5d\xc3",
-        )
         out = tmp_path / "objdiff.json"
         r = runner.invoke(
             objdiff_project.app,
@@ -174,6 +172,7 @@ class TestObjdiffProject:
             target="T",
             metadata_dir=cfg.metadata_dir,
             project_root=getattr(cfg, "root", None),
+            inventory_only=True,
         )
         doc = json.loads(out.read_text(encoding="utf-8"))
         assert doc["custom_make"] == "rebrew"
@@ -226,40 +225,38 @@ class TestObjdiffProject:
         """One bad function must not abort the project: it is skipped with a
         warning while good functions still synthesize (binary_similarity
         `_load_side` parity)."""
+        from rebrew.formats.binary_model import MAX_BINARY_SIZE
+
         cfg = self._cfg(tmp_path)
+        cfg.target_binary.write_bytes(make_pe(b"\x55\x8b\xec\x5d\xc3"))
         (cfg.reversed_dir / "funcs").mkdir(exist_ok=True)
         src_file = cfg.reversed_dir / "funcs" / "a.c"
         write_source(
             src_file,
-            "/* ADDRESS: T 0x1000 */\nint a(void){return 0;}\n",
+            "/* ADDRESS: T 0x401000 */\nint a(void){return 0;}\n",
             encoding="utf-8",
-            metadata_fields={"T.0x1000": {"kind": "FUNCTION"}},
+            metadata_fields={"T.0x401000": {"kind": "FUNCTION"}},
         )
 
+        # The bad row's size is over the read cap, so extraction raises ValueError.
         monkeypatch.setattr(
             objdiff_project,
             "iter_source_bindings",
-            lambda sources, target=None, metadata_dir=None, project_root=None: [
+            lambda sources, target=None, metadata_dir=None, project_root=None, **_kw: [
                 (
                     src_file,
                     [
-                        _fake_ann(0x1000, 5, "good", "_good"),
-                        _fake_ann(0x2000, 5, "bad", "_bad"),
+                        _fake_ann(0x401000, 5, "good", "_good"),
+                        _fake_ann(0x402000, MAX_BINARY_SIZE + 1, "bad", "_bad"),
                     ],
                 )
             ],
         )
-
-        def _fake_extract(p: object, va: int, size: int) -> bytes:
-            if va == 0x2000:
-                raise RuntimeError("bad section")
-            return b"\x55\x8b\xec\x5d\xc3"
-
-        monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", _fake_extract)
         units = objdiff_project._synthesize_target_objects(cfg, tmp_path / "target")
         assert len(units) == 1
-        target = Path(units[0]["target_path"])
-        assert target.exists()
+        obj = Path(units[0]["target_path"]).read_bytes()
+        size, offset = struct.unpack_from("<II", obj, 20 + 16)
+        assert obj[offset : offset + size] == b"\x55\x8b\xec\x5d\xc3"
 
     def test_build_entry_maps_object_to_source(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -487,13 +484,14 @@ class TestObjdiffProject:
         cfg = self._cfg(tmp_path)
         cfg.reversed_dir = tmp_path / "reversed"
         cfg.reversed_dir.mkdir(exist_ok=True)
+        cfg.target_binary.write_bytes(make_pe(b"\x55\x8b\xec\x5d\xc3"))
         (cfg.reversed_dir / "funcs").mkdir(exist_ok=True)
         src_file = cfg.reversed_dir / "funcs" / "a.c"
         write_source(
             src_file,
-            "/* ADDRESS: T 0x1000 */\nint a(void){return 0;}\n",
+            "/* ADDRESS: T 0x401000 */\nint a(void){return 0;}\n",
             encoding="utf-8",
-            metadata_fields={"T.0x1000": {"kind": "FUNCTION"}},
+            metadata_fields={"T.0x401000": {"kind": "FUNCTION"}},
         )
         monkeypatch.setattr(
             objdiff_project, "require_config", lambda target=None, json_mode=False: cfg
@@ -501,13 +499,9 @@ class TestObjdiffProject:
         monkeypatch.setattr(
             objdiff_project,
             "iter_source_bindings",
-            lambda sources, target=None, metadata_dir=None, project_root=None: [
-                (src_file, [_fake_ann(0x1000, 5, "a", "_a")])
+            lambda sources, target=None, metadata_dir=None, project_root=None, **_kw: [
+                (src_file, [_fake_ann(0x401000, 5, "a", "_a")])
             ],
-        )
-        monkeypatch.setattr(
-            "rebrew.formats.binary_loader.extract_raw_bytes",
-            lambda p, va, size: b"\x55\x8b\xec\x5d\xc3",
         )
         out = tmp_path / "objdiff.json"
         r = runner.invoke(
@@ -531,27 +525,25 @@ class TestSynthesizeOrdering(TestObjdiffProject):
         """Annotations arrive in source order; a file listing a higher VA first
         must still synthesize (write_coff_object rejects decreasing offsets)."""
         cfg = self._cfg(tmp_path)
+        body = b"\x55\x8b\xec\x5d\xc3"
+        cfg.target_binary.write_bytes(make_pe(body.ljust(0x10, b"\xcc") + body))
         (cfg.reversed_dir / "funcs").mkdir(exist_ok=True)
         src_file = cfg.reversed_dir / "funcs" / "a.c"
         write_source(
             src_file,
-            "/* ADDRESS: T 0x2000 */\nint b(void){return 0;}\n",
+            "/* ADDRESS: T 0x401010 */\nint b(void){return 0;}\n",
             encoding="utf-8",
-            metadata_fields={"T.0x2000": {"kind": "FUNCTION"}},
+            metadata_fields={"T.0x401010": {"kind": "FUNCTION"}},
         )
         monkeypatch.setattr(
             objdiff_project,
             "iter_source_bindings",
-            lambda sources, target=None, metadata_dir=None, project_root=None: [
+            lambda sources, target=None, metadata_dir=None, project_root=None, **_kw: [
                 (
                     src_file,
-                    [_fake_ann(0x2000, 5, "b", "_b"), _fake_ann(0x1000, 5, "a", "_a")],
+                    [_fake_ann(0x401010, 5, "b", "_b"), _fake_ann(0x401000, 5, "a", "_a")],
                 )
             ],
-        )
-        monkeypatch.setattr(
-            "rebrew.formats.binary_loader.extract_raw_bytes",
-            lambda p, va, size: b"\x55\x8b\xec\x5d\xc3",
         )
         units = objdiff_project._synthesize_target_objects(cfg, tmp_path / "target")
         assert len(units) == 1
@@ -584,18 +576,15 @@ class TestMultiArchAndElfObjects:
             format="pe",
         )
         cfg.reversed_dir.mkdir(exist_ok=True)
+        cfg.target_binary.write_bytes(make_pe(b"\x00\x00\x00\x00"))
         src_file = cfg.reversed_dir / "a.c"
         src_file.write_text("int a(void){return 0;}\n", encoding="utf-8")
         monkeypatch.setattr(
             objdiff_project,
             "iter_source_bindings",
-            lambda sources, target=None, metadata_dir=None, project_root=None: [
-                (src_file, [_fake_ann(0x1000, 4, "a", "a")])
+            lambda sources, target=None, metadata_dir=None, project_root=None, **_kw: [
+                (src_file, [_fake_ann(0x401000, 4, "a", "a")])
             ],
-        )
-        monkeypatch.setattr(
-            "rebrew.formats.binary_loader.extract_raw_bytes",
-            lambda p, va, size: b"\x00\x00\x00\x00",
         )
         units = objdiff_project._synthesize_target_objects(cfg, tmp_path / "target")
         assert len(units) == 1
@@ -651,18 +640,23 @@ class TestMultiArchAndElfObjects:
             endian="big",
         )
         cfg.reversed_dir.mkdir(exist_ok=True)
+        cfg.target_binary.write_bytes(
+            make_elf(
+                bytes.fromhex("03e00008 00000000"),
+                image_base=0x80000000,
+                text_va=0x80001000,
+                machine=8,
+                endian=">",
+            )
+        )
         src_file = cfg.reversed_dir / "a.c"
         src_file.write_text("int a(void){return 0;}\n", encoding="utf-8")
         monkeypatch.setattr(
             objdiff_project,
             "iter_source_bindings",
-            lambda sources, target=None, metadata_dir=None, project_root=None: [
+            lambda sources, target=None, metadata_dir=None, project_root=None, **_kw: [
                 (src_file, [_fake_ann(0x80001000, 8, "my_fn", "my_fn")])
             ],
-        )
-        monkeypatch.setattr(
-            "rebrew.formats.binary_loader.extract_raw_bytes",
-            lambda p, va, size: bytes.fromhex("03e00008 00000000"),
         )
         units = objdiff_project._synthesize_target_objects(cfg, tmp_path / "target")
         assert len(units) == 1

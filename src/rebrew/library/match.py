@@ -482,7 +482,6 @@ def _findings(
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     from rebrew.catalog.loaders import scan_reversed_dir
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
-    from rebrew.formats.binary_loader import extract_raw_bytes as _real_extract_raw_bytes
 
     found: list[dict[str, Any]] = []
     unchecked: list[dict[str, str]] = []
@@ -492,11 +491,11 @@ def _findings(
         for obj, body, relocs in entries:
             by_len.setdefault(len(body), []).append((sym, obj, body, relocs))
     binary_info = None
-    if extract_raw_bytes is _real_extract_raw_bytes:
-        try:
-            binary_info = load_binary(cfg.target_binary)
-        except Exception:
-            binary_info = None
+    binary_error: Exception | None = None
+    try:
+        binary_info = load_binary(cfg.target_binary)
+    except Exception as exc:
+        binary_error = exc
     for entry in scan_reversed_dir(cfg.reversed_dir, cfg=cfg):
         module = getattr(entry, "module", "") or ""
         address = getattr(entry, "va", None)
@@ -515,13 +514,11 @@ def _findings(
                     {"module": module, "va": f"0x{va:08x}", "reason": "no native inventory extent"}
                 )
                 continue
-            if binary_info is not None:
-                extracted = extract_bytes_at_va(binary_info, va, size, trim_padding=False)
-                if extracted is None:
-                    raise ValueError(f"VA 0x{va:08x} ({size} bytes) not found in binary")
-                data = extracted
-            else:
-                data = extract_raw_bytes(cfg.target_binary, va, size)
+            if binary_info is None:
+                raise binary_error or RuntimeError("target binary unavailable")
+            data = extract_bytes_at_va(binary_info, va, size, trim_padding=False)
+            if data is None:
+                raise ValueError(f"VA 0x{va:08x} ({size} bytes) not found in binary")
         except Exception as exc:
             unchecked.append(
                 {

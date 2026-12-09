@@ -5,6 +5,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 lazy from pathlib import Path
 
 import pytest
@@ -35,7 +36,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
     )
     import rebrew.catalog.pipeline as catalog_pipeline
 
-    monkeypatch.setattr(catalog_pipeline, "scan_reversed_dir", lambda _d, cfg=None: [])
+    monkeypatch.setattr(catalog_pipeline, "scan_reversed_dir", lambda _d, cfg=None, **_kw: [])
     monkeypatch.setattr(catalog_pipeline, "cached_function_list", lambda _cfg: [])
     monkeypatch.setattr(catalog_pipeline, "build_function_registry", lambda *a, **k: {})
     monkeypatch.setattr(catalog_pipeline, "get_text_section_size", lambda _p: 0x1000)
@@ -69,6 +70,17 @@ class TestCatalogCli:
         assert not list(cfg.db_dir.glob("data_*.json"))
         assert not list(cfg.db_dir.glob("*_functions.csv"))
         assert not list(cfg.db_dir.glob("coverage-*.toml"))
+
+    def test_scan_reads_inventory_bindings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = _patch(monkeypatch, tmp_path)
+        scan = Mock(return_value=[])
+        monkeypatch.setattr(catalog_pipeline, "scan_reversed_dir", scan)
+        catalog_pipeline.build_catalog_data(cfg, with_data=False, progress=False)
+        scan.assert_called_once_with(
+            cfg.reversed_dir, cfg=cfg, inventory_only=True, similarity=True
+        )
 
     def test_binary_directory_is_reported_missing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -117,7 +129,9 @@ class TestCatalogCli:
             "sections": {},
             "summary": {},
         }
-        monkeypatch.setattr(catalog_pipeline, "scan_reversed_dir", lambda _d, cfg=None: entries)
+        monkeypatch.setattr(
+            catalog_pipeline, "scan_reversed_dir", lambda _d, cfg=None, **_kw: entries
+        )
         monkeypatch.setattr(catalog_pipeline, "build_coverage_data", lambda *a, **k: data)
         cfg = SimpleNamespace(
             target_binary=tmp_path / "x.dll",
@@ -345,7 +359,7 @@ class TestCatalogCliSummary:
     def test_summary_counts(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _patch(monkeypatch, tmp_path)
         monkeypatch.setattr(
-            catalog_pipeline, "scan_reversed_dir", lambda _d, cfg=None: self._entries()
+            catalog_pipeline, "scan_reversed_dir", lambda _d, cfg=None, **_kw: self._entries()
         )
         registry = {
             va: {

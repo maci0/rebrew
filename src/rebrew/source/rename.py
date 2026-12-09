@@ -541,16 +541,10 @@ def _plan_function(
     pending_owners: dict[Path, Selection] | None = None,
 ) -> tuple[RenamePlan, dict[str, Any]]:
     """Resolve the function identity, then plan its rename."""
-    from rebrew.catalog.loaders import scan_reversed_dir as _real_scan_reversed_dir
     from rebrew.metadata.functions import get_entry
 
     # A rename reads names and identities, not comparison scores.
-    if scan_reversed_dir is _real_scan_reversed_dir:
-        entries = scan_reversed_dir(
-            cfg.reversed_dir, cfg=cfg, inventory_only=True, similarity=False
-        )
-    else:
-        entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg, similarity=False)
+    entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg, inventory_only=True, similarity=False)
     identity = _parse_identity(target_ident)
     if identity is not None:
         module, va = identity
@@ -788,17 +782,11 @@ def _plan_data(
     scaffold_paths: list[Path],
 ) -> tuple[RenamePlan, dict[str, Any]]:
     """Resolve the data identity (row or source global), then plan its rename."""
-    from rebrew.catalog.loaders import scan_reversed_dir as _real_scan_reversed_dir
     from rebrew.metadata.data import load_data_metadata
     from rebrew.utils import preset_module_key
 
     # A rename reads names and identities, not comparison scores.
-    if scan_reversed_dir is _real_scan_reversed_dir:
-        entries = scan_reversed_dir(
-            cfg.reversed_dir, cfg=cfg, inventory_only=True, similarity=False
-        )
-    else:
-        entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg, similarity=False)
+    entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg, inventory_only=True, similarity=False)
     rows = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     scan_files = {
         (getattr(e, "module", "") or "", getattr(e, "va", 0)): getattr(e, "filepath", "")

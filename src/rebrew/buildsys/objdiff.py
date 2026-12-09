@@ -330,37 +330,22 @@ def _synthesize_target_objects(cfg: Any, out_dir: Path) -> list[dict[str, Any]]:
     units: list[dict[str, Any]] = []
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    from rebrew.formats.binary_loader import extract_bytes_at_va, extract_raw_bytes, load_binary
-    from rebrew.metadata.bindings import iter_source_bindings as _real_iter_source_bindings
+    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
-    # Respect monkeypatches of binary_loader.extract_raw_bytes in tests; in
-    # production load the binary once instead of re-entering load_binary per fn.
-    use_cached_bin = getattr(extract_raw_bytes, "__module__", "") == "rebrew.formats.binary_loader"
     bin_info = None
     bin_load_error: Exception | None = None
-    if use_cached_bin:
-        try:
-            bin_info = load_binary(cfg.target_binary)
-        except Exception as exc:
-            bin_load_error = exc
+    try:
+        bin_info = load_binary(cfg.target_binary)
+    except Exception as exc:
+        bin_load_error = exc
 
-    bindings_iter = (
-        iter_source_bindings(
-            sources,
-            target=target_module_name,
-            metadata_dir=cfg.metadata_dir,
-            project_root=getattr(cfg, "root", None),
-            inventory_only=True,
-        )
-        if iter_source_bindings is _real_iter_source_bindings
-        else iter_source_bindings(
-            sources,
-            target=target_module_name,
-            metadata_dir=cfg.metadata_dir,
-            project_root=getattr(cfg, "root", None),
-        )
-    )
-    for path, annos in bindings_iter:
+    for path, annos in iter_source_bindings(
+        sources,
+        target=target_module_name,
+        metadata_dir=cfg.metadata_dir,
+        project_root=getattr(cfg, "root", None),
+        inventory_only=True,
+    ):
         fns: list[tuple[str, int, bytes]] = []
         for a in annos:
             if a.is_data:
@@ -370,12 +355,9 @@ def _synthesize_target_objects(cfg: Any, out_dir: Path) -> list[dict[str, Any]]:
             if size <= 0:
                 continue
             try:
-                if use_cached_bin:
-                    if bin_info is None:
-                        raise bin_load_error or RuntimeError("target binary unavailable")
-                    raw = extract_bytes_at_va(bin_info, va, size, trim_padding=False) or b""
-                else:
-                    raw = extract_raw_bytes(cfg.target_binary, va, size)
+                if bin_info is None:
+                    raise bin_load_error or RuntimeError("target binary unavailable")
+                raw = extract_bytes_at_va(bin_info, va, size, trim_padding=False) or b""
             except Exception as exc:
                 console.print(
                     f"[yellow]warning:[/yellow] skipping 0x{va:08x} "
