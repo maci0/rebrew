@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** a project on a registered non-MSVC profile without a `[compiler] command` key no longer resolves `compiler_command = "wine CL.EXE"` and `compiler_runner = "wine"`; the command defaults to empty, so an image-backed profile runs its image and `rebrew cfg effective` shows no MSVC command.
 - **Fixed:** a function compiled as C++ by Borland C++ (`bcc -P`, or a `.cpp` source) is found under its stored C symbol. `rebrew test` answered `EXTRACT_ERROR` for `@fcn$qpii`: `rebrew.matcher.parsers.list_obj_symbols` listed nothing for OMF objects, and the C-name match did not read Borland's `@name$q<params>` mangling. Added `rebrew.formats.omf16.omf_symbols`.
 - **Fixed:** two `ADDRESS:` anchors for the same module stacked over one declaration are refused with an error naming both addresses and the declaration they bind. Rebrew read them as one declaration at two addresses, reported a duplicate VA "also in" the same file (E013), and `rebrew lint --fix` then wrote a data row for the function's address.
 - **Fixed:** `rebrew match flags` sweeps the Borland flag dialect (`-O1`/`-O2`/`-Od`, `-K`) for `borland-5.0` and `borland-5.6`. Without a packaged flag set they fell back to the GCC axes (`-O0`, `-O3`, `-Os`), which `bcc32` does not accept.

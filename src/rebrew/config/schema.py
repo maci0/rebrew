@@ -727,10 +727,17 @@ def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
     parsing fails. A blank command returns ``("", "")`` for a registered
     image-backed profile and raises ``ConfigError`` otherwise.
     """
-    command_raw = as_str(compiler.get("command"), "wine CL.EXE", "compiler.command")
+    profile = str(compiler.get("profile") or "").strip()
+    default_command = "wine CL.EXE"
+    if "command" not in compiler:
+        from rebrew.compiler.toolchain import profile_family
+
+        # The CL.EXE default belongs to MSVC; another registered family has none.
+        if profile_family(profile) not in ("", "msvc"):
+            default_command = ""
+    command_raw = as_str(compiler.get("command"), default_command, "compiler.command")
     if not command_raw.strip():
         # Image-backed profiles need no host command; native ones are rejected below.
-        profile = str(compiler.get("profile") or "").strip()
         # Outside the try: the except clause below must be able to name it.
         from rebrew.registry import RegistryError
 

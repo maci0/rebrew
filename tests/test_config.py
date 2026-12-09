@@ -2352,6 +2352,17 @@ command = "wine toolchain/msvc/6.0-win32/VC98/Bin/CL.EXE"
         assert cfg.compiler_includes == Path("")
         assert cfg.compiler_libs == Path("")
 
+    def test_non_msvc_image_profile_gets_no_msvc_command(self, tmp_path: Path) -> None:
+        """Without a command key, an image-backed Borland profile runs its image,
+        not a defaulted ``wine CL.EXE``."""
+        toml = self.TOML.replace(
+            'profile = "msvc-6.0"\ncommand = "wine toolchain/msvc/6.0-win32/VC98/Bin/CL.EXE"\n',
+            'profile = "borland-5.0"\n',
+        )
+        assert "command" not in toml
+        cfg = load_config(_make_project(tmp_path, toml))
+        assert (cfg.compiler_runner, cfg.compiler_command) == ("", "")
+
     def test_missing_includes_falls_back(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew import utils as rebrew_utils
 
