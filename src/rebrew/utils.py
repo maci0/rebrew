@@ -1099,29 +1099,19 @@ def floor_pct(part: float, whole: float, decimals: int = 1) -> float:
             # float-overflow path below instead of raising.
             return float(10**6)
     scale = float(10**decimals)
-    # Floor the exact binary values, not a float product: the old
-    # ``floor(round(100 * ratio * scale, 6))`` rounded a share one ulp
-    # below the next tenth up to it (0.009 as a float reads 0.9%, exact
-    # 0.8%). ``Fraction(float)`` is exact, so the integer floor below
-    # never crosses a boundary the inputs did not cross. Huge ints take
-    # the same path (Fraction(int) is exact); a quotient past float range
-    # saturates, like the float-overflow path it replaces.
-    #
-    # Exception: ``whole == 100`` means *part* is already a percent (a
-    # stored ``match_percent``), whose value is the decimal its shortest
-    # repr round-trips through JSON. The exact binary value of float
-    # 99.6 sits below 99.6, so flooring it read a stored 99.6 as 99.5.
-    # Floor the repr decimal there; computed shares (whole 1.0, counts)
-    # keep the exact-binary floor above.
+    # Floor exact rationals, not a float product: the old
+    # ``floor(round(100 * ratio * scale, 6))`` lifted a share just below a
+    # boundary to it. A float reads as the decimal its shortest repr names:
+    # a share ``k / n`` computed in float, or a percent stored through
+    # JSON, sits up to an ulp below that decimal, and flooring the binary
+    # value read 7/10 as 69.9% and a stored 99.6 as 99.5. Ints stay exact;
+    # a quotient past float range saturates.
     from fractions import Fraction
 
     try:
-        if isinstance(part, float) and whole == 100:
-            from decimal import Decimal
-
-            scaled = Fraction(Decimal(repr(part))) * 100 * (10**decimals) / Fraction(whole)
-        else:
-            scaled = Fraction(part) * 100 * (10**decimals) / Fraction(whole)
+        num = Fraction(repr(float(part))) if isinstance(part, float) else Fraction(part)
+        den = Fraction(repr(float(whole))) if isinstance(whole, float) else Fraction(whole)
+        scaled = num * 100 * (10**decimals) / den
     except OverflowError, ZeroDivisionError, ValueError:
         return float(10**6) if part > 0 else 0.0
     units = scaled.numerator // scaled.denominator
@@ -1144,8 +1134,8 @@ def floor_places(value: float, places: int = 4) -> float:
     product, so a value whose decimal sits exactly on a boundary can drop
     a whole unit: ``1.005`` floored to 4dp reads ``1.0049``. Measurements
     arrive as decimals (a LIEF float's shortest repr round-trips through
-    JSON), so floor that decimal in integers instead, like the stored-
-    percent lane of :func:`floor_pct`. Zero normalizes ``-0.0`` to ``0.0``.
+    JSON), so floor that decimal in integers instead, like the float lane
+    of :func:`floor_pct`. Zero normalizes ``-0.0`` to ``0.0``.
     """
     from decimal import Decimal
     from fractions import Fraction

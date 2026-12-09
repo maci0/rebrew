@@ -2366,12 +2366,14 @@ class TestFloorPct:
         assert floor_pct(3000, 3000001) == 0.0
         assert floor_pct(1334002, 2000003) == 66.6
 
-    def test_float_share_below_a_tenth_floors_exactly(self) -> None:
-        # 0.009 / 0.011 as floats sit one ulp below 0.9% / 1.1% exactly;
-        # rounding the float product lifted them to the boundary.
-        assert floor_pct(0.009, 1.0) == 0.8
-        assert floor_pct(0.011, 1.0) == 1.0
-        assert floor_pct(0.57, 1.0) == 56.9
+    def test_float_share_floors_its_decimal(self) -> None:
+        # A share k/n computed in float sits up to an ulp below its decimal;
+        # flooring the binary value read 7/10 as 69.9%. The float share
+        # floors like its counts, and one truly below a tenth still floors.
+        for count, total in [(7, 10), (29, 100), (249, 250), (9, 1000), (11, 1000), (57, 100)]:
+            assert floor_pct(count / total, 1.0) == floor_pct(count, total)
+        assert floor_pct(0.7, 1.0) == 70.0
+        assert floor_pct(3000 / 3000001, 1.0) == 0.0
 
     def test_stored_percent_floors_its_decimal(self) -> None:
         # whole=100: part is already a percent stored through JSON, so
