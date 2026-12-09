@@ -222,6 +222,20 @@ class TestMainSink:
             scans.main()
 
 
+def _stub_struct_scan(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Stub ``scans.workload`` for ``struct_scan`` with a tiny deterministic payload and matching digest."""
+    import hashlib
+    import json as json_mod
+
+    payload = [{"ok": True}]
+    digest = hashlib.sha256(
+        json_mod.dumps(payload, sort_keys=True, default=scans._serialize).encode()
+    ).hexdigest()
+    monkeypatch.setattr(scans, "workload", lambda case, directory: lambda: payload)
+    monkeypatch.setitem(scans.EXPECTED_DIGEST, "struct_scan", digest)
+    return digest
+
+
 def test_main_does_not_serialize_inside_timed_runs(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -230,6 +244,7 @@ def test_main_does_not_serialize_inside_timed_runs(
     # sunk raw during timing and compared after.
     import json as json_mod
 
+    _stub_struct_scan(monkeypatch)
     orig_dumps = json_mod.dumps
     timed_dumps = {"n": 0}
     in_measure = {"active": False}
@@ -365,6 +380,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     import platform as _platform
     import statistics as _st
 
+    output = _stub_struct_scan(monkeypatch)
     tight_old = [0.9, 1.0, 1.1]
     tight_new = [1.9, 2.0, 2.1]
 
@@ -383,11 +399,6 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
             "child_cpu_samples": [0.0] * len(tight_new),
         }
 
-    # Real output hash for the case, from one untimed run.
-    run = scans.workload("struct_scan", tmp_path)
-    output = hashlib.sha256(
-        _json.dumps(run(), sort_keys=True, default=scans._serialize).encode()
-    ).hexdigest()
     fp = hashlib.sha256()
     fp.update(Path(scans.__file__).read_bytes())
     fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
@@ -423,6 +434,8 @@ def test_main_refuses_current_row_with_too_few_samples(
     # A 1-sample median recomputes but carries no spread: accepting it
     # printed a rate over noise and saved a baseline validate_compare_baseline
     # refuses whole. Mirrors the perf10 runners' current-row refusal.
+    _stub_struct_scan(monkeypatch)
+
     def short_measure(fn: Any, **kwargs: Any) -> dict[str, Any]:
         fn()
         for _ in range(kwargs.get("repeat", 9)):
@@ -450,6 +463,8 @@ def test_main_refuses_current_row_with_unrecomputable_median(
 ) -> None:
     # Samples disagreeing with the stored median verdict on a figure no
     # sample supports; refuse the current row before any rate prints.
+    _stub_struct_scan(monkeypatch)
+
     def lying_measure(fn: Any, **kwargs: Any) -> dict[str, Any]:
         fn()
         for _ in range(kwargs.get("repeat", 9)):

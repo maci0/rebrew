@@ -342,11 +342,10 @@ class TestPackagingMetadata:
         # Historical cuts whose tags were never pushed stay readable (and
         # honest) only while their section says so up front; a bare dated
         # heading with no tag reads as a release that exists.
-        orphaned = sorted(
-            v
-            for v in sections - tags
-            if not re.search(rf"^## \[{re.escape(v)}\][^\n]*\n\n> Never tagged", text, flags=re.M)
+        never_tagged = set(
+            re.findall(r"^## \[(\d+\.\d+\.\d+)\][^\n]*\n\n> Never tagged", text, flags=re.M)
         )
+        orphaned = sorted(sections - tags - never_tagged)
         assert orphaned == [], (
             f"CHANGELOG.md dated section(s) with no git tag: {orphaned} "
             "(tag the release commit, or drop the section)"
