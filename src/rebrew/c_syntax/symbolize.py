@@ -135,7 +135,7 @@ def missing_relocations(
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
     from rebrew.formats.relocations import relocation_spans
 
-    symbols = parse_link_map(decode_link_map(link_map.read_bytes()))
+    symbols = parse_link_map(decode_link_map(link_map.read_bytes()), image=built)
     objects = object_names(source)
     built_functions = {
         sym.name: sym.va

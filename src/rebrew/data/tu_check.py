@@ -155,7 +155,10 @@ def main(
         text = decode_link_map(map_path.read_bytes())
     except OSError as exc:
         error_exit(f"cannot read link map {map_path}: {exc}", json_mode=json_output)
-    rows = tu_data_shapes(parse_link_map(text))
+    try:
+        rows = tu_data_shapes(parse_link_map(text))
+    except ValueError as exc:  # a TLINK32 map: no object origins to group by
+        error_exit(str(exc), json_mode=json_output)
     flagged = [row for row in rows if row["issues"]]
     if json_output:
         json_print(

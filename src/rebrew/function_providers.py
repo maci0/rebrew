@@ -360,7 +360,8 @@ def resolve_library_providers(
                 "symbol": entry.symbol,
             }
     raw = getattr(cfg, "raw_link", None)
-    link_map = Path(raw).with_suffix(".map") if raw else None
+    image = Path(raw) if raw else None
+    link_map = image.with_suffix(".map") if image else None
     symbols: dict[str, set[tuple[str, str, str]]] = {}
     prebuilt_archives = {
         fold_ident(PureWindowsPath(spec).stem)
@@ -368,7 +369,7 @@ def resolve_library_providers(
         if spec
     }
     if link_map is not None and link_map.is_file():
-        for symbol in parse_link_map(decode_link_map(link_map.read_bytes())):
+        for symbol in parse_link_map(decode_link_map(link_map.read_bytes()), image=image):
             if symbol.is_function:
                 symbols.setdefault(symbol.name, set()).add(
                     (symbol.library, symbol.member, symbol.object)

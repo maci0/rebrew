@@ -1104,14 +1104,16 @@ def mark_literals(
     from rebrew.data.ownership import decode_link_map, parse_link_map
 
     cfg = require_config(target=target, json_mode=json_output)
+    image = None
     if link_map is None:
         raw = getattr(cfg, "raw_link", None)
         if raw is None:
             error_exit("no link map: pass --link-map or configure raw_link", json_mode=json_output)
-        link_map = Path(raw).with_suffix(".map")
+        image = Path(raw)
+        link_map = image.with_suffix(".map")
     try:
         text = decode_link_map(link_map.read_bytes())
-        report = mark_literal_rows(cfg, parse_link_map(text), dry_run=dry_run)
+        report = mark_literal_rows(cfg, parse_link_map(text, image=image), dry_run=dry_run)
     except OSError as exc:
         error_exit(f"cannot read link map: {exc}", json_mode=json_output)
     except ValueError as exc:

@@ -221,8 +221,8 @@ def _built_va(name: str, fields: dict[str, Any], built_symbols: dict[str, int]) 
     return built_symbols.get(f"_{name}", built_symbols.get(name))
 
 
-def link_map_symbols(text: str) -> dict[str, int]:
-    """Unambiguous data symbol names and VAs from an MSVC link map.
+def link_map_symbols(text: str, *, image: Path | None = None) -> dict[str, int]:
+    """Unambiguous data symbol names and VAs from an MSVC or TLINK32 link map.
 
     Functions are left out: a data row never names code. Import slots are
     included for placement, independently of static archive storage ownership.
@@ -230,7 +230,7 @@ def link_map_symbols(text: str) -> dict[str, int]:
     from rebrew.data.ownership import parse_link_map
 
     values: dict[str, set[int]] = {}
-    for sym in parse_link_map(text, include_imports=True):
+    for sym in parse_link_map(text, include_imports=True, image=image):
         if not sym.is_function:
             values.setdefault(sym.name, set()).add(sym.va)
     return {name: next(iter(v)) for name, v in values.items() if len(v) == 1}

@@ -627,3 +627,34 @@ class TestFieldsSelection:
         result = CliRunner().invoke(app, ["--json", "--fields", "bogus"])
         assert result.exit_code == 2
         assert "Unknown --fields value" in result.output
+
+
+_TLINK_FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def test_tlink32_map_places_functions_from_its_image(tmp_path: Path) -> None:
+    """TLINK32 maps give segment:offset only; the linked image supplies the VAs.
+
+    Fixtures: ``bcc32 -c a.c`` and ``tlink32 /Tpe /aa /c /m c0w32.obj a.obj`` in
+    ``rebrew/borland:5.0-win32``, where a.c defines ``FUN_00477d78``, ``f`` and
+    the data ``DAT_004a0328``.
+    """
+    import shutil
+
+    import rebrew.text_audit as ta
+
+    image = tmp_path / "a.exe"
+    shutil.copy(_TLINK_FIXTURES / "tlink32_bcc50.exe", image)
+    shutil.copy(_TLINK_FIXTURES / "tlink32_bcc50.map.txt", tmp_path / "a.map")
+    actual = ta.collect_actual_vas(tmp_path, image)
+    assert actual["FUN_00477d78"] == 0x40107C
+    assert actual["f"] == 0x40108A
+    assert "DAT_004a0328" not in actual
+
+
+def test_tlink32_map_without_its_image_is_refused() -> None:
+    from rebrew.data.ownership import parse_link_map
+
+    text = (_TLINK_FIXTURES / "tlink32_bcc50.map.txt").read_text(encoding="ascii")
+    with pytest.raises(ValueError, match="TLINK32 map"):
+        parse_link_map(text)

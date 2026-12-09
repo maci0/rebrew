@@ -1273,7 +1273,9 @@ def main(
             from rebrew.data.ownership import decode_link_map
             from rebrew.data.verify import link_map_symbols
 
-            built_symbols = link_map_symbols(decode_link_map(map_path.read_bytes()))
+            built_symbols = link_map_symbols(
+                decode_link_map(map_path.read_bytes()), image=built_path
+            )
             if getattr(cfg, "arch", "x86_32") == "x86_32":
                 from rebrew.data.placement import private_data_symbols
 
@@ -1462,7 +1464,7 @@ def main(
         if text_map.is_file():
             from rebrew.data.ownership import decode_link_map, parse_link_map
 
-            symbols = parse_link_map(decode_link_map(text_map.read_bytes()))
+            symbols = parse_link_map(decode_link_map(text_map.read_bytes()), image=built_path)
             text_mapped = {(s.name, s.va) for s in symbols if s.is_function}
             actual = map_function_vas(symbols)
             placement_source = str(text_map)

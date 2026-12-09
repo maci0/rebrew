@@ -98,11 +98,11 @@ class NameIndex:
         return None
 
 
-def link_map_index(text: str) -> NameIndex:
-    """Every public and static symbol of an MSVC link map, code and data."""
+def link_map_index(text: str, *, image: Path | None = None) -> NameIndex:
+    """Every public and static symbol of an MSVC or TLINK32 link map, code and data."""
     from rebrew.data.ownership import parse_link_map
 
-    return NameIndex([(s.va, 0, s.name) for s in parse_link_map(text)])
+    return NameIndex([(s.va, 0, s.name) for s in parse_link_map(text, image=image)])
 
 
 def data_row_index(cfg: Any) -> NameIndex:
@@ -310,7 +310,10 @@ def main(
     if map_path.is_file():
         from rebrew.data.ownership import decode_link_map
 
-        symbols = link_map_index(decode_link_map(map_path.read_bytes()))
+        try:
+            symbols = link_map_index(decode_link_map(map_path.read_bytes()), image=built_path)
+        except ValueError as exc:
+            error_exit(str(exc), json_mode=json_output)
     elif link_map is not None:
         error_exit(f"link map not found: {link_map}", json_mode=json_output)
     else:

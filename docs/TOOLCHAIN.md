@@ -1441,6 +1441,12 @@ and writes them as a response file. The map file lands beside the image.
 Archives (`TLIB`) are not bridged; `rebrew build driver lib` refuses the profile.
 Only `borland-5.0` has been built end to end.
 
+Pass `/m` to TLINK32 for a map with publics. Rebrew reads that map for
+placement (`verify --text`, `verify --data`, `binary relocs`, `data list` and
+`check-data-placement`) and takes section addresses from the linked image beside
+it, since the map is section-relative. The map names no objects or archives, so
+`build link-providers` and `build check-tu-data` refuse it.
+
 Pass the startup object and TLINK32 options as link options, and the import and
 runtime libraries as link libraries:
 

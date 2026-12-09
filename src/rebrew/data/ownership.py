@@ -36,6 +36,15 @@ _MAP_SEGMENT_ROW = re.compile(
     r"^\s*([0-9a-fA-F]{4}):([0-9a-fA-F]{8,16})\s+([0-9a-fA-F]+)H\s+(\S+)\s+\S+\s*$"
 )
 
+# Borland TLINK32 /m map: a segment table row ` 0001:00000000 000000402H _TEXT  CODE`
+# and ``Publics by Value`` rows ` 0001:0000007C  Idle _name`, relative to a PE
+# section. The map has no absolute addresses and no object or library origins.
+_TLINK_SEGMENT_ROW = re.compile(
+    r"^\s*([0-9a-fA-F]{4}):[0-9a-fA-F]{8}\s+[0-9a-fA-F]+H\s+\S+\s+(\S+)\s*$"
+)
+_TLINK_PUBLIC_ROW = re.compile(r"^\s*([0-9a-fA-F]{4}):([0-9a-fA-F]{8})\s+(?:Idle\s+)?(\S.*?)\s*$")
+_TLINK_PUBLICS = "Publics by Value"
+
 #: Name prefixes of MSVC compiler-generated literal COMDATs: ``??_C@`` string
 #: literals and ``__real@`` floating-point constants.
 COMPILER_LITERAL_PREFIXES = ("??_C@", "__real@")
@@ -91,9 +100,59 @@ def decode_link_map(raw: bytes) -> str:
     return raw.decode(detect_source_encoding(raw))
 
 
-def parse_link_map(text: str, *, include_imports: bool = False) -> list[LinkSymbol]:
-    """Read MSVC Publics/Static symbols; optionally retain linker-owned imports."""
-    segments = _map_sections(text)
+def _pe_map_segments(image: Path) -> dict[int, tuple[int, str]]:
+    """Segment number -> ``(VA, section name)`` of a linked PE, for TLINK32 maps."""
+    from rebrew.formats.binary_loader import load_binary
+
+    seen: set[tuple[int, int]] = set()
+    out: dict[int, tuple[int, str]] = {}
+    for name, section in load_binary(image).sections.items():
+        if (section.va, section.size) in seen:  # the loader's ``.text`` alias
+            continue
+        seen.add((section.va, section.size))
+        out[len(out) + 1] = (section.va, name)
+    return out
+
+
+def _parse_tlink_map(text: str, segments: dict[int, tuple[int, str]]) -> list[LinkSymbol]:
+    """Publics of a TLINK32 map placed at their image section addresses."""
+    head, _sep, publics = text.partition(_TLINK_PUBLICS)
+    code_segments = {
+        int(match.group(1), 16)
+        for line in head.splitlines()
+        if (match := _TLINK_SEGMENT_ROW.match(line)) and match.group(2) == "CODE"
+    }
+    symbols: list[LinkSymbol] = []
+    for line in publics.splitlines()[1:]:
+        match = _TLINK_PUBLIC_ROW.match(line)
+        if match is None:
+            continue
+        segment, offset, name = int(match.group(1), 16), int(match.group(2), 16), match.group(3)
+        if segment not in segments:
+            raise ValueError(f"TLINK32 map names segment {segment}, which the image lacks")
+        base, section = segments[segment]
+        symbols.append(
+            LinkSymbol(name, base + offset, "", "", False, segment in code_segments, "", section)
+        )
+    return symbols
+
+
+def parse_link_map(
+    text: str,
+    *,
+    include_imports: bool = False,
+    image: Path | None = None,
+) -> list[LinkSymbol]:
+    """Read MSVC Publics/Static symbols; optionally retain linker-owned imports.
+
+    A Borland TLINK32 map is read too. Its rows are section-relative, so it
+    needs the linked *image* for section addresses.
+    """
+    if _TLINK_PUBLICS in text and "Rva+Base" not in text:
+        if image is None:
+            raise ValueError("a TLINK32 map gives section offsets only; pass its linked image")
+        return _parse_tlink_map(text, _pe_map_segments(image))
+    msvc_segments = _map_sections(text)
     symbols: list[LinkSymbol] = []
     for line in text.splitlines():
         match = _MAP_ROW.match(line)
@@ -104,7 +163,7 @@ def parse_link_map(text: str, *, include_imports: bool = False) -> list[LinkSymb
         section = next(
             (
                 section_name
-                for start, end, section_name in segments.get(int(segment, 16), [])
+                for start, end, section_name in msvc_segments.get(int(segment, 16), [])
                 if start <= offset_value < end
             ),
             "",
@@ -302,17 +361,19 @@ def enrich_library_owners(
                 if entry.va in imports and entry.storage_kind != "span":
                     entry.storage_kind = "import"
                     entry.generated_owners.append(imports[entry.va])
+    image = None  # a TLINK32 map needs its image; only the raw link's map has one
     if link_map is None:
         raw = getattr(cfg, "raw_link", None)
         if raw is None:
             resolve_backing_owners(scan)
             return
-        link_map = Path(raw).with_suffix(".map")
+        image = Path(raw)
+        link_map = image.with_suffix(".map")
         if not link_map.is_file():
             resolve_backing_owners(scan)
             return
     map_bytes = link_map.read_bytes()
-    rows = parse_link_map(decode_link_map(map_bytes))
+    rows = parse_link_map(decode_link_map(map_bytes), image=image)
     map_hash = hashlib.sha256(map_bytes).hexdigest()
     symbols: dict[str, LinkSymbol | None] = {}
     for row in rows:

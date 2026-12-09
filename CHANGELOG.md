@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** Borland TLINK32 `/m` maps are read for raw-link placement. Before, a TLINK32 map beside the raw link parsed as empty, so `verify --text` reported every function missing. Its section-relative rows take their addresses from the linked image; `build link-providers` and `build check-tu-data` refuse a TLINK32 map, which names no objects. `parse_link_map` gains an `image` keyword.
 - **Fixed:** `rebrew build symbol-stubs` reads Borland TLINK32's `Error: Unresolved external '<symbol>'` lines as well as MSVC LNK2001/LNK2019, so a Borland link can generate its stub TU.
 - **Fixed:** the Borland CMake driver adds the source file's directory to the include path, as `rebrew test` does, so `#include "header.h"` beside the source resolves in a CMake build and both compile with the same search order.
 - **Fixed:** `rebrew orphans list`/`prune` counts a source `DATA` anchor as a claim on its data row, so an anchored but unregistered global is no longer listed (and pruned) as an orphan. A function in the inventory no longer shields a data row at the same VA; exported VAs still do.

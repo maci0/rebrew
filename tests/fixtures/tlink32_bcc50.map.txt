@@ -1,0 +1,104 @@
+
+ Start         Length     Name                   Class
+ 0001:00000000 000000402H _TEXT                  CODE
+ 0002:00000000 0000001F0H _DATA                  DATA
+ 0002:000001F0 000000000H _TLSCBA                TLSCBA
+ 0002:000001F0 000000000H _INIT_                 INITDATA
+ 0002:000001F0 000000000H _INITEND_              INITDATA
+ 0002:000001F0 000000000H _EXIT_                 EXITDATA
+ 0002:000001F0 000000000H _EXITEND_              EXITDATA
+ 0002:000001F0 000000000H CONST                  CONST
+ 0002:000001F0 000000018H _BSS                   BSS
+ 0002:00000208 000000000H _BSSEND                BSS
+
+  Address         Publics by Name
+
+ 0001:000000EE  Idle set_terminate(void(*)())
+ 0001:000001D2  Idle set_unexpected(void(*)())
+ 0001:000000E8  Idle terminate()
+ 0001:000001CC  Idle unexpected()
+ 0001:0000026B  Idle __GetPolymorphicDTC(void*,unsigned int)
+ 0001:000000A8       @__InitExceptBlock
+ 0001:0000009B       WinMain
+ 0002:00000074  Idle _DAT_004a0328
+ 0001:0000008A  Idle _f
+ 0001:0000007C  Idle _FUN_00477d78
+ 0002:000001F4  Idle _g_buf
+ 0001:00000000  Idle __acrtused
+ 0002:00000160  Idle __DebuggerHookData
+ 0002:00000204       __DestructorCountPtr
+ 0001:0000028A       __ExceptInit
+ 0002:0000015C  Idle __ExceptVarsSize
+ 0002:000001EC       __fmode
+ 0001:00000074  Idle __GetExceptDLLinfo
+ 0001:0000036C       __GetExceptDLLinfoInternal
+ 0002:00000062  Idle __hInstance
+ 0001:000003A8       __matherr
+ 0001:000003D4       __matherrl
+ 0002:0000005A  Idle __TLS_index
+ 0002:0000005E  Idle __TLS_index4
+ 0001:00000113  Idle ___call_terminate
+ 0001:000001F7  Idle ___call_unexpected
+ 0002:00000078  Idle ___CPPexceptionList
+ 0002:00000088  Idle ___debuggerHookDataP
+ 0002:00000080  Idle ___debuggerHookFN
+ 0002:00000084  Idle ___debuggerWatchingP
+ 0002:0000007C  Idle ___exceptFlags
+ 0002:000000A4  Idle ___exceptMemAllocVars
+ 0002:000000A0  Idle ___exceptStaticBuffP
+ 0002:000000A8  Idle ___ExceptStaticXbuff
+ 0002:00000058       ___isDLL
+ 0002:00000059  Idle ___isGUI
+ 0001:000003A8  Idle ___org__matherr
+ 0001:000003D4  Idle ___org__matherrl
+ 0002:0000008C  Idle ___terminatePTR
+ 0002:0000009C  Idle ___throwExceptionName
+ 0002:00000094  Idle ___throwFileName
+ 0002:00000098  Idle ___throwLineNumber
+ 0002:00000090  Idle ___unexpectdPTR
+
+  Address         Publics by Value
+
+ 0001:00000000  Idle __acrtused
+ 0001:00000074  Idle __GetExceptDLLinfo
+ 0001:0000007C  Idle _FUN_00477d78
+ 0001:0000008A  Idle _f
+ 0001:0000009B       WinMain
+ 0001:000000A8       @__InitExceptBlock
+ 0001:000000E8  Idle terminate()
+ 0001:000000EE  Idle set_terminate(void(*)())
+ 0001:00000113  Idle ___call_terminate
+ 0001:000001CC  Idle unexpected()
+ 0001:000001D2  Idle set_unexpected(void(*)())
+ 0001:000001F7  Idle ___call_unexpected
+ 0001:0000026B  Idle __GetPolymorphicDTC(void*,unsigned int)
+ 0001:0000028A       __ExceptInit
+ 0001:0000036C       __GetExceptDLLinfoInternal
+ 0001:000003A8  Idle ___org__matherr
+ 0001:000003A8       __matherr
+ 0001:000003D4       __matherrl
+ 0001:000003D4  Idle ___org__matherrl
+ 0002:00000058       ___isDLL
+ 0002:00000059  Idle ___isGUI
+ 0002:0000005A  Idle __TLS_index
+ 0002:0000005E  Idle __TLS_index4
+ 0002:00000062  Idle __hInstance
+ 0002:00000074  Idle _DAT_004a0328
+ 0002:00000078  Idle ___CPPexceptionList
+ 0002:0000007C  Idle ___exceptFlags
+ 0002:00000080  Idle ___debuggerHookFN
+ 0002:00000084  Idle ___debuggerWatchingP
+ 0002:00000088  Idle ___debuggerHookDataP
+ 0002:0000008C  Idle ___terminatePTR
+ 0002:00000090  Idle ___unexpectdPTR
+ 0002:00000094  Idle ___throwFileName
+ 0002:00000098  Idle ___throwLineNumber
+ 0002:0000009C  Idle ___throwExceptionName
+ 0002:000000A0  Idle ___exceptStaticBuffP
+ 0002:000000A4  Idle ___exceptMemAllocVars
+ 0002:000000A8  Idle ___ExceptStaticXbuff
+ 0002:0000015C  Idle __ExceptVarsSize
+ 0002:00000160  Idle __DebuggerHookData
+ 0002:000001EC       __fmode
+ 0002:000001F4  Idle _g_buf
+ 0002:00000204       __DestructorCountPtr

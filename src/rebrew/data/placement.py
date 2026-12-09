@@ -121,7 +121,7 @@ def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dic
     image = load_binary(built)
     if image.format != "pe":
         return {}
-    rows = parse_link_map(decode_link_map(map_path.read_bytes()))
+    rows = parse_link_map(decode_link_map(map_path.read_bytes()), image=built)
     by_object: dict[str, list[LinkSymbol]] = defaultdict(list)
     by_library_member: dict[str, dict[str, list[LinkSymbol]]] = defaultdict(
         lambda: defaultdict(list)

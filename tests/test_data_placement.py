@@ -210,7 +210,7 @@ def test_private_symbol_selection_keeps_map_order_and_collisions(
         SimpleNamespace(object="one.obj", member="", library="", name="a", va=2),
         SimpleNamespace(object="", member="M.OBJ", library="path/CRT.lib", name="b", va=3),
     ]
-    monkeypatch.setattr("rebrew.data.ownership.parse_link_map", lambda _: rows)
+    monkeypatch.setattr("rebrew.data.ownership.parse_link_map", lambda _, **_kw: rows)
     monkeypatch.setattr("rebrew.data.ownership.cached_data_archives", lambda _: {"crt": "lib"})
     monkeypatch.setattr("rebrew.formats.archives.parse_archive", lambda _: [("m.obj", b"member")])
     monkeypatch.setattr(
@@ -248,7 +248,7 @@ def test_private_symbols_reject_malformed_compile_commands(
     map_path = tmp_path / "built.map"
     map_path.write_text("map", encoding="utf-8")
     (tmp_path / "compile_commands.json").write_text(json.dumps(payload), encoding="utf-8")
-    monkeypatch.setattr("rebrew.data.ownership.parse_link_map", lambda _: [])
+    monkeypatch.setattr("rebrew.data.ownership.parse_link_map", lambda _, **_kw: [])
     monkeypatch.setattr("rebrew.data.ownership.cached_data_archives", lambda _: {})
     monkeypatch.setattr(
         "rebrew.formats.binary_loader.load_binary", lambda _: SimpleNamespace(format="pe")
@@ -276,7 +276,7 @@ def test_private_symbols_read_windows_spelled_compile_commands(
         encoding="utf-8",
     )
     rows = [SimpleNamespace(object="ref.obj", member="", library="", name="a", va=1)]
-    monkeypatch.setattr("rebrew.data.ownership.parse_link_map", lambda _: rows)
+    monkeypatch.setattr("rebrew.data.ownership.parse_link_map", lambda _, **_kw: rows)
     monkeypatch.setattr("rebrew.data.ownership.cached_data_archives", lambda _: {})
     monkeypatch.setattr(
         "rebrew.formats.binary_loader.load_binary", lambda _: SimpleNamespace(format="pe")
