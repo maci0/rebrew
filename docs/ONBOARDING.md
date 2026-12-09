@@ -59,9 +59,10 @@ pass, continue to the [first match walkthrough](GETTING_STARTED.md#4-review-proj
 ### 16-bit targets
 
 `intake` sets `arch = "x86_16"` for DOS MZ and Windows NE binaries; select a
-16-bit profile. For Delphi 1.0, `verify` builds the whole program and compares
-each function's span of the NE; `rebrew build delphi` and
-`rebrew binary ne-compare` cover whole-file builds. See [Delphi whole-program builds](TOOLCHAIN.md#delphi-10-16-bit-ne-whole-program-builds).
+16-bit profile. For Delphi 1.0, `verify` builds the whole program locally and
+compares each function's span of the NE. With a recompile service configured it
+answers NOT_RUN: the recompile client returns an object, not a linked program.
+`rebrew build delphi` and `rebrew binary ne-compare` cover whole-file builds. See [Delphi whole-program builds](TOOLCHAIN.md#delphi-10-16-bit-ne-whole-program-builds).
 
 ## Manual discovery
 

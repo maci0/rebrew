@@ -10,7 +10,7 @@ lazy import pytest
 
 from rebrew.compiler.compile import compile_and_compare, precompile_batch
 from rebrew.compiler.delphi_compare import compare_ne_function, program_inputs_digest
-from rebrew.compiler.toolchain import RunResult
+from rebrew.compiler.toolchain import RunResult, ToolchainError
 from rebrew.verify.hash import entry_headers_fp
 
 if TYPE_CHECKING:
@@ -167,6 +167,53 @@ class TestCompileAndCompare:
         assert result.status == "COMPILE_ERROR"
         assert "exactly one .dpr" in result.message
         assert calls == []
+
+    def test_a_configured_recompile_service_is_not_bypassed_by_a_local_build(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg, unit = _project(tmp_path, _ne())
+        calls = _fake_dcc(monkeypatch, _ne())
+        monkeypatch.setenv("REBREW_RECOMPILE_URL", "http://127.0.0.1:9")
+        result = compile_and_compare(
+            cast("ProjectConfig", cfg),
+            unit,
+            "",
+            BODY,
+            [],
+            section_va=FUNCTION_VA,
+            use_cache=False,
+        )
+        assert result.status == "NOT_RUN"
+        assert isinstance(result.error, ToolchainError)
+        assert result.error.kind == "validation"
+        assert "recompile service" in result.message
+        assert calls == []
+
+    def test_a_toolchain_that_cannot_run_gives_no_verdict_on_the_source(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg, unit = _project(tmp_path, _ne())
+        monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
+
+        def run(spec: Any, args: list[str], **kwargs: Any) -> RunResult:
+            raise ToolchainError(
+                "docker is not available to run toolchain images", kind="docker", name="delphi-1.0"
+            )
+
+        monkeypatch.setattr("rebrew.compiler.delphi16.run_toolchain", run)
+        result = compile_and_compare(
+            cast("ProjectConfig", cfg),
+            unit,
+            "",
+            BODY,
+            [],
+            section_va=FUNCTION_VA,
+            use_cache=False,
+        )
+        assert result.status == "NOT_RUN"
+        assert isinstance(result.error, ToolchainError)
+        assert result.error.kind == "docker"
+        assert "docker is not available" in result.message
 
 
 class TestPrecompileBatch:

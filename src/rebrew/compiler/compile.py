@@ -3793,6 +3793,20 @@ def compile_and_compare(
                         None,
                     )
                 )
+            if recompile_url(cfg) is not None:
+                # shortcut: the recompile client returns one object, not a linked program; send
+                # the program build there once the service offers it.
+                refused = ToolchainError(
+                    "a Delphi verdict compares a linked program, which the recompile service "
+                    "does not return: nothing was compiled",
+                    kind="validation",
+                    name=toolchain or "delphi-1.0",
+                )
+                return _pin(
+                    classify_compare_result(
+                        False, f"COMPILE_ERROR: {refused}", target_bytes, None, None, error=refused
+                    )
+                )
             if _precompiled_obj is not None and Path(_precompiled_obj).is_file():
                 built = Path(_precompiled_obj)
             else:
@@ -3802,9 +3816,17 @@ def compile_and_compare(
                 try:
                     built = build_program(cfg, Path(source_path), cflags_list, workdir)
                 except Delphi16Error as exc:
+                    # A toolchain that could not run (no runtime, no image) is no verdict
+                    # on the source; DCC rejecting it is.
+                    cause = exc.__cause__
                     return _pin(
                         classify_compare_result(
-                            False, f"COMPILE_ERROR: {exc}", target_bytes, None, None
+                            False,
+                            f"COMPILE_ERROR: {exc}",
+                            target_bytes,
+                            None,
+                            None,
+                            error=cause if isinstance(cause, ToolchainError) else None,
                         )
                     )
             return _pin(

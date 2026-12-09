@@ -471,7 +471,12 @@ whose position moved in the build is a mismatch, not searched for. Every staged
 program input (the `.dpr` and its `.pas`, `.inc`, `.dfm`, `.res` and `.dcu`
 siblings) enters each function's verification fingerprint, since any unit can
 move another's bytes. `rebrew build delphi`'s `--units` and `--cfg` have no
-verify equivalent; verify uses the image's library.
+verify equivalent; verify uses the image's library. The build runs on the local
+backend: with a recompile service configured (`REBREW_RECOMPILE_URL` or
+`[compiler] recompile_url`) the verdict is NOT_RUN and nothing is compiled,
+because the recompile client returns an object, not a linked program. A
+toolchain that cannot run (no container runtime, no image) is NOT_RUN with its
+error, not a COMPILE_ERROR on the source.
 
 `rebrew.compiler.delphi16.compile_ne` exposes the build to Python. See
 `recompile-toolchains/delphi/1.0-win16/source/README.md` for the source recipe
