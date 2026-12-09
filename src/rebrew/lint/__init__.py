@@ -293,7 +293,7 @@ def main(
     if cfg:
         _preloaded_metadata = load_metadata(metadata_directory, deepcopy=False, slim=True)
         _preloaded_data_metadata = load_data_metadata(metadata_directory, deepcopy=False)
-    historical_sources: set[Path] | None = None
+    historical_sources: Any = None
     source_files: frozenset[str] | None = None
     provenance_by_file: dict[str, list[Any]] | None = None
     provenance_records: list[Any] | None = None
@@ -319,9 +319,28 @@ def main(
             {own_module} if own_module else set()
         )
         known_folded = frozenset(preset_module_key(str(item)) for item in target_modules if item)
-        historical_sources = historical_source_paths(
-            _preloaded_metadata or {}, metadata_directory, cfg.root
-        )
+
+        class _LazyPathSet(set[Path]):
+            __slots__ = ("_loaded", "_lock")
+
+            def __init__(self) -> None:
+                super().__init__()
+                self._loaded = False
+                self._lock = threading.Lock()
+
+            def __contains__(self, item: object) -> bool:
+                if not self._loaded:
+                    with self._lock:
+                        if not self._loaded:
+                            self.update(
+                                historical_source_paths(
+                                    _preloaded_metadata or {}, metadata_directory, cfg.root
+                                )
+                            )
+                            self._loaded = True
+                return super().__contains__(item)
+
+        historical_sources = _LazyPathSet()
         # One store read for the batch. Loading it per file made lint stat and
         # glob the whole metadata collection once per source (`--fix` and the
         # plain check share this path).
@@ -413,8 +432,13 @@ def main(
         from rebrew.lint.source_rules import lint_file_deferred, replay_cross_file_checks
 
         project_root = getattr(cfg, "root", None)
+        seen_raw_parents: set[Path] = set()
         for cfile in c_files:
-            parent_dir = resolved_path(cfile).parent
+            raw_parent = cfile.parent
+            if raw_parent in seen_raw_parents:
+                continue
+            seen_raw_parents.add(raw_parent)
+            parent_dir = resolved_path(raw_parent)
             if parent_dir not in address_syntax_cache:
                 address_syntax_cache[parent_dir] = address_comments_for_file(
                     cfile, project_root=project_root

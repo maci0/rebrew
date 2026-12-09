@@ -30,7 +30,10 @@ from rebrew.lint.metadata_rules import (
     check_W018_cflags,
     check_W037_data_definition,
 )
+lazy import rebrew.metadata.bindings as _bindings
 lazy from rebrew.c_syntax.parser import (
+    find_c_function_definitions,
+    find_declarator_identifier,
     find_extern_variables,
     find_function_name_in_node,
     function_definition_spans,
@@ -47,8 +50,9 @@ lazy from rebrew.metadata.bindings import (
     file_backed_by_metadata,
     function_rows_for_file,
     min_valid_va_for,
+    strict_bindings,
 )
-lazy from rebrew.metadata.data import load_data_metadata
+lazy from rebrew.metadata.data import data_rows_for_path, load_data_metadata
 lazy from rebrew.metadata.functions import canonical_status, load_metadata
 lazy from rebrew.metadata.source_provenance import (
     function_definition_hashes,
@@ -973,8 +977,6 @@ def check_W022_zero_init_bss(
     code_text: str | None = None,
 ) -> None:
     """Flag file-scope zero initializers (W022) via tree-sitter-c."""
-    from rebrew.c_syntax.parser import find_declarator_identifier
-
     if source is not None:
         if "=" not in source or "0" not in source:
             return
@@ -1373,8 +1375,6 @@ def lint_file(
         return result
     is_retired_leftover = retired_leftover_fn or retired_leftover
     try:
-        from rebrew.metadata.bindings import source_bindings, strict_bindings
-
         file_data_rows: list[tuple[str, int, dict[str, Any]]] | None = None
         if preloaded_data_index is not None:
             if (
@@ -1386,15 +1386,13 @@ def lint_file(
             ):
                 file_data_rows = []
             else:
-                from rebrew.metadata.data import data_rows_for_path
-
                 file_data_rows = data_rows_for_path(
                     resolved_dir, resolved_file, index=preloaded_data_index
                 )
 
         # Lint reports a record its source disagrees with; reads skip it.
         with strict_bindings():
-            bindings = source_bindings(
+            bindings = _bindings.source_bindings(
                 text,
                 filepath,
                 None,
@@ -1424,8 +1422,6 @@ def lint_file(
                         break
                     seen_fn_mods.add(a.module)
         if needs_def_lines:
-            from rebrew.c_syntax.parser import find_c_function_definitions
-
             definition_lines = dict(find_c_function_definitions(text))
         all_headers = [
             (
@@ -1490,9 +1486,14 @@ def lint_file(
         directory = resolve_metadata_dir(directory)
         project_root = cfg.root if cfg else walk_up_to_root(directory) or directory
         resolved = resolved_file if _metadata_entries else None
+        hist_paths: set[Path] | None = (
+            preloaded_historical_sources
+            if preloaded_historical_sources is None or isinstance(preloaded_historical_sources, set)
+            else preloaded_historical_sources()
+        )
         if (
-            resolved in preloaded_historical_sources
-            if preloaded_historical_sources is not None
+            resolved in hist_paths
+            if hist_paths is not None
             else resolved is not None
             and resolved in historical_source_paths(_metadata_entries, directory, project_root)
         ):

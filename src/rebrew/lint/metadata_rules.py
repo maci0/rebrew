@@ -27,6 +27,7 @@ lazy from rebrew.utils import (
     preset_module_key,
     read_source_text,
     rel_display_path,
+    resolved_path,
     untrusted_ident,
 )
 lazy from rebrew.workspace.status import EARNED_STATUSES, KNOWN_STATUSES
@@ -861,16 +862,16 @@ def check_W036_stray_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
     for attr in ("metadata_dir", "reversed_dir", "shared_dir"):
         value = getattr(cfg, attr, None)
         if value:
-            dirs.add(Path(value).resolve())
+            dirs.add(resolved_path(Path(value)))
     results: list[LintResult] = []
     skip = {".git", "build", ".scratch", "node_modules", ".venv"}
-    project_root = Path(cfg.root).resolve()
+    project_root = resolved_path(Path(cfg.root))
     for store in project_metadata_stores(cfg.root, recursive=True):
         path = store.path
         if path.name not in store_names:
             continue
         # Ignore project descendants, not a parent hosting this project.
-        parent = path.parent.resolve()
+        parent = resolved_path(path.parent)
         parts = parent.relative_to(project_root, walk_up=True).parts
         if any(part in skip for part in parts):
             continue
@@ -1266,18 +1267,19 @@ def check_W031_source_provenance(
     }
     hashes: dict[str, dict[str, str]] = {}
     metadata_root: Path | None = None
+    target_mod_key = preset_module_key(cfg.module) if cfg.module else ""
     for record in records:
         label = f"{record.module}:{record.file}:{record.symbol}"
         if known and record.module not in known:
             result.warning(1, "W031", f"source provenance {label} names an unknown target module")
             continue
-        if cfg.module and record.module != preset_module_key(cfg.module):
+        if target_mod_key and record.module != target_mod_key:
             continue
         try:
             if record.file not in hashes:
                 if metadata_root is None:
-                    metadata_root = metadata_dir.resolve()
-                path = (metadata_dir / record.file).resolve()
+                    metadata_root = resolved_path(metadata_dir)
+                path = resolved_path(metadata_dir / record.file)
                 path.relative_to(metadata_root)
                 source, _ = read_source_text(path)
                 hashes[record.file] = function_definition_hashes(source)
