@@ -11,7 +11,7 @@ lazy from rebrew.function_providers import (
     resolve_compiled_source_location,
 )
 lazy from rebrew.metadata.binding_history import historical_source_paths, retired_keys
-lazy from rebrew.metadata.data import load_data_metadata
+lazy from rebrew.metadata.data import data_file_index, load_data_metadata
 lazy from rebrew.metadata.functions import identity_file, load_metadata
 lazy from rebrew.metadata.source_provenance import load_source_files
 lazy from rebrew.source.discovery import iter_source_strs
@@ -169,20 +169,16 @@ def collect_target_source_strs(
             if key not in retired_set:
                 _index_compiled(kind, module, stored)
 
+    # data_file_index keys by the NFC, "/"-separated spelling identity_file
+    # answers below, as the bindings do.
     data_modules_by_rel: dict[str, set[str]] = {}
     data_by_rel_get = data_modules_by_rel.get
-    for (module, _va), row in data_entries.items():
-        stored = row.get("file") or ""
-        if not stored:
-            continue
-        rel_key = stored if type(stored) is str else str(stored)
-        mod_key = mod_key_get(module)
-        if mod_key is None:
-            mod_key = mod_key_cache[module] = preset_module_key(module)
-        dmods = data_by_rel_get(rel_key)
-        if dmods is None:
-            data_modules_by_rel[rel_key] = {mod_key}
-        else:
+    for rel, rows in data_file_index(metadata_dir, copy=False, data_entries=data_entries).items():
+        dmods = data_modules_by_rel[rel] = set()
+        for module, _va, _row in rows:
+            mod_key = mod_key_get(module)
+            if mod_key is None:
+                mod_key = mod_key_cache[module] = preset_module_key(module)
             dmods.add(mod_key)
 
     # One store read for the whole tree: probing it per unbound source made the

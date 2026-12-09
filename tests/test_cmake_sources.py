@@ -366,3 +366,33 @@ def test_malformed_anchor_names_its_file(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match=r"src/server_dll/bad\.c: line 1: address must precede"):
         collect_target_sources(cfg, "SERVER")
+
+
+def test_data_rows_bind_backslash_and_nfd_spellings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A data row stored as ``src\\d1.c`` or in NFD binds its file to its target.
+
+    The bindings read both spellings as the NFC, ``/``-separated identity, so
+    the build must too, or another target's globals link into this one.
+    """
+    import unicodedata
+
+    nfc = unicodedata.normalize("NFC", "dé.c")
+    nfd = unicodedata.normalize("NFD", "dé.c")
+    _project(
+        tmp_path,
+        {"src/shared/d1.c": "int g1 = 1;\n", f"src/shared/{nfc}": "int g2 = 1;\n"},
+    )
+    (tmp_path / "rebrew-data.toml").write_text(
+        "format = 2\n"
+        '["CLIENT.0x00500000"]\nfile = "src\\\\shared\\\\d1.c"\nname = "g1"\nsize = 4\n'
+        f'["CLIENT.0x00500010"]\nfile = "src/shared/{nfd}"\nname = "g2"\nsize = 4\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    out = CliRunner().invoke(app, ["--json", "--dry-run"])
+    assert out.exit_code == 0, out.output
+    payload = cli_payload(out)
+    assert payload["files"] == []
+    assert payload["excluded"] == ["src/shared/d1.c", f"src/shared/{nfc}"]
