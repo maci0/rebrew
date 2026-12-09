@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
+lazy import stat as stat_mod
 lazy from collections.abc import Iterable
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
@@ -54,22 +55,31 @@ _EVENT_KEYS = frozenset(
 _EVENT_ACTIONS = frozenset({"retire", "rebind"})
 _REPLACEMENT_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS)
 _UTC_ISO_FAST_RE = re.compile(
-    r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00\Z"
+    r"^\d{4}-(?:"
+    r"(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])"
+    r"|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)"
+    r"|02-(?:0[1-9]|1\d|2[0-8])"
+    r")T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00\Z"
 )
+_UTC_ISO_FAST_MATCH = _UTC_ISO_FAST_RE.match
 
 
 def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
-    if not isinstance(event, dict) or event.keys() != _EVENT_KEYS:
+    if not (type(event) is dict or isinstance(event, dict)) or event.keys() != _EVENT_KEYS:
         raise ValueError("invalid source binding history event")
     if event["action"] not in _EVENT_ACTIONS:
         raise ValueError("invalid source binding history action")
     reason = event["reason"]
-    if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
+    if (
+        not (type(reason) is str or isinstance(reason, str))
+        or not reason.strip()
+        or not within_char_limit(reason, 2000)
+    ):
         raise ValueError("binding reason must contain 1–2000 characters")
     changed_at = event["changed_at"]
-    if not isinstance(changed_at, str):
+    if not (type(changed_at) is str or isinstance(changed_at, str)):
         raise ValueError("binding history changed_at requires a timezone")
-    if not _UTC_ISO_FAST_RE.match(changed_at):
+    if _UTC_ISO_FAST_MATCH(changed_at) is None:
         stamp = parse_stamp(changed_at, field="binding history changed_at")
         # Normalize to UTC like status_history, so lexicographic ordering of
         # changed_at is chronological and Z/+02:00 spellings of one instant
@@ -77,20 +87,34 @@ def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
         if normalize:
             event = {**event, "changed_at": stamp.astimezone(UTC).isoformat()}
     previous, replacement = event["previous"], event["replacement"]
-    if not isinstance(previous, dict) or not (previous.keys() <= _PREVIOUS_FIELDS):
+    if not (type(previous) is dict or isinstance(previous, dict)) or not (
+        previous.keys() <= _PREVIOUS_FIELDS
+    ):
         raise ValueError("invalid previous binding claim")
     if "verification" in previous:
         validate_provenance_table("verification", previous["verification"])
-    if not isinstance(replacement, dict) or not (replacement.keys() <= _REPLACEMENT_FIELDS):
+    if not (type(replacement) is dict or isinstance(replacement, dict)) or not (
+        replacement.keys() <= _REPLACEMENT_FIELDS
+    ):
         raise ValueError("invalid replacement binding claim")
     for claim in (previous, replacement):
         for key in FUNCTION_IDENTITY_FIELDS:
-            if key in claim and not isinstance(claim[key], str):
+            val = claim.get(key)
+            if val is not None and not (type(val) is str or isinstance(val, str)):
                 raise ValueError(f"binding history {key} must be a string")
-        if claim.get("file"):
-            validate_identity_file(claim["file"])
+            if val is None and key in claim:
+                raise ValueError(f"binding history {key} must be a string")
+        claim_file = claim.get("file")
+        if claim_file:
+            validate_identity_file(claim_file)
     counterpart = event["counterpart_va"]
-    if not isinstance(counterpart, int) or isinstance(counterpart, bool) or counterpart < 0:
+    if (
+        not (
+            type(counterpart) is int
+            or (isinstance(counterpart, int) and not isinstance(counterpart, bool))
+        )
+        or counterpart < 0
+    ):
         raise ValueError("binding history counterpart_va must be non-negative")
     return event
 
@@ -132,11 +156,13 @@ def _resolve_validated_rel(
         parent = resolved_root
     candidate = parent / name
     try:
-        candidate.lstat()
+        lst = candidate.lstat()
     except FileNotFoundError:
         return candidate
     except OSError:
         return resolved_path(candidate)
+    if not stat_mod.S_ISLNK(lst.st_mode):
+        return candidate
     return resolved_path(candidate)
 
 
@@ -188,12 +214,27 @@ def historical_source_files(
     entry: dict[str, Any], metadata_dir: Path, project_root: Path
 ) -> set[Path]:
     """Former source claims in reviewed events; active bindings still take priority."""
+    history = validated_history(entry)
+    if not history:
+        return set()
     paths: set[Path] = set()
-    for event in validated_history(entry):
+    res_meta: Path | None = None
+    res_proj: Path | None = None
+    dir_cache: dict[tuple[Path, str], Path] = {}
+    for event in history:
         claim = event["previous"]
-        if claim.get("file"):
-            root = project_root if claim.get("kind") == "LIBRARY" else metadata_dir
-            paths.add(resolved_path(root / validate_identity_file(claim["file"])))
+        claim_file = claim.get("file")
+        if claim_file:
+            rel = validate_identity_file(claim_file)
+            if claim.get("kind") == "LIBRARY":
+                if res_proj is None:
+                    res_proj = resolved_path(project_root)
+                root = res_proj
+            else:
+                if res_meta is None:
+                    res_meta = resolved_path(metadata_dir)
+                root = res_meta
+            paths.add(_resolve_validated_rel(root, rel, dir_cache))
     return paths
 
 

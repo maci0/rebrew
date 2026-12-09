@@ -1203,18 +1203,12 @@ def scan_globals(
     def _get_inactive_sources() -> set[Path]:
         nonlocal inactive_sources
         if inactive_sources is None:
-            from rebrew.metadata.binding_history import historical_source_files
+            from rebrew.metadata.binding_history import historical_source_paths
 
             project_root = (
                 getattr(cfg, "root", None) or walk_up_to_root(metadata_dir) or metadata_dir
             )
-            sources: set[Path] = set()
-            for row in function_entries.values():
-                # An empty history cannot name a retired file. Skip the validate-and-copy.
-                if not row.get("binding_history"):
-                    continue
-                sources.update(historical_source_files(row, metadata_dir, project_root))
-            inactive_sources = sources
+            inactive_sources = historical_source_paths(function_entries, metadata_dir, project_root)
         return inactive_sources
 
     # The reloc name map passes record_roles False and reuses declaration

@@ -22,10 +22,13 @@ def validate_identity_file(value: str) -> str:
     # config/metadata are one file, else they store as two identities and
     # ``row["file"] == identity_file(...)`` lookups miss. Matches the NFC-only
     # stored_file_matches / coverage readset paths.
-    text = unicodedata.normalize("NFC", str(value).strip())
+    raw = value if type(value) is str else str(value)
+    text = raw.strip()
     if not text:
         return ""
-    normalised = text.replace("\\", "/")
+    if not text.isascii():
+        text = unicodedata.normalize("NFC", text)
+    normalised = text.replace("\\", "/") if "\\" in text else text
     if normalised.startswith("/") or (len(normalised) > 1 and normalised[1] == ":"):
         raise ValueError(f"file {value!r} must be relative to the project, not absolute")
     # Parse path components only when the spelling could contain a parent segment.
