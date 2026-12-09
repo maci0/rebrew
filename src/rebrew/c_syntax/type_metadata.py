@@ -20,6 +20,7 @@ lazy from rebrew.utils import (
     path_identity,
     preset_module_key,
     read_source_text,
+    resolved_path,
     sha256_file,
 )
 lazy from rebrew.verify.hash import entry_headers_fp
@@ -230,12 +231,13 @@ def _context_digest(cfg: ProjectConfig, cflags: str, *, portable: bool) -> str:
     paths; ``portable=False`` reproduces those digests so ``check_types`` and
     ``migrate_context_hashes`` can recognise them.
     """
-    root = Path(cfg.root).resolve() if portable and getattr(cfg, "root", None) else None
+    root = resolved_path(Path(cfg.root)) if portable and getattr(cfg, "root", None) else None
 
     def spell(value: object) -> str:
         if root is not None and isinstance(value, (str, Path)) and str(value):
-            resolved = Path(value).resolve()
-            if Path(value).is_absolute() and resolved.is_relative_to(root):
+            p = Path(value)
+            resolved = resolved_path(p)
+            if p.is_absolute() and resolved.is_relative_to(root):
                 return resolved.relative_to(root).as_posix()
         return str(value).replace(f"{root}/", "") if root is not None else str(value)
 
@@ -461,13 +463,13 @@ def migrate_context_hashes(cfg: ProjectConfig, *, dry_run: bool = False) -> list
             return []
         doc = store.read("type metadata", validate=validate_type_document, roundtrip=True)
         migrated: list[str] = []
-        resolved_directory = directory.resolve()
+        resolved_directory = resolved_path(directory)
         # Every row measures the same target binary; hash once, as in check_types.
         binary_hash: str | None = None
         for record in validate_type_document(doc):
             if record["module"] != module or record.get("path_revalidation_required"):
                 continue
-            file = (directory / record["file"]).resolve()
+            file = resolved_path(directory / record["file"])
             file.relative_to(resolved_directory)
             if binary_hash is None:
                 binary_hash = sha256_file(cfg.target_binary)
@@ -491,22 +493,23 @@ def check_types(cfg: ProjectConfig, *, compile_layouts: bool = False) -> list[di
         records = load_types(cfg.metadata_dir)
     except (ValueError, OSError) as exc:
         return [{"id": "", "module": cfg.module, "issue": f"invalid type store: {exc}"}]
+    target_module = preset_module_key(cfg.module)
     known = {preset_module_key(m) for m in (getattr(cfg, "target_modules", None) or [cfg.module])}
     # Every record measures the same target binary. Hash it on the first
     # usable record instead of re-reading the image once per record.
     binary_hash: str | None = None
-    resolved_metadata_dir = cfg.metadata_dir.resolve()
+    resolved_metadata_dir = resolved_path(cfg.metadata_dir)
     for record in records:
         issue = ""
         if record["module"] not in known:
             issue = "unknown target module"
-        elif record["module"] != preset_module_key(cfg.module):
+        elif record["module"] != target_module:
             continue
         elif record.get("path_revalidation_required"):
             issue = "stale type evidence: source path changed; review and rebind"
         else:
             try:
-                file = (cfg.metadata_dir / record["file"]).resolve()
+                file = resolved_path(cfg.metadata_dir / record["file"])
                 file.relative_to(resolved_metadata_dir)
                 if binary_hash is None:
                     binary_hash = sha256_file(cfg.target_binary)

@@ -50,7 +50,7 @@ from rebrew.cli import (
     require_config,
 )
 from rebrew.decompiler import BACKEND_HELP_CHOICES, complete_backends
-lazy from rebrew.c_syntax.parser import unwrap_parens
+lazy from rebrew.c_syntax.parser import node_text, unwrap_parens
 lazy from rebrew.c_syntax.struct_recover import (
     PSEUDO_TYPES,
     TYPE_WIDTHS,
@@ -60,6 +60,7 @@ lazy from rebrew.c_syntax.struct_recover import (
     pointer_element_widths,
     type_width,
 )
+lazy from rebrew.c_syntax.types import parse_structs
 lazy from rebrew.utils import (
     atomic_write_text,
     join_source_lines,  # noqa: F401
@@ -111,7 +112,6 @@ def struct_field_layout(definition: str, pointer_width: int = 4) -> FieldLayout:
     Bitfields, embedded unknown ``struct`` members, or anything else unsized
     mark the layout ``complete = False`` so it is never matched against evidence.
     """
-    from rebrew.c_syntax.types import parse_structs
 
     parsed = parse_structs(definition, packed=True, pointer_width=pointer_width)
     struct = next(iter(parsed.values()), None)
@@ -138,7 +138,6 @@ def struct_definitions_to_layouts(
     whose bounds use hex/expressions/suffixes where natural alignment would
     move fields off the offsets their names and the decompiler both use.
     """
-    from rebrew.c_syntax.types import parse_structs
 
     layouts: dict[str, FieldLayout] = {}
     for name, definition in definitions.items():
@@ -196,7 +195,6 @@ _CAST_INDEX_WIDTHS = {
 
 
 def _specifier_type(node: Any, data: bytes) -> str:
-    from rebrew.c_syntax.parser import node_text
 
     parts: list[str] = []
     for child in node.named_children:
@@ -217,7 +215,6 @@ def _cast_pointee(type_desc: Any, data: bytes) -> tuple[str, int] | None:
 
 def _parse_cast_index_subscript(sub_node: Any, data: bytes) -> tuple[str, str, int] | None:
     """Parse ``((T *)var)[idx]`` into ``(cast_type, var, idx_val)``, or None."""
-    from rebrew.c_syntax.parser import node_text
 
     if sub_node.type != "subscript_expression":
         return None
@@ -352,7 +349,6 @@ def _first_function_params(
     root: Any, data: bytes
 ) -> tuple[str | None, list[tuple[int, str, str, bool]]]:
     """Return ``(func_name, [(index, var_name, base_type, is_ptr), ...])`` for the first function."""
-    from rebrew.c_syntax.parser import node_text
 
     fn_node: Any = None
     stack = [root]
@@ -605,7 +601,6 @@ def _subscript_field(
     layouts: dict[str, FieldLayout],
     elem_widths: dict[str, int],
 ) -> tuple[str, str, int, int] | None:
-    from rebrew.c_syntax.parser import node_text
 
     sub_arg = unwrap_parens(sub.child_by_field_name("argument"))
     sub_idx = unwrap_parens(sub.child_by_field_name("index"))
@@ -758,7 +753,6 @@ def _add_offset_field(
     allowed_vars: set[str] | None = None,
 ) -> tuple[str, str, int] | None:
     """Resolve ``var + N`` to ``(var, field_name, field_width)`` or None."""
-    from rebrew.c_syntax.parser import node_text
 
     left = unwrap_parens(node.child_by_field_name("left"))
     right = unwrap_parens(node.child_by_field_name("right"))

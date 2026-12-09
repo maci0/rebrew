@@ -16,32 +16,31 @@ lazy from rebrew.c_syntax.parser import pointer_cast_literals
 lazy from rebrew.c_syntax.symbolize import missing_relocations
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.source.contracts import audit_contracts
-lazy from rebrew.utils import git_text
+lazy from rebrew.utils import git_text, resolved_path
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
 
-_git = git_text
-
-
 def changed_lines(root: Path, base: str) -> dict[Path, set[int] | None]:
     """Map changed source files to added line numbers, or all lines for new files."""
-    if Path(_git(root, "rev-parse", "--show-toplevel").strip()).resolve() != root:
+    if resolved_path(Path(git_text(root, "rev-parse", "--show-toplevel").strip())) != root:
         raise ValueError("readability checks require the project at its Git worktree root")
-    revision = _git(root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}").strip()
+    revision = git_text(
+        root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}"
+    ).strip()
     changed = set(
-        _git(root, "diff", "--name-only", "--no-renames", "-z", revision, "--").split("\0")
+        git_text(root, "diff", "--name-only", "--no-renames", "-z", revision, "--").split("\0")
     )
-    untracked = set(_git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0"))
+    untracked = set(git_text(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0"))
     result: dict[Path, set[int] | None] = {}
     for name in sorted(changed | untracked):
         path = root / name
-        if path.suffix.lower() != ".c" or not path.is_file() or path.resolve() != path:
+        if path.suffix.lower() != ".c" or not path.is_file() or resolved_path(path) != path:
             continue
         if name in untracked:
             result[path] = None
             continue
-        patch = _git(
+        patch = git_text(
             root,
             "diff",
             "--no-renames",
@@ -96,7 +95,7 @@ def findings(
         if lines
         else {}
     )
-    root = configs[0].root.resolve()
+    root = resolved_path(configs[0].root)
     items = []
     unavailable = []
     for path, selected in lines.items():

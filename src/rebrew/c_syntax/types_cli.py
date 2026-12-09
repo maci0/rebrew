@@ -18,6 +18,7 @@ from rebrew.cli import (
     print_report,
     require_config,
 )
+lazy from rebrew.utils import read_source_text
 
 app = typer.Typer(
     help="Manage types, audit contracts, reconcile headers, and check layouts.",
@@ -87,7 +88,6 @@ def check(
     from rebrew.c_syntax.type_metadata import check_types
     from rebrew.c_syntax.types import check_struct, parse_structs
     from rebrew.source.discovery import iter_sources
-    from rebrew.utils import read_source_text
 
     declared: dict[str, Any] = {}
     for src in iter_sources(cfg.reversed_dir, cfg):
@@ -255,7 +255,6 @@ def apply_type(
     """Rewrite one parameter's type in project C source (recovered types reach the compiler)."""
     from rebrew.c_syntax.types import rewrite_param_type
     from rebrew.cli import resolve_source_arg
-    from rebrew.utils import read_source_text
 
     cfg = require_config(target=target, json_mode=json_output)
     resolved = resolve_source_arg(cfg, target_ident)

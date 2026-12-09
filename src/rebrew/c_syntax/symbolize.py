@@ -18,7 +18,10 @@ from typing import Any
 lazy import bisect
 lazy from pathlib import Path, PureWindowsPath
 
-lazy from rebrew.utils import fold_ident, try_parse_int
+lazy from rebrew.config import target_module
+lazy from rebrew.metadata.bindings import read_source_bindings
+lazy from rebrew.source.rename_ops import c_name_from_symbol
+lazy from rebrew.utils import fold_ident, resolved_path, try_parse_int
 
 # ---------------------------------------------------------------------------
 # Relocation sites
@@ -128,12 +131,9 @@ def missing_relocations(
     symbol in *source*'s object. Fixups are compared by offset from each
     function's start, so a build whose layout drifted is compared correctly.
     """
-    from rebrew.config import target_module
     from rebrew.data.ownership import decode_link_map, parse_link_map
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
     from rebrew.formats.relocations import relocation_spans
-    from rebrew.metadata.bindings import read_source_bindings
-    from rebrew.source.rename_ops import c_name_from_symbol
 
     symbols = parse_link_map(decode_link_map(link_map.read_bytes()))
     objects = object_names(source)
@@ -277,16 +277,13 @@ def symbolize_code(
     )
     from rebrew.compiler.compile import preprocess_source
     from rebrew.compiler.overrides import resolve_compile_overrides
-    from rebrew.config import target_module
     from rebrew.formats.binary_loader import load_binary
     from rebrew.formats.import_table import parse_imports
-    from rebrew.metadata.bindings import read_source_bindings
     from rebrew.metadata.functions import load_metadata
-    from rebrew.source.rename_ops import c_name_from_symbol
     from rebrew.utils import atomic_write_text, is_safe_c_ident, read_source_text, rel_display_path
 
-    source = source.resolve()
-    if not source.is_relative_to(cfg.root.resolve()):
+    source = resolved_path(source)
+    if not source.is_relative_to(resolved_path(cfg.root)):
         raise ValueError("source must be inside the project")
     if load_binary(cfg.target_binary).arch != "x86_32":
         raise ValueError("symbolizing code and imports currently requires a 32-bit x86 target")
