@@ -31,23 +31,10 @@ _TYPE_IDENTITY_RE = re.compile(r"[A-Za-z_][A-Za-z_0-9.-]*")
 _SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 
 
-_FIELDS = frozenset(
-    {
-        "file",
-        "symbol",
-        "size",
-        "native_size",
-        "extent",
-        "evidence",
-        "offsets",
-        "cflags",
-        "source_hash",
-        "headers_hash",
-        "context_hash",
-        "binary_hash",
-    }
-)
 _HASH_FIELDS = ("source_hash", "headers_hash", "context_hash", "binary_hash")
+_FIELDS = frozenset(
+    ["file", "symbol", "size", "native_size", "extent", "evidence", "offsets", "cflags"]
+) | set(_HASH_FIELDS)
 
 
 @lru_cache(maxsize=16)

@@ -69,6 +69,23 @@ class StructDef:
     alignment: int = 1
 
 
+def _known_struct_size(name: str, known_structs: dict[str, StructDef] | None) -> int | None:
+    struct = known_structs.get(name) if known_structs else None
+    return struct.size if struct is not None and struct.complete else None
+
+
+def _checked_array_size(bounds: tuple[Any, ...], elem_size: int) -> int | None:
+    count = 1
+    limit = _MAX_OBJECT_BYTES // elem_size
+    for bound in bounds:
+        if not isinstance(bound, int) or bound < 0:
+            return None
+        count *= bound
+        if count > limit:
+            return None
+    return elem_size * count
+
+
 def type_size(
     spelling: str,
     known_structs: dict[str, StructDef] | None = None,
@@ -96,11 +113,7 @@ def type_size(
         return pointer_width
     text = text.removeprefix("unsigned ").removeprefix("signed ")
     if text.startswith(("struct ", "union ", "enum ")):
-        struct_name = text.split(None, 1)[1].strip()
-        if known_structs and struct_name in known_structs:
-            struct = known_structs[struct_name]
-            return struct.size if struct.complete else None
-        return None
+        return _known_struct_size(text.split(None, 1)[1].strip(), known_structs)
     if text == "void":
         # Incomplete type, never a struct field.  Size 0 would let the next
         # field share offset 0 (``typedef struct { void v; int x; }``).
@@ -118,41 +131,15 @@ def type_size(
         # parentheses, so the array shape never saw a dimension.
         abstract = abstract_pointer_array_dimensions(text)
         if abstract:
-            count = 1
-            for bound in abstract:
-                if not isinstance(bound, int) or bound < 0:
-                    return None
-                count *= bound
-                # Each bound is capped at signed-int range, but the byte
-                # product can pass the 32-bit address space (``int *[2**30]``
-                # = 2**32 bytes): size unknown, mirroring
-                # ``estimate_type_size``'s ``_MAX_ESTIMATED_BYTES`` cap.
-                if count > _MAX_OBJECT_BYTES // pointer_width:
-                    return None
-            return pointer_width * count
+            return _checked_array_size(abstract, pointer_width)
         if "[" not in text:
             return None
         base, dimensions = array_type_shape(text)
         if not dimensions:
             return None
-        # Reject negative bounds. Fold hex, octal and constant expressions
-        # with the same rules as estimate_type_size.
-        count = 1
-        for bound in dimensions:
-            if not isinstance(bound, int) or bound < 0:
-                return None
-            count *= bound
         base_size = type_size(base, known_structs, pointer_width=pointer_width)
-        if base_size is None:
-            return None
-        size = base_size * count
-        # Same 32-bit object cap as the pointer-array leg: ``int[2**30]``
-        # multiplies out to 2**32 bytes, past every addressable object.
-        return size if size <= _MAX_OBJECT_BYTES else None
-    if known_structs and text in known_structs:
-        struct = known_structs[text]
-        return struct.size if struct.complete else None
-    return None
+        return _checked_array_size(dimensions, base_size) if base_size else None
+    return _known_struct_size(text, known_structs)
 
 
 def _is_pointer_to_array(text: str) -> bool:

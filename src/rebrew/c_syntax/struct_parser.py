@@ -60,44 +60,35 @@ def _iter_definition_nodes(
         if node.start_byte < prev_end:
             continue
         prev_end = node.end_byte
+        if node.has_error:
+            continue
         ntype = node.type
         if ntype == "type_definition":
-            if node.has_error:
-                continue
-            text = code_bytes[node.start_byte : node.end_byte]
-            if b"\x00" in text:
-                continue
-            has_body = b"{" in text
-            if has_body and text.count(b"{") != text.count(b"}"):
+            span = code_bytes[node.start_byte : node.end_byte]
+            has_body = b"{" in span
+            if b"\x00" in span or (has_body and span.count(b"{") != span.count(b"}")):
                 continue
             kinds = {"typedef"}
-            if has_body and b"struct" in text:
+            if has_body and b"struct" in span:
                 kinds.add("struct")
-            if has_body and b"enum" in text:
+            if has_body and b"enum" in span:
                 kinds.add("enum")
-            # Like read_source_text: undefined CP1252 bytes → U+FFFD, not a
-            # UnicodeDecodeError skipping the rest of the file.
-            yield frozenset(kinds), text.decode(encoding, errors="replace"), node, code_bytes
         else:
-            if node.has_error:
+            if not (node.parent and node.parent.type != "type_definition"):
                 continue
-            if node.parent and node.parent.type != "type_definition":
-                text = code_bytes[node.start_byte : node.end_byte]
-                if b"{" in text:
-                    end_byte = node.end_byte
-                    next_sibling = node.next_sibling
-                    if next_sibling and next_sibling.type == ";":
-                        end_byte = next_sibling.end_byte
-                    span = code_bytes[node.start_byte : end_byte]
-                    if span.count(b"{") != span.count(b"}") or b"\x00" in span:
-                        continue
-                    kinds = {"struct", "typedef"} if ntype == "struct_specifier" else {"enum"}
-                    yield (
-                        frozenset(kinds),
-                        span.decode(encoding, errors="replace"),
-                        node,
-                        code_bytes,
-                    )
+            if b"{" not in code_bytes[node.start_byte : node.end_byte]:
+                continue
+            end_byte = node.end_byte
+            next_sibling = node.next_sibling
+            if next_sibling and next_sibling.type == ";":
+                end_byte = next_sibling.end_byte
+            span = code_bytes[node.start_byte : end_byte]
+            if b"\x00" in span or span.count(b"{") != span.count(b"}"):
+                continue
+            kinds = {"struct", "typedef"} if ntype == "struct_specifier" else {"enum"}
+        # Like read_source_text: undefined CP1252 bytes → U+FFFD, not a
+        # UnicodeDecodeError skipping the rest of the file.
+        yield frozenset(kinds), span.decode(encoding, errors="replace"), node, code_bytes
 
 
 def _definition_blocks(

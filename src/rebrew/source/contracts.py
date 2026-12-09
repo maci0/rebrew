@@ -383,6 +383,9 @@ def _signature_differences(left: str, right: str) -> list[str]:
     return changes
 
 
+_RECORD_SPECIFIERS = frozenset({"struct_specifier", "union_specifier", "enum_specifier"})
+
+
 def _resolved_contract_sites(
     sites: list[ContractSite], contexts: dict[Path, set[Path]], texts: dict[Path, str]
 ) -> tuple[list[ContractSite], list[dict[str, Any]]]:
@@ -410,11 +413,7 @@ def _resolved_contract_sites(
                 value = type_from_declaration(declaration, name) or ""
                 callback = None
                 kind = node.child_by_field_name("type")
-                if kind is not None and kind.type in {
-                    "struct_specifier",
-                    "union_specifier",
-                    "enum_specifier",
-                }:
+                if kind is not None and kind.type in _RECORD_SPECIFIERS:
                     tag = kind.child_by_field_name("name")
                     if tag is not None:
                         record = kind.type.removesuffix("_specifier") + " " + parsed.node_text(tag)
@@ -465,11 +464,7 @@ def _resolved_contract_sites(
             parsed = ParsedSource.parse(source.rstrip(";") + ";")
             edits = []
             for node in _nodes(parsed.tree.root_node):
-                if node.type != "type_identifier" or node.parent.type in {
-                    "struct_specifier",
-                    "union_specifier",
-                    "enum_specifier",
-                }:
+                if node.type != "type_identifier" or node.parent.type in _RECORD_SPECIFIERS:
                     continue
                 name = parsed.node_text(node)
                 values = aliases.get(site.context, {}).get(name, set())

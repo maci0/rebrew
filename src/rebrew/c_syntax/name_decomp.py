@@ -698,13 +698,13 @@ def _rewrite_expr_node(
         if val is None:
             return None
 
+        def _deref(var: str, name: str, width: int) -> str:
+            return f"{var}->{name}" if cast_w == width else f"*({cast_type} *)&{var}->{name}"
+
         # ``*(T *)(var + N)``
         if val.type == "binary_expression" and node_operator(val, data) == "+":
             hit = _add_offset_field(val, data, var_structs, layouts, elem_widths)
-            if hit is not None:
-                var, name, width = hit
-                return f"{var}->{name}" if cast_w == width else f"*({cast_type} *)&{var}->{name}"
-            return None
+            return _deref(*hit) if hit is not None else None
 
         # ``*(T *)&var[i]`` / ``*(T *)var[i]``
         sub = val
@@ -712,34 +712,28 @@ def _rewrite_expr_node(
             sub = unwrap_parens(sub.child_by_field_name("argument"))
         if sub is not None and sub.type == "subscript_expression":
             sf = _subscript_field(sub, data, var_structs, layouts, elem_widths)
-            if sf is not None:
-                var, name, _elem, width = sf
-                return f"{var}->{name}" if cast_w == width else f"*({cast_type} *)&{var}->{name}"
+            return _deref(sf[0], sf[1], sf[3]) if sf is not None else None
         return None
 
     # ``((T *)var)[idx]`` or bare ``var[idx]``
     if kind == "subscript_expression":
         cif = _cast_index_field(node, data, var_structs, layouts, pointer_width)
         if cif is not None:
-            cast_type, var, field_name = cif
-            return f"*(({cast_type} *)&{var}->{field_name})"
+            return f"*(({cif[0]} *)&{cif[1]}->{cif[2]})"
         if _parse_cast_index_subscript(node, data) is not None:
             return None
         sf = _subscript_field(node, data, var_structs, layouts, elem_widths)
-        if sf is not None:
-            var, name, elem, width = sf
-            if elem == width:
-                return f"{var}->{name}"
-            return f"*({_elem_type(elem)} *)&{var}->{name}"
-        return None
+        if sf is None:
+            return None
+        var, name, elem, width = sf
+        return f"{var}->{name}" if elem == width else f"*({_elem_type(elem)} *)&{var}->{name}"
 
     # Bare ``var + N`` (address arithmetic on a known pointer var)
     if kind == "binary_expression" and node_operator(node, data) == "+":
         hit = _add_offset_field(
             node, data, var_structs, layouts, elem_widths, allowed_vars=pointer_vars
         )
-        if hit is not None:
-            return f"&{hit[0]}->{hit[1]}"
+        return f"&{hit[0]}->{hit[1]}" if hit is not None else None
     return None
 
 

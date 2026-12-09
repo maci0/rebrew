@@ -650,8 +650,7 @@ def _load_annotations(cfg: ProjectConfig) -> dict[int, Any]:
         include_evidence=False,
     ):
         for ann in anns:
-            if ann.va not in out:
-                out[ann.va] = ann
+            out.setdefault(ann.va, ann)
     return out
 
 
@@ -698,9 +697,12 @@ def _parse_annotations_fallback(cfg: ProjectConfig) -> dict[int, Any]:
             )
             continue
         for ann in anns:
-            if ann.va not in out:
-                out[ann.va] = ann
+            out.setdefault(ann.va, ann)
     return out
+
+
+def _hex_vas(vas: list[int]) -> list[str]:
+    return [f"0x{va:08X}" for va in vas]
 
 
 # ---------------------------------------------------------------------------
@@ -769,15 +771,15 @@ def main(
             "initial_partition": [[f"0x{va:08X}" for va in cluster] for cluster in initial],
             "merge_candidates": [
                 {
-                    "left": [f"0x{va:08X}" for va in initial[left]],
-                    "right": [f"0x{va:08X}" for va in initial[right]],
+                    "left": _hex_vas(initial[left]),
+                    "right": _hex_vas(initial[right]),
                     "reason": reason,
                 }
                 for left, right, reason in candidates
             ],
             "split_candidates": [
                 {
-                    "cluster": [f"0x{va:08X}" for va in initial[cluster]],
+                    "cluster": _hex_vas(initial[cluster]),
                     "at": f"0x{initial[cluster][at]:08X}",
                 }
                 for cluster, at in splits
@@ -792,14 +794,10 @@ def main(
         )
         for left, right, reason in candidates:
             console.print(
-                f"  merge {[f'0x{v:08X}' for v in initial[left]]} + "
-                f"{[f'0x{v:08X}' for v in initial[right]]} ({reason})"
+                f"  merge {_hex_vas(initial[left])} + {_hex_vas(initial[right])} ({reason})"
             )
         for cluster, at in splits:
-            console.print(
-                f"  split {[f'0x{v:08X}' for v in initial[cluster]]} "
-                f"at 0x{initial[cluster][at]:08X}"
-            )
+            console.print(f"  split {_hex_vas(initial[cluster])} at 0x{initial[cluster][at]:08X}")
         return
 
     default_cap = 2 * max(len(initial), 1)
@@ -811,7 +809,7 @@ def main(
         audit_moves.append(move)
         left = move.get("left", move.get("cluster", []))
         console.print(
-            f"  {move['phase']} {move['kind']}: {[f'0x{v:08X}' for v in left]} "
+            f"  {move['phase']} {move['kind']}: {_hex_vas(left)} "
             f"{move['before']} -> {move['after']} bytes"
         )
 
@@ -832,7 +830,7 @@ def main(
             "phase": move["phase"],
             "kind": move["kind"],
             "reason": move.get("reason", ""),
-            "vas": [f"0x{v:08X}" for v in move.get("left", move.get("cluster", []))],
+            "vas": _hex_vas(move.get("left", move.get("cluster", []))),
             "before": move["before"],
             "after": move["after"],
             "clusters": move["clusters"],
@@ -850,7 +848,7 @@ def main(
         "budget_exhausted": budget_exhausted,
         "moves": len(moves),
         "audit": audit_log,
-        "partition": [[f"0x{va:08X}" for va in cluster] for cluster in final],
+        "partition": [_hex_vas(cluster) for cluster in final],
     }
     if json_output:
         json_print(payload)

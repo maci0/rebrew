@@ -283,6 +283,10 @@ def check_W018_cflags(
         )
 
 
+def _library_modules(cfg: ProjectConfig | None) -> Any:
+    return (getattr(cfg, "library_modules", None) if cfg is not None else None) or ()
+
+
 def check_E015_kind_consistency(
     result: LintResult, kind: str, module: str, status: str, cfg: ProjectConfig | None = None
 ) -> None:
@@ -293,10 +297,7 @@ def check_E015_kind_consistency(
     # (status lives in rebrew-functions.toml per the metadata convention), so
     # both are allowed. Explicit LIBRARY bindings may use the target module
     # for vendored source.
-    lib_modules = getattr(cfg, "library_modules", None) if cfg is not None else None
-    if lib_modules is None:
-        lib_modules = set()
-    if module in lib_modules or kind == "LIBRARY":
+    if module in _library_modules(cfg) or kind == "LIBRARY":
         expected_kind = "LIBRARY"
         allowed = {"LIBRARY"}
     elif status == "STUB":
@@ -382,10 +383,7 @@ def check_W006_source(
     result: LintResult, module: str, found_keys: dict[str, str], cfg: ProjectConfig | None = None
 ) -> None:
     """Warn when a library module entry lacks SOURCE reference metadata (W006)."""
-    lib_modules = getattr(cfg, "library_modules", None) if cfg is not None else None
-    if lib_modules is None:
-        lib_modules = set()
-    if module in lib_modules and "SOURCE" not in found_keys:
+    if module in _library_modules(cfg) and "SOURCE" not in found_keys:
         result.warning(
             result.binding_line,
             "W006",
@@ -538,7 +536,7 @@ def check_W031_metadata_store(
         r"T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|\+00:00)\Z"
     ).match
     _plain_str_func_fields = frozenset(
-        {
+        [
             "cflags",
             "toolchain",
             "blocker",
@@ -554,10 +552,10 @@ def check_W031_metadata_store(
             "symbol",
             "name",
             "kind",
-        }
+        ]
     )
     _plain_str_data_fields = frozenset(
-        {
+        [
             "name",
             "section",
             "type",
@@ -567,7 +565,7 @@ def check_W031_metadata_store(
             "source",
             "updated_by",
             "symbol",
-        }
+        ]
     )
 
     results: list[LintResult] = []
