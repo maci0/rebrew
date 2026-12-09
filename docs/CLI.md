@@ -6572,8 +6572,9 @@ deadline bounds them.
 Each directory loads one file per stem, `.sig` over the `.pat` it was built
 from (the set recondb indexes). A directory shipping `sigs/index.json` or
 `index.json` (a recondb checkout) is filtered by it: keys are paths relative to
-`sigs/`; a file listed under another architecture than the target's is skipped,
-one with an unknown architecture loads, and an unlisted file is not loaded (the
+`sigs/`; a file listed under another architecture than the target's is skipped
+(for a target rebrew maps to no index label, every file listed under an
+architecture is), and an unlisted file is not loaded (the
 scan prints the count and names the first). The index must have
 `schema_version` 3 (recondb 3.0.0 or later, published as
 `sigs/index.schema.json`); a missing or other value (an older checkout) is

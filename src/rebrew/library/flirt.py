@@ -696,8 +696,10 @@ def _parse_sig_files(files: list[Path]) -> list[Any]:
     return sigs
 
 
-#: BinaryInfo.arch -> the signature index's architecture vocabulary.  Public: `analyze`
-#: filters the dossier's FLIRT scan the same way `rebrew library scan-signatures` does.
+#: BinaryInfo.arch -> the signature index's architecture vocabulary (recondb
+#: ``tools/select_sigs.py`` ``classify``); an arch missing here selects no indexed file
+#: (:func:`select_signature_files`).  Public:
+#: `analyze` filters the dossier's FLIRT scan the same way `rebrew library scan-signatures` does.
 ARCH_FAMILIES: dict[str, str] = {
     "x86_16": "x86",
     "x86_32": "x86",
@@ -708,6 +710,11 @@ ARCH_FAMILIES: dict[str, str] = {
     "mips64": "mips",
     "ppc32": "ppc",
     "ppc64": "ppc",
+    "sh2": "sh",
+    "xtensa": "xtensa",
+    "alpha": "alpha",
+    "alpha64": "alpha",
+    "ia64": "ia64",
 }
 
 
@@ -821,8 +828,9 @@ def select_signature_files(
 ) -> list[tuple[Path, str]]:
     """``(base, key)`` of each signature file of *dirs* worth trying for *arch*; the file is ``base / key``.
 
-    A file an index lists under another architecture is skipped when *arch*
-    is known.  One it lists without an architecture (absent or ``""``) is not
+    A file an index lists under another architecture is skipped; with *arch*
+    ``""`` (an arch :data:`ARCH_FAMILIES` does not map) every file an index
+    lists under an architecture is.  One it lists without an architecture (absent or ``""``) is not
     selected, whatever *arch* is: its ``(base, key)`` goes to *unstated* when
     given, for a caller that loads it on request and marks what it matched.
     A root with an index is not walked: the index is that checkout's list of
@@ -878,13 +886,14 @@ def select_signature_files(
         if stated == "":
             if unstated is not None:
                 unstated.append((base, key))
-        elif stated is None or not arch or stated == arch:
+        elif stated is None or stated == arch:
             selected.append((base, key))
         else:
             other_arch += 1
     if other_arch:
         console.print(
-            f"Architecture {arch}: skipped {other_arch} signature file(s) that cannot match"
+            f"Architecture {arch or 'unknown'}: skipped {other_arch} signature file(s) "
+            "that cannot match"
         )
     return selected
 

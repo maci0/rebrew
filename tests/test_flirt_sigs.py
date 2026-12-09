@@ -111,11 +111,22 @@ def _checkout(tmp_path: Path, files: dict[str, str], schema_version: int | str |
     return repo
 
 
-@pytest.mark.parametrize(("arch", "loaded"), [("x86", 1), ("arm", 2), ("", 3)])
+@pytest.mark.parametrize(("arch", "loaded"), [("x86", 1), ("arm", 2), ("", 0)])
 def test_two_files_of_one_name_each_load_for_their_own_architecture(
     tmp_path: Path, arch: str, loaded: int
 ) -> None:
     assert len(flirt.load_signatures_for([_checkout(tmp_path, _BOTH)], arch)) == loaded
+
+
+@pytest.mark.parametrize(("native", "loaded"), [("sh2", 4), ("riscv32", 0)])
+def test_an_architecture_loads_only_its_own_labelled_files(
+    tmp_path: Path, native: str, loaded: int
+) -> None:
+    """An arch ARCH_FAMILIES does not map loads no labelled file, not all of them."""
+    repo = _checkout(tmp_path, {**_BOTH, "gcc/sh/lib.pat": "sh"})
+    _pat(repo / "sigs" / "gcc" / "sh" / "lib.pat", 4)
+    arch = flirt.ARCH_FAMILIES.get(native, "")  # as the scan, identify and analyze map it
+    assert len(flirt.load_signatures_for([repo], arch)) == loaded
 
 
 def test_one_file_per_stem_per_directory_with_the_sig_preferred(tmp_path: Path) -> None:
