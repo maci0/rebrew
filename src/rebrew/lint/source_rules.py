@@ -1091,8 +1091,7 @@ def _is_zero_initializer_node(val_node: Any, raw: bytes) -> bool:
     chunk = raw[val_node.start_byte : val_node.end_byte]
     text = chunk.decode("utf-8", errors="surrogateescape")
     if "/*" in text or "//" in text:
-        text = strip_all(text.splitlines())[0]
-        text = "\n".join(text) if isinstance(text, list) else text
+        text = "\n".join(strip_all(text.splitlines()))
     compact = "".join(text.split())
     return compact in ("0", "{0}")
 

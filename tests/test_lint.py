@@ -1784,6 +1784,15 @@ class TestW021W022:
     def test_zero_init_global_warns(self, tmp_path: Path) -> None:
         assert self._w022_lines(tmp_path, "int g_buf[256] = {0};") == [2]
 
+    def test_zero_init_reads_every_line_of_a_commented_initializer(self, tmp_path: Path) -> None:
+        """A comment in a multi-line initializer no longer hides its later lines.
+
+        Only the first stripped line was compared: ``{`` missed the zero
+        array, and ``0`` flagged ``0 + 1``, whose advice would change the value.
+        """
+        decls = "static int g_pad[2] = {\n 0 /* pad */\n};\nstatic int g_sum = 0 /* base */\n + 1;"
+        assert self._w022_lines(tmp_path, decls) == [2]
+
     def test_zero_init_nested_bracket_bound_warns(self, tmp_path: Path) -> None:
         """A bound that contains brackets is still a file-scope zero initializer.
 
