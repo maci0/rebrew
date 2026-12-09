@@ -3100,7 +3100,9 @@ For a PE the payload carries:
   `null` when the underlying value is unavailable (reported as unknown, never
   as a false the file did not state); `flag` is the raw DllCharacteristics bit
   (the bound-import directory size for `bound_image`); `flag_name` is the
-  winnt.h name.  `security_score` is `{"enabled": N, "total": 11}`.
+  winnt.h name.  `security_score` is `{"enabled": N, "total": K}`: `total`
+  counts the items whose state is known (11 when all are, 0 when none is) and
+  `enabled` counts those that are on, so an unknown item is never scored as off.
 - **`exports`**: one record per export (`name`, absolute `va`, `ordinal`,
   `forwarder`).  A forwarded export keeps its record with a `null` `va` and
   the `DLL.Function` target in `forwarder`; an ordinal-only export keeps an
