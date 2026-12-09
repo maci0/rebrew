@@ -1320,29 +1320,69 @@ def _data_annotations_from_metadata(
     return results
 
 
-def _drop_contradicted_rows(
+def _check_stored_rows(
     src: Path,
     target: str | None,
-    project_root: Path | None,
+    metadata_dir: Path,
+    project_root: Path,
     annos: list[SourceBinding],
+    function_entries: dict[tuple[str, int], dict[str, Any]],
 ) -> list[SourceBinding]:
-    """Drop function rows whose source address anchor names another function.
+    """Refuse the source and drop contradicted function rows as :func:`source_bindings` does.
 
     The inventory-only read takes rows from the store without parsing the
-    source, so it reads the address anchors alone and treats a contradicted
-    record as :func:`source_bindings` does: recorded in the open
-    :func:`binding_conflicts` collectors and skipped (refused under
-    :func:`strict_bindings`).
+    source, so it reads the comments and address anchors alone. Forbidden
+    metadata comments, an unparsable anchor and two anchors naming different
+    functions at one address raise :class:`SourceRefusal`. A row whose anchor
+    names another function, unless a reviewed rebind retired that anchor, is
+    recorded in the open :func:`binding_conflicts` collectors and skipped
+    (refused under :func:`strict_bindings`).
     """
     from rebrew.config import address_comments_for_file
+    from rebrew.metadata.binding_history import (
+        historical_source_anchor,
+        retired_source_elsewhere,
+        validated_history,
+    )
 
     text, _ = read_source_text(src)
     syntax = address_comments_for_file(src, module=target, project_root=project_root)
-    named = {
-        (preset_module_key(anchor.module), anchor.va): anchor.name
-        for anchor in parse_address_anchors(text, syntax=syntax)
-        if anchor.kind == "FUNCTION"
-    }
+    forbidden = metadata_comments(text, syntax=syntax)
+    if forbidden:
+        line, forbidden_key = forbidden[0]
+        raise SourceRefusal(
+            f"{src}:{line}: {forbidden_key} is not a source field; use dedicated metadata"
+        )
+    try:
+        anchors = parse_address_anchors(text, syntax=syntax)
+    except ValueError as exc:
+        raise SourceRefusal(f"{src}: {exc}") from exc
+    rows = {(preset_module_key(ann.module), ann.va): ann for ann in annos if not ann.is_data}
+    target_key = preset_module_key(target) if target else ""
+    named: dict[tuple[str, int], str] = {}
+    for anchor in anchors:
+        key = (preset_module_key(anchor.module), anchor.va)
+        if anchor.kind != "FUNCTION" or (target_key and key[0] != target_key):
+            continue
+        row = rows.get(key)
+        if row is not None and row.name and anchor.name != row.name:
+            stored = function_entries.get((row.module, row.va), {})
+            history = validated_history(stored) if stored.get("binding_history") else []
+            if history and (
+                historical_source_anchor(
+                    stored, src, anchor.name, metadata_dir, project_root, validated=history
+                )
+                or retired_source_elsewhere(
+                    stored, anchor.name, src, metadata_dir, project_root, validated=history
+                )
+            ):
+                continue
+        claimed = named.setdefault(key, anchor.name)
+        if claimed != anchor.name:
+            raise SourceRefusal(
+                f"{src}:{anchor.line}: address anchor names {anchor.name!r}, "
+                f"but another address anchor names {claimed!r}"
+            )
     kept: list[SourceBinding] = []
     for ann in annos:
         anchored = None if ann.is_data else named.get((preset_module_key(ann.module), ann.va))
@@ -1370,7 +1410,8 @@ def iter_source_bindings(
     inventory_only: bool = False,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     include_evidence: bool = True,
-    skip_contradicted: bool = False,
+    check_sources: bool = True,
+    raise_source_errors: bool = False,
 ) -> list[tuple[Path, list[SourceBinding]]]:
     """Load bindings from each source in *sources*, skipping failures.
 
@@ -1387,15 +1428,18 @@ def iter_source_bindings(
         project_root: Project root for compiled-library identities. If omitted,
             derive it from the metadata root.
         base_dir: Base used to display source paths in returned bindings.
-        inventory_only: Read stored identities without source prototypes or
-            anchor validation. Parse sources absent from both stores.
+        inventory_only: Read stored identities without source prototypes.
+            Parse sources absent from both stores.
         function_entries: Optional preloaded function store, keyed by module and VA.
         include_evidence: When False, skip cloning nested provenance/evidence dicts
             (``origins``, ``verification``, ``locals``, ``comments``, ``prove_constraints``).
-        skip_contradicted: With *inventory_only*, also read each stored file's address
-            anchors and skip (and record in :func:`binding_conflicts`) a function
-            record whose anchor names another function, as the full read does.
-            Readers that serve the stored identity as is leave it false.
+        check_sources: With *inventory_only*, read each stored file's comments and
+            address anchors: skip a source the full read refuses and a function record
+            whose anchor names another function (recorded in :func:`binding_conflicts`),
+            as the full read does. Readers that serve the stored identity as is
+            pass False.
+        raise_source_errors: Raise a source's failure instead of logging it and
+            skipping the source.
     """
     from rebrew.metadata.functions import resolve_metadata_dir
 
@@ -1472,8 +1516,10 @@ def iter_source_bindings(
                         )
                     )
                     annos.sort(key=lambda ann: ann.va)
-                    if skip_contradicted and any(not ann.is_data for ann in annos):
-                        annos = _drop_contradicted_rows(src, target, project_root, annos)
+                    if check_sources:
+                        annos = _check_stored_rows(
+                            src, target, metadata_dir, project_root, annos, function_entries
+                        )
                     if annos:
                         results.append((src, annos))
                     continue
@@ -1489,6 +1535,8 @@ def iter_source_bindings(
                 preloaded_data_rows=preloaded_data,
             )
         except Exception as exc:
+            if raise_source_errors:
+                raise
             # Any per-source failure (parse error, I/O, encoding) silently
             # drops the whole function from verify/todo/status output — one
             # bad file must never abort a batch run.  Visible at WARNING.

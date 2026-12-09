@@ -50,7 +50,7 @@ class TestDecompDevReport:
         monkeypatch.setattr(
             report,
             "iter_source_bindings",
-            lambda sources, target=None, metadata_dir=None, project_root=None, inventory_only=False, skip_contradicted=False, include_evidence=True: [
+            lambda sources, target=None, metadata_dir=None, project_root=None, inventory_only=False, check_sources=True, include_evidence=True: [
                 (src_file, annos)
             ],
         )
@@ -300,7 +300,7 @@ class TestDecompDevDataMeasure:
         monkeypatch.setattr(
             report,
             "iter_source_bindings",
-            lambda sources, target=None, metadata_dir=None, project_root=None, inventory_only=False, skip_contradicted=False, include_evidence=True: [
+            lambda sources, target=None, metadata_dir=None, project_root=None, inventory_only=False, check_sources=True, include_evidence=True: [
                 (src_file, [_fake_ann(0x1000, 64, "f", "EXACT")])
             ],
         )

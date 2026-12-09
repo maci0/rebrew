@@ -680,12 +680,15 @@ def scan_reversed_dir(
     scanned: Sequence[Path] | None = None,
     source_bindings: list[tuple[Path, list[SourceBinding]]] | None = None,
     similarity: bool = True,
+    check_sources: bool = True,
 ) -> list[SourceBinding]:
     """Scan source files and ``library_*.h`` headers under *reversed_dir*.
 
     Supports multi-function files through stored identities or address anchors.
     With *inventory_only*, metadata-backed files need no source parsing;
     declaration consumers retain prototype and anchor validation by default.
+    *check_sources* goes to :func:`iter_source_bindings`: False serves stored
+    identities without reading their sources.
 
     Loads the dedicated function store once: ``cfg.metadata_dir`` when *cfg*
     is provided, otherwise *reversed_dir* itself.  Its volatile fields (STATUS,
@@ -727,6 +730,7 @@ def scan_reversed_dir(
             project_root=cfg.root if cfg else None,
             inventory_only=True,
             function_entries=metadata,
+            check_sources=check_sources,
         ):
             entries.extend(parsed)
     else:

@@ -185,6 +185,7 @@ def order_sources(
                 metadata_dir=metadata_dir,
                 inventory_only=True,
                 function_entries=function_entries,
+                raise_source_errors=True,
             )
         )
         for f in need_va:

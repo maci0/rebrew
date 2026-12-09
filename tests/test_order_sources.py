@@ -299,3 +299,21 @@ class TestFileVaModule:
         result = CliRunner().invoke(app, args)
         assert result.exit_code == 0, result.output
         assert json.loads(result.stdout)["ordered"] == [str(lib), str(mid), str(hidden)]
+
+    def test_a_refused_source_fails_the_order_instead_of_linking_last(self, tmp_path: Path) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app
+
+        refused = _write(
+            tmp_path / "a.c",
+            "/* ADDRESS: SERVER 0x10001000 */\n/* STATUS: EXACT */\nint a(void) { return 0; }\n",
+        )
+        other = _write(
+            tmp_path / "b.c", "/* ADDRESS: SERVER 0x10003000 */\nint b(void) { return 1; }\n"
+        )
+        result = CliRunner().invoke(
+            app, ["build", "order-sources", str(other), str(refused), "--json"]
+        )
+        assert result.exit_code != 0
+        assert "STATUS is not a source field" in str(result.exception)

@@ -819,7 +819,6 @@ def _collect_functions(
             metadata_dir=metadata_dir,
             project_root=getattr(cfg, "root", None),
             inventory_only=True,
-            skip_contradicted=True,
             function_entries=entries or None,
             include_evidence=False,
         )
@@ -1667,7 +1666,7 @@ def _collect_bound_sources(
     project_root: Path | None,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None,
 ) -> list[tuple[Path, list[Any]]]:
-    """Run ``iter_source_bindings(..., skip_contradicted=True)`` in parallel chunks on large trees.
+    """Run the checked inventory ``iter_source_bindings`` read in parallel chunks on large trees.
 
     ``tree-sitter`` parses release the GIL (per-thread parsers), so sharding
     speeds up anchor-contradiction checks on multi-thousand-file projects,
@@ -1683,7 +1682,6 @@ def _collect_bound_sources(
                 metadata_dir=metadata_dir,
                 project_root=project_root,
                 inventory_only=True,
-                skip_contradicted=True,
                 function_entries=function_entries,
                 include_evidence=False,
             )
@@ -1954,7 +1952,6 @@ def decomp_dev_report(
             metadata_dir=cfg.metadata_dir,
             project_root=getattr(cfg, "root", None),
             inventory_only=True,
-            skip_contradicted=True,
             include_evidence=False,
         )
     annos_by_file: list[tuple[str, list[Any]]] = []

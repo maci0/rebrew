@@ -533,3 +533,64 @@ class TestBatchMetadataReuse:
         )
         assert [(ann.name, ann.va) for _, annos in results for ann in annos] == [("f", 0x1000)]
         assert len(calls) == 1
+
+
+class TestInventoryReadChecksTheSource:
+    """An inventory read refuses and drops what the full read refuses and drops."""
+
+    @staticmethod
+    def _inventory(root: Path, source: Path) -> list[tuple[str, int]]:
+        results = iter_source_bindings(
+            [source.resolve()],
+            target="GAME",
+            metadata_dir=root,
+            project_root=root,
+            inventory_only=True,
+        )
+        return [(ann.name, ann.va) for _, annos in results for ann in annos]
+
+    def test_an_anchor_a_reviewed_rebind_retired_keeps_the_record(self, tmp_path: Path) -> None:
+        from rebrew.metadata.binding_history import change_source_binding
+        from rebrew.metadata.bindings import binding_conflicts
+
+        source = tmp_path / "a.c"
+        source.write_text("/* ADDRESS: GAME 0x401000 */\nvoid old_fn(void) {}\n")
+        _record(tmp_path, "GAME", 0x401000, "a.c", "old_fn")
+        change_source_binding(
+            tmp_path,
+            "GAME",
+            0x401000,
+            reason="renamed",
+            identity={"file": "a.c", "name": "new_fn", "symbol": "_new_fn", "kind": "FUNCTION"},
+            project_root=tmp_path,
+        )
+        with binding_conflicts() as conflicts:
+            assert self._inventory(tmp_path, source) == [("new_fn", 0x401000)]
+        assert conflicts == set()
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "/* ADDRESS: GAME 0x1000 */\nint right(void) { return 0; }\n"
+            "/* ADDRESS: GAME 0x1000 */\nint stale(void) { return 0; }\n",
+            "/* ADDRESS: GAME 0x1000 */\n/* STATUS: EXACT */\nint right(void) { return 0; }\n",
+        ],
+    )
+    def test_a_source_the_full_read_refuses_is_skipped(self, tmp_path: Path, text: str) -> None:
+        source = tmp_path / "f.c"
+        source.write_text(text)
+        _record(tmp_path, "GAME", 0x1000, "f.c", "right")
+        with pytest.raises(ValueError):
+            read_source_bindings(source, "GAME", metadata_dir=tmp_path)
+        assert self._inventory(tmp_path, source) == []
+
+    def test_catalog_scan_drops_a_contradicted_record(self, tmp_path: Path) -> None:
+        from rebrew.catalog.loaders import scan_reversed_dir
+        from rebrew.metadata.bindings import binding_conflicts
+
+        (tmp_path / "f.c").write_text("// ADDRESS: S 0x1000\nint wrong(void) { return 0; }\n")
+        _record(tmp_path, "S", 0x1000, "f.c", "right")
+        with binding_conflicts() as conflicts:
+            rows = scan_reversed_dir(tmp_path, None, inventory_only=True, similarity=False)
+        assert rows == []
+        assert conflicts == {("S", 0x1000)}

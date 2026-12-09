@@ -702,6 +702,7 @@ def load_data(
                     inventory_only=True,
                     function_entries=metadata,
                     include_evidence=False,
+                    check_sources=False,
                 ):
                     if not entries:
                         continue

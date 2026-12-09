@@ -285,7 +285,7 @@ class TestMetadataInventory:
         assert report.library_identified == 1
         assert loads == 1
         loads = 0
-        entries = scan_reversed_dir(cfg.reversed_dir, cfg, inventory_only=True)
+        entries = scan_reversed_dir(cfg.reversed_dir, cfg, inventory_only=True, check_sources=False)
         assert sorted((e.va, e.name, e.symbol, e.size, e.status) for e in entries) == [
             (0x1000 + i * 16, f"f{i}", f"_f{i}", 8, "EXACT") for i in range(count)
         ] + [(0x9000, "runtime_S", "_runtime_S", 8, "")]
@@ -327,6 +327,7 @@ class TestMetadataInventory:
             target="S",
             metadata_dir=tmp_path,
             inventory_only=True,
+            check_sources=False,
         )
         assert [(path, [(a.va, a.name) for a in rows]) for path, rows in found] == [
             (registered, [(0x1000, "stored"), (0x5000, "global")]),
