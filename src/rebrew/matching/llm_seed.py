@@ -1087,30 +1087,23 @@ def _log_usage(
         rejected=rejected,
     )
     _record_usage(record, billed_ceiling=billed_ceiling)
-    if usage:
-        reported = sanitize_log_value(data.get("model") or model)
-        logger.info(
-            "LLM seed usage: model=%s prompt=%s prompt_tokens=%s completion_tokens=%s "
-            "total_tokens=%s latency=%.2fs seeds=%d rejected=%d",
-            reported,
-            _PROMPT_VERSION,
-            sanitize_log_value(usage.get("prompt_tokens")),
-            sanitize_log_value(usage.get("completion_tokens")),
-            sanitize_log_value(usage.get("total_tokens")),
-            duration_s,
-            seeds,
-            rejected,
-        )
-    else:
-        logger.info(
-            "LLM seed usage: model=%s prompt=%s tokens unreported latency=%.2fs "
-            "seeds=%d rejected=%d",
-            sanitize_log_value(data.get("model") or model) if isinstance(data, dict) else model,
-            _PROMPT_VERSION,
-            duration_s,
-            seeds,
-            rejected,
-        )
+    reported = sanitize_log_value(data.get("model") or model) if isinstance(data, dict) else model
+    token_info = (
+        f"prompt_tokens={sanitize_log_value(usage.get('prompt_tokens'))} "
+        f"completion_tokens={sanitize_log_value(usage.get('completion_tokens'))} "
+        f"total_tokens={sanitize_log_value(usage.get('total_tokens'))}"
+        if usage
+        else "tokens unreported"
+    )
+    logger.info(
+        "LLM seed usage: model=%s prompt=%s %s latency=%.2fs seeds=%d rejected=%d",
+        reported,
+        _PROMPT_VERSION,
+        token_info,
+        duration_s,
+        seeds,
+        rejected,
+    )
 
 
 def _count(usage: dict[str, Any], field: str) -> int | None:
@@ -1500,13 +1493,12 @@ def _send_seeds(
     nap = sleep if sleep is not None else time.sleep
 
     def _attempt() -> list[str]:
-        if client is not None:
-            return _request(
-                client, conf, source, count, expect, model=model, billed_ceiling=billed_ceiling
-            )
-        with httpx.Client(
-            timeout=_request_timeout(), follow_redirects=False, trust_env=False
-        ) as http:
+        cm = (
+            contextlib.nullcontext(client)
+            if client is not None
+            else httpx.Client(timeout=_request_timeout(), follow_redirects=False, trust_env=False)
+        )
+        with cm as http:
             return _request(
                 http, conf, source, count, expect, model=model, billed_ceiling=billed_ceiling
             )

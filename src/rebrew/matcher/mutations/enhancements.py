@@ -37,55 +37,19 @@ lazy from rebrew.matcher.mutations.runtime import (
 
 # --- Queries ---
 
-_QUERY_COMMUTE_BIT_OR = LazyQuery(
-    C_LANGUAGE,
-    """
-    (binary_expression
-        left: (_) @left
-        "|" @op
-        right: (_) @right) @expr
-""",
-)
 
-_QUERY_COMMUTE_BIT_AND = LazyQuery(
-    C_LANGUAGE,
-    """
-    (binary_expression
-        left: (_) @left
-        "&" @op
-        right: (_) @right) @expr
-""",
-)
+def _bin_op_q(op: str) -> LazyQuery:
+    return LazyQuery(
+        C_LANGUAGE,
+        f'(binary_expression left: (_) @left "{op}" @op right: (_) @right) @expr',
+    )
 
-_QUERY_COMMUTE_BIT_XOR = LazyQuery(
-    C_LANGUAGE,
-    """
-    (binary_expression
-        left: (_) @left
-        "^" @op
-        right: (_) @right) @expr
-""",
-)
 
-_QUERY_COMMUTE_ADD_GENERAL = LazyQuery(
-    C_LANGUAGE,
-    """
-    (binary_expression
-        left: (_) @left
-        "+" @op
-        right: (_) @right) @expr
-""",
-)
-
-_QUERY_COMMUTE_MUL_GENERAL = LazyQuery(
-    C_LANGUAGE,
-    """
-    (binary_expression
-        left: (_) @left
-        "*" @op
-        right: (_) @right) @expr
-""",
-)
+_QUERY_COMMUTE_BIT_OR = _bin_op_q("|")
+_QUERY_COMMUTE_BIT_AND = _bin_op_q("&")
+_QUERY_COMMUTE_BIT_XOR = _bin_op_q("^")
+_QUERY_COMMUTE_ADD_GENERAL = _bin_op_q("+")
+_QUERY_COMMUTE_MUL_GENERAL = _bin_op_q("*")
 
 _QUERY_BITAND_ZERO = LazyQuery(
     C_LANGUAGE,
