@@ -2,6 +2,7 @@
 
 - **Fixed:** `rebrew ops serve` hands `REBREW_RECOMPILE_INSECURE_CLUSTER_HOST` to a compiling op's supervised child. Without it, an op with `REBREW_RECOMPILE_API_KEY` and an `http://` in-cluster `REBREW_RECOMPILE_URL` reported NOT_RUN (`authenticated recompile service requires HTTPS`) and sent no compile.
 - **Fixed:** `make types` passes again with the `pgsql` extra: the PostgreSQL metadata store's row reader takes its query as a `LiteralString`, as psycopg's `execute` requires.
+- **Fixed:** `rebrew.lint.source_rules.__all__` lists `lint_file_deferred` and `replay_cross_file_checks`, the parallel lint's entry points, so the module-surface gate passes.
 
 ## [6.134.0] - 2026-12-09
 

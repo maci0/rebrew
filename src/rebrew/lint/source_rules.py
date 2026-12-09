@@ -87,6 +87,8 @@ __all__ = [
     "function_containing_va",
     "lazy_metadata_entries",
     "lint_file",
+    "lint_file_deferred",
+    "replay_cross_file_checks",
     "retired_leftover",
     "source_headers",
     "staleness_fix",
