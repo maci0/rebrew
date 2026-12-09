@@ -22,6 +22,7 @@
 - **Changed:** `rebrew lint`'s parallel batch, the store-wide retired-path scan and `rebrew report`'s per-codec sidecar pool no longer step aside for an older code path when a module function has been replaced (as a test's monkeypatch does), so the tests now exercise the shipped paths. The report's leftover one-page-per-worker writer is removed. (D-engines16-602)
 - **Fixed:** a `library_*.h` header whose name the directory lists in decomposed (NFD) form keeps its LIBRARY rows in `rebrew report`'s table, the call graph and the status cards; since 6.128.0 the per-basename lookup casefolded but did not NFC-normalize the listed name, so it missed the NFC stored identity. (D-engines16-603, D-engines16-1505)
 - **Added:** `rebrew.metadata.bindings.library_basename_key` and `library_rows_by_basename`, the one NFC-normalized, casefolded basename key the report, call graph and naming use to find a header's LIBRARY rows. (D-engines16-603)
+- **Fixed:** the confined coverage snapshot check accepts a `compile_commands.json` that starts with a UTF-8 BOM, as the coverage reader does; since 6.120.0 it refused the file as "invalid compile commands", and ops answered `COVERAGE_INPUT_UNVERIFIED` for coverage it could compute. (D-engines16-604)
 
 ## [6.134.0] - 2026-12-09
 

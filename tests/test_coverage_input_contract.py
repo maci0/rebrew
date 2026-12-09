@@ -372,3 +372,24 @@ def test_confined_snapshot_ignores_unreachable_ancestor_metadata(tmp_path) -> No
     (root / "rebrew-project.toml").unlink()
     with pytest.raises(CoverageInputError):
         confined_snapshot_config(cfg, root.resolve())
+
+
+@pytest.mark.parametrize("bom", [b"", b"\xef\xbb\xbf"])
+def test_a_compile_database_with_a_bom_is_confined_and_read(tmp_path, bom) -> None:
+    """The coverage reader reads compile_commands.json through read_json_text, which
+    accepts a UTF-8 BOM; the snapshot check must accept the same file."""
+    import json
+
+    from rebrew.coverage.input_contract import rebrew_coverage_paths
+
+    _project_without_shared(tmp_path)
+    with (tmp_path / "rebrew-project.toml").open("a", encoding="utf-8") as handle:
+        handle.write('raw_link = "build/raw.exe"\n')
+    (tmp_path / "build").mkdir()
+    (tmp_path / "build" / "raw.exe").write_bytes(b"MZ")
+    commands = [{"directory": str(tmp_path.resolve()), "file": "src/a.c"}]
+    (tmp_path / "build" / "compile_commands.json").write_bytes(
+        bom + json.dumps(commands).encode("utf-8")
+    )
+    paths = rebrew_coverage_paths(tmp_path, "A")
+    assert {"build/compile_commands.json", "src/a.c"} <= paths

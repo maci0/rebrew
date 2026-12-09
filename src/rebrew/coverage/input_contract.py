@@ -229,7 +229,8 @@ def rebrew_coverage_paths(root: Path, target: str) -> set[str]:
                     raise CoverageInputError("compile commands exceed the input bound")
                 import msgspec
 
-                commands = msgspec.json.decode(raw)
+                # ownership_inputs reads it with read_json_text, which accepts a BOM.
+                commands = msgspec.json.decode(raw.removeprefix(b"\xef\xbb\xbf"))
                 if type(commands) is not list:
                     raise CoverageInputError("invalid compile commands")
                 for command in commands:
