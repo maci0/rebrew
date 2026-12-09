@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path, PurePosixPath
 lazy import sys
 lazy import uuid
+lazy from pathlib import Path, PurePosixPath
 
 lazy from rebrew.compiler import toolchain as toolchain_registry
 lazy from rebrew.compiler.result import CompareResult, classify_compare_result

@@ -6,10 +6,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 lazy import os
 lazy import unicodedata
 lazy from collections.abc import Generator, Mapping
+lazy from typing import Any
 
 from rebrew.config.address_comments import (
     AddressCommentFormat,
@@ -87,7 +87,7 @@ from rebrew.config.schema import (
     target_module_value,
     validate_target_name,
 )
-from rebrew.errors import (
+lazy from rebrew.errors import (
     ConfigError,
     ConfigKeyError,
     ConfigNotFoundError,
@@ -99,6 +99,7 @@ lazy from rebrew.utils import (
     CONTAINERD_SHIMS,
     EXECUTION_BACKEND_ERROR,
     load_tomllib,
+    resolved_path,
 )
 lazy from rebrew.utils import available_cpus as _available_cpus
 lazy from rebrew.workspace import walk_up_to_root
@@ -806,7 +807,7 @@ def reference_binaries() -> frozenset[Path]:
         for data in targets.values()
         if isinstance(data, dict)
     )
-    return frozenset(path.resolve() for path in paths if path is not None)
+    return frozenset(resolved_path(path) for path in paths if path is not None)
 
 
 def lint_enum(value: Any, allowed: frozenset[str], field_name: str) -> str:
@@ -942,9 +943,9 @@ def validate_source_directories(
         metadata_root = ProjectConfig(
             root=root, reversed_dir=source_dirs[f"[targets.{target}].reversed_dir"]
         ).metadata_dir
-    metadata_root = metadata_root.resolve()
+    metadata_root = resolved_path(metadata_root)
     for field_name, directory in source_dirs.items():
-        if not directory.resolve().is_relative_to(metadata_root):
+        if not resolved_path(directory).is_relative_to(metadata_root):
             raise ConfigError(
                 f"rebrew-project.toml {field_name} ({directory}) is outside metadata "
                 f"directory {metadata_root}; move the store to the project root, "

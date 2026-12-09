@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-import logging
 import re
-from pathlib import Path
-from typing import Any
+lazy import logging
 lazy import math
 lazy import shlex
 lazy import tomllib
 lazy import unicodedata
 lazy from collections.abc import Mapping
+lazy from pathlib import Path
+lazy from typing import Any
 
-from rebrew.config.constants import (
+lazy from rebrew.config.constants import (
     FUNCTION_STRUCTURE_JSON,
     config_warn,
 )
-from rebrew.errors import (
+lazy from rebrew.errors import (
     ConfigError,
 )
 lazy from rebrew.utils import (

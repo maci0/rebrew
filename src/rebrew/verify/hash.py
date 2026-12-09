@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
 lazy import hashlib
+lazy import time
 lazy import weakref
 lazy from collections.abc import Iterable
 lazy from pathlib import Path

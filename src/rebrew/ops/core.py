@@ -24,17 +24,16 @@ lazy from typing import Any
 lazy import msgspec
 
 from rebrew.errors import RebrewError
-from rebrew.metadata.bindings import BindingConflictError
-from rebrew.ops.requests import (
+lazy from rebrew import telemetry
+lazy from rebrew.cli import console, error_exit
+lazy from rebrew.metadata.bindings import DATA_KINDS, BindingConflictError
+lazy from rebrew.ops.requests import (
     AnalyseRequest,
     CoverageReportRequest,
     DataListRequest,
     ReportRequest,
     SnapshotMutationRequest,
 )
-lazy from rebrew import telemetry
-lazy from rebrew.cli import console, error_exit
-lazy from rebrew.metadata.bindings import DATA_KINDS
 lazy from rebrew.utils import atomic_write_text, read_toml_text, sha256_file
 lazy from rebrew.utils import escape_log_text as escape_log_text
 

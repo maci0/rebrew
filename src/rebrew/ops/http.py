@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import contextlib
-import hashlib
-import heapq
-import logging
-import math
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import override
+lazy import contextlib
+lazy import hashlib
+lazy import heapq
 lazy import hmac
+lazy import logging
+lazy import math
 lazy import select
 lazy import socket
 lazy import sys
@@ -24,7 +24,6 @@ lazy from urllib.parse import urlsplit
 
 lazy import msgspec
 
-from rebrew.errors import EXITS as _EXITS
 from rebrew.ops.core import (
     AUTH_THROTTLED,
     BUSY_RETRY_AFTER_SECONDS,
@@ -69,6 +68,7 @@ from rebrew.ops.core import (
     trace_id,
 )
 lazy from rebrew import telemetry
+lazy from rebrew.errors import EXITS as _EXITS
 lazy from rebrew.utils import SECURITY_HEADERS as _SECURITY_HEADERS
 lazy from rebrew.utils import fold_host, parse_header_q
 

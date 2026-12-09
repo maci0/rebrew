@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
-import json
 import re
-import unicodedata
 from typing import TYPE_CHECKING, Any
+lazy import hashlib
+lazy import json
+lazy import unicodedata
 lazy from collections.abc import Generator
 
 if TYPE_CHECKING:

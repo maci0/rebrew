@@ -21,485 +21,181 @@ To load a specific target::
 
 from __future__ import annotations
 
-from rebrew.config.address_comments import (
-    ADDRESS_COMMENT_BODY_MAX_CHARS as ADDRESS_COMMENT_BODY_MAX_CHARS,
+lazy from rebrew.config.address_comments import (
+    ADDRESS_COMMENT_BODY_MAX_CHARS,
+    DEFAULT_ADDRESS_COMMENTS,
+    WORKER_ADDRESS_COMMENTS_ENV,
+    AddressCommentFormat,
+    address_comments_for_file,
+    check_address_comment_pattern,
+    check_project_address_comment_patterns,
+    parse_address_comment_format,
+    worker_address_comments,
+)
+lazy from rebrew.config.constants import (
+    ALLOW_PRIVATE_DOWNLOAD_ENV,
+    ARCH_PRESETS,
+    DECOMPME_API_ENV,
+    DEFAULT_ADDRESS_COMMENT_REGEX,
+    DEFAULT_COMPILE_TIMEOUT,
+    DEFAULT_CONTENT_WINDOW,
+    DEFAULT_LINT_MAX_LINE_LENGTH,
+    DEFAULT_PROJECT_JOBS,
+    DEFAULT_RECOMPILE_CONCURRENCY,
+    DEFAULT_RECOMPILE_RETRIES,
+    FUNCTION_STRUCTURE_JSON,
+    KNOWN_FORMATS,
+    KNOWN_PROJECT_KEYS,
+    KNOWN_TARGET_KEYS,
+    KUNA_SPECS_ENV,
+    LLM_PROJECT_ENDPOINT_TRUST_ENV,
+    METADATA_FILENAME,
+    OTLP_ALLOW_HTTP_ENV,
+    OTLP_ENDPOINT_ENV,
+    REBREW_FLIRT_SIGS_DIR_ENV,
+    REBREW_PROJECTS_ROOT_ENV,
+    REBREW_SKILLS_DIR_ENV,
+    RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV,
+    TOOLCHAIN_OVERLAY_ENV,
+    XVFB_DISPLAY_ENV,
+    ConfigWarning,
+    LinkConfig,
+    arch_byte_order,
+    arch_is_big_endian,
+    arch_padding_bytes,
+    arch_pointer_size,
+    profile_flags_style,
+    project_toml_lock,
+)
+lazy from rebrew.config.constants import DEFAULT_LLM_MAX_REQUESTS as DEFAULT_LLM_MAX_REQUESTS
+lazy from rebrew.config.constants import DEFAULT_LLM_MAX_TOKENS as DEFAULT_LLM_MAX_TOKENS
+lazy from rebrew.config.constants import DEFAULT_LLM_TIMEOUT as DEFAULT_LLM_TIMEOUT
+lazy from rebrew.config.constants import GHIDRA_MCP_ENDPOINT_ENV as GHIDRA_MCP_ENDPOINT_ENV
+lazy from rebrew.config.constants import HOSTNAME_RE as HOSTNAME_RE
+lazy from rebrew.config.constants import KEY_CONTROL_RE as KEY_CONTROL_RE
+lazy from rebrew.config.constants import KNOWN_CACHE_KEYS as KNOWN_CACHE_KEYS
+lazy from rebrew.config.constants import KNOWN_COMPILER_KEYS as KNOWN_COMPILER_KEYS
+lazy from rebrew.config.constants import KNOWN_LINK_KEYS as KNOWN_LINK_KEYS
+lazy from rebrew.config.constants import KNOWN_LINT_KEYS as KNOWN_LINT_KEYS
+lazy from rebrew.config.constants import KNOWN_LLM_KEYS as KNOWN_LLM_KEYS
+lazy from rebrew.config.constants import KNOWN_TOP_KEYS as KNOWN_TOP_KEYS
+lazy from rebrew.config.constants import MAX_CACHE_SIZE_LIMIT_MIB as MAX_CACHE_SIZE_LIMIT_MIB
+lazy from rebrew.config.constants import MAX_COMPILE_TIMEOUT as MAX_COMPILE_TIMEOUT
+lazy from rebrew.config.constants import MAX_LLM_MAX_REQUESTS as MAX_LLM_MAX_REQUESTS
+lazy from rebrew.config.constants import MAX_LLM_MAX_TOKENS as MAX_LLM_MAX_TOKENS
+lazy from rebrew.config.constants import MAX_LLM_TIMEOUT as MAX_LLM_TIMEOUT
+lazy from rebrew.config.constants import MAX_OPS_CONCURRENCY as MAX_OPS_CONCURRENCY
+lazy from rebrew.config.constants import MAX_OPS_DOWNLOAD_BYTES as MAX_OPS_DOWNLOAD_BYTES
+lazy from rebrew.config.constants import MAX_PROJECT_JOBS as MAX_PROJECT_JOBS
+lazy from rebrew.config.constants import MAX_RECOMPILE_CONCURRENCY as MAX_RECOMPILE_CONCURRENCY
+lazy from rebrew.config.constants import MAX_RECOMPILE_RETRIES as MAX_RECOMPILE_RETRIES
+lazy from rebrew.config.constants import SHA256_HEX_RE as SHA256_HEX_RE
+lazy from rebrew.config.constants import STRICT_REPLIES_ENV as STRICT_REPLIES_ENV
+lazy from rebrew.config.constants import config_warn as config_warn
+lazy from rebrew.config.env import DEFAULT_LOG_LEVEL as DEFAULT_LOG_LEVEL
+lazy from rebrew.config.env import (
+    PE_RUNNERS,
+    check_env_absolute_path,
+    check_env_dir,
+    check_env_display,
+    check_env_github_token,
+    check_env_insecure_cluster_host,
+    check_env_job_compile_socket,
+    check_env_job_docker_image,
+    check_env_job_token,
+    check_env_jobs_addr,
+    check_env_llm_api_key,
+    check_env_managed_compile_limit,
+    check_env_managed_compilers,
+    check_env_managed_recompile_url,
+    check_env_ops_allowed_hosts,
+    check_env_ops_existing_dir,
+    check_env_ops_positive_int,
+    check_env_ops_token,
+    check_env_positive_int,
+    check_env_progress_fd,
+    check_env_rebrew_executable,
+    check_env_recompile_api_key,
+    check_env_recompile_attribution,
+    check_env_remote_compiles_ledger,
+    check_env_source_date_epoch,
+    check_env_ssl_cert_dir,
+    check_env_ssl_cert_file,
+    check_env_toolchain_pin,
+    check_env_traceparent,
+    check_env_unix_socket_path,
+    check_env_unix_time,
+    check_env_wineprefix,
+    check_env_xvfb_auth,
+    env_dir_path,
+    env_knob_errors,
+    expand_env_path,
+    insecure_endpoint_message,
+    insecure_recompile_endpoint_message,
+    is_key_safe_endpoint,
+    llm_max_requests,
+    llm_max_tokens,
+    llm_timeout,
+    parse_bool,
+    parse_env_bool,
+    parse_env_log_level,
+    pe_runner_name,
+    pe_runner_override,
+    project_endpoint_allowed,
+    source_date_epoch,
+    validate_http_url,
+    validate_llm_model,
+    warn_env_dir,
+)
+lazy from rebrew.config.project import (
+    WORKER_MAX_JOBS_ENV,
+    ProjectConfig,
+    compiler_dir,
+    detect_crt_sources,
+    find_root,
+    load_compile_cache_config,
+    load_config,
+    reference_binaries,
+    validate_source_directories,
+    worker_jobs_limit,
+    worker_max_jobs,
+)
+lazy from rebrew.config.project import detect_binary_layout as detect_binary_layout
+lazy from rebrew.config.project import pe_header_layout as pe_header_layout
+lazy from rebrew.config.schema import DEFINE_NAME_RE as DEFINE_NAME_RE
+lazy from rebrew.config.schema import as_str as as_str
+lazy from rebrew.config.schema import as_table as as_table
+lazy from rebrew.config.schema import (
+    check_project_document,
+    inventory_path_for,
+    load_project_toml,
+    project_default_target,
+    read_project_toml,
+    save_project_toml,
+    target_module,
+    validate_target_name,
+)
+lazy from rebrew.config.schema import normalized_targets as normalized_targets
+lazy from rebrew.config.schema import parse_defines as parse_defines
+lazy from rebrew.config.schema import parse_hex_dict as parse_hex_dict
+lazy from rebrew.config.schema import parse_int_list as parse_int_list
+lazy from rebrew.config.schema import parse_optional_int as parse_optional_int
+lazy from rebrew.config.schema import parse_source_ext as parse_source_ext
+lazy from rebrew.config.schema import parse_str_dict as parse_str_dict
+lazy from rebrew.config.schema import parse_str_list as parse_str_list
+lazy from rebrew.config.schema import parse_va_ranges as parse_va_ranges
+lazy from rebrew.config.schema import positive_int as positive_int
+lazy from rebrew.config.schema import required_path as required_path
+lazy from rebrew.config.schema import resolve_path as resolve_path
+lazy from rebrew.config.schema import safe_int as safe_int
+lazy from rebrew.config.schema import split_compiler_runner as split_compiler_runner
+lazy from rebrew.config.schema import target_module_value as target_module_value
+lazy from rebrew.errors import (
+    ConfigError,
+    ConfigKeyError,
+    ConfigNotFoundError,
+    RebrewError,
 )
-from rebrew.config.address_comments import (
-    DEFAULT_ADDRESS_COMMENTS as DEFAULT_ADDRESS_COMMENTS,
-)
-from rebrew.config.address_comments import (
-    WORKER_ADDRESS_COMMENTS_ENV as WORKER_ADDRESS_COMMENTS_ENV,
-)
-from rebrew.config.address_comments import (
-    AddressCommentFormat as AddressCommentFormat,
-)
-from rebrew.config.address_comments import (
-    address_comments_for_file as address_comments_for_file,
-)
-from rebrew.config.address_comments import (
-    check_address_comment_pattern as check_address_comment_pattern,
-)
-from rebrew.config.address_comments import (
-    check_project_address_comment_patterns as check_project_address_comment_patterns,
-)
-from rebrew.config.address_comments import (
-    parse_address_comment_format as parse_address_comment_format,
-)
-from rebrew.config.address_comments import worker_address_comments as worker_address_comments
-from rebrew.config.constants import (
-    ALLOW_PRIVATE_DOWNLOAD_ENV as ALLOW_PRIVATE_DOWNLOAD_ENV,
-)
-from rebrew.config.constants import (
-    ARCH_PRESETS as ARCH_PRESETS,
-)
-from rebrew.config.constants import (
-    DECOMPME_API_ENV as DECOMPME_API_ENV,
-)
-from rebrew.config.constants import (
-    DEFAULT_ADDRESS_COMMENT_REGEX as DEFAULT_ADDRESS_COMMENT_REGEX,
-)
-from rebrew.config.constants import (
-    DEFAULT_COMPILE_TIMEOUT as DEFAULT_COMPILE_TIMEOUT,
-)
-from rebrew.config.constants import (
-    DEFAULT_CONTENT_WINDOW as DEFAULT_CONTENT_WINDOW,
-)
-from rebrew.config.constants import (
-    DEFAULT_LINT_MAX_LINE_LENGTH as DEFAULT_LINT_MAX_LINE_LENGTH,
-)
-from rebrew.config.constants import (
-    DEFAULT_LLM_MAX_REQUESTS as DEFAULT_LLM_MAX_REQUESTS,
-)
-from rebrew.config.constants import (
-    DEFAULT_LLM_MAX_TOKENS as DEFAULT_LLM_MAX_TOKENS,
-)
-from rebrew.config.constants import (
-    DEFAULT_LLM_TIMEOUT as DEFAULT_LLM_TIMEOUT,
-)
-from rebrew.config.constants import (
-    DEFAULT_PROJECT_JOBS as DEFAULT_PROJECT_JOBS,
-)
-from rebrew.config.constants import (
-    DEFAULT_RECOMPILE_CONCURRENCY as DEFAULT_RECOMPILE_CONCURRENCY,
-)
-from rebrew.config.constants import (
-    DEFAULT_RECOMPILE_RETRIES as DEFAULT_RECOMPILE_RETRIES,
-)
-from rebrew.config.constants import (
-    FUNCTION_STRUCTURE_JSON as FUNCTION_STRUCTURE_JSON,
-)
-from rebrew.config.constants import (
-    GHIDRA_MCP_ENDPOINT_ENV as GHIDRA_MCP_ENDPOINT_ENV,
-)
-from rebrew.config.constants import (
-    HOSTNAME_RE as HOSTNAME_RE,
-)
-from rebrew.config.constants import (
-    KEY_CONTROL_RE as KEY_CONTROL_RE,
-)
-from rebrew.config.constants import (
-    KNOWN_CACHE_KEYS as KNOWN_CACHE_KEYS,
-)
-from rebrew.config.constants import (
-    KNOWN_COMPILER_KEYS as KNOWN_COMPILER_KEYS,
-)
-from rebrew.config.constants import (
-    KNOWN_FORMATS as KNOWN_FORMATS,
-)
-from rebrew.config.constants import (
-    KNOWN_LINK_KEYS as KNOWN_LINK_KEYS,
-)
-from rebrew.config.constants import (
-    KNOWN_LINT_KEYS as KNOWN_LINT_KEYS,
-)
-from rebrew.config.constants import (
-    KNOWN_LLM_KEYS as KNOWN_LLM_KEYS,
-)
-from rebrew.config.constants import (
-    KNOWN_PROJECT_KEYS as KNOWN_PROJECT_KEYS,
-)
-from rebrew.config.constants import (
-    KNOWN_TARGET_KEYS as KNOWN_TARGET_KEYS,
-)
-from rebrew.config.constants import (
-    KNOWN_TOP_KEYS as KNOWN_TOP_KEYS,
-)
-from rebrew.config.constants import (
-    KUNA_SPECS_ENV as KUNA_SPECS_ENV,
-)
-from rebrew.config.constants import (
-    LLM_PROJECT_ENDPOINT_TRUST_ENV as LLM_PROJECT_ENDPOINT_TRUST_ENV,
-)
-from rebrew.config.constants import (
-    MAX_CACHE_SIZE_LIMIT_MIB as MAX_CACHE_SIZE_LIMIT_MIB,
-)
-from rebrew.config.constants import (
-    MAX_COMPILE_TIMEOUT as MAX_COMPILE_TIMEOUT,
-)
-from rebrew.config.constants import (
-    MAX_LLM_MAX_REQUESTS as MAX_LLM_MAX_REQUESTS,
-)
-from rebrew.config.constants import (
-    MAX_LLM_MAX_TOKENS as MAX_LLM_MAX_TOKENS,
-)
-from rebrew.config.constants import (
-    MAX_LLM_TIMEOUT as MAX_LLM_TIMEOUT,
-)
-from rebrew.config.constants import (
-    MAX_OPS_CONCURRENCY as MAX_OPS_CONCURRENCY,
-)
-from rebrew.config.constants import (
-    MAX_OPS_DOWNLOAD_BYTES as MAX_OPS_DOWNLOAD_BYTES,
-)
-from rebrew.config.constants import (
-    MAX_PROJECT_JOBS as MAX_PROJECT_JOBS,
-)
-from rebrew.config.constants import (
-    MAX_RECOMPILE_CONCURRENCY as MAX_RECOMPILE_CONCURRENCY,
-)
-from rebrew.config.constants import (
-    MAX_RECOMPILE_RETRIES as MAX_RECOMPILE_RETRIES,
-)
-from rebrew.config.constants import (
-    METADATA_FILENAME as METADATA_FILENAME,
-)
-from rebrew.config.constants import (
-    OTLP_ALLOW_HTTP_ENV as OTLP_ALLOW_HTTP_ENV,
-)
-from rebrew.config.constants import (
-    OTLP_ENDPOINT_ENV as OTLP_ENDPOINT_ENV,
-)
-from rebrew.config.constants import (
-    REBREW_FLIRT_SIGS_DIR_ENV as REBREW_FLIRT_SIGS_DIR_ENV,
-)
-from rebrew.config.constants import (
-    REBREW_PROJECTS_ROOT_ENV as REBREW_PROJECTS_ROOT_ENV,
-)
-from rebrew.config.constants import (
-    REBREW_SKILLS_DIR_ENV as REBREW_SKILLS_DIR_ENV,
-)
-from rebrew.config.constants import (
-    RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV as RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV,
-)
-from rebrew.config.constants import (
-    SHA256_HEX_RE as SHA256_HEX_RE,
-)
-from rebrew.config.constants import (
-    STRICT_REPLIES_ENV as STRICT_REPLIES_ENV,
-)
-from rebrew.config.constants import (
-    TOOLCHAIN_OVERLAY_ENV as TOOLCHAIN_OVERLAY_ENV,
-)
-from rebrew.config.constants import (
-    XVFB_DISPLAY_ENV as XVFB_DISPLAY_ENV,
-)
-from rebrew.config.constants import (
-    ConfigWarning as ConfigWarning,
-)
-from rebrew.config.constants import (
-    LinkConfig as LinkConfig,
-)
-from rebrew.config.constants import (
-    arch_byte_order as arch_byte_order,
-)
-from rebrew.config.constants import (
-    arch_is_big_endian as arch_is_big_endian,
-)
-from rebrew.config.constants import (
-    arch_padding_bytes as arch_padding_bytes,
-)
-from rebrew.config.constants import (
-    arch_pointer_size as arch_pointer_size,
-)
-from rebrew.config.constants import (
-    config_warn as config_warn,
-)
-from rebrew.config.constants import (
-    profile_flags_style as profile_flags_style,
-)
-from rebrew.config.constants import (
-    project_toml_lock as project_toml_lock,
-)
-from rebrew.config.env import (
-    DEFAULT_LOG_LEVEL as DEFAULT_LOG_LEVEL,
-)
-from rebrew.config.env import (
-    PE_RUNNERS as PE_RUNNERS,
-)
-from rebrew.config.env import (
-    check_env_absolute_path as check_env_absolute_path,
-)
-from rebrew.config.env import (
-    check_env_dir as check_env_dir,
-)
-from rebrew.config.env import (
-    check_env_display as check_env_display,
-)
-from rebrew.config.env import (
-    check_env_github_token as check_env_github_token,
-)
-from rebrew.config.env import (
-    check_env_insecure_cluster_host as check_env_insecure_cluster_host,
-)
-from rebrew.config.env import (
-    check_env_job_compile_socket as check_env_job_compile_socket,
-)
-from rebrew.config.env import (
-    check_env_job_docker_image as check_env_job_docker_image,
-)
-from rebrew.config.env import (
-    check_env_job_token as check_env_job_token,
-)
-from rebrew.config.env import (
-    check_env_jobs_addr as check_env_jobs_addr,
-)
-from rebrew.config.env import (
-    check_env_llm_api_key as check_env_llm_api_key,
-)
-from rebrew.config.env import (
-    check_env_managed_compile_limit as check_env_managed_compile_limit,
-)
-from rebrew.config.env import (
-    check_env_managed_compilers as check_env_managed_compilers,
-)
-from rebrew.config.env import (
-    check_env_managed_recompile_url as check_env_managed_recompile_url,
-)
-from rebrew.config.env import (
-    check_env_ops_allowed_hosts as check_env_ops_allowed_hosts,
-)
-from rebrew.config.env import (
-    check_env_ops_existing_dir as check_env_ops_existing_dir,
-)
-from rebrew.config.env import (
-    check_env_ops_positive_int as check_env_ops_positive_int,
-)
-from rebrew.config.env import (
-    check_env_ops_token as check_env_ops_token,
-)
-from rebrew.config.env import (
-    check_env_positive_int as check_env_positive_int,
-)
-from rebrew.config.env import (
-    check_env_progress_fd as check_env_progress_fd,
-)
-from rebrew.config.env import (
-    check_env_rebrew_executable as check_env_rebrew_executable,
-)
-from rebrew.config.env import (
-    check_env_recompile_api_key as check_env_recompile_api_key,
-)
-from rebrew.config.env import (
-    check_env_recompile_attribution as check_env_recompile_attribution,
-)
-from rebrew.config.env import (
-    check_env_remote_compiles_ledger as check_env_remote_compiles_ledger,
-)
-from rebrew.config.env import (
-    check_env_source_date_epoch as check_env_source_date_epoch,
-)
-from rebrew.config.env import (
-    check_env_ssl_cert_dir as check_env_ssl_cert_dir,
-)
-from rebrew.config.env import (
-    check_env_ssl_cert_file as check_env_ssl_cert_file,
-)
-from rebrew.config.env import (
-    check_env_toolchain_pin as check_env_toolchain_pin,
-)
-from rebrew.config.env import (
-    check_env_traceparent as check_env_traceparent,
-)
-from rebrew.config.env import (
-    check_env_unix_socket_path as check_env_unix_socket_path,
-)
-from rebrew.config.env import (
-    check_env_unix_time as check_env_unix_time,
-)
-from rebrew.config.env import (
-    check_env_wineprefix as check_env_wineprefix,
-)
-from rebrew.config.env import (
-    check_env_xvfb_auth as check_env_xvfb_auth,
-)
-from rebrew.config.env import (
-    env_dir_path as env_dir_path,
-)
-from rebrew.config.env import (
-    env_knob_errors as env_knob_errors,
-)
-from rebrew.config.env import (
-    expand_env_path as expand_env_path,
-)
-from rebrew.config.env import (
-    insecure_endpoint_message as insecure_endpoint_message,
-)
-from rebrew.config.env import (
-    insecure_recompile_endpoint_message as insecure_recompile_endpoint_message,
-)
-from rebrew.config.env import (
-    is_key_safe_endpoint as is_key_safe_endpoint,
-)
-from rebrew.config.env import (
-    llm_max_requests as llm_max_requests,
-)
-from rebrew.config.env import (
-    llm_max_tokens as llm_max_tokens,
-)
-from rebrew.config.env import (
-    llm_timeout as llm_timeout,
-)
-from rebrew.config.env import (
-    parse_bool as parse_bool,
-)
-from rebrew.config.env import (
-    parse_env_bool as parse_env_bool,
-)
-from rebrew.config.env import (
-    parse_env_log_level as parse_env_log_level,
-)
-from rebrew.config.env import (
-    pe_runner_name as pe_runner_name,
-)
-from rebrew.config.env import (
-    pe_runner_override as pe_runner_override,
-)
-from rebrew.config.env import (
-    project_endpoint_allowed as project_endpoint_allowed,
-)
-from rebrew.config.env import (
-    source_date_epoch as source_date_epoch,
-)
-from rebrew.config.env import (
-    validate_http_url as validate_http_url,
-)
-from rebrew.config.env import (
-    validate_llm_model as validate_llm_model,
-)
-from rebrew.config.env import (
-    warn_env_dir as warn_env_dir,
-)
-from rebrew.config.project import (
-    WORKER_MAX_JOBS_ENV as WORKER_MAX_JOBS_ENV,
-)
-from rebrew.config.project import (
-    ProjectConfig as ProjectConfig,
-)
-from rebrew.config.project import (
-    compiler_dir as compiler_dir,
-)
-from rebrew.config.project import (
-    detect_binary_layout as detect_binary_layout,
-)
-from rebrew.config.project import (
-    detect_crt_sources as detect_crt_sources,
-)
-from rebrew.config.project import (
-    find_root as find_root,
-)
-from rebrew.config.project import (
-    load_compile_cache_config as load_compile_cache_config,
-)
-from rebrew.config.project import (
-    load_config as load_config,
-)
-from rebrew.config.project import (
-    pe_header_layout as pe_header_layout,
-)
-from rebrew.config.project import (
-    reference_binaries as reference_binaries,
-)
-from rebrew.config.project import (
-    validate_source_directories as validate_source_directories,
-)
-from rebrew.config.project import (
-    worker_jobs_limit as worker_jobs_limit,
-)
-from rebrew.config.project import (
-    worker_max_jobs as worker_max_jobs,
-)
-from rebrew.config.schema import (
-    DEFINE_NAME_RE as DEFINE_NAME_RE,
-)
-from rebrew.config.schema import (
-    as_str as as_str,
-)
-from rebrew.config.schema import (
-    as_table as as_table,
-)
-from rebrew.config.schema import (
-    check_project_document as check_project_document,
-)
-from rebrew.config.schema import (
-    inventory_path_for as inventory_path_for,
-)
-from rebrew.config.schema import (
-    load_project_toml as load_project_toml,
-)
-from rebrew.config.schema import (
-    normalized_targets as normalized_targets,
-)
-from rebrew.config.schema import (
-    parse_defines as parse_defines,
-)
-from rebrew.config.schema import (
-    parse_hex_dict as parse_hex_dict,
-)
-from rebrew.config.schema import (
-    parse_int_list as parse_int_list,
-)
-from rebrew.config.schema import (
-    parse_optional_int as parse_optional_int,
-)
-from rebrew.config.schema import (
-    parse_source_ext as parse_source_ext,
-)
-from rebrew.config.schema import (
-    parse_str_dict as parse_str_dict,
-)
-from rebrew.config.schema import (
-    parse_str_list as parse_str_list,
-)
-from rebrew.config.schema import (
-    parse_va_ranges as parse_va_ranges,
-)
-from rebrew.config.schema import (
-    positive_int as positive_int,
-)
-from rebrew.config.schema import (
-    project_default_target as project_default_target,
-)
-from rebrew.config.schema import (
-    read_project_toml as read_project_toml,
-)
-from rebrew.config.schema import (
-    required_path as required_path,
-)
-from rebrew.config.schema import (
-    resolve_path as resolve_path,
-)
-from rebrew.config.schema import (
-    safe_int as safe_int,
-)
-from rebrew.config.schema import (
-    save_project_toml as save_project_toml,
-)
-from rebrew.config.schema import (
-    split_compiler_runner as split_compiler_runner,
-)
-from rebrew.config.schema import (
-    target_module as target_module,
-)
-from rebrew.config.schema import (
-    target_module_value as target_module_value,
-)
-from rebrew.config.schema import (
-    validate_target_name as validate_target_name,
-)
-from rebrew.errors import ConfigError as ConfigError
-from rebrew.errors import ConfigKeyError as ConfigKeyError
-from rebrew.errors import ConfigNotFoundError as ConfigNotFoundError
-from rebrew.errors import RebrewError as RebrewError
 
 __all__ = [
     "ADDRESS_COMMENT_BODY_MAX_CHARS",

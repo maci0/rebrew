@@ -5,12 +5,12 @@ and scans reversed directories for annotated source files.
 """
 
 import threading
-from collections import Counter
-from types import MappingProxyType
 from typing import Any
 lazy import warnings
+lazy from collections import Counter
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
+lazy from types import MappingProxyType
 
 lazy import msgspec
 

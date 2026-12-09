@@ -8,7 +8,6 @@ lazy from typing import Any
 lazy from rich.panel import Panel
 lazy from rich.text import Text
 
-import rebrew.doctor.checks as checks_mod
 from rebrew import __version__
 from rebrew.cli import console
 from rebrew.doctor.checks import (
@@ -40,6 +39,7 @@ from rebrew.doctor.checks import (
     check_toolchain_backed,
     resolve_pkg_hook,
 )
+lazy import rebrew.doctor.checks as checks_mod
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.utils import TerminalTable, md5_file, read_json_text, try_parse_int
 

@@ -17,8 +17,6 @@ a member here without publishing it through ``project`` drops it at
 runtime, so declare and build it together.
 """
 
-import base64
-import binascii
 import logging
 import threading
 import types
@@ -38,6 +36,8 @@ from typing import (
     get_type_hints,
     is_typeddict,
 )
+lazy import base64
+lazy import binascii
 
 lazy import msgspec
 

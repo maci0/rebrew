@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import os
-import re
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
+lazy import os
+lazy import re
 lazy from collections.abc import Generator
 lazy from os import stat_result
 lazy from pathlib import Path
@@ -18,14 +18,14 @@ from rebrew.config.constants import (
     ADDRESS_COMMENT_TEMPLATES,
     DEFAULT_ADDRESS_COMMENT_REGEX,
 )
-from rebrew.config.env import parse_env_bool
-from rebrew.config.schema import (
+lazy from rebrew.config.env import parse_env_bool
+lazy from rebrew.config.schema import (
     as_table,
     normalized_targets,
     required_path,
     target_module_value,
 )
-from rebrew.errors import (
+lazy from rebrew.errors import (
     ConfigError,
     WorkerAddressCommentPatternError,
 )

@@ -2,26 +2,26 @@
 
 from __future__ import annotations
 
-import contextlib
-import hashlib
-import io
-import subprocess
-import tarfile
-import tempfile
-import uuid
-from collections import Counter
-from pathlib import Path, PurePosixPath
-from typing import Any, Self
+lazy import contextlib
+lazy import hashlib
+lazy import io
+lazy import subprocess
+lazy import tarfile
+lazy import tempfile
+lazy import uuid
+lazy from collections import Counter
+lazy from pathlib import Path, PurePosixPath
 lazy from types import TracebackType
+lazy from typing import Any, Self
 
-from rebrew.compiler.toolchain import (
+lazy from rebrew.compiler.toolchain import (
     cached_image_digest,
     docker_hardening_args,
     get_toolchain,
     image_msvc_env,
     kill_container,
 )
-from rebrew.utils import container_backend, container_runtime, remove_tree, run_process_group
+lazy from rebrew.utils import container_backend, container_runtime, remove_tree, run_process_group
 
 
 def _remove_tree_quietly(path: Path) -> None:

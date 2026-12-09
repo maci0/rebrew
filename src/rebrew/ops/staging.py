@@ -3,22 +3,23 @@
 from __future__ import annotations
 
 import contextlib
-import threading
-from pathlib import Path
 lazy import dataclasses
 lazy import hashlib
 lazy import ipaddress
 lazy import os
 lazy import shutil
 lazy import tempfile
+lazy import threading
 lazy from collections.abc import Generator
+lazy from pathlib import Path
 lazy from typing import Any
 lazy from urllib.parse import urlsplit, urlunsplit
 
 lazy import httpx
 
-from rebrew.errors import RebrewError
-from rebrew.ops.core import (
+lazy from rebrew import telemetry
+lazy from rebrew.errors import RebrewError
+lazy from rebrew.ops.core import (
     APPLY_METADATA_FILE,
     COVERAGE_INPUT_UNVERIFIED,
     DNS_SLOTS,
@@ -39,7 +40,6 @@ from rebrew.ops.core import (
     ops_binding,
     step,
 )
-lazy from rebrew import telemetry
 lazy from rebrew.ops.requests import (
     RetainedFile,
 )

@@ -33,26 +33,33 @@ that runs commands the sweep of a call's processes.  Elsewhere it answers 501
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import functools
 import logging
-import mmap
-import multiprocessing
-import os
-import select
-import signal
-import sys
-import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, override
+lazy import contextlib
+lazy import mmap
+lazy import multiprocessing
+lazy import os
 lazy import resource
+lazy import select
+lazy import signal
+lazy import sys
+lazy import tempfile
 lazy from collections.abc import Callable, Mapping
 
-from rebrew.metadata.bindings import binding_conflicts, note_skipped_records
-from rebrew.ops.core import (
+lazy from rebrew import telemetry
+lazy from rebrew.compiler.compile import (
+    RemoteCompiles,
+    counting_remote_compiles,
+    current_remote_compiles,
+)
+lazy from rebrew.config.constants import OTLP_ALLOW_HTTP_ENV, OTLP_ENDPOINT_ENV
+lazy from rebrew.metadata.bindings import binding_conflicts, note_skipped_records
+lazy from rebrew.ops.core import (
     CALL_DIR_PREFIX,
     CALLER_GONE,
     CANCELLATION_VAR,
@@ -67,13 +74,6 @@ from rebrew.ops.core import (
     request_id,
     trace_id,
 )
-lazy from rebrew import telemetry
-lazy from rebrew.compiler.compile import (
-    RemoteCompiles,
-    counting_remote_compiles,
-    current_remote_compiles,
-)
-lazy from rebrew.config.constants import OTLP_ALLOW_HTTP_ENV, OTLP_ENDPOINT_ENV
 lazy from rebrew.utils import remove_tree
 
 if TYPE_CHECKING:

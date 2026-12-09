@@ -43,8 +43,7 @@ lazy import tempfile
 lazy import time
 lazy from collections.abc import Callable
 
-from rebrew.config import XVFB_DISPLAY_ENV
-lazy from rebrew.config import check_env_display
+lazy from rebrew.config import XVFB_DISPLAY_ENV, check_env_display
 
 log = logging.getLogger(__name__)
 

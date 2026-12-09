@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import logging
 import re
-from pathlib import Path
-from typing import Any
 lazy import ipaddress
 lazy import os
 lazy from collections.abc import Callable, Mapping
 lazy from functools import partial
+lazy from pathlib import Path
+lazy from typing import Any
 lazy from urllib.parse import urlparse
 
-from rebrew.config.constants import (
+lazy from rebrew.config.constants import (
     ALLOW_PRIVATE_DOWNLOAD_ENV,
     DECOMPME_API_ENV,
     DEFAULT_LLM_MAX_REQUESTS,
@@ -42,7 +42,7 @@ from rebrew.config.constants import (
     XVFB_DISPLAY_ENV,
     config_warn,
 )
-from rebrew.errors import (
+lazy from rebrew.errors import (
     ConfigError,
 )
 

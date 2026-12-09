@@ -15,117 +15,49 @@ Usage:
     rebrew doctor --json
 """
 
-from typing import Any
 lazy import shutil as shutil
+lazy from typing import Any
 
 import typer
 
 from rebrew.cli import EXIT_ERROR, TargetOption, json_print
 from rebrew.cli import console as console
-from rebrew.doctor.checks import (
-    CheckResult as CheckResult,
-)
-from rebrew.doctor.checks import (
-    DoctorReport as DoctorReport,
-)
-from rebrew.doctor.checks import (
-    LibIndexUnavailable as LibIndexUnavailable,
-)
-from rebrew.doctor.checks import (
-    check_arch_format as check_arch_format,
-)
-from rebrew.doctor.checks import (
-    check_backup_readiness as check_backup_readiness,
-)
-from rebrew.doctor.checks import (
-    check_bin_dir as check_bin_dir,
-)
-from rebrew.doctor.checks import (
-    check_cache_backend as check_cache_backend,
-)
-from rebrew.doctor.checks import (
-    check_compiler as check_compiler,
-)
-from rebrew.doctor.checks import (
-    check_config_parse as check_config_parse,
-)
-from rebrew.doctor.checks import (
-    check_external_libs as check_external_libs,
-)
-from rebrew.doctor.checks import (
-    check_function_bindings as check_function_bindings,
-)
-from rebrew.doctor.checks import (
-    check_function_list as check_function_list,
-)
-from rebrew.doctor.checks import (
-    check_includes as check_includes,
-)
-from rebrew.doctor.checks import (
-    check_layout_package as check_layout_package,
-)
-from rebrew.doctor.checks import (
-    check_libs as check_libs,
-)
-from rebrew.doctor.checks import (
-    check_metadata_files as check_metadata_files,
-)
-from rebrew.doctor.checks import (
-    check_runner as check_runner,
-)
-from rebrew.doctor.checks import (
-    check_shared_sources as check_shared_sources,
-)
-from rebrew.doctor.checks import (
-    check_source_files as check_source_files,
-)
-from rebrew.doctor.checks import (
-    check_target_binary as check_target_binary,
-)
-from rebrew.doctor.checks import (
-    check_toolchain_alignment as base_check_toolchain_alignment,
-)
-from rebrew.doctor.checks import (
-    check_toolchain_backed as check_toolchain_backed,
-)
-from rebrew.doctor.checks import (
-    image_toolchain_check as image_toolchain_check,
-)
-from rebrew.doctor.integrations import (
-    check_binsync_state as check_binsync_state,
-)
-from rebrew.doctor.integrations import (
-    check_crt_linkage as check_crt_linkage,
-)
-from rebrew.doctor.integrations import (
-    check_decompilers as check_decompilers,
-)
-from rebrew.doctor.integrations import (
-    check_flirt_sigs as base_check_flirt_sigs,
-)
-from rebrew.doctor.integrations import (
-    check_ghidra_sync as check_ghidra_sync,
-)
-from rebrew.doctor.integrations import (
-    check_opt_level as base_check_opt_level,
-)
-from rebrew.doctor.integrations import (
-    check_optional_tools as base_check_optional_tools,
-)
-from rebrew.doctor.integrations import (
-    libcmt_index as base_libcmt_index,
-)
-from rebrew.doctor.integrations import (
-    library_site_counts as base_library_site_counts,
-)
-from rebrew.doctor.integrations import (
-    render_doctor as render_doctor,
-)
-from rebrew.doctor.integrations import (
-    run_doctor as run_doctor,
-)
 lazy from rebrew.config import ProjectConfig as ProjectConfig
 lazy from rebrew.config import load_config as load_config
+lazy from rebrew.doctor.checks import CheckResult as CheckResult
+lazy from rebrew.doctor.checks import DoctorReport as DoctorReport
+lazy from rebrew.doctor.checks import LibIndexUnavailable as LibIndexUnavailable
+lazy from rebrew.doctor.checks import check_arch_format as check_arch_format
+lazy from rebrew.doctor.checks import check_backup_readiness as check_backup_readiness
+lazy from rebrew.doctor.checks import check_bin_dir as check_bin_dir
+lazy from rebrew.doctor.checks import check_cache_backend as check_cache_backend
+lazy from rebrew.doctor.checks import check_compiler as check_compiler
+lazy from rebrew.doctor.checks import check_config_parse as check_config_parse
+lazy from rebrew.doctor.checks import check_external_libs as check_external_libs
+lazy from rebrew.doctor.checks import check_function_bindings as check_function_bindings
+lazy from rebrew.doctor.checks import check_function_list as check_function_list
+lazy from rebrew.doctor.checks import check_includes as check_includes
+lazy from rebrew.doctor.checks import check_layout_package as check_layout_package
+lazy from rebrew.doctor.checks import check_libs as check_libs
+lazy from rebrew.doctor.checks import check_metadata_files as check_metadata_files
+lazy from rebrew.doctor.checks import check_runner as check_runner
+lazy from rebrew.doctor.checks import check_shared_sources as check_shared_sources
+lazy from rebrew.doctor.checks import check_source_files as check_source_files
+lazy from rebrew.doctor.checks import check_target_binary as check_target_binary
+lazy from rebrew.doctor.checks import check_toolchain_alignment as base_check_toolchain_alignment
+lazy from rebrew.doctor.checks import check_toolchain_backed as check_toolchain_backed
+lazy from rebrew.doctor.checks import image_toolchain_check as image_toolchain_check
+lazy from rebrew.doctor.integrations import check_binsync_state as check_binsync_state
+lazy from rebrew.doctor.integrations import check_crt_linkage as check_crt_linkage
+lazy from rebrew.doctor.integrations import check_decompilers as check_decompilers
+lazy from rebrew.doctor.integrations import check_flirt_sigs as base_check_flirt_sigs
+lazy from rebrew.doctor.integrations import check_ghidra_sync as check_ghidra_sync
+lazy from rebrew.doctor.integrations import check_opt_level as base_check_opt_level
+lazy from rebrew.doctor.integrations import check_optional_tools as base_check_optional_tools
+lazy from rebrew.doctor.integrations import libcmt_index as base_libcmt_index
+lazy from rebrew.doctor.integrations import library_site_counts as base_library_site_counts
+lazy from rebrew.doctor.integrations import render_doctor as render_doctor
+lazy from rebrew.doctor.integrations import run_doctor as run_doctor
 lazy from rebrew.errors import RebrewError as RebrewError
 
 

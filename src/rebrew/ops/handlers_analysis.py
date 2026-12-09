@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-from pathlib import Path
 lazy import base64
 lazy import ctypes
 lazy import dataclasses
@@ -21,10 +20,20 @@ lazy import time
 lazy import typing
 lazy import unicodedata
 lazy from collections.abc import Callable, Generator, Mapping
+lazy from pathlib import Path
 lazy from typing import TYPE_CHECKING, Any
 
-from rebrew.errors import RebrewError
-from rebrew.ops.core import (
+lazy from rebrew import __version__, telemetry
+lazy from rebrew.binary.cfg_ged import ImageReader
+lazy from rebrew.call_progress import PROGRESS_FD_ENV, ProgressPipe
+lazy from rebrew.cli import EXIT_ERROR
+lazy from rebrew.compiler.compile import (
+    current_remote_compiles,
+)
+lazy from rebrew.errors import RebrewError
+lazy from rebrew.formats.binary_loader import load_binary
+lazy from rebrew.metadata.bindings import BindingConflictError
+lazy from rebrew.ops.core import (
     ANALYSIS_REPORT_PATH,
     CANCEL_POLL_SECONDS,
     CANCELLATION_VAR,
@@ -85,7 +94,7 @@ from rebrew.ops.core import (
     verified_coverage_inputs_required,
     without_host_paths,
 )
-from rebrew.ops.staging import (
+lazy from rebrew.ops.staging import (
     address_va,
     binary_file,
     checked_coverage_input,
@@ -99,16 +108,7 @@ from rebrew.ops.staging import (
     stage_retained_files,
     target_config,
 )
-lazy from rebrew import __version__, telemetry
-lazy from rebrew.binary.cfg_ged import ImageReader
-lazy from rebrew.call_progress import PROGRESS_FD_ENV, ProgressPipe
-lazy from rebrew.cli import EXIT_ERROR
-lazy from rebrew.compiler.compile import (
-    current_remote_compiles,
-)
-lazy from rebrew.formats.binary_loader import load_binary
-lazy from rebrew.metadata.bindings import BindingConflictError
-lazy from rebrew.utils import read_json_text, sha256_file
+lazy from rebrew.utils import read_json_text, resolved_path, sha256_file
 
 _GENERATED_REPORT_RE = re.compile(r"reports/generated/[0-9a-f]{32}")
 
@@ -1384,21 +1384,23 @@ def capture_project(
         raise capture_failed(f"{what} capture cannot include an unverified raw link")
     if not cfg.target_binary.is_file() or sha256_file(cfg.target_binary) != sha256:
         raise invalid_request(f"{what} binary does not match the request")
-    inventory = inventory_path_for(cfg.reversed_dir, cfg).resolve()
+    inventory = resolved_path(inventory_path_for(cfg.reversed_dir, cfg))
     scanned = scan_files(cfg.reversed_dir)
-    source_paths = {p.resolve() for p in iter_sources(cfg.reversed_dir, cfg, scanned=scanned)}
-    source_paths.update(p.resolve() for p in iter_headers(cfg.reversed_dir, cfg, scanned=scanned))
+    source_paths = {resolved_path(p) for p in iter_sources(cfg.reversed_dir, cfg, scanned=scanned)}
+    source_paths.update(
+        resolved_path(p) for p in iter_headers(cfg.reversed_dir, cfg, scanned=scanned)
+    )
     paths = {Path(entry[0]) for entry in coverage_inputs(cfg)}
     entries: list[dict[str, Any]] = []
     total = 0
     max_files = ops_binding("MAX_READSET_FILES", MAX_READSET_FILES)
     max_bytes = ops_binding("MAX_READSET_BYTES", MAX_READSET_BYTES)
     max_file_bytes = ops_binding("MAX_READSET_FILE_BYTES", MAX_READSET_FILE_BYTES)
-    target_binary = cfg.target_binary.resolve()
+    target_binary = resolved_path(cfg.target_binary)
     # Resolve each readset path once: the count pass and the capture loop
     # both need the resolved spelling, and resolve() is a per-component
     # lstat walk.
-    resolved_paths = {path: path.resolve() for path in paths}
+    resolved_paths = {path: resolved_path(path) for path in paths}
     captured_count = sum(1 for r in resolved_paths.values() if r.is_relative_to(root))
     if captured_count > max_files:
         raise readset_limit(f"{what} capture", captured_count, max_files)
@@ -1460,10 +1462,10 @@ def capture_project(
     current_paths = {Path(entry[0]) for entry in coverage_inputs(cfg)}
     current_scanned = scan_files(cfg.reversed_dir)
     current_sources = {
-        p.resolve() for p in iter_sources(cfg.reversed_dir, cfg, scanned=current_scanned)
+        resolved_path(p) for p in iter_sources(cfg.reversed_dir, cfg, scanned=current_scanned)
     }
     current_sources.update(
-        p.resolve() for p in iter_headers(cfg.reversed_dir, cfg, scanned=current_scanned)
+        resolved_path(p) for p in iter_headers(cfg.reversed_dir, cfg, scanned=current_scanned)
     )
     if current_paths != paths or current_sources != source_paths:
         raise capture_failed(f"{what} input changed during reporting")
@@ -2210,10 +2212,10 @@ def project_report(
         raise invalid_request("the project has no coverage targets")
     table = targets_table(read_config(root))
     targets = []
+    resolved_root = resolved_path(root) if include_source else root
     for name in sorted(coverage):
         entry = table.get(name, {})
         cfg = load_config(root, target=name) if include_source else None
-        resolved_root = root.resolve() if include_source else root
 
         # Many rows name the same file; resolve()+is_file() per row repeats
         # the same stats. Memoize the resolved relative spelling per value.
@@ -2228,7 +2230,7 @@ def project_report(
             paths: set[str] = set()
             for value in row.files:
                 if value not in resolved_files:
-                    path = (source_dir / value).resolve()
+                    path = resolved_path(source_dir / value)
                     resolved_files[value] = (
                         path.relative_to(project_root).as_posix()
                         if path.is_relative_to(project_root) and path.is_file()

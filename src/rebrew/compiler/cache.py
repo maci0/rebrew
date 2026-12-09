@@ -774,7 +774,7 @@ _TRIGRAPHS = {
 _MASK_SIGNIFICANT_RE = re.compile(r"[/\"'<]")
 _MASK_QUOTE_END_RE = {'"': re.compile(r'[\\"]'), "'": re.compile(r"[\\']")}
 _MASK_COMMENT_CHAR_RE = re.compile(r"[^\r\n]")
-_INCLUDE_ANGLE_PREFIX_RE = re.compile(r"\s*#\s*include(?:_next)?\s*")
+_INCLUDE_ANGLE_PREFIX_RE = re.compile(r"\s*+#\s*+include(?:_next)?\s*+")
 
 
 def mask_preprocessor_comments(text: str) -> str:

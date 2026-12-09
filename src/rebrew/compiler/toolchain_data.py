@@ -10,11 +10,11 @@ from __future__ import annotations
 
 from functools import lru_cache  # decorator: definition-time use
 from pathlib import Path  # module statement: definition-time use
-from typing import Any
 lazy import hashlib
 lazy import json
 lazy from collections.abc import Mapping
 lazy from types import MappingProxyType
+lazy from typing import Any
 
 from rebrew.compiler.toolchain_paths import vendored_path
 from rebrew.compiler.toolchain_spec import SourceLayout, ToolchainSource, ToolchainSpec

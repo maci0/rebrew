@@ -8,9 +8,9 @@ removes the whole domain without changing another component's registrations.
 
 from __future__ import annotations
 
-import importlib
 import threading
-import typing
+lazy import importlib
+lazy import typing
 
 lazy import typer
 

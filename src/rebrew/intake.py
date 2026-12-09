@@ -26,11 +26,11 @@ from __future__ import annotations
 
 import logging
 import re
-import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 lazy import filecmp
 lazy import shutil
+lazy import unicodedata
 lazy from typing import Any
 
 import typer

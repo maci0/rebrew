@@ -42,6 +42,7 @@ lazy from rebrew.utils import (
     is_racy_stat,
     load_tomllib,
     read_toml_text,
+    resolved_path,
     sha256_file,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES
@@ -217,7 +218,7 @@ def _memo_path_key(cache_path: Path) -> str:
     """Memo key for *cache_path*: resolved, so reads and invalidation agree
     when ``cfg.root`` is relative or reached through a symlink."""
     try:
-        return str(cache_path.resolve())
+        return str(resolved_path(cache_path))
     except OSError:
         return str(cache_path)
 

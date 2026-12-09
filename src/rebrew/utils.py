@@ -66,6 +66,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import IO, Any, override
 lazy import signal
+lazy import stat
 lazy import subprocess
 lazy import time
 lazy import tomllib
@@ -84,7 +85,7 @@ lazy from rich.text import Text
 lazy from tomlkit import TOMLDocument
 lazy from tomlkit.exceptions import InternalParserError, ParseError
 
-from rebrew.errors import ConfigError
+lazy from rebrew.errors import ConfigError
 
 logger = logging.getLogger(__name__)
 
@@ -1302,8 +1303,6 @@ def resolved_path(path: Path) -> Path:
     hit = _RESOLVED_PATHS.get(key)
     if hit is not None:
         return hit
-    import stat
-
     if (
         not stat.S_ISLNK(st.st_mode)
         and path.name

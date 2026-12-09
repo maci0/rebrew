@@ -62,880 +62,103 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.call_progress import ProgressPipe as ProgressPipe
-from rebrew.errors import EXITS as EXITS
-from rebrew.errors import RebrewError as RebrewError
-from rebrew.metadata.bindings import BindingConflictError as BindingConflictError
-from rebrew.ops.core import (
-    ANALYSE_TIMEOUT_SECONDS as ANALYSE_TIMEOUT_SECONDS,
-)
-from rebrew.ops.core import (
-    ANALYSIS_CAPTURE_FAILED as ANALYSIS_CAPTURE_FAILED,
-)
-from rebrew.ops.core import (
-    ANALYSIS_REPORT_PATH as ANALYSIS_REPORT_PATH,
-)
-from rebrew.ops.core import (
-    AUTO_DECOMPILER as AUTO_DECOMPILER,
-)
-from rebrew.ops.core import (
-    BINDING_CONFLICT_DETAIL as BINDING_CONFLICT_DETAIL,
-)
-from rebrew.ops.core import (
-    BUSY_RETRY_AFTER_SECONDS as BUSY_RETRY_AFTER_SECONDS,
-)
-from rebrew.ops.core import (
-    CALL_SCANS_MAX_BYTES as CALL_SCANS_MAX_BYTES,
-)
-from rebrew.ops.core import (
-    CALL_SCANS_MAX_ENTRIES as CALL_SCANS_MAX_ENTRIES,
-)
-from rebrew.ops.core import (
-    CALLER_GONE as CALLER_GONE,
-)
-from rebrew.ops.core import (
-    CANCEL_POLL_SECONDS as CANCEL_POLL_SECONDS,
-)
-from rebrew.ops.core import (
-    CANCELLATION_VAR as CANCELLATION_VAR,
-)
-from rebrew.ops.core import (
-    CANDIDATE_ADDRESS_COMMENT as CANDIDATE_ADDRESS_COMMENT,
-)
-from rebrew.ops.core import (
-    CANDIDATE_NAME_TAKEN as CANDIDATE_NAME_TAKEN,
-)
-from rebrew.ops.core import (
-    CANDIDATE_NOT_ONE_FUNCTION as CANDIDATE_NOT_ONE_FUNCTION,
-)
-from rebrew.ops.core import (
-    CFLAGS_MAX_CHARS as CFLAGS_MAX_CHARS,
-)
-from rebrew.ops.core import (
-    CHILD_REPORT_SECONDS as CHILD_REPORT_SECONDS,
-)
-from rebrew.ops.core import (
-    COMMAND_TIMEOUT_SECONDS as COMMAND_TIMEOUT_SECONDS,
-)
-from rebrew.ops.core import (
-    COMPILE_NOT_RUN as COMPILE_NOT_RUN,
-)
-from rebrew.ops.core import (
-    COMPILER_NOT_OFFERED as COMPILER_NOT_OFFERED,
-)
-from rebrew.ops.core import (
-    COMPILING_OPS as COMPILING_OPS,
-)
-from rebrew.ops.core import (
-    COVERAGE_INPUT_UNVERIFIED as COVERAGE_INPUT_UNVERIFIED,
-)
-from rebrew.ops.core import (
-    CROSS_ORIGIN as CROSS_ORIGIN,
-)
-from rebrew.ops.core import (
-    DATA_FIELD_OPTIONS as DATA_FIELD_OPTIONS,
-)
-from rebrew.ops.core import (
-    DATA_MARKERS as DATA_MARKERS,
-)
-from rebrew.ops.core import (
-    DEADLINE_EXCEEDED as DEADLINE_EXCEEDED,
-)
-from rebrew.ops.core import (
-    DECOMPILER_BACKENDS as DECOMPILER_BACKENDS,
-)
-from rebrew.ops.core import (
-    DECOMPILER_NOT_OFFERED as DECOMPILER_NOT_OFFERED,
-)
-from rebrew.ops.core import (
-    DECOMPILER_UNREACHABLE as DECOMPILER_UNREACHABLE,
-)
-from rebrew.ops.core import (
-    DECOMPME_CONTEXT_CHANGED as DECOMPME_CONTEXT_CHANGED,
-)
-from rebrew.ops.core import (
-    DEFAULT_CONCURRENCY as DEFAULT_CONCURRENCY,
-)
-from rebrew.ops.core import (
-    DEFAULT_MAX_DOWNLOAD_BYTES as DEFAULT_MAX_DOWNLOAD_BYTES,
-)
-from rebrew.ops.core import (
-    DEFAULT_WORKER_MAX_JOBS as DEFAULT_WORKER_MAX_JOBS,
-)
-from rebrew.ops.core import (
-    DETAIL_MAX_CHARS as DETAIL_MAX_CHARS,
-)
-from rebrew.ops.core import (
-    DIGEST_ALGORITHM as DIGEST_ALGORITHM,
-)
-from rebrew.ops.core import (
-    DIGEST_MAX_FUNCTION_BYTES as DIGEST_MAX_FUNCTION_BYTES,
-)
-from rebrew.ops.core import (
-    DIGEST_MAX_FUNCTIONS as DIGEST_MAX_FUNCTIONS,
-)
-from rebrew.ops.core import (
-    DISASM_FORMATS as DISASM_FORMATS,
-)
-from rebrew.ops.core import (
-    DISASSEMBLE_MAX_BYTES as DISASSEMBLE_MAX_BYTES,
-)
-from rebrew.ops.core import (
-    DISPATCH_PROBLEMS as DISPATCH_PROBLEMS,
-)
-from rebrew.ops.core import (
-    DISPATCH_PROGRESS_FD_ENV as DISPATCH_PROGRESS_FD_ENV,
-)
-from rebrew.ops.core import (
-    DISPATCH_SCHEMA_SHA256 as DISPATCH_SCHEMA_SHA256,
-)
-from rebrew.ops.core import (
-    DNS_RESOLUTION_LIMIT as DNS_RESOLUTION_LIMIT,
-)
-from rebrew.ops.core import (
-    DNS_SLOTS as DNS_SLOTS,
-)
-from rebrew.ops.core import (
-    DNS_TIMEOUT_SECONDS as DNS_TIMEOUT_SECONDS,
-)
-from rebrew.ops.core import (
-    DOWNLOAD_CHUNK_BYTES as DOWNLOAD_CHUNK_BYTES,
-)
-from rebrew.ops.core import (
-    DOWNLOAD_TIMEOUT_SECONDS as DOWNLOAD_TIMEOUT_SECONDS,
-)
-from rebrew.ops.core import (
-    ENGINE_ERROR as ENGINE_ERROR,
-)
-from rebrew.ops.core import (
-    ENGINE_STATE_DIRS as ENGINE_STATE_DIRS,
-)
-from rebrew.ops.core import (
-    FAILED_STEP_VAR as FAILED_STEP_VAR,
-)
-from rebrew.ops.core import (
-    FINAL_RECOMPILE_REFUSALS as FINAL_RECOMPILE_REFUSALS,
-)
-from rebrew.ops.core import (
-    FLAG_SEARCH_TIERS as FLAG_SEARCH_TIERS,
-)
-from rebrew.ops.core import (
-    FLIRT_FORMATS as FLIRT_FORMATS,
-)
-from rebrew.ops.core import (
-    HOST_NOT_ALLOWED as HOST_NOT_ALLOWED,
-)
-from rebrew.ops.core import (
-    IMPORT_TABLE_UNREADABLE as IMPORT_TABLE_UNREADABLE,
-)
-from rebrew.ops.core import (
-    IMPORT_TIMEOUT_SECONDS as IMPORT_TIMEOUT_SECONDS,
-)
-from rebrew.ops.core import (
-    IN_PROCESS_TIMEOUT_SECONDS as IN_PROCESS_TIMEOUT_SECONDS,
-)
-from rebrew.ops.core import (
-    INT64_MAX as INT64_MAX,
-)
-from rebrew.ops.core import (
-    INT64_MIN as INT64_MIN,
-)
-from rebrew.ops.core import (
-    INTAKE_TIMEOUT_SECONDS as INTAKE_TIMEOUT_SECONDS,
-)
-from rebrew.ops.core import (
-    INVALID_PROJECT_CONFIG as INVALID_PROJECT_CONFIG,
-)
-from rebrew.ops.core import (
-    INVALID_REQUEST as INVALID_REQUEST,
-)
-from rebrew.ops.core import (
-    LATENCY_BUCKETS_MS as LATENCY_BUCKETS_MS,
-)
-from rebrew.ops.core import (
-    MALFORMED_SIGNATURES as MALFORMED_SIGNATURES,
-)
-from rebrew.ops.core import (
-    MAX_CONCURRENCY as MAX_CONCURRENCY,
-)
-from rebrew.ops.core import (
-    MAX_CONNECTIONS as MAX_CONNECTIONS,
-)
-from rebrew.ops.core import (
-    MAX_DOWNLOAD_BYTES as MAX_DOWNLOAD_BYTES,
-)
-from rebrew.ops.core import (
-    MAX_READSET_BYTES as MAX_READSET_BYTES,
-)
-from rebrew.ops.core import (
-    MAX_READSET_FILE_BYTES as MAX_READSET_FILE_BYTES,
-)
-from rebrew.ops.core import (
-    MAX_READSET_FILES as MAX_READSET_FILES,
-)
-from rebrew.ops.core import (
-    MAX_REPLY_BYTES as MAX_REPLY_BYTES,
-)
-from rebrew.ops.core import (
-    MAX_REPORT_BYTES as MAX_REPORT_BYTES,
-)
-from rebrew.ops.core import (
-    MAX_REPORT_FILES as MAX_REPORT_FILES,
-)
-from rebrew.ops.core import (
-    MAX_REQUEST_BYTES as MAX_REQUEST_BYTES,
-)
-from rebrew.ops.core import (
-    MAX_SKIPPED_RECORD_KEYS as MAX_SKIPPED_RECORD_KEYS,
-)
-from rebrew.ops.core import (
-    METHOD_NOT_ALLOWED as METHOD_NOT_ALLOWED,
-)
-from rebrew.ops.core import (
-    NASM_ARCH as NASM_ARCH,
-)
-from rebrew.ops.core import (
-    NO_DECOMPILATION as NO_DECOMPILATION,
-)
-from rebrew.ops.core import (
-    NOT_ACCEPTABLE as NOT_ACCEPTABLE,
-)
-from rebrew.ops.core import (
-    OP_PROBLEMS as OP_PROBLEMS,
-)
-from rebrew.ops.core import (
-    OPERAND_MAX_FUNCTION_BYTES as OPERAND_MAX_FUNCTION_BYTES,
-)
-from rebrew.ops.core import (
-    OPERAND_MAX_FUNCTIONS as OPERAND_MAX_FUNCTIONS,
-)
-from rebrew.ops.core import (
-    OPERAND_MAX_INDEX as OPERAND_MAX_INDEX,
-)
-from rebrew.ops.core import (
-    OPERAND_MAX_LOCATIONS as OPERAND_MAX_LOCATIONS,
-)
-from rebrew.ops.core import (
-    PROBLEMS as PROBLEMS,
-)
-from rebrew.ops.core import (
-    PROGRESS_MEDIA_TYPE as PROGRESS_MEDIA_TYPE,
-)
-from rebrew.ops.core import (
-    PROGRESS_VAR as PROGRESS_VAR,
-)
-from rebrew.ops.core import (
-    PROJECT_IMPORT_REFUSED as PROJECT_IMPORT_REFUSED,
-)
-from rebrew.ops.core import (
-    READSET_TOO_LARGE as READSET_TOO_LARGE,
-)
-from rebrew.ops.core import (
-    REMOTE_HEADERS as REMOTE_HEADERS,
-)
-from rebrew.ops.core import (
-    RENAME_KINDS as RENAME_KINDS,
-)
-from rebrew.ops.core import (
-    REPLY_HEADERS_VAR as REPLY_HEADERS_VAR,
-)
-from rebrew.ops.core import (
-    REPORT_OUTPUT_INVALID as REPORT_OUTPUT_INVALID,
-)
-from rebrew.ops.core import (
-    REQUEST_IDS as REQUEST_IDS,
-)
-from rebrew.ops.core import (
-    REQUEST_LOCAL as REQUEST_LOCAL,
-)
-from rebrew.ops.core import (
-    SCRATCH_DIR as SCRATCH_DIR,
-)
-from rebrew.ops.core import (
-    SEARCH_TIMEOUT_SECONDS as SEARCH_TIMEOUT_SECONDS,
-)
-from rebrew.ops.core import (
-    SHA256_RE as SHA256_RE,
-)
-from rebrew.ops.core import (
-    SKIPPED_RECORD_OPS as SKIPPED_RECORD_OPS,
-)
-from rebrew.ops.core import (
-    SLOW_REQUEST_MS as SLOW_REQUEST_MS,
-)
-from rebrew.ops.core import (
-    SOCKET_TIMEOUT_SECONDS as SOCKET_TIMEOUT_SECONDS,
-)
-from rebrew.ops.core import (
-    SPLAT_ANCHOR as SPLAT_ANCHOR,
-)
-from rebrew.ops.core import (
-    SPLAT_MAX_CONFIG_BYTES as SPLAT_MAX_CONFIG_BYTES,
-)
-from rebrew.ops.core import (
-    TARGET_UNSAFE as TARGET_UNSAFE,
-)
-from rebrew.ops.core import (
-    TIMEOUT_HEADER as TIMEOUT_HEADER,
-)
-from rebrew.ops.core import (
-    TOKEN_ENV as TOKEN_ENV,
-)
-from rebrew.ops.core import (
-    TOOLCHAIN_REJECTED as TOOLCHAIN_REJECTED,
-)
-from rebrew.ops.core import (
-    UNAUTHORIZED as UNAUTHORIZED,
-)
-from rebrew.ops.core import (
-    UNKNOWN_OP as UNKNOWN_OP,
-)
-from rebrew.ops.core import (
-    UNSUPPORTED_BINARY_FORMAT as UNSUPPORTED_BINARY_FORMAT,
-)
-from rebrew.ops.core import (
-    VARIANT_MAX_GENERATIONS as VARIANT_MAX_GENERATIONS,
-)
-from rebrew.ops.core import (
-    VARIANT_MAX_POPULATION as VARIANT_MAX_POPULATION,
-)
-from rebrew.ops.core import (
-    WORKER_BUSY as WORKER_BUSY,
-)
-from rebrew.ops.core import (
-    XREFS_MAX_KINDS as XREFS_MAX_KINDS,
-)
-from rebrew.ops.core import (
-    CallScans as CallScans,
-)
-from rebrew.ops.core import (
-    Cancellation as Cancellation,
-)
-from rebrew.ops.core import (
-    CorrelatedFormatter as CorrelatedFormatter,
-)
-from rebrew.ops.core import (
-    OpsError as OpsError,
-)
-from rebrew.ops.core import (
-    WorkerConfig as WorkerConfig,
-)
-from rebrew.ops.core import (
-    address_comment_refused as address_comment_refused,
-)
-from rebrew.ops.core import (
-    apply_project_cflags as apply_project_cflags,
-)
-from rebrew.ops.core import (
-    attach_server_log_handler as attach_server_log_handler,
-)
-from rebrew.ops.core import (
-    attested_registry_digest as attested_registry_digest,
-)
-from rebrew.ops.core import (
-    binding_conflict as binding_conflict,
-)
-from rebrew.ops.core import (
-    bounded as bounded,
-)
-from rebrew.ops.core import (
-    bounded_lines as bounded_lines,
-)
-from rebrew.ops.core import (
-    capture_failed as capture_failed,
-)
-from rebrew.ops.core import (
-    check_cancelled as check_cancelled,
-)
-from rebrew.ops.core import (
-    check_manifest_size as check_manifest_size,
-)
-from rebrew.ops.core import (
-    checked_cflags as checked_cflags,
-)
-from rebrew.ops.core import (
-    declared_reply as declared_reply,
-)
-from rebrew.ops.core import (
-    engine_decompilers as engine_decompilers,
-)
-from rebrew.ops.core import (
-    error_body as error_body,
-)
-from rebrew.ops.core import (
-    escape_log_text as escape_log_text,
-)
-from rebrew.ops.core import (
-    existing_dir as existing_dir,
-)
-from rebrew.ops.core import (
-    failure_detail as failure_detail,
-)
-from rebrew.ops.core import (
-    final_recompile_refusal as final_recompile_refusal,
-)
-from rebrew.ops.core import (
-    ghidra_outage as ghidra_outage,
-)
-from rebrew.ops.core import (
-    has_lone_surrogate as has_lone_surrogate,
-)
-from rebrew.ops.core import (
-    import_refused as import_refused,
-)
-from rebrew.ops.core import (
-    invalid_project_config as invalid_project_config,
-)
-from rebrew.ops.core import (
-    invalid_request as invalid_request,
-)
-from rebrew.ops.core import (
-    next_request_id as next_request_id,
-)
-from rebrew.ops.core import (
-    not_run_detail as not_run_detail,
-)
-from rebrew.ops.core import (
-    not_run_reason as not_run_reason,
-)
-from rebrew.ops.core import (
-    ops_binding as ops_binding,
-)
-from rebrew.ops.core import (
-    parse_request as parse_request,
-)
-from rebrew.ops.core import (
-    progress_frame as progress_frame,
-)
-from rebrew.ops.core import (
-    readset_limit as readset_limit,
-)
-from rebrew.ops.core import (
-    refuse_compiler_not_offered as refuse_compiler_not_offered,
-)
-from rebrew.ops.core import (
-    refuse_unoffered_decompiler as refuse_unoffered_decompiler,
-)
-from rebrew.ops.core import (
-    refusing_disagreeing_records as refusing_disagreeing_records,
-)
-from rebrew.ops.core import (
-    report_output_invalid as report_output_invalid,
-)
-from rebrew.ops.core import (
-    request_id as request_id,
-)
-from rebrew.ops.core import (
-    stamp_request as stamp_request,
-)
-from rebrew.ops.core import (
-    step as step,
-)
-from rebrew.ops.core import (
-    toolchain_rejected as toolchain_rejected,
-)
-from rebrew.ops.core import (
-    trace_id as trace_id,
-)
-from rebrew.ops.core import (
-    verified_coverage_inputs_required as verified_coverage_inputs_required,
-)
-from rebrew.ops.core import (
-    withheld as withheld,
-)
-from rebrew.ops.core import (
-    without_host_paths as without_host_paths,
-)
-from rebrew.ops.handlers_analysis import (
-    MAX_IDENTIFIER_RENAMES as MAX_IDENTIFIER_RENAMES,
-)
-from rebrew.ops.handlers_analysis import (
-    analyse as analyse,
-)
-from rebrew.ops.handlers_analysis import (
-    analyze as analyze,
-)
-from rebrew.ops.handlers_analysis import (
-    binary_function_digests as binary_function_digests,
-)
-from rebrew.ops.handlers_analysis import (
-    binary_operand_locations as binary_operand_locations,
-)
-from rebrew.ops.handlers_analysis import (
-    call_references as call_references,
-)
-from rebrew.ops.handlers_analysis import (
-    capstone_for as capstone_for,
-)
-from rebrew.ops.handlers_analysis import (
-    capture_fresh_analysis as capture_fresh_analysis,
-)
-from rebrew.ops.handlers_analysis import (
-    capture_project as capture_project,
-)
-from rebrew.ops.handlers_analysis import (
-    check_cflags as check_cflags,
-)
-from rebrew.ops.handlers_analysis import (
-    communicate as communicate,
-)
-from rebrew.ops.handlers_analysis import (
-    control_flow_graph as control_flow_graph,
-)
-from rebrew.ops.handlers_analysis import (
-    crypto_scan as crypto_scan,
-)
-from rebrew.ops.handlers_analysis import (
-    decompile as decompile,
-)
-from rebrew.ops.handlers_analysis import (
-    describe as describe,
-)
-from rebrew.ops.handlers_analysis import (
-    disassemble as disassemble,
-)
-from rebrew.ops.handlers_analysis import (
-    disassemble_bytes as disassemble_bytes,
-)
-from rebrew.ops.handlers_analysis import (
-    fingerprint as fingerprint,
-)
-from rebrew.ops.handlers_analysis import (
-    fresh_sqlite_metadata as fresh_sqlite_metadata,
-)
-from rebrew.ops.handlers_analysis import (
-    identify_compiler as identify_compiler,
-)
-from rebrew.ops.handlers_analysis import (
-    identify_library as identify_library,
-)
-from rebrew.ops.handlers_analysis import (
-    import_archive as import_archive,
-)
-from rebrew.ops.handlers_analysis import (
-    import_project as import_project,
-)
-from rebrew.ops.handlers_analysis import (
-    imports as imports,
-)
-from rebrew.ops.handlers_analysis import (
-    instruction_listing as instruction_listing,
-)
-from rebrew.ops.handlers_analysis import (
-    library_functions as library_functions,
-)
-from rebrew.ops.handlers_analysis import (
-    metadata_carry as metadata_carry,
-)
-from rebrew.ops.handlers_analysis import (
-    metadata_describe as metadata_describe,
-)
-from rebrew.ops.handlers_analysis import (
-    metadata_diff as metadata_diff,
-)
-from rebrew.ops.handlers_analysis import (
-    pe_info as pe_info,
-)
-from rebrew.ops.handlers_analysis import (
-    project_report as project_report,
-)
-from rebrew.ops.handlers_analysis import (
-    project_targets as project_targets,
-)
-from rebrew.ops.handlers_analysis import (
-    release as release,
-)
-from rebrew.ops.handlers_analysis import (
-    rename_identifier as rename_identifier,
-)
-from rebrew.ops.handlers_analysis import (
-    report as report,
-)
-from rebrew.ops.handlers_analysis import (
-    run_intake as run_intake,
-)
-from rebrew.ops.handlers_analysis import (
-    run_rebrew as run_rebrew,
-)
-from rebrew.ops.handlers_analysis import (
-    run_rebrew_child as run_rebrew_child,
-)
-from rebrew.ops.handlers_analysis import (
-    security_scan as security_scan,
-)
-from rebrew.ops.handlers_analysis import (
-    splat_parse as splat_parse,
-)
-from rebrew.ops.handlers_analysis import (
-    strings as strings,
-)
-from rebrew.ops.handlers_analysis import (
-    structs as structs,
-)
-from rebrew.ops.handlers_analysis import (
-    target_name as target_name,
-)
-from rebrew.ops.handlers_analysis import (
-    vocabulary as vocabulary,
-)
-from rebrew.ops.handlers_analysis import (
-    xrefs as xrefs,
-)
-from rebrew.ops.handlers_project import (
-    CANDIDATE_MAX_BYTES as CANDIDATE_MAX_BYTES,
-)
-from rebrew.ops.handlers_project import (
-    apply_candidate as apply_candidate,
-)
-from rebrew.ops.handlers_project import (
-    build as build,
-)
-from rebrew.ops.handlers_project import (
-    coverage_report as coverage_report,
-)
-from rebrew.ops.handlers_project import (
-    data_list as data_list,
-)
-from rebrew.ops.handlers_project import (
-    data_set as data_set,
-)
-from rebrew.ops.handlers_project import (
-    decompile_snapshot as decompile_snapshot,
-)
-from rebrew.ops.handlers_project import (
-    flag_search as flag_search,
-)
-from rebrew.ops.handlers_project import (
-    follow_candidate_name as follow_candidate_name,
-)
-from rebrew.ops.handlers_project import (
-    reference_flirt as reference_flirt,
-)
-from rebrew.ops.handlers_project import (
-    remote_header_refusal as remote_header_refusal,
-)
-from rebrew.ops.handlers_project import (
-    retained_compile_refusal as retained_compile_refusal,
-)
-from rebrew.ops.handlers_project import (
-    retained_source_operation as retained_source_operation,
-)
-from rebrew.ops.handlers_project import (
-    security_scan_snapshot as security_scan_snapshot,
-)
-from rebrew.ops.handlers_project import (
-    skeleton as skeleton,
-)
-from rebrew.ops.handlers_project import (
-    verify_candidate as verify_candidate,
-)
-from rebrew.ops.handlers_project import (
-    verify_function as verify_function,
-)
-from rebrew.ops.handlers_project import (
-    verify_target as verify_target,
-)
-from rebrew.ops.requests import (
-    AddressRequest as AddressRequest,
-)
-from rebrew.ops.requests import (
-    AnalyseRequest as AnalyseRequest,
-)
-from rebrew.ops.requests import (
-    ApplyCandidateRequest as ApplyCandidateRequest,
-)
-from rebrew.ops.requests import (
-    BinaryFile as BinaryFile,
-)
-from rebrew.ops.requests import (
-    BuildRequest as BuildRequest,
-)
-from rebrew.ops.requests import (
-    CheckCflagsRequest as CheckCflagsRequest,
-)
-from rebrew.ops.requests import (
-    CoverageInput as CoverageInput,
-)
-from rebrew.ops.requests import (
-    CoverageInputEntry as CoverageInputEntry,
-)
-from rebrew.ops.requests import (
-    CoverageReportRequest as CoverageReportRequest,
-)
-from rebrew.ops.requests import (
-    CoverageVerification as CoverageVerification,
-)
-from rebrew.ops.requests import (
-    DataListRequest as DataListRequest,
-)
-from rebrew.ops.requests import (
-    DataSetRequest as DataSetRequest,
-)
-from rebrew.ops.requests import (
-    DecompileRequest as DecompileRequest,
-)
-from rebrew.ops.requests import (
-    DecompileSnapshotRequest as DecompileSnapshotRequest,
-)
-from rebrew.ops.requests import (
-    DisassembleBytesRequest as DisassembleBytesRequest,
-)
-from rebrew.ops.requests import (
-    DisassembleRequest as DisassembleRequest,
-)
-from rebrew.ops.requests import (
-    Extent as Extent,
-)
-from rebrew.ops.requests import (
-    FileSetRequest as FileSetRequest,
-)
-from rebrew.ops.requests import (
-    FlagSearchRequest as FlagSearchRequest,
-)
-from rebrew.ops.requests import (
-    FunctionDigestsRequest as FunctionDigestsRequest,
-)
-from rebrew.ops.requests import (
-    IdentifierRename as IdentifierRename,
-)
-from rebrew.ops.requests import (
-    IdentifyLibraryRequest as IdentifyLibraryRequest,
-)
-from rebrew.ops.requests import (
-    ImportArchiveRequest as ImportArchiveRequest,
-)
-from rebrew.ops.requests import (
-    ImportRequest as ImportRequest,
-)
-from rebrew.ops.requests import (
-    MetadataCarryRequest as MetadataCarryRequest,
-)
-from rebrew.ops.requests import (
-    MetadataDiffRequest as MetadataDiffRequest,
-)
-from rebrew.ops.requests import (
-    OperandFunction as OperandFunction,
-)
-from rebrew.ops.requests import (
-    OperandLocationsRequest as OperandLocationsRequest,
-)
-from rebrew.ops.requests import (
-    ProjectRequest as ProjectRequest,
-)
-from rebrew.ops.requests import (
-    ReferenceFlirtRequest as ReferenceFlirtRequest,
-)
-from rebrew.ops.requests import (
-    ReleaseRequest as ReleaseRequest,
-)
-from rebrew.ops.requests import (
-    RenameIdentifierRequest as RenameIdentifierRequest,
-)
-from rebrew.ops.requests import (
-    ReportRequest as ReportRequest,
-)
-from rebrew.ops.requests import (
-    RetainedFile as RetainedFile,
-)
-from rebrew.ops.requests import (
-    SecurityScanRequest as SecurityScanRequest,
-)
-from rebrew.ops.requests import (
-    SecuritySnapshotRequest as SecuritySnapshotRequest,
-)
-from rebrew.ops.requests import (
-    SizedAddressRequest as SizedAddressRequest,
-)
-from rebrew.ops.requests import (
-    SkeletonRequest as SkeletonRequest,
-)
-from rebrew.ops.requests import (
-    SnapshotMutationRequest as SnapshotMutationRequest,
-)
-from rebrew.ops.requests import (
-    SplatRequest as SplatRequest,
-)
-from rebrew.ops.requests import (
-    StoredFile as StoredFile,
-)
-from rebrew.ops.requests import (
-    StructsRequest as StructsRequest,
-)
-from rebrew.ops.requests import (
-    TargetRequest as TargetRequest,
-)
-from rebrew.ops.requests import (
-    VerifyRequest as VerifyRequest,
-)
-from rebrew.ops.requests import (
-    VerifyTargetRequest as VerifyTargetRequest,
-)
-from rebrew.ops.requests import (
-    VocabularyRequest as VocabularyRequest,
-)
-from rebrew.ops.requests import (
-    XrefsRequest as XrefsRequest,
-)
-from rebrew.ops.staging import (
-    address_va as address_va,
-)
-from rebrew.ops.staging import (
-    binary_file as binary_file,
-)
-from rebrew.ops.staging import (
-    check_download_host as check_download_host,
-)
-from rebrew.ops.staging import (
-    checked_coverage_input as checked_coverage_input,
-)
-from rebrew.ops.staging import (
-    confined_dir as confined_dir,
-)
-from rebrew.ops.staging import (
-    confined_snapshot_config as confined_snapshot_config,
-)
-from rebrew.ops.staging import (
-    download_file as download_file,
-)
-from rebrew.ops.staging import (
-    inside_dir as inside_dir,
-)
-from rebrew.ops.staging import (
-    project_config as project_config,
-)
-from rebrew.ops.staging import (
-    project_file as project_file,
-)
-from rebrew.ops.staging import (
-    project_root as project_root,
-)
-from rebrew.ops.staging import (
-    retained_metadata_backend as retained_metadata_backend,
-)
-from rebrew.ops.staging import (
-    retained_target_snapshot as retained_target_snapshot,
-)
-from rebrew.ops.staging import (
-    sha256_hex as sha256_hex,
-)
-from rebrew.ops.staging import (
-    stage_retained_binary as stage_retained_binary,
-)
-from rebrew.ops.staging import (
-    stage_retained_files as stage_retained_files,
-)
-from rebrew.ops.staging import (
-    stage_retained_snapshot as stage_retained_snapshot,
-)
-from rebrew.ops.staging import (
-    stored_file as stored_file,
-)
-from rebrew.ops.staging import (
-    target_config as target_config,
-)
-from rebrew.ops.staging import (
-    target_options as target_options,
-)
+from rebrew.ops.core import ANALYSE_TIMEOUT_SECONDS as ANALYSE_TIMEOUT_SECONDS
+from rebrew.ops.core import COMMAND_TIMEOUT_SECONDS as COMMAND_TIMEOUT_SECONDS
+from rebrew.ops.core import DEFAULT_CONCURRENCY as DEFAULT_CONCURRENCY
+from rebrew.ops.core import DEFAULT_MAX_DOWNLOAD_BYTES as DEFAULT_MAX_DOWNLOAD_BYTES
+from rebrew.ops.core import DEFAULT_WORKER_MAX_JOBS as DEFAULT_WORKER_MAX_JOBS
+from rebrew.ops.core import IMPORT_TIMEOUT_SECONDS as IMPORT_TIMEOUT_SECONDS
+from rebrew.ops.core import IN_PROCESS_TIMEOUT_SECONDS as IN_PROCESS_TIMEOUT_SECONDS
+from rebrew.ops.core import MAX_CONCURRENCY as MAX_CONCURRENCY
+from rebrew.ops.core import MAX_DOWNLOAD_BYTES as MAX_DOWNLOAD_BYTES
+from rebrew.ops.core import SEARCH_TIMEOUT_SECONDS as SEARCH_TIMEOUT_SECONDS
+from rebrew.ops.core import WorkerConfig as WorkerConfig
+from rebrew.ops.handlers_analysis import analyse as analyse
+from rebrew.ops.handlers_analysis import analyze as analyze
+from rebrew.ops.handlers_analysis import binary_function_digests as binary_function_digests
+from rebrew.ops.handlers_analysis import binary_operand_locations as binary_operand_locations
+from rebrew.ops.handlers_analysis import call_references as call_references
+from rebrew.ops.handlers_analysis import check_cflags as check_cflags
+from rebrew.ops.handlers_analysis import control_flow_graph as control_flow_graph
+from rebrew.ops.handlers_analysis import crypto_scan as crypto_scan
+from rebrew.ops.handlers_analysis import decompile as decompile
+from rebrew.ops.handlers_analysis import describe as describe
+from rebrew.ops.handlers_analysis import disassemble as disassemble
+from rebrew.ops.handlers_analysis import disassemble_bytes as disassemble_bytes
+from rebrew.ops.handlers_analysis import fingerprint as fingerprint
+from rebrew.ops.handlers_analysis import identify_compiler as identify_compiler
+from rebrew.ops.handlers_analysis import identify_library as identify_library
+from rebrew.ops.handlers_analysis import import_archive as import_archive
+from rebrew.ops.handlers_analysis import import_project as import_project
+from rebrew.ops.handlers_analysis import imports as imports
+from rebrew.ops.handlers_analysis import instruction_listing as instruction_listing
+from rebrew.ops.handlers_analysis import library_functions as library_functions
+from rebrew.ops.handlers_analysis import metadata_carry as metadata_carry
+from rebrew.ops.handlers_analysis import metadata_describe as metadata_describe
+from rebrew.ops.handlers_analysis import metadata_diff as metadata_diff
+from rebrew.ops.handlers_analysis import pe_info as pe_info
+from rebrew.ops.handlers_analysis import project_targets as project_targets
+from rebrew.ops.handlers_analysis import release as release
+from rebrew.ops.handlers_analysis import rename_identifier as rename_identifier
+from rebrew.ops.handlers_analysis import report as report
+from rebrew.ops.handlers_analysis import security_scan as security_scan
+from rebrew.ops.handlers_analysis import splat_parse as splat_parse
+from rebrew.ops.handlers_analysis import strings as strings
+from rebrew.ops.handlers_analysis import structs as structs
+from rebrew.ops.handlers_analysis import vocabulary as vocabulary
+from rebrew.ops.handlers_analysis import xrefs as xrefs
+from rebrew.ops.handlers_project import apply_candidate as apply_candidate
+from rebrew.ops.handlers_project import build as build
+from rebrew.ops.handlers_project import coverage_report as coverage_report
+from rebrew.ops.handlers_project import data_list as data_list
+from rebrew.ops.handlers_project import data_set as data_set
+from rebrew.ops.handlers_project import decompile_snapshot as decompile_snapshot
+from rebrew.ops.handlers_project import flag_search as flag_search
+from rebrew.ops.handlers_project import reference_flirt as reference_flirt
+from rebrew.ops.handlers_project import retained_source_operation as retained_source_operation
+from rebrew.ops.handlers_project import security_scan_snapshot as security_scan_snapshot
+from rebrew.ops.handlers_project import skeleton as skeleton
+from rebrew.ops.handlers_project import verify_function as verify_function
+from rebrew.ops.handlers_project import verify_target as verify_target
+from rebrew.ops.requests import AddressRequest as AddressRequest
+from rebrew.ops.requests import AnalyseRequest as AnalyseRequest
+from rebrew.ops.requests import ApplyCandidateRequest as ApplyCandidateRequest
+from rebrew.ops.requests import BinaryFile as BinaryFile
+from rebrew.ops.requests import BuildRequest as BuildRequest
+from rebrew.ops.requests import CheckCflagsRequest as CheckCflagsRequest
+from rebrew.ops.requests import CoverageReportRequest as CoverageReportRequest
+from rebrew.ops.requests import DataListRequest as DataListRequest
+from rebrew.ops.requests import DataSetRequest as DataSetRequest
+from rebrew.ops.requests import DecompileRequest as DecompileRequest
+from rebrew.ops.requests import DecompileSnapshotRequest as DecompileSnapshotRequest
+from rebrew.ops.requests import DisassembleBytesRequest as DisassembleBytesRequest
+from rebrew.ops.requests import DisassembleRequest as DisassembleRequest
+from rebrew.ops.requests import FileSetRequest as FileSetRequest
+from rebrew.ops.requests import FlagSearchRequest as FlagSearchRequest
+from rebrew.ops.requests import FunctionDigestsRequest as FunctionDigestsRequest
+from rebrew.ops.requests import IdentifyLibraryRequest as IdentifyLibraryRequest
+from rebrew.ops.requests import ImportArchiveRequest as ImportArchiveRequest
+from rebrew.ops.requests import ImportRequest as ImportRequest
+from rebrew.ops.requests import MetadataCarryRequest as MetadataCarryRequest
+from rebrew.ops.requests import MetadataDiffRequest as MetadataDiffRequest
+from rebrew.ops.requests import OperandLocationsRequest as OperandLocationsRequest
+from rebrew.ops.requests import ProjectRequest as ProjectRequest
+from rebrew.ops.requests import ReferenceFlirtRequest as ReferenceFlirtRequest
+from rebrew.ops.requests import ReleaseRequest as ReleaseRequest
+from rebrew.ops.requests import RenameIdentifierRequest as RenameIdentifierRequest
+from rebrew.ops.requests import ReportRequest as ReportRequest
+from rebrew.ops.requests import SecurityScanRequest as SecurityScanRequest
+from rebrew.ops.requests import SecuritySnapshotRequest as SecuritySnapshotRequest
+from rebrew.ops.requests import SizedAddressRequest as SizedAddressRequest
+from rebrew.ops.requests import SkeletonRequest as SkeletonRequest
+from rebrew.ops.requests import SnapshotMutationRequest as SnapshotMutationRequest
+from rebrew.ops.requests import SplatRequest as SplatRequest
+from rebrew.ops.requests import StoredFile as StoredFile
+from rebrew.ops.requests import StructsRequest as StructsRequest
+from rebrew.ops.requests import VerifyRequest as VerifyRequest
+from rebrew.ops.requests import VerifyTargetRequest as VerifyTargetRequest
+from rebrew.ops.requests import VocabularyRequest as VocabularyRequest
+from rebrew.ops.requests import XrefsRequest as XrefsRequest
 from rebrew.ops.supervise import (
     COMPILE_CEILINGS,
     FLIRT_CEILINGS,
@@ -946,26 +169,215 @@ from rebrew.ops.supervise import (
     Commands,
     LocalCompilers,
 )
-from rebrew.utils import fold_host
 lazy from rebrew import __version__, telemetry
+lazy from rebrew.call_progress import ProgressPipe as ProgressPipe
 lazy from rebrew.cli import EXIT_ERROR, console, error_exit, stdin_is_tty
 lazy from rebrew.compiler.compile import RemoteCompiles, counting_remote_compiles
+lazy from rebrew.errors import EXITS as EXITS
+lazy from rebrew.errors import RebrewError as RebrewError
 lazy from rebrew.formats.binary_loader import UnsupportedBinaryFormat
-lazy from rebrew.ops.http import (
-    OpsHandler as OpsHandler,
+lazy from rebrew.metadata.bindings import BindingConflictError as BindingConflictError
+lazy from rebrew.ops.core import ANALYSIS_CAPTURE_FAILED as ANALYSIS_CAPTURE_FAILED
+lazy from rebrew.ops.core import ANALYSIS_REPORT_PATH as ANALYSIS_REPORT_PATH
+lazy from rebrew.ops.core import AUTO_DECOMPILER as AUTO_DECOMPILER
+lazy from rebrew.ops.core import BINDING_CONFLICT_DETAIL as BINDING_CONFLICT_DETAIL
+lazy from rebrew.ops.core import BUSY_RETRY_AFTER_SECONDS as BUSY_RETRY_AFTER_SECONDS
+lazy from rebrew.ops.core import CALL_SCANS_MAX_BYTES as CALL_SCANS_MAX_BYTES
+lazy from rebrew.ops.core import CALL_SCANS_MAX_ENTRIES as CALL_SCANS_MAX_ENTRIES
+lazy from rebrew.ops.core import CALLER_GONE as CALLER_GONE
+lazy from rebrew.ops.core import CANCEL_POLL_SECONDS as CANCEL_POLL_SECONDS
+lazy from rebrew.ops.core import CANCELLATION_VAR as CANCELLATION_VAR
+lazy from rebrew.ops.core import CANDIDATE_ADDRESS_COMMENT as CANDIDATE_ADDRESS_COMMENT
+lazy from rebrew.ops.core import CANDIDATE_NAME_TAKEN as CANDIDATE_NAME_TAKEN
+lazy from rebrew.ops.core import CANDIDATE_NOT_ONE_FUNCTION as CANDIDATE_NOT_ONE_FUNCTION
+lazy from rebrew.ops.core import CFLAGS_MAX_CHARS as CFLAGS_MAX_CHARS
+lazy from rebrew.ops.core import CHILD_REPORT_SECONDS as CHILD_REPORT_SECONDS
+lazy from rebrew.ops.core import COMPILE_NOT_RUN as COMPILE_NOT_RUN
+lazy from rebrew.ops.core import COMPILER_NOT_OFFERED as COMPILER_NOT_OFFERED
+lazy from rebrew.ops.core import COMPILING_OPS as COMPILING_OPS
+lazy from rebrew.ops.core import COVERAGE_INPUT_UNVERIFIED as COVERAGE_INPUT_UNVERIFIED
+lazy from rebrew.ops.core import CROSS_ORIGIN as CROSS_ORIGIN
+lazy from rebrew.ops.core import DATA_FIELD_OPTIONS as DATA_FIELD_OPTIONS
+lazy from rebrew.ops.core import DATA_MARKERS as DATA_MARKERS
+lazy from rebrew.ops.core import DEADLINE_EXCEEDED as DEADLINE_EXCEEDED
+lazy from rebrew.ops.core import DECOMPILER_BACKENDS as DECOMPILER_BACKENDS
+lazy from rebrew.ops.core import DECOMPILER_NOT_OFFERED as DECOMPILER_NOT_OFFERED
+lazy from rebrew.ops.core import DECOMPILER_UNREACHABLE as DECOMPILER_UNREACHABLE
+lazy from rebrew.ops.core import DECOMPME_CONTEXT_CHANGED as DECOMPME_CONTEXT_CHANGED
+lazy from rebrew.ops.core import DETAIL_MAX_CHARS as DETAIL_MAX_CHARS
+lazy from rebrew.ops.core import DIGEST_ALGORITHM as DIGEST_ALGORITHM
+lazy from rebrew.ops.core import DIGEST_MAX_FUNCTION_BYTES as DIGEST_MAX_FUNCTION_BYTES
+lazy from rebrew.ops.core import DIGEST_MAX_FUNCTIONS as DIGEST_MAX_FUNCTIONS
+lazy from rebrew.ops.core import DISASM_FORMATS as DISASM_FORMATS
+lazy from rebrew.ops.core import DISASSEMBLE_MAX_BYTES as DISASSEMBLE_MAX_BYTES
+lazy from rebrew.ops.core import DISPATCH_PROBLEMS as DISPATCH_PROBLEMS
+lazy from rebrew.ops.core import DISPATCH_PROGRESS_FD_ENV as DISPATCH_PROGRESS_FD_ENV
+lazy from rebrew.ops.core import DISPATCH_SCHEMA_SHA256 as DISPATCH_SCHEMA_SHA256
+lazy from rebrew.ops.core import DNS_RESOLUTION_LIMIT as DNS_RESOLUTION_LIMIT
+lazy from rebrew.ops.core import DNS_SLOTS as DNS_SLOTS
+lazy from rebrew.ops.core import DNS_TIMEOUT_SECONDS as DNS_TIMEOUT_SECONDS
+lazy from rebrew.ops.core import DOWNLOAD_CHUNK_BYTES as DOWNLOAD_CHUNK_BYTES
+lazy from rebrew.ops.core import DOWNLOAD_TIMEOUT_SECONDS as DOWNLOAD_TIMEOUT_SECONDS
+lazy from rebrew.ops.core import ENGINE_ERROR as ENGINE_ERROR
+lazy from rebrew.ops.core import ENGINE_STATE_DIRS as ENGINE_STATE_DIRS
+lazy from rebrew.ops.core import FAILED_STEP_VAR as FAILED_STEP_VAR
+lazy from rebrew.ops.core import FINAL_RECOMPILE_REFUSALS as FINAL_RECOMPILE_REFUSALS
+lazy from rebrew.ops.core import FLAG_SEARCH_TIERS as FLAG_SEARCH_TIERS
+lazy from rebrew.ops.core import FLIRT_FORMATS as FLIRT_FORMATS
+lazy from rebrew.ops.core import HOST_NOT_ALLOWED as HOST_NOT_ALLOWED
+lazy from rebrew.ops.core import IMPORT_TABLE_UNREADABLE as IMPORT_TABLE_UNREADABLE
+lazy from rebrew.ops.core import INT64_MAX as INT64_MAX
+lazy from rebrew.ops.core import INT64_MIN as INT64_MIN
+lazy from rebrew.ops.core import INTAKE_TIMEOUT_SECONDS as INTAKE_TIMEOUT_SECONDS
+lazy from rebrew.ops.core import INVALID_PROJECT_CONFIG as INVALID_PROJECT_CONFIG
+lazy from rebrew.ops.core import INVALID_REQUEST as INVALID_REQUEST
+lazy from rebrew.ops.core import LATENCY_BUCKETS_MS as LATENCY_BUCKETS_MS
+lazy from rebrew.ops.core import MALFORMED_SIGNATURES as MALFORMED_SIGNATURES
+lazy from rebrew.ops.core import MAX_CONNECTIONS as MAX_CONNECTIONS
+lazy from rebrew.ops.core import MAX_READSET_BYTES as MAX_READSET_BYTES
+lazy from rebrew.ops.core import MAX_READSET_FILE_BYTES as MAX_READSET_FILE_BYTES
+lazy from rebrew.ops.core import MAX_READSET_FILES as MAX_READSET_FILES
+lazy from rebrew.ops.core import MAX_REPLY_BYTES as MAX_REPLY_BYTES
+lazy from rebrew.ops.core import MAX_REPORT_BYTES as MAX_REPORT_BYTES
+lazy from rebrew.ops.core import MAX_REPORT_FILES as MAX_REPORT_FILES
+lazy from rebrew.ops.core import MAX_REQUEST_BYTES as MAX_REQUEST_BYTES
+lazy from rebrew.ops.core import MAX_SKIPPED_RECORD_KEYS as MAX_SKIPPED_RECORD_KEYS
+lazy from rebrew.ops.core import METHOD_NOT_ALLOWED as METHOD_NOT_ALLOWED
+lazy from rebrew.ops.core import NASM_ARCH as NASM_ARCH
+lazy from rebrew.ops.core import NO_DECOMPILATION as NO_DECOMPILATION
+lazy from rebrew.ops.core import NOT_ACCEPTABLE as NOT_ACCEPTABLE
+lazy from rebrew.ops.core import OP_PROBLEMS as OP_PROBLEMS
+lazy from rebrew.ops.core import OPERAND_MAX_FUNCTION_BYTES as OPERAND_MAX_FUNCTION_BYTES
+lazy from rebrew.ops.core import OPERAND_MAX_FUNCTIONS as OPERAND_MAX_FUNCTIONS
+lazy from rebrew.ops.core import OPERAND_MAX_INDEX as OPERAND_MAX_INDEX
+lazy from rebrew.ops.core import OPERAND_MAX_LOCATIONS as OPERAND_MAX_LOCATIONS
+lazy from rebrew.ops.core import PROBLEMS as PROBLEMS
+lazy from rebrew.ops.core import PROGRESS_MEDIA_TYPE as PROGRESS_MEDIA_TYPE
+lazy from rebrew.ops.core import PROGRESS_VAR as PROGRESS_VAR
+lazy from rebrew.ops.core import PROJECT_IMPORT_REFUSED as PROJECT_IMPORT_REFUSED
+lazy from rebrew.ops.core import READSET_TOO_LARGE as READSET_TOO_LARGE
+lazy from rebrew.ops.core import REMOTE_HEADERS as REMOTE_HEADERS
+lazy from rebrew.ops.core import RENAME_KINDS as RENAME_KINDS
+lazy from rebrew.ops.core import REPLY_HEADERS_VAR as REPLY_HEADERS_VAR
+lazy from rebrew.ops.core import REPORT_OUTPUT_INVALID as REPORT_OUTPUT_INVALID
+lazy from rebrew.ops.core import REQUEST_IDS as REQUEST_IDS
+lazy from rebrew.ops.core import REQUEST_LOCAL as REQUEST_LOCAL
+lazy from rebrew.ops.core import SCRATCH_DIR as SCRATCH_DIR
+lazy from rebrew.ops.core import SHA256_RE as SHA256_RE
+lazy from rebrew.ops.core import SKIPPED_RECORD_OPS as SKIPPED_RECORD_OPS
+lazy from rebrew.ops.core import SLOW_REQUEST_MS as SLOW_REQUEST_MS
+lazy from rebrew.ops.core import SOCKET_TIMEOUT_SECONDS as SOCKET_TIMEOUT_SECONDS
+lazy from rebrew.ops.core import SPLAT_ANCHOR as SPLAT_ANCHOR
+lazy from rebrew.ops.core import SPLAT_MAX_CONFIG_BYTES as SPLAT_MAX_CONFIG_BYTES
+lazy from rebrew.ops.core import TARGET_UNSAFE as TARGET_UNSAFE
+lazy from rebrew.ops.core import TIMEOUT_HEADER as TIMEOUT_HEADER
+lazy from rebrew.ops.core import TOKEN_ENV as TOKEN_ENV
+lazy from rebrew.ops.core import TOOLCHAIN_REJECTED as TOOLCHAIN_REJECTED
+lazy from rebrew.ops.core import UNAUTHORIZED as UNAUTHORIZED
+lazy from rebrew.ops.core import UNKNOWN_OP as UNKNOWN_OP
+lazy from rebrew.ops.core import UNSUPPORTED_BINARY_FORMAT as UNSUPPORTED_BINARY_FORMAT
+lazy from rebrew.ops.core import VARIANT_MAX_GENERATIONS as VARIANT_MAX_GENERATIONS
+lazy from rebrew.ops.core import VARIANT_MAX_POPULATION as VARIANT_MAX_POPULATION
+lazy from rebrew.ops.core import WORKER_BUSY as WORKER_BUSY
+lazy from rebrew.ops.core import XREFS_MAX_KINDS as XREFS_MAX_KINDS
+lazy from rebrew.ops.core import CallScans as CallScans
+lazy from rebrew.ops.core import Cancellation as Cancellation
+lazy from rebrew.ops.core import CorrelatedFormatter as CorrelatedFormatter
+lazy from rebrew.ops.core import OpsError as OpsError
+lazy from rebrew.ops.core import address_comment_refused as address_comment_refused
+lazy from rebrew.ops.core import apply_project_cflags as apply_project_cflags
+lazy from rebrew.ops.core import attach_server_log_handler as attach_server_log_handler
+lazy from rebrew.ops.core import attested_registry_digest as attested_registry_digest
+lazy from rebrew.ops.core import binding_conflict as binding_conflict
+lazy from rebrew.ops.core import bounded as bounded
+lazy from rebrew.ops.core import bounded_lines as bounded_lines
+lazy from rebrew.ops.core import capture_failed as capture_failed
+lazy from rebrew.ops.core import check_cancelled as check_cancelled
+lazy from rebrew.ops.core import check_manifest_size as check_manifest_size
+lazy from rebrew.ops.core import checked_cflags as checked_cflags
+lazy from rebrew.ops.core import declared_reply as declared_reply
+lazy from rebrew.ops.core import engine_decompilers as engine_decompilers
+lazy from rebrew.ops.core import error_body as error_body
+lazy from rebrew.ops.core import escape_log_text as escape_log_text
+lazy from rebrew.ops.core import existing_dir as existing_dir
+lazy from rebrew.ops.core import failure_detail as failure_detail
+lazy from rebrew.ops.core import final_recompile_refusal as final_recompile_refusal
+lazy from rebrew.ops.core import ghidra_outage as ghidra_outage
+lazy from rebrew.ops.core import has_lone_surrogate as has_lone_surrogate
+lazy from rebrew.ops.core import import_refused as import_refused
+lazy from rebrew.ops.core import invalid_project_config as invalid_project_config
+lazy from rebrew.ops.core import invalid_request as invalid_request
+lazy from rebrew.ops.core import next_request_id as next_request_id
+lazy from rebrew.ops.core import not_run_detail as not_run_detail
+lazy from rebrew.ops.core import not_run_reason as not_run_reason
+lazy from rebrew.ops.core import ops_binding as ops_binding
+lazy from rebrew.ops.core import parse_request as parse_request
+lazy from rebrew.ops.core import progress_frame as progress_frame
+lazy from rebrew.ops.core import readset_limit as readset_limit
+lazy from rebrew.ops.core import refuse_compiler_not_offered as refuse_compiler_not_offered
+lazy from rebrew.ops.core import refuse_unoffered_decompiler as refuse_unoffered_decompiler
+lazy from rebrew.ops.core import refusing_disagreeing_records as refusing_disagreeing_records
+lazy from rebrew.ops.core import report_output_invalid as report_output_invalid
+lazy from rebrew.ops.core import request_id as request_id
+lazy from rebrew.ops.core import stamp_request as stamp_request
+lazy from rebrew.ops.core import step as step
+lazy from rebrew.ops.core import toolchain_rejected as toolchain_rejected
+lazy from rebrew.ops.core import trace_id as trace_id
+lazy from rebrew.ops.core import (
+    verified_coverage_inputs_required as verified_coverage_inputs_required,
 )
-lazy from rebrew.ops.http import (
-    OpsServer as OpsServer,
-)
-lazy from rebrew.ops.http import (
-    ProgressStream as ProgressStream,
-)
-lazy from rebrew.ops.http import (
-    accepts_progress as accepts_progress,
-)
-lazy from rebrew.ops.http import (
-    allowed_hosts_for as allowed_hosts_for,
-)
+lazy from rebrew.ops.core import withheld as withheld
+lazy from rebrew.ops.core import without_host_paths as without_host_paths
+lazy from rebrew.ops.handlers_analysis import MAX_IDENTIFIER_RENAMES as MAX_IDENTIFIER_RENAMES
+lazy from rebrew.ops.handlers_analysis import capstone_for as capstone_for
+lazy from rebrew.ops.handlers_analysis import capture_fresh_analysis as capture_fresh_analysis
+lazy from rebrew.ops.handlers_analysis import capture_project as capture_project
+lazy from rebrew.ops.handlers_analysis import communicate as communicate
+lazy from rebrew.ops.handlers_analysis import fresh_sqlite_metadata as fresh_sqlite_metadata
+lazy from rebrew.ops.handlers_analysis import project_report as project_report
+lazy from rebrew.ops.handlers_analysis import run_intake as run_intake
+lazy from rebrew.ops.handlers_analysis import run_rebrew as run_rebrew
+lazy from rebrew.ops.handlers_analysis import run_rebrew_child as run_rebrew_child
+lazy from rebrew.ops.handlers_analysis import target_name as target_name
+lazy from rebrew.ops.handlers_project import CANDIDATE_MAX_BYTES as CANDIDATE_MAX_BYTES
+lazy from rebrew.ops.handlers_project import follow_candidate_name as follow_candidate_name
+lazy from rebrew.ops.handlers_project import remote_header_refusal as remote_header_refusal
+lazy from rebrew.ops.handlers_project import retained_compile_refusal as retained_compile_refusal
+lazy from rebrew.ops.handlers_project import verify_candidate as verify_candidate
+lazy from rebrew.ops.http import OpsHandler as OpsHandler
+lazy from rebrew.ops.http import OpsServer as OpsServer
+lazy from rebrew.ops.http import ProgressStream as ProgressStream
+lazy from rebrew.ops.http import accepts_progress as accepts_progress
+lazy from rebrew.ops.http import allowed_hosts_for as allowed_hosts_for
+lazy from rebrew.ops.requests import CoverageInput as CoverageInput
+lazy from rebrew.ops.requests import CoverageInputEntry as CoverageInputEntry
+lazy from rebrew.ops.requests import CoverageVerification as CoverageVerification
+lazy from rebrew.ops.requests import Extent as Extent
+lazy from rebrew.ops.requests import IdentifierRename as IdentifierRename
+lazy from rebrew.ops.requests import OperandFunction as OperandFunction
+lazy from rebrew.ops.requests import RetainedFile as RetainedFile
+lazy from rebrew.ops.requests import TargetRequest as TargetRequest
+lazy from rebrew.ops.staging import address_va as address_va
+lazy from rebrew.ops.staging import binary_file as binary_file
+lazy from rebrew.ops.staging import check_download_host as check_download_host
+lazy from rebrew.ops.staging import checked_coverage_input as checked_coverage_input
+lazy from rebrew.ops.staging import confined_dir as confined_dir
+lazy from rebrew.ops.staging import confined_snapshot_config as confined_snapshot_config
+lazy from rebrew.ops.staging import download_file as download_file
+lazy from rebrew.ops.staging import inside_dir as inside_dir
+lazy from rebrew.ops.staging import project_config as project_config
+lazy from rebrew.ops.staging import project_file as project_file
+lazy from rebrew.ops.staging import project_root as project_root
+lazy from rebrew.ops.staging import retained_metadata_backend as retained_metadata_backend
+lazy from rebrew.ops.staging import retained_target_snapshot as retained_target_snapshot
+lazy from rebrew.ops.staging import sha256_hex as sha256_hex
+lazy from rebrew.ops.staging import stage_retained_binary as stage_retained_binary
+lazy from rebrew.ops.staging import stage_retained_files as stage_retained_files
+lazy from rebrew.ops.staging import stage_retained_snapshot as stage_retained_snapshot
+lazy from rebrew.ops.staging import stored_file as stored_file
+lazy from rebrew.ops.staging import target_config as target_config
+lazy from rebrew.ops.staging import target_options as target_options
+lazy from rebrew.utils import fold_host
 
 logger = logging.getLogger(__name__)
 

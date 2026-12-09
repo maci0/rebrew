@@ -16,13 +16,13 @@ client does not request corpus retention.
 from __future__ import annotations
 
 import logging
-import math
 import threading
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal, Protocol, cast, get_args, runtime_checkable
 lazy import contextlib
 lazy import json
+lazy import math
 lazy import os
 lazy import re
 lazy import secrets
@@ -37,7 +37,9 @@ from cachetools import TTLCache
 lazy import tenacity
 
 from rebrew.errors import RebrewError
-from rebrew.utils import (
+lazy from rebrew import telemetry
+lazy from rebrew.config.constants import HOSTNAME_RE
+lazy from rebrew.utils import (
     RETRYABLE_HTTP_STATUS,
     close_response,
     decode_http_body,
@@ -46,8 +48,6 @@ from rebrew.utils import (
     retry_log_detail,
     truncate_text,
 )
-lazy from rebrew import telemetry
-lazy from rebrew.config.constants import HOSTNAME_RE
 
 log = logging.getLogger(__name__)
 

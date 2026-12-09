@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any, Literal, Self, cast, get_args
 lazy import dataclasses
+lazy import logging
 lazy import math
 lazy from collections.abc import Mapping
 lazy from pathlib import Path

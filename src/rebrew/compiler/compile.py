@@ -219,24 +219,23 @@ _section_for_va = section_for_va
 # Command resolution
 # ---------------------------------------------------------------------------
 
-_WINE_NOISE_PATTERNS: list[re.Pattern[str]] = [
-    re.compile(r"^wine: .*\n?", re.MULTILINE),
-    re.compile(r"^[0-9a-f]+:err:.*\n?", re.MULTILINE),
-    re.compile(r"^[0-9a-f]+:fixme:.*\n?", re.MULTILINE),
-    re.compile(r"^[0-9a-f]+:warn:.*\n?", re.MULTILINE),
-    re.compile(r"^Application tried to create a window.*\n?", re.MULTILINE),
-    re.compile(r"^Fontconfig.*\n?", re.MULTILINE),
-    re.compile(r"^wineserver:.*\n?", re.MULTILINE),
-    re.compile(r"^Could not find Wine Gecko.*\n?", re.MULTILINE),
-    re.compile(r"^err:.*\n?", re.MULTILINE),
-    # Display/GL init noise from headless Xvfb compiles (no [hex]: prefix -
-    # emitted by Mesa/wine's EGL probe when DRI3 is unavailable).  These
-    # lines drown the real compiler error, e.g. "libEGL warning: DRI3 error:
-    # Could not get DRI3 device" + "Ensure your X server supports DRI3...".
-    re.compile(r"^libEGL warning:.*\n?", re.MULTILINE),
-    re.compile(r"^libGL warning:.*\n?", re.MULTILINE),
-    re.compile(r"^MESA:.*\n?", re.MULTILINE),
-]
+# Display/GL init noise from headless Xvfb compiles (no [hex]: prefix -
+# emitted by Mesa/wine's EGL probe when DRI3 is unavailable) is stripped
+# alongside Wine/wibo diagnostics so it never drowns real compiler errors.
+_WINE_NOISE_RE = re.compile(
+    r"^(?:"
+    r"wine: "
+    r"|[0-9a-f]+:(?:err|fixme|warn):"
+    r"|Application tried to create a window"
+    r"|Fontconfig"
+    r"|wineserver:"
+    r"|Could not find Wine Gecko"
+    r"|err:"
+    r"|lib(?:EGL|GL) warning:"
+    r"|MESA:"
+    r").*\n?",
+    re.MULTILINE,
+)
 
 
 def filter_wine_stderr(text: str) -> str:
@@ -245,9 +244,7 @@ def filter_wine_stderr(text: str) -> str:
     Removes ``wine:``, ``err:``, ``fixme:``, ``warn:``, ``wineserver:``,
     Fontconfig, and Gecko warning lines that obscure actual compiler errors.
     """
-    for pat in _WINE_NOISE_PATTERNS:
-        text = pat.sub("", text)
-    return text.strip()
+    return _WINE_NOISE_RE.sub("", text).strip()
 
 
 def _is_compiler_error_line(line: str) -> bool:
@@ -505,9 +502,9 @@ def effective_compile_flags(
         try:
             # Resolve the shared root once: this runs per compile, and
             # resolve() stats every path component.
-            shared_resolved = Path(shared).resolve()
+            shared_resolved = resolved_path(Path(shared))
             is_shared = any(
-                Path(directory).resolve().is_relative_to(shared_resolved)
+                resolved_path(Path(directory)).is_relative_to(shared_resolved)
                 for directory in [str(src_parent), *(extra_include_dirs or [])]
             )
         except OSError, ValueError:

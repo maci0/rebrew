@@ -202,13 +202,11 @@ def find_orphans(
         except TypeError, ValueError:
             continue
     target_module_name = target_module(cfg)
+    target_key = preset_module_key(target_module_name) if target_module_name else None
     fn_orphans = [
         (module, va, "rebrew-functions.toml")
         for (module, va) in sorted(load_metadata(cfg.metadata_dir, deepcopy=False, slim=True))
-        if (
-            not target_module_name
-            or preset_module_key(module) == preset_module_key(target_module_name)
-        )
+        if (target_key is None or preset_module_key(module) == target_key)
         and (module, va) not in live
         and va not in known_vas
     ]
@@ -216,10 +214,7 @@ def find_orphans(
     data_orphans = [
         (module, va, "rebrew-data.toml")
         for (module, va) in sorted(data_entries)
-        if (
-            not target_module_name
-            or preset_module_key(module) == preset_module_key(target_module_name)
-        )
+        if (target_key is None or preset_module_key(module) == target_key)
         and (module, va) not in live
         and va not in known_vas
         # Import slots (.idata/.edata) never have a source binding by design:

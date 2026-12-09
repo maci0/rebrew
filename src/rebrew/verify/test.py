@@ -104,7 +104,7 @@ lazy from rebrew.metadata.functions import (
 )
 lazy from rebrew.present import bar_plain
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS
-lazy from rebrew.utils import floor_pct, truncate_text, untrusted_ident
+lazy from rebrew.utils import floor_pct, resolved_path, truncate_text, untrusted_ident
 
 log = logging.getLogger(__name__)
 
@@ -1101,7 +1101,7 @@ def _source_token_map(cfg: ProjectConfig) -> dict[str, list[int] | None]:
     tokens: dict[str, list[int] | None] = {}
     for path in iter_sources_and_headers(Path(cfg.reversed_dir), cfg):
         try:
-            key = str(path.resolve())
+            key = str(resolved_path(path))
         except OSError:
             key = str(path)
         try:

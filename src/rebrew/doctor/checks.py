@@ -20,7 +20,7 @@ from rebrew.config import (
 )
 from rebrew.errors import RebrewError
 lazy from rebrew.metadata.storage import metadata_store
-lazy from rebrew.utils import try_parse_int
+lazy from rebrew.utils import resolved_path, try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -1230,12 +1230,12 @@ def _named_as_skipped(root: Path, skipped: tuple[Path, ...], path: Path) -> bool
     cfg attribute set after load), so do not report both twice.
     """
     try:
-        target = path.expanduser().resolve()
+        target = resolved_path(path.expanduser())
     except OSError:
         return False
     for rel in skipped:
         try:
-            named = (root / rel).resolve()
+            named = resolved_path(root / rel)
         except OSError:
             continue
         if named == target:

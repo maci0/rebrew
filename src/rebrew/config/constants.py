@@ -5,9 +5,9 @@ from __future__ import annotations
 import contextlib
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TypedDict
 lazy from collections.abc import Generator, Mapping
+lazy from pathlib import Path
 
 lazy from rebrew.compiler.toolchain_spec import FlagsStyle
 lazy from rebrew.metadata.storage import metadata_write_lock

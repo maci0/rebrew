@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 lazy import base64
 lazy import hashlib
 lazy import os
@@ -10,11 +9,13 @@ lazy import re
 lazy import shutil
 lazy import tempfile
 lazy from collections.abc import Iterable
+lazy from pathlib import Path
 lazy from typing import Any
 
 from rebrew.config.constants import DEFAULT_ADDRESS_COMMENT_REGEX
-from rebrew.errors import RebrewError
-from rebrew.ops.core import (
+lazy from rebrew.errors import RebrewError
+lazy from rebrew.formats.binary_loader import load_binary
+lazy from rebrew.ops.core import (
     APPLY_METADATA_FILE,
     CANDIDATE_NAME_TAKEN,
     CANDIDATE_NOT_ONE_FUNCTION,
@@ -52,8 +53,8 @@ from rebrew.ops.core import (
     trace_id,
     verified_coverage_inputs_required,
 )
-from rebrew.ops.handlers_analysis import run_rebrew
-from rebrew.ops.requests import (
+lazy from rebrew.ops.handlers_analysis import run_rebrew
+lazy from rebrew.ops.requests import (
     ApplyCandidateRequest,
     BuildRequest,
     CoverageReportRequest,
@@ -68,7 +69,7 @@ from rebrew.ops.requests import (
     VerifyRequest,
     VerifyTargetRequest,
 )
-from rebrew.ops.staging import (
+lazy from rebrew.ops.staging import (
     address_va,
     binary_file,
     checked_coverage_input,
@@ -82,7 +83,6 @@ from rebrew.ops.staging import (
     target_config,
     target_options,
 )
-lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.utils import atomic_write_text, sha256_file, split_source_lines
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
