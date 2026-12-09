@@ -352,12 +352,13 @@ def _helper(root: Path) -> Path:
                 "LC_ALL": "C",
             }
         )
-        # ``-D_FORTIFY_SOURCE=2`` needs ``-O``: glibc turns fortify without
-        # optimization into a ``-Werror`` failure (features.h), so keep the
-        # two coupled; dropping ``-O2`` alone breaks the helper build
-        # instead of making it faster (measured: 0.21 s at -O2 here).
+        # ``-D_FORTIFY_SOURCE=2`` needs ``-O``: without optimization glibc
+        # warns and drops fortify (features.h), so keep the two coupled
+        # (measured: 0.21 s at -O2 here).
         # Warning set mirrors c-unoptimized-check, which verifies each flag
-        # clean (gcc and clang cc) on the shipped source.
+        # clean (gcc and clang cc) on the shipped source. No ``-Werror`` here:
+        # the gates own it, and a user's newer gcc or a json-c header reached
+        # by ``-I`` (``-Wpadded`` fires on its structs) must not fail the build.
         build = _command(
             [
                 cc,
@@ -425,7 +426,6 @@ def _helper(root: Path) -> Path:
                 "-Wunused-but-set-parameter",
                 "-Walloca",
                 "-Wstack-protector",
-                "-Werror",
                 "-fstack-protector-strong",
                 "-D_FORTIFY_SOURCE=2",
                 "-fPIE",

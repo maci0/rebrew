@@ -416,6 +416,17 @@ class TestHelperCacheProvenance:
         cc_digest = hashlib.sha256(b"fake-gcc-v2").hexdigest()
         assert manifest.read_text(encoding="utf-8").endswith(f"ccsha256={cc_digest}\n")
 
+    def test_shipped_build_warns_but_does_not_fail_on_warnings(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A warning the CI gate never saw (json-c reached by `-I` under
+        `-Wpadded`, a newer gcc) must not fail the user's helper build; the
+        Makefile C gates keep `-Werror`."""
+        builds = self._fake_toolchain(monkeypatch, tmp_path, ["-I/opt/json-c -ljson-c"])
+        unshare._helper(tmp_path)
+        assert "-Wpadded" in builds[0]
+        assert not [flag for flag in builds[0] if flag.startswith("-Werror")]
+
     @pytest.mark.parametrize(
         "legacy_manifest",
         [

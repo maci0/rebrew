@@ -6386,10 +6386,13 @@ unshare() {
         # would otherwise pass on -O2/fortify alone while no longer
         # exercising the shipped mode.
         shipped_src = (ROOT / "src/rebrew/compiler/unshare.py").read_text(encoding="utf-8")
+        # The gate alone fails on warnings: a user's newer gcc or a json-c
+        # header outside the system dirs must not fail the shipped build.
+        assert "-Werror" in recipe
+        assert '"-Werror"' not in shipped_src
         for flag in (
             "-Wall",
             "-Wextra",
-            "-Werror",
             "-fstack-protector-strong",
             "-fPIE",
             "-pie",
