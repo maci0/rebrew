@@ -5,6 +5,7 @@ or standalone ``struct { ... };`` definitions.
 """
 
 import logging
+import re
 from functools import lru_cache
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
@@ -33,6 +34,113 @@ def _sorted_type_def_nodes(root: Any) -> Any:
     return sorted(nodes, key=lambda n: (n.start_byte, -n.end_byte)) if len(nodes) > 1 else nodes
 
 
+_STRUCT_BODY_SCAN_RE = re.compile(
+    rb'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+    rb"|^[ \t]*#[ \t]*(?:(if|ifdef|ifndef|elif|else|endif)\b)?(?:\\\r?\n|[^\n])*"
+    rb"|([{}])",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _blank_bodies_bytes_inplace(code_bytes: bytes) -> bytes | None:
+    """Blank top-level function bodies and large initializers in-place with spaces.
+
+    Preserves exact byte offsets so ``code_bytes[node.start_byte:node.end_byte]``
+    slices the original bytes identically. Preserves any block containing
+    ``struct``, ``enum``, ``typedef``, or ``#``.
+    """
+    if b"{" not in code_bytes:
+        return None
+    depth = 0
+    body_start = -1
+    body_pp_depth = 0
+    body_pp_ok = True
+    is_init = False
+    spans: list[tuple[int, int, bool]] = []
+    pp_stack: list[tuple[int, list[int], bool]] = []
+    for match in _STRUCT_BODY_SCAN_RE.finditer(code_bytes):
+        li = match.lastindex
+        if li is None:
+            continue
+        if li == 1:
+            kw = match.group(1)
+            if kw in (b"if", b"ifdef", b"ifndef"):
+                pp_stack.append((depth, [], False))
+            elif kw in (b"elif", b"else") and pp_stack:
+                entry_d, ends, _has_else = pp_stack[-1]
+                ends.append(depth)
+                if kw == b"else":
+                    pp_stack[-1] = (entry_d, ends, True)
+                depth = entry_d
+                if len(pp_stack) <= body_pp_depth:
+                    body_pp_ok = False
+            elif kw == b"endif" and pp_stack:
+                entry_d, ends, has_else = pp_stack.pop()
+                ends.append(depth)
+                if not has_else:
+                    ends.append(entry_d)
+                if len(set(ends)) != 1 or len(pp_stack) < body_pp_depth:
+                    body_pp_ok = False
+                depth = ends[0]
+            continue
+        if match.group(2) == b"{":
+            if depth == 0:
+                idx = match.start() - 1
+                while idx >= 0 and code_bytes[idx] in b" \t\r\n":
+                    idx -= 1
+                if idx >= 0 and code_bytes[idx] == ord(")"):
+                    body_start = match.end()
+                    body_pp_depth = len(pp_stack)
+                    body_pp_ok = True
+                    is_init = False
+                elif idx >= 0 and code_bytes[idx] == ord("="):
+                    body_start = match.end()
+                    body_pp_depth = len(pp_stack)
+                    body_pp_ok = True
+                    is_init = True
+                else:
+                    body_start = -1
+            depth += 1
+        else:
+            if depth <= 0:
+                return None
+            depth -= 1
+            if depth == 0 and body_start >= 0:
+                end = match.start()
+                if not body_pp_ok or len(pp_stack) != body_pp_depth:
+                    body_start = -1
+                    continue
+                length = end - body_start
+                if is_init:
+                    if (
+                        length > 32
+                        and code_bytes.find(b",", body_start, end) >= 0
+                        and code_bytes.find(b"struct", body_start, end) < 0
+                        and code_bytes.find(b"enum", body_start, end) < 0
+                        and code_bytes.find(b"typedef", body_start, end) < 0
+                    ):
+                        spans.append((body_start, end, True))
+                elif (
+                    length > 8
+                    and code_bytes.find(b"#", body_start, end) < 0
+                    and code_bytes.find(b"struct", body_start, end) < 0
+                    and code_bytes.find(b"enum", body_start, end) < 0
+                    and code_bytes.find(b"typedef", body_start, end) < 0
+                ):
+                    spans.append((body_start, end, False))
+                body_start = -1
+    if depth != 0 or not spans:
+        return None
+    buf = bytearray(code_bytes)
+    for start, end, is_i in spans:
+        if is_i:
+            buf[start] = ord("1")
+            buf[start + 1 : end] = b" " * (end - start - 1)
+        else:
+            buf[start:end] = b" " * (end - start)
+    return bytes(buf)
+
+
 def _iter_definition_nodes(
     filepath: Path, *, strict: bool = False
 ) -> Iterator[tuple[frozenset[str], str, Any, bytes]]:
@@ -51,8 +159,11 @@ def _iter_definition_nodes(
     if b"typedef" not in code_bytes and b"struct" not in code_bytes and b"enum" not in code_bytes:
         return
 
-    encoding = detect_source_encoding(code_bytes)
-    tree, _ = parse_c_source(code_bytes)
+    encoding = "utf-8" if code_bytes.isascii() else detect_source_encoding(code_bytes)
+    blanked = _blank_bodies_bytes_inplace(code_bytes) if len(code_bytes) > 512 else None
+    tree, _ = parse_c_source(blanked if blanked is not None else code_bytes)
+    if blanked is not None and tree.root_node.has_error:
+        tree, _ = parse_c_source(code_bytes)
     nodes = _sorted_type_def_nodes(tree.root_node)
 
     prev_end = -1
