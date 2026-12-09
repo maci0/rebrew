@@ -554,17 +554,26 @@ def load_data(
                     source_vas.add(va)
 
         if unindexed:
-            from rebrew.config import address_comments_for_file
-            from rebrew.metadata.anchors import parse_address_anchors
-
+            custom_syntax = bool(getattr(cfg, "address_comments", None))
+            anchor_bytes_re = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX][0-9a-fA-F]+")
             anchored_unindexed: list[Path] = []
             for cfile in unindexed:
                 try:
                     raw = cfile.read_bytes()
                 except OSError:
                     continue
-                if b"ADDRESS:" not in raw:
-                    continue
+                if not custom_syntax:
+                    if b"ADDRESS:" not in raw:
+                        continue
+                    if target_key and not any(
+                        (mod_s := m.group(1).decode("utf-8", errors="replace")) == module_name
+                        or _mod_key(mod_s) == target_key
+                        for m in anchor_bytes_re.finditer(raw)
+                    ):
+                        continue
+                from rebrew.config import address_comments_for_file
+                from rebrew.metadata.anchors import parse_address_anchors
+
                 try:
                     anchors = parse_address_anchors(
                         raw.decode("utf-8", errors="replace"),

@@ -340,9 +340,8 @@ def _collect_str(
             # A source absent from rebrew-functions.toml can carry a code binding
             # only via an explicit non-DATA ADDRESS anchor for this target; skip
             # files without one so we do not load rebrew-data.toml or parse them.
-            from rebrew.config import address_comments_for_file
-            from rebrew.metadata.anchors import parse_address_anchors
-
+            custom_syntax = bool(getattr(cfg, "address_comments", None))
+            anchor_bytes_re = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX][0-9a-fA-F]+")
             anchored_unindexed: list[Path] = []
             unindexed_info: dict[Path, tuple[str, str, str]] = {}
             for src, src_str, parent_str, res_src_str in unindexed:
@@ -350,8 +349,19 @@ def _collect_str(
                     raw = src.read_bytes()
                 except OSError:
                     continue
-                if b"ADDRESS:" not in raw:
-                    continue
+                if not custom_syntax:
+                    if b"ADDRESS:" not in raw:
+                        continue
+                    if not any(
+                        (mod_s := m.group(1).decode("utf-8", errors="replace"))
+                        == target_module_name
+                        or preset_module_key(mod_s) == target_key
+                        for m in anchor_bytes_re.finditer(raw)
+                    ):
+                        continue
+                from rebrew.config import address_comments_for_file
+                from rebrew.metadata.anchors import parse_address_anchors
+
                 try:
                     anchors = parse_address_anchors(
                         raw.decode("utf-8", errors="replace"),

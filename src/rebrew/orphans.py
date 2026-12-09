@@ -167,26 +167,16 @@ def find_orphans(
     *scanned* is a :func:`rebrew.source.discovery.scan_files` result for
     ``cfg.reversed_dir``; the walk runs only when a caller has none.
     """
-    from rebrew.catalog import scan_reversed_dir
+    import os
+    import unicodedata
+
     from rebrew.catalog.loaders import load_function_structure
-    from rebrew.metadata.anchors import parse_address_anchors
     from rebrew.metadata.bindings import FUNCTION_KINDS
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
-    from rebrew.source.discovery import iter_sources
-    from rebrew.utils import read_source_text
+    from rebrew.source.discovery import iter_library_headers, iter_sources
+    from rebrew.utils import posix_child, read_source_text, resolved_path
 
-    live: set[tuple[str, int]] = set()
-    data_live: set[tuple[str, int]] = set()
-    for entry in scan_reversed_dir(
-        cfg.reversed_dir, cfg=cfg, inventory_only=True, scanned=scanned, similarity=False
-    ):
-        module = getattr(entry, "module", "") or ""
-        va = getattr(entry, "va", None)
-        if module and va is not None:
-            live.add((module, int(va)))
-            if getattr(entry, "kind", "") not in FUNCTION_KINDS:
-                data_live.add((module, int(va)))
     # known_vas is the safety net that keeps unreversed-but-real functions
     # from looking like orphans.  An unreadable inventory must fail closed:
     # treating it as empty would make every metadata-only block look prunable
@@ -210,34 +200,191 @@ def find_orphans(
         except TypeError, ValueError:
             continue
     known_vas |= export_vas
-    for path in iter_sources(cfg.reversed_dir, cfg, scanned=scanned):
-        text, _encoding = read_source_text(path)
-        syntax = address_comments_for_file(path, project_root=cfg.root)
-        data_live.update(
-            (anchor.module, anchor.va)
-            for anchor in parse_address_anchors(text, syntax=syntax)
-            if anchor.kind == "DATA"
-        )
+
     target_module_name = target_module(cfg)
     target_key = preset_module_key(target_module_name) if target_module_name else None
-    fn_orphans = [
-        (module, va, "rebrew-functions.toml")
-        for (module, va) in sorted(load_metadata(cfg.metadata_dir, deepcopy=False, slim=True))
-        if (target_key is None or preset_module_key(module) == target_key)
-        and (module, va) not in live
-        and va not in known_vas
-    ]
+    mod_keys: dict[str, str] = {}
+
+    def _matches_target(module: str) -> bool:
+        if target_key is None:
+            return True
+        if module == target_module_name:
+            return True
+        mkey = mod_keys.get(module)
+        if mkey is None:
+            mkey = preset_module_key(module)
+            mod_keys[module] = mkey
+        return mkey == target_key
+
+    fn_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
-    data_orphans = [
-        (module, va, "rebrew-data.toml")
-        for (module, va) in sorted(data_entries)
-        if (target_key is None or preset_module_key(module) == target_key)
-        and (module, va) not in data_live
+
+    fn_candidates = {
+        (module, va)
+        for (module, va) in fn_entries
+        if _matches_target(module) and va not in known_vas
+    }
+    data_candidates = {
+        (module, va)
+        for (module, va), row in data_entries.items()
+        if _matches_target(module)
         and va not in export_vas
         # Import slots (.idata/.edata) never have a source binding by design:
         # they are inventory, not annotations.  Pruning them would delete the
         # import inventory `rebrew data list` maintains.
-        and str(data_entries[(module, va)].get("section") or "") not in (".idata", ".edata")
+        and str(row.get("section") or "") not in (".idata", ".edata")
+    }
+    if not fn_candidates and not data_candidates:
+        return [], []
+
+    metadata_root_str = os.fspath(resolved_path(cfg.metadata_dir))
+    project_root = getattr(cfg, "root", None)
+    project_root_str = (
+        os.fspath(resolved_path(project_root)) if project_root is not None else metadata_root_str
+    )
+    same_roots = project_root_str == metadata_root_str
+    sep = os.sep
+    dir_cache: dict[str, str] = {}
+    meta_rel_cache: dict[str, str] = {}
+    proj_rel_cache: dict[str, str] = {}
+
+    def _rel_nfc(path_str: str, base_str: str) -> str:
+        child = posix_child(path_str, base_str)
+        rel = (
+            (child or ".")
+            if child is not None
+            else os.path.relpath(path_str, base_str).replace(sep, "/")
+        )
+        return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
+
+    def _dir_rel(res_parent: str, root_str: str, cache: dict[str, str]) -> str:
+        cached = cache.get(res_parent)
+        if cached is not None:
+            return cached
+        rel = _rel_nfc(res_parent, root_str)
+        prefix = "" if rel == "." else f"{rel}/"
+        cache[res_parent] = prefix
+        return prefix
+
+    def _path_rels(path: Path) -> tuple[str, str]:
+        p_str = os.fspath(path)
+        parent_str, _, fname = p_str.rpartition(sep)
+        res_parent = dir_cache.get(parent_str)
+        if res_parent is None:
+            res_parent = os.fspath(resolved_path(Path(parent_str))) if parent_str else ""
+            dir_cache[parent_str] = res_parent
+        fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
+        meta_rel = _dir_rel(res_parent, metadata_root_str, meta_rel_cache) + fname_nfc
+        if same_roots:
+            return meta_rel, meta_rel
+        proj_rel = _dir_rel(res_parent, project_root_str, proj_rel_cache) + fname_nfc
+        return meta_rel, proj_rel
+
+    def _norm_stored(raw: Any) -> str:
+        if not raw or type(raw) is not str:
+            return ""
+        norm = raw if "\\" not in raw else raw.replace("\\", "/")
+        return norm if norm.isascii() else unicodedata.normalize("NFC", norm)
+
+    sources = list(iter_sources(cfg.reversed_dir, cfg, scanned=scanned))
+    src_meta_rels: set[str] = set()
+    src_proj_rels: set[str] = set()
+    for p in sources:
+        mrel, prel = _path_rels(p)
+        src_meta_rels.add(mrel)
+        src_proj_rels.add(prel)
+
+    lib_meta_rels: set[str] = set()
+    lib_proj_rels: set[str] = set()
+    if fn_candidates:
+        for h in iter_library_headers(cfg.reversed_dir, cfg, scanned=scanned):
+            mrel, prel = _path_rels(h)
+            lib_meta_rels.add(mrel)
+            lib_proj_rels.add(prel)
+
+    live: set[tuple[str, int]] = set()
+    data_live: set[tuple[str, int]] = set()
+
+    for key in fn_candidates:
+        row = fn_entries[key]
+        stored = _norm_stored(row.get("file"))
+        if not stored:
+            continue
+        is_lib = row.get("kind") == "LIBRARY"
+        if is_lib:
+            if stored in src_proj_rels or stored in lib_proj_rels or stored in lib_meta_rels:
+                live.add(key)
+        elif stored in src_meta_rels:
+            live.add(key)
+
+    for key in data_candidates:
+        fn_row = fn_entries.get(key)
+        if fn_row is not None and fn_row.get("kind", "") not in FUNCTION_KINDS:
+            stored = _norm_stored(fn_row.get("file"))
+            if stored and stored in src_meta_rels:
+                data_live.add(key)
+                continue
+        d_row = data_entries[key]
+        d_stored = _norm_stored(d_row.get("file"))
+        if d_stored and d_stored in src_meta_rels:
+            data_live.add(key)
+
+    fn_remaining = fn_candidates - live
+    if fn_remaining:
+        from rebrew.function_providers import compiled_source_annotations
+
+        for entry in compiled_source_annotations(cfg, metadata=fn_entries, include_evidence=False):
+            key = (getattr(entry, "module", "") or "", int(entry.va))
+            if key in fn_remaining:
+                live.add(key)
+        fn_remaining = fn_candidates - live
+
+    data_remaining = data_candidates - data_live
+    any_remaining = fn_remaining | data_remaining
+    if any_remaining:
+        import re
+
+        from rebrew.metadata.anchors import parse_address_anchors
+
+        anchor_bytes_re = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX]([0-9a-fA-F]+)")
+        custom_syntax = bool(getattr(cfg, "address_comments", None))
+        remaining_by_va: dict[int, set[str]] = {}
+        for mod, va in any_remaining:
+            remaining_by_va.setdefault(va, set()).add(mod)
+
+        for path in sources:
+            if not custom_syntax:
+                try:
+                    raw = path.read_bytes()
+                except OSError:
+                    continue
+                if b"ADDRESS:" not in raw:
+                    continue
+                hit = False
+                for match in anchor_bytes_re.finditer(raw):
+                    va_val = int(match.group(2), 16)
+                    mods = remaining_by_va.get(va_val)
+                    if mods is not None:
+                        mod_str = match.group(1).decode("utf-8", errors="replace")
+                        if mod_str in mods:
+                            hit = True
+                            break
+                if not hit:
+                    continue
+            text, _encoding = read_source_text(path)
+            syntax = address_comments_for_file(path, project_root=cfg.root)
+            for anchor in parse_address_anchors(text, syntax=syntax):
+                key = (anchor.module, anchor.va)
+                if key in fn_remaining:
+                    live.add(key)
+                if anchor.kind == "DATA" and key in data_remaining:
+                    data_live.add(key)
+
+    fn_orphans = [
+        (module, va, "rebrew-functions.toml") for (module, va) in sorted(fn_candidates - live)
+    ]
+    data_orphans = [
+        (module, va, "rebrew-data.toml") for (module, va) in sorted(data_candidates - data_live)
     ]
     return fn_orphans, data_orphans
 
