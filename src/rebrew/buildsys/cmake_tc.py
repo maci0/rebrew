@@ -101,6 +101,9 @@ class ToolMode(StrEnum):
 
 
 _TOOL_EXES = {"cl": "CL.EXE", "link": "LINK.EXE", "lib": "LIB.EXE"}
+#: Borland C++ 5.0 compiles with BCC32 and links with TLINK32; archives
+#: (TLIB) are not bridged.
+_BORLAND_TOOL_EXES = {"cl": "BCC32.EXE", "link": "TLINK32.EXE"}
 
 #: CMake's if(MSVC_VERSION) needs a version string; per-toolchain, derived
 #: from the detection tables (linker era + Rich-header compiler build) so
@@ -504,6 +507,71 @@ def _rewrite_response_files(
     return [copy_arg(arg) for arg in args]
 
 
+def _borland_args(spec: ToolchainSpec, mode: str, args: list[str], directory: Path) -> list[str]:
+    """BCC32 or TLINK32 arguments with host paths in Wine form.
+
+    The image's TLINK32.CFG names a ``D:\\BC5`` install, so the install's own
+    INCLUDE and LIB directories are passed explicitly. TLINK32 takes
+    ``objects, exe, map, libraries, def, resources``; CMake's flat list is
+    sorted into those fields and written as a response file, one field per
+    line with ``+`` continuing the object list.
+    """
+    assert spec.tool_root is not None  # _resolve_spec validated it
+    install = PurePosixPath(spec.tool_root).parent
+    cwd = Path.cwd()
+    if mode == "cl":
+        out = [f"-I{_to_w(str(install / 'INCLUDE'))}"]
+        for arg in args:
+            if arg.startswith("-o") and len(arg) > 2:
+                out.append("-o" + _to_w(str(cwd / arg[2:])))
+            elif arg.startswith(("-I", "-L", "-n")) and arg[2:].startswith("/"):
+                out.append(arg[:2] + _to_w(arg[2:]))
+            else:
+                out.append(_to_w(arg) if _is_host_path(arg) else arg)
+        return out
+    flags: list[str] = []
+    fields: dict[str, list[str]] = {".obj": [], ".lib": [], ".def": [], ".res": []}
+    target = ""
+    for arg in args:
+        if arg.upper().startswith("/OUT:"):
+            target = _to_w(str(cwd / arg[len("/OUT:") :]))
+            continue
+        suffix = PurePosixPath(arg).suffix.lower()
+        if suffix in fields:
+            # A bare name (c0w32.obj, import32.lib) is searched on the LIB path.
+            fields[suffix].append(_to_w(str(cwd / arg)) if "/" in arg else arg)
+        elif arg.startswith(("/L", "-L")) and arg[2:].startswith("/"):
+            flags.append(arg[:2] + _to_w(arg[2:]))
+        elif arg.startswith(("/", "-")) and not _is_host_path(arg):
+            flags.append(arg)
+        else:
+            raise ConfigError(f"unrecognized TLINK32 argument {arg!r}")
+    if not target:
+        raise ConfigError("TLINK32 needs the image as /OUT:<file>")
+    if not fields[".obj"] or len(fields[".def"]) > 1:
+        raise ConfigError("TLINK32 needs at least one object and at most one .def file")
+    head = " ".join([*flags, f"/L{_to_w(str(install / 'LIB'))}"])
+    lines = [
+        head + " " + " +\r\n".join(fields[".obj"]),
+        target,
+        target.rsplit(".", 1)[0] + ".map",
+        " ".join(fields[".lib"]),
+        " ".join(fields[".def"]),
+        " ".join(fields[".res"]),
+    ]
+    response = directory / (uuid.uuid4().hex + ".rsp")
+    response.write_text("\r\n".join(lines) + "\r\n", encoding="ascii", newline="")
+    return ["@" + _to_w(str(response))]
+
+
+def _container_args(
+    spec: ToolchainSpec, mode: str, args: list[str], directory: Path, root: Path
+) -> list[str]:
+    if spec.family == "borland":
+        return _borland_args(spec, mode, args, directory)
+    return _rewrite_args(mode, _rewrite_response_files(mode, args, directory, root=root))
+
+
 def _docker_run(
     spec: ToolchainSpec, mode: str, args: list[str], *, runtime: str | None = None
 ) -> int:
@@ -546,9 +614,7 @@ def _docker_run(
     ]
 
     with tempfile.TemporaryDirectory(prefix="rebrew-rsp-", dir=root) as rsp_dir:
-        cmd.extend(
-            _rewrite_args(mode, _rewrite_response_files(mode, args, Path(rsp_dir), root=root))
-        )
+        cmd.extend(_container_args(spec, mode, args, Path(rsp_dir), root))
         with file_lock(prefix / ".run.lock") if prefix is not None else nullcontext():
             try:
                 r = run_process_group(
@@ -573,7 +639,10 @@ def _tool_command(
     assert spec.tool_root is not None
     if fixed_clock and image_pe_runner(spec) == "wibo":
         raise ConfigError("SOURCE_DATE_EPOCH clock requires the wine runner")
-    tool = (PurePosixPath(spec.tool_root) / _TOOL_EXES[mode]).as_posix()
+    exes = _BORLAND_TOOL_EXES if spec.family == "borland" else _TOOL_EXES
+    if mode not in exes:
+        raise ConfigError(f"toolchain {spec.name!r} has no {mode} tool in the CMake bridge")
+    tool = (PurePosixPath(spec.tool_root) / exes[mode]).as_posix()
     if wine:
         return (_CLOCK, [_WINE, tool]) if fixed_clock else (_WINE, [tool])
     return "/bin/sh", ["-c", _PE_WRAPPER, "sh", tool]
@@ -598,9 +667,7 @@ def _unshare_run(
     entrypoint, command = _tool_command(spec, mode, wine, epoch is not None)
     session = ([_CLOCK] if epoch is not None else []) + [_WINESERVER, "-p"] if wine else None
     with tempfile.TemporaryDirectory(prefix="rebrew-rsp-", dir=root) as rsp_dir:
-        command.extend(
-            _rewrite_args(mode, _rewrite_response_files(mode, args, Path(rsp_dir), root=root))
-        )
+        command.extend(_container_args(spec, mode, args, Path(rsp_dir), root))
         result = run_toolchain(
             replace(spec, image_entrypoint=entrypoint),
             command,
@@ -731,6 +798,7 @@ def generate_toolchain_file(spec: ToolchainSpec, out_dir: Path) -> Path:
     """Write a profile entry point and the shared CMake driver rules."""
     version = _cmake_c_compiler_versions().get(spec.name, _CMAKE_C_COMPILER_VERSION_FALLBACK)
     name = spec.name
+    dialect = "borland" if spec.family == "borland" else "msvc"
     text = f"""# CMake toolchain file for {name} using the pinned toolchain image.
 # Generated by `rebrew build cmake-toolchain --toolchain {name}` — do not hand-edit.
 #
@@ -744,9 +812,9 @@ def generate_toolchain_file(spec: ToolchainSpec, out_dir: Path) -> Path:
 
 set(_rebrew_cmake_profile "{name}")
 set(CMAKE_C_COMPILER_VERSION "{version}" CACHE STRING "" FORCE)
-include("${{CMAKE_CURRENT_LIST_DIR}}/toolchain-rebrew-msvc.cmake")
+include("${{CMAKE_CURRENT_LIST_DIR}}/toolchain-rebrew-{dialect}.cmake")
 """
-    common = """# Generated by rebrew build cmake-toolchain.
+    prelude = """# Generated by rebrew build cmake-toolchain.
 set(CMAKE_SYSTEM_NAME Windows)
 set(CMAKE_SYSTEM_PROCESSOR x86)
 
@@ -770,7 +838,21 @@ endif()
 set(CMAKE_C_COMPILER "${_REBREW_EXECUTABLE}")
 set(CMAKE_C_COMPILER_ARG1 "build driver cl -- /REBREW_TOOLCHAIN:${_rebrew_cmake_profile}")
 set(CMAKE_LINKER "${_REBREW_EXECUTABLE}")
-set(CMAKE_AR "${_REBREW_EXECUTABLE}")
+"""
+    tail = """
+# Shipped mode is Release: an omitted CMAKE_BUILD_TYPE leaves CMake's
+# default (no optimization flags), which rebrew then compares against
+# native bytes built optimized. Default here; an explicit
+# -DCMAKE_BUILD_TYPE=... on the command line or in the project still wins.
+if(NOT DEFINED CMAKE_BUILD_TYPE OR CMAKE_BUILD_TYPE STREQUAL "")
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type")
+endif()
+
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+"""
+    msvc = """set(CMAKE_AR "${_REBREW_EXECUTABLE}")
 set(REBREW_CMAKE_AR_COMMAND "${_REBREW_EXECUTABLE}" build driver lib -- /REBREW_TOOLCHAIN:${_rebrew_cmake_profile})
 set(CMAKE_USER_MAKE_RULES_OVERRIDE_C "${CMAKE_CURRENT_LIST_DIR}/rules-rebrew-msvc.cmake")
 
@@ -788,24 +870,46 @@ set(CMAKE_SHARED_LIBRARY_SUFFIX ".dll")
 set(CMAKE_IMPORT_LIBRARY_PREFIX "")
 set(CMAKE_IMPORT_LIBRARY_SUFFIX ".lib")
 set(CMAKE_EXECUTABLE_SUFFIX ".exe")
-
-# Shipped mode is Release: an omitted CMAKE_BUILD_TYPE leaves CMake's
-# default (no optimization flags), which rebrew then compares against
-# native bytes built optimized. Default here; an explicit
-# -DCMAKE_BUILD_TYPE=... on the command line or in the project still wins.
-if(NOT DEFINED CMAKE_BUILD_TYPE OR CMAKE_BUILD_TYPE STREQUAL "")
-  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type")
-endif()
-
-set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
-set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
-set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+"""
+    # CMake's own Borland module drives the 5.5+ ilink32 command line; these
+    # rules call BCC32 and TLINK32 through the driver with no compiler ID, so
+    # CMake's identification probes are skipped explicitly.
+    borland = """set(CMAKE_USER_MAKE_RULES_OVERRIDE_C "${CMAKE_CURRENT_LIST_DIR}/rules-rebrew-borland.cmake")
+set(CMAKE_C_COMPILER_ID_RUN TRUE)
+set(CMAKE_LINKER_PUSHPOP_STATE_SUPPORTED FALSE)
+set(CMAKE_C_COMPILER_FORCED TRUE)
+set(CMAKE_C_COMPILER_WORKS TRUE CACHE BOOL "" FORCE)
+set(CMAKE_SIZEOF_VOID_P 4 CACHE STRING "" FORCE)
+set(CMAKE_C_OUTPUT_EXTENSION ".obj")
+set(CMAKE_EXECUTABLE_SUFFIX ".exe")
 """
     out_dir.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(out_dir / "toolchain-rebrew-msvc.cmake", common, encoding="utf-8")
-    atomic_write_text(
-        out_dir / "rules-rebrew-msvc.cmake",
-        """# Generated by rebrew build cmake-toolchain. Preserve CMake's MSVC rules.
+    if dialect == "borland":
+        atomic_write_text(
+            out_dir / "toolchain-rebrew-borland.cmake", prelude + borland + tail, encoding="utf-8"
+        )
+        atomic_write_text(
+            out_dir / "rules-rebrew-borland.cmake",
+            """# Generated by rebrew build cmake-toolchain. BCC32 compiles; TLINK32 links.
+set(CMAKE_C_FLAGS_INIT "")
+foreach(config DEBUG RELEASE MINSIZEREL RELWITHDEBINFO)
+  set(CMAKE_C_FLAGS_${config}_INIT "")
+endforeach()
+set(CMAKE_INCLUDE_FLAG_C "-I")
+set(CMAKE_LINK_LIBRARY_FLAG "")
+set(CMAKE_C_COMPILE_OBJECT "<CMAKE_C_COMPILER> <DEFINES> <INCLUDES> <FLAGS> -c -o<OBJECT> <SOURCE>")
+set(CMAKE_C_LINK_EXECUTABLE
+  "<CMAKE_LINKER> build driver link -- /REBREW_TOOLCHAIN:${_rebrew_cmake_profile} <LINK_FLAGS> <OBJECTS> /OUT:<TARGET> <LINK_LIBRARIES>")
+""",
+            encoding="utf-8",
+        )
+    else:
+        atomic_write_text(
+            out_dir / "toolchain-rebrew-msvc.cmake", prelude + msvc + tail, encoding="utf-8"
+        )
+        atomic_write_text(
+            out_dir / "rules-rebrew-msvc.cmake",
+            """# Generated by rebrew build cmake-toolchain. Preserve CMake's MSVC rules.
 foreach(rule CREATE_SHARED_LIBRARY CREATE_SHARED_MODULE LINK_EXECUTABLE)
   string(REPLACE "<CMAKE_LINKER>" "<CMAKE_LINKER> build driver link -- /REBREW_TOOLCHAIN:${_rebrew_cmake_profile}"
     CMAKE_C_${rule} "${CMAKE_C_${rule}}")
@@ -815,8 +919,8 @@ foreach(rule CREATE_STATIC_LIBRARY CREATE_STATIC_LIBRARY_IPO)
     CMAKE_C_${rule} "${CMAKE_C_${rule}}")
 endforeach()
 """,
-        encoding="utf-8",
-    )
+            encoding="utf-8",
+        )
     out = out_dir / f"toolchain-{name}-docker.cmake"
     atomic_write_text(out, text, encoding="utf-8")
     return out

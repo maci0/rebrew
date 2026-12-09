@@ -1427,3 +1427,29 @@ the first `rebrew` on `PATH`, refusing any resolution that is not an existing
 absolute file. After moving a uv environment, regenerate older toolchain files
 and reconfigure; generated build recipes keep their configured executable
 until then.
+
+## Borland C++ 5.0 CMake builds
+
+`rebrew build cmake-toolchain --toolchain borland-5.0` writes Borland rules:
+`rebrew build driver cl` runs `BCC32.EXE` and `rebrew build driver link` runs
+`TLINK32.EXE`, each with the image's own `INCLUDE` and `LIB` directories (the
+image's `TLINK32.CFG` names a `D:\BC5` install). The driver sorts the link
+arguments into TLINK32's `objects, exe, map, libraries, def, resources` fields
+and writes them as a response file. The map file lands beside the image.
+Archives (`TLIB`) are not bridged; `rebrew build driver lib` refuses the profile.
+Only `borland-5.0` has been built end to end.
+
+Pass the startup object and TLINK32 options as link options, and the import and
+runtime libraries as link libraries:
+
+```cmake
+add_executable(game src/a.c src/b.c)
+target_link_options(game PRIVATE /Tpe /aa /c c0w32.obj)
+target_link_libraries(game PRIVATE import32.lib cw32i.lib)
+```
+
+```sh
+rebrew build cmake-toolchain --toolchain borland-5.0 --output cmake
+cmake -G Ninja -B build -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-borland-5.0-docker.cmake
+cmake --build build   # build/game.exe and build/game.map
+```

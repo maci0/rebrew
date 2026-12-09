@@ -1145,3 +1145,150 @@ def test_a_psyq_image_that_runs_wibo_is_not_bridged_as_wine(
         cmake_tc._resolve_spec(name, json_mode=True)
     message = json.loads(capsys.readouterr().err)["error"]["message"]
     assert message.startswith(f"toolchain {name!r} runs through a wibo image")
+
+
+def _borland_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    proj = tmp_path / "proj"
+    (proj / "build").mkdir(parents=True)
+    (proj / "rebrew-project.toml").write_text("", encoding="utf-8")
+    monkeypatch.chdir(proj / "build")
+    monkeypatch.setenv("REBREW_WINEPREFIX", str(tmp_path / "prefix"))
+    (tmp_path / "prefix").mkdir()
+    (tmp_path / "prefix" / ".update-timestamp").write_text("", encoding="utf-8")
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    return proj
+
+
+def test_borland_compile_runs_bcc32_with_wine_paths(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    proj = _borland_project(tmp_path, monkeypatch)
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("rebrew.buildsys.cmake_tc.run_process_group", fake_run)
+    source = proj / "src" / "a.c"
+    args = [f"-I{proj}/src", "-DX=1", "-c", "-oCMakeFiles/t.dir/src/a.c.obj", str(source)]
+    assert _docker_run(TOOLCHAINS["borland-5.0"], "cl", args) == 0
+    (cmd,) = calls
+    tail = cmd[cmd.index("--entrypoint") + 4 :]
+    assert tail == [
+        "/opt/bcc50/BIN/BCC32.EXE",
+        r"-IZ:\opt\bcc50\INCLUDE",
+        "-I" + _to_w(f"{proj}/src"),
+        "-DX=1",
+        "-c",
+        "-o" + _to_w(f"{proj}/build/CMakeFiles/t.dir/src/a.c.obj"),
+        _to_w(str(source)),
+    ]
+
+
+def test_borland_link_writes_a_tlink32_response_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """TLINK32 reads one field per response-file line, objects joined by ``+``."""
+    proj = _borland_project(tmp_path, monkeypatch)
+    seen: list[tuple[list[str], str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
+        response = cmd[-1]
+        assert response.startswith("@Z:")
+        path = Path(response[3:].replace("\\", "/"))
+        seen.append((cmd, path.read_bytes().decode("ascii")))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("rebrew.buildsys.cmake_tc.run_process_group", fake_run)
+    args = [
+        "/Tpe",
+        "/aa",
+        "c0w32.obj",
+        "CMakeFiles/t.dir/a.c.obj",
+        "CMakeFiles/t.dir/b.c.obj",
+        "/OUT:game.exe",
+        "import32.lib",
+        "cw32i.lib",
+    ]
+    assert _docker_run(TOOLCHAINS["borland-5.0"], "link", args) == 0
+    ((cmd, text),) = seen
+    assert cmd[cmd.index("--entrypoint") + 4] == "/opt/bcc50/BIN/TLINK32.EXE"
+    build = f"{proj}/build"
+    assert text.split("\r\n") == [
+        r"/Tpe /aa /LZ:\opt\bcc50\LIB c0w32.obj +",
+        _to_w(f"{build}/CMakeFiles/t.dir/a.c.obj") + " +",
+        _to_w(f"{build}/CMakeFiles/t.dir/b.c.obj"),
+        _to_w(f"{build}/game.exe"),
+        _to_w(f"{build}/game.map"),
+        "import32.lib cw32i.lib",
+        "",
+        "",
+        "",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mode", "args", "message"),
+    [
+        ("lib", ["/OUT:x.lib", "a.obj"], "no lib tool"),
+        ("link", ["a.obj"], "/OUT:"),
+        ("link", ["a.obj", "/OUT:x.exe", "stray"], "unrecognized TLINK32 argument"),
+    ],
+)
+def test_borland_driver_refuses_what_it_cannot_bridge(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str, args: list[str], message: str
+) -> None:
+    from rebrew.errors import ConfigError
+
+    _borland_project(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "rebrew.buildsys.cmake_tc.run_process_group",
+        lambda *a, **k: pytest.fail("no container may start"),
+    )
+    with pytest.raises(ConfigError, match=message):
+        _docker_run(TOOLCHAINS["borland-5.0"], mode, args)
+
+
+def test_borland_toolchain_drives_compile_and_link(tmp_path: Path) -> None:
+    """A real CMake configure and build runs each rule through the driver."""
+    cmake = shutil.which("cmake")
+    if cmake is None:
+        pytest.skip("cmake not installed")
+    generate_toolchain_file(TOOLCHAINS["borland-5.0"], tmp_path / "cmake")
+    log = tmp_path / "driver.log"
+    stub = tmp_path / "rebrew"
+    # Records each driver call and creates the object or image it names.
+    stub.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> "{log}"\n'
+        'for a; do case $a in -o*) : > "${a#-o}";; /OUT:*) : > "${a#/OUT:}";; esac; done\n',
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
+    (src / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.20)\nproject(t C)\n"
+        "add_executable(game a.c)\n"
+        "target_link_options(game PRIVATE /Tpe c0w32.obj)\n"
+        "target_link_libraries(game PRIVATE import32.lib cw32i.lib)\n",
+        encoding="utf-8",
+    )
+    env = {**os.environ, "REBREW_EXECUTABLE": str(stub)}
+    build = tmp_path / "build"
+    toolchain = tmp_path / "cmake" / "toolchain-borland-5.0-docker.cmake"
+    for command in (
+        [cmake, "-S", str(src), "-B", str(build), f"-DCMAKE_TOOLCHAIN_FILE={toolchain}"],
+        [cmake, "--build", str(build)],
+    ):
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+    compile_line, link_line = log.read_text(encoding="utf-8").splitlines()
+    assert compile_line.startswith("build driver cl -- /REBREW_TOOLCHAIN:borland-5.0 ")
+    assert " -c -o" in compile_line and compile_line.endswith(f"{src}/a.c")
+    assert link_line.startswith("build driver link -- /REBREW_TOOLCHAIN:borland-5.0 ")
+    words = link_line.split()
+    assert words.index("c0w32.obj") < words.index("/OUT:game.exe")
+    assert words[-2:] == ["import32.lib", "cw32i.lib"]
