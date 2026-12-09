@@ -466,6 +466,8 @@ class TestUpload:
             {"claim_token": "tok"},
             {"slug": "abc/../x", "claim_token": "tok"},
             {"slug": "abc", "claim_token": "tok&next=https://evil"},
+            {"slug": "abc", "claim_token": "tok/../x#frag"},
+            {"slug": "a.b", "claim_token": "tok"},
             {"slug": "[link=https://evil]abc", "claim_token": "tok"},
             {"slug": "abc", "claim_token": 123},
         ],
@@ -840,6 +842,37 @@ class TestCli:
         assert r.exit_code == 0
         api = os.environ["REBREW_DECOMPME_API"]
         assert f"{api}/scratch/abc/claim?token=tok" in r.output
+
+    def test_upload_accepts_the_claim_token_decomp_me_issues(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """decomp.me signs ``{"slug": ...}`` with itsdangerous' URLSafeSerializer: payload,
+        ``.``, signature.  The rerun reads the same token back from the upload ledger."""
+        cfg, src = self._patch(tmp_path, monkeypatch)
+        import base64
+
+        payload = base64.urlsafe_b64encode(b'{"slug":"AbCd1"}').rstrip(b"=").decode()
+        signature = base64.urlsafe_b64encode(bytes(range(20))).rstrip(b"=").decode()
+        token = f"{payload}.{signature}"
+        posts: list[str] = []
+
+        def fake_post(url: str, **kw: object) -> SimpleNamespace:
+            posts.append(url)
+            return SimpleNamespace(
+                status_code=201,
+                json=lambda: {"slug": "AbCd1", "claim_token": token},
+                close=lambda: None,
+            )
+
+        monkeypatch.setattr("httpx.post", fake_post)
+        for _ in range(2):
+            r = runner.invoke(decompme.app, ["--publish", "--json", str(src)])
+            assert r.exit_code == 0, r.output
+            reply = cli_payload(r)
+            assert reply["claim_token"] == token
+            assert reply["url"].endswith(f"/scratch/AbCd1/claim?token={token}")
+        assert len(posts) == 1
+        assert reply["reused"] is True
 
     def test_upload_requires_publish_consent(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

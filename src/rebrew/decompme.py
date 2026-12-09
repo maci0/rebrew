@@ -126,9 +126,13 @@ def resolve_api(flag_value: str | None) -> str:
     return api
 
 
-#: Server-issued ``slug`` / ``claim_token`` shape.  Both are spliced into the
-#: claim URL and printed through Rich, so anything else is refused.
+#: Server-issued ``slug`` / ``claim_token`` shapes.  Both are spliced into the
+#: claim URL and printed through Rich, so anything else is refused.  The slug is
+#: a path segment, so no ``.``; the token is the query value decomp.me signs with
+#: itsdangerous' URLSafeSerializer (base64url payload, ``.``, base64url signature).
 _SCRATCH_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_CLAIM_TOKEN_RE = re.compile(r"[A-Za-z0-9_.-]{1,512}")
+_REPLY_ID_RES = {"slug": _SCRATCH_ID_RE, "claim_token": _CLAIM_TOKEN_RE}
 
 #: rebrew profile → decomp.me compiler id (closest match).  decomp.me's
 #: registry mirrors the MSVC line; anything else (mingw-16.2.0, console
@@ -459,9 +463,9 @@ def _post_scratch(
         raise DecompmeError(
             f"decomp.me returned {type(data).__name__}, expected an object", kind="protocol"
         )
-    for key in ("slug", "claim_token"):
+    for key, pattern in _REPLY_ID_RES.items():
         value = data.get(key)
-        if not isinstance(value, str) or not _SCRATCH_ID_RE.fullmatch(value):
+        if not isinstance(value, str) or not pattern.fullmatch(value):
             raise DecompmeError(
                 f"decomp.me returned an invalid {key}: {value!r:.80}", kind="protocol"
             )
@@ -490,7 +494,7 @@ def upload_scratch(
     :class:`RuntimeError`) on a malformed *payload* or a negative *retries*
     (``kind="validation"``), transport failure, a non-2xx response
     (the body is included; decomp.me validation errors explain the reason),
-    or a reply whose ``slug`` / ``claim_token`` are not URL-safe tokens.
+    or a reply whose ``slug`` / ``claim_token`` do not have decomp.me's shapes.
 
     *client*, when given, must provide a ``.post(...)`` method.
 
@@ -682,9 +686,7 @@ def read_uploads(root: Path) -> dict[str, dict[str, str]]:
             continue
         # Same filter the network path applies: a tampered ledger must not put
         # arbitrary text into the printed claim URL.
-        if not _SCRATCH_ID_RE.fullmatch(str(entry["slug"])) or not _SCRATCH_ID_RE.fullmatch(
-            str(entry["claim_token"])
-        ):
+        if not all(pattern.fullmatch(str(entry[key])) for key, pattern in _REPLY_ID_RES.items()):
             continue
         entries[digest] = {k: str(v) for k, v in entry.items()}
     return entries
