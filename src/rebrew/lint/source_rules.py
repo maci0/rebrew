@@ -1515,7 +1515,14 @@ def lint_file(
         seen_va_defines = {}
 
     try:
-        text, _ = read_source_text(filepath)
+        _raw_bytes = filepath.read_bytes()
+        if not _raw_bytes.startswith(b"\xef\xbb\xbf"):
+            try:
+                text = _raw_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                text, _ = read_source_text(filepath)
+        else:
+            text, _ = read_source_text(filepath)
     except OSError as e:
         result.error(0, "E000", f"Cannot read file: {e}")
         return result
@@ -1758,7 +1765,11 @@ def lint_file(
             if _row_status:
                 _file_statuses.add(_row_status)
 
+    from rebrew.workspace.status import KNOWN_STATUSES as _KNOWN_STATUSES
+
     _min_va = min_valid_va_for(cfg) if cfg else MIN_VALID_VA
+    _lib_mods = (getattr(cfg, "library_modules", None) if cfg is not None else None) or ()
+    _has_cfg_cflags = bool(getattr(cfg, "cflags", "") if cfg is not None else "")
     for found_keys, flags in all_headers:
         result.binding_line = int(found_keys.get("_LINE", "1"))
 
@@ -1799,52 +1810,64 @@ def lint_file(
         else:
             result.context_prefix = ""
 
-        if not check_format_errors(result, flags):
+        if not flags["has_new"]:
+            check_format_errors(result, flags)
             continue
 
-        if flags["has_new"]:
-            kind = found_keys.get("KIND", "")
+        kind = found_keys.get("KIND", "")
+        if kind != "FUNCTION":
             check_E001_kind(result, kind)
 
+        if _va_int is not None and _min_va <= _va_int <= 0xFFFFFFFF:
+            va_int: int | None = _va_int
+        else:
             va_int = check_E002_va(result, va_str, min_va=_min_va)
 
-            # EVERY block of a multi-function file, keyed on (module, va) so
-            # a multi-module file whose blocks share a VA is not flagged.
-            # DATA/GLOBAL also pass the binding kind + body so the check can
-            # tell a second definition (real collision) from an extern/bare
-            # claim beside the single definition (progressive ownership).
-            if deferred is not None:
-                deferred["e013"].append(
-                    (va_int, va_str, mod, kind, result.binding_line, result.context_prefix)
-                )
-            else:
-                check_E013_duplicate_va(
-                    result,
-                    va_int,
-                    va_str,
-                    filepath,
-                    seen_vas,
-                    module=mod,
-                    kind=kind,
-                    lines=lines,
-                    binding_line=result.binding_line,
-                    seen_va_defines=seen_va_defines,
-                )
+        # EVERY block of a multi-function file, keyed on (module, va) so
+        # a multi-module file whose blocks share a VA is not flagged.
+        # DATA/GLOBAL also pass the binding kind + body so the check can
+        # tell a second definition (real collision) from an extern/bare
+        # claim beside the single definition (progressive ownership).
+        if deferred is not None:
+            deferred["e013"].append(
+                (va_int, va_str, mod, kind, result.binding_line, result.context_prefix)
+            )
+        else:
+            check_E013_duplicate_va(
+                result,
+                va_int,
+                va_str,
+                filepath,
+                seen_vas,
+                module=mod,
+                kind=kind,
+                lines=lines,
+                binding_line=result.binding_line,
+                seen_va_defines=seen_va_defines,
+            )
 
-            if kind in ("FUNCTION", "STUB") and va_int is not None:
-                check_W028_stale_annotation(
-                    result,
-                    va_int,
-                    mod,
-                    cfg,
-                    function_index,
-                    # The status is the store's (overlaid above), so an
-                    # EXACT/RELOC row suppresses W028 for a stale annotation.
-                    status=canonical_status(str(found_keys.get("STATUS", ""))),
-                    metadata=_metadata_entries,
-                )
+        raw_status = found_keys.get("STATUS", "")
+        status = (
+            raw_status
+            if raw_status in _KNOWN_STATUSES
+            else (canonical_status(raw_status) if raw_status else "")
+        )
 
-            if kind not in DATA_KINDS:
+        if kind in ("FUNCTION", "STUB") and va_int is not None:
+            check_W028_stale_annotation(
+                result,
+                va_int,
+                mod,
+                cfg,
+                function_index,
+                # The status is the store's (overlaid above), so an
+                # EXACT/RELOC row suppresses W028 for a stale annotation.
+                status=status,
+                metadata=_metadata_entries,
+            )
+
+        if kind not in DATA_KINDS:
+            if not _has_cfg_cflags:
                 # A stacked shared-source block for ANOTHER target answers to
                 # its own target's defaults, not this one's: flagging it for
                 # missing CFLAGS here is misattribution (ADR-010).
@@ -1861,47 +1884,48 @@ def lint_file(
                     and _mod_key in _known_folded
                 ):
                     check_W018_cflags(result, found_keys, cfg)
-            # For DATA/GLOBAL: overlay data metadata fields (size, section, note).
-            # SIZE follows the same store-wins rule as SECTION and NOTE.
-            elif va_int is not None and mod:
-                _ds_override = _data_metadata_entries.get((mod, va_int), {})
-                # A data symbol's SIZE lives in rebrew-data.toml, so read it
-                # from that store rather than the function store.  A DATA/GLOBAL
-                # block resolved from the function store would report a size it
-                # never read.
-                if "size" in _ds_override:
-                    _metadata_size = str(_ds_override["size"]).strip() or None
-                for _ds_key, _ds_found_key in _DS_TO_FOUND:
-                    if _ds_key not in _ds_override:
-                        continue
-                    store_val = _ds_override[_ds_key]
-                    found_keys[_ds_found_key] = (
-                        store_val if type(store_val) is str else str(store_val)
-                    )
+        # For DATA/GLOBAL: overlay data metadata fields (size, section, note).
+        # SIZE follows the same store-wins rule as SECTION and NOTE.
+        elif va_int is not None and mod:
+            _ds_override = _data_metadata_entries.get((mod, va_int), {})
+            # A data symbol's SIZE lives in rebrew-data.toml, so read it
+            # from that store rather than the function store.  A DATA/GLOBAL
+            # block resolved from the function store would report a size it
+            # never read.
+            if "size" in _ds_override:
+                _metadata_size = str(_ds_override["size"]).strip() or None
+            for _ds_key, _ds_found_key in _DS_TO_FOUND:
+                if _ds_key not in _ds_override:
+                    continue
+                store_val = _ds_override[_ds_key]
+                found_keys[_ds_found_key] = store_val if type(store_val) is str else str(store_val)
 
-            module = found_keys.get("MODULE", "")
-            # Canonicalize so a hand-edited `status = "exact"` feeds
-            # E015/E017/MATCHED_STATUSES the same way update_source_status does.
-            status = canonical_status(found_keys.get("STATUS", ""))
+        module = found_keys.get("MODULE", "")
 
-            # Collect summary data during the lint pass (used by _print_summary).
-            if kind:
-                result.kind_counts[kind] += 1
-            if status:
-                result.status_counts[status] += 1
-                _file_statuses.add(status)
+        # Collect summary data during the lint pass (used by _print_summary).
+        if kind:
+            result.kind_counts[kind] += 1
+        if status:
+            result.status_counts[status] += 1
+            _file_statuses.add(status)
 
+        if kind != "FUNCTION" or module in _lib_mods:
             check_E015_kind_consistency(result, kind, module, status, cfg)
+        if status == "STUB" and "BLOCKER" not in found_keys:
             check_W005_blocker(result, status, found_keys)
+        if module in _lib_mods:
             check_W006_source(result, module, found_keys, cfg)
+        if kind == "STUB":
             check_E017_contradictory(result, status, kind)
+        if status and status not in _KNOWN_STATUSES:
             check_E004_status_value(result, status)
+        if _metadata_size and not (_metadata_size.isascii() and _metadata_size.isdigit()):
             check_E008_size_value(result, _metadata_size)
-            check_config_rules(
-                result, found_keys, cfg, own_key=_own_key, known_folded=_known_folded
-            )
+        check_config_rules(result, found_keys, cfg, own_key=_own_key, known_folded=_known_folded)
 
+        if va_str and not va_str.islower():
             check_W015_va_case(result, va_str)
+        if kind in DATA_KINDS:
             check_W016_section(
                 result,
                 kind,

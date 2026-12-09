@@ -782,7 +782,20 @@ def check_W031_metadata_store(
                     f"top-level {key!r} is neither {FORMAT_KEY!r} nor a MODULE.0xVA entry"
                 )
                 continue
-            identity = parse_metadata_key(key)
+            dot = key.rfind(".")
+            if (
+                dot > 0
+                and key.isascii()
+                and key[:dot].isidentifier()
+                and key.startswith("0x", dot + 1)
+                and key[dot + 3 :].isalnum()
+            ):
+                try:
+                    identity: tuple[str, int] | None = (key[:dot], int(key[dot + 1 :], 16))
+                except ValueError:
+                    identity = parse_metadata_key(key)
+            else:
+                identity = parse_metadata_key(key)
             if identity is None:
                 problems.append(f"top-level {key!r} is not a MODULE.0xVA entry")
             elif identity in identities:
