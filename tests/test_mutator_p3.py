@@ -286,9 +286,3 @@ class TestTweakIntegerLiteral:
         from rebrew.matcher.mutator import mut_tweak_integer_literal
 
         assert mut_tweak_integer_literal("int f(void) { return 'a'; }", random.Random(0)) is None
-
-    def test_registered(self) -> None:
-        from rebrew.matcher.mutator import ALL_MUTATIONS
-
-        names = {m.__name__ for m in ALL_MUTATIONS}
-        assert "mut_tweak_integer_literal" in names

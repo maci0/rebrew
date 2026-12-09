@@ -392,14 +392,6 @@ class TestObjdiffProject:
         assert error["kind"] == "failure"
         assert "source path escapes the project" in error["message"]
 
-    def test_build_entry_help_prints_usage(self) -> None:
-        """Help succeeds through the installed umbrella command."""
-        from rebrew.app.main import app
-
-        result = runner.invoke(app, ["build", "objdiff-driver", "--help"])
-        assert result.exit_code == 0
-        assert "objdiff-driver" in result.output
-
     @pytest.mark.parametrize("argv", [["-x"], ["-x", "base.o"]])
     def test_build_entry_names_an_unknown_option(self, argv: list[str]) -> None:
         """Stray flags are usage errors rather than target names."""

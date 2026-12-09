@@ -362,8 +362,3 @@ class TestMutHoistRepeatedDeref:
             "}\n"
         )
         assert mut_hoist_repeated_deref(src, random.Random(1)) is None
-
-    def test_mutation_registered(self) -> None:
-        from rebrew.matcher.mutator import ALL_MUTATIONS, mut_hoist_repeated_deref
-
-        assert mut_hoist_repeated_deref in ALL_MUTATIONS

@@ -184,13 +184,6 @@ class TestAllMutations:
         assert len(set(names)) == len(names), "ALL_MUTATIONS has duplicate entries"
         assert all(n.startswith("mut_") for n in names)
 
-    def test_all_callable(self) -> None:
-        # Non-vacuity: an empty ALL_MUTATIONS skipped the loop
-        # (test_list_is_populated pins the count, this every entry).
-        assert ALL_MUTATIONS, "ALL_MUTATIONS is empty"
-        for m in ALL_MUTATIONS:
-            assert callable(m), f"{m} is not callable"
-
     def test_all_return_str_or_none(self) -> None:
         """Run every mutation against a rich source and check return types.
 

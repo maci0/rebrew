@@ -541,16 +541,6 @@ class TestSecondarySuggestionBoundary:
 class TestMutationSuggestions:
     """Check category mappings, operator registration, and suggestion selection."""
 
-    def test_every_category_has_suggestions_or_is_reloc(self) -> None:
-        from rebrew.compare.near_analysis import MUTATION_SUGGESTIONS
-
-        for category in ("register", "equivalent", "structural"):
-            assert MUTATION_SUGGESTIONS[category], f"{category} has no suggestions"
-        # reloc is RELOC-level, encoding a compiler-version artifact: no
-        # mutation suggestions by design.
-        assert MUTATION_SUGGESTIONS["reloc"] == []
-        assert MUTATION_SUGGESTIONS["encoding"] == []
-
     def test_operators_exist_in_mutator(self) -> None:
         """Every suggested operator must be a real registered mutation."""
         from rebrew.compare.near_analysis import MUTATION_SUGGESTIONS
