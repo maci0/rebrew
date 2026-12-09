@@ -270,7 +270,7 @@ Local compiler execution is selected with `[compiler] execution_backend =
 "docker" | "podman" | "unshare" | "edera" | "sbx"` (per-target compiler
 overrides apply; `edera`/`sbx` are experimental containerd-shim backends).
 The default uses `REBREW_CONTAINER_RUNTIME`, normally Docker. `unshare` is an
-experimental opt-in for trusted 32-bit MSVC/Wine images on unprivileged Linux
+experimental opt-in for trusted 32-bit MSVC or Borland Wine images on unprivileged Linux
 x86_64; it still uses the immutable toolchain image filesystem, with no host Wine
 fallback. `rebrew verify --experimental-unshare` selects it for one run.
 See the [toolchain guide](https://github.com/maci0/rebrew/blob/main/docs/TOOLCHAIN.md#compile-backends)

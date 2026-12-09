@@ -41,7 +41,7 @@ Externals (the only allowed imports from other Rebrew packages): `compare.coff_r
 - **Execution selection stays explicit.** `cfg.execution_backend` selects Docker,
   Podman, experimental unshare, or the containerd shims `edera`/`sbx`; image admission, compile and timeout cleanup
   share that frontend. Unshare requires a pinned image ID and a supported
-  MSVC/Wine profile; never fall back after setup failure. Each invocation owns
+  MSVC or Borland Wine profile; never fall back after setup failure. Each invocation owns
   a private overlay; PID-namespace teardown kills detached Wine descendants.
   Exception: a run given a `session` under `rebrew build warm-sessions`
   (`unshare.serve_sessions`) reuses a sandbox only with runs of equal image,

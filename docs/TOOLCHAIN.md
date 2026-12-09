@@ -254,7 +254,7 @@ execution_backend = "unshare"
 
 `rebrew verify --experimental-unshare` selects it for one verification. The
 project setting also covers ordinary compiler calls from test, diff and matching.
-Supported: image-backed **32-bit MSVC/Wine** profiles on **unprivileged Linux
+Supported: image-backed **32-bit MSVC or Borland Wine** profiles on **unprivileged Linux
 x86_64**. Unsupported profiles, kernel policy, missing prerequisites and remote
 recompile conflicts fail without fallback; linked comparison inside verification
 is unsupported and fails explicitly. Ordinary CMake builds run CL, LINK and LIB
@@ -544,7 +544,7 @@ abstraction (`rebrew.compiler.toolchain`) on Godbolt's Compiler Explorer
 convention: **one container image per toolchain-version**, the compiler behind a
 wrapper inside. All 346 shipped toolchains are image-backed, each image
 supplying Wine, DOSBox, or a native Linux compiler. Docker is the default local
-backend; `execution_backend` selects Podman or, for supported 32-bit MSVC/Wine
+backend; `execution_backend` selects Podman or, for supported 32-bit MSVC or Borland Wine
 profiles, [experimental unshare](#experimental-unshare-backend). Shipped
 profiles have no host Wine/wibo/DOSBox fallback; a missing image is a hard error
 (run `rebrew toolchain build <name>` or `rebrew toolchain pull <name>`). A plugin
@@ -629,7 +629,7 @@ swaps are transactional: a failed build/pull restores the previously
 registered image under the tag.
 
 > **Headless by construction:** shipped Windows/DOS profiles use the image
-> runtime through Docker/Podman or, for supported MSVC/Wine profiles, unshare;
+> runtime through Docker/Podman or, for supported MSVC or Borland Wine profiles, unshare;
 > no desktop window or host `DISPLAY`. No shipped image-backed profile reaches
 > the host Xvfb path (`rebrew/compiler/headless.py` serves a plugin toolchain
 > registered without an `image` whose command is `wine`). Images set

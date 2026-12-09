@@ -164,9 +164,12 @@ def collect_target_sources(
             src_path = Path(src_str)
             if resolved is None:
                 resolved = Path(resolved_str)
-            raw = parse_address_anchors(
-                _read(src_path), syntax=getattr(cfg, "address_comments", None)
-            )
+            try:
+                raw = parse_address_anchors(
+                    _read(src_path), syntax=getattr(cfg, "address_comments", None)
+                )
+            except ValueError as exc:
+                raise ValueError(f"{src_path}: {exc}") from exc
             modules_named = {preset_module_key(a.module) for a in raw}
             if modules_named and target_key not in modules_named:
                 foreign.append(resolved)

@@ -1905,13 +1905,13 @@ def _run_unshare_compiler(run: _ToolchainRun) -> RunResult:
     spec = run.spec
     if not (
         spec.image
-        and spec.family == "msvc"
+        and spec.family in ("msvc", "borland")
         and spec.runtime == "wine"
         and spec.bits in (None, 32)
         and spec.image.endswith("-win32")
     ):
         raise ToolchainError(
-            "--experimental-unshare supports image-backed 32-bit MSVC/Wine profiles only",
+            "--experimental-unshare supports image-backed 32-bit MSVC or Borland Wine profiles only",
             kind="validation",
             name=spec.name,
         )

@@ -396,7 +396,7 @@ the baseline to keep the same regression reference
 ([backup and restore](METADATA.md#backup-and-restore)).
 
 `--experimental-unshare` opts one run into the experimental rootless
-MSVC/Wine backend; `[compiler] execution_backend = "unshare"` makes it the
+MSVC and Borland Wine backend; `[compiler] execution_backend = "unshare"` makes it the
 project default, and `"docker"` / `"podman"` select those frontends
 explicitly ([prerequisites and cleanup](TOOLCHAIN.md#experimental-unshare-backend)).
 
@@ -591,7 +591,7 @@ Output prefixes for unambiguous parsing:
 | `--text` | flag | `False` | Check .text function placement against metadata addresses (position-alignment gate). With an acknowledged raw link, a RELOC function placed at its VA whose linked bytes equal the reference becomes EXACT (linked EXACT) |
 | `--whole-binary` | flag | `False` | Compare built binary against the reference: sections, exports, imports, resources, headers; image-only unless --functions, --text, or a source/scope selection is given |
 | `--context` | path | none | C declarations to compile with every source (e.g. 'rebrew export context' output); each result records the context hash it was earned under |
-| `--experimental-unshare` | flag | `False` | Experimental Linux namespace runner for 32-bit MSVC/Wine; no Docker fallback |
+| `--experimental-unshare` | flag | `False` | Experimental Linux namespace runner for 32-bit MSVC or Borland Wine; no Docker fallback |
 | `--output` / `-o` | path | none | Write the JSON report to a file (explicit export; the --compare baseline lives in .rebrew/ and needs no flag) |
 | `--instructions` | flag | `False` | With --json, add to each function compiled in this run whose rebuild is not EXACT its instruction-level comparison (as rebrew test --instructions) |
 | `--root` | path | none | Project root directory (default: auto-detected from rebrew-project.toml). |
