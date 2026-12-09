@@ -180,7 +180,8 @@ def review_organization(
     # Shared headers are pinned in ``inputs[header]`` once; reuse their syntax
     # error status and static definitions across targets instead of re-parsing
     # every header 3x per target.
-    header_parse_cache: dict[Path, tuple[bool, list[tuple[str, str, int]]]] = {}
+    header_parse_cache: dict[str, tuple[bool, list[tuple[str, str, int]]]] = {}
+    paths_strs = {str(p) for p in paths}
     for cfg in cfgs:
         metadata_dir = cfg.metadata_dir
         target = target_module(cfg)
@@ -204,9 +205,10 @@ def review_organization(
                 inputs[path] = snapshot_input(path)
         header_locals: list[dict[str, Any]] = []
         for header, users in contexts.items():
-            if header in paths:
+            header_str = str(header)
+            if header_str in paths_strs:
                 continue
-            cached_header = header_parse_cache.get(header)
+            cached_header = header_parse_cache.get(header_str)
             if cached_header is None:
                 raw = inputs[header]
                 text = raw.decode(detect_source_encoding(raw))
@@ -225,7 +227,7 @@ def review_organization(
                     if owner.static
                 ]
                 cached_header = (has_error, static_defs)
-                header_parse_cache[header] = cached_header
+                header_parse_cache[header_str] = cached_header
             has_error, static_defs = cached_header
             if has_error:
                 unknown.append(

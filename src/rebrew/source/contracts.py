@@ -186,8 +186,9 @@ def contract_contexts(
     # Read the store once per closure. Otherwise read_source_bindings repeats
     # resolution and fingerprinting per source.
     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
-    bindings_by_source = dict(
-        iter_source_bindings(
+    bindings_by_source = {
+        os.fspath(path): anns
+        for path, anns in iter_source_bindings(
             sources,
             target=module_name,
             metadata_dir=metadata_dir,
@@ -196,47 +197,48 @@ def contract_contexts(
             function_entries=function_entries,
             include_evidence=False,
         )
-    )
+    }
     from rebrew.compiler.overrides import batch_override_scope
 
     # Memoize per-(parent, toolchain, cflags) -> (msvc_include_parents, includes_tuple, unknown_profile)
     # so thousands of TUs sharing one directory/flag set avoid repeated toolchain & flag parsing.
     include_cfg_cache: dict[
-        tuple[Path, str | None, str], tuple[bool, tuple[str, ...], str | None]
+        tuple[str, str | None, str], tuple[bool, tuple[str, ...], str | None]
     ] = {}
-    resolved_cache: dict[Path, Path] = {}
+    resolved_cache: dict[str, Path] = {}
     resolved_source: Path | None = None
     with batch_override_scope():
         for source in sources:
+            source_str = os.fspath(source)
             # One read serves the race guard; read_source_bytes_text also
             # publishes the source-text memo.
             if observed_contents is not None:
                 source_bytes, text, _encoding = read_source_bytes_text(source)
-                cached_source = resolved_cache.get(source)
+                cached_source = resolved_cache.get(source_str)
                 if cached_source is None:
                     cached_source = resolved_path(source)
-                    resolved_cache[source] = cached_source
+                    resolved_cache[source_str] = cached_source
                 resolved_source = cached_source
                 previous = observed_contents.setdefault(cached_source, source_bytes)
                 if previous != source_bytes:
                     raise ValueError(f"{source}: source changed while scanning includes")
             else:
                 text, _encoding = read_source_text(source)
-            annotations = bindings_by_source.get(source, [])
+            annotations = bindings_by_source.get(source_str, [])
+            parent = source.parent
+            parent_str = os.fspath(parent)
             flags = {
                 resolve_compile_overrides_cached(
-                    cfg, source.parent, a.toolchain or None, a.cflags or None, a.module
+                    cfg, parent, a.toolchain or None, a.cflags or None, a.module
                 )
                 for a in annotations
                 if a.kind in {"FUNCTION", "STUB", "LIBRARY"}
             }
             if not flags:
-                flags = {
-                    resolve_compile_overrides_cached(cfg, source.parent, None, None, module_name)
-                }
+                flags = {resolve_compile_overrides_cached(cfg, parent, None, None, module_name)}
             headers: set[Path] = set()
             for toolchain, cflags in sorted(flags, key=repr):
-                cfg_key = (source.parent, toolchain, cflags)
+                cfg_key = (parent_str, toolchain, cflags)
                 cached_inc = include_cfg_cache.get(cfg_key)
                 if cached_inc is None:
                     profile = toolchain or cfg.compiler_profile
@@ -304,17 +306,16 @@ def contract_contexts(
                             "missing": [name for name, _ in misses],
                         }
                     )
-            for path in sorted({source, *headers}):
+            for path in sorted({source, *headers}, key=os.fspath):
                 # Headers repeat across every source that includes them;
                 # resolved_path memoizes on lstat, so reuse it per path.
-                hit: Path | None = None
-                if path == source:
-                    hit = resolved_source
+                path_str = os.fspath(path)
+                hit: Path | None = resolved_source if path_str == source_str else None
                 if hit is None:
-                    hit = resolved_cache.get(path)
+                    hit = resolved_cache.get(path_str)
                 if hit is None:
                     hit = resolved_path(path)
-                    resolved_cache[path] = hit
+                    resolved_cache[path_str] = hit
                 contexts.setdefault(hit, set()).add(source)
     return contexts, unknown
 

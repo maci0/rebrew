@@ -2279,18 +2279,20 @@ def extra_durable_sources(root: Path) -> list[Path]:
             )
         )
 
+    seen_sources: set[str] = {os.fspath(p) for p in sources}
+
     def _add_coverage_tomls(directory: Path) -> None:
-        sources.extend(
-            sorted(
-                p
-                for p in directory.iterdir()
-                if p.is_file()
+        for p in sorted(directory.iterdir(), key=os.fspath):
+            p_str = os.fspath(p)
+            if (
+                p_str not in seen_sources
+                and p.is_file()
                 and p.name.casefold().startswith("coverage-")
                 and p.suffix.casefold() == ".toml"
                 and _kept(p)
-                and p not in sources
-            )
-        )
+            ):
+                seen_sources.add(p_str)
+                sources.append(p)
 
     snapshots = root / _SNAPSHOTS_DIR_REL
     if snapshots.is_dir():
@@ -2325,8 +2327,12 @@ def extra_durable_sources(root: Path) -> list[Path]:
     # backend migrate replaced. The SQLite copy under .rebrew/ is carried above.
     for _directory, tree in toml_store_trees(root):
         for store_file in tree:
-            for sibling in sorted(store_file.parent.glob(store_file.name + ".before-transfer*")):
-                if sibling.is_file() and _kept(sibling) and sibling not in sources:
+            for sibling in sorted(
+                store_file.parent.glob(store_file.name + ".before-transfer*"), key=os.fspath
+            ):
+                s_str = os.fspath(sibling)
+                if s_str not in seen_sources and sibling.is_file() and _kept(sibling):
+                    seen_sources.add(s_str)
                     sources.append(sibling)
             # ``preserve_corrupt`` salvage: ``<store>.corrupt`` plus
             # timestamped ``<store>.<ns>.corrupt`` from repeat corruption. The
