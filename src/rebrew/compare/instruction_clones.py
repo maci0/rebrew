@@ -166,6 +166,54 @@ class DuplicateCluster:
 # ---------------------------------------------------------------------------
 
 
+_REG32: tuple[str, ...] = ("eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi")
+_JCC_MNEMS: tuple[str, ...] = (
+    "jo",
+    "jno",
+    "jb",
+    "jae",
+    "je",
+    "jne",
+    "jbe",
+    "ja",
+    "js",
+    "jns",
+    "jp",
+    "jnp",
+    "jl",
+    "jge",
+    "jle",
+    "jg",
+)
+_GRP1_MNEMS: tuple[str, ...] = ("add", "or", "adc", "sbb", "and", "sub", "xor", "cmp")
+_MODRM_REG_RM_OPS: dict[int, tuple[str, bool]] = {
+    # opcode -> (mnemonic, reg_is_dst)
+    0x01: ("add", False),
+    0x03: ("add", True),
+    0x09: ("or", False),
+    0x0B: ("or", True),
+    0x21: ("and", False),
+    0x23: ("and", True),
+    0x29: ("sub", False),
+    0x2B: ("sub", True),
+    0x31: ("xor", False),
+    0x33: ("xor", True),
+    0x39: ("cmp", False),
+    0x3B: ("cmp", True),
+    0x85: ("test", False),
+    0x89: ("mov", False),
+    0x8B: ("mov", True),
+}
+
+
+def _fmt_cs_signed_imm8(val: int) -> str:
+    """Format a signed 8-bit immediate exactly as Capstone x86 Intel syntax does."""
+    if val >= 0:
+        return str(val) if val < 10 else f"0x{val:x}"
+    aval = -val
+    return f"-{aval}" if aval < 10 else f"-0x{aval:x}"
+
+
 @lru_cache(maxsize=4096)
 def normalize_operands(op_str: str) -> str:
     """Operand text with registers and immediates replaced by placeholders.
@@ -177,14 +225,215 @@ def normalize_operands(op_str: str) -> str:
     """
     if not op_str:
         return ""
+    if (
+        len(op_str) > 2
+        and op_str[0] == "0"
+        and op_str[1] == "x"
+        and " " not in op_str
+        and "," not in op_str
+    ):
+        tail = op_str[2:]
+        if tail.isascii() and tail.isalnum():
+            try:
+                int(tail, 16)
+                return "IMM"
+            except ValueError:
+                pass
     return _IMMEDIATE_RE.sub("IMM", normalized_operands(SimpleNamespace(op_str=op_str)))
+
+
+def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[NormalizedInsn]:
+    """Fast-path x86-32 disassembler+normalizer with single-instruction Capstone fallback."""
+    code_len = len(code)
+    out: list[NormalizedInsn] = []
+    append = out.append
+    insn_cls = NormalizedInsn
+    reg32 = _REG32
+    jcc_mnems = _JCC_MNEMS
+    grp1_mnems = _GRP1_MNEMS
+    modrm_ops = _MODRM_REG_RM_OPS
+    norm_ops = normalize_operands
+    pos = 0
+    while pos < code_len:
+        op0 = code[pos]
+        cur_va = va + pos
+        # 1-byte push/pop/inc/dec reg, nop, ret, leave
+        if 0x50 <= op0 <= 0x57:
+            append(insn_cls(cur_va, 1, f"push {reg32[op0 - 0x50]}", "push R"))
+            pos += 1
+            continue
+        if 0x58 <= op0 <= 0x5F:
+            append(insn_cls(cur_va, 1, f"pop {reg32[op0 - 0x58]}", "pop R"))
+            pos += 1
+            continue
+        if 0x40 <= op0 <= 0x47:
+            append(insn_cls(cur_va, 1, f"inc {reg32[op0 - 0x40]}", "inc R"))
+            pos += 1
+            continue
+        if 0x48 <= op0 <= 0x4F:
+            append(insn_cls(cur_va, 1, f"dec {reg32[op0 - 0x48]}", "dec R"))
+            pos += 1
+            continue
+        if op0 == 0xC3:
+            append(insn_cls(cur_va, 1, "ret", "ret"))
+            pos += 1
+            continue
+        if op0 == 0x90:
+            append(insn_cls(cur_va, 1, "nop", "nop"))
+            pos += 1
+            continue
+        if op0 == 0xC9:
+            append(insn_cls(cur_va, 1, "leave", "leave"))
+            pos += 1
+            continue
+
+        # Common ModR/M ALU + mov + test (mod == 3, mod == 0 no-SIB/no-disp32, mod == 1 no-SIB)
+        spec = modrm_ops.get(op0)
+        if spec is not None and pos + 2 <= code_len:
+            mnem, reg_is_dst = spec
+            modrm = code[pos + 1]
+            mod = modrm >> 6
+            reg_r = reg32[(modrm >> 3) & 7]
+            rm = modrm & 7
+            if mod == 3:
+                rm_r = reg32[rm]
+                if reg_is_dst:
+                    append(insn_cls(cur_va, 2, f"{mnem} {reg_r}, {rm_r}", f"{mnem} R, R"))
+                else:
+                    append(insn_cls(cur_va, 2, f"{mnem} {rm_r}, {reg_r}", f"{mnem} R, R"))
+                pos += 2
+                continue
+            if mod == 0 and rm not in (4, 5):
+                rm_r = reg32[rm]
+                if reg_is_dst:
+                    append(
+                        insn_cls(
+                            cur_va,
+                            2,
+                            f"{mnem} {reg_r}, dword ptr [{rm_r}]",
+                            f"{mnem} R, dword ptr [R]",
+                        )
+                    )
+                else:
+                    append(
+                        insn_cls(
+                            cur_va,
+                            2,
+                            f"{mnem} dword ptr [{rm_r}], {reg_r}",
+                            f"{mnem} dword ptr [R], R",
+                        )
+                    )
+                pos += 2
+                continue
+            if mod == 1 and rm != 4 and pos + 3 <= code_len:
+                rm_r = reg32[rm]
+                d8 = code[pos + 2]
+                if d8 == 0:
+                    mem_txt = f"dword ptr [{rm_r}]"
+                    mem_key = "dword ptr [R]"
+                elif d8 < 0x80:
+                    d_str = str(d8) if d8 < 10 else f"0x{d8:x}"
+                    mem_txt = f"dword ptr [{rm_r} + {d_str}]"
+                    mem_key = "dword ptr [R + IMM]"
+                else:
+                    ad = 256 - d8
+                    d_str = str(ad) if ad < 10 else f"0x{ad:x}"
+                    mem_txt = f"dword ptr [{rm_r} - {d_str}]"
+                    mem_key = "dword ptr [R - IMM]"
+                if reg_is_dst:
+                    append(
+                        insn_cls(cur_va, 3, f"{mnem} {reg_r}, {mem_txt}", f"{mnem} R, {mem_key}")
+                    )
+                else:
+                    append(
+                        insn_cls(cur_va, 3, f"{mnem} {mem_txt}, {reg_r}", f"{mnem} {mem_key}, R")
+                    )
+                pos += 3
+                continue
+
+        # 0x83 ALU reg, imm8 (mod == 3)
+        if op0 == 0x83 and pos + 3 <= code_len:
+            modrm = code[pos + 1]
+            if (modrm >> 6) == 3:
+                mnem = grp1_mnems[(modrm >> 3) & 7]
+                rm_r = reg32[modrm & 7]
+                imm = code[pos + 2]
+                if imm >= 0x80:
+                    imm -= 256
+                imm_txt = _fmt_cs_signed_imm8(imm)
+                append(insn_cls(cur_va, 3, f"{mnem} {rm_r}, {imm_txt}", f"{mnem} R, IMM"))
+                pos += 3
+                continue
+
+        # Short branches (jcc rel8, jmp rel8)
+        if pos + 2 <= code_len:
+            if 0x70 <= op0 <= 0x7F:
+                rel = code[pos + 1]
+                if rel >= 0x80:
+                    rel -= 256
+                target = (cur_va + 2 + rel) & 0xFFFFFFFF
+                t_str = str(target) if target < 10 else f"0x{target:x}"
+                jm = jcc_mnems[op0 - 0x70]
+                append(insn_cls(cur_va, 2, f"{jm} {t_str}", f"{jm} IMM"))
+                pos += 2
+                continue
+            if op0 == 0xEB:
+                rel = code[pos + 1]
+                if rel >= 0x80:
+                    rel -= 256
+                target = (cur_va + 2 + rel) & 0xFFFFFFFF
+                t_str = str(target) if target < 10 else f"0x{target:x}"
+                append(insn_cls(cur_va, 2, f"jmp {t_str}", "jmp IMM"))
+                pos += 2
+                continue
+
+        # Near call / jmp rel32
+        if pos + 5 <= code_len and op0 in (0xE8, 0xE9):
+            rel32 = int.from_bytes(code[pos + 1 : pos + 5], "little", signed=True)
+            target = (cur_va + 5 + rel32) & 0xFFFFFFFF
+            t_str = str(target) if target < 10 else f"0x{target:x}"
+            mnem = "call" if op0 == 0xE8 else "jmp"
+            append(insn_cls(cur_va, 5, f"{mnem} {t_str}", f"{mnem} IMM"))
+            pos += 5
+            continue
+
+        # Near jcc rel32
+        if op0 == 0x0F and pos + 6 <= code_len:
+            op1 = code[pos + 1]
+            if 0x80 <= op1 <= 0x8F:
+                rel32 = int.from_bytes(code[pos + 2 : pos + 6], "little", signed=True)
+                target = (cur_va + 6 + rel32) & 0xFFFFFFFF
+                t_str = str(target) if target < 10 else f"0x{target:x}"
+                jm = jcc_mnems[op1 - 0x80]
+                append(insn_cls(cur_va, 6, f"{jm} {t_str}", f"{jm} IMM"))
+                pos += 6
+                continue
+
+        decoded = next(md.disasm_lite(code[pos : pos + 15], cur_va, count=1), None)
+        if decoded is None:
+            break
+        address, size, mnemonic, op_str = decoded
+        if op_str:
+            append(
+                insn_cls(address, size, f"{mnemonic} {op_str}", f"{mnemonic} {norm_ops(op_str)}")
+            )
+        else:
+            append(insn_cls(address, size, mnemonic, mnemonic))
+        pos += size
+    return out
 
 
 def normalized_instructions(
     code: bytes, va: int, cs_arch: int | str = DEFAULT_CS_ARCH, cs_mode: int | str = DEFAULT_CS_MODE
 ) -> list[NormalizedInsn]:
     """Disassemble *code* at *va* into normalized instructions."""
-    md = capstone_handle(resolve_capstone(cs_arch), resolve_capstone(cs_mode))
+    if not code:
+        return []
+    arch = resolve_capstone(cs_arch)
+    mode = resolve_capstone(cs_mode)
+    md = capstone_handle(arch, mode)
+    if arch == resolve_capstone(DEFAULT_CS_ARCH) and mode == resolve_capstone(DEFAULT_CS_MODE):
+        return _x86_32_normalized_instructions(code, va, md)
     return [
         NormalizedInsn(
             va=address,
@@ -250,7 +499,7 @@ def find_common_runs(
 
 def _sequence_signature(instructions: list[NormalizedInsn]) -> str:
     """Digest of an instruction stream's normalization (identity key)."""
-    payload = "\n".join(insn.key for insn in instructions)
+    payload = "\n".join([insn.key for insn in instructions])
     return hashlib.sha256(payload.encode("utf-8", errors="surrogateescape")).hexdigest()[:16]
 
 
