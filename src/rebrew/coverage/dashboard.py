@@ -1896,9 +1896,7 @@ class _Handler(BaseHTTPRequestHandler):
                     ):
                         status, content_type, body = HTTPStatus.NOT_MODIFIED, "", ""
                     else:
-                        status, content_type, body = self.dashboard.handle(
-                            method, self.path, query
-                        )
+                        status, content_type, body = self.dashboard.handle(method, self.path, query)
         except CoverageTomlError as exc:
             # Empty or unreadable source: 500 database_error (unreadable targets
             # may be skipped). Details stay in the local log, not host paths to LAN.

@@ -243,9 +243,7 @@ class TestInputFingerprint:
         other.write_text("unit Unit2; interface procedure P; implementation end.")
         assert entry_headers_fp(cast("ProjectConfig", cfg), unit, "") != before
 
-    def test_a_function_overridden_to_delphi_fingerprints_its_program(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_function_overridden_to_delphi_fingerprints_its_program(self, tmp_path: Path) -> None:
         cfg, unit = _project(tmp_path, _ne())
         cfg.compiler_profile = "msvc-1.52"
         other = unit.parent / "UNIT2.PAS"

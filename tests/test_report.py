@@ -617,14 +617,10 @@ class TestLibraryHeaderRows:
 
         header = unicodedata.normalize("NFD", "library_café.h")
         cfg = _write_library_header_project(tmp_path, header)
-        assert [path.name for path in cfg.reversed_dir.iterdir() if path.suffix == ".h"] == [
-            header
-        ]
+        assert [path.name for path in cfg.reversed_dir.iterdir() if path.suffix == ".h"] == [header]
         entries = load_metadata(tmp_path, deepcopy=False)
         assert any(row["va"] == 0x2000 for row in _collect_functions(cfg))
-        nodes, _edges, _dispatch = build_graph(
-            cfg.reversed_dir, cfg=cfg, function_entries=entries
-        )
+        nodes, _edges, _dispatch = build_graph(cfg.reversed_dir, cfg=cfg, function_entries=entries)
         assert "va:0x00002000" in nodes
         # The cards count a library row apart from the functions (total_functions leaves it out).
         assert collect_status(cfg).library_identified == 1
