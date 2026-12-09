@@ -3165,7 +3165,9 @@ class TestVendorRetryAfterPartialFailure:
         """A concurrent vendor run waits, then sees the finished tree.
 
         Without the install lock the second run wipes the first's partial
-        tree mid-extract and both extract into one host dir.
+        tree mid-extract and both extract into one host dir. The first run is
+        released only once the second has reached a lock (or, lockless, the
+        extract), so the single-extract check cannot pass by timing.
         """
         import hashlib
         import io
@@ -3190,8 +3192,14 @@ class TestVendorRetryAfterPartialFailure:
 
         extracting = threading.Event()
         release = threading.Event()
+        # Set once the second run reaches a lock or, with no lock, the extract.
+        second_arrived = threading.Event()
+        extracts: list[Path] = []
 
         def slow_extract(archive_path: Path, dest: Path, **_k: object) -> None:
+            extracts.append(dest)
+            if extracting.is_set():
+                second_arrived.set()
             extracting.set()
             assert release.wait(timeout=30)
             safe_extract_tar(archive_path, dest)
@@ -3218,6 +3226,27 @@ class TestVendorRetryAfterPartialFailure:
             lambda name: fake_spec if name == "fake-1.0" else orig_gt(name),
         )
 
+        real_lock = tc_mod._VENDOR_INSTALL_LOCK
+        real_file_lock = tc_mod.file_lock
+
+        class SignallingLock:
+            def __enter__(self) -> bool:
+                if extracting.is_set():
+                    second_arrived.set()
+                return real_lock.__enter__()
+
+            def __exit__(self, *exc: object) -> None:
+                real_lock.__exit__(*exc)
+
+        @contextlib.contextmanager
+        def signalling_file_lock(path: Path, **kwargs: Any) -> Iterator[Any]:
+            if extracting.is_set():
+                second_arrived.set()
+            with real_file_lock(path, **kwargs) as held:
+                yield held
+
+        monkeypatch.setattr(tc_mod, "_VENDOR_INSTALL_LOCK", SignallingLock())
+        monkeypatch.setattr(tc_mod, "file_lock", signalling_file_lock)
         outcomes: dict[str, int] = {}
 
         def run(tag: str) -> None:
@@ -3232,12 +3261,14 @@ class TestVendorRetryAfterPartialFailure:
         first.start()
         assert extracting.wait(timeout=10)
         second.start()
-        second.join(timeout=0.15)
-        assert second.is_alive(), "second vendor run overlapped the first extract"
+        assert second_arrived.wait(timeout=10)
         release.set()
         first.join(timeout=10)
         second.join(timeout=10)
+        assert not first.is_alive() and not second.is_alive()
         assert outcomes == {"first": 0, "second": 0}
+        # Without the lock the second run extracts too, into the same host dir.
+        assert len(extracts) == 1, extracts
         assert (host / "source" / "Bin" / "CL.EXE").is_file()
 
 

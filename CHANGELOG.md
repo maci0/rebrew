@@ -29,6 +29,7 @@
 - **Fixed:** `rebrew coverage serve` answers an unknown path 404 `not_found` when a live project's coverage inputs have become unreadable; it loaded coverage before routing and answered 500 `database_error`. (D-engines16-1502)
 - **Fixed:** `rebrew data layout own` and `rebrew data layout fix-ownership` no longer write a struct or other type they cannot size as 4-byte ints: `struct Big g = {0};` became `struct Big g = 67305985;`, and `struct Big g[3]` three ints over 12 bytes. Such a global is now skipped and stays in the stub file, as the reported size already treats it as unknown. A typedef missing from the size table (`HANDLE`, `UINT`, bare `unsigned`) is skipped the same way. (D-engines16-1504)
 - **Changed:** the test suite runs every `tools/bench_hotpaths.py` workload once with untimed samples and checks its output proof; five of them (`verify_cache`, `parse_tree`, `compile_cache`, `bindings_large`, `bindings_metadata_only`) had no test since the compare tests were cut to one workload. (D-engines16-607)
+- **Changed:** the concurrent `rebrew toolchain vendor` test fails when the install lock is missing: it releases the first run only after the second reaches a lock or the extract, and requires one extraction. It passed with both locks removed. (D-engines16-608)
 
 ## [6.134.0] - 2026-12-09
 
