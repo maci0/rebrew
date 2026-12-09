@@ -1079,6 +1079,214 @@ def precompute_target(
     return _normalize_and_mnems_x86_32(target_bytes, cs_arch, cs_mode)
 
 
+def _disasm_and_norm_summary_x86_32(
+    code: bytes, *, normalize: bool
+) -> tuple[list[tuple[int, int, str]], bytes]:
+    """Decode ``(addr, size, mnem)`` and optionally normalize reloc fields in one pass.
+
+    Used by :func:`diff_functions` when ``summary_only=True`` on x86-32 so
+    ``structural_similarity`` avoids Capstone's per-instruction ``op_str``
+    decoding and ``_zero_reloc_fields_raw`` loop on common opcodes.
+    """
+    code_len = len(code)
+    out = bytearray(code) if normalize else None
+    insns: list[tuple[int, int, str]] = []
+    append = insns.append
+    zero4 = _ZERO4
+    push_min = _PUSH_IMM_MIN
+    disp_min = _DISP_ABS_MIN
+    neg_disp_min = -disp_min
+    unpack_u32 = _UNPACK_U32
+    unpack_i32 = _UNPACK_I32
+    one_byte = _ONE_BYTE_TABLE
+    fast_modrm = _FAST_MODRM_TABLE
+    jcc_mnems = _JCC_MNEMS
+    grp1_mnems = _GRP1_MNEMS
+    md: capstone.Cs | None = None
+    md_det: capstone.Cs | None = None
+
+    pos = 0
+    while pos < code_len:
+        op0 = code[pos]
+        m1 = one_byte[op0]
+        if m1 is not None:
+            append((pos, 1, m1))
+            pos += 1
+            continue
+
+        mm = fast_modrm[op0]
+        if mm is not None and pos + 2 <= code_len:
+            modrm = code[pos + 1]
+            mod = modrm >> 6
+            rm = modrm & 7
+            if mod == 3:
+                if op0 != 0x8D:
+                    append((pos, 2, mm))
+                    pos += 2
+                    continue
+            elif mod == 1:
+                ilen = 4 if rm == 4 else 3
+                if pos + ilen <= code_len:
+                    append((pos, ilen, mm))
+                    pos += ilen
+                    continue
+            elif mod == 0:
+                if rm == 5:
+                    if pos + 6 <= code_len:
+                        append((pos, 6, mm))
+                        if out is not None and (
+                            op0 in (0x8B, 0x89)
+                            or (
+                                (disp := unpack_i32(code, pos + 2)[0]) > disp_min
+                                or disp < neg_disp_min
+                            )
+                        ):
+                            out[pos + 2 : pos + 6] = zero4
+                        pos += 6
+                        continue
+                elif rm == 4:
+                    if pos + 3 <= code_len:
+                        if (code[pos + 2] & 7) == 5:
+                            if pos + 7 <= code_len:
+                                append((pos, 7, mm))
+                                if out is not None:
+                                    disp = unpack_i32(code, pos + 3)[0]
+                                    if disp > disp_min or disp < neg_disp_min:
+                                        out[pos + 3 : pos + 7] = zero4
+                                pos += 7
+                                continue
+                        else:
+                            append((pos, 3, mm))
+                            pos += 3
+                            continue
+                else:
+                    append((pos, 2, mm))
+                    pos += 2
+                    continue
+            elif rm == 4:
+                if pos + 7 <= code_len:
+                    append((pos, 7, mm))
+                    if out is not None:
+                        disp = unpack_i32(code, pos + 3)[0]
+                        if disp > disp_min or disp < neg_disp_min:
+                            out[pos + 3 : pos + 7] = zero4
+                    pos += 7
+                    continue
+            elif pos + 6 <= code_len:
+                append((pos, 6, mm))
+                if out is not None:
+                    disp = unpack_i32(code, pos + 2)[0]
+                    if disp > disp_min or disp < neg_disp_min:
+                        out[pos + 2 : pos + 6] = zero4
+                pos += 6
+                continue
+
+        if pos + 5 <= code_len:
+            if op0 == 0xE8:
+                append((pos, 5, "call"))
+                if out is not None:
+                    out[pos + 1 : pos + 5] = zero4
+                pos += 5
+                continue
+            if op0 == 0xE9:
+                append((pos, 5, "jmp"))
+                if out is not None:
+                    out[pos + 1 : pos + 5] = zero4
+                pos += 5
+                continue
+            if 0xB8 <= op0 <= 0xBF:
+                append((pos, 5, "mov"))
+                if out is not None and unpack_u32(code, pos + 1)[0] > push_min:
+                    out[pos + 1 : pos + 5] = zero4
+                pos += 5
+                continue
+            if op0 == 0x68:
+                append((pos, 5, "push"))
+                if out is not None and unpack_u32(code, pos + 1)[0] > push_min:
+                    out[pos + 1 : pos + 5] = zero4
+                pos += 5
+                continue
+            if 0xA0 <= op0 <= 0xA3:
+                append((pos, 5, "mov"))
+                if out is not None:
+                    out[pos + 1 : pos + 5] = zero4
+                pos += 5
+                continue
+
+        if pos + 2 <= code_len:
+            if 0x70 <= op0 <= 0x7F:
+                append((pos, 2, jcc_mnems[op0 - 0x70]))
+                pos += 2
+                continue
+            if op0 == 0xEB:
+                append((pos, 2, "jmp"))
+                pos += 2
+                continue
+            if op0 == 0x6A:
+                append((pos, 2, "push"))
+                pos += 2
+                continue
+
+        if op0 == 0x83 and pos + 2 <= code_len:
+            modrm = code[pos + 1]
+            mod = modrm >> 6
+            if mod == 3 and pos + 3 <= code_len:
+                append((pos, 3, grp1_mnems[(modrm >> 3) & 7]))
+                pos += 3
+                continue
+            if mod == 1:
+                ilen = 5 if (modrm & 7) == 4 else 4
+                if pos + ilen <= code_len:
+                    append((pos, ilen, grp1_mnems[(modrm >> 3) & 7]))
+                    pos += ilen
+                    continue
+            if modrm == 0x3D and pos + 7 <= code_len:
+                append((pos, 7, "cmp"))
+                if out is not None:
+                    out[pos + 2 : pos + 6] = zero4
+                pos += 7
+                continue
+
+        if op0 == 0x0F and pos + 6 <= code_len:
+            op1 = code[pos + 1]
+            if 0x80 <= op1 <= 0x8F:
+                append((pos, 6, jcc_mnems[op1 - 0x80]))
+                if out is not None:
+                    out[pos + 2 : pos + 6] = zero4
+                pos += 6
+                continue
+
+        if op0 == 0xFF and pos + 6 <= code_len:
+            op1 = code[pos + 1]
+            if op1 == 0x15:
+                append((pos, 6, "call"))
+                if out is not None:
+                    out[pos + 2 : pos + 6] = zero4
+                pos += 6
+                continue
+            if op1 == 0x25:
+                append((pos, 6, "jmp"))
+                if out is not None:
+                    out[pos + 2 : pos + 6] = zero4
+                pos += 6
+                continue
+
+        if md is None:
+            md = get_cs(_DEFAULT_CS_ARCH, _DEFAULT_CS_MODE, detail=False)
+            if out is not None:
+                md_det = get_cs(_DEFAULT_CS_ARCH, _DEFAULT_CS_MODE, detail=True)
+        decoded = next(md.disasm_lite(code[pos : pos + 15], pos, count=1), None)
+        if decoded is None:
+            break
+        addr, size, mnem, _op = decoded
+        append((addr, size, mnem))
+        if out is not None and size >= 5 and md_det is not None:
+            _zero_reloc_fields_raw(addr, size, code[addr : addr + size], out, md_det)
+        pos += size
+
+    return insns, bytes(out) if out is not None else code
+
+
 def diff_functions(
     target_bytes: bytes,
     candidate_bytes: bytes,
@@ -1123,6 +1331,89 @@ def diff_functions(
 
     """
     as_dict = as_dict or summary_only
+    x86_32 = cs_arch == _DEFAULT_CS_ARCH and cs_mode == _DEFAULT_CS_MODE
+
+    if summary_only and x86_32:
+        need_heur_norm = reloc_offsets is None
+        t_summary, norm_target = _disasm_and_norm_summary_x86_32(
+            target_bytes, normalize=need_heur_norm
+        )
+        c_summary, norm_cand = _disasm_and_norm_summary_x86_32(
+            candidate_bytes, normalize=need_heur_norm
+        )
+        if reloc_offsets is not None:
+            norm_target = normalize_with_reloc_offsets(
+                target_bytes, reloc_offsets, pointer_size, reloc_widths
+            )
+            norm_cand = normalize_with_reloc_offsets(
+                candidate_bytes, reloc_offsets, pointer_size, reloc_widths
+            )
+            if norm_target == norm_cand and [(a, s) for a, s, _ in t_summary] != [
+                (a, s) for a, s, _ in c_summary
+            ]:
+                md = get_cs(cs_arch, cs_mode)
+                c_summary = []
+                for addr, size, _ in t_summary:
+                    raw = candidate_bytes[addr : addr + size]
+                    decoded = next(md.disasm_lite(raw, addr), None)
+                    mnem = decoded[2] if (decoded is not None and decoded[1] == size) else "db"
+                    c_summary.append((addr, size, mnem))
+        use_reg_mask = register_aware
+        invalid_mask = _build_invalid_reloc_mask(
+            target_bytes, invalid_relocs, pointer_size, reloc_widths
+        )
+        has_invalid = bool(invalid_mask)
+        target_mnems = [m for _, _, m in t_summary]
+        cand_mnems = [m for _, _, m in c_summary]
+        n_t = len(t_summary)
+        n_c = len(c_summary)
+        n_pair = min(n_t, n_c)
+        exact_count = 0
+        reloc_count = 0
+        invalid_reloc_count = 0
+        reg_count = 0
+        mismatch_count = abs(n_t - n_c)
+        for i in range(n_pair):
+            t_a, t_s, _ = t_summary[i]
+            c_a, c_s, _ = c_summary[i]
+            t_b = target_bytes[t_a : t_a + t_s]
+            c_b = candidate_bytes[c_a : c_a + c_s]
+            if t_b == c_b:
+                if has_invalid and any(invalid_mask[t_a : t_a + t_s]):
+                    invalid_reloc_count += 1
+                else:
+                    exact_count += 1
+            else:
+                t_norm = norm_target[t_a : t_a + t_s]
+                c_norm = norm_cand[c_a : c_a + c_s]
+                if t_norm == c_norm and t_norm:
+                    if has_invalid and any(invalid_mask[t_a : t_a + t_s]):
+                        invalid_reloc_count += 1
+                    else:
+                        reloc_count += 1
+                elif use_reg_mask and t_s == c_s and t_norm and c_norm:
+                    t_reg = _register_mask_insn(t_b, t_norm, cs_arch, cs_mode)
+                    c_reg = _register_mask_insn(c_b, c_norm, cs_arch, cs_mode)
+                    if t_reg == c_reg:
+                        reg_count += 1
+                    else:
+                        mismatch_count += 1
+                else:
+                    mismatch_count += 1
+        return {
+            "target_size": len(target_bytes),
+            "candidate_size": len(candidate_bytes),
+            "summary": {
+                "exact": exact_count,
+                "reloc": reloc_count,
+                "reg": reg_count,
+                "structural": mismatch_count,
+                "invalid": invalid_reloc_count,
+                "total": max(n_t, n_c),
+            },
+            "mnemonics": {"target": target_mnems, "candidate": cand_mnems},
+        }
+
     md = get_cs(cs_arch, cs_mode)
 
     # Base 0 so addresses equal byte offsets in the diff output. The lists
@@ -1144,7 +1435,7 @@ def diff_functions(
         norm_cand = normalize_with_reloc_offsets(
             candidate_bytes, reloc_offsets, pointer_size, reloc_widths
         )
-    elif cs_arch == _DEFAULT_CS_ARCH and cs_mode == _DEFAULT_CS_MODE:
+    elif x86_32:
         norm_target_buf = bytearray(target_bytes)
         norm_cand_buf = bytearray(candidate_bytes)
         # Cached detail handle for the rare SIB/disp32 fallback in the raw
