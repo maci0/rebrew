@@ -1066,9 +1066,283 @@ def _render_root_help_fast(argv: list[str]) -> bool:
     return True
 
 
+def _run_fast_callable(fn: Callable[[], None]) -> None:
+    """Run *fn* with the same GC freeze and exit-code contract as ``run_cli``."""
+    _freeze_startup_objects()
+    gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
+    try:
+        fn()
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except BrokenPipeError:
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+            os.close(devnull)
+        except OSError:
+            pass
+        sys.exit(141)
+    except SystemExit:
+        raise
+    except BaseException as exc:
+        # typer.Exit is a Click Exit (inherits from RuntimeError, not SystemExit)
+        exit_code = getattr(exc, "exit_code", None)
+        if type(exit_code) is int:
+            sys.exit(exit_code)
+        raise
+
+
+def _load_cmd_main(module_name: str) -> Callable[..., None]:
+    """Load a built-in command's ``main`` callable dynamically (matching plugin activation)."""
+    import importlib
+
+    return importlib.import_module(module_name).main
+
+
+def _fast_dispatch(argv: list[str]) -> bool:
+    """Direct dispatch for hot built-in commands, avoiding ``typer._adapters`` / ``pydantic``.
+
+    ``typer.main.get_command`` builds Pydantic ``TypeAdapter``s for every parameter
+    on every invocation (~250-310ms CPU). For clean invocations of hot read-only /
+    generator commands with known flags, parse the flags directly and call the
+    command's ``main()`` function. Any unknown flag, help/version flag, bare
+    ``--target``, or root option returns ``False`` and falls back to ``run_cli``.
+    """
+    if not argv or argv[0].startswith("-") or os.environ.get("TRACEPARENT"):
+        return False
+    cmd = argv[0]
+    rest = argv[1:]
+
+    if cmd == "status":
+        json_output = False
+        target: str | None = None
+        all_targets = False
+        i = 0
+        n = len(rest)
+        while i < n:
+            tok = rest[i]
+            if tok == "--json":
+                json_output = True
+            elif tok == "--all-targets":
+                all_targets = True
+            elif tok in ("--target", "-t"):
+                if i + 1 >= n or rest[i + 1].startswith("-"):
+                    return False
+                target = rest[i + 1]
+                i += 1
+            elif tok.startswith("--target="):
+                val = tok.removeprefix("--target=")
+                if not val:
+                    return False
+                target = val
+            else:
+                return False
+            i += 1
+
+        def _run_status() -> None:
+            _load_cmd_main("rebrew.status")(
+                json_output=json_output, target=target, all_targets=all_targets
+            )
+
+        _run_fast_callable(_run_status)
+        return True
+
+    if cmd == "todo":
+        count = 20
+        offset = 0
+        fields: str | None = None
+        category: str | None = None
+        stats = False
+        json_output = False
+        target = None
+        all_targets = False
+        i = 0
+        n = len(rest)
+        while i < n:
+            tok = rest[i]
+            if tok == "--json":
+                json_output = True
+            elif tok in ("--stats", "-s"):
+                stats = True
+            elif tok == "--all-targets":
+                all_targets = True
+            elif tok in ("--limit", "-n"):
+                if i + 1 >= n:
+                    return False
+                try:
+                    count = int(rest[i + 1])
+                except ValueError:
+                    return False
+                i += 1
+            elif tok == "--offset":
+                if i + 1 >= n:
+                    return False
+                try:
+                    offset = int(rest[i + 1])
+                except ValueError:
+                    return False
+                i += 1
+            elif tok == "--fields":
+                if i + 1 >= n:
+                    return False
+                fields = rest[i + 1]
+                i += 1
+            elif tok in ("--category", "-c"):
+                if i + 1 >= n:
+                    return False
+                category = rest[i + 1]
+                i += 1
+            elif tok in ("--target", "-t"):
+                if i + 1 >= n or rest[i + 1].startswith("-"):
+                    return False
+                target = rest[i + 1]
+                i += 1
+            elif tok.startswith("--target="):
+                val = tok.removeprefix("--target=")
+                if not val:
+                    return False
+                target = val
+            else:
+                return False
+            i += 1
+
+        def _run_todo() -> None:
+            _load_cmd_main("rebrew.todo")(
+                count=count,
+                offset=offset,
+                fields=fields,
+                category=category,
+                stats=stats,
+                json_output=json_output,
+                target=target,
+                all_targets=all_targets,
+            )
+
+        _run_fast_callable(_run_todo)
+        return True
+
+    if cmd == "build" and rest and rest[0] == "cmake-flags":
+        sub = rest[1:]
+        output_str = "build/rebrew-cflags.cmake"
+        sources_file_str: str | None = None
+        cmake_target: str | None = None
+        dry_run = False
+        json_output = False
+        target = None
+        i = 0
+        n = len(sub)
+        while i < n:
+            tok = sub[i]
+            if tok == "--dry-run":
+                dry_run = True
+            elif tok == "--json":
+                json_output = True
+            elif tok in ("--output", "-o"):
+                if i + 1 >= n:
+                    return False
+                output_str = sub[i + 1]
+                i += 1
+            elif tok == "--sources-file":
+                if i + 1 >= n:
+                    return False
+                sources_file_str = sub[i + 1]
+                i += 1
+            elif tok == "--cmake-target":
+                if i + 1 >= n:
+                    return False
+                cmake_target = sub[i + 1]
+                i += 1
+            elif tok in ("--target", "-t"):
+                if i + 1 >= n or sub[i + 1].startswith("-"):
+                    return False
+                target = sub[i + 1]
+                i += 1
+            elif tok.startswith("--target="):
+                val = tok.removeprefix("--target=")
+                if not val:
+                    return False
+                target = val
+            else:
+                return False
+            i += 1
+
+        def _run_cmake_flags() -> None:
+            from pathlib import Path
+
+            sources_file_arg: Any = Path(sources_file_str) if sources_file_str is not None else None
+            _load_cmd_main("rebrew.buildsys.cmake_flags")(
+                output=Path(output_str),
+                sources_file=sources_file_arg,
+                cmake_target=cmake_target,
+                dry_run=dry_run,
+                json_output=json_output,
+                target=target,
+            )
+
+        _run_fast_callable(_run_cmake_flags)
+        return True
+
+    if cmd == "build" and rest and rest[0] == "cmake-sources":
+        sub = rest[1:]
+        output_str = "build/rebrew-sources.cmake"
+        var = "REBREW_SOURCES"
+        dry_run = False
+        json_output = False
+        target = None
+        i = 0
+        n = len(sub)
+        while i < n:
+            tok = sub[i]
+            if tok == "--dry-run":
+                dry_run = True
+            elif tok == "--json":
+                json_output = True
+            elif tok in ("--output", "-o"):
+                if i + 1 >= n:
+                    return False
+                output_str = sub[i + 1]
+                i += 1
+            elif tok == "--var":
+                if i + 1 >= n:
+                    return False
+                var = sub[i + 1]
+                i += 1
+            elif tok in ("--target", "-t"):
+                if i + 1 >= n or sub[i + 1].startswith("-"):
+                    return False
+                target = sub[i + 1]
+                i += 1
+            elif tok.startswith("--target="):
+                val = tok.removeprefix("--target=")
+                if not val:
+                    return False
+                target = val
+            else:
+                return False
+            i += 1
+
+        def _run_cmake_sources() -> None:
+            from pathlib import Path
+
+            _load_cmd_main("rebrew.buildsys.cmake_sources")(
+                output=Path(output_str),
+                var=var,
+                dry_run=dry_run,
+                json_output=json_output,
+                target=target,
+            )
+
+        _run_fast_callable(_run_cmake_sources)
+        return True
+
+    return False
+
+
 def main() -> None:
     """Run the selected command or compose the full CLI when needed."""
     argv = sys.argv[1:]
+    if _fast_dispatch(argv):
+        return
     component = _invoked_builtin(argv)
     domain_sub = _invoked_domain_subcommand(argv, component) if component else None
     version_only = not component and _asks_only_version(argv)

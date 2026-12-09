@@ -729,7 +729,7 @@ def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
     """
     profile = str(compiler.get("profile") or "").strip()
     default_command = "wine CL.EXE"
-    if "command" not in compiler:
+    if "command" not in compiler and profile and not profile.startswith("msvc"):
         from rebrew.compiler.toolchain import TOOLCHAINS
 
         # The CL.EXE default belongs to MSVC; another family's image is its compiler.
