@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [6.139.0] - 2026-12-09
+
+- **Changed:** added zero-Typer fast runners in `app/main.py` for `rebrew data status --json` (-39.5%, 0.438s -> 0.265s) and `rebrew build cmake-sources --dry-run` (-30.3%, 1.086s -> 0.757s), inlined `naming.load_data` row construction and single-row `buildsys/cmake_flags.py` recording, and accelerated `buildsys/gen_stubs.py:collect_source_facts` to -39.9% cumulative CPU (15.82s -> 9.51s) via direct UTF-8 fast-read, declaration deduplication, and single-pass CRLF normalization in `utils.strip_comment_blocks`.
+- **Changed:** accelerated C syntax parsing across `c_syntax/parser.py`, `c_syntax/signature_parser.py`, and `c_syntax/struct_parser.py`: `function_signatures` (-68.9% / 3.2x), `extract_function_signatures` (-55.4% / 2.2x), `function_definition_spans` (-50.7% / 2.0x via byte-offset-preserving body blanking), `find_variable_roles` (-28.4% cold / -60%+ walk via pure-numeric initializer blanking and `QueryCursor`), and `extract_type_definitions` (-11.6%).
+- **Changed:** accelerated verification hashing, compile overrides, switch/gap/PLT scanning: `verify/hash.py` (`_compare_logic_hash` -94.6% / 18.6x via `os.scandir` fingerprint + cached `logic_hash_v1` and lock-free `_SimilarityChecker`), `binary/switch.py` (`find_switches` -95.2% / 21.0x via `0xFF`/`disasm_lite` pre-screen), `compare/gap_trace.py` (`_key_seq` -83.4% / 6.0x), `formats/import_table.py` (`_disasm_x86_plt_stubs` -81.5% / 5.4x), and `compiler/overrides.py` (`resolve_compile_overrides_cached` -57.3% / 2.3x).
+- **Changed:** accelerated data layout sizing, dashboard queries, and source provenance hashing: `data/layout.py` (`c_type_size` -90.4% / 10.3x, `data_symbol_size` -29.9% via `lru_cache`), `coverage/dashboard.py` (`Dashboard.{functions,globals,sections}` -68.1% / 3.1x via ASCII `_fold`, memoized module filter, and windowed pagination), and `metadata/source_provenance.py` (`function_definition_hashes` -24.4% via single-parse K&R/`va_arg` guard and `QueryCursor`).
+
 ## [6.138.0] - 2026-12-09
 
 - **Changed:** cut `rebrew lint --json` CPU to **7.76s (-56.9% cumulative vs 18.01s, wall 8.07s)** via memoized valid identity files in `lint/metadata_rules.py` (`W034` & `W031` fast known-fields branch), fast ASCII `ADDRESS:` splitting in `metadata/anchors.py`, `_posix_child` relative-path fast path and unanchored single-function definition-line fast path in `lint/source_rules.py`, and direct conditional-keyword capture in `c_syntax/parser.py` body blanking.
