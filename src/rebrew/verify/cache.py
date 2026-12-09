@@ -140,20 +140,45 @@ def toml_document(payload: Any) -> Any:
     Encode a ``None`` ``context_hash`` as an empty string so it can be restored
     on read. Omit other ``None`` values because TOML has no null.
     """
-    if isinstance(payload, dict):
+    t = type(payload)
+    if t is dict or isinstance(payload, dict):
+        nullable = _NULLABLE_FIELDS
         document: dict[str, Any] = {}
         for key, value in payload.items():
-            safe_key = _toml_safe_str(str(key))
+            if type(key) is str:
+                safe_key = key if key.isascii() else key.encode("utf-8", "replace").decode("utf-8")
+            else:
+                skey = str(key)
+                safe_key = (
+                    skey if skey.isascii() else skey.encode("utf-8", "replace").decode("utf-8")
+                )
             if value is None:
-                if safe_key in _NULLABLE_FIELDS:
+                if safe_key in nullable:
                     document[safe_key] = ""
                 continue
-            document[safe_key] = toml_document(value)
+            tv = type(value)
+            if tv is str:
+                document[safe_key] = (
+                    value if value.isascii() else value.encode("utf-8", "replace").decode("utf-8")
+                )
+            elif tv is int or tv is float or tv is bool:
+                document[safe_key] = value
+            elif tv is dict:
+                document[safe_key] = toml_document(value) if value else {}
+            else:
+                document[safe_key] = toml_document(value)
         return document
-    if isinstance(payload, list):
-        return [toml_document(item) for item in payload]
-    if isinstance(payload, str):
-        return _toml_safe_str(payload)
+    if t is list or isinstance(payload, list):
+        return [
+            item
+            if (ti := type(item)) is int or ti is float or ti is bool
+            else (item if item.isascii() else item.encode("utf-8", "replace").decode("utf-8"))
+            if ti is str
+            else toml_document(item)
+            for item in payload
+        ]
+    if t is str or isinstance(payload, str):
+        return payload if payload.isascii() else payload.encode("utf-8", "replace").decode("utf-8")
     return payload
 
 
@@ -168,23 +193,29 @@ def _decode_nulls(document: dict[str, Any]) -> dict[str, Any]:
     One decode point for the cache and the baseline, so the JSON-era ``null``
     and the TOML-era empty string are the same value to every reader.
     """
+    nullable = _NULLABLE_FIELDS
+    for key in nullable:
+        value = document.get(key)
+        if type(value) is str and not value:
+            document[key] = None
     entries = document.get("entries")
-    tables: list[dict[str, Any]] = [document]
     if isinstance(entries, dict):
         # A malformed document may carry a list here; the readers treat that
         # as "no entries", and this decode must not be the one to crash.
-        tables.extend(entry for entry in entries.values() if isinstance(entry, dict))
-    for table in tables:
-        for key in _NULLABLE_FIELDS:
-            value = table.get(key)
-            if isinstance(value, str) and not value:
-                table[key] = None
-    for row in document.get("results", []) if isinstance(document.get("results"), list) else []:
-        if isinstance(row, dict):
-            for key in _NULLABLE_FIELDS:
-                value = row.get(key)
-                if isinstance(value, str) and not value:
-                    row[key] = None
+        for entry in entries.values():
+            if isinstance(entry, dict):
+                for key in nullable:
+                    value = entry.get(key)
+                    if type(value) is str and not value:
+                        entry[key] = None
+    results = document.get("results")
+    if isinstance(results, list):
+        for row in results:
+            if isinstance(row, dict):
+                for key in nullable:
+                    value = row.get(key)
+                    if type(value) is str and not value:
+                        row[key] = None
     return document
 
 
