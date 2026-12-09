@@ -351,7 +351,7 @@ def update_cflags_annotation(
     no-op).  *now* fixes the ``updated_at`` stamp, so a replayed match run
     lands the same store bytes (see :func:`rebrew.metadata.functions.stamp_provenance`).
     """
-    from rebrew.metadata.functions import get_entry, update_field
+    from rebrew.metadata.functions import update_field
 
     if module is None or va is None:
         try:
@@ -359,8 +359,6 @@ def update_cflags_annotation(
         except OSError as exc:
             log.warning("cannot read %s to update its cflags annotation: %s", filepath, exc)
             return False
-
-        from rebrew.metadata.bindings import read_source_bindings
 
         candidates = [
             a

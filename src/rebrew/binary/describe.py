@@ -103,7 +103,6 @@ def _collect_annotations(cfg: ProjectConfig) -> list[SourceBinding]:
     project_root = getattr(cfg, "root", None)
     # Load once read-only. Otherwise read_source_bindings fingerprints the same store per file.
     from rebrew.metadata.data import load_data_metadata
-    from rebrew.metadata.functions import load_metadata
 
     function_entries = (
         load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir is not None else None

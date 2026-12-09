@@ -1675,7 +1675,7 @@ def _run_batch_flag_sweep(
     (the default is the current UTC instant), so a replayed sweep flushes an
     identical ``.rebrew/ga_runs.jsonl``.
     """
-    from rebrew.matcher import SolutionEntry, save_solutions
+    from rebrew.matcher import save_solutions
     from rebrew.metadata.functions import update_source_status
     from rebrew.utils import rel_display_path
 

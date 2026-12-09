@@ -557,8 +557,6 @@ def _reject_control_chars_in_key(api_key: str) -> None:
     legitimate, and stripping it would send a *different* key than the operator
     exported, turning a paste accident into a silent 401 against a real provider.
     """
-    from rebrew.utils import strip_bidi_format
-
     if _CTRL_CHAR_RE.search(api_key) or strip_bidi_format(api_key) != api_key:
         raise ValueError(
             "LLM API key contains a control character: a credential with one in "
@@ -1506,8 +1504,6 @@ def _send_seeds(
             return _request(
                 client, conf, source, count, expect, model=model, billed_ceiling=billed_ceiling
             )
-        import httpx
-
         with httpx.Client(
             timeout=_request_timeout(), follow_redirects=False, trust_env=False
         ) as http:

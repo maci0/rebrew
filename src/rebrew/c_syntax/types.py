@@ -606,30 +606,16 @@ def check_struct(
     ]
     non_empty = sorted((s for s in spans if s[1] > s[0]), key=lambda s: s[0])
     disjoint = all(non_empty[i][1] <= non_empty[i + 1][0] for i in range(len(non_empty) - 1))
-    if disjoint:
-        starts = [s[0] for s in non_empty]
-        for ev_off, ev_width in sorted(evidence.items()):
-            idx = bisect_right(starts, ev_off) - 1
-            if idx < 0 or ev_off >= non_empty[idx][1]:
-                findings.append({"offset": ev_off, "evidenced_width": ev_width, "issue": "missing"})
-                continue
-            _start, end, cover = non_empty[idx]
-            if ev_off + ev_width > end:
-                findings.append(
-                    {
-                        "offset": ev_off,
-                        "evidenced_width": ev_width,
-                        "issue": "width",
-                        "field": cover,
-                    }
-                )
-        return findings
-
+    starts = [s[0] for s in non_empty] if disjoint else []
     for ev_off, ev_width in sorted(evidence.items()):
-        match = next(
-            ((start, end, name) for start, end, name in spans if start <= ev_off < end),
-            None,
-        )
+        if disjoint:
+            idx = bisect_right(starts, ev_off) - 1
+            match = non_empty[idx] if idx >= 0 and ev_off < non_empty[idx][1] else None
+        else:
+            match = next(
+                ((start, end, name) for start, end, name in spans if start <= ev_off < end),
+                None,
+            )
         if match is None:
             findings.append({"offset": ev_off, "evidenced_width": ev_width, "issue": "missing"})
             continue

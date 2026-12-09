@@ -220,86 +220,22 @@ class _Builder:
             segment, offset = entry
         return segment, (offset + (addend if fixup.additive else 0)) & 0xFFFF
 
-    def apply(self, location: int, fixup: NeFixup) -> None:
+    def _prepare(self, location: int, fixup: NeFixup) -> tuple[int, int, int] | None:
+        """Validate bounds and OS fixups; return ``(width, kind, addend)`` or None if skipped."""
         width = fixup.width
         if location + width > len(self.image):
             self._skip("past the segment", location, 0, clear=False)
-            return
+            return None
         kind = fixup.flags & TARGET_MASK
         if kind == TARGET_OS_FIXUP:
             self._skip("OS fixups left as in the file", location, width, clear=False)
-            return
+            return None
         addend = self.raw[location] if fixup.source == SOURCE_LOW_BYTE else u16(self.raw, location)
-        far_transfer = location > 0 and self.raw[location - 1] in (FAR_CALL_OPCODE, FAR_JUMP_OPCODE)
-        if kind == TARGET_INTERNAL:
-            target = self._internal(fixup, addend)
-            if target is None:
-                self._skip("entry ordinals missing from the entry table", location, width)
-                return
-            segment, offset = target
-            if fixup.source == SOURCE_FAR_POINTER:
-                # kuna addresses a far call as (selector << 16) | offset, so a far call or jump
-                # gets selector 0 and an offset inside the slice (the segment or a stub).
-                if far_transfer and segment != self.segment.index:
-                    stub = self._stub(f"sub_{((segment - 1) << 16 | offset):0{_NAME_MIN_DIGITS}x}")
-                    if stub is None:
-                        self._skip("no room for a far-call stub", location, width)
-                        return
-                    offset = stub
-                self._put(location, offset, 2)
-                self._put(location + 2, 0 if far_transfer else segment, 2)
-            elif fixup.source == SOURCE_SELECTOR:
-                self._put(location, segment, 2)
-            elif fixup.source == SOURCE_OFFSET:
-                self._put(location, offset, 2)
-            elif fixup.source == SOURCE_LOW_BYTE:
-                self._put(location, offset & 0xFF, 1)
-            else:
-                self._skip(f"source type {fixup.source} unsupported", location, width)
-                return
-            self.applied += 1
-            return
-        if fixup.source != SOURCE_FAR_POINTER:
-            self._skip("import offsets and selectors", location, width)
-            return
-        stub = self._stub(self._import_name(fixup))
-        if stub is None:
-            self._skip("no room for a far-call stub", location, width)
-            return
-        self._put(location, stub, 2)
-        self._put(location + 2, 0, 2)
-        self.applied += 1
+        return width, kind, addend
 
-
-class _Loader(_Builder):
-    """Applies fixups as the Windows loader would, so the loaded code of two files compares.
-
-    A selector becomes the target's segment number and an offset the resolved offset, far calls
-    included. An import becomes the CRC-32 of its module and name (or ordinal), so the same
-    import loads the same in every file whatever its module-table order. OS fixups stay as in
-    the file.
-    """
-
-    def apply(self, location: int, fixup: NeFixup) -> None:
-        width = fixup.width
-        if location + width > len(self.image):
-            self._skip("past the segment", location, 0, clear=False)
-            return
-        kind = fixup.flags & TARGET_MASK
-        if kind == TARGET_OS_FIXUP:
-            self._skip("OS fixups left as in the file", location, width, clear=False)
-            return
-        addend = self.raw[location] if fixup.source == SOURCE_LOW_BYTE else u16(self.raw, location)
-        if kind == TARGET_INTERNAL:
-            target = self._internal(fixup, addend)
-            if target is None:
-                self._skip("entry ordinals missing from the entry table", location, width)
-                return
-            selector, offset = target
-        else:
-            token = zlib.crc32(self._import_name(fixup).encode("utf-8"))
-            selector = token >> 16
-            offset = (token + (addend if fixup.additive else 0)) & 0xFFFF
+    def _put_fixup(
+        self, location: int, fixup: NeFixup, width: int, selector: int, offset: int
+    ) -> None:
         if fixup.source == SOURCE_FAR_POINTER:
             self._put(location, offset, 2)
             self._put(location + 2, selector, 2)
@@ -313,6 +249,68 @@ class _Loader(_Builder):
             self._skip(f"source type {fixup.source} unsupported", location, width)
             return
         self.applied += 1
+
+    def apply(self, location: int, fixup: NeFixup) -> None:
+        prep = self._prepare(location, fixup)
+        if prep is None:
+            return
+        width, kind, addend = prep
+        far_transfer = location > 0 and self.raw[location - 1] in (FAR_CALL_OPCODE, FAR_JUMP_OPCODE)
+        if kind == TARGET_INTERNAL:
+            target = self._internal(fixup, addend)
+            if target is None:
+                self._skip("entry ordinals missing from the entry table", location, width)
+                return
+            segment, offset = target
+            selector = segment
+            if fixup.source == SOURCE_FAR_POINTER:
+                # kuna addresses a far call as (selector << 16) | offset, so a far call or jump
+                # gets selector 0 and an offset inside the slice (the segment or a stub).
+                if far_transfer and segment != self.segment.index:
+                    stub = self._stub(f"sub_{((segment - 1) << 16 | offset):0{_NAME_MIN_DIGITS}x}")
+                    if stub is None:
+                        self._skip("no room for a far-call stub", location, width)
+                        return
+                    offset = stub
+                if far_transfer:
+                    selector = 0
+            self._put_fixup(location, fixup, width, selector, offset)
+            return
+        if fixup.source != SOURCE_FAR_POINTER:
+            self._skip("import offsets and selectors", location, width)
+            return
+        stub = self._stub(self._import_name(fixup))
+        if stub is None:
+            self._skip("no room for a far-call stub", location, width)
+            return
+        self._put_fixup(location, fixup, width, 0, stub)
+
+
+class _Loader(_Builder):
+    """Applies fixups as the Windows loader would, so the loaded code of two files compares.
+
+    A selector becomes the target's segment number and an offset the resolved offset, far calls
+    included. An import becomes the CRC-32 of its module and name (or ordinal), so the same
+    import loads the same in every file whatever its module-table order. OS fixups stay as in
+    the file.
+    """
+
+    def apply(self, location: int, fixup: NeFixup) -> None:
+        prep = self._prepare(location, fixup)
+        if prep is None:
+            return
+        width, kind, addend = prep
+        if kind == TARGET_INTERNAL:
+            target = self._internal(fixup, addend)
+            if target is None:
+                self._skip("entry ordinals missing from the entry table", location, width)
+                return
+            selector, offset = target
+        else:
+            token = zlib.crc32(self._import_name(fixup).encode("utf-8"))
+            selector = token >> 16
+            offset = (token + (addend if fixup.additive else 0)) & 0xFFFF
+        self._put_fixup(location, fixup, width, selector, offset)
 
 
 @dataclass(frozen=True)

@@ -23,11 +23,14 @@ def _type_def_query_for_lang(lang: Any) -> Any:
     return Query(lang, "(type_definition) @d (struct_specifier) @d (enum_specifier) @d")
 
 
-def _type_def_query() -> Any:
-    """Return a cached tree-sitter query matching type/struct/enum definitions."""
+def _sorted_type_def_nodes(root: Any) -> Any:
+    """Return type/struct/enum definition captures in document order (outermost first)."""
+    from tree_sitter import QueryCursor
+
     pair = get_ts_parser()
     assert pair is not None
-    return _type_def_query_for_lang(pair[1])
+    nodes = QueryCursor(_type_def_query_for_lang(pair[1])).captures(root).get("d", ())
+    return sorted(nodes, key=lambda n: (n.start_byte, -n.end_byte)) if len(nodes) > 1 else nodes
 
 
 def _iter_definition_nodes(
@@ -50,12 +53,7 @@ def _iter_definition_nodes(
 
     encoding = detect_source_encoding(code_bytes)
     tree, _ = parse_c_source(code_bytes)
-
-    from tree_sitter import QueryCursor
-
-    nodes = QueryCursor(_type_def_query()).captures(tree.root_node).get("d", ())
-    if len(nodes) > 1:
-        nodes = sorted(nodes, key=lambda n: (n.start_byte, -n.end_byte))
+    nodes = _sorted_type_def_nodes(tree.root_node)
 
     prev_end = -1
     for node in nodes:
@@ -215,7 +213,8 @@ def replace_type_definition(source: str, name: str, definition: str) -> str:
     Both the replacement and the selected definition must be unambiguous.
     Multiple declarations or malformed replacement text raise ValueError.
     """
-    from rebrew.c_syntax.parser import node_text, parse_c_source
+
+    from rebrew.c_syntax.parser import node_text
 
     def named(node: Any, raw: bytes) -> bool:
         declarator = node.child_by_field_name("declarator")
@@ -237,12 +236,9 @@ def replace_type_definition(source: str, name: str, definition: str) -> str:
     if candidate is None or not named(candidate, new_raw):
         raise ValueError(f"replacement does not define {name!r}")
     tree, raw = parse_c_source(source)
-    from tree_sitter import QueryCursor
 
     matches: list[tuple[int, int]] = []
-    nodes = QueryCursor(_type_def_query()).captures(tree.root_node).get("d", ())
-    if len(nodes) > 1:
-        nodes = sorted(nodes, key=lambda n: (n.start_byte, -n.end_byte))
+    nodes = _sorted_type_def_nodes(tree.root_node)
     prev_end = -1
     for node in nodes:
         if node.start_byte < prev_end:

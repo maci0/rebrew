@@ -201,8 +201,6 @@ def _collect_far_calls(binary: Path) -> list[dict[str, Any]] | None:
     and reported unmapped.  Returns ``[{selector, offset, count, segment}]``
     sorted by count, or None for non-NE binaries.
     """
-    from collections import Counter
-
     from rebrew.binary.analysis import extract_bytes, ne_code_segments, section_range
     from rebrew.formats.binary_loader import is_ne, load_binary
 

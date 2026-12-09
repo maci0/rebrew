@@ -172,41 +172,40 @@ def cmd_batch(
     batch = candidates[start : start + count]
     items: list[dict[str, str | int]] = []
     failed = 0
+
+    def _record_error(va: int, size: int, name: str, err: str, console_msg: str) -> None:
+        nonlocal failed
+        failed += 1
+        if json_output:
+            items.append(
+                {
+                    "status": "ERROR",
+                    "name": name,
+                    "va": f"0x{va:08x}",
+                    "size": size,
+                    "error": err,
+                }
+            )
+        else:
+            console.print(f"[red bold]error:[/red bold] {console_msg}")
+
     for va, size, name in batch:
         code = extract_bytes_at_va(binary_info, va, size) or b""
         if code == b"":
-            failed += 1
-            if json_output:
-                items.append(
-                    {
-                        "status": "ERROR",
-                        "name": name,
-                        "va": f"0x{va:08x}",
-                        "size": size,
-                        "error": "Failed to extract bytes",
-                    }
-                )
-                continue
-            console.print(f"[red bold]error:[/red bold] Failed to extract bytes at VA 0x{va:08X}")
+            _record_error(
+                va,
+                size,
+                name,
+                "Failed to extract bytes",
+                f"Failed to extract bytes at VA 0x{va:08X}",
+            )
             continue
 
         try:
             asm_text = disasm_bytes(code, va, cfg=cfg)
         except RuntimeError as e:
-            failed += 1
-            if json_output:
-                items.append(
-                    {
-                        "status": "ERROR",
-                        "name": name,
-                        "va": f"0x{va:08x}",
-                        "size": size,
-                        "error": str(e),
-                    }
-                )
-                continue
             # A per-function failure must not abort (and silently skip) the rest.
-            console.print(f"[red bold]error:[/red bold] {untrusted_ident(e)}")
+            _record_error(va, size, name, str(e), untrusted_ident(e))
             continue
 
         bin_path = bin_dir / f"func_0x{va:08X}.bin"

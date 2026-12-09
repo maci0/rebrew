@@ -516,7 +516,6 @@ def check_W031_metadata_store(
     format stamp, binding rows, and the function store's ``source`` table. An
     unsupported format can prevent consumers from loading the store.
     """
-    from rebrew.metadata.bindings import DATA_KINDS
     from rebrew.metadata.data import (
         DATA_METADATA_FIELDS,
         DATA_METADATA_FILENAME,
@@ -532,7 +531,6 @@ def check_W031_metadata_store(
     )
     from rebrew.metadata.functions import PROVENANCE_TAGS, validate_metadata_field
     from rebrew.metadata.source_schema import validate_source_metadata
-    from rebrew.workspace.status import KNOWN_STATUSES
 
     _utc_safe_stamp_match = re.compile(
         r"\A\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])"
@@ -969,6 +967,7 @@ def check_W037_data_definition(
     against the source's: a spelling difference with equal size (``[0x104]``
     against ``[260]``, a typedef against its expansion) is not reported.
     """
+    raw_rows: list[tuple[str, int, dict[str, Any]]] | None = None
     if data_index is not None and relative_path is not None:
         candidate = (
             relative_path
@@ -986,15 +985,7 @@ def check_W037_data_definition(
         module_visible_to_target,
     )
 
-    if data_index is not None and relative_path is not None:
-        candidate = (
-            relative_path
-            if relative_path.isascii()
-            else unicodedata.normalize("NFC", relative_path)
-        )
-        raw_rows = data_index.get(candidate)
-        if not raw_rows:
-            return
+    if raw_rows is not None:
         seen: set[tuple[str, int]] = set()
         rows: list[tuple[str, int, dict[str, Any]]] = []
         for module, va, entry in raw_rows:

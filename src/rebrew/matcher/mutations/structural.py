@@ -558,6 +558,24 @@ def mut_reorder_switch_cases(s: str, rng: random.Random) -> str | None:
     return decode_source(result)
 
 
+def _pick_pure_switch(
+    s: str, rng: random.Random
+) -> tuple[bytes, ts.Node, ts.Node, ts.Node, bytes] | None:
+    """Pick a switch whose condition has no side effects, returning ``(b_source, stmt, cond_node, body, cond_text)``."""
+    b_source = encode_source(s)
+    caps = _pick_switch_caps(parse_c_ast(b_source), rng)
+    if caps is None:
+        return None
+    stmt_node = caps["stmt"][0]
+    cond_node = caps["cond"][0]
+    body_node = caps["body"][0]
+    cond = cond_node.named_children[0]
+    # Rewrites evaluate the condition once per comparison.
+    if _may_have_side_effects(cond):
+        return None
+    return b_source, stmt_node, cond_node, body_node, grouped_bytes(b_source, cond)
+
+
 def mut_switch_to_if_chain(s: str, rng: random.Random) -> str | None:
     """Convert a switch/case statement to an if/else if chain.
 
@@ -567,21 +585,10 @@ def mut_switch_to_if_chain(s: str, rng: random.Random) -> str | None:
     alternate codegen path.  Returns None when the condition may have side
     effects: the chain evaluates it once per comparison.
     """
-    b_source = encode_source(s)
-    tree = parse_c_ast(b_source)
-    caps = _pick_switch_caps(tree, rng)
-    if caps is None:
+    picked = _pick_pure_switch(s, rng)
+    if picked is None:
         return None
-
-    stmt_node = caps["stmt"][0]
-    cond_node = caps["cond"][0]
-    body_node = caps["body"][0]
-
-    cond = cond_node.named_children[0]
-    # The rewrite evaluates the condition once per comparison.
-    if _may_have_side_effects(cond):
-        return None
-    cond_text = grouped_bytes(b_source, cond)
+    b_source, stmt_node, _cond_node, body_node, cond_text = picked
 
     def _case_body(case_node: ts.Node) -> bytes:
         body_parts = []
@@ -650,21 +657,10 @@ def mut_split_switch(s: str, rng: random.Random) -> str | None:
     ascending order and no case falls through across the split or into or
     out of the default, or when the condition may have side effects.
     """
-    b_source = encode_source(s)
-    tree = parse_c_ast(b_source)
-    caps = _pick_switch_caps(tree, rng)
-    if caps is None:
+    picked = _pick_pure_switch(s, rng)
+    if picked is None:
         return None
-
-    stmt_node = caps["stmt"][0]
-    cond_node = caps["cond"][0]
-    body_node = caps["body"][0]
-
-    cond = cond_node.named_children[0]
-    # The rewrite evaluates the condition once per comparison.
-    if _may_have_side_effects(cond):
-        return None
-    cond_text = grouped_bytes(b_source, cond)
+    b_source, stmt_node, cond_node, body_node, cond_text = picked
     switch_head = b"switch " + b_source[cond_node.start_byte : cond_node.end_byte]
 
     case_nodes: list[ts.Node] = []

@@ -273,8 +273,6 @@ def x86_multibyte_nop_len(raw: bytes | bytearray, i: int) -> int:
         return 2
     if i + 2 >= n or (raw[i + 2] >> 6) == 0b11:
         return 0
-    import capstone
-
     md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     chunk = bytes(raw[i : min(n, i + 15)])
     for _addr, insn_size, mnem, _op_str in md.disasm_lite(chunk, 0, count=1):

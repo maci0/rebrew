@@ -420,7 +420,7 @@ def documented_assembly_symbols(
 def lazy_metadata_entries(cfg: Any, filepath: Path) -> dict[tuple[str, int], dict[str, Any]] | None:
     """Function rows for one file's metadata directory, or None when unavailable."""
     try:
-        from rebrew.metadata.functions import load_metadata, resolve_metadata_dir
+        from rebrew.metadata.functions import resolve_metadata_dir
 
         directory = resolve_metadata_dir(cfg.metadata_dir if cfg else filepath.parent)
         return load_metadata(directory, deepcopy=False)
@@ -441,7 +441,6 @@ def retired_leftover(
     definition. Matching the retired claim's definition name keeps the check
     to reviewed history instead of guessing from content.
     """
-    from rebrew.metadata.anchors import parse_address_anchors
     from rebrew.metadata.binding_history import retired_source_elsewhere
 
     try:
@@ -974,7 +973,7 @@ def check_W022_zero_init_bss(
     code_text: str | None = None,
 ) -> None:
     """Flag file-scope zero initializers (W022) via tree-sitter-c."""
-    from rebrew.c_syntax.parser import find_declarator_identifier, mask_msvc_syntax, parse_c_source
+    from rebrew.c_syntax.parser import find_declarator_identifier
 
     if source is not None:
         if "=" not in source or "0" not in source:
@@ -987,46 +986,29 @@ def check_W022_zero_init_bss(
         depth = 0
         has_top_eq = False
         for line in code_lines:
-            if depth == 0:
-                if "=" in line:
-                    if "{" not in line:
-                        pos = line.find("=")
-                        while pos >= 0:
-                            if _eq_could_be_zero_init(line, pos):
-                                has_top_eq = True
-                                break
-                            pos = line.find("=", pos + 1)
-                        if has_top_eq:
-                            break
-                    else:
-                        for idx, ch in enumerate(line):
-                            if ch == "{":
-                                depth += 1
-                            elif ch == "}":
-                                if depth > 0:
-                                    depth -= 1
-                            elif ch == "=" and depth == 0 and _eq_could_be_zero_init(line, idx):
-                                has_top_eq = True
-                                break
-                        if has_top_eq:
-                            break
-                elif "{" in line or "}" in line:
-                    depth = max(line.count("{") - line.count("}"), 0)
-            elif "}" in line:
-                if "=" in line and depth <= line.count("}"):
-                    for idx, ch in enumerate(line):
-                        if ch == "{":
-                            depth += 1
-                        elif ch == "}":
-                            if depth > 0:
-                                depth -= 1
-                        elif ch == "=" and depth == 0 and _eq_could_be_zero_init(line, idx):
-                            has_top_eq = True
-                            break
-                    if has_top_eq:
+            if depth == 0 and "=" in line and "{" not in line:
+                pos = line.find("=")
+                while pos >= 0:
+                    if _eq_could_be_zero_init(line, pos):
+                        has_top_eq = True
                         break
-                else:
-                    depth = max(depth + line.count("{") - line.count("}"), 0)
+                    pos = line.find("=", pos + 1)
+                if has_top_eq:
+                    break
+            elif "=" in line and (depth == 0 or ("}" in line and depth <= line.count("}"))):
+                for idx, ch in enumerate(line):
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        if depth > 0:
+                            depth -= 1
+                    elif ch == "=" and depth == 0 and _eq_could_be_zero_init(line, idx):
+                        has_top_eq = True
+                        break
+                if has_top_eq:
+                    break
+            elif "}" in line:
+                depth = max(depth + line.count("{") - line.count("}"), 0)
             elif "{" in line:
                 depth += line.count("{")
         if not has_top_eq:

@@ -750,13 +750,7 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
     that fails with the runtime present is an error rather than a skip: it
     means the image does not carry the archive where its spec says it does.
     """
-    from rebrew.compiler.toolchain import (
-        ToolchainError,
-        bind_mount,
-        docker_hardening_args,
-        kill_container,
-        runtime_on_path,
-    )
+    from rebrew.compiler.toolchain import ToolchainError, runtime_on_path
 
     if stock_lib_current(dest, profile=profile, name=name):
         return True
@@ -766,44 +760,25 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
     image, lib_dir = stock_lib_dir(profile, name)
     dest.parent.mkdir(parents=True, exist_ok=True)
 
-    container = f"rebrew-libext-{uuid.uuid4().hex[:12]}"
     staging = dest.parent / f".{dest.name}.{uuid.uuid4().hex}.part"
     try:
-        result = run_process_group(
-            [
-                runtime,
-                "run",
-                "--rm",
-                *docker_hardening_args(),
-                "--name",
-                container,
-                "--entrypoint",
-                "sh",
-                "-v",
-                bind_mount(dest.parent, "/out"),
-                "--",
-                image,
-                "-c",
-                _FIND_STOCK_LIB + 'cp "$found" "/out/$3"',
-                "sh",
-                lib_dir,
-                name,
-                staging.name,
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=120,
+        result = _run_stock_lib_container(
+            runtime,
+            prefix="rebrew-libext",
+            mount_dir=dest.parent,
+            readonly=False,
+            image=image,
+            shell_tail='cp "$found" "/out/$3"',
+            lib_dir=lib_dir,
+            name=name,
+            out_name=staging.name,
         )
     except subprocess.TimeoutExpired as exc:
-        kill_container(container, runtime=runtime)
         staging.unlink(missing_ok=True)
         raise ToolchainError(
             f"extracting {name} from {image} timed out", kind="invocation", retryable=True
         ) from exc
     except BaseException:
-        kill_container(container, runtime=runtime)
         staging.unlink(missing_ok=True)
         raise
     if result.returncode != 0 or not stock_lib_valid(staging):
@@ -835,6 +810,55 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
     return True
 
 
+def _run_stock_lib_container(
+    runtime: str,
+    *,
+    prefix: str,
+    mount_dir: Path,
+    readonly: bool,
+    image: str,
+    shell_tail: str,
+    lib_dir: str,
+    name: str,
+    out_name: str,
+) -> subprocess.CompletedProcess[str]:
+    """Run one hardened container command against *image*'s stock library."""
+    from rebrew.compiler.toolchain import bind_mount, docker_hardening_args, kill_container
+
+    container = f"{prefix}-{uuid.uuid4().hex[:12]}"
+    try:
+        return run_process_group(
+            [
+                runtime,
+                "run",
+                "--rm",
+                *docker_hardening_args(),
+                "--name",
+                container,
+                "--entrypoint",
+                "sh",
+                "-v",
+                bind_mount(mount_dir, "/out", readonly=readonly),
+                "--",
+                image,
+                "-c",
+                _FIND_STOCK_LIB + shell_tail,
+                "sh",
+                lib_dir,
+                name,
+                out_name,
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+    except BaseException:
+        kill_container(container, runtime=runtime)
+        raise
+
+
 def assert_library_is_stock(
     path: Path, *, profile: str, name: str, json_mode: bool = False
 ) -> None:
@@ -847,12 +871,7 @@ def assert_library_is_stock(
     files is an error rather than a silent pass.  An unavailable runtime
     skips, matching ``ensure_stock_lib``.
     """
-    from rebrew.compiler.toolchain import (
-        bind_mount,
-        docker_hardening_args,
-        kill_container,
-        runtime_on_path,
-    )
+    from rebrew.compiler.toolchain import runtime_on_path
 
     runtime = container_runtime()
     if not runtime_on_path():
@@ -871,45 +890,24 @@ def assert_library_is_stock(
             _stock_mismatch(path, name, image, json_mode)
         return
 
-    container = f"rebrew-libhash-{uuid.uuid4().hex[:12]}"
     try:
-        result = run_process_group(
-            [
-                runtime,
-                "run",
-                "--rm",
-                *docker_hardening_args(),
-                "--name",
-                container,
-                "--entrypoint",
-                "sh",
-                "-v",
-                bind_mount(path.parent, "/out", readonly=True),
-                "--",
-                image,
-                "-c",
-                _FIND_STOCK_LIB + 'sha256sum "$found" "/out/$3"',
-                "sh",
-                lib_dir,
-                name,
-                path.name,
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=120,
+        result = _run_stock_lib_container(
+            runtime,
+            prefix="rebrew-libhash",
+            mount_dir=path.parent,
+            readonly=True,
+            image=image,
+            shell_tail='sha256sum "$found" "/out/$3"',
+            lib_dir=lib_dir,
+            name=name,
+            out_name=path.name,
         )
     except subprocess.TimeoutExpired:
-        kill_container(container, runtime=runtime)
         error_exit(
             f"verifying {path.name} against {image} timed out",
             json_mode=json_mode,
             code=EXIT_ERROR,
         )
-    except BaseException:
-        kill_container(container, runtime=runtime)
-        raise
     digests = [line.split()[0] for line in result.stdout.splitlines() if line.strip()]
     if len(digests) != 2:
         error_exit(

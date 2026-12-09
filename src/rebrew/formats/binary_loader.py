@@ -282,8 +282,6 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
 
 def load_pe_bytes(raw: bytes, path: Path) -> BinaryInfo:
     """Parse an in-memory PE buffer into :class:`BinaryInfo` with retained bytes."""
-    import io
-
     import lief
 
     binary = lief.PE.parse(io.BytesIO(raw))

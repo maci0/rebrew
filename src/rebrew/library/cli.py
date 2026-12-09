@@ -765,7 +765,7 @@ def adopt_cmd(
     from rebrew.library.match import match_complete_body, native_sizes, project_match_index
     from rebrew.metadata.binding_history import change_source_bindings_batch, retired_binding
     from rebrew.metadata.functions import get_entry, record_function_identity
-    from rebrew.metadata.storage import input_digest, metadata_store
+    from rebrew.metadata.storage import input_digest
     from rebrew.source.rename_ops import c_name_from_symbol
     from rebrew.utils import (
         is_safe_c_ident,
@@ -868,47 +868,6 @@ def adopt_cmd(
                     "native inventory extent conflicts with stored size", json_mode=json_output
                 )
             module, row = family_module, family_row
-    if (
-        row.get("kind") == "LIBRARY"
-        and not retired_binding(row)
-        and (row.get("symbol"), row.get("file")) == (symbol, relative_header)
-    ):
-        # The proved match already landed (lost reply, job retry): converge
-        # instead of refusing the replay, so a double run ends in the same
-        # state and exit code as one. A LIBRARY row naming another symbol or
-        # header still falls through to the binding-history rebind below.
-        binary_hash = sha256_file(Path(cfg.target_binary))
-        payload = {
-            "va": f"0x{address:08x}",
-            "provider": "stock-archive",
-            "object": object_label,
-            "input_digest": hashlib.sha256(
-                json_mod.dumps(
-                    {
-                        "binary": binary_hash,
-                        "metadata": metadata_store(cfg.metadata_dir / METADATA_FILENAME).digest(),
-                        "va": address,
-                        "size": size,
-                        "inventory": inventory_digest,
-                        "identity": identity,
-                        "object": object_label,
-                        "reason": reason.strip(),
-                    },
-                    sort_keys=True,
-                ).encode()
-            ).hexdigest(),
-            "dry_run": dry_run,
-            **identity,
-            "action": "already_present",
-        }
-        if json_output:
-            json_print(payload)
-        else:
-            console.print(
-                f"{'Would adopt' if dry_run else 'Adopted'} 0x{address:08x} as LIBRARY "
-                f"({symbol} from {object_label})"
-            )
-        return
     binary_hash = sha256_file(Path(cfg.target_binary))
     metadata_digest = metadata_store(cfg.metadata_dir / METADATA_FILENAME).digest()
     digest = hashlib.sha256(
@@ -926,6 +885,32 @@ def adopt_cmd(
             sort_keys=True,
         ).encode()
     ).hexdigest()
+    if (
+        row.get("kind") == "LIBRARY"
+        and not retired_binding(row)
+        and (row.get("symbol"), row.get("file")) == (symbol, relative_header)
+    ):
+        # The proved match already landed (lost reply, job retry): converge
+        # instead of refusing the replay, so a double run ends in the same
+        # state and exit code as one. A LIBRARY row naming another symbol or
+        # header still falls through to the binding-history rebind below.
+        payload = {
+            "va": f"0x{address:08x}",
+            "provider": "stock-archive",
+            "object": object_label,
+            "input_digest": digest,
+            "dry_run": dry_run,
+            **identity,
+            "action": "already_present",
+        }
+        if json_output:
+            json_print(payload)
+        else:
+            console.print(
+                f"{'Would adopt' if dry_run else 'Adopted'} 0x{address:08x} as LIBRARY "
+                f"({symbol} from {object_label})"
+            )
+        return
     if expected_digest is not None and digest != expected_digest:
         error_exit("library adopt inputs changed; review a new preview", json_mode=json_output)
     if not dry_run:

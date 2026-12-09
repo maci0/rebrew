@@ -1231,8 +1231,6 @@ class BinaryMatchingGA:
             # Injected clocks need not be monotonic (tests replay tick
             # lists): charge only finite positive deltas so elapsed_sec never
             # goes negative, saturating like the reporting-site JSON writer.
-            import math
-
             delta = now() - gen_start
             if math.isfinite(delta) and delta > 0:
                 self.elapsed_sec += delta

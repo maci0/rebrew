@@ -666,7 +666,7 @@ def _rewrite_expr_node(
     pointer_width: int,
 ) -> str | None:
     """Return the rewritten C expression for *node*, or None to leave unchanged."""
-    from rebrew.c_syntax.parser import node_operator, node_text
+    from rebrew.c_syntax.parser import node_operator
 
     kind = node.type
 
@@ -707,23 +707,9 @@ def _rewrite_expr_node(
 
         # ``*(T *)(var + N)``
         if val.type == "binary_expression" and node_operator(val, data) == "+":
-            left = unwrap_parens(val.child_by_field_name("left"))
-            right = unwrap_parens(val.child_by_field_name("right"))
-            if (
-                left is not None
-                and left.type == "identifier"
-                and right is not None
-                and right.type == "number_literal"
-            ):
-                var = node_text(left, data)
-                struct = var_structs.get(var)
-                off = _byte_offset(var, node_text(right, data), elem_widths)
-                if struct is None or off is None:
-                    return None
-                fld = layouts[struct].fields.get(off)
-                if fld is None:
-                    return None
-                name, width = fld
+            hit = _add_offset_field(val, data, var_structs, layouts, elem_widths)
+            if hit is not None:
+                var, name, width = hit
                 return f"{var}->{name}" if cast_w == width else f"*({cast_type} *)&{var}->{name}"
             return None
 
@@ -756,26 +742,39 @@ def _rewrite_expr_node(
 
     # Bare ``var + N`` (address arithmetic on a known pointer var)
     if kind == "binary_expression" and node_operator(node, data) == "+":
-        left = unwrap_parens(node.child_by_field_name("left"))
-        right = unwrap_parens(node.child_by_field_name("right"))
-        if (
-            left is not None
-            and left.type == "identifier"
-            and right is not None
-            and right.type == "number_literal"
-        ):
-            var = node_text(left, data)
-            if var not in pointer_vars:
-                return None
-            struct = var_structs.get(var)
-            off = _byte_offset(var, node_text(right, data), elem_widths)
-            if struct is None or off is None:
-                return None
-            fld = layouts[struct].fields.get(off)
-            if fld is None:
-                return None
-            return f"&{var}->{fld[0]}"
+        hit = _add_offset_field(
+            node, data, var_structs, layouts, elem_widths, allowed_vars=pointer_vars
+        )
+        if hit is not None:
+            return f"&{hit[0]}->{hit[1]}"
     return None
+
+
+def _add_offset_field(
+    node: Any,
+    data: bytes,
+    var_structs: dict[str, str],
+    layouts: dict[str, FieldLayout],
+    elem_widths: dict[str, int],
+    *,
+    allowed_vars: set[str] | None = None,
+) -> tuple[str, str, int] | None:
+    """Resolve ``var + N`` to ``(var, field_name, field_width)`` or None."""
+    from rebrew.c_syntax.parser import node_text
+
+    left = unwrap_parens(node.child_by_field_name("left"))
+    right = unwrap_parens(node.child_by_field_name("right"))
+    if left is None or left.type != "identifier" or right is None or right.type != "number_literal":
+        return None
+    var = node_text(left, data)
+    if allowed_vars is not None and var not in allowed_vars:
+        return None
+    struct = var_structs.get(var)
+    off = _byte_offset(var, node_text(right, data), elem_widths)
+    if struct is None or off is None:
+        return None
+    fld = layouts[struct].fields.get(off)
+    return None if fld is None else (var, fld[0], fld[1])
 
 
 def _byte_offset(var: str, literal: str, elem_widths: dict[str, int]) -> int | None:

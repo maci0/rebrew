@@ -445,7 +445,7 @@ def _ranges_contains(ranges: list[tuple[int, int]]) -> Callable[[int], bool]:
 
 def _discover_ne_loader(binary: Path) -> list[tuple[int, int, str]]:
     """Packaged discoverer: 16-bit NE native loader (None unless NE)."""
-    from rebrew.formats.binary_loader import is_ne, load_binary
+    from rebrew.formats.binary_loader import is_ne
     from rebrew.formats.ne_loader import enumerate_ne_functions
 
     if not is_ne(binary):
@@ -1139,7 +1139,7 @@ def _merge_discovered(
     min_size: int,
 ) -> Discovery:
     """The rizin, unwind, symbol, plugin and sweep candidates merged and validated."""
-    from rebrew.formats.binary_loader import iat_slot_vas, load_binary
+    from rebrew.formats.binary_loader import iat_slot_vas
 
     found = _run_providers(
         ["rizin aaa", "rizin aa;aap", "eh_frame", "pdata", "elf symbols", *plugins],
