@@ -17,12 +17,12 @@ The ``rebrew data pair`` Typer command lives in :mod:`rebrew.data.pair_cli`.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+lazy from typing import Any
 
-from rebrew.utils import try_parse_int
+lazy from rebrew.utils import try_parse_int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class OperandPair:
     """An operand's byte offset in the body and destination address in each target."""
 

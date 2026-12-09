@@ -40,12 +40,12 @@ Usage:
 """
 
 import re
-from fractions import Fraction
 from functools import lru_cache
 lazy import json
 lazy import logging
 lazy import math
 lazy from collections.abc import Callable, Iterable, Sequence
+lazy from fractions import Fraction
 lazy from pathlib import Path
 lazy from typing import Any
 

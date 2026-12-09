@@ -67,7 +67,7 @@ DATA_CATEGORIES = frozenset({CAT_DATA_DRIFT, CAT_START_DATA})
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class TodoItem:
     """A single prioritized action item."""
 

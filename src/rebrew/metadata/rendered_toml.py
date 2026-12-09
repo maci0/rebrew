@@ -9,8 +9,8 @@ callers receive the exact ``tomllib.TOMLDecodeError`` contract.
 
 from __future__ import annotations
 
-from typing import Any
 lazy import tomllib
+lazy from typing import Any
 
 lazy import rtoml
 

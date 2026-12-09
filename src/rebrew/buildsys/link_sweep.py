@@ -129,7 +129,7 @@ def _discover_link_cmd() -> tuple[Path, str] | None:
     return Path("build"), txt
 
 
-@dataclass
+@dataclass(slots=True)
 class _Candidate:
     name: str
     options: list[str]

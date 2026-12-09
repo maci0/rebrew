@@ -10,7 +10,7 @@ lazy from rebrew.utils import file_lock
 lazy from rebrew.workspace.config import CONFIG_NAME
 
 
-@dataclass
+@dataclass(slots=True)
 class _WriteLock:
     lock: threading.RLock
     count: int = 0

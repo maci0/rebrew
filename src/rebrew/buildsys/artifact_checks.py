@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any
 lazy import os
 lazy import shutil
 lazy import subprocess
 lazy import tempfile
 lazy from pathlib import Path
+lazy from typing import Any
 
 import typer
 
-from rebrew.cli import EXIT_MISMATCH, error_exit, json_print
+lazy from rebrew.cli import EXIT_MISMATCH, error_exit, json_print
 lazy from rebrew.data.ownership import decode_link_map, parse_link_map
 lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary
 lazy from rebrew.formats.coff import load_coff

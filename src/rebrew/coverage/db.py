@@ -22,7 +22,6 @@ from rebrew.metadata.data import (
     DATA_STATUS_UNCHECKED,
     DATA_STATUS_VERIFIED,
 )
-from rebrew.utils import parse_int_literal
 from rebrew.workspace.status import COVERAGE_DB_STATUSES, KNOWN_STATUSES
 lazy from rebrew.cli import (
     console,
@@ -30,6 +29,7 @@ lazy from rebrew.cli import (
     json_print,
 )
 lazy from rebrew.config import load_config
+lazy from rebrew.utils import parse_int_literal
 
 log = logging.getLogger(__name__)
 

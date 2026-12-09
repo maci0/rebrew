@@ -110,7 +110,7 @@ def _has_reserved_key_colon(source: str) -> bool:
     return False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AddressAnchor:
     """An address and the declaration it immediately precedes; no stored state."""
 

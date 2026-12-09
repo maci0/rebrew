@@ -12,23 +12,23 @@ import logging
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import Any
 lazy import hashlib
 lazy import time
 lazy from collections.abc import Generator, Mapping
 lazy from pathlib import Path
 lazy from types import MappingProxyType
+lazy from typing import Any
 
-from rebrew.config import ProjectConfig, inventory_path_for, load_config, target_module
-from rebrew.coverage.toml import (
+from rebrew.errors import RebrewError
+lazy from rebrew.catalog.pipeline import build_catalog_data as build_catalog_data
+lazy from rebrew.config import ProjectConfig, inventory_path_for, load_config, target_module
+lazy from rebrew.coverage.db import import_verify_rows
+lazy from rebrew.coverage.toml import (
     CoverageSnapshot,
     coverage_document,
     previous_measurements,
     snapshot_from_document,
 )
-from rebrew.errors import RebrewError
-lazy from rebrew.catalog.pipeline import build_catalog_data as build_catalog_data
-lazy from rebrew.coverage.db import import_verify_rows
 lazy from rebrew.data.ownership import ownership_inputs
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.bindings import SourceRefusal
@@ -62,7 +62,7 @@ class ProjectCoverageError(RebrewError):
     """Project inputs cannot produce a coherent coverage view."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ProjectCoverageView:
     """One coherent view, including per-target failures and change tokens."""
 
@@ -73,14 +73,14 @@ class ProjectCoverageView:
     versions: tuple[tuple[str, str, int], ...]
 
 
-@dataclass
+@dataclass(slots=True)
 class _Target:
     fingerprint: Fingerprint
     baseline: dict[str, Any]
     snapshot: CoverageSnapshot
 
 
-@dataclass
+@dataclass(slots=True)
 class _Project:
     config_key: tuple[int, int, int, int]
     configs: dict[str, ProjectConfig]

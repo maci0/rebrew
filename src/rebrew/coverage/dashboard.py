@@ -55,9 +55,7 @@ COVERAGE_DOCUMENT.md, dashboard-api.yaml and PERFORMANCE.md.
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import math
 import re
 import threading
 from contextlib import contextmanager
@@ -67,7 +65,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, ClassVar, override
 lazy import errno
 lazy import gzip
+lazy import hashlib
 lazy import json
+lazy import math
 lazy import signal
 lazy import socket
 lazy import sys

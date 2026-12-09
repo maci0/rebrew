@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left
 from dataclasses import dataclass
 lazy import hashlib
 lazy import itertools
@@ -10,6 +9,7 @@ lazy import json
 lazy import shutil
 lazy import subprocess
 lazy import tempfile
+lazy from bisect import bisect_left
 lazy from contextlib import nullcontext
 lazy from pathlib import Path
 lazy from typing import Any
@@ -52,7 +52,7 @@ app = typer.Typer(
 )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Edit:
     """A reviewed source span and its replacement or removable prefix."""
 
@@ -65,7 +65,7 @@ class _Edit:
     function: str = ""
 
 
-@dataclass(frozen=True, order=True)
+@dataclass(frozen=True, order=True, slots=True)
 class _Copy:
     declaration: int
     use: int
@@ -73,7 +73,7 @@ class _Copy:
     original: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Plan:
     original: bytes
     candidate: bytes

@@ -22,8 +22,8 @@ import re
 from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any
 lazy import bisect
+lazy from typing import Any
 
 from rebrew.errors import RebrewError
 lazy from rebrew.c_syntax.parser import (
@@ -103,7 +103,7 @@ def name_regex(name: str) -> re.Pattern[bytes]:
     return re.compile(rb"(?<![" + _WORD_BYTES + rb"])" + escaped + rb"(?![" + _WORD_BYTES + rb"])")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Occurrence:
     """One whole-word occurrence of a name and the role the parser gives it."""
 
@@ -114,7 +114,7 @@ class Occurrence:
     role: str
 
 
-@dataclass
+@dataclass(slots=True)
 class ParsedSource:
     """A source text with its tree, parsed once per rename."""
 
@@ -356,7 +356,7 @@ def is_declarator(node: Any) -> bool:
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Definition:
     """A file-scope definition of an ordinary name."""
 
@@ -644,7 +644,7 @@ def type_token(type_node: Any, src: ParsedSource, anon_key: Callable[[Any], str]
     return None
 
 
-@dataclass
+@dataclass(slots=True)
 class TypeIndex:
     """Struct/union definitions and typedefs of a project, for member resolution."""
 
@@ -838,7 +838,7 @@ def expression_record(
     return walk_tree(node, step)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MemberSite:
     """A member occurrence and its resolution against the renamed record."""
 

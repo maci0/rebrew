@@ -136,7 +136,7 @@ def nfc_source_section(section: dict[str, Any]) -> None:
                 )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AssemblyProvenance:
     """One reviewed definition, bound to its content and a target module."""
 
@@ -147,7 +147,7 @@ class AssemblyProvenance:
     evidence: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SourceFilePurpose:
     """A target-scoped reason for a support translation unit with no native VA."""
 

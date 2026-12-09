@@ -83,7 +83,7 @@ lazy from rebrew.workspace import walk_up_to_root
 # ---------------------------------------------------------------------------
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class FixerReport:
     """Outcome of one post-link fixer run."""
 

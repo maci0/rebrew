@@ -7,8 +7,8 @@ output) so the library module stays free of CLI presentation.
 
 from __future__ import annotations
 
-from typing import Any
 lazy from pathlib import Path
+lazy from typing import Any
 
 import typer
 

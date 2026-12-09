@@ -1,18 +1,18 @@
 """Render the progress and function-map SVGs from canonical status JSON."""
 
-from typing import Any
 lazy import json
 lazy import sys
 lazy import textwrap
 lazy from collections import Counter
 lazy from html import escape
 lazy from pathlib import Path
+lazy from typing import Any
 
 import typer
 
-from rebrew.cli import error_exit, stdin_is_tty
 from rebrew.status_style import STATUS_HEX, THUNK_HEX
 from rebrew.theme import TOKENS
+lazy from rebrew.cli import error_exit, stdin_is_tty
 lazy from rebrew.utils import atomic_write_text, html_safe_text
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 

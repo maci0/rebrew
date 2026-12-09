@@ -8,13 +8,13 @@ import logging
 import re
 import threading
 from dataclasses import dataclass, field, fields
-from typing import Any, ClassVar, Final
 lazy import bisect
 lazy import copy
 lazy import os
 lazy import unicodedata
 lazy from collections.abc import Callable, Generator, Iterable
 lazy from pathlib import Path
+lazy from typing import Any, ClassVar, Final
 
 from rebrew.errors import RebrewError
 lazy from rebrew.c_syntax.parser import extract_function_name_from_line, strip_declspecs
@@ -99,7 +99,7 @@ def strict_bindings_active() -> bool:
     return _STRICT_BINDINGS.get()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _ReusedBindings:
     """One source's batch-read bindings and every input they were read from."""
 

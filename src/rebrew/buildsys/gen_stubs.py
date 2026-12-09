@@ -48,7 +48,7 @@ lazy from collections.abc import Iterable, Iterator
 
 import typer
 
-from rebrew.c_syntax.parser import CALLING_CONVENTION  # noqa: F401 - preserve the existing module export
+lazy from rebrew.c_syntax.parser import CALLING_CONVENTION  # noqa: F401 - preserve the existing module export
 lazy from rebrew.c_syntax.types import array_declarator_brackets, unwrap_declarator
 lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_print
 lazy from rebrew.source.discovery import files_with_ext

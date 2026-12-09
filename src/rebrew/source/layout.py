@@ -37,7 +37,7 @@ _PREAMBLE_TYPES = frozenset(
 _COND_TYPES = frozenset({"preproc_if", "preproc_ifdef", "preproc_elif", "preproc_else"})
 
 
-@dataclass
+@dataclass(slots=True)
 class SourceSpan:
     """One top-level slice of the source, in file order."""
 

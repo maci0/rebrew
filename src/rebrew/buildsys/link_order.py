@@ -13,9 +13,9 @@ Usage:
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass
 lazy import difflib
+lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -207,7 +207,7 @@ _BLOCK_RE = re.compile(r"(?i)(?P<cmd>set|add_library|add_executable)[ \t]*\(")
 _COMMENT_RE = re.compile(r"#[^\n]*")
 
 
-@dataclass
+@dataclass(slots=True)
 class _Block:
     """One CMake source list: spans of its managed source tokens."""
 

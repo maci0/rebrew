@@ -48,10 +48,10 @@ never needed at build time.
 from __future__ import annotations
 
 import dataclasses
-from typing import Any
 lazy import struct
 lazy from collections.abc import Callable
 lazy from pathlib import Path
+lazy from typing import Any
 
 lazy from rebrew.formats.pe_headers import pe_header
 lazy from rebrew.utils import atomic_write_text, last_change_ns, load_tomllib
@@ -126,7 +126,7 @@ def _section_rows(value: Any, where: str) -> list[dict[str, Any]]:
     return [_table(row, f"{where}.sections[{n}]") for n, row in enumerate(rows)]
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class SectionMeta:
     """One PE section header, in the field names the export format uses."""
 
@@ -149,7 +149,7 @@ class SectionMeta:
         }
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class ImportMeta:
     """One import slot: by name, or by ordinal when *name* is ``None``."""
 
@@ -168,7 +168,7 @@ class ImportMeta:
         return out
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class LayoutMetadata:
     """Complete reference layout for the post-link fixers, text-serializable."""
 

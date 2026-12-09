@@ -10,11 +10,11 @@ lazy import json
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
-from rebrew.compression import WireEncoding, precompress
 from rebrew.status_style import STATUS_LEGEND_ORDER, STATUS_SUMMARIES, status_text_css
 from rebrew.theme import FAVICON_SVG as FAVICON_SVG
 from rebrew.theme import SOCIAL_SVG as SOCIAL_SVG
 from rebrew.theme import TOKENS, inline, squeeze_css
+lazy from rebrew.compression import WireEncoding, precompress
 
 FAVICON_PATH = "/favicon.svg"
 SOCIAL_PATH = "/og.svg"

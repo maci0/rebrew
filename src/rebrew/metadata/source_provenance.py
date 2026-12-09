@@ -1,7 +1,7 @@
 """Target-scoped original-assembly evidence for source definitions without VAs."""
 
-import contextlib
 import threading
+lazy import contextlib
 lazy import hashlib
 lazy from collections.abc import Sequence
 lazy from contextlib import nullcontext

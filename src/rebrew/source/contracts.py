@@ -55,7 +55,7 @@ lazy from rebrew.utils import (
 _UNKNOWN_SHOWN = 5
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ContractSite:
     """One physical signature/declaration and the translation unit that sees it."""
 

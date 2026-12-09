@@ -6,8 +6,8 @@ lazy import subprocess
 
 import typer
 
-from rebrew.c_syntax.readability import changed_lines, findings
-from rebrew.cli import EXIT_MISMATCH, console, error_exit, json_print, require_config
+lazy from rebrew.c_syntax.readability import changed_lines, findings
+lazy from rebrew.cli import EXIT_MISMATCH, console, error_exit, json_print, require_config
 lazy from rebrew.config import load_config
 
 app = typer.Typer(

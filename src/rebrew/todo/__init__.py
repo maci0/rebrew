@@ -23,9 +23,8 @@ if TYPE_CHECKING:
 
 import typer
 
-from rebrew.cli import (
-    AllTargetsOption,
-    TargetOption,
+from rebrew.cli import AllTargetsOption, TargetOption
+lazy from rebrew.cli import (
     all_targets_run,
     console,
     error_exit,
@@ -35,55 +34,30 @@ from rebrew.cli import (
     require_non_negative,
     select_output_fields,
 )
-from rebrew.todo.collectors import (
-    collect_all as _collect_all_impl,
+lazy from rebrew.config import ProjectConfig as ProjectConfig
+lazy from rebrew.naming import (
+    external_vas,
+    inside_annotated_vas,
+    load_data,
+    scope_to_target,
 )
-from rebrew.todo.models import (
-    CAT_COMPILE_ERROR as CAT_COMPILE_ERROR,
-)
-from rebrew.todo.models import (
-    CAT_DATA_DRIFT as CAT_DATA_DRIFT,
-)
-from rebrew.todo.models import (
-    CAT_DOCUMENTED as CAT_DOCUMENTED,
-)
-from rebrew.todo.models import (
-    CAT_EXACT_ONLY as CAT_EXACT_ONLY,
-)
-from rebrew.todo.models import (
-    CAT_EXTRACT_ERROR as CAT_EXTRACT_ERROR,
-)
-from rebrew.todo.models import (
-    CAT_FIX_DELTA as CAT_FIX_DELTA,
-)
-from rebrew.todo.models import (
-    CAT_IDENTIFY_LIBRARY as CAT_IDENTIFY_LIBRARY,
-)
-from rebrew.todo.models import (
-    CAT_IMPROVE_MATCH as CAT_IMPROVE_MATCH,
-)
-from rebrew.todo.models import (
-    CAT_MISSING_ANNOTATION as CAT_MISSING_ANNOTATION,
-)
-from rebrew.todo.models import (
-    CAT_NAKED as CAT_NAKED,
-)
-from rebrew.todo.models import (
-    CAT_POSTLINK as CAT_POSTLINK,
-)
-from rebrew.todo.models import (
-    CAT_RUN_PROVER as CAT_RUN_PROVER,
-)
-from rebrew.todo.models import (
-    CAT_SETUP as CAT_SETUP,
-)
-from rebrew.todo.models import (
-    CAT_START_DATA as CAT_START_DATA,
-)
-from rebrew.todo.models import (
-    CAT_START_FUNCTION as CAT_START_FUNCTION,
-)
-from rebrew.todo.models import (
+lazy from rebrew.todo.collectors import collect_all as _collect_all_impl
+lazy from rebrew.todo.models import (
+    CAT_COMPILE_ERROR,
+    CAT_DATA_DRIFT,
+    CAT_DOCUMENTED,
+    CAT_EXACT_ONLY,
+    CAT_EXTRACT_ERROR,
+    CAT_FIX_DELTA,
+    CAT_IDENTIFY_LIBRARY,
+    CAT_IMPROVE_MATCH,
+    CAT_MISSING_ANNOTATION,
+    CAT_NAKED,
+    CAT_POSTLINK,
+    CAT_RUN_PROVER,
+    CAT_SETUP,
+    CAT_START_DATA,
+    CAT_START_FUNCTION,
     DATA_CATEGORIES,
     EXTERN_CACHE,
     EXTERN_CACHE_LOCK,
@@ -93,7 +67,9 @@ from rebrew.todo.models import (
     PROVE_MAX_DIFF_BYTES,
     PROVE_MAX_FUNC_BYTES,
     TODO_FIELDS,
+    TodoItem,
     begin_extern_cache,
+    calculate_roi,
     caller_boost,
     caller_boost_for_count,
     caller_count,
@@ -107,35 +83,18 @@ from rebrew.todo.models import (
     extern_source_stamp,
     flush_extern_cache,
     item_domain,
+    load_verify_entries,
     rank_by_impact,
     select_item_fields,
 )
-from rebrew.todo.models import (
-    TodoItem as TodoItem,
-)
-from rebrew.todo.models import (
-    calculate_roi as calculate_roi,
-)
-from rebrew.todo.models import (
-    load_verify_entries as load_verify_entries,
-)
-from rebrew.todo.render import (
+lazy from rebrew.todo.render import (
     CATEGORY_COLORS,
     LETTER_STATUSES,
     coverage_status_markup,
     render_stats_header,
     render_todo_panel,
 )
-from rebrew.todo.render import (
-    render_matched_headline as _render_matched_headline_impl,
-)
-lazy from rebrew.config import ProjectConfig as ProjectConfig
-lazy from rebrew.naming import (
-    external_vas,
-    inside_annotated_vas,
-    load_data,
-    scope_to_target,
-)
+lazy from rebrew.todo.render import render_matched_headline as _render_matched_headline_impl
 lazy from rebrew.utils import floor_pct
 
 

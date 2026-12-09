@@ -35,7 +35,7 @@ lazy from rebrew.workspace.status import (
     effective_status,
 )
 
-from .models import (
+lazy from .models import (
     CAT_COMPILE_ERROR,
     CAT_DATA_DRIFT,
     CAT_DOCUMENTED,

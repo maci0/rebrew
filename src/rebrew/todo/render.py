@@ -1,7 +1,7 @@
 """Terminal rendering helpers for ``rebrew todo``."""
 
-from typing import Any
 lazy from collections.abc import Callable
+lazy from typing import Any
 
 lazy from rich.panel import Panel
 

@@ -7,13 +7,13 @@ verdicts; backends own persistence, input discovery, snapshots and transactions.
 import contextlib
 import contextvars
 import logging
-import os
 import threading
 from collections.abc import Callable, Generator
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol, cast, runtime_checkable
 lazy import hashlib
+lazy import os
 
 from cachetools import LRUCache
 

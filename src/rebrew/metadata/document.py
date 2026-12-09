@@ -6,14 +6,14 @@ a ``source`` table. Only qualified tables such as ``SERVER.0x01006364`` become
 Writes go through the storage API.
 """
 
-import contextlib
 import logging
-import os
 import threading
 from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+lazy import contextlib
+lazy import os
 lazy import unicodedata
 lazy from collections.abc import Sequence
 lazy from datetime import UTC, datetime

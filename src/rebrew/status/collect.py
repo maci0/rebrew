@@ -103,7 +103,7 @@ def code_account_headline(pct: float, accounted: int, total: int) -> str:
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class VerifyInfo:
     """Summary of the last verify run."""
 
@@ -118,7 +118,7 @@ class VerifyInfo:
     library_total: int = 0
 
 
-@dataclass
+@dataclass(slots=True)
 class StatusReport:
     """Aggregated project health data."""
 

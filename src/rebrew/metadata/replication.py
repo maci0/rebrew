@@ -3,12 +3,12 @@
 import contextlib
 import logging
 import threading
-import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 lazy import hashlib
 lazy import json
 lazy import socket
+lazy import time
 lazy import uuid
 lazy from collections.abc import Callable, Generator, Iterator
 lazy from pathlib import Path

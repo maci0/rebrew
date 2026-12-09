@@ -45,7 +45,7 @@ def is_compiler_literal(name: str) -> bool:
     return name.startswith(COMPILER_LITERAL_PREFIXES)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class LinkSymbol:
     """One public or static data/code symbol in an MSVC map.
 

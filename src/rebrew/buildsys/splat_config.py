@@ -77,21 +77,21 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 lazy import shutil
+lazy from pathlib import Path
 
 import typer
 import yaml
-from yaml.resolver import Resolver
+lazy from yaml.resolver import Resolver
 
-from rebrew.buildsys.layout_meta import SectionMeta
 from rebrew.cli import (
     TargetOption,
     error_exit,
     json_print,
     require_config,
 )
+lazy from rebrew.buildsys.layout_meta import SectionMeta
 lazy from rebrew.config import target_module
 lazy from rebrew.limits import SPLAT_MAX_INT
 lazy from rebrew.metadata.bindings import iter_source_bindings
@@ -399,7 +399,7 @@ app = typer.Typer(
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Ignored:
     """One YAML key (or key value) the importer did not use, and why."""
 
@@ -407,7 +407,7 @@ class Ignored:
     reason: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Subsegment:
     """One ``[start, type, name]`` entry inside a segment."""
 
@@ -416,7 +416,7 @@ class Subsegment:
     name: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Segment:
     """One entry of the top-level ``segments`` list.
 
@@ -462,7 +462,7 @@ class Segment:
         return None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SplatConfig:
     """The typed splat surface rebrew consumes, plus what it ignored."""
 
@@ -830,7 +830,7 @@ def parse_splat_text(text: str, path: Path) -> SplatConfig:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SymbolSet:
     """Symbol rows read from a splat config's symbol files."""
 
@@ -890,7 +890,7 @@ def load_symbols(cfg_splat: SplatConfig) -> SymbolSet:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SourceBinding:
     """One annotation the import would add.
 
@@ -916,7 +916,7 @@ class SourceBinding:
         return f"{reversed_dir}/{self.path}" if reversed_dir else self.path
 
 
-@dataclass
+@dataclass(slots=True)
 class ImportPlan:
     """What :func:`apply_plan` would write, and what it would not."""
 

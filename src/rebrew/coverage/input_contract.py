@@ -7,14 +7,14 @@ constructing the envelope.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
-import stat
-import unicodedata
-from pathlib import Path
-from typing import Any
+lazy import hashlib
+lazy import json
 lazy import os
+lazy import stat
+lazy import unicodedata
+lazy from pathlib import Path
+lazy from typing import Any
 
 from rebrew.errors import RebrewError
 lazy from rebrew.workspace.status import MATCHED_STATUSES

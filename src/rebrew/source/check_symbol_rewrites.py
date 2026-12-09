@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
 lazy import json
 lazy import subprocess
 lazy import sys
 lazy import tempfile
 lazy from collections import Counter, defaultdict
 lazy from pathlib import Path
+lazy from typing import Any
 
 import typer
 

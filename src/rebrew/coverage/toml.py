@@ -620,7 +620,7 @@ def _read_previous(path: Path) -> dict[str, Any]:
 
 #: Per-target thread locks complement the file lock in _coverage_write_lock.
 #: Refcounts discard entries when the final writer releases them.
-@dataclass
+@dataclass(slots=True)
 class _WriteLock:
     lock: threading.Lock
     count: int = 0

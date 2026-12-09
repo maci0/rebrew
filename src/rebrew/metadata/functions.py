@@ -16,7 +16,6 @@ import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 lazy import copy
 lazy import math
@@ -25,6 +24,7 @@ lazy import typing
 lazy import unicodedata
 lazy from collections.abc import Callable
 lazy from datetime import UTC, datetime
+lazy from pathlib import Path
 
 lazy import tomlkit
 
@@ -2054,7 +2054,7 @@ class LibraryOverrideError(RebrewError, RuntimeError):
     """A declared library override is malformed (bad TOML / bad fields)."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class LibraryOverride:
     """Effective per-library compile override found for a source directory.
 
