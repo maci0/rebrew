@@ -1321,6 +1321,10 @@ _TYPE_PHRASES = frozenset(
 )
 
 
+#: Distinct declared type spellings kept by type-size caches.
+_TYPE_SIZE_CACHE_ENTRIES = 4096
+
+
 def c_type_size(ctype: str) -> int:
     """Byte size of a C type on the 32-bit target (pointers are 4); a type it
     cannot size is read as 4-byte elements."""
@@ -1328,6 +1332,7 @@ def c_type_size(ctype: str) -> int:
     return 4 if size is None else size
 
 
+@functools.lru_cache(maxsize=_TYPE_SIZE_CACHE_ENTRIES)
 def _known_type_size(ctype: str, pointer_width: int | None = None) -> int | None:
     """Byte size of a C type on the 32-bit target (pointers are 4), or ``None``
     for a type it cannot size (a struct, an unknown typedef). Pointer-sized
@@ -1362,30 +1367,9 @@ def _is_pointer_type(ctype: str) -> bool:
     return "*" in ctype or any(w in _POINTER_TYPEDEFS for w in _C_IDENT_RE.findall(ctype))
 
 
-def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
-    """Known symbol extent from SIZE or a supported fixed-size declaration.
-
-    An invalid explicit SIZE stays unknown rather than being truncated or
-    replaced by an estimate. Unresolved bounds, structs, and unknown typedefs
-    need explicit SIZE; a guessed prefix cannot prove the complete symbol.
-    Zero is an unspecified size. Type inference uses the existing x86_32
-    model; other architectures need explicit SIZE.
-    """
-    from rebrew.metadata.functions import as_metadata_int
-
-    try:
-        size = as_metadata_int(fields.get("size", 0))
-    except TypeError, ValueError:
-        return 0
-    if size < 0:
-        return 0
-    if size:
-        return size
-    if arch != "x86_32":
-        return 0
-    type_str = fields.get("type")
-    if not isinstance(type_str, str) or not type_str:
-        return 0
+@functools.lru_cache(maxsize=_TYPE_SIZE_CACHE_ENTRIES)
+def _infer_x86_32_type_size(type_str: str) -> int:
+    """Infer byte size of a fixed-size C declaration on x86_32, or 0 if unknown."""
     # ``T (*)[N]`` is one pointer. Parentheses must not hide the extent, and
     # reading ``[N]`` as a dimension would make it N pointers.
     # A ``(*)`` inside the bound, as in ``int[sizeof(char (*)[4])]``, is not
@@ -1418,6 +1402,41 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
     return _multiply_bounds(width, dimensions)
 
 
+def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
+    """Known symbol extent from SIZE or a supported fixed-size declaration.
+
+    An invalid explicit SIZE stays unknown rather than being truncated or
+    replaced by an estimate. Unresolved bounds, structs, and unknown typedefs
+    need explicit SIZE; a guessed prefix cannot prove the complete symbol.
+    Zero is an unspecified size. Type inference uses the existing x86_32
+    model; other architectures need explicit SIZE.
+    """
+    raw_size = fields.get("size")
+    if raw_size is not None:
+        if type(raw_size) is int:
+            if raw_size > 0:
+                return raw_size
+            if raw_size < 0:
+                return 0
+        else:
+            from rebrew.metadata.functions import as_metadata_int
+
+            try:
+                size = as_metadata_int(raw_size)
+            except TypeError, ValueError:
+                return 0
+            if size < 0:
+                return 0
+            if size:
+                return size
+    if arch != "x86_32":
+        return 0
+    type_str = fields.get("type")
+    if not type_str or (type(type_str) is not str and not isinstance(type_str, str)):
+        return 0
+    return _infer_x86_32_type_size(type_str)
+
+
 def _multiply_bounds(width: int, bounds: Sequence[Any]) -> int:
     for bound in bounds:
         if not isinstance(bound, int) or bound <= 0:
@@ -1426,10 +1445,6 @@ def _multiply_bounds(width: int, bounds: Sequence[Any]) -> int:
         if width > _MAX_ESTIMATED_BYTES:
             return 0
     return width
-
-
-#: Distinct declared type spellings kept by :func:`estimate_type_size`.
-_TYPE_SIZE_CACHE_ENTRIES = 4096
 
 
 @functools.lru_cache(maxsize=_TYPE_SIZE_CACHE_ENTRIES)
