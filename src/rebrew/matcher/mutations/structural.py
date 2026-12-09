@@ -466,11 +466,7 @@ def mut_reorder_register_vars(s: str, rng: random.Random) -> str | None:
 
 _QUERY_SWITCH_STMT = LazyQuery(
     C_LANGUAGE,
-    """
-    (switch_statement
-        condition: (parenthesized_expression) @cond
-        body: (compound_statement) @body) @stmt
-""",
+    "(switch_statement condition: (parenthesized_expression) @cond body: (compound_statement) @body) @stmt",
 )
 
 

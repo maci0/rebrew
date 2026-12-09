@@ -413,6 +413,23 @@ def _run_flag_sweep_for(
     )
 
 
+def _build_candidate(p: BuildParams, cl_cmd: str, inc_dir: str, profile: str, **kwargs: Any) -> Any:
+    return compile_seam.build_candidate_obj_only(
+        p.seed_src,
+        cl_cmd,
+        inc_dir,
+        p.cflags,
+        p.symbol,
+        env=p.msvc_env,
+        cache=p.cc,
+        timeout=p.cfg.compile_timeout,
+        extra_include_dirs=[str(p.seed_c.parent.resolve())],
+        profile=profile,
+        cfg=p.cfg,
+        **kwargs,
+    )
+
+
 def run_single_flag_sweep(
     p: BuildParams,
     tier: str,
@@ -455,19 +472,12 @@ def run_single_flag_sweep(
         error_exit(str(exc), json_mode=json_output)
 
     sim_res = None
-    res = compile_seam.build_candidate_obj_only(
-        p.seed_src,
+    res = _build_candidate(
+        p,
         p.cl,
         p.inc,
-        p.cflags,
-        p.symbol,
-        env=p.msvc_env,
-        cache=p.cc,
-        timeout=p.cfg.compile_timeout,
-        extra_include_dirs=[str(p.seed_c.parent.resolve())],
+        getattr(p.cfg, "compiler_profile", ""),
         posix_style=getattr(p.cfg, "posix_style", False),
-        profile=getattr(p.cfg, "compiler_profile", ""),
-        cfg=p.cfg,
     )
     if res.ok and res.obj_bytes:
         obj_bytes = res.obj_bytes
@@ -786,19 +796,7 @@ def run_single_toolchain_sweep(
     )
     results: list[tuple[float, bool, int, int, str]] = []
     for profile, cl_cmd, inc_dir in toolchains:
-        res = compile_seam.build_candidate_obj_only(
-            p.seed_src,
-            cl_cmd,
-            inc_dir,
-            p.cflags,
-            p.symbol,
-            env=p.msvc_env,
-            cache=p.cc,
-            timeout=p.cfg.compile_timeout,
-            extra_include_dirs=[str(p.seed_c.parent.resolve())],
-            profile=profile,
-            cfg=p.cfg,
-        )
+        res = _build_candidate(p, cl_cmd, inc_dir, profile)
         if not (res.ok and res.obj_bytes):
             results.append((float("inf"), False, 0, 0, profile))
             continue

@@ -1202,44 +1202,25 @@ def run_all(
     reversed_dir = cfg.reversed_dir
     ignored = set(cfg.ignored_symbols or [])
 
+    find_kw: dict[str, Any] = {
+        "ignored": ignored,
+        "cfg": cfg,
+        "warn_duplicates": not json_output,
+        "min_size": min_size,
+    }
     if flag_sweep or improve:
         # Both batch modes sweep the same candidate set; only the label and
         # the driver below differ.
-        stubs = find_all_matching(
-            reversed_dir,
-            ignored=ignored,
-            cfg=cfg,
-            warn_duplicates=not json_output,
-            min_size=min_size,
-        )
+        stubs = find_all_matching(reversed_dir, **find_kw)
         mode_label = "NEAR_MATCHING (flag-sweep)" if flag_sweep else "NEAR_MATCHING (improve)"
     elif size_mismatch:
-        stubs = find_size_mismatch(
-            reversed_dir,
-            ignored=ignored,
-            cfg=cfg,
-            warn_duplicates=not json_output,
-            min_size=min_size,
-        )
+        stubs = find_size_mismatch(reversed_dir, **find_kw)
         mode_label = "SIZE_MISMATCH (GA)"
     elif near_miss:
-        stubs = find_near_miss(
-            reversed_dir,
-            ignored=ignored,
-            max_delta=threshold,
-            cfg=cfg,
-            warn_duplicates=not json_output,
-            min_size=min_size,
-        )
+        stubs = find_near_miss(reversed_dir, max_delta=threshold, **find_kw)
         mode_label = "NEAR_MATCHING (near-miss)"
     else:
-        stubs = find_all_stubs(
-            reversed_dir,
-            ignored=ignored,
-            cfg=cfg,
-            warn_duplicates=not json_output,
-            min_size=min_size,
-        )
+        stubs = find_all_stubs(reversed_dir, **find_kw)
         mode_label = "STUB"
 
     if max_size is not None:
@@ -1272,18 +1253,7 @@ def run_all(
 
     if dry_run:
         if json_output:
-            items = []
-            for stub in stubs:
-                item: dict[str, Any] = {
-                    "file": str(stub.filepath),
-                    "va": stub.va,
-                    "size": stub.size,
-                    "symbol": stub.symbol,
-                    "cflags": stub.cflags,
-                }
-                if stub.delta != NO_DELTA:
-                    item["delta"] = stub.delta
-                items.append(item)
+            items = [_stub_row(stub, cflags=stub.cflags) for stub in stubs]
             json_print({"mode": mode_label, "dry_run": True, "count": len(stubs), "items": items})
         else:
             console.print("Dry run — exiting.")
@@ -1596,15 +1566,7 @@ def run_all(
         solutions_out.extend(stub_solutions)
 
     for stub, matched, output_summary, _record, _stub_solutions in outcomes:
-        result_entry: dict[str, Any] = {
-            "file": str(stub.filepath),
-            "va": stub.va,
-            "size": stub.size,
-            "symbol": stub.symbol,
-            "matched": matched,
-        }
-        if stub.delta != NO_DELTA:
-            result_entry["delta"] = stub.delta
+        result_entry = _stub_row(stub, matched=matched)
 
         if matched:
             matched_count += 1
@@ -1653,6 +1615,19 @@ def run_all(
                     f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
                 )
     return matched_count, failed_count
+
+
+def _stub_row(stub: StubInfo, *, include_delta: bool = True, **extra: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "file": str(stub.filepath),
+        "va": stub.va,
+        "size": stub.size,
+        "symbol": stub.symbol,
+        **extra,
+    }
+    if include_delta and stub.delta != NO_DELTA:
+        row["delta"] = stub.delta
+    return row
 
 
 def _run_batch_flag_sweep(
@@ -1717,17 +1692,15 @@ def _run_batch_flag_sweep(
         except Exception as exc:  # one bad sweep must not abort the batch
             log.warning("Flag sweep failed for %s: %s", stub.symbol, exc, exc_info=True)
             sweep_results.append(
-                {
-                    "file": str(stub.filepath),
-                    "va": stub.va,
-                    "size": stub.size,
-                    "symbol": stub.symbol,
-                    "best_score": None,
-                    "best_flags": None,
-                    "exact": False,
-                    "promoted": False,
-                    "error": f"{exc.__class__.__name__}: {exc}",
-                }
+                _stub_row(
+                    stub,
+                    include_delta=False,
+                    best_score=None,
+                    best_flags=None,
+                    exact=False,
+                    promoted=False,
+                    error=f"{exc.__class__.__name__}: {exc}",
+                )
             )
             continue
 
@@ -1744,17 +1717,12 @@ def _run_batch_flag_sweep(
             # red for CI).  When validation DID run, only a confirmed match
             # counts (the sweep score alone masks reloc targets).
             exact_count += 1
-        result_entry: dict[str, Any] = {
-            "file": str(stub.filepath),
-            "va": stub.va,
-            "size": stub.size,
-            "symbol": stub.symbol,
-            "best_score": floor_places(best_score, 2) if math.isfinite(best_score) else None,
-            "best_flags": best_flags or None,
-            "exact": is_exact,
-        }
-        if stub.delta != NO_DELTA:
-            result_entry["delta"] = stub.delta
+        result_entry = _stub_row(
+            stub,
+            best_score=floor_places(best_score, 2) if math.isfinite(best_score) else None,
+            best_flags=best_flags or None,
+            exact=is_exact,
+        )
 
         cflags_updated = False
         confirmed = False

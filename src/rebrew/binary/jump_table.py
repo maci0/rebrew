@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 lazy import logging
+lazy from collections.abc import Callable
 lazy from typing import Any
 
 lazy from capstone.x86 import X86_OP_REG
@@ -131,6 +132,21 @@ def _insn_reg_reg(insn: Any) -> tuple[str, str] | None:
     return None
 
 
+def _reg_imm_or_regex(
+    insn: Any, pattern: re.Pattern[str], parse_val: Callable[[str], int], *, search: bool = False
+) -> tuple[str, int] | None:
+    pair = _insn_reg_imm(insn)
+    if pair is not None:
+        return pair
+    m = pattern.search(insn.op_str) if search else pattern.match(insn.op_str)
+    if m is None:
+        return None
+    try:
+        return m.group(1), parse_val(m.group(2))
+    except ValueError:
+        return None
+
+
 def index_bound(window: list[Any], index_reg: str | None) -> int | None:
     """Highest switch index the instructions in *window* allow, else ``None``.
 
@@ -141,40 +157,19 @@ def index_bound(window: list[Any], index_reg: str | None) -> int | None:
     for k in range(len(window) - 1, -1, -1):
         prev = window[k]
         if prev.mnemonic == "cmp":
-            pair = _insn_reg_imm(prev)
-            if pair is not None:
-                reg, value = pair
-            else:
-                cm = _CMP_IMM_RE.search(prev.op_str)
-                if cm is None:
-                    continue
-                try:
-                    reg, value = cm.group(1), parse_int_literal(cm.group(2))
-                except ValueError:
-                    continue
-            if reg not in copies:
+            pair = _reg_imm_or_regex(prev, _CMP_IMM_RE, parse_int_literal, search=True)
+            if pair is None or pair[0] not in copies:
                 continue
+            value = pair[1]
             if 0 <= value <= 0xFFFF:
                 below = k + 1 < len(window) and window[k + 1].mnemonic in _BELOW_GUARDS
                 if below and value == 0:
                     continue
                 return value - 1 if below else value
         elif prev.mnemonic == "and":
-            pair = _insn_reg_imm(prev)
-            if pair is not None:
-                reg, value = pair
-            else:
-                am = _MASK_RE.match(prev.op_str)
-                if am is None:
-                    continue
-                try:
-                    reg, value = am.group(1), int(am.group(2), 16)
-                except ValueError:
-                    continue
-            if reg != index_reg:
-                continue
-            if _is_index_mask(value):
-                return value
+            pair = _reg_imm_or_regex(prev, _MASK_RE, lambda s: int(s, 16))
+            if pair is not None and pair[0] == index_reg and _is_index_mask(pair[1]):
+                return pair[1]
     return None
 
 
