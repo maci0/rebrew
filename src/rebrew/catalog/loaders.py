@@ -62,6 +62,30 @@ def _read_json_bytes(path: Path) -> bytes | memoryview:
     return memoryview(raw)[3:] if raw.startswith(b"\xef\xbb\xbf") else raw
 
 
+_INVENTORY_ROW_LIST_TYPE: Any = None
+
+
+def _inventory_row_list_type() -> Any:
+    """Return ``list[_InventoryRow]`` lazily so ``msgspec`` stays lazy-imported."""
+    global _INVENTORY_ROW_LIST_TYPE
+    if _INVENTORY_ROW_LIST_TYPE is not None:
+        return _INVENTORY_ROW_LIST_TYPE
+
+    class _InventoryRow(msgspec.Struct):
+        va: Any = None
+        size: Any = None
+        name: Any = None
+        ghidra_name: Any = None
+        tool_name: Any = None
+        generated_by: Any = msgspec.field(name="_generated_by", default=None)
+
+    row_list_type = list[_InventoryRow]
+    with _structure_json_cache_lock:
+        if _INVENTORY_ROW_LIST_TYPE is None:
+            _INVENTORY_ROW_LIST_TYPE = row_list_type
+        return _INVENTORY_ROW_LIST_TYPE
+
+
 def _parse_structure_rows(
     path: Path,
 ) -> tuple[tuple[tuple[int, int, str, str], ...], tuple[tuple[str, int], ...]]:
@@ -74,37 +98,89 @@ def _parse_structure_rows(
     if cached is not None and cached[0] == fp:
         return cached[2]
     payload = _read_json_bytes(path)
+    typed_rows: list[Any] | None = None
     try:
-        data = msgspec.json.decode(payload)
+        typed_rows = msgspec.json.decode(payload, type=_inventory_row_list_type())
+    except msgspec.ValidationError:
+        # Fallback for arrays containing non-object items (skipped below) or non-array root.
+        typed_rows = None
     except msgspec.DecodeError as e:
         raise ValueError(f"Corrupt structure JSON at {path}: {e}") from e
-    if not isinstance(data, list):
-        raise ValueError(
-            f"Corrupt structure JSON at {path}: Expected a JSON array, got {type(data).__name__}"
-        )
+
     dropped: Counter[str] = Counter()
     rows: list[tuple[int, int, str, str]] = []
+    rows_append = rows.append
     from_dict = FunctionEntry.from_dict
-    for d in data:
-        # Entries stamped `_generated_by: "rebrew coverage catalog"` are the
-        # catalog's own export; reading them as Ghidra evidence would inflate
-        # detection stats.
-        if type(d) is not dict or d.get("_generated_by") == "rebrew coverage catalog":
-            continue
-        entry = from_dict(d)
-        name = entry.name
-        if name:
-            problem = function_name_problem(name)
-            if problem is not None:
-                dropped[problem] += 1
-                name = ""
-        tool_name = entry.tool_name
-        if tool_name:
-            problem = function_name_problem(tool_name)
-            if problem is not None:
-                dropped[problem] += 1
-                tool_name = ""
-        rows.append((entry.va, entry.size, name, tool_name))
+    name_problem = function_name_problem
+    max_chars = 4096
+
+    if typed_rows is not None:
+        for item in typed_rows:
+            if item.generated_by == "rebrew coverage catalog":
+                continue
+            va = item.va
+            size = item.size
+            if type(va) is int and type(size) is int and va >= 0 and size >= 0:
+                raw_name = item.name or item.ghidra_name or item.tool_name or ""
+                name = raw_name if type(raw_name) is str else ""
+                raw_tool = item.tool_name or item.ghidra_name or ""
+                tool_name = raw_tool if type(raw_tool) is str else ""
+            else:
+                d_fallback: dict[str, Any] = {}
+                if va is not None:
+                    d_fallback["va"] = va
+                if size is not None:
+                    d_fallback["size"] = size
+                if item.name is not None:
+                    d_fallback["name"] = item.name
+                if item.ghidra_name is not None:
+                    d_fallback["ghidra_name"] = item.ghidra_name
+                if item.tool_name is not None:
+                    d_fallback["tool_name"] = item.tool_name
+                entry = from_dict(d_fallback)
+                va, size, name, tool_name = entry.va, entry.size, entry.name, entry.tool_name
+            if name and not (len(name) <= max_chars and name.isascii() and name.isprintable()):
+                problem = name_problem(name)
+                if problem is not None:
+                    dropped[problem] += 1
+                    name = ""
+            if tool_name and not (
+                len(tool_name) <= max_chars and tool_name.isascii() and tool_name.isprintable()
+            ):
+                problem = name_problem(tool_name)
+                if problem is not None:
+                    dropped[problem] += 1
+                    tool_name = ""
+            rows_append((va, size, name, tool_name))
+    else:
+        try:
+            data = msgspec.json.decode(payload)
+        except msgspec.DecodeError as e:
+            raise ValueError(f"Corrupt structure JSON at {path}: {e}") from e
+        if not isinstance(data, list):
+            raise ValueError(
+                f"Corrupt structure JSON at {path}: Expected a JSON array, got {type(data).__name__}"
+            )
+        for d in data:
+            # Entries stamped `_generated_by: "rebrew coverage catalog"` are the
+            # catalog's own export; reading them as Ghidra evidence would inflate
+            # detection stats.
+            if type(d) is not dict or d.get("_generated_by") == "rebrew coverage catalog":
+                continue
+            entry = from_dict(d)
+            name = entry.name
+            if name:
+                problem = name_problem(name)
+                if problem is not None:
+                    dropped[problem] += 1
+                    name = ""
+            tool_name = entry.tool_name
+            if tool_name:
+                problem = name_problem(tool_name)
+                if problem is not None:
+                    dropped[problem] += 1
+                    tool_name = ""
+            rows_append((entry.va, entry.size, name, tool_name))
     parsed = (tuple(rows), tuple(dropped.items()))
     cost = len(payload)
     with _structure_json_cache_lock:
