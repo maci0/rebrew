@@ -593,17 +593,28 @@ def _change(
             if str(other.get("name") or "") not in function_definition_hashes(text):
                 raise ValueError("counterpart no longer has its recorded unique definition")
             pin(counterpart, text)
-    preview = change_source_binding(
-        cfg.metadata_dir,
-        module,
-        va,
-        reason=reason,
-        identity=identity,
-        counterpart_va=counterpart_va,
-        dry_run=True,
-        expected_inputs=inputs,
-        project_root=cfg.root,
-    )
+
+    def _apply_binding(
+        *,
+        dry: bool = False,
+        cva: int | None = counterpart_va,
+        exp_digest: str | None = None,
+        exp_inputs: dict[Path, str] | None = None,
+    ) -> dict[str, Any]:
+        return change_source_binding(
+            cfg.metadata_dir,
+            module,
+            va,
+            reason=reason,
+            identity=identity,
+            counterpart_va=cva,
+            dry_run=dry,
+            expected_digest=exp_digest,
+            expected_inputs=exp_inputs,
+            project_root=cfg.root,
+        )
+
+    preview = _apply_binding(dry=True, exp_inputs=inputs)
     retarget_plan = None
     removed = None
     coordinated = None
@@ -706,15 +717,7 @@ def _change(
         ) as staged:
             for path, content in outputs.items():
                 staged.publish(path, content)
-            result = change_source_binding(
-                cfg.metadata_dir,
-                module,
-                va,
-                reason=reason,
-                identity=identity,
-                expected_digest=preview["input_digest"],
-                project_root=cfg.root,
-            )
+            result = _apply_binding(cva=None, exp_digest=preview["input_digest"])
             if retarget_plan is not None:
                 rename_source_provenance(
                     cfg.metadata_dir,
@@ -722,17 +725,7 @@ def _change(
                     symbol_rename=(retarget_plan.old_name, retarget_plan.new_name),
                 )
     else:
-        result = change_source_binding(
-            cfg.metadata_dir,
-            module,
-            va,
-            reason=reason,
-            identity=identity,
-            counterpart_va=counterpart_va,
-            expected_digest=preview["input_digest"],
-            expected_inputs=inputs,
-            project_root=cfg.root,
-        )
+        result = _apply_binding(exp_digest=preview["input_digest"], exp_inputs=inputs)
     return {
         **result,
         "input_digest": digest,
@@ -747,6 +740,39 @@ def _emit(result: dict[str, Any], json_output: bool) -> None:
         json_print(result)
     else:
         console.print(result)
+
+
+def _run_binding_command(
+    va: str,
+    *,
+    target: str | None,
+    json_output: bool,
+    source: Path | None = None,
+    name: str | None = None,
+    symbol: str | None = None,
+    counterpart: str | None = None,
+    reason: str,
+    dry_run: bool,
+    expected_digest: str | None,
+    retarget_references: bool = False,
+) -> None:
+    cfg = require_config(target=target, json_mode=json_output)
+    try:
+        result = _change(
+            cfg,
+            parse_va(va, json_mode=json_output),
+            source=source,
+            name=name,
+            symbol=symbol,
+            counterpart_va=parse_va(counterpart, json_mode=json_output) if counterpart else None,
+            reason=reason,
+            dry_run=dry_run,
+            expected_digest=expected_digest,
+            retarget_references=retarget_references,
+        )
+    except (OSError, ValueError, RenameError) as exc:
+        error_exit(str(exc), json_mode=json_output)
+    _emit(result, json_output)
 
 
 @app.command(
@@ -770,22 +796,15 @@ def retire(
     target: str | None = TargetOption,
 ) -> None:
     """Retire an incorrect source claim without deleting its native row or evidence."""
-    cfg = require_config(target=target, json_mode=json_output)
-    try:
-        result = _change(
-            cfg,
-            parse_va(va, json_mode=json_output),
-            source=None,
-            name=None,
-            symbol=None,
-            counterpart_va=parse_va(counterpart, json_mode=json_output) if counterpart else None,
-            reason=reason,
-            dry_run=dry_run,
-            expected_digest=expected_digest,
-        )
-    except (OSError, ValueError, RenameError) as exc:
-        error_exit(str(exc), json_mode=json_output)
-    _emit(result, json_output)
+    _run_binding_command(
+        va,
+        target=target,
+        json_output=json_output,
+        counterpart=counterpart,
+        reason=reason,
+        dry_run=dry_run,
+        expected_digest=expected_digest,
+    )
 
 
 @app.command(
@@ -818,23 +837,18 @@ def rebind(
     target: str | None = TargetOption,
 ) -> None:
     """Bind a unique definition; the replacement must earn its own comparison verdict."""
-    cfg = require_config(target=target, json_mode=json_output)
-    try:
-        result = _change(
-            cfg,
-            parse_va(va, json_mode=json_output),
-            source=source,
-            name=name,
-            symbol=symbol,
-            counterpart_va=None,
-            reason=reason,
-            dry_run=dry_run,
-            expected_digest=expected_digest,
-            retarget_references=retarget_references,
-        )
-    except (OSError, ValueError, RenameError) as exc:
-        error_exit(str(exc), json_mode=json_output)
-    _emit(result, json_output)
+    _run_binding_command(
+        va,
+        target=target,
+        json_output=json_output,
+        source=source,
+        name=name,
+        symbol=symbol,
+        reason=reason,
+        dry_run=dry_run,
+        expected_digest=expected_digest,
+        retarget_references=retarget_references,
+    )
 
 
 @app.command(
@@ -900,18 +914,19 @@ def rebind_batch(
             if apply
             else nullcontext()
         )
+
+        def _run_op(op: _Operation, *, preview_only: bool) -> dict[str, Any]:
+            return _change(
+                cfg,
+                **op,
+                reason=reason,
+                counterpart_va=None,
+                dry_run=preview_only,
+                expected_digest=None,
+            )
+
         with lock:
-            previews = [
-                _change(
-                    cfg,
-                    **operation,
-                    reason=reason,
-                    counterpart_va=None,
-                    dry_run=True,
-                    expected_digest=None,
-                )
-                for operation in operations
-            ]
+            previews = [_run_op(op, preview_only=True) for op in operations]
             digest = hashlib.sha256(
                 json.dumps(
                     [
@@ -930,16 +945,7 @@ def rebind_batch(
                 items = []
                 for operation in operations:
                     try:
-                        items.append(
-                            _change(
-                                cfg,
-                                **operation,
-                                reason=reason,
-                                counterpart_va=None,
-                                dry_run=False,
-                                expected_digest=None,
-                            )
-                        )
+                        items.append(_run_op(operation, preview_only=False))
                     except (OSError, ValueError, RenameError) as exc:
                         items.append({"va": f"{operation['va']:#x}", "error": str(exc)})
                         failed = True

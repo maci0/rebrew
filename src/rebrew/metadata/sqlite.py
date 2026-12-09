@@ -21,6 +21,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.metadata import lazydoc, rendered_toml
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import file_transaction, project_transaction
+lazy from rebrew.utils import atomic_write_bytes as _atomic_write_bytes
 lazy from rebrew.utils import (
     clone_plain,
     file_bytes_equal,
@@ -734,17 +735,22 @@ class SqliteStore:
         _check_database_schema(connection, self.location)
 
     @contextlib.contextmanager
+    def _sqlite_errors(self) -> Generator[None]:
+        try:
+            yield
+        except sqlite3.OperationalError as exc:
+            raise MetadataUnavailableError(f"{self.location}: {exc}") from exc
+        except sqlite3.Error as exc:
+            raise MetadataStorageError(f"{self.location}: {exc}") from exc
+
+    @contextlib.contextmanager
     def _reader(
         self,
     ) -> Generator[tuple[sqlite3.Connection | None, os.stat_result | None, _NamedCache | None]]:
         active = _connections().get(self.location)
         if active is not None:
-            try:
+            with self._sqlite_errors():
                 yield active, None, None
-            except sqlite3.OperationalError as exc:
-                raise MetadataUnavailableError(f"{self.location}: {exc}") from exc
-            except sqlite3.Error as exc:
-                raise MetadataStorageError(f"{self.location}: {exc}") from exc
             return
         readers: dict[Path, _Reader] | None = getattr(_CONNECTIONS, "readers", None)
         try:
@@ -755,7 +761,7 @@ class SqliteStore:
             yield None, None, None
             return
         identity = (stat.st_dev, stat.st_ino)
-        try:
+        with self._sqlite_errors():
             if readers is None:
                 connection = self._open_reader()
                 with (
@@ -779,10 +785,6 @@ class SqliteStore:
                 kept = (connection, identity, {})
                 readers[self.location] = kept
             yield kept[0], stat, kept[2]
-        except sqlite3.OperationalError as exc:
-            raise MetadataUnavailableError(f"{self.location}: {exc}") from exc
-        except sqlite3.Error as exc:
-            raise MetadataStorageError(f"{self.location}: {exc}") from exc
 
     def _open_reader(self) -> sqlite3.Connection | None:
         """Open a checked read-only connection, or return None before the first commit."""
@@ -1202,12 +1204,8 @@ class SqliteStore:
         ):
             connections = _connections()
             if self.location in connections:
-                try:
+                with self._sqlite_errors():
                     yield
-                except sqlite3.OperationalError as exc:
-                    raise MetadataUnavailableError(f"{self.location}: {exc}") from exc
-                except sqlite3.Error as exc:
-                    raise MetadataStorageError(f"{self.location}: {exc}") from exc
                 return
             self.location.parent.mkdir(parents=True, exist_ok=True)
             existed = self.location.exists()
@@ -1215,9 +1213,12 @@ class SqliteStore:
             if existed:
                 self.location.chmod(0o644)
             try:
-                with contextlib.closing(
-                    sqlite3.connect(self.location, timeout=30, isolation_level=None)
-                ) as connection:
+                with (
+                    self._sqlite_errors(),
+                    contextlib.closing(
+                        sqlite3.connect(self.location, timeout=30, isolation_level=None)
+                    ) as connection,
+                ):
                     connection.execute("PRAGMA busy_timeout = 30000")
                     connection.execute("PRAGMA journal_mode = DELETE")
                     connection.execute("PRAGMA synchronous = FULL")
@@ -1257,10 +1258,6 @@ class SqliteStore:
                         raise
                     finally:
                         connections.pop(self.location, None)
-            except sqlite3.OperationalError as exc:
-                raise MetadataUnavailableError(f"{self.location}: {exc}") from exc
-            except sqlite3.Error as exc:
-                raise MetadataStorageError(f"{self.location}: {exc}") from exc
             finally:
                 if not existed and not committed:
                     self.location.unlink(missing_ok=True)
@@ -2199,13 +2196,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
             or (parent / ".rebrew" / "metadata-doc").is_dir()
         ):
             cache_dirs.add(parent)
-        folders[:] = [
-            folder
-            for folder in folders
-            if not folder.startswith(".")
-            and folder not in {"node_modules", "__pycache__", TOML_BACKUP_DIRNAME}
-            and not folder.startswith(TOML_BACKUP_DIRNAME + "-")
-        ]
+        _prune_walk_dirs(folders)
     for cache_dir in sorted(cache_dirs):
         for rel in (_NAME_COVER_REL, _DATA_SCAN_ROLES_REL):
             candidate = cache_dir / rel
@@ -2287,18 +2278,23 @@ def extra_durable_sources(root: Path) -> list[Path]:
                 and not p.name.casefold().endswith(".before-restore")
             )
         )
-    snapshots = root / _SNAPSHOTS_DIR_REL
-    if snapshots.is_dir():
+
+    def _add_coverage_tomls(directory: Path) -> None:
         sources.extend(
             sorted(
                 p
-                for p in snapshots.iterdir()
+                for p in directory.iterdir()
                 if p.is_file()
                 and p.name.casefold().startswith("coverage-")
                 and p.suffix.casefold() == ".toml"
                 and _kept(p)
+                and p not in sources
             )
         )
+
+    snapshots = root / _SNAPSHOTS_DIR_REL
+    if snapshots.is_dir():
+        _add_coverage_tomls(snapshots)
     # Coverage exports land in any `--output` dir the operator chose; the
     # documented default is snapshots/ (above) and the legacy db/ dir still
     # holds the only copy of history import-history has not yet imported.
@@ -2312,24 +2308,8 @@ def extra_durable_sources(root: Path) -> list[Path]:
             folders[:] = []
             continue
         if parent != snapshots:
-            sources.extend(
-                sorted(
-                    p
-                    for p in parent.iterdir()
-                    if p.is_file()
-                    and p.name.casefold().startswith("coverage-")
-                    and p.suffix.casefold() == ".toml"
-                    and _kept(p)
-                    and p not in sources
-                )
-            )
-        folders[:] = [
-            folder
-            for folder in folders
-            if not folder.startswith(".")
-            and folder not in {"node_modules", "__pycache__", TOML_BACKUP_DIRNAME}
-            and not folder.startswith(TOML_BACKUP_DIRNAME + "-")
-        ]
+            _add_coverage_tomls(parent)
+        _prune_walk_dirs(folders)
     # The walk skips hidden `.rebrew/`, yet it is a valid `--output`
     # (`coverage export --output .rebrew`) whose exports may hold status
     # history import-history has not merged. Sweep only its top level, not
@@ -2338,17 +2318,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
     # for other sidecars.
     rebrew_dir = root / ".rebrew"
     if rebrew_dir.is_dir():
-        sources.extend(
-            sorted(
-                p
-                for p in rebrew_dir.iterdir()
-                if p.is_file()
-                and p.name.casefold().startswith("coverage-")
-                and p.suffix.casefold() == ".toml"
-                and _kept(p)
-                and p not in sources
-            )
-        )
+        _add_coverage_tomls(rebrew_dir)
     # TOML-backend transfer snapshots sit beside each store
     # (`<store>.toml.before-transfer` plus rotated `.1`, `.2`, from
     # metadata_transfer._snapshot_destination): the only copy of what a
@@ -2410,6 +2380,21 @@ def extra_durable_sources(root: Path) -> list[Path]:
     return sources
 
 
+def _prune_walk_dirs(folders: list[str], *, skip_store_dropins: bool = False) -> None:
+    """Prune hidden, cache, and backup directories from an ``os.walk`` folder list in place."""
+    folders[:] = [
+        folder
+        for folder in folders
+        if not folder.startswith(".")
+        and folder not in {"node_modules", "__pycache__", TOML_BACKUP_DIRNAME}
+        and not folder.startswith(TOML_BACKUP_DIRNAME + "-")
+        and (
+            not skip_store_dropins
+            or Path(folder).with_suffix(".toml").name not in _TOML_STORE_NAMES
+        )
+    ]
+
+
 def toml_store_trees(root: Path) -> list[tuple[Path, list[Path]]]:
     """``(directory, tree)`` pairs for every managed store under *root*.
 
@@ -2430,14 +2415,7 @@ def toml_store_trees(root: Path) -> list[tuple[Path, list[Path]]]:
                 members = metadata_paths(parent / name)
                 if members:
                     found.setdefault(parent, []).extend(members)
-        folders[:] = [
-            folder
-            for folder in folders
-            if not folder.startswith(".")
-            and folder not in {"node_modules", "__pycache__", TOML_BACKUP_DIRNAME}
-            and not folder.startswith(TOML_BACKUP_DIRNAME + "-")
-            and Path(folder).with_suffix(".toml").name not in _TOML_STORE_NAMES
-        ]
+        _prune_walk_dirs(folders, skip_store_dropins=True)
     return sorted(found.items())
 
 
@@ -3042,17 +3020,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
         sources = [path for store in sorted(collections) for path in metadata_paths(store)]
         if config is not None:
             sources.append(config)
-        for rel in _configured_binary_relpaths(root):
-            if not (root / rel).is_file():
-                # Publish anyway (the stores still need backing up), but not
-                # silently complete: the drill (verify_backup_bundle) refuses
-                # this bundle until the binary is backed up separately.
-                logger.warning(
-                    "%s: configured target binary missing; backup bundle will not carry it — "
-                    "back it up separately and restore it alongside this bundle",
-                    root / rel,
-                )
-        _warn_uncarried_backup_references(root)
+        _warn_missing_backup_binaries(root)
         sources.extend(root / rel for rel in target_binary_relpaths(root, required=True))
         for rel in binsync_state_relpaths(root, required=True):
             sources.extend(sorted(p for p in (root / rel).rglob("*") if p.is_file()))
@@ -3185,41 +3153,67 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
         except BaseException as original_error:
             # Restore every changed member even if one restore fails; chain
             # restore failures so none masks the original error.
-            restore_errors: list[BaseException] = []
-            for dest in reversed(changed):
-                original = before[dest]
-                try:
-                    if original is None:
-                        dest.unlink(missing_ok=True)
-                    else:
-                        atomic_write_bytes(dest, original[0], mode=original[1])
-                except BaseException as exc:
-                    restore_errors.append(exc)
-            if restore_errors:
-                raise BaseExceptionGroup(
-                    "metadata restore failed during rollback", [original_error, *restore_errors]
-                ) from original_error
+            _raise_rollback(original_error, _rollback_files(changed, before))
             raise
-        # As on SQLite restore, drop the previous tree's JSON parse cache
-        # beside a ``verify_cache.toml`` the bundle did not carry (it
-        # describes the displaced document). Best-effort after a successful
-        # install, never a reason to fail the restore.
-        installed_set = set(installed)
-        for path in installed:
-            # `with_suffix` on `verify_baseline.toml` yields
-            # `verify_baseline.json`, not the carried
-            # `verify_baseline.toml.json`: clear both so neither stale form
-            # survives a restore carrying neither.
-            sidecars = (
-                (path.with_suffix(".json"), Path(str(path) + ".json"))
-                if path.name == "verify_baseline.toml"
-                else (path.with_suffix(".json"),)
-            )
-            for sidecar in sidecars:
-                if sidecar not in installed_set:
-                    with contextlib.suppress(OSError):
-                        sidecar.unlink(missing_ok=True)
+        _drop_stale_sidecars(installed)
         return tuple(installed)
+
+
+def _warn_missing_backup_binaries(root: Path) -> None:
+    """Log missing configured target binaries and uncarried backup references."""
+    for rel in _configured_binary_relpaths(root):
+        if not (root / rel).is_file():
+            # Publish anyway (the stores still need backing up), but not
+            # silently complete: the drill (verify_backup_bundle) refuses
+            # this bundle until the binary is backed up separately.
+            logger.warning(
+                "%s: configured target binary missing; backup bundle will not carry it — "
+                "back it up separately and restore it alongside this bundle",
+                root / rel,
+            )
+    _warn_uncarried_backup_references(root)
+
+
+def _rollback_files(
+    paths: list[Path], before: dict[Path, tuple[bytes, int] | None]
+) -> list[BaseException]:
+    """Restore *paths* in reverse order from *before*, collecting any rollback errors."""
+    errors: list[BaseException] = []
+    for dest in reversed(paths):
+        original = before[dest]
+        try:
+            if original is None:
+                dest.unlink(missing_ok=True)
+            else:
+                _atomic_write_bytes(dest, original[0], mode=original[1])
+        except BaseException as exc:
+            errors.append(exc)
+    return errors
+
+
+def _raise_rollback(original_error: BaseException, restore_errors: list[BaseException]) -> None:
+    """Raise a BaseExceptionGroup when rollback itself fails; otherwise let caller re-raise."""
+    if restore_errors:
+        raise BaseExceptionGroup(
+            "metadata restore failed during rollback", [original_error, *restore_errors]
+        ) from original_error
+
+
+def _drop_stale_sidecars(installed: list[Path]) -> None:
+    """Drop stale JSON parse-cache sidecars beside restored TOML caches not carried by the bundle."""
+    installed_set = set(installed)
+    for path in installed:
+        # `with_suffix` on `verify_baseline.toml` yields `verify_baseline.json`, not
+        # the carried `verify_baseline.toml.json`: clear both spellings.
+        sidecars = (
+            (path.with_suffix(".json"), Path(str(path) + ".json"))
+            if path.name == "verify_baseline.toml"
+            else (path.with_suffix(".json"),)
+        )
+        for sidecar in sidecars:
+            if sidecar not in installed_set:
+                with contextlib.suppress(OSError):
+                    sidecar.unlink(missing_ok=True)
 
 
 def snapshot_metadata_database(root: Path, dest: Path) -> Path:
@@ -3359,15 +3353,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
     with _StagedBackup(backup_dir, nested=True) as (bundle, staged):
         dest = snapshot_metadata_database(root, bundle / METADATA_BACKUP_FILENAME)
         written: list[tuple[str, bytes]] = [(METADATA_BACKUP_FILENAME, dest.read_bytes())]
-        for rel in _configured_binary_relpaths(root):
-            if not (root / rel).is_file():
-                # As in the TOML backup: publish the stores, name the gap.
-                logger.warning(
-                    "%s: configured target binary missing; backup bundle will not carry it — "
-                    "back it up separately and restore it alongside this bundle",
-                    root / rel,
-                )
-        _warn_uncarried_backup_references(root)
+        _warn_missing_backup_binaries(root)
         for rel in target_binary_relpaths(root, required=True):
             _stage_backup_file(root, bundle, root / rel, 0o444, written)
         config = _project_config(root)
@@ -3643,38 +3629,25 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                     rotate_preserved_copy(preserved, preserved.read_bytes())
                 staged.replace(preserved)
 
-        from rebrew.utils import atomic_write_bytes as _awb
-        from rebrew.utils import file_bytes_equal as _fbe
         from rebrew.utils import make_writable_for_replace
 
         # Snapshot the extras first, so a database staging failure rolls them
         # back instead of leaving a half-restored tree.
-        _before: dict[Path, tuple[bytes | None, int]] = {}
-        for _src, _dest in _siblings:
-            _before[_dest] = (
-                (_dest.read_bytes(), _dest.stat().st_mode & 0o777) if _dest.is_file() else (None, 0)
-            )
+        _before: dict[Path, tuple[bytes, int] | None] = {
+            _dest: (_dest.read_bytes(), _dest.stat().st_mode & 0o777) if _dest.is_file() else None
+            for _src, _dest in _siblings
+        }
         _installed: list[Path] = []
 
         def rollback_siblings() -> list[BaseException]:
-            errors: list[BaseException] = []
-            for dest in reversed(_installed):
-                original, mode = _before[dest]
-                try:
-                    if original is None:
-                        dest.unlink(missing_ok=True)
-                    else:
-                        _awb(dest, original, mode=mode)
-                except BaseException as exc:
-                    errors.append(exc)
-            return errors
+            return _rollback_files(_installed, _before)
 
         try:
             for _src, _dest in _siblings:
                 _raw = _src.read_bytes()
-                _current, original_mode = _before[_dest]
-                if _current is not None and _current != _raw:
-                    preserve_displaced(_dest, _current, original_mode)
+                _original = _before[_dest]
+                if _original is not None and _original[0] != _raw:
+                    preserve_displaced(_dest, *_original)
                 if _src == config:
                     mode = _src.stat().st_mode & 0o777
                 elif config is not None and _is_in_binsync_state(_backup_root, _src):
@@ -3682,15 +3655,11 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                 else:
                     mode = _extra_mode(_dest)
                 _installed.append(_dest)
-                _awb(_dest, _raw, mode=mode)
-                if not _fbe(_dest, _raw):
+                _atomic_write_bytes(_dest, _raw, mode=mode)
+                if not file_bytes_equal(_dest, _raw):
                     raise MetadataStorageError(f"{_dest}: restored copy verification failed")
         except BaseException as original_error:
-            restore_errors = rollback_siblings()
-            if restore_errors:
-                raise BaseExceptionGroup(
-                    "metadata restore failed during rollback", [original_error, *restore_errors]
-                ) from original_error
+            _raise_rollback(original_error, rollback_siblings())
             raise
 
         tmp = location.with_name(f"{location.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
@@ -3774,26 +3743,8 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             with contextlib.suppress(OSError):
                 unlink_readonly(tmp, missing_ok=True)
             if not published:
-                restore_errors = rollback_siblings()
-                if restore_errors:
-                    raise BaseExceptionGroup(
-                        "metadata restore failed during rollback",
-                        [original_error, *restore_errors],
-                    ) from original_error
+                _raise_rollback(original_error, rollback_siblings())
             raise
         # A restored TOML cache invalidates only a sidecar from the previous live tree.
-        installed = set(_installed)
-        for path in _installed:
-            # `with_suffix` on `verify_baseline.toml` yields
-            # `verify_baseline.json`, not the carried
-            # `verify_baseline.toml.json`: clear both spellings.
-            sidecars = (
-                (path.with_suffix(".json"), Path(str(path) + ".json"))
-                if path.name == "verify_baseline.toml"
-                else (path.with_suffix(".json"),)
-            )
-            for sidecar in sidecars:
-                if sidecar not in installed:
-                    with contextlib.suppress(OSError):
-                        sidecar.unlink(missing_ok=True)
+        _drop_stale_sidecars(_installed)
     return location

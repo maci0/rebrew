@@ -293,6 +293,12 @@ def rewrite(src: ParsedSource, spans: list[tuple[int, int]], new_name: str) -> s
 # ---------------------------------------------------------------------------
 
 
+def _next_declarator(node: Any) -> Any:
+    if node.type == "parenthesized_declarator":
+        return next((c for c in node.named_children if c.type != "comment"), None)
+    return node.child_by_field_name("declarator") if node.type in _DECLARATOR_WRAPPERS else None
+
+
 def declarator_name(node: Any, src: ParsedSource) -> str | None:
     """Name a declarator declares, descending through pointer/array/function wrappers."""
     while node is not None:
@@ -300,12 +306,7 @@ def declarator_name(node: Any, src: ParsedSource) -> str | None:
             return find_function_name_in_node(node, src.data)
         if node.type in ("identifier", "field_identifier", "type_identifier"):
             return src.node_text(node)
-        if node.type == "parenthesized_declarator":
-            node = next((c for c in node.named_children if c.type != "comment"), None)
-            continue
-        if node.type not in _DECLARATOR_WRAPPERS:
-            return None
-        node = node.child_by_field_name("declarator")
+        node = _next_declarator(node)
     return None
 
 
@@ -317,12 +318,7 @@ def _declares_function(node: Any) -> bool:
             function = True
         elif node.type in ("pointer_declarator", "array_declarator"):
             function = False
-        if node.type == "parenthesized_declarator":
-            node = next((c for c in node.named_children if c.type != "comment"), None)
-            continue
-        if node.type not in _DECLARATOR_WRAPPERS:
-            break
-        node = node.child_by_field_name("declarator")
+        node = _next_declarator(node)
     return function
 
 

@@ -807,23 +807,17 @@ def canonical_va_key(va: Any) -> Any:
                 return int(va, 16)
             except ValueError:
                 pass
-        s = va.strip()
-        if s[:2].lower() == "0x":
-            try:
-                return int(s, 16)
-            except ValueError:
-                return s
+    elif isinstance(va, int):
         return va
-    if isinstance(va, int):
-        return va
-    if isinstance(va, str):
-        s = va.strip()
-        if s[:2].lower() == "0x":
-            try:
-                return int(s, 16)
-            except ValueError:
-                return s
-    return str(va)
+    elif not isinstance(va, str):
+        return str(va)
+    s = va.strip()
+    if s[:2].lower() == "0x":
+        try:
+            return int(s, 16)
+        except ValueError:
+            return s
+    return va if type(va) is str else str(va)
 
 
 def build_metadata_doc(

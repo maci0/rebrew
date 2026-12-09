@@ -556,25 +556,27 @@ def _append_definition(
     pieces.append(_make_piece(span, raw, spans, rows))
 
 
-def _function_rows(
-    entries: dict[tuple[str, int], dict[str, Any]], rel: str
+def _rows_for_rel(
+    entries: dict[tuple[str, int], dict[str, Any]], rel: str, *, functions_only: bool = False
 ) -> list[tuple[str, int, dict[str, Any]]]:
     return [
         (module, va, entry)
         for (module, va), entry in entries.items()
-        if str(entry.get("kind") or "FUNCTION") in FUNCTION_KINDS
+        if (not functions_only or str(entry.get("kind") or "FUNCTION") in FUNCTION_KINDS)
         and stored_file_matches(str(entry.get("file") or ""), rel)
     ]
+
+
+def _function_rows(
+    entries: dict[tuple[str, int], dict[str, Any]], rel: str
+) -> list[tuple[str, int, dict[str, Any]]]:
+    return _rows_for_rel(entries, rel, functions_only=True)
 
 
 def _data_rows(
     entries: dict[tuple[str, int], dict[str, Any]], rel: str
 ) -> list[tuple[str, int, dict[str, Any]]]:
-    return [
-        (module, va, entry)
-        for (module, va), entry in entries.items()
-        if stored_file_matches(str(entry.get("file") or ""), rel)
-    ]
+    return _rows_for_rel(entries, rel)
 
 
 def _layout_one(
@@ -770,6 +772,14 @@ def _union_rows(prior: _Piece, piece: _Piece) -> None:
             seen_keys.add(row[:2])
 
 
+def _register_piece(seen: dict[str, _Piece], ordered: list[_Piece], piece: _Piece) -> _Piece | None:
+    prior = seen.get(piece.name)
+    if prior is None:
+        seen[piece.name] = piece
+        ordered.append(piece)
+    return prior
+
+
 def _accept_storage(
     seen: dict[str, _Piece],
     ordered: list[_Piece],
@@ -777,10 +787,8 @@ def _accept_storage(
     *,
     json_output: bool,
 ) -> None:
-    prior = seen.get(piece.name)
+    prior = _register_piece(seen, ordered, piece)
     if prior is None:
-        seen[piece.name] = piece
-        ordered.append(piece)
         return
     if prior.static or piece.static:
         error_exit(
@@ -805,25 +813,18 @@ def _accept_function(
     shared: bool,
     json_output: bool,
 ) -> None:
-    prior = seen.get(piece.name)
+    prior = _register_piece(seen, ordered, piece)
     if prior is None:
-        seen[piece.name] = piece
-        ordered.append(piece)
         return
     if shared and prior.norm == piece.norm:
         _union_rows(prior, piece)
         return
-    if shared:
-        error_exit(
-            f"Refusing shared merge: {piece.name} differs between inputs. Nothing was written.",
-            json_mode=json_output,
-            kind="usage",
-        )
-    error_exit(
-        f"{piece.name} is defined in more than one input. Nothing was written.",
-        json_mode=json_output,
-        kind="usage",
+    msg = (
+        f"Refusing shared merge: {piece.name} differs between inputs. Nothing was written."
+        if shared
+        else f"{piece.name} is defined in more than one input. Nothing was written."
     )
+    error_exit(msg, json_mode=json_output, kind="usage")
 
 
 def _require_merged_functions(
@@ -1685,34 +1686,44 @@ def _merge_definitions(
         payload["guarded_interleave"] = True
     definitions: tuple[Any, ...] = ()
     files: tuple[Any, ...] = ()
+
+    def _refuse_error(exc: BaseException) -> None:
+        error_exit(str(exc), json_mode=json_output, kind=refusal_kind(exc))
+
+    def _includes_unchanged(*, check_contexts: bool = False) -> bool:
+        (
+            cur_watched,
+            cur_contexts,
+            cur_observed,
+            cur_shadows,
+            cur_probes,
+            cur_tolerated,
+        ) = _merge_include_inputs(cfg, input_files, accepted_includes)
+        return (
+            cur_watched == watched
+            and cur_observed == observed_inputs
+            and cur_shadows == shadows
+            and cur_probes == probes
+            and cur_tolerated == tolerated
+            and (
+                not check_contexts
+                or [c.as_dict() for c in cur_contexts] == [c.as_dict() for c in configurations]
+            )
+        )
+
     if transaction_inputs is not None:
         from rebrew.metadata.coordinated import coordinated_inputs
         from rebrew.metadata.source_provenance import plan_source_rehome
 
         try:
-            (
-                current_watched,
-                _,
-                current_observed,
-                current_shadows,
-                current_probes,
-                current_tolerated,
-            ) = _merge_include_inputs(cfg, input_files, accepted_includes)
-            if (
-                current_watched != watched
-                or current_observed != observed_inputs
-                or current_shadows != shadows
-                or current_probes != probes
-                or current_tolerated != tolerated
-                or (
-                    coordinated_inputs(
-                        Path(meta),
-                        transaction_paths,
-                        watched=watched,
-                        discovery_roots=[cfg.reversed_dir],
-                    )
-                    != transaction_inputs
+            if not _includes_unchanged() or (
+                coordinated_inputs(
+                    Path(meta),
+                    transaction_paths,
+                    watched=watched,
+                    discovery_roots=[cfg.reversed_dir],
                 )
+                != transaction_inputs
             ):
                 raise ValueError("merge inputs changed during planning")
             definitions, files = plan_source_rehome(Path(meta), source_texts, new_file, merged_text)
@@ -1738,11 +1749,7 @@ def _merge_definitions(
             if expected_digest is not None and expected_digest != digest:
                 raise ValueError("merge inputs changed; review a new preview")
         except (OSError, ValueError, UnicodeError) as exc:
-            error_exit(
-                str(exc),
-                json_mode=json_output,
-                kind=refusal_kind(exc),
-            )
+            _refuse_error(exc)
     elif expected_digest is not None:
         error_exit(
             "digest-guarded merge requires a project configuration",
@@ -1766,17 +1773,18 @@ def _merge_definitions(
     data_rows = [row for piece in store_out for row in piece.rows] + [
         row for layout in layouts for row in layout.carried
     ]
+    commit_kwargs: dict[str, Any] = {
+        "meta": meta,
+        "new_file": new_file,
+        "output_path": output_path,
+        "merged_text": merged_text,
+        "out_encoding": out_encoding,
+        "function_rows": function_rows,
+        "data_rows": data_rows,
+        "json_output": json_output,
+    }
     if transaction_inputs is None:
-        _commit_definitions(
-            meta=meta,
-            new_file=new_file,
-            output_path=output_path,
-            merged_text=merged_text,
-            out_encoding=out_encoding,
-            function_rows=function_rows,
-            data_rows=data_rows,
-            json_output=json_output,
-        )
+        _commit_definitions(**commit_kwargs)
         if delete:
             _delete_inputs(input_files, output_path, json_output=json_output)
     else:
@@ -1788,23 +1796,7 @@ def _merge_definitions(
         try:
 
             def validate_resolution() -> None:
-                (
-                    current,
-                    contexts,
-                    observations,
-                    current_shadows,
-                    current_probes,
-                    current_tolerated,
-                ) = _merge_include_inputs(cfg, input_files, accepted_includes)
-                if (
-                    current != watched
-                    or observations != observed_inputs
-                    or current_shadows != shadows
-                    or current_probes != probes
-                    or current_tolerated != tolerated
-                    or [context.as_dict() for context in contexts]
-                    != [context.as_dict() for context in configurations]
-                ):
+                if not _includes_unchanged(check_contexts=True):
                     raise ValueError("include resolution changed; review a new merge preview")
 
             def validate_after_publication() -> None:
@@ -1841,27 +1833,13 @@ def _merge_definitions(
                 validate=validate_resolution,
                 validate_after=validate_after_publication,
             ) as staged:
-                _commit_definitions(
-                    meta=meta,
-                    new_file=new_file,
-                    output_path=output_path,
-                    merged_text=merged_text,
-                    out_encoding=out_encoding,
-                    function_rows=function_rows,
-                    data_rows=data_rows,
-                    json_output=json_output,
-                    publisher=staged.publish,
-                )
+                _commit_definitions(**commit_kwargs, publisher=staged.publish)
                 store = metadata_store(Path(meta) / "rebrew-functions.toml")
                 replace_source_metadata(
                     Path(meta), definitions, files, expected_hash=store.digest()
                 )
         except (OSError, ValueError, UnicodeError) as exc:
-            error_exit(
-                str(exc),
-                json_mode=json_output,
-                kind=refusal_kind(exc),
-            )
+            _refuse_error(exc)
     _report_merge(
         json_output=json_output,
         payload=payload,

@@ -105,6 +105,13 @@ def _invalidate_data_cache(path: Path) -> None:
         _DATA_FILE_INDEX_OWNER.clear()
 
 
+def _save_data_doc(path: Path, doc: Any) -> None:
+    """Stamp format, write *doc* to *path*, and invalidate the in-process cache."""
+    stamp_format(doc)
+    metadata_store(path).write(doc, "metadata")
+    _invalidate_data_cache(path)
+
+
 def data_file_index(
     directory: Path | str | Any,
     *,
@@ -707,9 +714,7 @@ def set_data_fields_batch(
         doc = load_metadata_for_write(path, "data metadata", known_fields=DATA_METADATA_FIELDS)
         changed_entries = _patch_data_document(doc, updates, now=now)
         if changed_entries:
-            stamp_format(doc)
-            metadata_store(path).write(doc, "metadata")
-            _invalidate_data_cache(path)
+            _save_data_doc(path, doc)
     return changed_entries
 
 
@@ -800,9 +805,7 @@ def patch_data_fields_batch(
         with metadata_write_lock(directory, DATA_METADATA_FILENAME):
             doc, digest, changed = prepare(locked=True)
             if changed:
-                stamp_format(doc)
-                metadata_store(path).write(doc, "metadata")
-                _invalidate_data_cache(path)
+                _save_data_doc(path, doc)
     return {"dry_run": dry_run, "input_digest": digest, "changed": changed}
 
 
@@ -911,9 +914,7 @@ def delete_data_entries_batch(directory: Path | str | Any, targets: list[tuple[s
         doc = load_metadata_for_write(path, "data metadata", known_fields=DATA_METADATA_FIELDS)
         removed = delete_metadata_entries(doc, targets)
         if removed:
-            stamp_format(doc)
-            metadata_store(path).write(doc, "metadata")
-            _invalidate_data_cache(path)
+            _save_data_doc(path, doc)
     return removed
 
 
@@ -1013,9 +1014,7 @@ def move_data_entry(
             table[key] = value
         stamp_provenance(table, "data", now=now)
         doc[qualified_key(module, new_va)] = table
-        stamp_format(doc)
-        metadata_store(path).write(doc, "metadata")
-        _invalidate_data_cache(path)
+        _save_data_doc(path, doc)
     return moved
 
 
@@ -1078,9 +1077,7 @@ def record_data_rows(metadata_dir: Path | str | Any, rows: list[dict[str, Any]])
                     entry[key] = value
                     changed = True
         if changed:
-            stamp_format(doc)
-            metadata_store(path).write(doc, "metadata")
-            _invalidate_data_cache(path)
+            _save_data_doc(path, doc)
 
 
 # ---------------------------------------------------------------------------

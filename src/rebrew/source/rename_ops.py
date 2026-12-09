@@ -570,6 +570,25 @@ def _rename_annotations(
     return list({(e.module, e.va, e.kind): e for e in parsed}.values())
 
 
+def _append_role_change(
+    plan: RenamePlan,
+    project: _Project,
+    path: Path,
+    old_name: str,
+    new_name: str,
+    roles: set[str] | frozenset[str],
+    parsed: Any = None,
+) -> None:
+    spans = [
+        (o.start, o.end, o.line, o.column, o.role)
+        for o in occurrences(project.parsed(path) if parsed is None else parsed, old_name)
+        if o.role in roles
+    ]
+    change = _file_change(project, path, spans, new_name)
+    if change is not None:
+        plan.files.append(change)
+
+
 def _file_change(
     project: _Project, path: Path, spans: list[tuple[int, int, int, int, str]], new: str
 ) -> FileChange | None:
@@ -871,14 +890,7 @@ def plan_function_reference_binding(
     plan = RenamePlan(kind=KIND_FUNCTION, old_name=old_name, new_name=new_name)
     roles = ORDINARY_ROLES | ({ROLE_COMMENT} if comments else set())
     for path in hits:
-        spans = [
-            (o.start, o.end, o.line, o.column, o.role)
-            for o in occurrences(project.parsed(path), old_name)
-            if o.role in roles
-        ]
-        change = _file_change(project, path, spans, new_name)
-        if change is not None:
-            plan.files.append(change)
+        _append_role_change(plan, project, path, old_name, new_name, roles)
     symbol = str(row.get("symbol") or "_" + new_name)
     plan.files.extend(
         _linker_reference_changes(
@@ -1848,14 +1860,7 @@ def plan_type_rename(
     if comments:
         roles.add(ROLE_COMMENT)
     for path in hits:
-        spans = [
-            (o.start, o.end, o.line, o.column, o.role)
-            for o in occurrences(project.parsed(path), old_name)
-            if o.role in roles
-        ]
-        change = _file_change(project, path, spans, new_name)
-        if change is not None:
-            plan.files.append(change)
+        _append_role_change(plan, project, path, old_name, new_name, roles)
 
     word_re = name_regex(old_name)
     for (module, va), row in sorted(project.data_rows().items()):
@@ -2033,20 +2038,23 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
         if Path(name).absolute() not in paths
         and Path(name).name not in managed_metadata_filenames()
     )
-    discovered = (
-        {resolved_path(p) for p in iter_sources_and_headers(cfg.reversed_dir, cfg)}
-        if plan.input_hashes
-        else set()
-    )
+
+    def _current_sources() -> set[Path]:
+        return {resolved_path(p) for p in iter_sources_and_headers(cfg.reversed_dir, cfg)}
+
+    def _current_response_files() -> set[Path]:
+        return (
+            {resolved_path(p) for p in (root / "layout").rglob("*.rsp", case_sensitive=False)}
+            if root is not None
+            else set()
+        )
+
+    discovered = _current_sources() if plan.input_hashes else set()
     root = _root(cfg)
     # One rglob snapshot instead of three walks; validate() and
     # validate_after() compare against it and re-scan only when it would be
     # stale, so a concurrent create/delete is still seen.
-    response_files = (
-        {resolved_path(p) for p in (root / "layout").rglob("*.rsp", case_sensitive=False)}
-        if plan.input_hashes and root is not None
-        else set()
-    )
+    response_files = _current_response_files() if plan.input_hashes else set()
     expected = coordinated_inputs(metadata_dir, sorted(paths), watched=watched)
     config_path = (
         metadata_store(metadata_dir / "rebrew-functions.toml").root / "rebrew-project.toml"
@@ -2085,17 +2093,9 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
             raise ValueError("type-bound source move requires reviewed type rehoming")
         if plan.input_hashes:
             check_rename_inputs(cfg, plan)
-            if {
-                resolved_path(p) for p in iter_sources_and_headers(cfg.reversed_dir, cfg)
-            } != discovered:
+            if _current_sources() != discovered:
                 raise ValueError("rename source discovery changed; review a new preview")
-            if (
-                root is not None
-                and {
-                    resolved_path(p) for p in (root / "layout").rglob("*.rsp", case_sensitive=False)
-                }
-                != response_files
-            ):
+            if root is not None and _current_response_files() != response_files:
                 raise ValueError("rename linker response discovery changed; review a new preview")
 
     def validate_after() -> None:
@@ -2114,15 +2114,9 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
             if move and resolved_path(move[0]) in after:
                 after.remove(resolved_path(move[0]))
                 after.add(resolved_path(move[1]))
-            if {resolved_path(p) for p in iter_sources_and_headers(cfg.reversed_dir, cfg)} != after:
+            if _current_sources() != after:
                 raise ValueError("rename source discovery changed during publication")
-            if (
-                root is not None
-                and {
-                    resolved_path(p) for p in (root / "layout").rglob("*.rsp", case_sensitive=False)
-                }
-                != response_files
-            ):
+            if root is not None and _current_response_files() != response_files:
                 raise ValueError("rename linker response discovery changed during publication")
 
     try:

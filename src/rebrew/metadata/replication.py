@@ -473,16 +473,18 @@ class _Session:
                 self.contexts[name] = stack
             except (OSError, MetadataUnavailableError) as exc:
                 stack.close()
-                logger.warning(
-                    "metadata replica %s unavailable at open (%s: %s); queued for reconciliation",
+                self._mark_pending(
                     name,
-                    type(exc).__name__,
+                    "metadata replica %s unavailable at open (%s: %s); queued for reconciliation",
                     exc,
                 )
-                self.pending.add(name)
             except BaseException:
                 stack.close()
                 raise
+
+    def _mark_pending(self, name: str, message: str, exc: BaseException, *extra: Any) -> None:
+        logger.warning(message, name, *extra, type(exc).__name__, exc)
+        self.pending.add(name)
 
     def collect(self, key: str) -> _Record | None:
         candidates = [self.records[key]] if key in self.records else []
@@ -492,15 +494,13 @@ class _Session:
             try:
                 record = _observed(self.route.store(name, key), self.states[name].get(key))
             except (OSError, MetadataUnavailableError) as exc:
-                logger.warning(
+                self._mark_pending(
+                    name,
                     "metadata replica %s unreadable while collecting %s (%s: %s); "
                     "queued for reconciliation",
-                    name,
-                    key,
-                    type(exc).__name__,
                     exc,
+                    key,
                 )
-                self.pending.add(name)
                 continue
             if record is not None:
                 candidates.append(record)
@@ -644,14 +644,12 @@ class _Session:
             except (OSError, MetadataStorageError) as exc:
                 # The journal holds the commit; a refusing replica does not undo
                 # it. Log the failure so operators tell storage errors from conflicts.
-                logger.warning(
+                self._mark_pending(
+                    name,
                     "metadata replica %s refused publication (%s: %s); "
                     "the recovery journal holds the commit",
-                    name,
-                    type(exc).__name__,
                     exc,
                 )
-                self.pending.add(name)
                 stack = self.contexts.pop(name, None)
                 if stack is not None:
                     stack.__exit__(type(exc), exc, exc.__traceback__)
@@ -677,14 +675,12 @@ class _Session:
                 # leaves this replica inconsistent with the journal. Queue it
                 # for reconciliation and report backend and cause; the next
                 # read must not trust a replica whose rollback never completed.
-                logger.warning(
+                self._mark_pending(
+                    name,
                     "metadata replica %s transaction close failed (%s: %s); "
                     "queued for reconciliation",
-                    name,
-                    type(exc).__name__,
                     exc,
                 )
-                self.pending.add(name)
         self.contexts.clear()
 
 

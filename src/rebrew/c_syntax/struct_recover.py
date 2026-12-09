@@ -507,6 +507,16 @@ def parse_decomp_for_structs(
     subscripts: list[Any] = []
 
     # Pass 1: collect pointer declarations and pointer casts to establish var_types,
+    def _cast_ident_pointee(cast_node: Any) -> tuple[str, tuple[str, int]] | None:
+        type_desc = cast_node.child_by_field_name("type")
+        val = cast_node.child_by_field_name("value")
+        if val is not None and val.type == "parenthesized_expression":
+            val = unwrap_parens(val)
+        if type_desc is None or val is None or val.type != "identifier":
+            return None
+        cast_info = _pointer_cast_pointee(type_desc, data)
+        return (node_text(val, data), cast_info) if cast_info is not None else None
+
     # and bucket expression nodes for Pass 2 and Pass 3.
     for node in nodes:
         kind = node.type
@@ -516,14 +526,9 @@ def parse_decomp_for_structs(
                 if (elem := _declared_width(base)) is not None:
                     declared_widths[var] = elem
         elif kind == "cast_expression":
-            type_desc = node.child_by_field_name("type")
-            val = node.child_by_field_name("value")
-            if val is not None and val.type == "parenthesized_expression":
-                val = unwrap_parens(val)
-            if type_desc is not None and val is not None and val.type == "identifier":
-                cast_info = _pointer_cast_pointee(type_desc, data)
-                if cast_info is not None and cast_info[1] == 1:
-                    _set_var_type(node_text(val, data), cast_info[0])
+            hit = _cast_ident_pointee(node)
+            if hit is not None and hit[1][1] == 1:
+                _set_var_type(hit[0], hit[1][0])
         elif kind in ("field_expression", "pointer_expression", "binary_expression"):
             pass2_nodes.append(node)
         elif kind == "subscript_expression":
@@ -727,16 +732,9 @@ def parse_decomp_for_structs(
                 _record(var, index * elem, elem)
         # Cast-index ``((T *)var)[idx]``
         elif cast_index and sub_arg.type == "cast_expression":
-            type_desc = sub_arg.child_by_field_name("type")
-            val = sub_arg.child_by_field_name("value")
-            if val is not None and val.type == "parenthesized_expression":
-                val = unwrap_parens(val)
-            if type_desc is not None and val is not None and val.type == "identifier":
-                cast_info = _pointer_cast_pointee(type_desc, data)
-                if cast_info is not None:
-                    width = type_width(cast_info[0])
-                    if width is not None:
-                        _record(node_text(val, data), index * width, width)
+            hit = _cast_ident_pointee(sub_arg)
+            if hit is not None and (width := type_width(hit[1][0])) is not None:
+                _record(hit[0], index * width, width)
 
     return ParseResult(named=named, anonymous=anonymous)
 

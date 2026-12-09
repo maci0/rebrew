@@ -249,6 +249,13 @@ def _stale_indexes(connection: Any, reference: _Reference) -> list[tuple[str, st
     return [(name, ddl) for name, ddl in _INDEXES if shapes.get(name) != reference.indexes[name]]
 
 
+def _clear_present_cache(connection: Any) -> None:
+    cache = getattr(connection, "_rebrew_present_cache", None)
+    if isinstance(cache, dict):
+        with contextlib.suppress(AttributeError, TypeError):
+            cache.pop(id(connection), None)
+
+
 def _ensure_prefix_index(connection: Any, reference: _Reference) -> None:
     """Create the prefix, root-partial and path-tail indexes, rebuilding wrong ones.
 
@@ -475,10 +482,7 @@ class PgsqlStore:
         except Exception as exc:
             raise MetadataStorageError("unsupported PostgreSQL metadata schema") from exc
         _ensure_prefix_index(connection, reference)
-        cache = getattr(connection, "_rebrew_present_cache", None)
-        if isinstance(cache, dict):
-            with contextlib.suppress(AttributeError, TypeError):
-                cache.pop(id(connection), None)
+        _clear_present_cache(connection)
 
     def _fetch_doc_row(
         self, query: str, *, rev_idx: int = 0, schema_idx: int = 1
@@ -728,10 +732,7 @@ class PgsqlStore:
                     for _name, ddl in _INDEXES:
                         connection.execute(cast("LiteralString", ddl))
                     # Clear any connection-local schema validation after DDL.
-                    cache = getattr(connection, "_rebrew_present_cache", None)
-                    if isinstance(cache, dict):
-                        with contextlib.suppress(AttributeError, TypeError):
-                            cache.pop(id(connection), None)
+                    _clear_present_cache(connection)
                 lock = int.from_bytes(
                     hashlib.sha256(self.project.encode("utf-8")).digest()[:8], "big", signed=True
                 )
