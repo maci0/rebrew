@@ -86,22 +86,7 @@ _FILE_DLL = 0x2000
 # indexes _SECTION_ALIGN_NAMES.
 _SECTION_ALIGN_MASK = 0x00F00000
 _SECTION_ALIGN_FIRST = 0x00100000
-_SECTION_ALIGN_NAMES: tuple[str, ...] = (
-    "IMAGE_SCN_ALIGN_1BYTES",
-    "IMAGE_SCN_ALIGN_2BYTES",
-    "IMAGE_SCN_ALIGN_4BYTES",
-    "IMAGE_SCN_ALIGN_8BYTES",
-    "IMAGE_SCN_ALIGN_16BYTES",
-    "IMAGE_SCN_ALIGN_32BYTES",
-    "IMAGE_SCN_ALIGN_64BYTES",
-    "IMAGE_SCN_ALIGN_128BYTES",
-    "IMAGE_SCN_ALIGN_256BYTES",
-    "IMAGE_SCN_ALIGN_512BYTES",
-    "IMAGE_SCN_ALIGN_1024BYTES",
-    "IMAGE_SCN_ALIGN_2048BYTES",
-    "IMAGE_SCN_ALIGN_4096BYTES",
-    "IMAGE_SCN_ALIGN_8192BYTES",
-)
+_SECTION_ALIGN_NAMES: tuple[str, ...] = tuple(f"IMAGE_SCN_ALIGN_{1 << i}BYTES" for i in range(14))
 #: ``(bit, name)``, ascending; ``name`` is None for the value-named ALIGN
 #: nibble. 0x00020000 is both IMAGE_SCN_MEM_PURGEABLE and IMAGE_SCN_MEM_16BIT.
 _SECTION_CHARACTERISTIC_NAMES: tuple[tuple[int, str | None], ...] = (
@@ -178,7 +163,7 @@ _PRESENCE_ATTRS: tuple[tuple[str, str], ...] = (
 
 #: Keys of the payload rendered as nested tables rather than identity rows.
 _STRUCTURED_KEYS = frozenset(
-    {
+    [
         "note",
         "sections",
         "security_flags",
@@ -196,7 +181,7 @@ _STRUCTURED_KEYS = frozenset(
         "safe_seh_handlers",
         "cfg_targets",
         "version_info",
-    }
+    ]
 )
 
 #: Rows rendered per directory table (a ``/guard:cf`` table can hold

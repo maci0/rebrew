@@ -1416,7 +1416,7 @@ def main(
         hits = matcher.match(code_data[offset : offset + 1024])
         if not hits:
             return
-        if code_data[offset : offset + _ZERO_LEAD_BYTES] == _ZERO_LEAD:
+        if code_data.startswith(_ZERO_LEAD, offset):
             skipped_zero_fill += 1
             return
         names = _names_at_start(_hit_starts(hits))
