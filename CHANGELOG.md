@@ -3,6 +3,8 @@
 ## [6.122.0] - 2026-12-09
 
 - **Changed:** Markdown docs, code comments, and docstrings are condensed without changing meaning.
+- **Fixed:** `rebrew build residue` raises `ResidueError` when `.text` has no comparable file bytes, instead of reporting a zero residue.
+- **Fixed:** the NE fixup-chain property test accepts a walk that ends on a cycle.
 - **Fixed:** the Pascal syntax fuzz check accepts qualified procedure names with whitespace around the dot (`A .C`).
 - **Fixed:** CI installs pinned apt packages when the runner ships a newer version, including `gh` for coverage timing lookup.
 

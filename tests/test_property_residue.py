@@ -457,3 +457,10 @@ def test_residue_text_percent_does_not_round_up_to_100() -> None:
     assert report["text_differing"] == 19999
     assert report["text_size"] == 20000
     assert report["text_percent"] == 99.99
+
+
+def test_residue_report_rejects_empty_text() -> None:
+    """A .text with no raw bytes compares nothing, so it is an error, not a zero residue."""
+    image = _pe_image([(".text", 0x1000, 0x10, 0, 0x200)])
+    with pytest.raises(ResidueError):
+        residue_report(image, image, [], 0)

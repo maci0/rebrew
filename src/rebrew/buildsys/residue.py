@@ -163,6 +163,8 @@ def residue_report(
         0,
         min(t_vs, p_vs, t_rs, p_rs, len(reference) - t_ptr, len(built) - p_ptr),
     )
+    if n == 0:
+        raise ResidueError(".text has no comparable file bytes in one of the images")
     ref_text = np.frombuffer(reference, dtype=np.uint8, count=n, offset=t_ptr)
     built_text = np.frombuffer(built, dtype=np.uint8, count=n, offset=p_ptr)
     diffs = np.flatnonzero(ref_text != built_text)

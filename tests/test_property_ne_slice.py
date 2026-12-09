@@ -176,9 +176,9 @@ def test_walk_fixup_chain_terminates_with_distinct_sites(raw: bytes, location: i
     for at, nxt in itertools.pairwise(sites):
         assert struct.unpack_from("<H", raw, at)[0] == nxt
     if sites:
-        assert struct.unpack_from("<H", raw, sites[-1])[0] == CHAIN_END or not (
-            0 <= struct.unpack_from("<H", raw, sites[-1])[0] <= len(raw) - 2
-        )
+        # The walk ends at CHAIN_END, an out-of-segment link, or a cycle.
+        last = struct.unpack_from("<H", raw, sites[-1])[0]
+        assert last == CHAIN_END or not 0 <= last <= len(raw) - 2 or last in sites
 
 
 @settings(max_examples=200, deadline=None)
