@@ -2044,10 +2044,11 @@ def _iter_function_defs(root: Any) -> Iterator[Any]:
 
 
 _BODY_SCAN_RE = re.compile(
-    r'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|(^[ \t]*#(?:\\\r?\n|[^\n])*)|([{}])',
+    r'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+    r"|^[ \t]*#[ \t]*(?:(if|ifdef|ifndef|elif|else|endif)\b)?(?:\\\r?\n|[^\n])*"
+    r"|([{}])",
     re.MULTILINE | re.DOTALL,
 )
-_PP_KW_RE = re.compile(r"^[ \t]*#[ \t]*([A-Za-z_]+)")
 
 
 def _blank_top_level_bodies(source: str) -> str | None:
@@ -2071,10 +2072,7 @@ def _blank_top_level_bodies(source: str) -> str | None:
         if li is None:
             continue
         if li == 1:
-            pm = _PP_KW_RE.match(match.group(1))
-            if pm is None:
-                continue
-            kw = pm.group(1)
+            kw = match.group(1)
             if kw in ("if", "ifdef", "ifndef"):
                 pp_stack.append((depth, [], False))
             elif kw in ("elif", "else") and pp_stack:

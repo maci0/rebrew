@@ -609,10 +609,11 @@ def check_E023_naked_asm(
 
 
 _BODY_BLANK_RE = re.compile(
-    r'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|(^[ \t]*#(?:\\\r?\n|[^\n])*)|([{}])',
+    r'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+    r"|^[ \t]*#[ \t]*(?:(if|ifdef|ifndef|elif|else|endif)\b)?(?:\\\r?\n|[^\n])*"
+    r"|([{}])",
     re.MULTILINE | re.DOTALL,
 )
-_PP_KW_RE = re.compile(r"^[ \t]*#[ \t]*([A-Za-z_]+)")
 _DS_TO_FOUND: tuple[tuple[str, str], ...] = (
     ("size", "SIZE"),
     ("section", "SECTION"),
@@ -641,10 +642,7 @@ def _blank_c_bodies(source: str) -> str | None:
         if li is None:
             continue
         if li == 1:
-            pm = _PP_KW_RE.match(match.group(1))
-            if pm is None:
-                continue
-            kw = pm.group(1)
+            kw = match.group(1)
             if kw in ("if", "ifdef", "ifndef"):
                 pp_stack.append((depth, [], False))
             elif kw in ("elif", "else") and pp_stack:
@@ -1638,7 +1636,45 @@ def lint_file(
             ):
                 definition_lines = anchored_defs
             else:
-                definition_lines = dict(find_c_function_definitions(text))
+                fn_names = {a.name for a in bindings if a.is_function and a.name}
+                fast_defs: dict[str, int] | None = None
+                if fn_names and "#if" not in text:
+                    resolved_defs: dict[str, int] = {}
+                    for fname in fn_names:
+                        needle = f"{fname}("
+                        pos = text.find(needle)
+                        if pos < 0 or text.find(needle, pos + 1) >= 0:
+                            resolved_defs = {}
+                            break
+                        if pos > 0 and (text[pos - 1].isalnum() or text[pos - 1] == "_"):
+                            resolved_defs = {}
+                            break
+                        ls = text.rfind("\n", 0, pos) + 1
+                        prefix = text[ls:pos].strip()
+                        if not prefix or prefix.startswith(("//", "/*", "*", "#")):
+                            resolved_defs = {}
+                            break
+                        rp = text.find(")", pos + len(needle))
+                        if rp < 0 or text.find("(", pos + len(needle), rp) >= 0:
+                            resolved_defs = {}
+                            break
+                        brace = text.find("{", rp + 1)
+                        semi = text.find(";", rp + 1)
+                        if brace < 0 or (0 <= semi < brace):
+                            resolved_defs = {}
+                            break
+                        if text[rp + 1 : brace].strip():
+                            resolved_defs = {}
+                            break
+                        if text.count("{", 0, ls) != text.count("}", 0, ls):
+                            resolved_defs = {}
+                            break
+                        resolved_defs[fname] = text.count("\n", 0, ls) + 1
+                    if len(resolved_defs) == len(fn_names):
+                        fast_defs = resolved_defs
+                definition_lines = (
+                    fast_defs if fast_defs is not None else dict(find_c_function_definitions(text))
+                )
         all_headers = [
             (
                 {
