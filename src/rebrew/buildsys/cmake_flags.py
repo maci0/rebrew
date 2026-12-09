@@ -285,6 +285,7 @@ def collect(
             # A source absent from rebrew-functions.toml can carry a code binding
             # only via an explicit non-DATA ADDRESS anchor for this target; skip
             # files without one so we do not load rebrew-data.toml or parse them.
+            from rebrew.config import address_comments_for_file
             from rebrew.metadata.anchors import parse_address_anchors
 
             anchored_unindexed: list[Path] = []
@@ -295,7 +296,17 @@ def collect(
                     continue
                 if b"ADDRESS:" not in raw:
                     continue
-                anchors = parse_address_anchors(raw.decode("utf-8", errors="replace"))
+                try:
+                    anchors = parse_address_anchors(
+                        raw.decode("utf-8", errors="replace"),
+                        syntax=address_comments_for_file(
+                            src, module=target_module_name, project_root=project_root
+                        ),
+                    )
+                except ValueError:
+                    # The binding read below refuses the file with a warning.
+                    anchored_unindexed.append(src)
+                    continue
                 if any(
                     a.kind != "DATA"
                     and (

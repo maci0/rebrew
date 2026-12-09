@@ -506,6 +506,24 @@ def test_a_library_row_binds_its_source_only_by_the_project_relative_spelling(
     )
 
 
+def test_a_malformed_anchor_in_an_unindexed_source_skips_only_that_file(tmp_path: Path) -> None:
+    """The binding read refuses the file (with a warning); the other sources keep their flags."""
+    cfg = _project(
+        tmp_path,
+        'format = 3\n["SERVER.0x10001000"]\ncflags = "/Ox /Gd"\n',
+        {
+            "a.c": SourceFixture(
+                "/* ADDRESS: SERVER 0x10001000 */\nint a(void) { return 0; }\n",
+                {"SERVER.0x10001000": {"kind": "FUNCTION"}},
+            ),
+            "b.c": "int pad; /* ADDRESS: SERVER 0x10002000 */\nint b(void) { return 0; }\n",
+        },
+    )
+    files, problems, _notes = collect(cfg, "SERVER")
+    assert problems == []
+    assert {path.name: value for path, value in files.items()} == {"a.c": "/Ox /Gd"}
+
+
 def test_two_toolchain_pins_in_one_file_are_a_problem(tmp_path: Path) -> None:
     """One file is one compile: functions pinned to different compilers cannot share it."""
     cfg = _project(
