@@ -790,23 +790,30 @@ def scope_to_target(
     rows (legacy callers that cannot attribute); navigation maps
     (``covered_vas``) stay unfiltered.
     """
-    target_module_name = preset_module_key(target_module(cfg)) if cfg else ""
+    target_raw = target_module(cfg) if cfg else ""
+    target_module_name = preset_module_key(target_raw) if target_raw else ""
     if not target_module_name:
         return existing
     libs = {preset_module_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
-    mod_keys: dict[str, str] = {"": ""}
-
-    def _keep(info: dict[str, str]) -> bool:
+    mod_keys: dict[str, str] = {"": "", target_raw: target_module_name}
+    mod_get = mod_keys.get
+    out: dict[int, dict[str, str]] = {}
+    for va, info in existing.items():
         raw = info.get("module") or ""
-        mkey = mod_keys.get(raw)
+        if raw == target_raw or not raw:
+            out[va] = info
+            continue
+        mkey = mod_get(raw)
         if mkey is None:
             mkey = preset_module_key(raw)
             mod_keys[raw] = mkey
-        if mkey in ("", target_module_name):
-            return True
-        return (info.get("kind") or "").upper() == "LIBRARY" and mkey in libs
-
-    return {va: info for va, info in existing.items() if _keep(info)}
+        if mkey == target_module_name:
+            out[va] = info
+        elif libs and mkey in libs:
+            kind = info.get("kind") or ""
+            if kind == "LIBRARY" or kind.upper() == "LIBRARY":
+                out[va] = info
+    return out
 
 
 def external_vas(
@@ -824,19 +831,22 @@ def external_vas(
     """
     modules = {preset_module_key(m) for m in (external_libs or ())}
     mod_keys: dict[str, str] = {"": ""}
+    mod_get = mod_keys.get
     out: set[int] = set()
+    out_add = out.add
     for va, info in existing.items():
-        if (info.get("kind") or "").upper() == "LIBRARY":
-            out.add(va)
+        kind = info.get("kind")
+        if kind == "LIBRARY" or (kind and kind != "FUNCTION" and kind.upper() == "LIBRARY"):
+            out_add(va)
             continue
         if modules:
             raw = info.get("module") or ""
-            mkey = mod_keys.get(raw)
+            mkey = mod_get(raw)
             if mkey is None:
                 mkey = preset_module_key(raw)
                 mod_keys[raw] = mkey
             if mkey in modules:
-                out.add(va)
+                out_add(va)
     return out
 
 

@@ -207,6 +207,33 @@ def _collect_str(
         res_src_str: str,
         raw_entries: list[_CodeRow],
     ) -> None:
+        if len(raw_entries) == 1:
+            module, _va, _symbol, tc_in, cflags_in = raw_entries[0]
+            okey = (parent_str, tc_in, cflags_in, module)
+            flags = override_cache.get(okey)
+            if flags is None:
+                tc, flags = resolve_compile_overrides_cached(
+                    cfg, Path(parent_str), tc_in, cflags_in, module
+                )
+                if tc:
+                    flags = f"/REBREW_TOOLCHAIN:{tc} {flags}".strip()
+                override_cache[okey] = flags
+            cached_strip = flag_strip_cache.get(flags)
+            if cached_strip is None:
+                cached_strip = (
+                    _defines(flags),
+                    " ".join(t for t in flags.split() if not t.startswith(("/D", "-D"))),
+                )
+                flag_strip_cache[flags] = cached_strip
+            if cached_strip[0]:
+                notes.append(
+                    f"{Path(src_str).relative_to(cfg.root)}: define(s) "
+                    f"{' '.join(sorted(cached_strip[0]))} not emitted (the shipped "
+                    f"build does not define them)"
+                )
+            files[res_src_str] = cached_strip[1]
+            return
+
         seen: list[tuple[str, str]] = []
         parent_path: Path | None = None
         for module, va, symbol, tc_in, cflags_in in raw_entries:

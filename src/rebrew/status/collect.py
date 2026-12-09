@@ -1434,6 +1434,30 @@ def collect_status(
     effective_matches = 0
     library_identified = 0
     derived_starts: list[int] = []
+    has_verify_statuses = bool(verify_statuses)
+    has_verify_details = bool(verify_details)
+    has_text_section = text_section is not None
+    fast_statuses = frozenset(
+        {
+            "EXACT",
+            "RELOC",
+            "PROVEN",
+            "NEAR_MATCHING",
+            "STUB",
+            "SKIP",
+            "COMPILE_ERROR",
+            "EXTRACT_ERROR",
+        }
+    )
+    matched_statuses = MATCHED_STATUSES
+    status_bytes = report.status_bytes
+    module_status = report.module_status
+    size_by_va_get = size_by_va.get
+    next_start_get = next_start_map.get
+    verify_statuses_get = verify_statuses.get
+    verify_details_get = verify_details.get
+    spans_append = spans.append
+
     for va, info in existing.items():
         # External .lib attributions (library match identifications, modules in
         # external_libs) are not reversing progress, so the progress table counts
@@ -1447,40 +1471,48 @@ def collect_status(
                 derived_starts.append(span_va)
             if trusted is None:
                 matched_bytes += size
-                report.status_bytes["LIBRARY"] = report.status_bytes.get("LIBRARY", 0) + size
+                status_bytes["LIBRARY"] = status_bytes.get("LIBRARY", 0) + size
             else:
                 # Trusted coverage reads the project's classification as which
                 # code is library, never as a match: only a trusted verdict
                 # matches a library row.
                 report.library_bytes += size
-                if info.get("status") in MATCHED_STATUSES:
+                if info.get("status") in matched_statuses:
                     report.library_verified += 1
                     report.library_verified_bytes += size
                     matched_bytes += size
-                    report.status_bytes["LIBRARY"] = report.status_bytes.get("LIBRARY", 0) + size
-            spans.append((span_va, size))
+                    status_bytes["LIBRARY"] = status_bytes.get("LIBRARY", 0) + size
+            spans_append((span_va, size))
             # Bucketed as LIBRARY: a status left over from before the row was
             # identified as library code would read as reversing progress.
             module = info.get("module") or "?"
-            report.module_status.setdefault(module, {})
-            report.module_status[module]["LIBRARY"] = (
-                report.module_status[module].get("LIBRARY", 0) + 1
-            )
+            mod_bucket = module_status.get(module)
+            if mod_bucket is None:
+                module_status[module] = {"LIBRARY": 1}
+            else:
+                mod_bucket["LIBRARY"] = mod_bucket.get("LIBRARY", 0) + 1
             continue
-        ann_status = info.get("status", "STUB")
+        info_get = info.get
+        ann_status = info_get("status", "STUB")
         # Naked reconstruction (`source = "naked"`): byte-exact via a generated
         # skeleton, reproduced, not decompiled (ct-recomp's NAKED_REQUIRED vs
         # PURE_C_EXACT). Read from the source annotation to survive status churn.
-        naked = info.get("source") == "naked"
-        effective = effective_status(ann_status, verify_statuses.get(va))
+        naked = info_get("source") == "naked"
+        v_status = verify_statuses_get(va) if has_verify_statuses else None
+        if v_status is None and ann_status in fast_statuses:
+            effective = ann_status
+        else:
+            effective = effective_status(ann_status, v_status)
         if effective != ann_status:
             verify_overrides += 1
         if effective == "MISSING_SIZE":
             verify_missing_size += 1
-        if verify_details.get(va, ("", False))[1] and effective not in MATCHED_STATUSES:
-            effective_matches += 1
+        if has_verify_details:
+            v_det = verify_details_get(va)
+            if v_det is not None and v_det[1] and effective not in matched_statuses:
+                effective_matches += 1
         status_counts[effective] = status_counts.get(effective, 0) + 1
-        score = info.get("similarity")
+        score = info_get("similarity")
         if score is not None and effective == ann_status:
             # Hand-edited non-finite/non-numeric similarity: one NaN poisons
             # the mean and breaks JSON output (allow_nan=False).
@@ -1490,29 +1522,49 @@ def collect_status(
                 score_value = math.nan
             if math.isfinite(score_value):
                 similarity_values.setdefault(effective, []).append(score_value)
-        span_va, size = _span(va, info)
-        inventory_size = size_by_va.get(va, 0)
-        report.status_bytes[effective] = report.status_bytes.get(effective, 0) + size
-        spans.append((span_va, size))
-        if effective in MATCHED_STATUSES:
+
+        raw_size = info_get("size")
+        if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
+            annotated = int(raw_size)
+        else:
+            annotated = try_parse_int(raw_size or 0) or 0
+        inventory_size = size_by_va_get(va, 0)
+        size = annotated or inventory_size
+        size = max(size, 0)
+        nxt = next_start_get(va)
+        if nxt is not None and va + size > nxt:
+            size = nxt - va
+        if has_text_section:
+            lo = max(va, text_lo)
+            hi = va + size
+            hi = min(hi, text_hi)
+            span_va = lo
+            size = hi - lo if hi > lo else 0
+        else:
+            span_va = va
+
+        status_bytes[effective] = status_bytes.get(effective, 0) + size
+        spans_append((span_va, size))
+        if effective in matched_statuses:
             if naked:
                 naked_matched += 1
                 naked_bytes += size
             matched_bytes += size
         else:
             unmatched_bytes += size
-        module = info.get("module") or "?"
-        report.module_status.setdefault(module, {})
-        report.module_status[module][effective] = report.module_status[module].get(effective, 0) + 1
-        if text_section is not None and inventory_size > size:
+        module = info_get("module") or "?"
+        mod_bucket = module_status.get(module)
+        if mod_bucket is None:
+            module_status[module] = {effective: 1}
+        else:
+            mod_bucket[effective] = mod_bucket.get(effective, 0) + 1
+        if has_text_section and inventory_size > size:
             # Only a discovered entry defines a native boundary. A metadata row
             # without an inventory extent cannot claim the bytes after it, so a
             # split row must not cut the previous entry's native tail short.
             index = bisect.bisect_right(inventory_starts, va)
             next_start = inventory_starts[index] if index < len(inventory_starts) else None
-            tail = native_tail_span(
-                span_va, size, inventory_size, next_start, text_section.va + text_section.size
-            )
+            tail = native_tail_span(span_va, size, inventory_size, next_start, text_hi)
             if tail is not None:
                 native_tails.append(tail)
     report.similarity = {
@@ -1602,36 +1654,50 @@ def collect_status(
     )
 
     data_spans: dict[str, list[tuple[int, int]]] = {"verified": [], "drift": [], "unchecked": []}
-    copied_contains = copied_span_index(
-        postlink_copied_ranges(cfg, loaded[1] if loaded is not None else None)
-    )
+    copied_ranges = postlink_copied_ranges(cfg, loaded[1] if loaded is not None else None)
+    copied_contains = copied_span_index(copied_ranges) if copied_ranges else None
     embedded: list[tuple[int, int]] = []
     scope = target_scope(cfg)
     visible_modules: dict[str, bool] = {}
+    visible_get = visible_modules.get
+    arch = getattr(cfg, "arch", "x86_32")
+    common_sections = frozenset({".data", ".rdata", ".bss", ".text", ".idata"})
+    data_sections = report.data_sections
+    data_sections_get = data_sections.get
     for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
-        vis = visible_modules.get(module)
+        vis = visible_get(module)
         if vis is None:
             vis = module_visible_in_scope(module, scope)
             visible_modules[module] = vis
         if not vis:
             continue
+        fields_get = fields.get
         if (
             trusted is None
             and text_section is not None
-            and fields.get("section") == ".text"
-            and fields.get("storage_kind") in {"span", "object", "literal"}
+            and fields_get("section") == ".text"
+            and fields_get("storage_kind") in {"span", "object", "literal"}
         ):
-            extent = fields.get("size")
+            extent = fields_get("size")
             end = text_section.va + min(text_section.size, text_section.raw_size)
             if isinstance(extent, int) and text_section.va <= va < va + extent <= end:
                 embedded.append((va, va + extent))
-        if not fields.get("name"):
+        if not fields_get("name"):
             continue
-        size = data_symbol_size(fields, arch=getattr(cfg, "arch", "x86_32"))
-        if copied_contains(va, size):
+        size = data_symbol_size(fields, arch=arch)
+        if copied_contains is not None and copied_contains(va, size):
             continue
-        verdict = str(fields.get("status") or "").strip().upper() if trusted is None else ""
-        bucket = data_status_bucket(verdict)
+        if trusted is not None:
+            verdict = ""
+            bucket = "unchecked"
+        else:
+            raw_st = fields_get("status")
+            if raw_st in (None, "", "UNCHECKED"):
+                verdict = ""
+                bucket = "unchecked"
+            else:
+                verdict = str(raw_st).strip().upper()
+                bucket = data_status_bucket(verdict)
         if bucket == "verified":
             report.data_verified += 1
             report.data_exact += verdict == DATA_STATUS_EXACT
@@ -1640,10 +1706,15 @@ def collect_status(
             report.data_displaced += verdict == DATA_STATUS_DISPLACED
         else:
             report.data_unchecked += 1
-        section = str(fields.get("section") or "").strip().lower() or "(no section)"
-        counts = report.data_sections.setdefault(
-            section, {"verified": 0, "drift": 0, "unchecked": 0}
-        )
+        raw_sec = fields_get("section")
+        if type(raw_sec) is str and raw_sec in common_sections:
+            section = raw_sec
+        else:
+            section = str(raw_sec or "").strip().lower() or "(no section)"
+        counts = data_sections_get(section)
+        if counts is None:
+            counts = {"verified": 0, "drift": 0, "unchecked": 0}
+            data_sections[section] = counts
         counts[bucket] += 1
         if size > 0:
             data_spans[bucket].append((va, va + size))
