@@ -100,6 +100,21 @@ def _write_library_header_project(tmp_path: Path) -> Any:
     )
 
 
+def _write_paginated_extras(tmp_path: Path, count: int) -> None:
+    """Append *count* stub functions in one .c file so the function table spills past page 1."""
+    c_lines: list[str] = []
+    meta_lines = [
+        'format = 3\n["SERVER.0x10001000"]\nstatus = "EXACT"\n',
+        '["SERVER.0x10002000"]\nstatus = "NEAR_MATCHING"\n',
+    ]
+    for i in range(count):
+        va = 0x10003000 + i * 0x10
+        c_lines.append(f"/* ADDRESS: SERVER 0x{va:08x} */\nint extra_{i}(void) {{ return 0; }}\n")
+        meta_lines.append(f'["SERVER.0x{va:08x}"]\nstatus = "STUB"\n')
+    write_source(tmp_path / "src" / "extras.c", "\n".join(c_lines), encoding="utf-8")
+    write_store_fixture(tmp_path / "rebrew-functions.toml", "".join(meta_lines), encoding="utf-8")
+
+
 class TestReportCli:
     def test_report_help_leaves_templates_unloaded(self) -> None:
         import subprocess
@@ -633,23 +648,7 @@ class TestReportPayloadShape:
         from rebrew.coverage.report import _TABLE_PAGE_SIZE, generate_report
 
         _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
-        src = tmp_path / "src"
-        meta_lines = [
-            'format = 3\n["SERVER.0x10001000"]\nstatus = "EXACT"\n',
-            '["SERVER.0x10002000"]\nstatus = "NEAR_MATCHING"\n',
-        ]
-        # Enough extras that page 1 is full and page 2 exists.
-        for i in range(_TABLE_PAGE_SIZE):
-            va = 0x10003000 + i * 0x10
-            write_source(
-                src / f"extra_{i:04d}.c",
-                f"/* ADDRESS: SERVER 0x{va:08x} */\n\nint extra_{i}(void) {{ return 0; }}\n",
-                encoding="utf-8",
-            )
-            meta_lines.append(f'["SERVER.0x{va:08x}"]\nstatus = "STUB"\n')
-        write_store_fixture(
-            tmp_path / "rebrew-functions.toml", "".join(meta_lines), encoding="utf-8"
-        )
+        _write_paginated_extras(tmp_path, _TABLE_PAGE_SIZE)
         monkeypatch.chdir(tmp_path)
         site = tmp_path / "site"
         cfg = load_config(tmp_path)
@@ -1542,22 +1541,7 @@ class TestGeneratedMarkup:
 
         code = b"\x90" * 16 + b"REBREW-LONG-STRING-" + b"S" * 90 + b"\x00" * 8
         _write_project(tmp_path, pe_bytes=make_pe(code, imports=[("KERNEL32.dll", ["HeapCreate"])]))
-        src = tmp_path / "src"
-        meta_lines = [
-            'format = 3\n["SERVER.0x10001000"]\nstatus = "EXACT"\n',
-            '["SERVER.0x10002000"]\nstatus = "NEAR_MATCHING"\n',
-        ]
-        for i in range(_TABLE_PAGE_SIZE):
-            va = 0x10003000 + i * 0x10
-            write_source(
-                src / f"extra_{i:04d}.c",
-                f"/* ADDRESS: SERVER 0x{va:08x} */\n\nint extra_{i}(void) {{ return 0; }}\n",
-                encoding="utf-8",
-            )
-            meta_lines.append(f'["SERVER.0x{va:08x}"]\nstatus = "STUB"\n')
-        write_store_fixture(
-            tmp_path / "rebrew-functions.toml", "".join(meta_lines), encoding="utf-8"
-        )
+        _write_paginated_extras(tmp_path, _TABLE_PAGE_SIZE)
         monkeypatch.chdir(tmp_path)
         site = tmp_path / "site"
         generate_report(load_config(tmp_path), site)

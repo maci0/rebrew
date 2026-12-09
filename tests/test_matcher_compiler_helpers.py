@@ -371,12 +371,14 @@ class TestFlagSweepBandedMatchesSerial:
         worker_threads: set[int] = set()
         main_thread = threading.get_ident()
 
+        delay_enabled = False
+
         def _fake_build(*args: object, **kwargs: object) -> BuildResult:
             full_flags = str(args[3]) if len(args) > 3 else str(kwargs.get("full_flags", ""))
             flags = full_flags.removeprefix(" ").strip()
-            delay = max(0, len(combos) - 1 - index.get(flags, 0)) * 0.00005
-            if delay:
-                time.sleep(delay)
+            pos = index.get(flags, 0)
+            if delay_enabled and pos < 4:
+                time.sleep((4 - pos) * 0.002)
             with lock:
                 seen.append(flags)
                 worker_threads.add(threading.get_ident())
@@ -385,6 +387,8 @@ class TestFlagSweepBandedMatchesSerial:
         monkeypatch.setattr("rebrew.matcher.compiler.build_candidate_obj_only", _fake_build)
 
         def _run(n_jobs: int) -> list[tuple[float, str]]:
+            nonlocal delay_enabled
+            delay_enabled = n_jobs > 1
             seen.clear()
             worker_threads.clear()
             return flag_sweep(

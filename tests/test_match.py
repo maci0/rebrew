@@ -674,11 +674,14 @@ print(json.dumps({
         return proc.stdout.strip().splitlines()[-1]
 
     def test_seeded_run_is_identical_under_two_hash_seeds(self, tmp_path: Path) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
         driver = tmp_path / "ga_replay_driver.py"
         driver.write_text(self._DRIVER, encoding="utf-8")
-        first = self._fingerprint(driver, tmp_path / "a", "0")
-        second = self._fingerprint(driver, tmp_path / "b", "12345")
-        assert first == second
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first_fut = pool.submit(self._fingerprint, driver, tmp_path / "a", "0")
+            second_fut = pool.submit(self._fingerprint, driver, tmp_path / "b", "12345")
+            assert first_fut.result() == second_fut.result()
 
 
 class TestGATournamentSelection:

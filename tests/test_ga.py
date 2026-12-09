@@ -1566,7 +1566,6 @@ class TestFlagSweepIncludeDirs:
         """Combos that tie on score come back ordered by flag string, so the
         winning flags do not depend on which worker thread finished first."""
         import threading
-        import time
 
         from rebrew.matcher.compiler import flag_sweep, generate_flag_combinations
 
@@ -1575,19 +1574,17 @@ class TestFlagSweepIncludeDirs:
         # Force completion in reverse flag order: each combo waits until every
         # later-sorted combo has finished.
         done: list[str] = []
-        done_lock = threading.Lock()
+        done_set: set[str] = set()
+        done_cond = threading.Condition()
 
         def _fake_build(src: str, cl: str, inc: str, flags: str, *a: Any, **k: Any) -> Any:
             combo = flags.removeprefix("/O2 ")
             later = [c for c in combos if c > combo]
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                with done_lock:
-                    if all(c in done for c in later):
-                        break
-                time.sleep(0.001)
-            with done_lock:
+            with done_cond:
+                done_cond.wait_for(lambda: all(c in done_set for c in later), timeout=5)
                 done.append(combo)
+                done_set.add(combo)
+                done_cond.notify_all()
             return SimpleNamespace(ok=True, obj_bytes=b"\x55\x8b\xec\x5d\xc3", reloc_offsets=None)
 
         monkeypatch.setattr("rebrew.matcher.compiler.build_candidate_obj_only", _fake_build)

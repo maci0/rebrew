@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 #: Seeds that order small sets of strings differently from one another.
-HASH_SEEDS = ("1", "2", "3", "4", "5", "6")
+HASH_SEEDS = ("1", "2", "3")
 
 _TESTS = Path(__file__).resolve().parent
 

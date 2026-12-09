@@ -396,9 +396,11 @@ def _analyse_fresh(root: Path) -> dict[str, Any]:
     """One ``analyse`` into the empty workspace of a worker root at *root*, and its reply."""
     root = root.resolve()
     filestore, workspace = _worker_dirs(root)
-    reply: dict[str, Any] = _call(
-        WorkerConfig(filestore, workspace), "rebrew.analyse", _analyse_request()
-    )
+    with pytest.MonkeyPatch.context() as mp:
+        install_in_process_rebrew(mp)
+        reply: dict[str, Any] = _call(
+            WorkerConfig(filestore, workspace), "rebrew.analyse", _analyse_request()
+        )
     _check_analysed(reply, workspace)
     return reply
 
@@ -438,7 +440,9 @@ def _analyse_binary(root: Path, pe: bytes, name: str) -> dict[str, Any]:
     (filestore / "binaries" / digest).write_bytes(pe)
     workspace.mkdir()
     request = {"binary_id": 1, "sha256": digest, "name": name, "file_key": f"binaries/{digest}"}
-    reply: dict[str, Any] = _call(WorkerConfig(filestore, workspace), "rebrew.analyse", request)
+    with pytest.MonkeyPatch.context() as mp:
+        install_in_process_rebrew(mp)
+        reply: dict[str, Any] = _call(WorkerConfig(filestore, workspace), "rebrew.analyse", request)
     return reply
 
 
@@ -1573,6 +1577,10 @@ class TestListingRenderer:
 
 
 class TestFunctionOps:
+    @pytest.fixture(autouse=True)
+    def _identify_in_process(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _in_process(monkeypatch, "rebrew.identify_library")
+
     def _address(self, project: Path, **extra: Any) -> dict[str, Any]:
         return {"project_dir": str(project), "sha256": SHA256, "va": ENTRY_VA, **extra}
 
@@ -2066,10 +2074,6 @@ class TestFunctionOps:
         index = {"schema_version": 3, "files": {"unlabelled.pat": {"arch": ""}}}
         (checkout / "index.json").write_text(json.dumps(index), encoding="utf-8")
         monkeypatch.setenv("REBREW_FLIRT_SIGS_DIR", str(tmp_path / "recondb"))
-        # A supervised child inherits the fork server's environment, which another test may
-        # have started before this one set the checkout: run the op in this process.
-        op = OPS["rebrew.identify_library"]
-        monkeypatch.setitem(OPS, "rebrew.identify_library", dataclasses.replace(op, ceilings=None))
 
         request = {"project_dir": str(project), "include_unknown_architecture": include}
         reply = _call(config, "rebrew.identify_library", request)
@@ -2408,13 +2412,9 @@ def _self_signed_certificate(directory: Path) -> None:
     )  # fmt: skip
 
 
-@pytest.fixture
-def https_origin(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """An HTTPS server with a self-signed certificate the worker trusts.
-
-    The test session generates one certificate for all xdist workers. Servers
-    only read it.
-    """
+@pytest.fixture(scope="module")
+def _https_origin_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[tuple[str, Path]]:
+    """One read-only HTTPS origin server shared across the module."""
     if shutil.which("openssl") is None:
         pytest.skip("openssl is not installed")
     directory, _ = build_once(tmp_path_factory, "ops-https-certificate", _self_signed_certificate)
@@ -2423,18 +2423,25 @@ def https_origin(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.M
     context.load_cert_chain(cert, key)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _OriginHandler)
     server.socket = context.wrap_socket(server.socket, server_side=True)
-    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
-    monkeypatch.setenv("REBREW_OPS_ALLOW_PRIVATE_DOWNLOAD", "1")
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     thread = threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
     )
     thread.start()
     try:
-        yield f"https://127.0.0.1:{server.server_port}"
+        yield f"https://127.0.0.1:{server.server_port}", cert
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.fixture
+def https_origin(_https_origin_server: tuple[str, Path], monkeypatch: pytest.MonkeyPatch) -> str:
+    """An HTTPS server with a self-signed certificate the worker trusts."""
+    origin, cert = _https_origin_server
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+    monkeypatch.setenv("REBREW_OPS_ALLOW_PRIVATE_DOWNLOAD", "1")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    return origin
 
 
 class TestUrlBinaries:
@@ -4660,8 +4667,12 @@ class TestReconstructionOps:
         status, reply = scan(sig(bytes(64), 0))
         assert (status, reply["error"]) == (422, "malformed-signatures"), reply
 
-    def test_reference_flirt(self, world: tuple[WorkerConfig, Path]) -> None:
+    def test_reference_flirt(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        _in_process(monkeypatch, "rebrew.reference_flirt")
 
         config, project = world
         assert config.filestore is not None
@@ -5726,7 +5737,7 @@ class TestHttpCancellation:
         with self._serving(world, tmp_path, monkeypatch) as (port, pid_file, body):
             caller = socket.create_connection(("127.0.0.1", port), timeout=WAIT_SECONDS)
             try:
-                caller.sendall(self._request(port, body, "X-Rebrew-Timeout: 1\r\n"))
+                caller.sendall(self._request(port, body, "X-Rebrew-Timeout: 0.2\r\n"))
                 child = _child_pid(pid_file)
                 reply = b"".join(iter(lambda: caller.recv(4096), b""))
             finally:
@@ -6870,7 +6881,10 @@ class TestHttpTransport:
         assert len(closed) == 1
         assert closed[0].socket.fileno() == -1
 
-    def test_ephemeral_port_uses_bound_port_for_host_checks(self) -> None:
+    @staticmethod
+    @contextlib.contextmanager
+    def _in_process_server() -> Generator[int]:
+        """Run an in-process one-slot ``OpsServer`` on an ephemeral port; yields the port."""
         from rebrew.ops import OpsServer
 
         with OpsServer(("127.0.0.1", 0), WorkerConfig(), TOKEN, 1) as server:
@@ -6880,27 +6894,31 @@ class TestHttpTransport:
             )
             thread.start()
             try:
-                for host, expected in (
-                    (f"127.0.0.1:{port}", 200),
-                    (f"foreign.invalid:{port}", 403),
-                    ("127.0.0.1:0", 403),
-                ):
-                    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-                    try:
-                        connection.request(
-                            "GET",
-                            "/health",
-                            headers={"Host": host, "Authorization": f"Bearer {TOKEN}"},
-                        )
-                        response = connection.getresponse()
-                        response.read()
-                        assert response.status == expected, host
-                    finally:
-                        connection.close()
+                yield port
             finally:
                 server.shutdown()
-                thread.join(timeout=5)
+                thread.join(timeout=WAIT_SECONDS)
             assert not thread.is_alive()
+
+    def test_ephemeral_port_uses_bound_port_for_host_checks(self) -> None:
+        with self._in_process_server() as port:
+            for host, expected in (
+                (f"127.0.0.1:{port}", 200),
+                (f"foreign.invalid:{port}", 403),
+                ("127.0.0.1:0", 403),
+            ):
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    connection.request(
+                        "GET",
+                        "/health",
+                        headers={"Host": host, "Authorization": f"Bearer {TOKEN}"},
+                    )
+                    response = connection.getresponse()
+                    response.read()
+                    assert response.status == expected, host
+                finally:
+                    connection.close()
 
     def test_security_headers_are_sent_once(self) -> None:
         """``_SECURITY_HEADERS`` already carries ``nosniff``.
@@ -6911,33 +6929,21 @@ class TestHttpTransport:
         on each path, or a client reading headers as a dict loses which
         value was authoritative.
         """
-        from rebrew.ops import OpsServer
-
-        with OpsServer(("127.0.0.1", 0), WorkerConfig(), TOKEN, 1) as server:
-            port = server.server_address[1]
-            thread = threading.Thread(
-                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-            )
-            thread.start()
-            try:
-                for headers in ({"Authorization": f"Bearer {TOKEN}"}, {}):
-                    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-                    try:
-                        connection.request("GET", "/health", headers=headers)
-                        response = connection.getresponse()
-                        response.read()
-                        nosniff = [
-                            value
-                            for name, value in response.getheaders()
-                            if name.lower() == "x-content-type-options"
-                        ]
-                        assert nosniff == ["nosniff"], response.status
-                    finally:
-                        connection.close()
-            finally:
-                server.shutdown()
-                thread.join(timeout=5)
-            assert not thread.is_alive()
+        with self._in_process_server() as port:
+            for headers in ({"Authorization": f"Bearer {TOKEN}"}, {}):
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    connection.request("GET", "/health", headers=headers)
+                    response = connection.getresponse()
+                    response.read()
+                    nosniff = [
+                        value
+                        for name, value in response.getheaders()
+                        if name.lower() == "x-content-type-options"
+                    ]
+                    assert nosniff == ["nosniff"], response.status
+                finally:
+                    connection.close()
 
     def test_idle_connections_are_capped_and_released(self) -> None:
         import socket
@@ -7096,8 +7102,23 @@ class TestHttpTransport:
     @classmethod
     def slot_free_server(cls, tmp_path_factory: pytest.TempPathFactory) -> Any:
         """One server shared by tests whose requests never take the slot or write the workspace."""
-        with cls._serve(tmp_path_factory.mktemp("serve")) as served:
-            yield served
+        from rebrew.ops import OpsServer
+
+        filestore, workspace = _worker_dirs(tmp_path_factory.mktemp("serve"))
+        config = WorkerConfig(filestore, workspace)
+        with OpsServer(("127.0.0.1", 0), config, TOKEN, 1) as server:
+            port = server.server_address[1]
+            server.allowed_hosts = frozenset({*server.allowed_hosts, f"relumea-rebrew:{port}"})
+            thread = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            thread.start()
+            try:
+                yield port, workspace
+            finally:
+                server.shutdown()
+                thread.join(timeout=WAIT_SECONDS)
+            assert not thread.is_alive()
 
     @staticmethod
     @contextlib.contextmanager
@@ -7294,34 +7315,29 @@ class TestHttpTransport:
         authenticated 404/405 outcomes above are unchanged.
         """
         port, _workspace = slot_free_server
-        for method, path in (
-            ("GET", "/health"),
-            ("POST", "/health"),
-            ("PUT", "/health"),
-            ("GET", "/rebrew.fingerprint"),
-            ("POST", "/rebrew.fingerprint"),
-            ("GET", "/nope"),
-            ("POST", "/nope"),
-            ("TRACE", "/rebrew.fingerprint"),
+        for idx, (method, path) in enumerate(
+            (
+                ("GET", "/health"),
+                ("POST", "/health"),
+                ("PUT", "/health"),
+                ("GET", "/rebrew.fingerprint"),
+                ("POST", "/rebrew.fingerprint"),
+                ("GET", "/nope"),
+                ("POST", "/nope"),
+                ("TRACE", "/rebrew.fingerprint"),
+            )
         ):
-            # A peer of its own: the failures below trip the per-peer
-            # burst throttle, which must not poison the valid-bearer
-            # tests sharing this class-scoped server (127.0.0.0/8 is
-            # all loopback, so 127.0.0.2 reaches the same listener).
+            # A peer of its own per route (127.0.0.0/8 is all loopback): avoids
+            # both poisoning valid-bearer tests on the shared server and tripping
+            # the per-peer auth-failure delay across these eight probes.
             connection = http.client.HTTPConnection(
-                "127.0.0.1", port, timeout=WAIT_SECONDS, source_address=("127.0.0.2", 0)
+                "127.0.0.1", port, timeout=WAIT_SECONDS, source_address=(f"127.0.0.{10 + idx}", 0)
             )
             try:
                 connection.request(method, path, body=b"{}" if method == "POST" else None)
                 response = connection.getresponse()
                 body = json.loads(response.read())
-                # 401 until the per-peer burst trips, then the same
-                # gate answers 429 auth-throttled: either way an
-                # anonymous caller never reaches the 404/405 outcome.
-                assert (response.status, body["error"]) in (
-                    (401, "unauthorized"),
-                    (429, "auth-throttled"),
-                ), (method, path)
+                assert (response.status, body["error"]) == (401, "unauthorized"), (method, path)
             finally:
                 connection.close()
 
@@ -7463,8 +7479,11 @@ class TestHttpTransport:
         else:
             assert reply["error"] == "invalid-request"
 
-    def test_health_and_metrics(self, server: tuple[int, Path]) -> None:
-        port, _workspace = server
+    def test_health_and_metrics(self) -> None:
+        with self._in_process_server() as port:
+            self._check_health_and_metrics(port)
+
+    def _check_health_and_metrics(self, port: int) -> None:
         auth = {"Authorization": f"Bearer {TOKEN}"}
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
         try:
@@ -7643,10 +7662,11 @@ class TestHttpTransport:
             assert time.monotonic() < deadline, "the slot was not released"
             time.sleep(0.05)
 
-    def test_a_full_worker_answers_503_and_a_refused_stalled_call_is_sent_again(
-        self, server: tuple[int, Path]
-    ) -> None:
-        port, _workspace = server
+    def test_a_full_worker_answers_503_and_a_refused_stalled_call_is_sent_again(self) -> None:
+        with self._in_process_server() as port:
+            self._check_full_worker_503(port)
+
+    def _check_full_worker_503(self, port: int) -> None:
         headers = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
         first = self._hold_the_only_slot(port)
         try:
@@ -8112,6 +8132,13 @@ class TestSurrogatePaths:
 
 
 class TestImportArchive:
+    @pytest.fixture(autouse=True)
+    def _import_in_process(
+        self, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        if request.node.get_closest_marker("supervised") is None:
+            _in_process(monkeypatch, "rebrew.import_archive")
+
     def test_every_target_of_an_archive_is_confined_not_only_the_selected_one(
         self, analysed_project: tuple[WorkerConfig, Path, Path], tmp_path: Path
     ) -> None:
@@ -8357,6 +8384,7 @@ class TestImportArchive:
             "references"
         ]
 
+    @pytest.mark.supervised
     def test_a_killed_import_leaves_no_stage_or_temporary_file(
         self, analysed_project: tuple[WorkerConfig, Path, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
