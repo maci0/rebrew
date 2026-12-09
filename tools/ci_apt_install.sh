@@ -232,10 +232,10 @@ if ((apt_lists_fresh)); then
 else
   retry "apt-get update" run_root apt-get update -qq
 fi
-# LC_ALL=C so the dpkg-query report below sorts identically on every runner
-# locale; package selection itself is by exact name, so nothing else moves.
+# A runner can ship newer tools than our pins. Apt needs explicit consent to
+# install an older version with -y. Every requested package has an exact pin.
 retry "apt-get install ${missing[*]}" run_root env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
-  apt-get install -y --no-install-recommends "${missing[@]}"
+  apt-get install -y --no-install-recommends --allow-downgrades "${missing[@]}"
 
 # Record installed versions with dpkg-query to distinguish rebuilds. Fail if apt
 # installed a package dpkg cannot report: every shipped tool needs a record.

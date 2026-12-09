@@ -6903,7 +6903,7 @@ class TestCiAptInstall:
         assert "apt-get ran" not in result.stderr
 
     @pytest.mark.parametrize(
-        "package", ["build-essential", "libjson-c-dev", "shellcheck", "ant", "default-jdk"]
+        "package", ["build-essential", "libjson-c-dev", "shellcheck", "ant", "default-jdk", "gh"]
     )
     @pytest.mark.parametrize("capability", ["present", "installed", "missing"])
     def test_packages_check_provided_capabilities_after_apt_success(
@@ -6919,6 +6919,7 @@ class TestCiAptInstall:
             "shellcheck": ("shellcheck",),
             "ant": ("ant",),
             "default-jdk": ("javac", "java"),
+            "gh": ("gh",),
         }[package]
         for command in ("env", "seq"):
             source = shutil.which(command)
@@ -6948,6 +6949,7 @@ class TestCiAptInstall:
                 "shellcheck": "0.9.0-1",
                 "ant": "1.10.14-1",
                 "default-jdk": "2:1.21-75+exp1",
+                "gh": "2.45.0-1ubuntu0.3",
             }
             dpkg = bindir / "dpkg-query"
             # Metapackages (default-jdk, build-essential, libjson-c-dev):
@@ -7024,7 +7026,9 @@ class TestCiAptInstall:
             assert lines[0] == "update -qq"
             # Pinned installs carry `=version`; bare names in the assertion
             # still match the capability the helper was called with.
-            assert lines[1].startswith(f"install -y --no-install-recommends {package}")
+            assert lines[1].startswith(
+                f"install -y --no-install-recommends --allow-downgrades {package}="
+            )
         if capability == "missing":
             # Either refusal (pin mismatch or missing capability) fails
             # closed; the pin check runs first on the apt path.

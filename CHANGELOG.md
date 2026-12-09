@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** CI installs pinned apt packages when the runner ships a newer version, including `gh` for coverage timing lookup.
+
 ## [6.121.0] - 2026-12-09
 
 - **Breaking:** import `iter_instruction_stream` and `disasm_insns` from `rebrew.binary.analysis` instead of `rebrew.binary.discover` and `rebrew.compare.instruction_clones`, respectively. Import `iter_c_nodes` from `rebrew.c_syntax.parser` instead of `rebrew.c_syntax.operand_rewrite`.
