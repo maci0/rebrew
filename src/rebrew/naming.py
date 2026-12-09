@@ -470,35 +470,82 @@ def load_data(
     indexed_lib_files: set[str] = set()
     file_index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     lib_file_index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
-    for (module, va), entry in metadata.items():
-        raw_file = entry.get("file")
-        if not raw_file or type(raw_file) is not str:
-            continue
-        norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
-        if not norm.isascii():
-            norm = unicodedata.normalize("NFC", norm)
-        is_lib = entry.get("kind") == "LIBRARY"
-        if same_roots:
-            indexed_files.add(norm)
-        elif is_lib:
-            indexed_lib_files.add(norm)
-        else:
-            indexed_files.add(norm)
+    indexed_add = indexed_files.add
+    indexed_lib_add = indexed_lib_files.add
+    file_index_get = file_index.get
+    lib_index_get = lib_file_index.get
+    mod_keys_get = mod_keys.get
+    nfc_norm = unicodedata.normalize
 
-        if is_lib and (not module_name or _mod_key(module or "") in own_modules):
-            lbucket = lib_file_index.get(norm)
-            if lbucket is None:
-                lib_file_index[norm] = [(module, va, entry)]
+    if same_roots:
+        for (module, va), entry in metadata.items():
+            raw_file = entry.get("file")
+            if not raw_file or type(raw_file) is not str:
+                continue
+            norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
+            if not norm.isascii():
+                norm = nfc_norm("NFC", norm)
+            indexed_add(norm)
+            is_lib = entry.get("kind") == "LIBRARY"
+            if is_lib:
+                mkey = mod_keys_get(module) if module else ""
+                if mkey is None:
+                    mkey = _mod_key(module)
+                if not module_name or mkey in own_modules:
+                    lbucket = lib_index_get(norm)
+                    if lbucket is None:
+                        lib_file_index[norm] = [(module, va, entry)]
+                    else:
+                        lbucket.append((module, va, entry))
+            if not target_key or not module or module == module_name:
+                bucket = file_index_get(norm)
+                if bucket is None:
+                    file_index[norm] = [(module, va, entry)]
+                else:
+                    bucket.append((module, va, entry))
             else:
-                lbucket.append((module, va, entry))
-        if (same_roots or not is_lib) and (
-            not target_key or not module or module == module_name or _mod_key(module) == target_key
-        ):
-            bucket = file_index.get(norm)
-            if bucket is None:
-                file_index[norm] = [(module, va, entry)]
+                mkey = mod_keys_get(module)
+                if mkey is None:
+                    mkey = _mod_key(module)
+                if mkey == target_key:
+                    bucket = file_index_get(norm)
+                    if bucket is None:
+                        file_index[norm] = [(module, va, entry)]
+                    else:
+                        bucket.append((module, va, entry))
+    else:
+        for (module, va), entry in metadata.items():
+            raw_file = entry.get("file")
+            if not raw_file or type(raw_file) is not str:
+                continue
+            norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
+            if not norm.isascii():
+                norm = nfc_norm("NFC", norm)
+            is_lib = entry.get("kind") == "LIBRARY"
+            if is_lib:
+                indexed_lib_add(norm)
+                mkey = mod_keys_get(module) if module else ""
+                if mkey is None:
+                    mkey = _mod_key(module)
+                if not module_name or mkey in own_modules:
+                    lbucket = lib_index_get(norm)
+                    if lbucket is None:
+                        lib_file_index[norm] = [(module, va, entry)]
+                    else:
+                        lbucket.append((module, va, entry))
             else:
-                bucket.append((module, va, entry))
+                indexed_add(norm)
+                if (
+                    not target_key
+                    or not module
+                    or module == module_name
+                    or _mod_key(module) == target_key
+                ):
+                    bucket = file_index_get(norm)
+                    if bucket is None:
+                        file_index[norm] = [(module, va, entry)]
+                    else:
+                        bucket.append((module, va, entry))
 
     if source_bindings is not None:
         for cfile, entries in source_bindings:
@@ -514,16 +561,20 @@ def load_data(
                     source_vas.add(entry.va)
     else:
         unindexed: list[Path] = []
+        os_fspath = _os.fspath
+        known_statuses = KNOWN_STATUSES
+        data_kinds = DATA_KINDS
+        source_vas_add = source_vas.add
         for cfile in iter_sources(src_dir, cfg, scanned=tree):
-            cfile_str = _os.fspath(cfile)
+            cfile_str = os_fspath(cfile)
             res_parent_str, fname = _resolve_parent_str(cfile_str)
-            fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
+            fname_nfc = fname if fname.isascii() else nfc_norm("NFC", fname)
             meta_rel = _dir_rel(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
             if same_roots:
                 if meta_rel not in indexed_files:
                     unindexed.append(cfile)
                     continue
-                rows = file_index.get(meta_rel)
+                rows = file_index_get(meta_rel)
             else:
                 proj_rel = (
                     _dir_rel(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
@@ -531,8 +582,8 @@ def load_data(
                 if meta_rel not in indexed_files and proj_rel not in indexed_lib_files:
                     unindexed.append(cfile)
                     continue
-                rows = file_index.get(meta_rel)
-                lib_rows = lib_file_index.get(proj_rel)
+                rows = file_index_get(meta_rel)
+                lib_rows = lib_index_get(proj_rel)
                 if rows and lib_rows:
                     seen_keys = {(r[0], r[1]) for r in rows}
                     rows = [*rows, *(r for r in lib_rows if (r[0], r[1]) not in seen_keys)]
@@ -540,18 +591,65 @@ def load_data(
                     rows = lib_rows
             if not rows:
                 continue
-            rel_name = _rel_display(cfile, cfile_str)
+            rel_name = (
+                cfile_str[src_prefix_len:]
+                if (src_prefix and cfile_str.startswith(src_prefix) and "\\" not in cfile_str)
+                else rel_display_path(cfile, src_dir)
+            )
             for module, va, entry in rows:
                 if va < floor:
                     continue
-                kind = entry.get("kind", "FUNCTION")
+                eget = entry.get
+                kind = eget("kind", "FUNCTION")
                 kind_str = kind if type(kind) is str else str(kind)
-                if kind_str in DATA_KINDS or kind_str.upper() in DATA_KINDS:
+                if kind_str != "FUNCTION" and (
+                    kind_str in data_kinds or kind_str.upper() in data_kinds
+                ):
                     continue
-                existing[va] = _row_from_raw(rel_name, module, entry)
+                raw_size = eget("size")
+                if type(raw_size) is int:
+                    size_str = str(raw_size)
+                elif raw_size is None:
+                    size_str = "0"
+                else:
+                    try:
+                        size_str = str(as_metadata_int(raw_size))
+                    except ValueError, TypeError:
+                        size_str = "0"
+                raw_status = eget("status")
+                if raw_status is None:
+                    status_str = ""
+                elif type(raw_status) is str and raw_status in known_statuses:
+                    status_str = raw_status
+                else:
+                    status_str = canonical_status(str(raw_status))
+                blocker = eget("blocker", "")
+                raw_delta = eget("blocker_delta")
+                if raw_delta is None:
+                    delta_str = ""
+                elif type(raw_delta) is int:
+                    delta_str = str(raw_delta)
+                else:
+                    try:
+                        delta_str = str(as_metadata_int(raw_delta))
+                    except ValueError, TypeError:
+                        delta_str = ""
+                symbol = eget("symbol", "")
+                source = eget("source", "")
+                existing[va] = {
+                    "filename": rel_name,
+                    "size": size_str,
+                    "status": status_str,
+                    "module": module or "",
+                    "kind": kind_str,
+                    "blocker": blocker if type(blocker) is str else str(blocker),
+                    "blocker_delta": delta_str,
+                    "symbol": symbol if type(symbol) is str else str(symbol),
+                    "source": source if type(source) is str else str(source),
+                }
                 covered_vas[va] = rel_name
-                if not target_key or _mod_key(module or "") == target_key:
-                    source_vas.add(va)
+                if not target_key or module == module_name or _mod_key(module or "") == target_key:
+                    source_vas_add(va)
 
         if unindexed:
             custom_syntax = bool(getattr(cfg, "address_comments", None))

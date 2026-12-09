@@ -284,17 +284,24 @@ def _collect_str(
         files[res_src_str] = cached_strip[1]
 
     unindexed: list[tuple[Path, str, str, str]] = []
+    os_fspath = os.fspath
+    dir_cache_get = dir_cache.get
+    code_index_get = code_index.get
+    lib_code_index_get = lib_code_index.get
+    override_cache_get = override_cache.get
+    flag_strip_cache_get = flag_strip_cache.get
+    nfc_norm = unicodedata.normalize
     with batch_override_scope():
         # iter_sources (not a bare reversed_dir rglob): shared sources serve every
         # target and need CMake flags too, and the glob honours source_ext
         # (a bare "*.c" drops every .cpp source). iter_sources already skips
         # symlinked files, so only each unique parent directory needs resolving.
         for src in iter_sources(cfg.reversed_dir, cfg):
-            src_str = os.fspath(src)
+            src_str = os_fspath(src)
             parent_str, _, fname = src_str.rpartition(sep)
-            res_parent_str = dir_cache.get(parent_str)
+            res_parent_str = dir_cache_get(parent_str)
             if res_parent_str is None:
-                res_parent_str = os.fspath(resolved_path(Path(parent_str))) if parent_str else ""
+                res_parent_str = os_fspath(resolved_path(Path(parent_str))) if parent_str else ""
                 dir_cache[parent_str] = res_parent_str
             res_src_str = (
                 f"{res_parent_str}{sep}{fname}"
@@ -304,13 +311,13 @@ def _collect_str(
             if source_paths_str is not None and res_src_str not in source_paths_str:
                 continue
 
-            fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
+            fname_nfc = fname if fname.isascii() else nfc_norm("NFC", fname)
             meta_rel = _dir_rel(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
             if same_roots:
                 if meta_rel not in indexed_files:
                     unindexed.append((src, src_str, parent_str, res_src_str))
                     continue
-                code_rows = code_index.get(meta_rel)
+                code_rows = code_index_get(meta_rel)
             else:
                 proj_rel = (
                     _dir_rel(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
@@ -320,8 +327,8 @@ def _collect_str(
                 if not in_meta and not in_proj:
                     unindexed.append((src, src_str, parent_str, res_src_str))
                     continue
-                meta_code = code_index.get(meta_rel)
-                lib_code = lib_code_index.get(proj_rel)
+                meta_code = code_index_get(meta_rel)
+                lib_code = lib_code_index_get(proj_rel)
                 if meta_code and lib_code:
                     seen_keys = {(r[0], r[1]) for r in meta_code}
                     code_rows = [
@@ -330,11 +337,37 @@ def _collect_str(
                     ]
                 else:
                     code_rows = meta_code or lib_code
-            if code_rows:
-                ordered = (
-                    code_rows if len(code_rows) == 1 else sorted(code_rows, key=lambda r: r[1])
+            if not code_rows:
+                continue
+            if len(code_rows) == 1:
+                module, _va, _symbol, tc_in, cflags_in = code_rows[0]
+                okey = (parent_str, tc_in, cflags_in, module)
+                flags = override_cache_get(okey)
+                if flags is None:
+                    tc, flags = resolve_compile_overrides_cached(
+                        cfg, Path(parent_str), tc_in, cflags_in, module
+                    )
+                    if tc:
+                        flags = f"/REBREW_TOOLCHAIN:{tc} {flags}".strip()
+                    override_cache[okey] = flags
+                cached_strip = flag_strip_cache_get(flags)
+                if cached_strip is None:
+                    cached_strip = (
+                        _defines(flags),
+                        " ".join(t for t in flags.split() if not t.startswith(("/D", "-D"))),
+                    )
+                    flag_strip_cache[flags] = cached_strip
+                if cached_strip[0]:
+                    notes.append(
+                        f"{Path(src_str).relative_to(cfg.root)}: define(s) "
+                        f"{' '.join(sorted(cached_strip[0]))} not emitted (the shipped "
+                        f"build does not define them)"
+                    )
+                files[res_src_str] = cached_strip[1]
+            else:
+                _record_file(
+                    src_str, parent_str, res_src_str, sorted(code_rows, key=lambda r: r[1])
                 )
-                _record_file(src_str, parent_str, res_src_str, ordered)
 
         if unindexed:
             # A source absent from rebrew-functions.toml can carry a code binding
