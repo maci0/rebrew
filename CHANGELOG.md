@@ -48,6 +48,7 @@
 - **Fixed:** `rebrew build round-trip` (the `rebrew.build` op) splices a MIPS function whose `jal`, `%hi` or `%lo` targets a symbol in its own section, such as a static helper. `apply_coff_relocations` resolved those records only by name, so the section symbol's empty name raised `UnresolvedSymbolError` and the function was skipped as a catalog gap; it now binds them to `section_va + local_offset`, as `rebrew test` does. (D-engines10-1205)
 - **Fixed:** `rebrew prove` reports INCONCLUSIVE when a function reaches `SendMessage`, `SendDlgItemMessage`, `DefWindowProc` or `CallWindowProc` (A and W). Their models returned a fresh value and wrote nothing, so after a `WM_GETTEXT` both functions read the lParam buffer as it was before the call, and a candidate that reads it before the call (or skips the call) could be recorded PROVEN. They now fail closed like `lstrcpyA` and `ReadFile`. (D-engines10-045)
 - **Fixed:** `rebrew prove`'s `strcspn` model with an empty character set returns the string length folded with every symbolic byte that may be NUL. It returned the length up to the definite NUL, scanning past a byte that may end the string, the case the other search models already handled. (D-engines12-003)
+- **Fixed:** an include-resolution error (`OSError`, `AttributeError`, `TypeError` or `ValueError`) while checking one row's stored similarity leaves that row without a similarity, as before 6.119.0, instead of aborting `rebrew status`, the catalog and the naming scan. (D-engines15-331)
 
 ## [6.142.0] - 2026-12-09
 

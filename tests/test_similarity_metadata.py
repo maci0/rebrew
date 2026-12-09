@@ -162,6 +162,24 @@ def test_stale_compiler_score_skips_file_work(
     assert verify_hash.current_similarity(cfg, row) is None
 
 
+def test_unresolvable_headers_hide_similarity_without_aborting_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An include-resolution error leaves the row without a similarity; the status scan
+    still finishes (D-engines15-331)."""
+    from rebrew.verify import hash as verify_hash
+
+    cfg = _project(tmp_path)
+
+    def unreadable(*args: Any, **kwargs: Any) -> str:
+        raise OSError("include closure unreadable")
+
+    monkeypatch.setattr(verify_hash, "entry_headers_fp", unreadable)
+    report = collect_status(cfg)
+    assert report.load_error == ""
+    assert report.to_dict()["similarity"] == {}
+
+
 def test_status_and_coverage_use_current_similarity(tmp_path: Path) -> None:
     cfg = _project(tmp_path)
     report = collect_status(cfg)

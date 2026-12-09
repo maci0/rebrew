@@ -1259,9 +1259,14 @@ class _SimilarityChecker:
         with self._lock:
             headers_fp = self._headers_fp.get(headers_key)
             if headers_fp is None:
-                headers_fp = entry_headers_fp(
-                    cfg, source, evidence["cflags"], source_bytes=data, toolchain=toolchain
-                )
+                # An unresolvable include closure leaves this row without a similarity,
+                # as _source_inputs_current does, instead of aborting the scan.
+                try:
+                    headers_fp = entry_headers_fp(
+                        cfg, source, evidence["cflags"], source_bytes=data, toolchain=toolchain
+                    )
+                except OSError, AttributeError, TypeError, ValueError:
+                    return None
                 self._headers_fp[headers_key] = headers_fp
         return float(value) if headers_fp == evidence["headers_hash"] else None
 
