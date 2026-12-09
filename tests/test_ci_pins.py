@@ -1280,6 +1280,13 @@ class TestCiPins:
         expectations = (
             (
                 "test",
+                "cache-bun",
+                "CACHE-HIT-bun:",
+                "CACHE-MISS-bun:",
+                None,
+            ),
+            (
+                "test",
                 "cache-vnu",
                 "CACHE-HIT-vnu:",
                 "CACHE-MISS-vnu:",
@@ -1307,11 +1314,12 @@ class TestCiPins:
         # Partial restores (restore-keys prefix) must not read as cold
         # misses: the report compares matched vs primary key.
         for cache_id, label in (
+            ("cache-bun", "bun"),
             ("cache-vnu", "vnu"),
             ("cache-pre-commit", "pre-commit"),
             ("cache-biome", "biome"),
         ):
-            job_name = "test" if cache_id == "cache-vnu" else "pre-commit"
+            job_name = "test" if cache_id in {"cache-bun", "cache-vnu"} else "pre-commit"
             steps = ci["jobs"][job_name]["steps"]
             cache = next(step for step in steps if step.get("id") == cache_id)
             report = steps[steps.index(cache) + 1]
@@ -2577,7 +2585,11 @@ class TestCiPins:
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
         step = next(step for step in job["steps"] if step["name"] == "C sanitizer check")
         assert "make c-sanitizer-check" in step["run"]
-        install = next(step for step in job["steps"] if step["name"] == "Install C gate host tools")
+        install = next(
+            step
+            for step in job["steps"]
+            if step["name"] == "Install native build and C gate prerequisites"
+        )
         assert "pkg-config libjson-c-dev" in install["run"]
         assert job["steps"].index(install) < job["steps"].index(step)
         assert "c-sanitizer-check" in _makefile_prereqs("all")
@@ -3762,14 +3774,19 @@ class TestCiPins:
             env.pop(key, None)
         result = subprocess.run(
             [
-                "uv",
-                "run",
-                "--frozen",
+                sys.executable,
+                "-m",
                 "pytest",
                 "tests/test_main.py::TestUmbrellaCli::test_version_matches_module",
                 "tests/test_skills.py::TestCLISkillsShow::test_show_unknown_skill_fails",
                 "-q",
                 "--tb=line",
+                "-p",
+                "no:xdist",
+                "-p",
+                "no:slipcover",
+                "-p",
+                "no:cacheprovider",
             ],
             cwd=ROOT,
             env=env,
@@ -4297,7 +4314,9 @@ class TestCiPins:
 
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
         install = next(
-            step for step in job["steps"] if "ci_apt_install.sh nasm" in step.get("run", "")
+            step
+            for step in job["steps"]
+            if "ci_apt_install.sh" in step.get("run", "") and "nasm" in step.get("run", "")
         )
         assert "if" not in install, "native runner tests execute in every Python matrix entry"
         for package in ("build-essential", "pkg-config", "libjson-c-dev"):
@@ -4320,7 +4339,9 @@ class TestCiPins:
 
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
         install = next(
-            step for step in job["steps"] if "ci_apt_install.sh nasm" in step.get("run", "")
+            step
+            for step in job["steps"]
+            if "ci_apt_install.sh" in step.get("run", "") and "nasm" in step.get("run", "")
         )
         for package in ("cmake", "binutils", "clang"):
             assert package in install["run"].split(), package
@@ -5835,8 +5856,8 @@ unshare() {
         assert "ci_apt_install.sh clang-format" not in pre_commit_job
         assert "ci_apt_install.sh clang-tidy" not in pre_commit_job
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
-        # One consolidated install names both tools on its line.
-        assert "bash tools/ci_apt_install.sh clang-format clang-tidy" in lint_job
+        # One consolidated install names build-essential and both clang tools.
+        assert "bash tools/ci_apt_install.sh build-essential clang-format clang-tidy" in lint_job
         assert "make clang-format-check" in lint_job
         assert "make clang-tidy-check" in lint_job
         config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
@@ -6013,6 +6034,11 @@ unshare() {
         # ``env FOO=1 PYTHONOPTIMIZE=0``), any assignment position, or
         # inside hyperfine's quoted command (``"PYTHONOPTIMIZE=0 ...rebrew"``).
         standard_pin = re.compile(r"env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b")
+        timed_hint = re.compile(
+            r"perf|hyperfine|cProfile|py[-_]spy|viztracer|memray|scalene|line_profiler"
+            r"|pyinstrument|valgrind|benchmark|slipcover|coverage|time|profile"
+        )
+        export_re = re.compile(r"^\s*export\b")
         offenders = []
         for path in surfaces:
             if not path.is_file():
@@ -6041,18 +6067,23 @@ unshare() {
                 # is CPython's (``_pythonoptimize_mode``): ``=yes`` /
                 # ``=0junk`` optimize just like ``=1``, and only a true
                 # standard value pins.
-                if re.search(r"^\s*export\b", line):
-                    if _pythonoptimize_mode(line) == "optimized":
+                if "PYTHONOPTIMIZE" in line and export_re.search(line):
+                    mode = _pythonoptimize_mode(line)
+                    if mode == "optimized":
                         exported_standard = False
-                    elif _pythonoptimize_mode(line) == "standard":
+                    elif mode == "standard":
                         exported_standard = True
-                if recipe.search(line):
+                if ("PYTHONOPTIMIZE" in line or "-O" in line) and recipe.search(line):
                     offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
                     continue
-                if timed.search(line) and not (
-                    standard_pin.search(line)
-                    or _pythonoptimize_mode(line) == "standard"
-                    or exported_standard
+                if (
+                    timed_hint.search(line)
+                    and timed.search(line)
+                    and not (
+                        standard_pin.search(line)
+                        or _pythonoptimize_mode(line) == "standard"
+                        or exported_standard
+                    )
                 ):
                     offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
         assert not offenders, "optimized-mode profiling recipes:\n" + "\n".join(offenders)
@@ -6318,7 +6349,7 @@ unshare() {
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         assert "make c-unoptimized-check" in lint_job
         assert lint_job.index(
-            "bash tools/ci_apt_install.sh clang-format clang-tidy pkg-config libjson-c-dev"
+            "bash tools/ci_apt_install.sh build-essential clang-format clang-tidy pkg-config libjson-c-dev"
         ) < lint_job.index("make c-unoptimized-check")
 
     def test_shipped_c_compiles_optimized_in_a_gate(self) -> None:
@@ -6387,7 +6418,11 @@ unshare() {
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
         step = next(step for step in job["steps"] if step["name"] == "C optimized check")
         assert "make c-optimized-check" in step["run"]
-        install = next(step for step in job["steps"] if step["name"] == "Install C gate host tools")
+        install = next(
+            step
+            for step in job["steps"]
+            if step["name"] == "Install native build and C gate prerequisites"
+        )
         assert "pkg-config libjson-c-dev" in install["run"]
         assert job["steps"].index(install) < job["steps"].index(step)
         if not (
@@ -6422,7 +6457,7 @@ unshare() {
         ci = CI_YML.read_text(encoding="utf-8")
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         tidy = lint_job.index("make clang-tidy-check")
-        install = lint_job[:tidy].index("Install C gate host tools")
+        install = lint_job[:tidy].index("Install native build and C gate prerequisites")
         assert "libjson-c-dev" in lint_job[install:tidy]
         # Both C gates warn-and-skip without their binary, so the install
         # step must probe each: an install leaving clang-format off PATH
@@ -6798,23 +6833,26 @@ class TestCiAptInstall:
                 f"{path.name}: call tools/ci_apt_install.sh instead"
             )
         ci = CI_YML.read_text(encoding="utf-8")
-        assert ci.count("bash tools/ci_apt_install.sh") == 7, ci
+        ci_joined = re.sub(r"\\\n[ \t]*", " ", ci)
+        assert ci.count("bash tools/ci_apt_install.sh") == 4, ci
+        ci_apt_lines = re.findall(
+            r"(?m)^ *bash tools/ci_apt_install\.sh (?P<pkgs>[^\n#]*)$", ci_joined
+        )
+        ci_apt_pkgs = {pkg for line in ci_apt_lines for pkg in line.split()}
         for pkg in (
             "nasm",
             "shellcheck",
             "yamllint",
             "clang-format",
+            "clang-tidy",
+            "pkg-config",
+            "libjson-c-dev",
             "build-essential",
             "default-jdk",
+            "jq",
+            "gh",
         ):
-            assert f"bash tools/ci_apt_install.sh {pkg}" in ci, pkg
-        # The lint C gates install in one consolidated call, so
-        # clang-tidy and the compile-mode prerequisites ride mid-line.
-        for pkg in ("clang-tidy", "pkg-config", "libjson-c-dev"):
-            assert "bash tools/ci_apt_install.sh clang-format clang-tidy" in ci, pkg
-            assert (
-                pkg in ci.split("bash tools/ci_apt_install.sh clang-format", 1)[1].splitlines()[0]
-            )
+            assert pkg in ci_apt_pkgs, pkg
         sync = SYNC_YML.read_text(encoding="utf-8")
         assert "bash tools/ci_apt_install.sh jq" in sync
 
@@ -6832,7 +6870,7 @@ class TestCiAptInstall:
             for path in (CI_YML, SYNC_YML)
             for pkg in re.findall(
                 r"(?m)^ *bash tools/ci_apt_install\.sh (?P<pkgs>[^\n#]*)$",
-                path.read_text(encoding="utf-8"),
+                re.sub(r"\\\n[ \t]*", " ", path.read_text(encoding="utf-8")),
             )
             for pkg in pkg.split()
         }
@@ -7857,14 +7895,34 @@ class TestBenchBuildModeGate:
     # or the compiler's own ``-ftime-*`` report. Shared by the unix-C
     # scan below and the MSVC/CMake timed-compile scan.
     _TIMED = re.compile(
-        r"(?:^|[\s`;(]|command\s+)(?:\\?time(?:\s+-p)?\s+|/usr/bin/time(?:\s+-p)?\s+)"
-        r"|\bperf\s+(?:stat|record)\b|\bhyperfine\b|-ftime-(?:report|trace)"
         # ``sh -c 'time cc …'`` runs the timed command inside a nested
-        # shell: the quote before ``time`` is no command boundary the
-        # shape above accepts, so the nested figure read clean. A
-        # quote before the keyword opens that nested command.
-        r"|(?:^|[\s`;(]|command\s+|['\"])(?:\\?time(?:\s+-p)?\s+|/usr/bin/time(?:\s+-p)?\s+)"
+        # shell: a quote before the keyword opens that nested command.
+        r"(?:^|[\s`;(]|command\s+|['\"])(?:\\?time(?:\s+-p)?\s+|/usr/bin/time(?:\s+-p)?\s+)"
+        r"|\bperf\s+(?:stat|record)\b|\bhyperfine\b|-ftime-(?:report|trace)"
     )
+    _EXPORT_PYOPT = re.compile(
+        r"\bexport\b[^|;&]*?\bPYTHONOPTIMIZE\s*="
+        r"|\b(?:declare|typeset)\b[^|;&]*?\s-[A-Za-z]*x[A-Za-z]*\b[^|;&]*?\bPYTHONOPTIMIZE\s*="
+    )
+    _UNSET_PYOPT = re.compile(r"\bunset\s+PYTHONOPTIMIZE\b")
+    _CL_DRIVER = re.compile(r"(?:\bcl(?:\.exe)?\b|build\s+driver\s+cl\b)")
+    _CMAKE_CMD = re.compile(
+        r"\bcmake\b[^|;&]*(?:--build\b|-DCMAKE_BUILD_TYPE\s*=|-DCMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?\s*(?::[A-Za-z_]+)?\s*=)"
+    )
+    _C_EXT = re.compile(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)")
+    _CMAKE_CONFIG = re.compile(r"--config(?:=|\s+)['\"]?([A-Za-z]+)")
+    _CMAKE_BUILD_TYPE = re.compile(r"-D\s*CMAKE_BUILD_TYPE(?::[A-Za-z]+)?\s*=\s*['\"]?([A-Za-z]+)")
+    _CMAKE_FLAGS = re.compile(
+        r"""-D\s*(CMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?)(?::[A-Za-z_]+)?\s*=\s*("[^"]*"|'[^']*'|[^\s;&|]*)"""
+    )
+    _CC_ANY = re.compile(
+        r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b)"
+    )
+    _CC_DRIVER = re.compile(r"\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b")
+    _CC_VAR = re.compile(r"\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b")
+    _UNSHARE_NAME = re.compile(r"\bunshare_runner\b")
+    _CC_SHORT = re.compile(r"\b(?:cc|gcc|clang)\b")
+    _C_GATE = re.compile(r"\b(?:c-unoptimized-check|c-sanitizer-check)\b")
     # MSVC optimization tokens: the last one on the command wins, and
     # whole-program optimization (``/GL``) or embedded debug info
     # (``/Zi``/``/Z7``) changes the generated code like a wrong ``-O``.
@@ -7931,16 +7989,13 @@ class TestBenchBuildModeGate:
         for lineno, line in joined:
             if line.lstrip().startswith("#"):
                 continue
-            if re.search(
-                r"\bexport\b[^|;&]*?\bPYTHONOPTIMIZE\s*="
-                r"|\b(?:declare|typeset)\b[^|;&]*?\s-[A-Za-z]*x[A-Za-z]*\b[^|;&]*?\bPYTHONOPTIMIZE\s*=",
-                line,
-            ):
-                _exported = _pythonoptimize_mode(line)
-                if _exported is not None:
-                    exported_mode = _exported
-            elif re.search(r"\bunset\s+PYTHONOPTIMIZE\b", line):
-                exported_mode = "standard"
+            if "PYTHONOPTIMIZE" in line:
+                if self._EXPORT_PYOPT.search(line):
+                    _exported = _pythonoptimize_mode(line)
+                    if _exported is not None:
+                        exported_mode = _exported
+                elif self._UNSET_PYOPT.search(line):
+                    exported_mode = "standard"
             # Timed MSVC/CMake compile: shipped mode is ``/O2`` /
             # CMAKE_BUILD_TYPE=Release (``buildsys/cmake_tc`` defaults
             # an omitted build type to Release). A timed ``cl /Od``,
@@ -7950,16 +8005,14 @@ class TestBenchBuildModeGate:
             # compile cost. Only a timed line counts, so the plain
             # untimed recipes and prose stay clean.
             _cl = None
-            if self._TIMED.search(line):
-                _cl = re.search(r"(?:\bcl(?:\.exe)?\b|build\s+driver\s+cl\b)", line)
-                _cmake = re.search(
-                    r"\bcmake\b[^|;&]*(?:--build\b|-DCMAKE_BUILD_TYPE\s*=|-DCMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?\s*(?::[A-Za-z_]+)?\s*=)",
-                    line,
-                )
+            _is_timed = (
+                "time" in line or "perf" in line or "hyperfine" in line
+            ) and self._TIMED.search(line) is not None
+            if _is_timed:
+                _cl = self._CL_DRIVER.search(line)
+                _cmake = self._CMAKE_CMD.search(line)
                 _msvc_line = False
-                if _cl is not None and re.search(
-                    r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)", line[_cl.start() :]
-                ):
+                if _cl is not None and self._C_EXT.search(line[_cl.start() :]):
                     _msvc_line = True
                     _seg = line[_cl.start() :]
                     _opts = list(self._MSVC_OPT.finditer(_seg))
@@ -7974,7 +8027,7 @@ class TestBenchBuildModeGate:
                         continue
                 if _cmake is not None:
                     _msvc_line = True
-                    _config = re.search(r"--config(?:=|\s+)['\"]?([A-Za-z]+)", line)
+                    _config = self._CMAKE_CONFIG.search(line)
                     # ``-DVAR:TYPE=value`` and any CMake boolean
                     # spelling (``ON``/``TRUE``/``YES``/``1``/``on``/
                     # ``true``): only the matching last assignment
@@ -7987,9 +8040,7 @@ class TestBenchBuildModeGate:
                     # ``-DCMAKE_BUILD_TYPE=Debug``, so its compile
                     # cost read as shipped Release. Last assignment
                     # wins (a later -D overrides an earlier one).
-                    _types = re.findall(
-                        r"-D\s*CMAKE_BUILD_TYPE(?::[A-Za-z]+)?\s*=\s*['\"]?([A-Za-z]+)", line
-                    )
+                    _types = self._CMAKE_BUILD_TYPE.findall(line)
                     # CMAKE_<LANG>_FLAGS[_<CONFIG>] re-prices a timed
                     # configure+build the same way a wrong build type
                     # does: ``-DCMAKE_C_FLAGS_RELEASE=-O0`` under a
@@ -8004,10 +8055,7 @@ class TestBenchBuildModeGate:
                     # flags value ride the same last-token rule via
                     # _MSVC_OPT/_MSVC_EXTRA_MODE.
                     _flag_values: dict[str, str] = {}
-                    for _fname, _fval in re.findall(
-                        r"""-D\s*(CMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?)(?::[A-Za-z_]+)?\s*=\s*("[^"]*"|'[^']*'|[^\s;&|]*)""",
-                        line,
-                    ):
+                    for _fname, _fval in self._CMAKE_FLAGS.findall(line):
                         _flag_values[_fname] = _fval.strip("'\"")
                     _cmake_flags_bad = False
                     for _fval in _flag_values.values():
@@ -8045,37 +8093,31 @@ class TestBenchBuildModeGate:
                     # below instead of re-failing it for naming no
                     # ``cc``/``gcc``/``clang`` driver.
                     continue
-            # A timed generic unix-cc C compile names no figure token
-            # (``time cc -O0 foo.c``): classify it before the figure
-            # early-continue below, which otherwise read it clean.
-            # Shipped mode is -O2 (compiler/unshare.py,
-            # buildsys/cmake_tc Release default), so a timed C
-            # compile whose last -O token is not exactly -O2, or
-            # which carries sanitizers/coverage, prices a build
-            # nobody ships. A shipped-mode timed compile continues
-            # past the Python scans exactly like an MSVC line.
-            _cc_any = re.search(
-                r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b)",
-                line,
-            )
-            if (
-                self._TIMED.search(line) is not None
-                and _cc_any is not None
-                and re.search(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)", line) is not None
-                and _cl is None
-            ):
-                _seg = line[_cc_any.start() :]
-                _modes = list(self._C_ANY_MODE.finditer(_seg))
-                _shipped = list(self._C_SHIPPED_MODE.finditer(_seg))
-                _bad = (
-                    not _modes
-                    or not _shipped
-                    or _modes[-1].start() != _shipped[-1].start()
-                    or self._C_INSTRUMENTED.search(_seg) is not None
-                )
-                if _bad:
-                    hits.append(f"{path}:{lineno}: {line.strip()}")
-                continue
+                # A timed generic unix-cc C compile names no figure token
+                # (``time cc -O0 foo.c``): classify it before the figure
+                # early-continue below, which otherwise read it clean.
+                # Shipped mode is -O2 (compiler/unshare.py,
+                # buildsys/cmake_tc Release default), so a timed C
+                # compile whose last -O token is not exactly -O2, or
+                # which carries sanitizers/coverage, prices a build
+                # nobody ships. A shipped-mode timed compile continues
+                # past the Python scans exactly like an MSVC line.
+                _cc_any = self._CC_ANY.search(line)
+                if _cc_any is not None and self._C_EXT.search(line) is not None and _cl is None:
+                    _seg = line[_cc_any.start() :]
+                    _modes = list(self._C_ANY_MODE.finditer(_seg))
+                    _shipped = list(self._C_SHIPPED_MODE.finditer(_seg))
+                    _bad = (
+                        not _modes
+                        or not _shipped
+                        or _modes[-1].start() != _shipped[-1].start()
+                        or self._C_INSTRUMENTED.search(_seg) is not None
+                    )
+                    if _bad:
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                    continue
+            else:
+                _cc_any = None
             figure = self._FIGURE.search(line)
             if figure is None:
                 # A timed plain unix-cc compile names no figure token
@@ -8086,20 +8128,10 @@ class TestBenchBuildModeGate:
                 # its cost could stand in for the shipped ``-O2``
                 # build. Treat any timed cc/gcc/clang line naming a C
                 # source as a figure, then classify it below.
-                if (
-                    self._TIMED.search(line) is not None
-                    and re.search(
-                        r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b)",
-                        line,
-                    )
-                    is not None
-                    and re.search(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)", line) is not None
-                ):
-                    figure = re.search(r"\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b", line)
+                if _is_timed and _cc_any is not None and self._C_EXT.search(line) is not None:
+                    figure = self._CC_DRIVER.search(line)
                     if figure is None:
-                        figure = re.search(
-                            r"\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b", line
-                        )
+                        figure = self._CC_VAR.search(line)
                     if figure is None:
                         continue
                 else:
@@ -8128,18 +8160,10 @@ class TestBenchBuildModeGate:
                 # reading clean. Only a timed line with a real
                 # driver here counts; the cc scan below still
                 # requires the last -O token to be exactly -O2.
+                or (_is_timed and _cc_any is not None and self._C_EXT.search(line) is not None)
                 or (
-                    self._TIMED.search(line) is not None
-                    and re.search(
-                        r"\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b",
-                        line,
-                    )
-                    is not None
-                    and re.search(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)", line) is not None
-                )
-                or (
-                    re.search(r"\bunshare_runner\b", line) is not None
-                    and re.search(r"\b(?:cc|gcc|clang)\b", line) is not None
+                    self._UNSHARE_NAME.search(line) is not None
+                    and self._CC_SHORT.search(line) is not None
                 )
                 # A wrapper-first gate target (``hyperfine 'make
                 # c-unoptimized-check'``, ``perf stat -- make
@@ -8147,18 +8171,15 @@ class TestBenchBuildModeGate:
                 # first, never the gate target, so the shapes above
                 # never classified it as a C line and the timed
                 # wrong-mode compile read clean.
-                or re.search(r"\b(?:c-unoptimized-check|c-sanitizer-check)\b", line) is not None
+                or self._C_GATE.search(line) is not None
             )
             if _is_c_line:
-                if self._TIMED.search(line):
+                if _is_timed:
                     # ``$(CC)``/``${CC}`` spell the compiler without a
                     # literal driver name: anchor the flag scan there
                     # too, so a timed wrong-mode ``$(CC) -O0`` fails
                     # instead of reading as a no-compiler gate target.
-                    _cc = re.search(
-                        r"(?:\b(?:cc|gcc|clang|ccache)(?:\+\+)?\b|\bg\+\+(?=[\s'\"]|$)|\bc\+\+(?=[\s'\"]|$)|\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b)",
-                        line,
-                    )
+                    _cc = _cc_any if _cc_any is not None else self._CC_ANY.search(line)
                     if _cc is None:
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue

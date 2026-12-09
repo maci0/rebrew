@@ -263,19 +263,6 @@ def _parsed_ast(path: Path) -> ast.Module:
     return tree
 
 
-def test_every_declared_test_is_collectable() -> None:
-    # Every declared ``test_*`` must be collected. File discovery misses a
-    # method in a non-``Test`` class, a ``Test*`` class with ``__init__``,
-    # and shadowed duplicates: the file is collected, the test runs nowhere.
-    root = Path(__file__).resolve().parents[1]
-    files = discover_test_files(root / "tests")
-    assert files, "no test files discovered"
-    violations: list[str] = []
-    for path in files:
-        violations.extend(_uncollectable_declared_tests(path))
-    assert not violations, "declared tests pytest cannot collect:\n" + "\n".join(violations)
-
-
 def test_uncollectable_checker_covers_annassign_and_function_scopes(tmp_path: Path) -> None:
     # ``__test__: bool = False`` disables collection like ``Assign``, and a
     # ``test_*`` in a helper function is collected nowhere: the checker
@@ -960,6 +947,21 @@ def test_pytest_collection_contains_every_declared_test() -> None:
             else ""
         )
     )
+
+
+def test_every_declared_test_is_collectable() -> None:
+    # Runs after test_pytest_collection_contains_every_declared_test so
+    # _AST_CACHE is already warmed in parallel with pytest --collect-only.
+    # Every declared ``test_*`` must be collected. File discovery misses a
+    # method in a non-``Test`` class, a ``Test*`` class with ``__init__``,
+    # and shadowed duplicates: the file is collected, the test runs nowhere.
+    root = Path(__file__).resolve().parents[1]
+    files = discover_test_files(root / "tests")
+    assert files, "no test files discovered"
+    violations: list[str] = []
+    for path in files:
+        violations.extend(_uncollectable_declared_tests(path))
+    assert not violations, "declared tests pytest cannot collect:\n" + "\n".join(violations)
 
 
 def test_coverage_shards_refuses_optimize(monkeypatch: pytest.MonkeyPatch) -> None:

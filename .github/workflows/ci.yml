@@ -53,15 +53,25 @@ jobs:
         with:
           cache-suffix: all-extras
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Install native build prerequisites
-        # python-flirt builds from its sdist; cargo links with cc. The Rust
-        # toolchain is pinned (RUST_VERSION in tools/ci_install_rust.sh,
-        # rust-toolchain.toml) rather than taken from the runner image.
+      - name: Install native build and C gate prerequisites
+        # One apt round trip for every native tool in this job: python-flirt
+        # builds from its sdist (cargo links with cc from build-essential),
+        # clang-tidy parses unshare_runner.c (<json-c/json.h>), and the three
+        # C compile modes require gcc/pkg-config/json-c. The Rust toolchain is
+        # pinned (RUST_VERSION in tools/ci_install_rust.sh, rust-toolchain.toml)
+        # rather than taken from the runner image.
         shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_apt_install.sh build-essential
+          bash tools/ci_apt_install.sh build-essential clang-format clang-tidy pkg-config libjson-c-dev
           bash tools/ci_install_rust.sh
+          # Probe the C gate binaries and compile inputs: the C gates
+          # warn-and-skip without them, so an install leaving any missing would
+          # read green having never run (same posture as the test job probes).
+          clang-format --version
+          clang-tidy --version
+          gcc --version
+          pkg-config --modversion json-c
       - name: Install dependencies
         # --all-extras matters for ty: prove.py's angr/SimProcedure stubs
         # only type-check correctly with angr installed (otherwise ty
@@ -85,30 +95,6 @@ jobs:
         run: |
           set -euo pipefail
           make lint
-      - name: Install C gate host tools
-        # One apt round trip for every C gate below: the helper refreshes
-        # the package lists before each install, so a call per step paid
-        # a list refresh per step for one job's tools. clang-tidy parses
-        # unshare_runner.c, which includes <json-c/json.h>; without
-        # libjson-c-dev it stops at a missing-header compiler error.
-        # The three compile modes warn and skip without cc/pkg-config/
-        # json-c, so this install (with build-essential above providing
-        # cc/gcc) is what keeps every mode running in CI.
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash tools/ci_apt_install.sh clang-format clang-tidy pkg-config libjson-c-dev
-          # Probe both binaries: the C gates warn-and-skip without them, so
-          # an install that left neither on PATH would read green having
-          # never run (same posture as the nasm/cc probes in the test job).
-          clang-format --version
-          clang-tidy --version
-          # Probe the compile inputs too: the three compile modes
-          # warn-and-skip without gcc/pkg-config/json-c, so an install
-          # leaving any of them missing would read green (same probes
-          # the test job carries).
-          gcc --version
-          pkg-config --modversion json-c
       - name: C format check
         shell: bash
         run: |
@@ -191,40 +177,21 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache-suffix: all-extras
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Install native build prerequisites
+      - name: Install native build and test prerequisites
+        # One apt round trip for every unconditional native tool in this job:
         # python-flirt builds from its sdist (cargo links with cc); the vnu
-        # step below runs the W3C validator jar on this JDK. The Rust
-        # toolchain is pinned (RUST_VERSION in tools/ci_install_rust.sh,
-        # rust-toolchain.toml) rather than taken from the runner image.
+        # step below runs the W3C validator jar on default-jdk; nasm/patch/
+        # pkg-config/libjson-c-dev/clang/cmake/binutils/openssl back the native
+        # test suites. The Rust toolchain is pinned (RUST_VERSION in
+        # tools/ci_install_rust.sh, rust-toolchain.toml) rather than taken from
+        # the runner image. apt mirrors flake under load; the helper retries
+        # update and install instead of failing the job.
         shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_apt_install.sh default-jdk build-essential
+          bash tools/ci_apt_install.sh \
+            default-jdk build-essential nasm patch pkg-config libjson-c-dev clang cmake binutils openssl
           bash tools/ci_install_rust.sh
-      - name: Install dependencies
-        # --group m2c: test_m2c_end_to_end skipif-gates on it and no gate
-        # installed the group, so the real-subprocess decompiler path ran
-        # nowhere while the job stayed green.
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c
-      - name: Install native test prerequisites
-        # apt mirrors flake under load; the helper retries update and install
-        # (same posture as the resembl clone) instead of failing the job.
-        # cmake and binutils (objdump/nm/strip) are probed too: the
-        # generated-toolchain tests, the objdump COFF-parse test and the
-        # stripped-ELF discovery test skip when their binary is absent, so
-        # an install that left any off PATH would read green having never
-        # run them (same posture as nasm/cc above; locally warn-objdump
-        # names the same three).
-        # clang is probed for the same reason: the multi-arch cross-compile
-        # tests skip on `shutil.which("clang")`, so an install that left it
-        # off PATH (or at the wrong pin) would read green having never run.
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash tools/ci_apt_install.sh nasm patch build-essential pkg-config libjson-c-dev clang cmake binutils openssl
           openssl version
           nasm -v
           patch --version
@@ -294,6 +261,14 @@ jobs:
             echo "(tests/test_toolchain.py, tests/test_msvc16.py,"
             echo "tests/test_delphi16.py) skip in this job"
           fi
+      - name: Install dependencies
+        # --group m2c: test_m2c_end_to_end skipif-gates on it and no gate
+        # installed the group, so the real-subprocess decompiler path ran
+        # nowhere while the job stayed green.
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c
 
       - name: Enable native namespace tests
         # Ubuntu's AppArmor userns restriction blocks the real helper. Change
@@ -305,6 +280,34 @@ jobs:
             sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           unshare --user --map-root-user true
+      - name: Cache bun
+        id: cache-bun
+        # The release zip is ~40 MB and tools/ci_install_bun.sh verifies
+        # version + extracted binary sha256 on ~/.cache/rebrew/bun, so a warm
+        # cache turns the install step into a verified no-op.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rebrew/bun
+          key: bun-${{ runner.os }}-${{ hashFiles('tools/ci_install_bun.sh') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+      - name: Report bun cache result
+        # Name hit/miss in the step log (same posture as vnu/biome).
+        env:
+          CACHE_HIT: ${{ steps.cache-bun.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-bun.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-bun.outputs.cache-primary-key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "CACHE-HIT-bun: restored ~/.cache/rebrew/bun (exact key); install step re-verifies version+sha256"
+          elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
+            echo "CACHE-PARTIAL-bun: restored via restore-keys prefix (matched key differs from primary)"
+            echo "install step re-verifies version+sha256 and replaces a mismatched binary"
+          else
+            echo "CACHE-MISS-bun: no exact cache entry; install step downloads or replaces a stale restore"
+          fi
       - name: Set up bun (dashboard interaction tests)
         # tests/dashboard_*.mjs run through `bun` (node fallback in
         # test_dashboard.py), and test_dashboard.py skips them when
@@ -783,23 +786,15 @@ jobs:
           else
             echo "CACHE-MISS-pre-commit: no exact cache entry; hook environments rebuild on first use"
           fi
-      - name: Install shellcheck
-        # The shellcheck hook exits 0 when the binary is absent, so the gate
-        # only exists if this step runs. Install explicitly rather than
-        # trusting the runner image to keep carrying it, through the same
-        # retrying helper the test job installs nasm with.
+      - name: Install shellcheck and yamllint
+        # Both hooks exit 0 when their binary is absent, so the gates only
+        # exist if this step runs. Install both pinned in one apt round trip
+        # through the retrying helper.
         shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_apt_install.sh shellcheck
+          bash tools/ci_apt_install.sh shellcheck yamllint
           shellcheck --version
-      - name: Install yamllint
-        # Same reason as shellcheck: the yamllint hook skips itself when the
-        # binary is missing, so the YAML gate exists only if this runs.
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash tools/ci_apt_install.sh yamllint
           yamllint --version
       # No clang-format/clang-tidy install here: the clang-config hook
       # (the only consumer) is SKIPPED below because the lint job runs

@@ -259,6 +259,7 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     timeless case counts as a measured zero.
     """
     weights: dict[Path, float] = {}
+    resolved_cache: dict[str, Path | None] = {}
     for record in _timing_records(out_dir):
         try:
             tree = ET.parse(record)
@@ -300,7 +301,12 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
             continue
         dropped = 0
         for case in tree.iter("testcase"):
-            path = _resolve_classname(root, case.get("classname") or "")
+            classname = case.get("classname") or ""
+            if classname in resolved_cache:
+                path = resolved_cache[classname]
+            else:
+                path = _resolve_classname(root, classname)
+                resolved_cache[classname] = path
             if path is None:
                 dropped += 1
                 continue
@@ -338,6 +344,7 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
     problems: list[str] = []
     seen: dict[tuple[str, str], str] = {}
     covered: set[Path] = set()
+    resolved_cache: dict[str, Path | None] = {}
     # A record naming a file this run never handed out is stale or another
     # run's; it must not cover an expected file by coincidence. Fail.
     expected_set = {Path(p) for p in expected} | {Path(p).resolve() for p in expected}
@@ -360,7 +367,11 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
                 )
             else:
                 seen[key] = record.name
-            path = _resolve_classname(root, classname)
+            if classname in resolved_cache:
+                path = resolved_cache[classname]
+            else:
+                path = _resolve_classname(root, classname)
+                resolved_cache[classname] = path
             if path is not None and path not in expected_set and path.resolve() not in expected_set:
                 problems.append(
                     f"{record.name}: testcase {classname}::{name} ran from"

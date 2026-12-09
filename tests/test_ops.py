@@ -442,24 +442,51 @@ def _analyse_binary(root: Path, pe: bytes, name: str) -> dict[str, Any]:
     return reply
 
 
+_TAIL_CALL_CODE = (
+    bytes.fromhex("909090e9 38000000") + b"\xcc" * 0x38 + bytes.fromhex("558bec5dc20800")
+)
+_TAIL_CALL_FACTORY: pytest.TempPathFactory | None = None
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _bind_tail_call_factory(tmp_path_factory: pytest.TempPathFactory) -> None:
+    global _TAIL_CALL_FACTORY
+    _TAIL_CALL_FACTORY = tmp_path_factory
+
+
+def _analyse_tail_call(root: Path) -> dict[str, Any]:
+    from bin_util import make_pe
+
+    pe = make_pe(_TAIL_CALL_CODE)
+    reply = _analyse_binary(root, pe, "tail.exe")
+    return {"reply": reply, "sha256": hashlib.sha256(pe).hexdigest()}
+
+
 def _tail_call_project(root: Path) -> tuple[WorkerConfig, dict[str, Any], Path]:
     """A worker over an analysed PE whose first function tail-jumps, its skeleton request, and
     the project's inventory (the callee's name decides the stub's arguments)."""
-    from bin_util import make_pe
-
     from rebrew.config import inventory_path_for, load_config
 
-    # nop; nop; nop; jmp 0x401040 (a tail call), int3 padding, then the callee.
-    code = bytes.fromhex("909090e9 38000000") + b"\xcc" * 0x38 + bytes.fromhex("558bec5dc20800")
-    pe = make_pe(code)
-    reply = _analyse_binary(root, pe, "tail.exe")
-    config = WorkerConfig(root.resolve() / "files", root.resolve() / "workspace")
-    cfg = load_config(root.resolve() / "workspace" / reply["project"])
+    if _TAIL_CALL_FACTORY is not None:
+        template_root, built = build_once(
+            _TAIL_CALL_FACTORY, "ops-tail-call-analysis", _analyse_tail_call
+        )
+        config, project = _copy_analysed((template_root.resolve(), built["reply"]), root)
+        digest = built["sha256"]
+    else:
+        from bin_util import make_pe
+
+        pe = make_pe(_TAIL_CALL_CODE)
+        reply = _analyse_binary(root, pe, "tail.exe")
+        config = WorkerConfig(root.resolve() / "files", root.resolve() / "workspace")
+        project = root.resolve() / "workspace" / reply["project"]
+        digest = hashlib.sha256(pe).hexdigest()
+    cfg = load_config(project)
     request = {
-        "project_dir": reply["project"],
+        "project_dir": str(project),
         "va": 0x401000,
         "name": "fwd",
-        "sha256": hashlib.sha256(pe).hexdigest(),
+        "sha256": digest,
     }
     return config, request, inventory_path_for(cfg.reversed_dir, cfg)
 
@@ -4593,13 +4620,16 @@ class TestReconstructionOps:
                 return header + name + body
             return header + name + body(zlib.compressobj(1))
 
-        def zeros(size: int) -> Callable[[Any], bytes]:
-            chunk = bytes(1 << 20)
-            return lambda comp: (
-                b"".join(comp.compress(chunk) for _ in range(size // len(chunk)))
-                + comp.compress(bytes(size % len(chunk)))
-                + comp.flush()
-            )
+        chunk_len = 1 << 20
+        raw_comp = zlib.compressobj(level=1, wbits=-15)
+        one_mib_block = raw_comp.compress(bytes(chunk_len)) + raw_comp.flush(zlib.Z_FULL_FLUSH)
+
+        def zeros_zlib(size: int) -> bytes:
+            q, r = divmod(size, chunk_len)
+            tail = zlib.compressobj(level=1, wbits=-15)
+            tail_bytes = (tail.compress(bytes(r)) if r else b"") + tail.flush(zlib.Z_FINISH)
+            adler = ((size % 65521) << 16) | 1
+            return b"\x78\x01" + one_mib_block * q + tail_bytes + struct.pack(">I", adler)
 
         store = config.filestore
 
@@ -4623,7 +4653,7 @@ class TestReconstructionOps:
         assert [(m["va"], m["names"]) for m in plain[1]["matches"]] == [("0x00401000", ["_func1"])]
         assert scan(sig(lambda comp: comp.compress(body) + comp.flush(), 0x10)) == plain
         for size in (MAX_SIG_INFLATED_BYTES + 1, 1000 << 20):
-            status, reply = scan(sig(zeros(size), 0x10))
+            status, reply = scan(sig(zeros_zlib(size), 0x10))
             assert (status, reply["error"]) == (422, "malformed-signatures"), (size, reply)
             assert reply["detail"].endswith(f"or inflate past {MAX_SIG_INFLATED_BYTES} bytes")
         # A zero body parses as one signature with an empty pattern, which flirt.compile panics on.
