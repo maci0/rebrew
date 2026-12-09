@@ -521,14 +521,16 @@ def _parse_declaration_node(
         return None
     inner_target, _found_paren, _outer_array_count = unwrapped
 
+    # Each level keeps its own qualifiers: ``*const *const`` is not ``** const const``.
     stars = ""
-    quals: list[str] = []
     cur = inner_target
     while cur is not None and cur.type == "pointer_declarator":
+        if stars and not stars.endswith("*"):
+            stars += " "
         stars += "*"
-        for ch in cur.named_children:
-            if ch.type == "type_qualifier":
-                quals.append(node_text(ch, raw))
+        quals = [node_text(ch, raw) for ch in cur.named_children if ch.type == "type_qualifier"]
+        if quals:
+            stars += " " + " ".join(quals)
         cur = cur.child_by_field_name("declarator")
 
     bracket_parts: list[str] = []
@@ -554,8 +556,6 @@ def _parse_declaration_node(
     var_type = base_prefix
     if stars:
         var_type = f"{var_type} {stars}".strip() if var_type else stars
-    if quals:
-        var_type = f"{var_type} {' '.join(quals)}".strip()
 
     if not var_type or not any(ch.isalnum() for ch in var_type):
         return None

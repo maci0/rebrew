@@ -2084,3 +2084,14 @@ def test_selected_symbol_update_without_specials_says_so(tmp_path: Path) -> None
     )
     assert result.exit_code != 0
     assert "--update-symbol requires --specials" in result.output
+
+
+def test_multilevel_const_pointer_keeps_each_qualifier_on_its_level() -> None:
+    """``int *const *const g`` became ``int ** const const g``, which Borland rejects."""
+    info = parse_extern_decl("extern unsigned int *const *const *const g;")
+    assert info is not None
+    assert "unsigned int * const * const * const g = 0;" in generate_stubs(["_g"], {"g": info})
+
+    inner = parse_extern_decl("extern int *const *outer;")
+    assert inner is not None
+    assert "int * const * outer = 0;" in generate_stubs(["_outer"], {"outer": inner})
