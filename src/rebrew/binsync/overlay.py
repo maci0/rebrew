@@ -307,7 +307,7 @@ def _dest_annotation(
     filepath: str,
     *,
     roots: tuple[Path, ...] | None = None,
-    cache: dict[Path, dict[int, Any]] | None = None,
+    cache: dict[str, dict[int, Any]] | None = None,
 ) -> Any:
     """The local :class:`~rebrew.metadata.bindings.SourceBinding` for *(va, filepath)*."""
     if not filepath:
@@ -318,8 +318,9 @@ def _dest_annotation(
     if source is None:
         log.warning("ignoring annotation file outside the source roots: %r", filepath)
         return None
-    if cache is not None and source in cache:
-        return cache[source].get(va)
+    cache_key = str(source) if cache is not None else ""
+    if cache is not None and cache_key in cache:
+        return cache[cache_key].get(va)
     try:
         annotations = read_source_bindings(
             source,
@@ -335,7 +336,7 @@ def _dest_annotation(
         by_va: dict[int, Any] = {}
         for ann in annotations:
             by_va.setdefault(ann.va, ann)
-        cache[source] = by_va
+        cache[cache_key] = by_va
         return by_va.get(va)
     for ann in annotations:
         if ann.va == va:
@@ -503,7 +504,7 @@ def overlay_state(
             }
 
     roots = source_roots(cfg)
-    bindings_cache: dict[Path, dict[int, Any]] = {}
+    bindings_cache: dict[str, dict[int, Any]] = {}
     for dst_va in sorted(matches):
         src_va, score = matches[dst_va]
         remote = funcs_by_va.get(src_va, {})

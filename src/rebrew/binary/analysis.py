@@ -34,7 +34,7 @@ lazy from collections.abc import Iterator
 
 lazy import capstone
 
-lazy from rebrew.errors import RebrewError
+from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import (
     capstone_config_for,
     iat_slot_vas,

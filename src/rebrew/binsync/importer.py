@@ -1723,25 +1723,28 @@ def import_type_definitions(
     if update_names:
         from rebrew.c_syntax.struct_parser import replace_type_definition
 
-        edits: dict[Path, tuple[str, str]] = {}
-        file_texts: dict[Path, tuple[str, str]] = {}
+        files_with_key = [(path, str(path)) for path in files]
+        edits: dict[str, tuple[Path, str, str]] = {}
+        file_texts: dict[str, tuple[str, str]] = {}
         for name in sorted(update_names):
             definition = _definition_text(name, definitions[name])
             if not _definition_is_valid(definition, name, definitions[name]):
                 log.warning("refusing invalid replacement type %s", name)
                 continue
-            candidates: list[tuple[Path, str, str]] = []
-            for path in files:
-                cached_entry = edits.get(path)
-                if cached_entry is None:
-                    cached_entry = file_texts.get(path)
+            candidates: list[tuple[Path, str, str, str]] = []
+            for path, key in files_with_key:
+                edited = edits.get(key)
+                if edited is not None:
+                    text, encoding = edited[1], edited[2]
+                else:
+                    cached_entry = file_texts.get(key)
                     if cached_entry is None:
                         try:
                             cached_entry = _utils.read_source_text(path)
                         except OSError:
                             continue
-                        file_texts[path] = cached_entry
-                text, encoding = cached_entry
+                        file_texts[key] = cached_entry
+                    text, encoding = cached_entry
                 if name not in text:
                     continue
                 try:
@@ -1749,7 +1752,7 @@ def import_type_definitions(
                 except ValueError:
                     continue
                 if replacement != text:
-                    candidates.append((path, replacement, encoding))
+                    candidates.append((path, key, replacement, encoding))
             if len(candidates) != 1:
                 reason = (
                     f"cannot replace type {name} unambiguously ({len(candidates)} definitions "
@@ -1759,7 +1762,7 @@ def import_type_definitions(
                 if skipped_details is not None:
                     skipped_details.append({"type": name, "field": "definition", "reason": reason})
                 continue
-            path, replacement, encoding = candidates[0]
+            path, key, replacement, encoding = candidates[0]
             if dry_run:
                 proposed.append(
                     {
@@ -1771,10 +1774,10 @@ def import_type_definitions(
                     }
                 )
             else:
-                edits[path] = (replacement, encoding)
+                edits[key] = (path, replacement, encoding)
             rewritten += 1
         if not dry_run:
-            for path, (text, encoding) in edits.items():
+            for path, text, encoding in edits.values():
                 atomic_write_text(path, text, encoding=encoding)
     new = {name: entry for name, entry in definitions.items() if name not in local_names}
     if not new:
