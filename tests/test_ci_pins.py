@@ -5070,6 +5070,11 @@ unshare() {
         )
         assert re.search(r"(?m)^\s*entry: make --no-print-directory types\s*$", hook)
 
+    def test_types_fails_on_a_ty_warning(self) -> None:
+        """A ty warning is a finding: ``make types`` (CI's type gate) exits non-zero on one."""
+        recipe = MAKEFILE.read_text(encoding="utf-8").split("\ntypes:", 1)[1].split("\n\n", 1)[0]
+        assert re.search(r"\bty check --error-on-warning\s*$", recipe), recipe[-200:]
+
     def test_types_preflights_the_similarity_group(self) -> None:
         """scoring.py imports rapidfuzz/resembl, both typed: silence would hide a real gap."""
         assert "ensure-extras" in _makefile_prereqs("types")
