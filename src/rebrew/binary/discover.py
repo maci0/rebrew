@@ -59,7 +59,7 @@ lazy from rebrew.binary.analysis import (
     direct_call_target,
     is_function_opener,
     is_x86_padding_bytes,
-    iter_instructions,
+    iter_decoded,
     x86_multibyte_nop_len,
 )
 lazy from rebrew.formats.binary_loader import load_binary
@@ -515,14 +515,6 @@ def refresh_discoverers() -> dict[str, Discoverer]:
 _DISCOVERER_MAP = discoverer_map()
 
 
-def _call_target_in_text(insn: Any, text_va: int, text_end: int) -> int | None:
-    """Immediate call target that lands inside ``[text_va, text_end)``."""
-    target = direct_call_target(insn.mnemonic, insn.op_str)
-    if target is None or not (text_va <= target < text_end):
-        return None
-    return target
-
-
 def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     """Linear-sweep candidates from .text: post-padding starts, frame prologues, call targets.
 
@@ -553,33 +545,17 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     va_base = text.va
 
     arch = getattr(info, "arch", "") or ""
-    from rebrew.binary.analysis import (
-        capstone_for,
-    )
-    from rebrew.binary.analysis import (
-        iter_instructions as _real_iter_instructions,
-    )
-
-    use_lite = iter_instructions is _real_iter_instructions
     text_end = text.va + text.size
+    # Direct call targets inside .text (x86 ``e8 rel32``, ``bl``/``blx``, ``jal``, ``bsr``).
+    starts: set[int] = {va_base}
+    for _addr, _size, mnem, op_str in iter_decoded(info, text.va, file_size):
+        target = direct_call_target(mnem, op_str)
+        if target is not None and text.va <= target < text_end:
+            starts.add(target)
     if arch and not arch.startswith("x86"):
         # Minimal non-x86 sweep: .text base + direct call targets.
-        nstarts: set[int] = {va_base}
-        if use_lite:
-            md_lite = capstone_for(info, detail=False)
-            for _addr, _size, mnem, op_str in md_lite.disasm_lite(raw, text.va):
-                target = direct_call_target(mnem, op_str)
-                if target is not None and text.va <= target < text_end:
-                    nstarts.add(target)
-        else:
-            for insn in iter_instructions(info, text.va, text.size):
-                target = _call_target_in_text(insn, text.va, text_end)
-                if target is not None:
-                    nstarts.add(target)
-        return [(va, 0, f"fcn.{va:08x}") for va in sorted(nstarts)]
+        return [(va, 0, f"fcn.{va:08x}") for va in sorted(starts)]
 
-    starts: set[int] = set()
-    starts.add(va_base)
     # Bytes after padding runs (int3 / nop alignment, documented
     # multi-byte NOP forms only; never a bare 0x0F, which is a real opcode)
     n = len(raw)
@@ -607,19 +583,6 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
         pos = j
     for m in _PROLOGUE_RE.finditer(raw):
         starts.add(va_base + m.start())
-    # Direct-call targets (e8 rel32) via capstone
-    if use_lite:
-        md_lite = capstone_for(info, detail=False)
-        for _addr, _size, mnem, op_str in md_lite.disasm_lite(raw, text.va):
-            if mnem == "call":
-                target = direct_call_target(mnem, op_str)
-                if target is not None and text.va <= target < text_end:
-                    starts.add(target)
-    else:
-        for insn in iter_instructions(info, text.va, text.size):
-            target = _call_target_in_text(insn, text.va, text_end)
-            if target is not None:
-                starts.add(target)
 
     funcs: list[tuple[int, int, str]] = [(va, 0, f"fcn.{va:08x}") for va in sorted(starts)]
     return funcs
@@ -788,16 +751,6 @@ def _validate_and_refine(
     # After an interior candidate is dropped, the decode of funcs[i] resumes where it stopped (at
     # that candidate, with no ret before it) instead of starting over: a run of call targets cost
     # one decode per dropped candidate from the function's start.  ``(decoded_end, last mnemonic)``.
-    from rebrew.binary.analysis import (
-        capstone_for,
-        extract_bytes,
-    )
-    from rebrew.binary.analysis import (
-        iter_instructions as _real_iter_instructions,
-    )
-
-    use_lite = iter_instructions is _real_iter_instructions
-    md_lite = capstone_for(info, detail=False) if use_lite else None
     resume: tuple[int, str] | None = None
     # Reversed stack: pop() = current, pending[-1] = next; dropping or inserting
     # the next candidate is O(1) instead of O(N) list shifting.
@@ -829,35 +782,17 @@ def _validate_and_refine(
         resume = None
         try:
             rem = max(0, window - (decoded_end - va))
-            if md_lite is not None:
-                if rem > 0:
-                    raw_win = extract_bytes(info, decoded_end, rem)
-                    if raw_win:
-                        for insn_addr, insn_size, mnem, _op_str in md_lite.disasm_lite(
-                            raw_win, decoded_end
-                        ):
-                            last_mnemonic = mnem
-                            decoded_end = insn_addr + insn_size
-                            if not mnem.startswith("ret"):
-                                continue
-                            if ret_end is None:
-                                ret_end = decoded_end - va
-                            boundary_start = _function_start(info, decoded_end)
-                            if boundary_start is not None:
-                                boundary_end = decoded_end - va
-                                break
-            else:
-                for insn in iter_instructions(info, decoded_end, rem):
-                    last_mnemonic = insn.mnemonic
-                    decoded_end = insn.va + insn.size
-                    if not insn.mnemonic.startswith("ret"):
-                        continue
-                    if ret_end is None:
-                        ret_end = insn.va + insn.size - va
-                    boundary_start = _function_start(info, insn.va + insn.size)
-                    if boundary_start is not None:
-                        boundary_end = insn.va + insn.size - va
-                        break
+            for insn_addr, insn_size, mnem, _op_str in iter_decoded(info, decoded_end, rem):
+                last_mnemonic = mnem
+                decoded_end = insn_addr + insn_size
+                if not mnem.startswith("ret"):
+                    continue
+                if ret_end is None:
+                    ret_end = decoded_end - va
+                boundary_start = _function_start(info, decoded_end)
+                if boundary_start is not None:
+                    boundary_end = decoded_end - va
+                    break
         except Exception:
             # Disassembly failure at this candidate: ret_end stays None, so the
             # size falls back to the raw gap. Log it; a mis-sized function in

@@ -1930,12 +1930,6 @@ class TestSinkCountPins:
                 id="catalog_grid-structure",
             ),
             pytest.param(
-                "rebrew.matcher.scoring",
-                "clear_register_mask_plans",
-                "bench_ga_scoring",
-                id="ga_scoring-register_mask",
-            ),
-            pytest.param(
                 "rebrew.matcher.ast_engine",
                 "clear_parse_tree_memo",
                 "bench_mutation_apply",

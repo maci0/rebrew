@@ -9,7 +9,7 @@ Externals (the only allowed imports from other Rebrew packages): `compare.coff_r
 
 ## Data flow (GA path)
 
-`build_candidate_obj_only` → miss in same-run memo (and, image-less compilers only, the shared compile cache; image-backed candidates compile from a fresh temp dir the key hashes, so skip the disk cache) → toolchain compile → `parse_obj_symbol_bytes` → `score_candidate` (reloc zero + register mask + numpy/capstone) → `mutate_code` → loop in `matching.ga`.
+`build_candidate_obj_only` → miss in same-run memo (and, image-less compilers only, the shared compile cache; image-backed candidates compile from a fresh temp dir the key hashes, so skip the disk cache) → toolchain compile → `parse_obj_symbol_bytes` → `score_candidate` (reloc zero + numpy/capstone) → `mutate_code` → loop in `matching.ga`.
 
 ## Non-obvious types
 

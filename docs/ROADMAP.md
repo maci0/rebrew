@@ -365,7 +365,7 @@ Grouped by the four seams needing work, in dependency order (1 → 4).
 |-----|---------|--------|
 | **No console arch presets** | `ARCH_PRESETS` already ships `mips32/64`, `ppc32/64`, `sh2`; what is still missing is the endian- and revision-split names. | Add (beyond the shipped `mips32/64`, `ppc32/64`, `sh2`) `mipsel`, `ppc_gekko`, `sh2eb`, `sh4`, `sh4le`, `arm7`, `armv4t`, `allegrex`, `r5900`. Each needs `capstone_arch/mode`, `pointer_size` from the target ABI, `padding_bytes` (mostly `0x00`). Capstone mappings: `CS_ARCH_MIPS + CS_MODE_MIPS32+CS_MODE_LITTLE_ENDIAN/BIG_ENDIAN`, `CS_ARCH_PPC+CS_MODE_32`, `CS_ARCH_SH+CS_MODE_SH2/SH4+CS_MODE_BIG_ENDIAN`, `CS_ARCH_ARM+CS_MODE_ARM`. |
 | **Endian-aware scoring** | `matcher/scoring.py`: `_zero_reloc_fields` covers x86-32 (`call rel32`, `mov abs32`, `ModR/M`); `_normalize_reloc_non_x86` masks MIPS `j`/`jal`, PPC `b`/`bl`, SH `bra`/`bsr` targets. | Remaining gaps: MIPS `lui`/`addiu` hi/lo pairs, PPC `lis`/`addi` immediates, SH literal-pool `mov.l`. Typed relocs (`reloc_offsets`, already supported) bypass the heuristic where obj parsers supply them. |
-| **Register masking** | `_apply_register_mask` masks `ModR/M`. | Extend or generalize: MIPS/PPC/SH register fields are simpler. `near_diag`'s `RR` class should become ISA-aware. |
+| **Register masking** | `_register_mask_insn` (`diff_functions`, register-aware) masks `ModR/M`. | Extend or generalize: MIPS/PPC/SH register fields are simpler. `near_diag`'s `RR` class should become ISA-aware. |
 | **Instruction-level diff** | `diff_functions` assumes 32→32 diff. | Works once capstone produces correct mnems; only the reloc/register heuristics are ISA-specific. |
 
 ### 5.2 Binary Loader & Format Detection (`formats/binary_loader.py`, `catalog/`, `analysis.py`)

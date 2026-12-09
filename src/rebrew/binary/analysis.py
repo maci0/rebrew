@@ -453,6 +453,18 @@ def iter_instruction_stream(info: BinaryInfo, va: int, size: int) -> Iterator[In
         )
 
 
+def iter_decoded(info: BinaryInfo, va: int, size: int) -> Iterator[tuple[int, int, str, str]]:
+    """``(va, size, mnemonic, op_str)`` for each instruction in *size* bytes at *va*.
+
+    The fields of :func:`iter_instruction_stream` without an ``Insn`` and a
+    byte slice each, for scans that read only mnemonics and operands.
+    """
+    raw = extract_bytes(info, va, size)
+    if not raw:
+        return iter(())
+    return capstone_for(info, detail=False).disasm_lite(raw, va)
+
+
 def iter_instructions(info: BinaryInfo, va: int, size: int) -> list[Insn]:
     """Disassemble *size* bytes at *va*, returning ``Insn`` records.
 

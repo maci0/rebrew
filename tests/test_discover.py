@@ -124,21 +124,15 @@ class TestDiscoverFunctions:
             lambda b: [(0x401000, 0, "x"), (0x401034, 0, "y")],
         )
 
-        # Mock load_binary + iter_instructions for the validation pass: every
+        # Mock load_binary + iter_decoded for the validation pass: every
         # function ends in a ret right before the next start.
-        class Insn:
-            def __init__(self, va, size, mnemonic) -> None:
-                self.va = va
-                self.size = size
-                self.mnemonic = mnemonic
-
-        def _iter_instructions(info, va, size):
+        def _iter_decoded(info, va, size):
             # one code instruction filling the span, then a ret at the end
-            yield Insn(va, max(size - 1, 1), "code")
-            yield Insn(va + max(size - 1, 1), 1, "ret")
+            yield (va, max(size - 1, 1), "code", "")
+            yield (va + max(size - 1, 1), 1, "ret", "")
 
         monkeypatch.setattr("rebrew.binary.discover.load_binary", lambda b: _mk_info(b""))
-        monkeypatch.setattr("rebrew.binary.discover.iter_instructions", _iter_instructions)
+        monkeypatch.setattr("rebrew.binary.discover.iter_decoded", _iter_decoded)
         monkeypatch.setattr("rebrew.binary.discover._is_padding", lambda info, va, end: True)
 
         d = discover_functions(Path("x.exe"))
@@ -478,8 +472,8 @@ class TestInteriorFalsePositiveDrop:
 
         monkeypatch.setattr("rebrew.binary.discover.Counter", CountingCounter)
         monkeypatch.setattr(
-            "rebrew.binary.discover.iter_instructions",
-            lambda _info, va, _size: [SimpleNamespace(va=va, size=1, mnemonic="ret")],
+            "rebrew.binary.discover.iter_decoded",
+            lambda _info, va, _size: [(va, 1, "ret", "")],
         )
         monkeypatch.setattr("rebrew.binary.discover._function_start", lambda *_args: 990)
         monkeypatch.setattr("rebrew.binary.discover._is_padding", lambda *_args: False)
@@ -501,7 +495,7 @@ class TestInteriorFalsePositiveDrop:
         ret_at = calls * 5
         handed = [0]
 
-        def decode(_info: object, va: int, size: int) -> Iterator[SimpleNamespace]:
+        def decode(_info: object, va: int, size: int) -> Iterator[tuple[int, int, str, str]]:
             at = va
             while True:
                 # The calls end in a ret; int3 padding runs to the last candidate, also a ret.
@@ -515,10 +509,10 @@ class TestInteriorFalsePositiveDrop:
                 if at + width > va + size:
                     return
                 handed[0] += 1
-                yield SimpleNamespace(va=at, size=width, mnemonic=mnemonic)
+                yield (at, width, mnemonic, "")
                 at += width
 
-        monkeypatch.setattr("rebrew.binary.discover.iter_instructions", decode)
+        monkeypatch.setattr("rebrew.binary.discover.iter_decoded", decode)
         monkeypatch.setattr("rebrew.binary.discover._function_start", lambda *_args: None)
         monkeypatch.setattr("rebrew.binary.discover._is_padding", lambda *_args: True)
         funcs = [(k * 5, 0, f"f{k}") for k in range(calls)] + [(ret_at + 16, 0, "after")]
@@ -535,7 +529,7 @@ class TestInteriorFalsePositiveDrop:
         def fail(*_args):
             raise ValueError("bad instruction")
 
-        monkeypatch.setattr("rebrew.binary.discover.iter_instructions", fail)
+        monkeypatch.setattr("rebrew.binary.discover.iter_decoded", fail)
         assert _validate_and_refine(None, [(10, 0, "first"), (20, 0, "last")]) == [
             (10, 10, "first"),
             (20, 0, "last"),
@@ -552,17 +546,13 @@ class TestInteriorFalsePositiveDrop:
         def instructions(info, va, size):
             at = va
             while at < va + size:
-                insn = (
-                    SimpleNamespace(va=at, size=10, mnemonic="mov")
-                    if at == 10
-                    else SimpleNamespace(va=at, size=1, mnemonic="ret")
-                )
-                if insn.va + insn.size > va + size:
+                width, mnemonic = (10, "mov") if at == 10 else (1, "ret")
+                if at + width > va + size:
                     return
-                yield insn
-                at += insn.size
+                yield (at, width, mnemonic, "")
+                at += width
 
-        monkeypatch.setattr("rebrew.binary.discover.iter_instructions", instructions)
+        monkeypatch.setattr("rebrew.binary.discover.iter_decoded", instructions)
         monkeypatch.setattr(
             "rebrew.binary.discover._function_start", lambda _info, va: 21 if va == 21 else None
         )
@@ -585,18 +575,12 @@ class TestInteriorFalsePositiveDrop:
         so the phantom candidate stayed in the list."""
         from rebrew.binary.discover import _validate_and_refine
 
-        class Insn:
-            def __init__(self, va: int, size: int, mnemonic: str) -> None:
-                self.va = va
-                self.size = size
-                self.mnemonic = mnemonic
-
         def _iter(info, va, size):
             # The predecessor decodes across its whole window into the candidate.
-            yield Insn(va, size - 2, "mov")
-            yield Insn(va + size - 2, 2, "jne")
+            yield (va, size - 2, "mov", "")
+            yield (va + size - 2, 2, "jne", "")
 
-        monkeypatch.setattr("rebrew.binary.discover.iter_instructions", _iter)
+        monkeypatch.setattr("rebrew.binary.discover.iter_decoded", _iter)
         out = _validate_and_refine(None, [(0x401000, 0, "outer"), (0x401034, 0, "interior")])
         assert [va for va, _s, _n in out] == [0x401000]
 
@@ -606,16 +590,10 @@ class TestInteriorFalsePositiveDrop:
         dropping there cascaded through every later function of a static ELF."""
         from rebrew.binary.discover import _validate_and_refine
 
-        class Insn:
-            def __init__(self, va: int, size: int, mnemonic: str) -> None:
-                self.va = va
-                self.size = size
-                self.mnemonic = mnemonic
-
         def _iter(info, va, size):
-            yield Insn(va, 6, "push")
+            yield (va, 6, "push", "")
 
-        monkeypatch.setattr("rebrew.binary.discover.iter_instructions", _iter)
+        monkeypatch.setattr("rebrew.binary.discover.iter_decoded", _iter)
         out = _validate_and_refine(None, [(0x401020, 0, "plt"), (0x401100, 0, "main")])
         assert [va for va, _s, _n in out] == [0x401020, 0x401100]
 
@@ -624,16 +602,10 @@ class TestInteriorFalsePositiveDrop:
         candidate after either is a function of its own."""
         from rebrew.binary.discover import _validate_and_refine
 
-        class Insn:
-            def __init__(self, va: int, size: int, mnemonic: str) -> None:
-                self.va = va
-                self.size = size
-                self.mnemonic = mnemonic
-
         for last in ("bnd jmp", "notrack jmp", "nop"):
             monkeypatch.setattr(
-                "rebrew.binary.discover.iter_instructions",
-                lambda info, va, size, last=last: [Insn(va, size, last)],
+                "rebrew.binary.discover.iter_decoded",
+                lambda info, va, size, last=last: [(va, size, last, "")],
             )
             out = _validate_and_refine(None, [(0x401020, 0, "stub"), (0x401030, 0, "next")])
             assert [va for va, _s, _n in out] == [0x401020, 0x401030], last
@@ -643,16 +615,10 @@ class TestInteriorFalsePositiveDrop:
         code running into the next candidate — do not drop it."""
         from rebrew.binary.discover import _validate_and_refine
 
-        class Insn:
-            def __init__(self, va: int, size: int, mnemonic: str) -> None:
-                self.va = va
-                self.size = size
-                self.mnemonic = mnemonic
-
         def _iter(info, va, size):
-            yield Insn(va, 5, "jmp")
+            yield (va, 5, "jmp", "")
 
-        monkeypatch.setattr("rebrew.binary.discover.iter_instructions", _iter)
+        monkeypatch.setattr("rebrew.binary.discover.iter_decoded", _iter)
         out = _validate_and_refine(None, [(0x401000, 0, "outer"), (0x401034, 0, "thunk")])
         assert [va for va, _s, _n in out] == [0x401000, 0x401034]
 
@@ -876,17 +842,11 @@ class TestEhFrame:
         ``ret``; the unwind table's word keeps that next function."""
         from rebrew.binary.discover import _validate_and_refine
 
-        class Insn:
-            def __init__(self, va: int, size: int, mnemonic: str) -> None:
-                self.va = va
-                self.size = size
-                self.mnemonic = mnemonic
-
         def _iter(info, va, size):
-            yield Insn(va, size - 5, "mov")
-            yield Insn(va + size - 5, 5, "call")
+            yield (va, size - 5, "mov", "")
+            yield (va + size - 5, 5, "call", "")
 
-        monkeypatch.setattr("rebrew.binary.discover.iter_instructions", _iter)
+        monkeypatch.setattr("rebrew.binary.discover.iter_decoded", _iter)
         funcs = [(0x401000, 0, "dies"), (0x401020, 0, "next")]
         assert [va for va, _s, _n in _validate_and_refine(None, funcs)] == [0x401000]
         kept = _validate_and_refine(None, funcs, vouched=frozenset({0x401020}))
@@ -1122,15 +1082,15 @@ class TestRecoveredBoundaryPadding:
 
         def instructions(info, va, size):
             if va == 0:
-                yield SimpleNamespace(va=0, size=1, mnemonic="ret")
+                yield (0, 1, "ret", "")
             elif va == start:
-                yield SimpleNamespace(va=va, size=3, mnemonic="sub")
-                yield SimpleNamespace(va=va + 3, size=3, mnemonic="add")
-                yield SimpleNamespace(va=va + 6, size=1, mnemonic="ret")
+                yield (va, 3, "sub", "")
+                yield (va + 3, 3, "add", "")
+                yield (va + 6, 1, "ret", "")
             elif va == last:
-                yield SimpleNamespace(va=va, size=1, mnemonic="ret")
+                yield (va, 1, "ret", "")
 
-        monkeypatch.setattr("rebrew.binary.discover.iter_instructions", instructions)
+        monkeypatch.setattr("rebrew.binary.discover.iter_decoded", instructions)
         candidates = [(0, 0, "first"), (last, 0, "last")]
         if known_start:
             candidates.append((start, 0, f"fcn.{start:x}"))

@@ -11,12 +11,8 @@ import pytest
 from rebrew.matcher import scoring
 from rebrew.matcher.core import EXACT_SCORE_THRESHOLD, Score, StructuralSimilarity
 from rebrew.matcher.scoring import (
-    _REG_MASK_PLAN_MAX_BYTES,
-    _apply_register_mask,
-    _register_mask_plan,
-    _register_mask_plans_lock,
+    _register_mask_insn,
     _zero_reloc_fields,
-    clear_register_mask_plans,
     diff_functions,
     get_cs,
     precompute_target,
@@ -26,10 +22,15 @@ from rebrew.matcher.scoring import (
 
 
 def _mask_registers_x86_32(code: bytes) -> bytes:
-    """Mask register encodings the way the scorer does, returning a copy."""
-    out = bytearray(code)
-    _apply_register_mask(code, out)
-    return bytes(out)
+    """Mask each instruction the way register-aware ``diff_functions`` does, returning a copy."""
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    out = bytearray()
+    end = 0
+    for address, size, _mnemonic, _op_str in md.disasm_lite(code, 0):
+        raw = code[address : address + size]
+        out += _register_mask_insn(raw, raw, capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+        end = address + size
+    return bytes(out) + code[end:]
 
 
 def _normalize_reloc_x86_32(code: bytes) -> bytes:
@@ -68,12 +69,12 @@ class TestMaskRegisters:
         assert res3 == res4
 
     def test_matches_the_detail_disassembly_reference(self) -> None:
-        """The memoized mask plan reproduces the capstone detail walk byte for byte.
+        """The cached per-instruction mask reproduces the capstone detail walk byte for byte.
 
-        The plan is a cache, so an error in it is invisible: the same bytes
-        would mask the same way forever. The reference below is the detail-mode
-        walk the plan replaced, run over a byte sweep that reaches prefixed
-        opcodes, no-ModR/M opcodes, SIB forms and 0F two-byte opcodes.
+        The mask sites are cached, so an error in them is invisible: the same
+        bytes would mask the same way forever. The reference below is the
+        detail-mode walk over a byte sweep that reaches prefixed opcodes,
+        no-ModR/M opcodes, SIB forms and 0F two-byte opcodes.
         """
         md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
         md.detail = True
@@ -105,56 +106,6 @@ class TestMaskRegisters:
         ]
         for code in bodies:
             assert _mask_registers_x86_32(code) == reference(code), code.hex()
-
-    def test_plan_is_reused_across_calls(self) -> None:
-        """The same bytes reuse one plan object, so the target side of a sweep is a dict hit."""
-        clear_register_mask_plans()
-        code = b"\x8b\xc3\x8b\xd1"
-        first = _register_mask_plan(code, capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-        second = _register_mask_plan(code, capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-        assert first is second
-        # Bare ``assert first`` passes any non-empty plan, including one
-        # with wrong per-instruction sites: pin both instructions.
-        assert first == ((0, 2, 1, 0), (2, 2, 1, 0))
-
-    def test_plan_memo_is_bounded_by_retained_bytes(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Distinct function bodies do not accumulate one plan each until exit.
-
-        An entry-count cap made the real limit the heap: every entry holds the
-        body as its key plus a four-int tuple per instruction.  The newest plan
-        survives even when it alone exceeds the budget.
-        """
-        clear_register_mask_plans()
-        # ~1 KiB, ~340 instructions per body: 40 exceed the shrunken budget.
-        body = b"\x8b\x45\xfc\x03\x45\x08\x89\x45\xf8\xc1\xe0\x02" * 100
-        reduced = _REG_MASK_PLAN_MAX_BYTES // 8
-        monkeypatch.setattr(scoring, "_REG_MASK_PLAN_MAX_BYTES", reduced)
-        try:
-            for i in range(40):
-                _register_mask_plan(body + bytes([i]), capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-            with _register_mask_plans_lock:
-                retained = len(scoring._register_mask_plans)
-                accounted = scoring._register_mask_plans_bytes
-            # Only the newest plan may exceed the budget; the rest are evicted.
-            assert retained < 40
-            assert accounted <= reduced * 2
-        finally:
-            clear_register_mask_plans()
-            monkeypatch.undo()
-
-    def test_oversized_plan_still_memoized(self) -> None:
-        """A body over the whole budget keeps its own plan, for the sweep that asked."""
-        clear_register_mask_plans()
-        code = b"\x8b\x45\xfc\x03\x45\x08\x89\x45\xf8\xc1\xe0\x02" * 100
-        try:
-            first = _register_mask_plan(code, capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-            second = _register_mask_plan(code, capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-        finally:
-            clear_register_mask_plans()
-        assert first is second
-        # 100 repetitions of the 12-byte body decode to 400 instructions;
-        # bare truthiness passes a plan truncated to one entry.
-        assert len(first) == 400
 
 
 # -------------------------------------------------------------------------

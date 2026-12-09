@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     import numpy as np
 
 from rebrew.errors import RebrewError
-from rebrew.utils import BYTES_PER_MIB, floor_places
+from rebrew.utils import floor_places
 lazy from rebrew.utils import TerminalTable
 
 lazy from .core import Score, StructuralSimilarity
@@ -721,45 +721,24 @@ def _zero_reloc_fields_raw(
                 _zero_reloc_fields(det, out)
 
 
-#: ``_register_mask_plan`` entries; the offset the ModR/M mask applies to, or
-#: 0 for an instruction with no ModR/M byte.
+#: Applied to the ModR/M byte: keeps mod, clears reg and rm.
 _MODRM_OFFSET_MASK = 0xC0
 #: Opcode classes whose register field lives in the opcode byte itself.
 _OPCODE_MASK = 0xF8
 
-#: Verify and flag sweeps re-mask the unchanged target per comparison, so the
-#: mask plan is cached by code bytes (detail disassembly with per-``CsInsn``
-#: ctypes marshaling took ~35 % of ``diff_functions``).
-#:
-#: Retained bytes are bounded as in ``rebrew.verify.hash._SOURCE_MEMO``: each
-#: entry holds its body key plus a four-int tuple per instruction, and even 64
-#: large-function entries pinned tens of megabytes until ``match batch`` exited.
-_REG_MASK_PLAN_MAX_BYTES = 8 * BYTES_PER_MIB
-#: Estimated (not measured) per-entry charge beyond the code bytes: the
-#: four-tuple plus capstone's int objects; flat is enough to bound the heap.
-_REG_MASK_PLAN_TUPLE_BYTES = 96
-_register_mask_plans: OrderedDict[tuple[bytes, int, int], tuple[tuple[int, int, int, int], ...]] = (
-    OrderedDict()
-)
-_register_mask_plans_bytes = 0
-_register_mask_plans_lock = threading.Lock()
+#: Verify and flag sweeps re-mask the unchanged target per comparison, so each
+#: instruction's ``(modrm_offset, opcode0)`` is cached by its raw bytes (detail
+#: disassembly with per-``CsInsn`` ctypes marshaling took ~35 % of
+#: ``diff_functions``), in LRU order, at most this many entries.
 _REG_MASK_INSN_MAX = 4096
 _register_mask_insns: OrderedDict[tuple[bytes, int, int], tuple[int, int]] = OrderedDict()
-
-
-def clear_register_mask_plans() -> None:
-    """Drop every retained mask plan and reset the byte budget."""
-    global _register_mask_plans_bytes
-    with _register_mask_plans_lock:
-        _register_mask_plans.clear()
-        _register_mask_plans_bytes = 0
-        _register_mask_insns.clear()
+_register_mask_insns_lock = threading.Lock()
 
 
 def _register_mask_insn(raw: bytes, norm: bytes, cs_arch: int, cs_mode: int) -> bytes:
     """Mask register bits in one normalized instruction using its raw bytes."""
     key = (raw, cs_arch, cs_mode)
-    with _register_mask_plans_lock:
+    with _register_mask_insns_lock:
         hit = _register_mask_insns.get(key)
         if hit is not None:
             _register_mask_insns.move_to_end(key)
@@ -777,7 +756,7 @@ def _register_mask_insn(raw: bytes, norm: bytes, cs_arch: int, cs_mode: int) -> 
             ):
                 op0 = 0
             hit = (insn.modrm_offset, op0)
-        with _register_mask_plans_lock:
+        with _register_mask_insns_lock:
             _register_mask_insns[key] = hit
             if len(_register_mask_insns) > _REG_MASK_INSN_MAX:
                 _register_mask_insns.popitem(last=False)
@@ -793,83 +772,6 @@ def _register_mask_insn(raw: bytes, norm: bytes, cs_arch: int, cs_mode: int) -> 
                 buf[i] &= _OPCODE_MASK
                 break
     return bytes(buf)
-
-
-def _register_mask_plan(
-    code: bytes, cs_arch: int, cs_mode: int
-) -> tuple[tuple[int, int, int, int], ...]:
-    """Return the per-instruction register-mask sites for *code*.
-
-    One ``(address, size, modrm_offset, opcode0)`` tuple per instruction, with
-    ``modrm_offset`` 0 when the instruction has no ModR/M byte and ``opcode0``
-    0 unless the opcode byte itself carries a register field.  The plan is the
-    part of the mask that depends only on the bytes; the byte *value* scan it
-    feeds happens in :func:`_apply_register_mask` against the caller's buffer,
-    which may already be reloc-normalized.
-
-    Memoized per ``(code, cs_arch, cs_mode)`` in LRU order, bounded by
-    retained bytes; :func:`clear_register_mask_plans` empties it.
-    """
-    key = (code, cs_arch, cs_mode)
-    with _register_mask_plans_lock:
-        hit = _register_mask_plans.get(key)
-        if hit is not None:
-            _register_mask_plans.move_to_end(key)
-            return hit
-
-    md = get_cs(cs_arch, cs_mode, detail=True)
-    plan: list[tuple[int, int, int, int]] = []
-    for insn in md.disasm(code, 0):
-        op0 = insn.opcode[0] if insn.opcode else 0
-        if not (
-            (0x40 <= op0 <= 0x5F)  # inc/dec/push/pop reg
-            or (0x90 <= op0 <= 0x97)  # xchg eax, reg
-            or (0xB8 <= op0 <= 0xBF)  # mov reg, imm32
-        ):
-            op0 = 0
-        plan.append((insn.address, insn.size, insn.modrm_offset, op0))
-    result = tuple(plan)
-
-    global _register_mask_plans_bytes
-    cost = len(code) + _REG_MASK_PLAN_TUPLE_BYTES * len(result)
-    with _register_mask_plans_lock:
-        stale = _register_mask_plans.pop(key, None)
-        if stale is not None:
-            _register_mask_plans_bytes -= len(stale[0]) + _REG_MASK_PLAN_TUPLE_BYTES * len(stale)
-        _register_mask_plans[key] = result
-        _register_mask_plans_bytes += cost
-        # Keep the newest function for this sweep even if it alone exceeds the budget.
-        while (
-            _register_mask_plans_bytes > _REG_MASK_PLAN_MAX_BYTES and len(_register_mask_plans) > 1
-        ):
-            evicted_code, evicted = _register_mask_plans.popitem(last=False)
-            _register_mask_plans_bytes -= len(evicted_code) + _REG_MASK_PLAN_TUPLE_BYTES * len(
-                evicted
-            )
-    return result
-
-
-def _apply_register_mask(
-    code: bytes, buf: bytearray, cs_arch: int = _DEFAULT_CS_ARCH, cs_mode: int = _DEFAULT_CS_MODE
-) -> None:
-    """Mask register encodings in *buf* (a copy of *code*) in place.
-
-    reg (bits 3-5) and rm (bits 0-2) of the ModR/M byte are cleared (mod bits
-    kept), and the opcode byte of inc/dec/push/pop-reg, xchg-reg, and
-    mov-reg-imm32 instructions has its register field masked.  The opcode scan
-    reads *buf*, not *code*, so a reloc-normalized buffer behaves exactly as it
-    did before the plan was memoized.
-    """
-    for address, size, modrm_offset, op0 in _register_mask_plan(code, cs_arch, cs_mode):
-        if modrm_offset > 0:
-            offset = address + modrm_offset
-            if offset < len(buf):
-                buf[offset] &= _MODRM_OFFSET_MASK
-        if op0:
-            for i in range(size):
-                if buf[address + i] == op0:
-                    buf[address + i] &= _OPCODE_MASK
-                    break
 
 
 def score_candidate(

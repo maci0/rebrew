@@ -1314,14 +1314,7 @@ def bench_ga_scoring() -> dict[str, Any]:
         for c in candidates:
             sink.append(score_candidate(target, c))
 
-    # Cold per sample, as diff_structural claims for the same scorer: the
-    # register-mask plan memoizes its detail-mode disassembly per code
-    # bytes, so the warm-up's 400 plans would serve every timed sample
-    # and a regression in the plan build read as flat. Production scores
-    # each GA candidate once, cold.
-    from rebrew.matcher.scoring import clear_register_mask_plans
-
-    row = measure(run, repeat=5, reset=clear_register_mask_plans)
+    row = measure(run, repeat=5)
     assert len(sink) == len(candidates) * 6
     # Every candidate in every timed run must score: a constant-score
     # shortcut (same score regardless of input) passes a bare ``> 0``
@@ -1412,12 +1405,7 @@ def bench_parse_tree() -> dict[str, Any]:
 
 
 def bench_diff_structural() -> dict[str, Any]:
-    """diff_functions + structural_similarity over 200 realistic pairs.
-
-    Cold per sample (register-mask plan memo cleared before each sample):
-    a verify sweep meets each function body cold, so the timed samples
-    must pay the plan build every pass.
-    """
+    """diff_functions + structural_similarity over 200 realistic pairs."""
     from rebrew.matcher.scoring import diff_functions, structural_similarity
 
     target = _REAL_BODY * 4
@@ -1436,13 +1424,7 @@ def bench_diff_structural() -> dict[str, Any]:
             sink.append(diff_functions(target, c, None, as_dict=True))
             sink.append(structural_similarity(target, c))
 
-    # Cold per sample: the register-mask plan memoizes its detail-mode
-    # disassembly per code bytes, so warm repeats skip that build entirely
-    # (measured: ~0.18s cold vs ~0.07s warm for one pass) and a regression
-    # in the cold build passes unseen. The workload claims a cold sweep.
-    from rebrew.matcher.scoring import clear_register_mask_plans
-
-    row = measure(run, repeat=5, reset=clear_register_mask_plans)
+    row = measure(run, repeat=5)
     assert len(sink) == 2 * len(candidates) * 6
     # Pin every run to absolute expected totals/ratios, not the first
     # run: comparing repeats to the warm-up's own output passed a

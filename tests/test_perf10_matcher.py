@@ -97,30 +97,24 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     assert matcher_bench.main(["--compare", str(report)]) == 1
 
 
-def test_score_candidate_workload_never_builds_register_mask_plans(
+def test_score_candidate_workload_never_masks_registers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # score_candidate's heuristic path never uses the register-mask plan memo
-    # (diff_functions owns it), so cache_state must not claim warm-up fills it;
-    # routing this path through the memo would time warm hits unnoticed.
-    calls = {"plan": 0, "insn": 0}
-    orig_plan = scoring._register_mask_plan
+    # score_candidate's heuristic path never uses the register-mask cache
+    # (register-aware diff_functions owns it), so cache_state must not claim
+    # warm-up fills it; routing this path through the cache would time warm hits.
+    calls = {"insn": 0}
     orig_insn = scoring._register_mask_insn
-
-    def counting_plan(*args: Any, **kwargs: Any) -> Any:
-        calls["plan"] += 1
-        return orig_plan(*args, **kwargs)
 
     def counting_insn(*args: Any, **kwargs: Any) -> Any:
         calls["insn"] += 1
         return orig_insn(*args, **kwargs)
 
-    monkeypatch.setattr(scoring, "_register_mask_plan", counting_plan)
     monkeypatch.setattr(scoring, "_register_mask_insn", counting_insn)
     wl = matcher_bench._workload_score_candidate()
     wl["run"]()
-    assert calls == {"plan": 0, "insn": 0}
-    assert "never builds register-mask" in wl["cache_state"]
+    assert calls == {"insn": 0}
+    assert "never masks registers" in wl["cache_state"]
 
 
 _Sig = dict[str, Any]

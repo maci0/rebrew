@@ -299,8 +299,9 @@ def _workload_score_candidate() -> dict[str, Any]:
         },
         "cache_state": (
             "warm: per-thread capstone handles built by the untimed warm-up and the targets "
-            "precomputed; score_candidate's heuristic path never builds register-mask "
-            "plans (those belong to diff_functions), so no plan memo is warmed or timed"
+            "precomputed; score_candidate's heuristic path never masks registers "
+            "(only a register-aware diff_functions does), so no register-mask cache is "
+            "warmed or timed"
         ),
         "run": run,
         "verify": verify,

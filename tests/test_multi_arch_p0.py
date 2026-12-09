@@ -479,7 +479,7 @@ class TestNonX86Gates:
             text_size=16,
         )
         monkeypatch.setattr(d, "load_binary", lambda p: info)
-        monkeypatch.setattr(d, "iter_instructions", lambda info, va, size: [])
+        monkeypatch.setattr(d, "iter_decoded", lambda info, va, size: [])
         funcs = d._capstone_sweep(tmp_path / "x.elf")
         assert funcs == [(0x1000, 0, "fcn.00001000")]  # .text base only
 
