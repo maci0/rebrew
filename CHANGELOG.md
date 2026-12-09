@@ -17,6 +17,7 @@
 - **Fixed:** the Capstone discovery sweep (`rebrew binary functions`, `rebrew intake`) reads `.text` only up to its file-backed size. When VirtualSize exceeds SizeOfRawData, it decoded the next section's bytes or the overlay as code, and since 6.120.0 a direct call there aimed into `.text` became a discovered function start. (D-engines16-303)
 - **Fixed:** the matcher's pre-compile check (`quick_validate`, used by `rebrew match run` and the mutator) treats a `//` comment ending in a backslash as continuing onto the next line, as C does. Since 6.120.0 a bracket on that line counted as code, so every mutant of such a source was rejected before compiling and the GA did no work on it. (D-engines16-304)
 - **Fixed:** `quick_validate` checks labels and C89 declaration order inside `#elifdef` and `#elifndef` branches again. Since 6.120.0 it skipped them, so a mutant with a duplicate label there cost a full compile to fail. (D-engines16-305)
+- **Fixed:** `rebrew binsync` overlay drops a file's cached annotations after it rewrites a prototype there; the invalidation used the path object as the key of a string-keyed cache and removed nothing. No wrong output is known from it: the fields read for the file's other addresses do not change with a sibling's prototype. (D-engines16-306)
 
 ## [6.134.0] - 2026-12-09
 

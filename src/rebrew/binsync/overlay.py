@@ -593,7 +593,7 @@ def overlay_state(
                             if not apply_binsync_prototype(cfg, local, bs_proto, str(file_path)):
                                 skipped += 1
                             else:
-                                bindings_cache.pop(file_path, None)
+                                bindings_cache.pop(str(file_path), None)
                                 applied_prototypes += 1
                                 touched.add(dst_va)
                                 applied.append("prototype")
