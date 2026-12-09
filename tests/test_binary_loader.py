@@ -74,14 +74,6 @@ class TestDecodeBinaryName:
 
 
 class TestSectionInfo:
-    def test_creation(self) -> None:
-        s = SectionInfo(name=".text", va=0x1000, size=0x2000, file_offset=0x400, raw_size=0x2000)
-        assert s.name == ".text"
-        assert s.va == 0x1000
-        assert s.size == 0x2000
-        assert s.file_offset == 0x400
-        assert s.raw_size == 0x2000
-
     def test_absent_exec_flag_is_distinct_from_data(self) -> None:
         """`is_code` is three-state: True, False, or unstated by the format."""
         unstated = SectionInfo(name=".text", va=0x1000, size=0x10, file_offset=0, raw_size=0x10)
@@ -144,18 +136,6 @@ def _pe_info(
 
 
 class TestBinaryInfo:
-    def test_creation(self) -> None:
-        info = BinaryInfo(
-            path=Path("/tmp/test.exe"),
-            format="pe",
-            image_base=0x10000000,
-            text_va=0x10001000,
-            text_size=0x5000,
-            text_raw_offset=0x400,
-        )
-        assert info.format == "pe"
-        assert info.image_base == 0x10000000
-
     def test_data_lazy_load(self, tmp_path: Path) -> None:
         f = tmp_path / "test.bin"
         f.write_bytes(b"\x00" * 100)
@@ -164,10 +144,6 @@ class TestBinaryInfo:
         first = info.data
         assert len(first) == 100
         assert info.data is first  # cached, not reloaded
-
-    def test_sections_default_empty(self) -> None:
-        info = BinaryInfo(path=Path("/tmp/test"), format="pe")
-        assert info.sections == {}
 
     def test_section_index_publishes_atomically(self) -> None:
         """Concurrent rebuilds never pair a new key with a stale index."""

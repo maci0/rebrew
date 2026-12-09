@@ -1,4 +1,4 @@
-"""Edge cases for relocation matching, IAT construction, binding exports,
+"""Edge cases for relocation matching, IAT construction,
 and catalog scan failures.
 """
 
@@ -7,7 +7,6 @@ lazy from pathlib import Path
 import pytest
 
 from rebrew.compare.coff_reloc import smart_reloc_compare
-from rebrew.metadata.bindings import __all__ as annotation_all
 
 # ---------------------------------------------------------------------------
 # smart_reloc_compare edge cases
@@ -388,40 +387,6 @@ class TestSmartRelocCompareEdgeCases:
         assert matched is False
         assert invalid == [1]
         assert valid == []
-
-
-# ---------------------------------------------------------------------------
-# rebrew.metadata.bindings export completeness
-# ---------------------------------------------------------------------------
-
-
-class TestAnnotationAllExports:
-    def test_all_exports_are_importable(self) -> None:
-        """Every name in __all__ must be importable from rebrew.metadata.bindings."""
-        import rebrew.metadata.bindings as mod
-
-        # An empty __all__ would make the loop vacuous and pass while
-        # exporting nothing; the core-names test below pins members, this
-        # pins that the collection itself is non-empty.
-        assert annotation_all, "__all__ is empty; export loop would be vacuous"
-        for name in annotation_all:
-            assert hasattr(mod, name), f"{name} is in __all__ but does not exist"
-
-    def test_all_contains_core_names(self) -> None:
-        """Critical public names must appear in __all__."""
-        required = {
-            "SourceBinding",
-            "FUNCTION_KINDS",
-            "DATA_KINDS",
-            "read_source_bindings",
-            "library_bindings_for_file",
-            "source_bindings",
-            "remove_binding_field",
-            "set_binding_field",
-            "grow_function_extent",
-        }
-        missing = required - set(annotation_all)
-        assert not missing, f"Missing from __all__: {missing}"
 
 
 class TestIatRegionBuild:

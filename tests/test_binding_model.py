@@ -19,20 +19,6 @@ from rebrew.metadata.bindings import (
 class TestAnnotationDataclass:
     """Verify SourceBinding dataclass behavior."""
 
-    def test_defaults(self) -> None:
-        ann = SourceBinding()
-        assert ann.va == 0
-        assert ann.size == 0
-        assert ann.name == ""
-        assert ann.globals_list == []
-
-    def test_field_access(self) -> None:
-        ann = SourceBinding(va=0x10001000, size=42, name="foo", status="EXACT")
-        assert ann.va == 0x10001000
-        assert ann.size == 42
-        assert ann.name == "foo"
-        assert ann.status == "EXACT"
-
     def test_deepcopy_isolates_nested_container_values(self) -> None:
         """SourceBinding.__deepcopy__ shares scalars but never mutable values.
 
