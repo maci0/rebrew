@@ -299,10 +299,15 @@ def parse_address_anchors(
 
 
 def _refuse_same_module_stack(anchors: list[AddressAnchor]) -> None:
-    """Stacked anchors name one declaration in several targets; two for one module
-    would place one declaration at two addresses."""
+    """Refuse two same-module anchors on one data declaration.
+
+    A function body may stack one module's anchors (identical copies at several
+    VAs); a variable has one address per target.
+    """
     seen: dict[tuple[str, int], AddressAnchor] = {}
     for anchor in anchors:
+        if anchor.kind == "FUNCTION":
+            continue
         first = seen.setdefault((anchor.module, anchor.definition_line), anchor)
         if first is not anchor:
             raise ValueError(
