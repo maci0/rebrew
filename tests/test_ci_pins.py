@@ -5956,6 +5956,18 @@ unshare() {
             r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?(?:python3?(?:\.\d+)*|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|coverage)\s+"
             r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark)"
         )
+
+        def optimized_recipe(line: str) -> bool:
+            # Cheap prefilter: every recipe shape holds a capital O
+            # (``PYTHONOPTIMIZE`` or a flag cluster such as ``-BO``).
+            return "O" in line and recipe.search(line) is not None
+
+        for combined in (
+            "python -BO .venv/bin/rebrew status",
+            "python -sO tools/bench_hotpaths.py",
+            "uv run python -bO -m cProfile -o out .venv/bin/rebrew",
+        ):
+            assert optimized_recipe(combined), combined
         # Silent-mix recipes: a timed/profiled command whose figure a
         # gate or record takes, with no fail-closed runner in between.
         # ``perf stat``/``perf record`` name their command after ``--``,
@@ -6073,7 +6085,7 @@ unshare() {
                         exported_standard = False
                     elif mode == "standard":
                         exported_standard = True
-                if ("PYTHONOPTIMIZE" in line or "-O" in line) and recipe.search(line):
+                if optimized_recipe(line):
                     offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
                     continue
                 if (
