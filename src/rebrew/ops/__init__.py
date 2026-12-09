@@ -377,7 +377,7 @@ lazy from rebrew.ops.staging import stage_retained_snapshot as stage_retained_sn
 lazy from rebrew.ops.staging import stored_file as stored_file
 lazy from rebrew.ops.staging import target_config as target_config
 lazy from rebrew.ops.staging import target_options as target_options
-lazy from rebrew.utils import fold_host
+lazy from rebrew.utils import exit_for_signal, fold_host
 
 logger = logging.getLogger(__name__)
 
@@ -844,8 +844,11 @@ app = typer.Typer(
 
 
 def _exit_on_signal(signum: int, _frame: Any) -> None:
-    """Unwind the running call with the shell's exit status for *signum* (128 + signal)."""
-    raise SystemExit(128 + signum)
+    """Unwind the running call with the shell's exit status for *signum* (128 + signal).
+
+    Held while a child command is starting (:func:`rebrew.utils.exit_for_signal`).
+    """
+    exit_for_signal(128 + signum)
 
 
 _FILESTORE_HELP = "The backend's local filestore directory; request file keys resolve under it"

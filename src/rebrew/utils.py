@@ -26,7 +26,9 @@ groups its commonly used helpers by purpose.
   captured pipes), ``argv_operand`` (a path operand that a tool's option
   parser cannot read as a flag), ``git_text`` (checked ``git -C`` stdout, the one
   ``_git`` the source-check commands share), ``interruptible_pool``
-  (leaving the pool does not wait on the queue), ``watch_files``
+  (leaving the pool does not wait on the queue), ``watch_files``,
+  ``exit_for_signal`` / ``holding_signal_exit`` (a signal exit waits until a
+  starting child's ``Popen`` is held)
 - **Host environment**: ``available_cpus``, ``xdg_cache_home``, ``container_runtime`` / ``DEFAULT_CONTAINER_RUNTIME`` /
   ``CONTAINER_RUNTIMES``, ``find_install_tool``, ``sha256_file`` / ``md5_file`` / ``files_equal``,
   ``SOURCE_CHECKOUT`` (the contributor checkout, ``None`` in an install),
@@ -3312,6 +3314,57 @@ def argv_operand(path: Path | str) -> str:
     return f"./{text}" if text.startswith("-") else text
 
 
+class _SignalExit:
+    """A signal exit status held while the main thread starts a child."""
+
+    holds = 0
+    pending: int | None = None
+
+
+def exit_for_signal(status: int) -> None:
+    """Raise ``SystemExit(status)`` from a signal handler, or hold it while a child is starting.
+
+    Inside :func:`holding_signal_exit` the exit waits until the caller holds
+    the child's ``Popen``: raised inside ``Popen`` or before the caller's stop
+    handler, it would leave the child running with nothing to stop it.
+    """
+    if _SignalExit.holds:
+        _SignalExit.pending = status
+        return
+    raise SystemExit(status)
+
+
+@contextlib.contextmanager
+def holding_signal_exit() -> Generator[Callable[[], None]]:
+    """Hold :func:`exit_for_signal` until the yielded release runs or the block ends.
+
+    Call the release first thing inside the ``try`` whose handler stops the
+    child; a held exit is raised there. Off the main thread there is nothing to
+    hold (Python runs signal handlers on the main thread), so the release is a
+    no-op.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield lambda: None
+        return
+    _SignalExit.holds += 1
+    released = False
+
+    def release() -> None:
+        nonlocal released
+        if released:
+            return
+        released = True
+        _SignalExit.holds -= 1
+        if not _SignalExit.holds and _SignalExit.pending is not None:
+            status, _SignalExit.pending = _SignalExit.pending, None
+            raise SystemExit(status)
+
+    try:
+        yield release
+    finally:
+        release()
+
+
 def kill_process_group(proc: subprocess.Popen[Any]) -> None:
     """Terminate the process group (POSIX) or process (Windows) safely."""
     pid = getattr(proc, "pid", None)
@@ -3451,23 +3504,26 @@ def run_process_group(
     # ``start_new_session``/``creationflags`` still wins.
     if os.name == "posix":
         popen_kwargs.setdefault("start_new_session", True)
-    proc = subprocess.Popen(list(cmd), **popen_kwargs)
-    try:
-        stdout, stderr = proc.communicate(stdin_input, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        stop_process_tree(proc)
-        # Drain output the kill left in the pipe.  A short timeout covers
-        # a writer the snapshot missed; closing the read ends then lets
-        # the caller return instead of blocking on that writer.
+    # A signal exit raised before the try below would leave the child running.
+    with holding_signal_exit() as release:
+        proc = subprocess.Popen(list(cmd), **popen_kwargs)
         try:
-            proc.communicate(timeout=5)
+            release()
+            stdout, stderr = proc.communicate(stdin_input, timeout=timeout)
         except subprocess.TimeoutExpired:
             stop_process_tree(proc)
-            release_captured_pipes(proc)
-        raise
-    except BaseException:
-        stop_process_tree(proc)
-        raise
+            # Drain output the kill left in the pipe.  A short timeout covers
+            # a writer the snapshot missed; closing the read ends then lets
+            # the caller return instead of blocking on that writer.
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                stop_process_tree(proc)
+                release_captured_pipes(proc)
+            raise
+        except BaseException:
+            stop_process_tree(proc)
+            raise
     return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
 
 

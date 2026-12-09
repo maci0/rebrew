@@ -2155,6 +2155,38 @@ class TestRunProcessGroup:
         with pytest.raises(ValueError, match="executable"):
             run_process_group(["echo"], capture_output=True, timeout=10, executable="/bin/sh")
 
+    @pytest.mark.skipif(os.name != "posix", reason="SIGTERM and sessions are POSIX")
+    def test_a_sigterm_while_the_child_starts_still_stops_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``ops call``'s SIGTERM exit, raised after ``Popen`` started the child but before
+        the stop handler held it, used to leave the child running."""
+        from rebrew.ops import _exit_on_signal
+
+        started: list[subprocess.Popen[Any]] = []
+        real_popen = subprocess.Popen
+
+        def popen_then_sigterm(cmd: list[str], **kwargs: Any) -> subprocess.Popen[Any]:
+            proc = real_popen(cmd, **kwargs)
+            started.append(proc)
+            signal.raise_signal(signal.SIGTERM)
+            return proc
+
+        monkeypatch.setattr(subprocess, "Popen", popen_then_sigterm)
+        previous = signal.signal(signal.SIGTERM, _exit_on_signal)
+        try:
+            with pytest.raises(SystemExit) as stopped:
+                run_process_group(["sleep", "30"], timeout=30)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+            leftover = started[0] if started else None
+            child_ran_on = leftover is not None and leftover.poll() is None
+            if child_ran_on:
+                leftover.kill()
+                leftover.wait(timeout=10)
+        assert stopped.value.code == 128 + signal.SIGTERM
+        assert not child_ran_on
+
     def test_returns_output_and_returncode(self) -> None:
         r = run_process_group(
             ["sh", "-c", "echo out; echo err >&2; exit 3"],

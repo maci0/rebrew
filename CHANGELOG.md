@@ -47,6 +47,8 @@
 - **Changed:** `make types`, CI's type gate, fails on a ty warning (`ty check --error-on-warning`).
 - **Fixed:** the matcher's `mut_switch_to_if_chain` mutation no longer changes what a switch does. Stacked labels (`case 1: case 2:`) gave case 1 an empty branch; a case that fell into the next lost the next case's statements; and `if (c) break;` in a case, which leaves the switch, left the enclosing loop once rewritten. Stacked labels now share one branch (`x == 1 || x == 2`), and a switch with a fallthrough, or a `break` before a case's last statement that leaves the switch, is not rewritten. (D-engines16-1601)
 - **Fixed:** a function under `#elifdef` or `#elifndef` is found again: since 6.119.0 the C definition and signature walks (`find_c_function_definitions`, `function_signatures`) skipped those blocks, so an `ADDRESS:` comment on such a function raised "address must precede exactly one declaration" and batch reads skipped the file. (D-engines16-1602, D-engines15-311, D-engines15-806)
+- **Fixed:** `rebrew ops call` stops its child command when the SIGTERM that cancels the call arrives while the child is starting. The exit raised inside `Popen`, or before the handler that stops the child, left the child running after the worker exited. `rebrew.utils.run_process_group` had the same window. (D-engines16-1603)
+- **Added:** `rebrew.utils.exit_for_signal` and `rebrew.utils.holding_signal_exit`: a signal handler's `SystemExit` waits, on the main thread, until the code starting a child command holds its `Popen`.
 
 ## [6.134.0] - 2026-12-09
 

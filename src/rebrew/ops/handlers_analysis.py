@@ -108,7 +108,7 @@ lazy from rebrew.ops.staging import (
     stage_retained_files,
     target_config,
 )
-lazy from rebrew.utils import read_json_text, resolved_path, sha256_file
+lazy from rebrew.utils import holding_signal_exit, read_json_text, resolved_path, sha256_file
 
 _GENERATED_REPORT_RE = re.compile(r"reports/generated/[0-9a-f]{32}")
 
@@ -1046,82 +1046,87 @@ def run_rebrew_child(
     remote = current_remote_compiles()
     jobs_limit = worker_jobs_limit()
     pipe = ProgressPipe() if sink is not None and os.name == "posix" else None
-    try:
-        with step(f"starting rebrew {name}"):
-            process = subprocess.Popen(
-                [*command, *arguments],
-                cwd=project,
-                # The child exports its own spans (the remote compile's client span) under this one.
-                env={
-                    **os.environ,
-                    **(environment or {}),
-                    **telemetry.child_environment(),
-                    CALL_DEADLINE_ENV: repr(child_deadline),
-                    CALL_REMAINING_ENV: repr(child_remaining),
-                    WORKER_ADDRESS_COMMENTS_ENV: "1",
-                    **({} if jobs_limit is None else {WORKER_MAX_JOBS_ENV: str(jobs_limit)}),
-                    # The child counts its remote compiles into the op call's ledger.
-                    **({} if remote is None else remote.environment()),
-                    **({} if pipe is None else {PROGRESS_FD_ENV: str(pipe.write_fd)}),
-                    # The child writes the records its reads skipped there (see _noted_skips).
-                    SKIPPED_RECORDS_ENV: str(skipped_file),
-                },
-                pass_fds=() if pipe is None else (pipe.write_fd,),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                # POSIX setsid only; Windows raises ValueError (see
-                # utils.run_process_group). stop_process_tree handles the
-                # Windows tree via proc.kill().
-                start_new_session=os.name == "posix",
-            )
-    except BaseException:
-        if pipe is not None:
-            pipe.close()
-        raise
-    relay = None
-    if pipe is not None and sink is not None:
-        pipe.close_write()
-        relay = _relay(pipe, sink)
-    try:
-        stdout, stderr = communicate(process, timeout, cancellation, relay)
-    except (subprocess.TimeoutExpired, OpsError) as stopped:
-        from rebrew.utils import stop_process_tree
-
-        # Snapshot descendants before signalling the group. A helper that called
-        # setsid escapes the group; killing only the group first reparents it to
-        # init, so the later process-tree walk can no longer find or stop it.
-        stop_process_tree(process)
-        # Do not call communicate() unbounded here: a grandchild that escaped
-        # the process group can hold the pipe write end, and Python's
-        # communicate() waits for EOF forever on it.  utils.run_process_group
-        # handles the same wedged-writer case by killing descendants, waiting
-        # with a timeout, then closing the read ends.
+    # A SIGTERM exit (ops call) raised before the try that stops the child would
+    # leave it running; it waits until that try holds the child.
+    with holding_signal_exit() as release:
         try:
-            process.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            from rebrew.utils import release_captured_pipes, stop_process_tree
+            with step(f"starting rebrew {name}"):
+                process = subprocess.Popen(
+                    [*command, *arguments],
+                    cwd=project,
+                    # The child exports its own spans (the remote compile's client span)
+                    # under this one.
+                    env={
+                        **os.environ,
+                        **(environment or {}),
+                        **telemetry.child_environment(),
+                        CALL_DEADLINE_ENV: repr(child_deadline),
+                        CALL_REMAINING_ENV: repr(child_remaining),
+                        WORKER_ADDRESS_COMMENTS_ENV: "1",
+                        **({} if jobs_limit is None else {WORKER_MAX_JOBS_ENV: str(jobs_limit)}),
+                        # The child counts its remote compiles into the op call's ledger.
+                        **({} if remote is None else remote.environment()),
+                        **({} if pipe is None else {PROGRESS_FD_ENV: str(pipe.write_fd)}),
+                        # The child writes the records its reads skipped there (see _noted_skips).
+                        SKIPPED_RECORDS_ENV: str(skipped_file),
+                    },
+                    pass_fds=() if pipe is None else (pipe.write_fd,),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    # POSIX setsid only; Windows raises ValueError (see
+                    # utils.run_process_group). stop_process_tree handles the
+                    # Windows tree via proc.kill().
+                    start_new_session=os.name == "posix",
+                )
+        except BaseException:
+            if pipe is not None:
+                pipe.close()
+            raise
+        relay = None
+        if pipe is not None and sink is not None:
+            pipe.close_write()
+            relay = _relay(pipe, sink)
+        try:
+            release()
+            stdout, stderr = communicate(process, timeout, cancellation, relay)
+        except (subprocess.TimeoutExpired, OpsError) as stopped:
+            from rebrew.utils import stop_process_tree
+
+            # Snapshot descendants before signalling the group. A helper that called
+            # setsid escapes the group; killing only the group first reparents it to
+            # init, so the later process-tree walk can no longer find or stop it.
+            stop_process_tree(process)
+            # Do not call communicate() unbounded here: a grandchild that escaped
+            # the process group can hold the pipe write end, and Python's
+            # communicate() waits for EOF forever on it.  utils.run_process_group
+            # handles the same wedged-writer case by killing descendants, waiting
+            # with a timeout, then closing the read ends.
+            try:
+                process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                from rebrew.utils import release_captured_pipes, stop_process_tree
+
+                stop_process_tree(process)
+                release_captured_pipes(process)
+            if isinstance(stopped, OpsError):  # the call was cancelled
+                raise
+            raise OpsError(f"rebrew {name} did not finish within {timeout} s") from None
+        except BaseException:
+            # KeyboardInterrupt / SystemExit during communicate(): without this
+            # the child (and its whole process group) outlives the serve thread
+            # that spawned it, accumulating one orphaned rebrew per interrupted
+            # request.  Mirror utils.run_process_group's BaseException path.
+            from rebrew.utils import stop_process_tree
 
             stop_process_tree(process)
-            release_captured_pipes(process)
-        if isinstance(stopped, OpsError):  # the call was cancelled
             raise
-        raise OpsError(f"rebrew {name} did not finish within {timeout} s") from None
-    except BaseException:
-        # KeyboardInterrupt / SystemExit during communicate(): without this
-        # the child (and its whole process group) outlives the serve thread
-        # that spawned it, accumulating one orphaned rebrew per interrupted
-        # request.  Mirror utils.run_process_group's BaseException path.
-        from rebrew.utils import stop_process_tree
-
-        stop_process_tree(process)
-        raise
-    finally:
-        if pipe is not None:
-            pipe.close()
+        finally:
+            if pipe is not None:
+                pipe.close()
     return _child_report(
         name, project, process.returncode, stdout, stderr, outcome_exit=outcome_exit
     )

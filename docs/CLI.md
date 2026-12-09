@@ -8083,8 +8083,8 @@ answering goes to stderr. When `RELUMEA_DISPATCH_PROGRESS_FD` names an open
 file descriptor, the call writes there each new count its child command
 reports, one `{"progress": {"done": N, "total": M}}` line per count; stdout
 still carries only the reply. A value that names no open descriptor exits 2. The op's deadline applies (see
-[`rebrew ops`](#rebrew-ops)). SIGTERM cancels the call: a child command it runs
-(in its own session, outside the caller's process group) is stopped with its
+[`rebrew ops`](#rebrew-ops)). SIGTERM cancels the call, also while a child command is starting: the child
+(run in its own session, outside the caller's process group) is stopped with its
 process tree, a retained snapshot is removed, no reply is written, and the
 command exits 143.
 

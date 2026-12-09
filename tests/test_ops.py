@@ -5293,25 +5293,39 @@ class TestExecTransport:
         assert (code, reply["text"]) == (0, "push ebp\n")
         _validate(_op_schema("rebrew.disassemble", "response"), reply)
 
+    @pytest.mark.parametrize("held_start", [False, True], ids=["running", "starting"])
     def test_sigterm_stops_the_child_command_and_removes_the_snapshot(
-        self, fresh_analysis: tuple[Path, dict[str, Any]], tmp_path: Path
+        self, fresh_analysis: tuple[Path, dict[str, Any]], tmp_path: Path, held_start: bool
     ) -> None:
         """The backend cancels an exec call with SIGTERM to the worker's process group.
 
         The child command runs in its own session, outside that group, and the
         worker died without stopping it: it kept running and the retained
-        snapshot under ``.scratch`` stayed on disk.
+        snapshot under ``.scratch`` stayed on disk. ``starting`` holds the worker
+        inside ``Popen``, after the child started, until the SIGTERM has arrived:
+        the exit raised there used to leave the child running.
         """
         config, request, _analysed, _envelope = _retained_coverage_request(fresh_analysis, tmp_path)
         assert config.filestore is not None and config.workspace is not None
         pid_file = tmp_path / "child.pid"
+        sent_file = tmp_path / "sigterm.sent"
         launcher = tmp_path / "launch.py"
         # The worker's own interpreter, with the sleeping stand-in as the
         # sys.executable its child commands start.
         launcher.write_text(
-            "import runpy\nimport sys\n\n"
+            "import os\nimport runpy\nimport subprocess\nimport sys\nimport time\n\n"
             "sys.executable = sys.argv[1]\n"
             'sys.argv = ["rebrew", *sys.argv[2:]]\n'
+            f"hold_until = os.environ.get({_HOLD_UNTIL_ENV!r})\n"
+            "if hold_until:\n\n"
+            "    class HeldPopen(subprocess.Popen):\n"
+            "        def __init__(self, args, *rest, **kwargs):\n"
+            "            super().__init__(args, *rest, **kwargs)\n"
+            "            if args[0] == sys.executable:\n"
+            f"                deadline = time.monotonic() + {WAIT_SECONDS}\n"
+            "                while not os.path.exists(hold_until) and time.monotonic() < deadline:\n"
+            "                    time.sleep(0.005)\n\n"
+            "    subprocess.Popen = HeldPopen\n"
             'runpy.run_module("rebrew.app.main", run_name="__main__")\n'
         )
         argv = [
@@ -5332,7 +5346,11 @@ class TestExecTransport:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=log,
-                env={**os.environ, _CHILD_PID_ENV: str(pid_file)},
+                env={
+                    **os.environ,
+                    _CHILD_PID_ENV: str(pid_file),
+                    **({_HOLD_UNTIL_ENV: str(sent_file)} if held_start else {}),
+                },
                 start_new_session=True,
             )
         assert worker.stdin is not None
@@ -5341,6 +5359,7 @@ class TestExecTransport:
         child = _child_pid(pid_file)
         try:
             os.killpg(worker.pid, signal.SIGTERM)
+            sent_file.touch()
             assert worker.wait(timeout=WAIT_SECONDS) == 128 + signal.SIGTERM
             assert _stopped(child, _STOP_SECONDS)
             assert not list((config.workspace / ".scratch").glob("retained-target-*"))
@@ -5369,6 +5388,9 @@ def _free_port() -> int:
 
 #: Environment variable naming the file the sleeping child writes its pid to.
 _CHILD_PID_ENV = "REBREW_TEST_CHILD_PID"
+
+#: Environment variable naming the file the test creates once its SIGTERM is sent.
+_HOLD_UNTIL_ENV = "REBREW_TEST_HOLD_UNTIL"
 
 
 def _sleeping_python(directory: Path) -> Path:
