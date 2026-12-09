@@ -133,16 +133,29 @@ class TestStringImports:
             )
         )
 
-    @pytest.mark.parametrize("name", ["strrchr", "strrchr-nul", "strspn", "strcspn", "strpbrk"])
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "strrchr",
+            "strrchr-nul",
+            "strspn",
+            "strcspn",
+            "strpbrk",
+            "strspn-empty",
+            "strcspn-empty",
+            "strpbrk-empty",
+        ],
+    )
     def test_a_byte_that_may_be_nul_ends_the_search(  # type: ignore[misc]
         self, state: Any, name: str
     ) -> None:
         """A symbolic first byte before ``"a\\0"`` ends the string when it is 0: no model may
-        read the ``a`` after it then (D-engines12-003)."""
+        read the ``a`` after it then, with an empty charset too (D-engines12-003)."""
         char = claripy.BVS("first", 8)
         state.memory.store(0x1000, char)
         state.memory.store(0x1001, b"a\0")
         state.memory.store(0x2000, b"a\0")
+        state.memory.store(0x3000, b"\0")
         s = claripy.BVV(0x1000, 32)
 
         def pick(cond: Any, yes: int, no: Any) -> Any:
@@ -155,9 +168,13 @@ class TestStringImports:
             "strspn": pick(is_a, 2, claripy.BVV(0, 32)),
             "strcspn": pick(claripy.Or(nul, is_a), 0, claripy.BVV(1, 32)),
             "strpbrk": pick(nul, 0, pick(is_a, 0x1000, claripy.BVV(0x1001, 32))),
+            "strspn-empty": claripy.BVV(0, 32),
+            "strcspn-empty": pick(nul, 0, claripy.BVV(2, 32)),
+            "strpbrk-empty": claripy.BVV(0, 32),
         }[name]
-        arg = {"strrchr": ord("a"), "strrchr-nul": 0}.get(name, 0x2000)
-        result = _run(state, name.removesuffix("-nul"), s, claripy.BVV(arg, 32))
+        function, _, variant = name.partition("-")
+        arg = {"strrchr": ord("a"), "nul": 0, "empty": 0x3000}.get(variant or function, 0x2000)
+        result = _run(state, function, s, claripy.BVV(arg, 32))
         assert not state.solver.satisfiable(extra_constraints=(result != expected,))
 
     def test_missing_terminator_does_not_become_zero_filled(self, state: Any) -> None:

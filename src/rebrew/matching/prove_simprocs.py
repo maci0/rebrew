@@ -265,16 +265,10 @@ def _build_win32_simprocs() -> dict[str, type]:
                     end = claripy.If(raw[offset] == 0, claripy.BVV(addr + offset, bits), end)
                 return claripy.If(target == 0, end, res)
             charset = _concrete_charset(self.state, local, arg)
-            if not charset:
-                if self.function == "strspn":
-                    return claripy.BVV(0, bits)
-                if self.function == "strcspn":
-                    return claripy.BVV(len(raw), bits)
-                return claripy.BVV(0, bits)
             res = claripy.BVV(0 if self.function == "strpbrk" else len(raw), bits)
             for offset in range(len(raw) - 1, -1, -1):
                 unit = raw[offset]
-                in_set = claripy.Or(*(unit == ch for ch in charset))
+                in_set = claripy.Or(*(unit == ch for ch in charset)) if charset else claripy.false()
                 # The charset holds no 0, so a 0 byte is never in_set and ends each scan.
                 if self.function == "strspn":
                     res = claripy.If(in_set, res, claripy.BVV(offset, bits))
