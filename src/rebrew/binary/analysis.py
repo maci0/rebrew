@@ -624,6 +624,106 @@ def _mem_absolute(mem: Any, insn: Any = None) -> int | None:
     return int(disp) if disp is not None else None
 
 
+def _parse_pure_hex(token: str) -> int | None:
+    """Parse a bare ``0x...`` hex literal, or return None."""
+    if len(token) > 2 and token[0] == "0" and token[1] in "xX":
+        try:
+            return int(token, 16)
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_abs_mem_hex(operand: str) -> int | None:
+    """Parse a direct absolute memory operand ``... [0x...]`` (no segment/base/index), or None."""
+    if ":" in operand or not operand.endswith("]"):
+        return None
+    lb = operand.find("[")
+    if lb < 0:
+        return None
+    inner = operand[lb + 1 : -1]
+    if len(inner) > 2 and inner[0] == "0" and inner[1] in "xX":
+        try:
+            return int(inner, 16)
+        except ValueError:
+            return None
+    return None
+
+
+def _classify_x86_32_lite(
+    from_va: int, mnemonic: str, op_str: str
+) -> tuple[tuple[str, int, int], ...] | None:
+    """Fast-path x86-32 reference classification from ``disasm_lite`` text.
+
+    Returns the exact same tuple as :func:`_classify_insn` for the common
+    direct-immediate and absolute-memory forms (``call``, ``jmp``, ``push``,
+    ``lea``, ``mov``, ``cmp``), or ``None`` when full Capstone detail decoding
+    is needed (indexed/base-relative/segmented operands or other mnemonics).
+    """
+    if mnemonic in ("call", "jmp"):
+        imm = _parse_pure_hex(op_str)
+        if imm is not None:
+            return ((mnemonic, from_va, imm),)
+        addr = _parse_abs_mem_hex(op_str)
+        if addr is not None:
+            return ((f"iat_{mnemonic}", from_va, addr),)
+        return None
+    if mnemonic == "push":
+        imm = _parse_pure_hex(op_str)
+        if imm is not None:
+            return (("push", from_va, imm),)
+        addr = _parse_abs_mem_hex(op_str)
+        if addr is not None:
+            return (("push_mem", from_va, addr),)
+        return None
+    if mnemonic == "mov":
+        sep = op_str.find(", ")
+        if sep < 0 or op_str.find(", ", sep + 2) >= 0:
+            return None
+        lhs = op_str[:sep]
+        rhs = op_str[sep + 2 :]
+        if ":" in lhs or ":" in rhs:
+            return None
+        rhs_imm = _parse_pure_hex(rhs)
+        if rhs_imm is not None:
+            if "[" not in lhs:
+                return (("mov", from_va, rhs_imm),)
+            lhs_addr = _parse_abs_mem_hex(lhs)
+            if lhs_addr is not None:
+                return (("mov", from_va, rhs_imm), ("mov_mem_store", from_va, lhs_addr))
+            return None
+        if "[" not in lhs:
+            rhs_addr = _parse_abs_mem_hex(rhs)
+            if rhs_addr is not None:
+                return (("mov_mem", from_va, rhs_addr),)
+            return None
+        if "[" not in rhs:
+            lhs_addr = _parse_abs_mem_hex(lhs)
+            if lhs_addr is not None:
+                return (("mov_mem_store", from_va, lhs_addr),)
+        return None
+    if mnemonic == "lea":
+        sep = op_str.find(", ")
+        if sep < 0 or op_str.find(", ", sep + 2) >= 0:
+            return None
+        rhs_addr = _parse_abs_mem_hex(op_str[sep + 2 :])
+        if rhs_addr is not None:
+            return (("lea", from_va, rhs_addr),)
+        return None
+    if mnemonic == "cmp":
+        sep = op_str.find(", ")
+        if sep < 0 or op_str.find(", ", sep + 2) >= 0:
+            return None
+        lhs = op_str[:sep]
+        rhs = op_str[sep + 2 :]
+        if "[" not in lhs and ":" not in lhs:
+            rhs_imm = _parse_pure_hex(rhs)
+            if rhs_imm is not None:
+                return (("cmp", from_va, rhs_imm),)
+        return None
+    return None
+
+
 def scan_references(
     info: BinaryInfo,
     target_va: int | None = None,
@@ -678,18 +778,27 @@ def scan_references(
                     xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
 
         if md_lite is not None:
-            # Two-phase: disasm_lite drops ~85% of instructions without
-            # detail CsInsn allocation; only candidates decode full details.
-            raw_view = memoryview(raw)
+            # Two-phase: disasm_lite drops ~85% of instructions without detail
+            # CsInsn allocation; common x86-32 direct/abs forms classify directly
+            # from lite text, falling back to detail decode only for complex ops.
+            code_slice = raw[start:] if start else raw
             if target_hex:
                 for address, insn_size, mnemonic, op_str in md_lite.disasm_lite(
-                    raw_view[start:], va + start
+                    code_slice, va + start
                 ):
                     if mnemonic != "db" and target_hex in op_str:
-                        off = address - va
-                        insn = next(
-                            md.disasm(raw_view[off : off + insn_size], address, count=1), None
+                        lite_refs = (
+                            None
+                            if include_indexed
+                            else _classify_x86_32_lite(address, mnemonic, op_str)
                         )
+                        if lite_refs is not None:
+                            for kind, from_va, to_va in lite_refs:
+                                if to_va == target_va:
+                                    xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
+                            continue
+                        off = address - va
+                        insn = next(md.disasm(raw[off : off + insn_size], address, count=1), None)
                         if insn is not None:
                             for kind, from_va, to_va in _classify_insn(
                                 info, insn, include_indexed=include_indexed
@@ -698,13 +807,18 @@ def scan_references(
                                     xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
             else:
                 for address, insn_size, mnemonic, op_str in md_lite.disasm_lite(
-                    raw_view[start:], va + start
+                    code_slice, va + start
                 ):
                     if mnemonic != "db" and _prints_image_address(op_str, starts, ends):
+                        if not include_indexed:
+                            lite_refs = _classify_x86_32_lite(address, mnemonic, op_str)
+                            if lite_refs is not None:
+                                if held is not None:
+                                    held.observe_lite(address, mnemonic, op_str, lite_refs)
+                                _append_refs(lite_refs)
+                                continue
                         off = address - va
-                        insn = next(
-                            md.disasm(raw_view[off : off + insn_size], address, count=1), None
-                        )
+                        insn = next(md.disasm(raw[off : off + insn_size], address, count=1), None)
                         if insn is None:
                             if held is not None:
                                 held.observe_lite(address, mnemonic, op_str)
@@ -1129,10 +1243,21 @@ class _RegisterImportCalls:
         self._effects: dict[int, tuple[int, int, int]] = {}
         self._op_mem = _op_constants()[2]
 
-    def observe_lite(self, va: int, mnemonic: str, op_str: str) -> None:
-        """Record a non-candidate instruction from ``disasm_lite`` without a CsInsn."""
+    def observe_lite(
+        self,
+        va: int,
+        mnemonic: str,
+        op_str: str,
+        refs: tuple[tuple[str, int, int], ...] = (),
+    ) -> None:
+        """Record a ``disasm_lite`` instruction (and any lite-classified refs) without a CsInsn."""
         self._vas.append(va)
         self._falls_through.append(mnemonic not in _NO_FALLTHROUGH)
+        for kind, _from_va, to_va in refs:
+            if kind == "jmp":
+                self._branch_sources.setdefault(to_va, []).append(va)
+            elif kind not in _IAT_KINDS and self._base <= to_va < self._end:
+                self._entries.add(to_va)
         if mnemonic in ("call", "jmp"):
             register = _TRACKED_REGISTERS.get(op_str)
             if register is not None:
