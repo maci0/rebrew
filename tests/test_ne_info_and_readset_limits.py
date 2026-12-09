@@ -166,6 +166,9 @@ def test_manifest_over_the_byte_limit_is_refused() -> None:
 def test_capture_over_the_file_limit_is_not_an_invalid_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from ops_in_process import install_in_process_rebrew
+
+    install_in_process_rebrew(monkeypatch)
     monkeypatch.setattr(ops, "MAX_READSET_FILES", 2)
     with pytest.raises(ops.OpsError) as raised:
         _capture(tmp_path)

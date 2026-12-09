@@ -119,9 +119,13 @@ def _analyse_ne(root: Path) -> dict[str, str]:
     (root / "files" / "binaries").mkdir(parents=True)
     (root / "files" / "binaries" / sha256).write_bytes(data)
     (root / "workspace").mkdir()
+    from ops_in_process import install_in_process_rebrew
+
     config = WorkerConfig(root / "files", root / "workspace")
     request = {"binary_id": 1, "sha256": sha256, "name": "ne.exe", "file_key": f"binaries/{sha256}"}
-    status, body = dispatch(config, "rebrew.analyse", json.dumps(request).encode())
+    with pytest.MonkeyPatch.context() as mp:
+        install_in_process_rebrew(mp)
+        status, body = dispatch(config, "rebrew.analyse", json.dumps(request).encode())
     assert status == 200, body
     return {"project": json.loads(body)["project"], "sha256": sha256}
 
