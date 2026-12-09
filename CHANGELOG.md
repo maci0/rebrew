@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+## [6.134.0] - 2026-12-09
+
+- **Changed:** accelerated hot paths across metadata, C parsing, binary formats, and relocations: added a single-walk anchor/definition scan in `metadata/anchors.py`, reused `parser_bytes` and parsed byte buffers in `c_syntax/parser.py`, avoided per-file copies in `metadata/bindings.py`, and precompiled `struct.Struct` unpackers in `formats/{import_table,ne_analysis,lzexe}.py`, `compare/coff_reloc.py`, and `matcher/parsers.py` (with single-pass `hoist_and_replace` in `matcher/mutations/`).
+- **Changed:** reduced boilerplate and dead code by ~630 net LOC across `compiler/toolchain_data.py` (-283 LOC via `_specs`/`_posix`), `matching/cli.py` (-25 LOC shared Typer options), `data/{scan,layout,cli}.py`, `coverage/{dashboard,report}.py`, `compiler/{cache,toolchain}.py`, `verify/cli.py`, `binary/cfg_ged.py`, `binsync/importer.py`, `library/cli.py`, and magic-trailing-comma cleanup in `lint/`, `catalog/`, `status/`, and `todo/`.
+- **Changed:** sped up `tests/test_ops.py` by 47% (81.9s -> 43.1s) using in-process transport/call scans and ECDSA test certificates without weakening assertions.
+
 ## [6.133.0] - 2026-12-09
 
 - **Changed:** improved performance and startup: added byte-level `b"ADDRESS:"` fast-skip and reused `parsed_bytes` in `metadata/anchors.py`, halved `stat()` syscalls and added `str`-keyed caching in `registry.py`, kept `metadata_sets.py` from eagerly importing `replication`/`sqlite`/`storage`, used zero-slice `.startswith` in `library/flirt.py`, and keyed `workspace/status.py` `_roots` on `str`.
