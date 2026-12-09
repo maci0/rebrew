@@ -13,8 +13,9 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 lazy import hashlib
+lazy import os
 lazy import time
-lazy from collections.abc import Generator, Mapping
+lazy from collections.abc import Generator, Iterable, Mapping
 lazy from pathlib import Path
 lazy from types import MappingProxyType
 lazy from typing import Any
@@ -137,17 +138,28 @@ def coverage_inputs(
             scans[root] = tuple(scan_files(root))
         return scans[root]
 
-    paths = {
-        cfg.root / "rebrew-project.toml",
-        cfg.target_binary,
-        inventory_path_for(cfg.reversed_dir, cfg),
-        # Reads use the selected (possibly legacy) path, so a verdict written
-        # to either the selected file or the legacy fallback retires the frame.
-        cache_path_for(cfg),
-        cache_path_for(cfg, for_read=True),
-        # A matching legacy cache can be read before the first isolated write.
-        cfg.root / ".rebrew" / CACHE_FILENAME,
-    }
+    paths_by_str: dict[str, Path] = {}
+
+    def _add(p: Path) -> None:
+        paths_by_str[str(p)] = p
+
+    def _add_all(items: Iterable[Path]) -> None:
+        for p in items:
+            paths_by_str[str(p)] = p
+
+    _add_all(
+        (
+            cfg.root / "rebrew-project.toml",
+            cfg.target_binary,
+            inventory_path_for(cfg.reversed_dir, cfg),
+            # Reads use the selected (possibly legacy) path, so a verdict written
+            # to either the selected file or the legacy fallback retires the frame.
+            cache_path_for(cfg),
+            cache_path_for(cfg, for_read=True),
+            # A matching legacy cache can be read before the first isolated write.
+            cfg.root / ".rebrew" / CACHE_FILENAME,
+        )
+    )
     meta_dir = cfg.metadata_dir
     meta_cache: dict[Path, tuple[Path, ...]] | None = getattr(_META_INPUTS_TLS, "cache", None)
     if meta_cache is not None:
@@ -155,28 +167,29 @@ def coverage_inputs(
         if cached_meta is None:
             cached_meta = tuple(metadata_inputs(meta_dir))
             meta_cache[meta_dir] = cached_meta
-        paths.update(cached_meta)
+        _add_all(cached_meta)
     else:
-        paths.update(metadata_inputs(meta_dir))
-    paths.update(ownership_inputs(cfg))
+        _add_all(metadata_inputs(meta_dir))
+    _add_all(ownership_inputs(cfg))
     roots = {cfg.reversed_dir}
     if cfg.shared_dir is not None:
         roots.add(cfg.shared_dir)
     for external in (cfg.compiler_includes, cfg.compiler_libs):
         if external != Path() and external.is_dir() and external.resolve() != cfg.root:
-            paths.update(_scan(external))
+            _add_all(_scan(external))
     for root in roots:
         # An absent shared_dir (default src/shared) is not an input: the readset
         # contract (rebrew_coverage_paths) is built from this set and retained
         # envelopes never name it. Its files enter the fingerprint once they exist.
         if root != cfg.shared_dir or root.is_dir():
-            paths.update(_scan(root))
+            _add_all(_scan(root))
         for parent in (root, *root.parents):
             library = parent / "rebrew-libraries.toml"
-            paths.add(library)
-            paths.update(metadata_store(library).inputs())
+            _add(library)
+            _add_all(metadata_store(library).inputs())
     if cfg.raw_link is not None:
-        paths.update((cfg.raw_link, cfg.raw_link.with_suffix(".map")))
+        _add(cfg.raw_link)
+        _add(cfg.raw_link.with_suffix(".map"))
     remote = {}
     if "pgsql" in getattr(
         cfg, "metadata_read_backends", (getattr(cfg, "metadata_backend", "toml"),)
@@ -184,29 +197,34 @@ def coverage_inputs(
         remote = {
             store.path: store for store in project_metadata_stores(cfg.metadata_dir, recursive=True)
         }
-        for path in paths:
+        for path in paths_by_str.values():
             if path.name == "rebrew-libraries.toml":
                 store = metadata_store(path)
                 if store.name == "pgsql":
                     remote[path] = store
-    # ``p.parts`` key matches ``Path.__lt__`` order at one ``parts`` call per path.
-    ordered_paths = sorted(paths, key=lambda p: p.parts)
-    stat_cache: dict[Path, tuple[int, int, int, int]] | None = getattr(
+    # Match ``Path.__lt__`` (``p.parts``) order; on POSIX when every path is
+    # absolute, ``s.split("/")`` orders identically without calling ``Path.parts``.
+    if os.name == "posix" and all(s.startswith("/") for s in paths_by_str):
+        ordered_items = sorted(paths_by_str.items(), key=lambda item: item[0].split("/"))
+    else:
+        ordered_items = sorted(paths_by_str.items(), key=lambda item: item[1].parts)
+    stat_cache: dict[str, tuple[int, int, int, int]] | None = getattr(
         _META_INPUTS_TLS, "stat_cache", None
     )
     if stat_cache is not None and scans is not None:
+        stat_get = stat_cache.get
         local_rows: list[tuple[str, int, int, int, int]] = []
-        for path in ordered_paths:
-            ident = stat_cache.get(path)
+        for path_str, path in ordered_items:
+            ident = stat_get(path_str)
             if ident is None:
                 ident = stat_identity(path)
-                stat_cache[path] = ident
-            local_rows.append((str(path), *ident))
+                stat_cache[path_str] = ident
+            local_rows.append((path_str, *ident))
         local_fp = tuple(local_rows)
     else:
         if stat_cache is not None:
             stat_cache.clear()
-        local_fp = tuple((str(path), *stat_identity(path)) for path in ordered_paths)
+        local_fp = tuple((path_str, *stat_identity(path)) for path_str, path in ordered_items)
     if not remote:
         return local_fp
     return local_fp + tuple(
