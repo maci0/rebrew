@@ -244,12 +244,17 @@ def collect(
             meta_rel = _rel_nfc(src_str, metadata_root_str)
             rows = file_index.get(meta_rel)
             if not same_roots:
-                proj_rel = _rel_nfc(src_str, project_root_str)
-                proj_rows = file_index.get(proj_rel)
+                # As metadata.bindings binds a compiled source: a LIBRARY row only by
+                # its project-relative spelling, once per (module, VA).
+                rows = [r for r in rows or () if r[2].get("kind") != "LIBRARY"]
+                proj_rows = file_index.get(_rel_nfc(src_str, project_root_str))
                 if proj_rows:
-                    lib_rows = [r for r in proj_rows if r[2].get("kind") == "LIBRARY"]
-                    if lib_rows:
-                        rows = (list(rows) if rows else []) + lib_rows
+                    seen = {(r[0], r[1]) for r in rows}
+                    rows.extend(
+                        r
+                        for r in proj_rows
+                        if r[2].get("kind") == "LIBRARY" and (r[0], r[1]) not in seen
+                    )
             if not rows:
                 unindexed.append(src)
                 continue

@@ -476,6 +476,36 @@ def test_toolchain_pin_reaches_the_build(tmp_path: Path, monkeypatch: pytest.Mon
     assert 'COMPILE_FLAGS "/REBREW_TOOLCHAIN:msvc-6.0 ' in out.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    ("stored", "flags"),
+    [
+        ("server_dll/lib.c", None),
+        ("src/server_dll/lib.c", "/REBREW_TOOLCHAIN:msvc-4.2 /O2 /Gd"),
+    ],
+)
+def test_a_library_row_binds_its_source_only_by_the_project_relative_spelling(
+    tmp_path: Path, stored: str, flags: str | None
+) -> None:
+    """With the store in ``src/``, a LIBRARY row binds a compiled source project-relative.
+
+    Every binding reader drops a metadata-relative LIBRARY spelling, so its pin
+    must not reach the build either: the build would compile a file with a
+    compiler the tools do not measure.
+    """
+    cfg = _project(
+        tmp_path,
+        'format = 3\n["SERVER.0x10001000"]\nname = "lib_fn"\nsymbol = "_lib_fn"\n'
+        f'kind = "LIBRARY"\nfile = "{stored}"\ntoolchain = "msvc-4.2"\n',
+        {"lib.c": "int lib_fn(void) { return 0; }\n"},
+    )
+    assert cfg.metadata_dir == tmp_path / "src"
+    files, problems, _notes = collect(cfg, "SERVER")
+    assert problems == []
+    assert {path.name: value for path, value in files.items()} == (
+        {} if flags is None else {"lib.c": flags}
+    )
+
+
 def test_two_toolchain_pins_in_one_file_are_a_problem(tmp_path: Path) -> None:
     """One file is one compile: functions pinned to different compilers cannot share it."""
     cfg = _project(
