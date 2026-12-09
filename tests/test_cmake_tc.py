@@ -453,8 +453,10 @@ def test_docker_run_does_not_kill_before_launch(
         monkeypatch.setattr("rebrew.buildsys.cmake_tc._rewrite_response_files", fail)
     elif failure == "lock":
         monkeypatch.setattr("rebrew.buildsys.cmake_tc.file_lock", fail)
+    # Only an @file argument restages a response file.
+    args = ["/c", "x.c", *(["@x.rsp"] if failure == "response" else [])]
     with pytest.raises(PermissionError, match="denied"):
-        _docker_run(TOOLCHAINS["msvc-6.0"], "cl", ["/c", "x.c"])
+        _docker_run(TOOLCHAINS["msvc-6.0"], "cl", args)
     assert killed == []
     assert len(launched) == (1 if failure == "spawn" else 0)
 
@@ -1294,3 +1296,28 @@ def test_borland_toolchain_drives_compile_and_link(tmp_path: Path) -> None:
     words = link_line.split()
     assert words.index("c0w32.obj") < words.index("/OUT:game.exe")
     assert words[-2:] == ["import32.lib", "cw32i.lib"]
+
+
+def test_response_dir_is_made_only_for_response_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A compile without ``@file`` stages nothing; a staged response file lives
+    under ``.rebrew/`` and is removed after the run."""
+    proj = _borland_project(tmp_path, monkeypatch)
+    staged: list[Path] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
+        if cmd[-1].startswith("@Z:"):
+            staged.append(Path(cmd[-1][3:].replace("\\", "/")))
+            assert staged[-1].is_file()
+        assert not list(proj.glob("rebrew-rsp-*"))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("rebrew.buildsys.cmake_tc.run_process_group", fake_run)
+    spec = TOOLCHAINS["borland-5.0"]
+    assert _docker_run(spec, "cl", ["-c", "-oa.c.obj", str(proj / "a.c")]) == 0
+    assert not (proj / ".rebrew").exists()
+    assert _docker_run(spec, "link", ["a.c.obj", "/OUT:game.exe"]) == 0
+    (response,) = staged
+    assert response.parent.parent == proj / ".rebrew"
+    assert not response.parent.exists()

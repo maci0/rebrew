@@ -34,7 +34,7 @@ lazy import subprocess
 lazy import sys
 lazy import tempfile
 lazy import uuid
-lazy from contextlib import nullcontext
+lazy from contextlib import AbstractContextManager, nullcontext
 lazy from dataclasses import replace
 lazy from typing import Any
 
@@ -507,7 +507,9 @@ def _rewrite_response_files(
     return [copy_arg(arg) for arg in args]
 
 
-def _borland_args(spec: ToolchainSpec, mode: str, args: list[str], directory: Path) -> list[str]:
+def _borland_args(
+    spec: ToolchainSpec, mode: str, args: list[str], directory: Path | None
+) -> list[str]:
     """BCC32 or TLINK32 arguments with host paths in Wine form.
 
     The image's TLINK32.CFG names a ``D:\\BC5`` install, so the install's own
@@ -563,16 +565,35 @@ def _borland_args(spec: ToolchainSpec, mode: str, args: list[str], directory: Pa
         " ".join(fields[".def"]),
         " ".join(fields[".res"]),
     ]
+    assert directory is not None  # _response_dir stages one for every Borland link
     response = directory / (uuid.uuid4().hex + ".rsp")
     response.write_text("\r\n".join(lines) + "\r\n", encoding="ascii", newline="")
     return ["@" + _to_w(str(response))]
 
 
+def _response_dir(
+    spec: ToolchainSpec, mode: str, args: list[str], root: Path
+) -> AbstractContextManager[str | None]:
+    """A staging directory under ``<root>/.rebrew`` when this run writes a response file.
+
+    Containers see only the project root, so staged copies live inside it.
+    """
+    if not any(a.startswith("@") for a in args) and not (
+        spec.family == "borland" and mode == "link"
+    ):
+        return nullcontext(None)
+    state = root / ".rebrew"
+    state.mkdir(exist_ok=True)
+    return tempfile.TemporaryDirectory(prefix="rsp-", dir=state)
+
+
 def _container_args(
-    spec: ToolchainSpec, mode: str, args: list[str], directory: Path, root: Path
+    spec: ToolchainSpec, mode: str, args: list[str], directory: Path | None, root: Path
 ) -> list[str]:
     if spec.family == "borland":
         return _borland_args(spec, mode, args, directory)
+    if directory is None:  # no @file argument to restage
+        return _rewrite_args(mode, args)
     return _rewrite_args(mode, _rewrite_response_files(mode, args, directory, root=root))
 
 
@@ -617,8 +638,8 @@ def _docker_run(
         *command,
     ]
 
-    with tempfile.TemporaryDirectory(prefix="rebrew-rsp-", dir=root) as rsp_dir:
-        cmd.extend(_container_args(spec, mode, args, Path(rsp_dir), root))
+    with _response_dir(spec, mode, args, root) as rsp_dir:
+        cmd.extend(_container_args(spec, mode, args, Path(rsp_dir) if rsp_dir else None, root))
         with file_lock(prefix / ".run.lock") if prefix is not None else nullcontext():
             try:
                 r = run_process_group(
@@ -670,8 +691,8 @@ def _unshare_run(
     wine = image_uses_wine(spec)
     entrypoint, command = _tool_command(spec, mode, wine, epoch is not None)
     session = ([_CLOCK] if epoch is not None else []) + [_WINESERVER, "-p"] if wine else None
-    with tempfile.TemporaryDirectory(prefix="rebrew-rsp-", dir=root) as rsp_dir:
-        command.extend(_container_args(spec, mode, args, Path(rsp_dir), root))
+    with _response_dir(spec, mode, args, root) as rsp_dir:
+        command.extend(_container_args(spec, mode, args, Path(rsp_dir) if rsp_dir else None, root))
         result = run_toolchain(
             replace(spec, image_entrypoint=entrypoint),
             command,
