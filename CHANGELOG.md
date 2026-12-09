@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+## [6.131.0] - 2026-12-09
+
+- **Changed:** sped up path-heavy loops with `str`-keyed `Path` caches and O(1) lookups across `coverage/report.py` (-15k `Path.__hash__` calls), `source/{contracts,organization}.py`, and `metadata/sqlite.py`, and deferred `ipaddress.IPv6Network` construction in `ops/staging.py` so `lazy import ipaddress` stays truly lazy.
+- **Changed:** removed 195+ net lines of duplicated boilerplate and dead code across `matching/{run,sweep}.py`, `binary/jump_table.py`, `matcher/mutations/structural.py`, `c_syntax/operand_rewrite.py`, `source/anchors.py`, `metadata/{storage,binding_history}.py`, `buildsys/splat_config.py`, `data/annotate.py`, and `coverage/dashboard_assets.py`.
+- **Changed:** removed 134 net lines and shortened timeout/join waits in `tests/test_dashboard.py` (-75 LOC, `TestConnectionCap` 10.2x, `TestKeepAliveTimeout` 3.5x) and `tests/test_recompile_client.py` (-59 LOC, `test_close_waits` 10x).
+
 ## [6.130.0] - 2026-12-09
 
 - **Changed:** sped up live coverage and report generation: `coverage/project.py:coverage_inputs` is 2.53x faster (`649.0ms -> 256.1ms` on 5,601 paths via `str`-keyed dedup/stat cache and POSIX sort key); `depgraph.py:render_mermaid` is 3.75x faster, `coverage/report.py:_adjacency_list` is 3.89x faster, and `_render_index` is 2.86x faster with 100% byte-identical report output.
