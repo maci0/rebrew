@@ -19,6 +19,7 @@ import re
 from typing import Any, Literal, TypedDict
 lazy import bisect
 lazy import contextlib
+lazy import operator
 lazy from pathlib import Path
 
 import typer
@@ -161,11 +162,13 @@ def _register_spellings(name_lookup: dict[str, str], label: str, key: str) -> No
 
 def _sanitize_id(name: str) -> str:
     """Sanitize a function name for use as a graph node ID."""
-    base = _NODE_ID_RE.sub("_", name).strip("_")
-    if not base:
-        base = "node"
-    checksum = f"{sum((i + 1) * ord(ch) for i, ch in enumerate(name)) & 0xFFFFFFFF:08x}"
-    return f"n_{base}_{checksum}"
+    base = _NODE_ID_RE.sub("_", name).strip("_") or "node"
+    if name.isascii():
+        raw = name.encode("ascii")
+        total = sum(map(operator.mul, range(1, len(raw) + 1), raw, strict=True))
+    else:
+        total = sum((i + 1) * ord(ch) for i, ch in enumerate(name))
+    return f"n_{base}_{total & 0xFFFFFFFF:08x}"
 
 
 _MERMAID_LABEL_TRANS = str.maketrans({"\\": "\\\\", '"': "&quot;", "\r": " ", "\n": " "})
@@ -738,29 +741,32 @@ def render_mermaid(
     lines.append("")
 
     seen_edges: set[tuple[str, str]] = set()
+    nid_by_name: dict[str, str] = {}
 
     for name, info in sorted(nodes.items()):
         nid = _sanitize_id(name)
+        nid_by_name[name] = nid
         status = info["status"]
         label = info.get("symbol", "") or name
         if status not in ("UNKNOWN", ""):
             label = f"{label} [{status}]"
-        style = _status_style(status)
-        lines.append(f'    {nid}["{_mermaid_label(label)}"]:::{style}')
+        lines.append(f'    {nid}["{_mermaid_label(label)}"]:::{_status_style(status)}')
 
     lines.append("")
 
-    for caller, callee in edges:
-        key = (_sanitize_id(caller), _sanitize_id(callee))
-        if key not in seen_edges:
-            seen_edges.add(key)
-            lines.append(f"    {key[0]} --> {key[1]}")
+    def _nid(name: str) -> str:
+        hit = nid_by_name.get(name)
+        if hit is None:
+            hit = _sanitize_id(name)
+            nid_by_name[name] = hit
+        return hit
 
-    for caller, callee in dispatch_edges or []:
-        key = (_sanitize_id(caller), _sanitize_id(callee))
-        if key not in seen_edges:
-            seen_edges.add(key)
-            lines.append(f"    {key[0]} ..> {key[1]}")
+    for arrow, edge_list in (("-->", edges), ("..>", dispatch_edges or ())):
+        for caller, callee in edge_list:
+            key = (_nid(caller), _nid(callee))
+            if key not in seen_edges:
+                seen_edges.add(key)
+                lines.append(f"    {key[0]} {arrow} {key[1]}")
 
     return "\n".join(lines)
 

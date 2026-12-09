@@ -207,9 +207,7 @@ _CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 #: ~0.5 KB gzip per load). The graph body renders no table, card, legend,
 #: pager, ``h3``, ``.note`` or ``code`` (its failure placeholder takes the
 #: note stylesheet), so both halves of ``td.mono,code`` drop.
-_TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
-    ".cards",
-    ".card",
+_TABLE_CSS_PREFIXES: tuple[str, ...] = (
     ".table-scroll",
     "table",
     "th,td",
@@ -218,14 +216,20 @@ _TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
     "caption",
     "tr:last-child",
     "td",
+    ".pager",
+    ".visually-hidden",
+)
+
+_TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
+    ".cards",
+    ".card",
+    *_TABLE_CSS_PREFIXES,
     "code",
     "h3",
     ".note",
     ".legend",
     ".s-",
     ".st",
-    ".pager",
-    ".visually-hidden",
 )
 
 #: Selector prefixes strings/imports tables never match: cards, status legend,
@@ -246,19 +250,7 @@ _PLAIN_TABLE_DROP_PREFIXES: tuple[str, ...] = (
 #: Selector prefixes a heading-plus-note page never matches (810 gzip B;
 #: note-only 923 vs full 1733 gzip). A note page with a stub table
 #: (``extra``) takes the plain-table variant instead.
-_NOTE_DROP_PREFIXES: tuple[str, ...] = (
-    *_PLAIN_TABLE_DROP_PREFIXES,
-    ".table-scroll",
-    "table",
-    "th,td",
-    "th",
-    "tbody",
-    "caption",
-    "tr:last-child",
-    "td",
-    ".pager",
-    ".visually-hidden",
-)
+_NOTE_DROP_PREFIXES: tuple[str, ...] = (*_PLAIN_TABLE_DROP_PREFIXES, *_TABLE_CSS_PREFIXES)
 
 #: Selector prefixes index pages 2+ never match: cards (99 gzip B), the
 #: over-account and empty ``.note`` paragraphs and the NE-cards ``h3``
@@ -507,65 +499,39 @@ def _pager_nav(
     start = (page - 1) * _TABLE_PAGE_SIZE + 1
     end = min(page * _TABLE_PAGE_SIZE, total_rows)
     items: list[dict[str, Any]] = []
+
+    def _link(target_page: int, aria: str, text: str) -> dict[str, Any]:
+        return {
+            "current": False,
+            "href": _paged_href(stem, target_page),
+            "aria_label": aria,
+            "text": text,
+        }
+
     if page > 2:
-        items.append(
-            {
-                "current": False,
-                "href": _paged_href(stem, 1),
-                "aria_label": f"First page of {noun}",
-                "text": "First",
-            }
-        )
+        items.append(_link(1, f"First page of {noun}", "First"))
     if page > 1:
-        items.append(
-            {
-                "current": False,
-                "href": _paged_href(stem, page - 1),
-                "aria_label": f"Previous page of {noun}",
-                "text": "Previous",
-            }
-        )
+        items.append(_link(page - 1, f"Previous page of {noun}", "Previous"))
     # Two pages either side (wider wraps to a second nav row). First/Last
     # already link the ends, so those numbers are not repeated. An ellipsis
     # marks each skipped run, so "Previous · 3" on page 5 of 10 does not
     # read as consecutive.
     window = range(max(1, page - 2), min(total_pages, page + 2) + 1)
-    if window.start > 1 and window.start > 2:
+    if window.start > 2:
         items.append({"current": False, "ellipsis": True, "text": "…"})
     for number in window:
         if (number == 1 and page > 2) or (number == total_pages and page < total_pages - 1):
             continue
         if number == page:
             items.append({"current": True, "text": f"Page {number} of {total_pages}"})
-            continue
-        items.append(
-            {
-                "current": False,
-                "href": _paged_href(stem, number),
-                "aria_label": f"Page {number} of {total_pages} of {noun}",
-                "text": str(number),
-            }
-        )
-    if window.stop - 1 < total_pages and window.stop - 1 < total_pages - 1:
+        else:
+            items.append(_link(number, f"Page {number} of {total_pages} of {noun}", str(number)))
+    if window.stop - 1 < total_pages - 1:
         items.append({"current": False, "ellipsis": True, "text": "…"})
     if page < total_pages:
-        items.append(
-            {
-                "current": False,
-                "href": _paged_href(stem, page + 1),
-                "aria_label": f"Next page of {noun}",
-                "text": "Next",
-            }
-        )
+        items.append(_link(page + 1, f"Next page of {noun}", "Next"))
     if page < total_pages - 1:
-        items.append(
-            {
-                "current": False,
-                "href": _paged_href(stem, total_pages),
-                "aria_label": f"Last page of {noun}",
-                "text": "Last",
-            }
-        )
+        items.append(_link(total_pages, f"Last page of {noun}", "Last"))
     return _render_template(
         "pager.html.j2",
         bottom=bottom,
@@ -969,14 +935,23 @@ def _function_rows_html(functions: list[dict[str, Any]]) -> str:
     from markupsafe import escape as html_escape
 
     status_classes = _STATUS_CLASSES
+    esc_cache: dict[str, str] = {"": ""}
+
+    def _esc(value: str) -> str:
+        hit = esc_cache.get(value)
+        if hit is None:
+            hit = str(html_escape(value))
+            esc_cache[value] = hit
+        return hit
+
     return "".join(
         f"<tr><td class='mono'>{html_escape(fn['name'])}</td>"
         f"<td class='mono'>0x{fn['va']:08x}</td>"
-        f"<td class='file'>{html_escape(fn['file'])}</td>"
-        f"<td class='{status_classes.get(fn['status'], 'st')}'>{html_escape(fn['status'])}</td>"
+        f"<td class='file'>{_esc(fn['file'])}</td>"
+        f"<td class='{status_classes.get(fn['status'], 'st')}'>{_esc(fn['status'])}</td>"
         f"<td class='mono'>{fn['size']}</td>"
-        f"<td class='mono'>{html_escape(fn['cflags'])}</td>"
-        f"<td class='blocker'>{html_escape(fn['blocker'])}</td></tr>"
+        f"<td class='mono'>{_esc(fn['cflags'])}</td>"
+        f"<td class='blocker'>{html_escape(b) if (b := fn['blocker']) else ''}</td></tr>"
         for fn in functions
     )
 
@@ -1656,20 +1631,23 @@ def _adjacency_list(
     # Build callee sets once, not per node.
     callees_by_src = _callees_by_source(edges)
     dispatch_by_src = _callees_by_source(dispatch_edges)
+    callees_get = callees_by_src.get
+    dispatch_get = dispatch_by_src.get
     for name in sorted(nodes):
         info = nodes[name]
         status = info.get("status", "")
         va = info.get("va")
         va_str = f"0x{va:08x}" if va is not None else "-"
         label = labels[name]
-        callees = [labels.get(c, c) for c in callees_by_src.get(name, [])]
-        dispatch = [labels.get(c, c) for c in dispatch_by_src.get(name, [])]
-        if not callees and not dispatch:
+        raw_callees = callees_get(name)
+        raw_dispatch = dispatch_get(name)
+        if not raw_callees and not raw_dispatch:
             lines.append(f"{label} [{status}] {va_str}")
             continue
+        callees = [labels.get(c, c) for c in raw_callees] if raw_callees else []
         parts = [f"{label} [{status}] {va_str} ->", ", ".join(callees)]
-        if dispatch:
-            parts.append(f"(dispatch: {', '.join(dispatch)})")
+        if raw_dispatch:
+            parts.append(f"(dispatch: {', '.join(labels.get(c, c) for c in raw_dispatch)})")
         lines.append(" ".join(parts))
     return "\n".join(lines)
 
@@ -2125,7 +2103,13 @@ def decomp_dev_report(
     # (rebrew.status.collect_status), so this, `rebrew status` and the HTML
     # report agree: counts are verify-overlaid (a demoted metadata EXACT shows)
     # over the ghidra-functions ∪ annotated set.
-    status = collect_status(cfg, tree=tree, trusted=trusted, bound_inventory=inventory)
+    status = collect_status(
+        cfg,
+        tree=tree,
+        trusted=trusted,
+        bound_inventory=inventory,
+        source_bindings=bound if trusted is None else None,
+    )
     registry_total = status.total_functions or 0
     matched_functions = status.matched_functions
     # matched_code excludes library code, accounted in trusted_library.
