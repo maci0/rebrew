@@ -67,7 +67,12 @@ class TestVerifyShapeWork:
         verify_cache._entry_field_names.cache_clear()
 
     def test_transient_attributes_do_not_enter_the_serialized_schema(self) -> None:
-        row = VerifyCacheEntry(va=0x1000, status="EXACT")
+        # The entry is slotted; a subclass without __slots__ can still carry
+        # an attribute that is not a field.
+        class Loose(VerifyCacheEntry):
+            pass
+
+        row = Loose(va=0x1000, status="EXACT")
         vars(row)["transient"] = "not a cache field"
         result = verify_cache.VerifyCache(2, "compiler", "S", {"one": row}).to_dict()
         assert "transient" not in result["entries"]["one"]
