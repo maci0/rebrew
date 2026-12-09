@@ -9985,6 +9985,26 @@ class TestMalformedInput:
         assert (refusal["error"], refusal["status"]) == ("import-table-unreadable", 422)
         assert str(filestore) not in refusal["detail"]
 
+    def test_a_pe_with_an_unsupported_optional_header_magic_has_no_import_table(
+        self, tmp_path: Path
+    ) -> None:
+        """LIEF parses it with no imports; the loader refuses its magic, and so does imports."""
+        data = bytearray(0x400)
+        data[0:2] = b"MZ"
+        struct.pack_into("<I", data, 0x3C, 0x40)
+        data[0x40:0x44] = b"PE\0\0"
+        struct.pack_into("<HH", data, 0x44, 0x14C, 0xFFFF)  # i386, absurd section count
+        struct.pack_into("<H", data, 0x54, 0xE0)  # optional header present, magic left 0
+        filestore, workspace = _worker_dirs(tmp_path)
+        digest, key = _store(filestore, bytes(data))
+        request = {"binary_id": 1, "sha256": digest, "name": "pe-bad-magic", "key": key}
+        refusal = _refusal(
+            WorkerConfig(filestore.resolve(), workspace.resolve()),
+            "rebrew.imports",
+            json.dumps(request).encode(),
+        )
+        assert (refusal["error"], refusal["status"]) == ("import-table-unreadable", 422)
+
     @pytest.mark.parametrize("name", ["truncated-pe.exe", "truncated-mz.exe"])
     def test_a_truncated_binary_is_the_callers_422(self, tmp_path: Path, name: str) -> None:
         filestore, workspace = _worker_dirs(tmp_path)

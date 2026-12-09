@@ -180,6 +180,11 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
     if opt is None:
         log.warning("PE image base unavailable for %s", binary_path)
         return None
+    # LIEF parses an image whose optional header is neither PE32 nor PE32+ and lists no
+    # imports; the loader refuses that magic, so the table is unread, not empty.
+    if opt.magic not in (lief.PE.PE_TYPE.PE32, lief.PE.PE_TYPE.PE32_PLUS):
+        log.warning("PE import parse of %s: unsupported optional-header magic", binary_path)
+        return None
     try:
         imagebase = int(opt.imagebase)
     except (AttributeError, TypeError, ValueError) as exc:

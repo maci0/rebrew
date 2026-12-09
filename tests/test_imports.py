@@ -1086,7 +1086,7 @@ class TestParseFailureIsNotMemoized:
         def _parse(_path: str):
             calls["n"] += 1
             return SimpleNamespace(
-                optional_header=SimpleNamespace(imagebase=IMAGE_BASE),
+                optional_header=SimpleNamespace(imagebase=IMAGE_BASE, magic=lief.PE.PE_TYPE.PE32),
                 imports=[SimpleNamespace(name="KERNEL32.dll", entries=_entries())],
             )
 
