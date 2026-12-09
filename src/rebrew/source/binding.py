@@ -368,7 +368,7 @@ def _obsolete_body(
     cfg: ProjectConfig, va: int, current: dict[str, Any], source: Path
 ) -> Path | None:
     """Remove only a single-body file with no remaining storage or metadata owner."""
-    from rebrew.c_syntax.parser import find_c_function_definitions, find_extern_variables
+    from rebrew.c_syntax.parser import find_extern_variables
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.source_provenance import load_source_files
 

@@ -1020,12 +1020,10 @@ def inline_raw_addresses(
         mask_msvc_syntax,
         msvc_asm_spans,
         node_text,
-        parse_c_source,
     )
     from rebrew.config import load_config
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
     from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
-    from rebrew.metadata.data import load_data_metadata
     from rebrew.source.discovery import iter_sources_and_headers
     from rebrew.utils import detect_source_encoding, parse_c_integer_literal, resolved_path
     from rebrew.workspace import read_config, targets_table
@@ -1087,8 +1085,6 @@ def inline_raw_addresses(
         tree, parsed = parse_c_source(mask_msvc_syntax(text))
         pending = [(node, parsed) for node in iter_c_nodes(tree.root_node)]
         if spans := msvc_asm_spans(text):
-            from bisect import bisect_right
-
             original, original_bytes = parse_c_source(text)
             starts = [start for start, _ in spans]
             for token in iter_c_nodes(original.root_node):

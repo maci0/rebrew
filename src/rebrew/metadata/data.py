@@ -115,19 +115,9 @@ def data_file_index(
     When *data_entries* is supplied, it is indexed directly without re-reading
     or hashing the store on disk.  An empty store returns an empty index.
     """
-    if data_entries is not None:
-        cached = data_entries
-    else:
-        dir_path = resolve_metadata_dir(directory)
-        path = resolved_path(dir_path / DATA_METADATA_FILENAME)
-        cached = load_metadata_doc(
-            path,
-            _data_metadata_cache,
-            "data metadata",
-            deepcopy=False,
-            known_fields=DATA_METADATA_FIELDS,
-            resolved=True,
-        )
+    cached = (
+        data_entries if data_entries is not None else load_data_metadata(directory, deepcopy=False)
+    )
     if not cached:
         return {}
     key = id(cached)
@@ -628,16 +618,7 @@ def get_data_entry(directory: Path | str | Any, va: int, module: str) -> dict[st
         module: Target module name (e.g. ``"SERVER"``).
 
     """
-    dir_path = resolve_metadata_dir(directory)
-    path = resolved_path(dir_path / DATA_METADATA_FILENAME)
-    cached = load_metadata_doc(
-        path,
-        _data_metadata_cache,
-        "data metadata",
-        deepcopy=False,
-        known_fields=DATA_METADATA_FIELDS,
-        resolved=True,
-    )
+    cached = load_data_metadata(directory, deepcopy=False)
     entry = cached.get((unicodedata.normalize("NFC", module), va))
     return clone_plain(entry) if entry is not None else {}
 
@@ -817,6 +798,23 @@ def patch_data_fields_batch(
     return {"dry_run": dry_run, "input_digest": digest, "changed": changed}
 
 
+def _ensure_data_table(
+    doc: Any, key_index: dict[tuple[str, int], str], module: str, va_int: int
+) -> Any:
+    toml_key = resolve_metadata_key(doc, module, va_int, index=key_index)
+    if toml_key not in doc:
+        doc[toml_key] = tomlkit.table()
+        # The index keys on the NFC module (build_metadata_key_index uses
+        # parse_metadata_key); store that spelling or resolves miss.
+        key_index[(unicodedata.normalize("NFC", module), va_int)] = toml_key
+    elif not isinstance(doc[toml_key], dict):
+        raise ValueError(
+            f"data metadata entry {toml_key!r} is not a table "
+            f"({type(doc[toml_key]).__name__}); repair or remove it first"
+        )
+    return doc[toml_key]
+
+
 def _patch_data_document(
     doc: Any, updates: list[dict[str, Any]], *, now: datetime | None = None
 ) -> int:
@@ -844,18 +842,7 @@ def _patch_data_document(
                 f"data field update for {module!r} 0x{va_int:x} names unknown "
                 f"provenance tag {tag!r}, not in {sorted(PROVENANCE_TAGS)}"
             )
-        toml_key = resolve_metadata_key(doc, module, va_int, index=key_index)
-        if toml_key not in doc:
-            doc[toml_key] = tomlkit.table()
-            # The index keys on the NFC module (build_metadata_key_index uses
-            # parse_metadata_key); store that spelling or resolves miss.
-            key_index[(unicodedata.normalize("NFC", module), va_int)] = toml_key
-        elif not isinstance(doc[toml_key], dict):
-            raise ValueError(
-                f"data metadata entry {toml_key!r} is not a table "
-                f"({type(doc[toml_key]).__name__}); repair or remove it first"
-            )
-        entry = doc[toml_key]
+        entry = _ensure_data_table(doc, key_index, module, va_int)
         changed = False
         definition_changed = False
         for key, value in fields.items():
@@ -1060,16 +1047,7 @@ def record_data_rows(metadata_dir: Path | str | Any, rows: list[dict[str, Any]])
             va_int = as_metadata_int(row["va"])
             if va_int < 0:
                 raise ValueError(f"VA must be non-negative, got {va_int:#x}")
-            toml_key = resolve_metadata_key(doc, module, va_int, index=key_index)
-            if toml_key not in doc:
-                doc[toml_key] = tomlkit.table()
-                key_index[(unicodedata.normalize("NFC", module), va_int)] = toml_key
-            elif not isinstance(doc[toml_key], dict):
-                raise ValueError(
-                    f"data metadata entry {toml_key!r} is not a table "
-                    f"({type(doc[toml_key]).__name__}); repair or remove it first"
-                )
-            entry = doc[toml_key]
+            entry = _ensure_data_table(doc, key_index, module, va_int)
             updates: dict[str, Any] = {}
             for key, value in (row.get("identity") or {}).items():
                 if key == "status":
@@ -1200,7 +1178,6 @@ def data_definition_hash(
     compares the stored hash (the binsync staleness check) sees the verdict as
     stale instead of trusting a placement the measurement never saw.
     """
-    import hashlib
     import json
 
     definition = {

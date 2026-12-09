@@ -233,7 +233,6 @@ def data_field_updates(
     metadata is read: a malformed ``0xVA=VALUE``, a value outside its field's
     vocabulary (``validate_data_field``), or a ``--file`` that names no source.
     """
-    from rebrew.config import target_module
     from rebrew.metadata.bindings import DATA_KINDS
     from rebrew.metadata.data import validate_data_field
     from rebrew.metadata.functions import identity_file, validate_identity_file
@@ -298,7 +297,6 @@ def mark_literal_rows(
     two different literal symbols, or a row whose storage kind is not
     replaceable, is returned under ``conflicts`` and left unchanged.
     """
-    from rebrew.config import target_module
     from rebrew.data.ownership import is_compiler_literal
     from rebrew.metadata.data import load_data_metadata, set_data_fields_batch
 
@@ -380,7 +378,6 @@ def _source_decls_by_va(
     """
     from rebrew.c_syntax.parser import find_extern_variables
     from rebrew.source.discovery import iter_sources
-    from rebrew.utils import read_source_text
 
     found: dict[int, tuple[str, str]] = {}
     files = (

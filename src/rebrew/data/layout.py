@@ -1299,14 +1299,7 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
     # the plain array shape would report the extent as unknown instead of N * 4.
     abstract = abstract_pointer_array_dimensions(type_str)
     if abstract is not None:
-        width = 4
-        for bound in abstract:
-            if not isinstance(bound, int) or bound <= 0:
-                return 0
-            width *= bound
-            if width > _MAX_ESTIMATED_BYTES:
-                return 0
-        return width
+        return _multiply_bounds(4, abstract)
     base, dimensions = array_type_shape(type_str)
     if "[" in type_str and not dimensions:
         return 0
@@ -1315,20 +1308,17 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
     # pointer (``void (*)(int)``) has no array dimension and stays
     # unknown.
     if is_pointer_to_array(base):
-        width = 4
-        for bound in dimensions:
-            if not isinstance(bound, int) or bound <= 0:
-                return 0
-            width *= bound
-            if width > _MAX_ESTIMATED_BYTES:
-                return 0
-        return width
+        return _multiply_bounds(4, dimensions)
     base = " ".join(word for word in base.split() if word not in _NON_TYPE_WORDS)
     if "(" in base or ")" in base:
         return 0
     # shortcut: type inference uses the 32-bit model. Other ABIs need explicit SIZE.
     width = 4 if base.endswith("*") else _TYPE_SIZES.get(base, 0)
-    for bound in dimensions:
+    return _multiply_bounds(width, dimensions)
+
+
+def _multiply_bounds(width: int, bounds: Sequence[Any]) -> int:
+    for bound in bounds:
         if not isinstance(bound, int) or bound <= 0:
             return 0
         width *= bound
@@ -1545,8 +1535,6 @@ def own_data_globals(
     stub_resolved = stub_file.resolve()
     # Reuse resolved_path's lstat memo instead of a fresh Path.resolve() walk
     # per scanned file (scan_files already resolved the shared-tree subset).
-    from rebrew.utils import resolved_path
-
     files = [f for f in scan_files(src_dir, shared_dir) if resolved_path(f) != stub_resolved]
     references = reference_counts(files)
     by_addr = sorted(toml.items(), key=lambda kv: kv[1])

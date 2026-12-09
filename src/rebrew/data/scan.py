@@ -1320,7 +1320,6 @@ def scan_data_annotations(
     from rebrew.metadata.data import load_data_metadata, merge_into_data_binding
     from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import iter_sources_and_headers
-    from rebrew.utils import rel_display_path
 
     entries: list[dict[str, Any]] = []
     if not src_dir.exists():
@@ -1391,7 +1390,6 @@ def build_source_known_functions(cfg: ProjectConfig, src_dir: Path) -> dict[int,
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import iter_sources
-    from rebrew.utils import rel_display_path
 
     known_functions: dict[int, dict[str, str]] = {}
     metadata_dir = getattr(cfg, "metadata_dir", None)

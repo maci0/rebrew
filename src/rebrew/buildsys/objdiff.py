@@ -575,8 +575,6 @@ def main(
     atomic_write_text(output, json.dumps(doc, indent=2), encoding="utf-8")
 
     if json_output:
-        from rebrew.cli import json_print
-
         json_print({"output": str(output), "units": len(units)})
         return
     console.print(f"[green]Wrote objdiff project: {output}[/green]")

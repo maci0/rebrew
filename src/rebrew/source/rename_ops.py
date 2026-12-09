@@ -2009,7 +2009,7 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
     from rebrew.metadata.data import set_data_fields_batch
     from rebrew.metadata.functions import identity_file, record_function_rows
     from rebrew.metadata.source_provenance import rename_source_provenance
-    from rebrew.metadata.storage import input_digest, managed_metadata_filenames, metadata_store
+    from rebrew.metadata.storage import managed_metadata_filenames, metadata_store
 
     supported_backends = (
         {"toml", "sqlite"} if plan.rows or plan.move else {"toml", "sqlite", "pgsql"}

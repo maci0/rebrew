@@ -827,7 +827,6 @@ def audit_literals_cmd(
     target: str | None = TargetOption,
 ) -> None:
     """Audit complete referenced compiler constants without changing verdicts."""
-    from rebrew.cli import parse_va
     from rebrew.formats.binary_loader import load_binary
     from rebrew.object_evidence import audit_literals, object_function
 
@@ -1065,7 +1064,6 @@ def move_data(
     target: str | None = TargetOption,
 ) -> None:
     """Re-address one data row, refusing an occupied target address."""
-    from rebrew.config import target_module
     from rebrew.metadata.data import move_data_entry
 
     old = parse_va(old_va, json_mode=json_output)

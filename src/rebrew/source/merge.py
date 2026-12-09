@@ -230,7 +230,6 @@ def consolidate_declarations(text: str, *, syntax: Any = None) -> tuple[str, Ext
     typedefs: list[str] = []
     pragmas: list[str] = []
     from rebrew.c_syntax.parser import parse_c_structure
-    from rebrew.metadata.anchors import parse_address_anchors
     from rebrew.source.layout import mask_for_parse
 
     parsed, _, _ = parse_c_structure(mask_for_parse(text.encode("utf-8", "surrogateescape")))
