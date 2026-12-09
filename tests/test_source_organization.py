@@ -10,6 +10,7 @@ from hash_seeds import outputs_under_hash_seeds
 from tree_snapshot import snapshot_with_stat
 
 from rebrew.config import ProjectConfig
+from rebrew.metadata.bindings import SourceRefusal
 from rebrew.metadata.functions import record_function_identity, set_fields
 from rebrew.source.organization import check_reorganization, review_organization
 
@@ -292,6 +293,12 @@ class TestIncompleteOrganizationSources:
             for row in report["unknown"]
         )
         assert not report["safe_to_reorganize"]
+
+    def test_a_refused_stored_source_stops_the_review(self, tmp_path: Path) -> None:
+        cfg, _other, files = _project(tmp_path)
+        files[0].write_text("/* STATUS: EXACT */\n" + files[0].read_text())
+        with pytest.raises(SourceRefusal, match="STATUS is not a source field"):
+            review_organization([cfg], files)
 
 
 def test_unbound_definitions_come_in_one_order_in_every_process(tmp_path: Path) -> None:

@@ -1688,7 +1688,9 @@ reviewed source split or binding repair. `--shared` models same-named body-shari
 candidates, keeping their distinct native bindings. Nothing is moved (definitions,
 attached comments, ADDRESS anchors, preprocessor directives, inventory, metadata).
 Problems/unknown inputs exit 1; a clean analysis does not prove a safe
-reorganization. Review COMDAT/linker policies and every affected target.
+reorganization. A source the binding read refuses (a metadata comment, a malformed
+or conflicting `ADDRESS:` anchor) is an error naming its file and line, not an
+unknown input. Review COMDAT/linker policies and every affected target.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -4478,7 +4480,9 @@ distinct findings; opaque pointer views are review findings. Simple typedefs
 resolve per source context. Parse errors/missing C tokens, missing or ambiguous
 aliases, unresolved includes and unsupported declarations stay explicit
 uncertainty. A syntax/context audit, not a preprocessor or compiler proof; errors
-or uncertainty exit 1. JSON `header_duplicates` reports matching function and
+or uncertainty exit 1. A source the binding read refuses (a metadata comment, a
+malformed or conflicting `ADDRESS:` anchor) stops the audit with an error naming
+its file and line. JSON `header_duplicates` reports matching function and
 object declarations with one header candidate per translation unit and target,
 for reviewing include order and declaration removal.
 

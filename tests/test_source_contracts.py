@@ -10,6 +10,7 @@ from hash_seeds import outputs_under_hash_seeds
 from tree_snapshot import snapshot, snapshot_with_stat
 
 from rebrew.config import ProjectConfig
+from rebrew.metadata.bindings import SourceRefusal
 from rebrew.metadata.functions import record_function_identity
 from rebrew.source.contracts import audit_contracts, contract_contexts, reconcile_contract
 from rebrew.source.rename_ops import RenameError
@@ -85,6 +86,13 @@ class TestContracts:
         cfg.compiler_profile = "unknown-compiler"
         _, unknown = contract_contexts(cfg)
         assert any("unknown compiler profile" in item["reason"] for item in unknown)
+
+    def test_a_refused_stored_source_stops_the_audit(self, tmp_path: Path) -> None:
+        cfg = _project(tmp_path)
+        source = cfg.reversed_dir / "owner.c"
+        source.write_text("/* STATUS: EXACT */\n" + source.read_text())
+        with pytest.raises(SourceRefusal, match="STATUS is not a source field"):
+            audit_contracts(cfg)
 
     @pytest.mark.parametrize("name", [None, "queue", "g"])
     def test_shared_header_is_extracted_once_with_each_context_preserved(

@@ -196,6 +196,7 @@ def contract_contexts(
             inventory_only=True,
             function_entries=function_entries,
             include_evidence=False,
+            raise_source_errors=True,
         )
     }
     from rebrew.compiler.overrides import batch_override_scope
