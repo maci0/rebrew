@@ -808,24 +808,21 @@ def _hex_view(
             string_map,
         )
 
+    common: dict[str, Any] = {
+        "bin_path": bin_path,
+        "data": data,
+        "truncated": truncated,
+        "ne_seg": ne_seg,
+        "ne_seg_name": ne_seg_name,
+        "ne_segment_count": ne_segment_count,
+        "func_lookup": func_lookup,
+        "import_map": import_map,
+        "string_map": string_map,
+    }
     try:
         from capstone import Cs
     except ImportError:
-        return _HexView(
-            bin_path=bin_path,
-            data=data,
-            truncated=truncated,
-            capstone_missing=True,
-            shown=[],
-            insn_list=[],
-            conv="unknown",
-            ne_seg=ne_seg,
-            ne_seg_name=ne_seg_name,
-            ne_segment_count=ne_segment_count,
-            func_lookup=func_lookup,
-            import_map=import_map,
-            string_map=string_map,
-        )
+        return _HexView(**common, capstone_missing=True, shown=[], insn_list=[], conv="unknown")
 
     md = Cs(cfg.capstone_arch, cfg.capstone_mode)
     md.detail = False
@@ -858,19 +855,11 @@ def _hex_view(
     code_rows = [row for row in shown if row.hint_index is not None]
     conv_insns = [i for i in code_rows if i.address < bleed_next] if bleed_next else code_rows
     return _HexView(
-        bin_path=bin_path,
-        data=data,
-        truncated=truncated,
+        **common,
         capstone_missing=False,
         shown=shown,
         insn_list=insn_list,
         conv=calling_convention(conv_insns),
-        ne_seg=ne_seg,
-        ne_seg_name=ne_seg_name,
-        ne_segment_count=ne_segment_count,
-        func_lookup=func_lookup,
-        import_map=import_map,
-        string_map=string_map,
     )
 
 

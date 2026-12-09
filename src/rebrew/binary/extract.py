@@ -11,6 +11,8 @@ Usage:
     rebrew binary extract batch 20 --start 10 # Offset into sorted list
 """
 
+from __future__ import annotations
+
 import logging
 lazy from pathlib import Path
 

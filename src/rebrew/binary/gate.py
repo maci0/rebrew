@@ -7,6 +7,8 @@ gate-relevant facts.  The ``verify --whole-binary`` wiring lives in
 ``rebrew.verify.cli``.
 """
 
+from __future__ import annotations
+
 lazy import io
 lazy from pathlib import Path
 lazy from typing import Any

@@ -380,6 +380,11 @@ def _ga_header_digest(src: str, inc_dir: str, extra_include_dirs: list[str] | No
     )
 
 
+def _enc(s: str) -> bytes:
+    """Encode cache-key text preserving non-UTF-8 paths via surrogateescape."""
+    return s.encode("utf-8", errors="surrogateescape")
+
+
 def _ga_cache_key(
     src: str,
     cflags: str,
@@ -410,11 +415,7 @@ def _ga_cache_key(
     docker).
     """
 
-    # Incremental hashing (no per-candidate buffer). Path fields use
-    # surrogateescape so non-UTF-8 include dirs do not raise.
-    def _enc(s: str) -> bytes:
-        return s.encode("utf-8", errors="surrogateescape")
-
+    # Incremental hashing (no per-candidate buffer).
     h = hashlib.sha256()
     h.update(source_digest(src).encode("ascii"))
     h.update(b"\x00cflags=" + _enc(cflags))

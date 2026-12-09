@@ -1833,48 +1833,22 @@ def import_type_definitions(
 def print_import_result(result: dict[str, object], *, json_output: bool, dry_run: bool) -> None:
     """Render an :func:`import_state` result (the CLI summary/exit path)."""
     state_dir = str(result["state_dir"])
-    applied_names = result_count(result, "applied_names")
-    applied_protos = result_count(result, "applied_prototypes")
-    applied_globals = result_count(result, "applied_globals")
-    applied_structs = result_count(result, "applied_structs")
-    applied_enums = result_count(result, "applied_enums")
-    applied_typedefs = result_count(result, "applied_typedefs")
-    applied_locals = result_count(result, "applied_locals")
-    applied_comments = result_count(result, "applied_comments")
-    applied_notes = result_count(result, "applied_notes")
-    conflicts = result_count(result, "conflicts")
+    counts = {k: result_count(result, k) for k in _IMPORT_COUNTS}
+    conflicts = counts["conflicts"]
     proposed = result_rows(result, "proposed")
     conflict_details = result_rows(result, "conflict_details")
     module = result.get("module")
     accept_binsync = bool(result.get("accept_binsync"))
     accept_local = bool(result.get("accept_local"))
-    applied_counts = (
-        applied_names,
-        applied_protos,
-        applied_globals,
-        applied_structs,
-        applied_enums,
-        applied_typedefs,
-        applied_locals,
-        applied_comments,
-        applied_notes,
-    )
+    has_applied = any(counts[k] for k in _IMPORT_COUNTS[:9])
     if json_output:
         payload: dict[str, object] = {
             "state_dir": state_dir,
             "dry_run": dry_run,
-            "applied_names": applied_names,
-            "applied_prototypes": applied_protos,
-            "applied_globals": applied_globals,
-            "applied_structs": applied_structs,
-            "applied_enums": applied_enums,
-            "applied_typedefs": applied_typedefs,
-            "applied_locals": applied_locals,
-            "applied_comments": applied_comments,
-            "applied_notes": applied_notes,
+            **{k: counts[k] for k in _IMPORT_COUNTS[:9]},
             "health": result.get("health", {}),
             "conflicts": conflicts,
-            "skipped": result_count(result, "skipped"),
+            "skipped": counts["skipped"],
             "touched_vas": [f"0x{int(va):08x}" for va in _result_items(result, "touched_vas")],
             "created_vas": [f"0x{int(va):08x}" for va in _result_items(result, "created_vas")],
         }
@@ -1922,13 +1896,14 @@ def print_import_result(result: dict[str, object], *, json_output: bool, dry_run
         return
 
     # Non-dry-run, non-json summary
-    if any(applied_counts):
+    if has_applied:
         console.print(
-            f"[green]Imported[/green] {applied_names} name(s), {applied_protos} prototype(s), "
-            f"{applied_globals} global(s), {applied_structs} struct(s), "
-            f"{applied_enums} enum(s), {applied_typedefs} typedef(s), "
-            f"{applied_locals} locals, {applied_comments} comment(s), {applied_notes} note(s) "
-            f"from [cyan]{state_dir}[/cyan]"
+            f"[green]Imported[/green] {counts['applied_names']} name(s), "
+            f"{counts['applied_prototypes']} prototype(s), "
+            f"{counts['applied_globals']} global(s), {counts['applied_structs']} struct(s), "
+            f"{counts['applied_enums']} enum(s), {counts['applied_typedefs']} typedef(s), "
+            f"{counts['applied_locals']} locals, {counts['applied_comments']} comment(s), "
+            f"{counts['applied_notes']} note(s) from [cyan]{state_dir}[/cyan]"
         )
     skipped_details = result_rows(result, "skipped_details")
     for item in skipped_details[:10]:
@@ -1949,7 +1924,7 @@ def print_import_result(result: dict[str, object], *, json_output: bool, dry_run
                 "[cyan]--accept-binsync[/cyan] or [cyan]--accept-local[/cyan] to resolve"
             )
             raise typer.Exit(code=EXIT_MISMATCH)
-    if not any(applied_counts) and not conflicts:
+    if not has_applied and not conflicts:
         if isinstance(health, dict) and any(health.get("pending", {}).values()):
             console.print("No changes imported; pending sync decisions remain.")
         else:

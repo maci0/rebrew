@@ -5,6 +5,8 @@ scanning from annotated source files, and shared x86 code-analysis
 utilities (back-jump detection, padding trimming).
 """
 
+from __future__ import annotations
+
 import logging
 import re
 import threading

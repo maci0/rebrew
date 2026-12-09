@@ -9,6 +9,8 @@ OMF16 objects go through :mod:`rebrew.formats.omf16`, other OMF objects are
 converted to COFF with objconv first.
 """
 
+from __future__ import annotations
+
 import logging
 lazy import bisect
 lazy import struct

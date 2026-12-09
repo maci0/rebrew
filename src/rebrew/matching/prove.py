@@ -1795,21 +1795,15 @@ def main(
         if arg_constraints:
             console.print(f"  Constraints: {untrusted_ident(', '.join(arg_constraints.keys()))}")
 
-    proven, message = prove_equivalence(
-        target_bytes,
-        obj_bytes,
-        inputs.reloc_offsets,
-        prototype,
+    proven, message = _prove_with_inputs(
+        cfg,
+        inputs,
         timeout=timeout,
         loop_bound=loop_bound,
-        binary_path=cfg.target_binary,
-        arg_constraints=arg_constraints,
         start_offset=start_offset,
         end_offset=end_offset,
         check_edx=check_edx,
-        check_eax=not inputs.skip_regs,
         watched_vas=inputs.watched_vas,
-        dir32_watched=inputs.dir32_watched,
         stub_thunks=stub_thunks,
     )
 
@@ -2210,6 +2204,21 @@ def _prepare_prove_inputs(
     )
 
 
+def _prove_with_inputs(cfg: ProjectConfig, inputs: _ProveInputs, **kwargs: Any) -> tuple[bool, str]:
+    """Run :func:`prove_equivalence` on prepared *_ProveInputs*."""
+    return prove_equivalence(
+        inputs.target_bytes,
+        inputs.obj_bytes,
+        inputs.reloc_offsets,
+        inputs.prototype,
+        binary_path=cfg.target_binary,
+        arg_constraints=inputs.arg_constraints,
+        check_eax=not inputs.skip_regs,
+        dir32_watched=inputs.dir32_watched,
+        **kwargs,
+    )
+
+
 def _watch_report(
     cfg: ProjectConfig,
     source: Path,
@@ -2237,19 +2246,13 @@ def _watch_report(
             name_to_va=name_to_va,
             observed_globals=ranges,
         )
-        _, message = prove_equivalence(
-            inputs.target_bytes,
-            inputs.obj_bytes,
-            inputs.reloc_offsets,
-            inputs.prototype,
+        _, message = _prove_with_inputs(
+            cfg,
+            inputs,
             timeout=timeout,
             loop_bound=loop_bound,
-            binary_path=cfg.target_binary,
-            arg_constraints=inputs.arg_constraints,
             start_offset=start_offset,
             end_offset=end_offset,
-            check_eax=not inputs.skip_regs,
-            dir32_watched=inputs.dir32_watched,
             stub_thunks=stub_thunks,
             write_observations=observed,
         )
@@ -2315,19 +2318,13 @@ def _prove_single(
     except _ProveError as e:
         return False, str(e)
 
-    proven, message = prove_equivalence(
-        inputs.target_bytes,
-        inputs.obj_bytes,
-        inputs.reloc_offsets,
-        inputs.prototype,
+    proven, message = _prove_with_inputs(
+        cfg,
+        inputs,
         timeout=timeout,
         loop_bound=loop_bound,
-        binary_path=cfg.target_binary,
-        arg_constraints=inputs.arg_constraints,
         check_edx=inputs.effective_check_edx,
-        check_eax=not inputs.skip_regs,
         watched_vas=inputs.watched_vas,
-        dir32_watched=inputs.dir32_watched,
         stub_thunks=stub_thunks,
     )
 

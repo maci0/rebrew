@@ -112,31 +112,35 @@ lazy from rebrew.utils import parse_c_integer_literal, split_source_lines
 # --- Mutations ---
 
 
+def _query_mut(
+    s: str,
+    rng: random.Random,
+    query: LazyQuery,
+    repl: Callable[[bytes, dict[str, ts.Node]], bytes],
+) -> str | None:
+    """Encode *s*, apply *query* once via *repl*, and decode if changed."""
+    b_source = encode_source(s)
+    return decode_changed(apply_query_once(b_source, query, lambda c: repl(b_source, c), rng), s)
+
+
 def mut_flip_eq_zero(s: str, rng: random.Random) -> str | None:
     """Rewrite x == 0 / x != 0 into boolean-not forms."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        left = cap_bytes(b_source, captures, "left")
-        op = cap_bytes(b_source, captures, "op")
-
-        if op == b"==":
-            return b"!" + left
-        return b"!!" + left
-
-    return decode_changed(apply_query_once(b_source, QUERY_EQ_ZERO, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_EQ_ZERO,
+        lambda b, c: (b"!" if cap_bytes(b, c, "op") == b"==" else b"!!") + cap_bytes(b, c, "left"),
+    )
 
 
 def mut_flip_lt_ge(s: str, rng: random.Random) -> str | None:
     """Rewrite ``a < b`` into the equivalent negated ``!(a >= b)`` form."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        left = cap_bytes(b_source, captures, "left")
-        right = cap_bytes(b_source, captures, "right")
-        return b"!(" + left + b" >= " + right + b")"
-
-    return decode_changed(apply_query_once(b_source, QUERY_FLIP_LT_GE, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_FLIP_LT_GE,
+        lambda b, c: b"!(" + cap_bytes(b, c, "left") + b" >= " + cap_bytes(b, c, "right") + b")",
+    )
 
 
 def mut_add_redundant_parens(s: str, rng: random.Random) -> str | None:
@@ -178,15 +182,19 @@ def mut_swap_ne_operands(s: str, rng: random.Random) -> str | None:
 
 def mut_reassociate_add(s: str, rng: random.Random) -> str | None:
     """Reassociate ``(a + b) + c`` into ``a + (b + c)``."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        a = cap_bytes(b_source, captures, "a")
-        b = cap_bytes(b_source, captures, "b")
-        c = cap_bytes(b_source, captures, "c")
-        return a + b" + (" + b + b" + " + c + b")"
-
-    return decode_changed(apply_query_once(b_source, QUERY_REASSOCIATE, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_REASSOCIATE,
+        lambda b, c: (
+            cap_bytes(b, c, "a")
+            + b" + ("
+            + cap_bytes(b, c, "b")
+            + b" + "
+            + cap_bytes(b, c, "c")
+            + b")"
+        ),
+    )
 
 
 def mut_swap_or_operands(s: str, rng: random.Random) -> str | None:
@@ -201,12 +209,7 @@ def mut_swap_and_operands(s: str, rng: random.Random) -> str | None:
 
 def mut_toggle_bool_not(s: str, rng: random.Random) -> str | None:
     """Remove one ``!!identifier`` sequence."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        return cap_bytes(b_source, captures, "ident")
-
-    return decode_changed(apply_query_once(b_source, QUERY_DOUBLE_NOT, _repl, rng), s)
+    return _query_mut(s, rng, QUERY_DOUBLE_NOT, lambda b, c: cap_bytes(b, c, "ident"))
 
 
 def mut_return_to_goto(s: str, rng: random.Random) -> str | None:
@@ -334,30 +337,21 @@ def mut_add_cast(s: str, rng: random.Random) -> str | None:
 
 def mut_remove_cast(s: str, rng: random.Random) -> str | None:
     """Remove a (TYPE) cast."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        return cap_bytes(b_source, captures, "val")
-
-    return decode_changed(apply_query_once(b_source, QUERY_REMOVE_CAST, _repl, rng), s)
+    return _query_mut(s, rng, QUERY_REMOVE_CAST, lambda b, c: cap_bytes(b, c, "val"))
 
 
 def mut_toggle_volatile(s: str, rng: random.Random) -> str | None:
     """Add or remove 'volatile' on a local variable declaration."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        decl = cap_bytes(b_source, captures, "expr")
-
-        if b"volatile " in decl and rng.random() < 0.5:
-            return decl.replace(b"volatile ", b"")
-
-        if b"volatile" not in decl:
-            return b"volatile " + decl
-
-        return decl
-
-    return decode_changed(apply_query_once(b_source, QUERY_DECLARATION, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_DECLARATION,
+        lambda b, c: (
+            d.replace(b"volatile ", b"")
+            if b"volatile " in (d := cap_bytes(b, c, "expr")) and rng.random() < 0.5
+            else (b"volatile " + d if b"volatile" not in d else d)
+        ),
+    )
 
 
 def mut_volatile_access(s: str, rng: random.Random) -> str | None:
@@ -373,55 +367,48 @@ def mut_volatile_access(s: str, rng: random.Random) -> str | None:
     Only an existing cast is requalified, so no pointee type has to be
     invented.
     """
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        ty = cap_bytes(b_source, captures, "ty")
-        expr = cap_bytes(b_source, captures, "expr")
-        if b"volatile" in ty:
-            return expr.replace(b"volatile ", b"", 1)
-        return expr.replace(ty, b"volatile " + ty, 1)
-
-    return decode_changed(apply_query_once(b_source, QUERY_VOLATILE_ACCESS, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_VOLATILE_ACCESS,
+        lambda b, c: (
+            cap_bytes(b, c, "expr").replace(b"volatile ", b"", 1)
+            if b"volatile" in (ty := cap_bytes(b, c, "ty"))
+            else cap_bytes(b, c, "expr").replace(ty, b"volatile " + ty, 1)
+        ),
+    )
 
 
 def mut_add_register_keyword(s: str, rng: random.Random) -> str | None:
     """Add 'register' keyword to a local variable declaration."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        decl = cap_bytes(b_source, captures, "expr")
-        if b"register" not in decl:
-            return b"register " + decl
-        return decl
-
-    return decode_changed(apply_query_once(b_source, QUERY_DECLARATION, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_DECLARATION,
+        lambda b, c: b"register " + d if b"register" not in (d := cap_bytes(b, c, "expr")) else d,
+    )
 
 
 def mut_remove_register_keyword(s: str, rng: random.Random) -> str | None:
     """Remove 'register' keyword from a local variable declaration."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        decl = cap_bytes(b_source, captures, "expr")
-        if b"register " in decl:
-            return decl.replace(b"register ", b"")
-        return decl
-
-    return decode_changed(apply_query_once(b_source, QUERY_DECLARATION, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_DECLARATION,
+        lambda b, c: (
+            d.replace(b"register ", b"") if b"register " in (d := cap_bytes(b, c, "expr")) else d
+        ),
+    )
 
 
 def mut_if_false_to_bitand(s: str, rng: random.Random) -> str | None:
     """Convert 'if (!expr) var = FALSE;' to 'var &= expr;'."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        cond = cap_bytes(b_source, captures, "cond")
-        var = cap_bytes(b_source, captures, "var")
-
-        return var + b" &= " + cond + b";"
-
-    return decode_changed(apply_query_once(b_source, QUERY_IF_FALSE_BITAND, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_IF_FALSE_BITAND,
+        lambda b, c: cap_bytes(b, c, "var") + b" &= " + cap_bytes(b, c, "cond") + b";",
+    )
 
 
 def mut_reorder_elseif(s: str, rng: random.Random) -> str | None:
@@ -465,15 +452,18 @@ def mut_reorder_elseif(s: str, rng: random.Random) -> str | None:
 
 def mut_bitand_to_if_false(s: str, rng: random.Random) -> str | None:
     """Reverse of mut_if_false_to_bitand: convert 'var &= expr;' to 'if (!expr) var = 0;'."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        var = cap_bytes(b_source, captures, "var")
-        expr = cap_bytes(b_source, captures, "expr")
-
-        return b"if (!(" + expr + b"))\n            " + var + b" = 0;"
-
-    return decode_changed(apply_query_once(b_source, QUERY_BITAND, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_BITAND,
+        lambda b, c: (
+            b"if (!("
+            + cap_bytes(b, c, "expr")
+            + b"))\n            "
+            + cap_bytes(b, c, "var")
+            + b" = 0;"
+        ),
+    )
 
 
 def mut_introduce_temp_for_call(s: str, rng: random.Random) -> str | None:
@@ -629,70 +619,67 @@ def mut_merge_declaration_init(s: str, rng: random.Random) -> str | None:
 
 def mut_while_to_dowhile(s: str, rng: random.Random) -> str | None:
     """Convert 'while (cond) { body }' to 'if (cond) { do { body } while (cond); }'."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        cond = cap_bytes(b_source, captures, "cond")
-        body = cap_bytes(b_source, captures, "body")
-        return b"if " + cond + b" {\n    do " + body + b" while " + cond + b";\n    }"
-
-    return decode_changed(apply_query_once(b_source, QUERY_WHILE, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_WHILE,
+        lambda b, c: (
+            b"if "
+            + (cond := cap_bytes(b, c, "cond"))
+            + b" {\n    do "
+            + cap_bytes(b, c, "body")
+            + b" while "
+            + cond
+            + b";\n    }"
+        ),
+    )
 
 
 def mut_dowhile_to_while(s: str, rng: random.Random) -> str | None:
     """Convert 'do { body } while (cond);' to 'while (cond) { body }'."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        cond = cap_bytes(b_source, captures, "cond")
-        body = cap_bytes(b_source, captures, "body")
-        return b"while " + cond + b" " + body
-
-    return decode_changed(apply_query_once(b_source, QUERY_DO_WHILE, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_DO_WHILE,
+        lambda b, c: b"while " + cap_bytes(b, c, "cond") + b" " + cap_bytes(b, c, "body"),
+    )
 
 
 def mut_early_return_to_accum(s: str, rng: random.Random) -> str | None:
     """Convert 'if (!expr) return 0;' to 'ret &= expr;' accumulator pattern."""
     b_source = encode_source(s)
-    if (
-        b"ret;" not in b_source
-        and b"retcode;" not in b_source
-        and b"ret\n" not in b_source
-        and b"retcode\n" not in b_source
-        and b"ret=" not in b_source
-        and b"retcode=" not in b_source
-        and b"ret =" not in b_source
-        and b"retcode =" not in b_source
+    if not any(
+        tok in b_source
+        for tok in (
+            b"ret;",
+            b"retcode;",
+            b"ret\n",
+            b"retcode\n",
+            b"ret=",
+            b"retcode=",
+            b"ret =",
+            b"retcode =",
+        )
     ):
         return None
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        expr = cap_bytes(b_source, captures, "expr")
-        var = b"retcode" if b"retcode" in b_source else b"ret"
-        return var + b" &= " + expr + b";"
-
-    return decode_changed(apply_query_once(b_source, QUERY_EARLY_RETURN, _repl, rng), s)
+    var = b"retcode" if b"retcode" in b_source else b"ret"
+    return _query_mut(
+        s, rng, QUERY_EARLY_RETURN, lambda b, c: var + b" &= " + cap_bytes(b, c, "expr") + b";"
+    )
 
 
 def mut_accum_to_early_return(s: str, rng: random.Random) -> str | None:
     """Convert 'ret &= expr;' to 'if (!expr) return 0;'."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        expr = cap_bytes(b_source, captures, "expr")
-        return b"if (!(" + expr + b"))\n        return 0;"
-
-    return decode_changed(apply_query_once(b_source, QUERY_ACCUM, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_ACCUM,
+        lambda b, c: b"if (!(" + cap_bytes(b, c, "expr") + b"))\n        return 0;",
+    )
 
 
 def _retarget_param(s: str, rng: random.Random, query: LazyQuery, new_type: bytes) -> str | None:
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        var = cap_bytes(b_source, captures, "var")
-        return new_type + var
-
-    return decode_changed(apply_query_once(b_source, query, _repl, rng), s)
+    return _query_mut(s, rng, query, lambda b, c: new_type + cap_bytes(b, c, "var"))
 
 
 def mut_pointer_to_int_param(s: str, rng: random.Random) -> str | None:
@@ -944,41 +931,35 @@ def mut_unfold_constant_add(s: str, rng: random.Random) -> str | None:
 
 def mut_change_array_index_order(s: str, rng: random.Random) -> str | None:
     """Swap array and index in a subscript expression (arr[i] to i[arr])."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        arr = cap_bytes(b_source, captures, "arr")
-        idx = operand_bytes(b_source, captures, "idx")
-        return idx + b"[" + arr + b"]"
-
-    return decode_changed(apply_query_once(b_source, QUERY_ARRAY_INDEX, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_ARRAY_INDEX,
+        lambda b, c: operand_bytes(b, c, "idx") + b"[" + cap_bytes(b, c, "arr") + b"]",
+    )
 
 
 def mut_struct_vs_ptr_access(s: str, rng: random.Random) -> str | None:
     """Convert ptr->field arrow access to (*ptr).field dereference form."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        ptr = cap_bytes(b_source, captures, "ptr")
-        field = cap_bytes(b_source, captures, "field")
-        return b"(*" + ptr + b")." + field
-
-    return decode_changed(apply_query_once(b_source, QUERY_PTR_ARROW, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_PTR_ARROW,
+        lambda b, c: b"(*" + cap_bytes(b, c, "ptr") + b")." + cap_bytes(b, c, "field"),
+    )
 
 
 def mut_change_return_type(s: str, rng: random.Random) -> str | None:
     """Replace the function return type with a random integer type."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        current = decode_source(cap_bytes(b_source, captures, "expr"))
-        types = ["int", "char", "short", "long"]
-        candidates = [t for t in types if t != current]
-        if not candidates:
-            return encode_source(current)
-        return encode_source(rng.choice(candidates))
-
-    return decode_changed(apply_query_once(b_source, QUERY_RETURN_TYPE, _repl, rng), s)
+    return _query_mut(
+        s,
+        rng,
+        QUERY_RETURN_TYPE,
+        lambda b, c: rng.choice(
+            [t for t in (b"int", b"char", b"short", b"long") if t != cap_bytes(b, c, "expr")]
+            or [cap_bytes(b, c, "expr")]
+        ),
+    )
 
 
 def mut_combine_ptr_arith(s: str, rng: random.Random) -> str | None:

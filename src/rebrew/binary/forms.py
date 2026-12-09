@@ -1,5 +1,7 @@
 """Inspect and verify Delphi 1 form streams in NE images or standalone form data."""
 
+from __future__ import annotations
+
 lazy from pathlib import Path
 lazy from typing import Any
 

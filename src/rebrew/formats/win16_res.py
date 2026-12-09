@@ -1,5 +1,7 @@
 """Encode the flat Win16 resource records consumed by Delphi 1."""
 
+from __future__ import annotations
+
 lazy import struct
 
 

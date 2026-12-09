@@ -1,5 +1,7 @@
 """Review and repair selected native function inventory extents."""
 
+from __future__ import annotations
+
 import typer
 
 from rebrew.cli import (

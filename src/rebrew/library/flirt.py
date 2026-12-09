@@ -3,6 +3,9 @@
 Usage: rebrew library scan-signatures [sig_dir]
 """
 
+from __future__ import annotations
+
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 lazy import json
@@ -94,13 +97,15 @@ FLIRT_SIGS_REPO_URL = "https://github.com/relumea/recondb"
 #: :data:`RECONDB_INDEX_RELEASE` still loads.
 RECONDB_RELEASE = "v4.0.0"
 
-#: What a user without a recondb checkout is told: the library is not public,
-#: and what rebrew reads instead.
-_NO_LIBRARY_HINT = (
-    f"the recondb signature library ({FLIRT_SIGS_REPO_URL}) is not public: point "
-    f"{REBREW_FLIRT_SIGS_DIR_ENV} at a checkout of release {RECONDB_RELEASE} you have access "
-    "to; without one only the project's own flirt_sigs/ is read"
-)
+
+def _no_library_hint() -> str:
+    """Hint shown when no recondb signature checkout is configured."""
+    return (
+        f"the recondb signature library ({FLIRT_SIGS_REPO_URL}) is not public: point "
+        f"{REBREW_FLIRT_SIGS_DIR_ENV} at a checkout of release {RECONDB_RELEASE} you have access "
+        "to; without one only the project's own flirt_sigs/ is read"
+    )
+
 
 #: The ``schema_version`` of the ``sigs/index.json`` rebrew reads (published as
 #: ``sigs/index.schema.json``), and the first recondb release that writes it: each
@@ -226,10 +231,12 @@ def _init_project_sigs(cfg: Any, json_output: bool, matched_only: bool = False) 
         if repo == NO_SIGS_CHECKOUT:
             error_exit(
                 "no recondb checkout: this rebrew is installed as a package, so no "
-                f"source checkout sits beside it; {_NO_LIBRARY_HINT}",
+                f"source checkout sits beside it; {_no_library_hint()}",
                 json_mode=json_output,
             )
-        error_exit(f"signature source not found: {repo}; {_NO_LIBRARY_HINT}", json_mode=json_output)
+        error_exit(
+            f"signature source not found: {repo}; {_no_library_hint()}", json_mode=json_output
+        )
     wanted: set[str] | None = None
     linkage = ""
     if matched_only:
@@ -901,7 +908,7 @@ def load_signatures_for(
     selected = select_signature_files(dirs, arch, unstated=unstated)
     if not selected:
         console.print(
-            f"No signature files in {', '.join(str(d) for d in dirs)}; {_NO_LIBRARY_HINT}."
+            f"No signature files in {', '.join(str(d) for d in dirs)}; {_no_library_hint()}."
         )
         return []
     return _parse_sig_files([base / key for base, key in selected])
@@ -925,6 +932,7 @@ def unstated_marks(source: str) -> dict[str, Any]:
     return {"signature_file": source, "architecture_not_stated": True} if source else {}
 
 
+@lru_cache(maxsize=32)
 def _capstone_for_arch(arch: str, endian: str = "") -> tuple[int, int]:
     """Capstone ``(cs_arch, mode)`` for a rebrew arch string, via binary_loader."""
     from types import SimpleNamespace

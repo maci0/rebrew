@@ -1,5 +1,7 @@
 """Static archive iteration and stock-library cache paths shared by analysis tools."""
 
+from __future__ import annotations
+
 import re
 lazy from collections.abc import Iterator
 lazy from pathlib import Path

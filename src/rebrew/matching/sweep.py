@@ -382,6 +382,37 @@ def resolve_build_params(
 # ---------------------------------------------------------------------------
 
 
+def _reloc_widths(res: Any) -> dict[int, int] | None:
+    """Map typed relocation offsets to non-zero widths, or ``None`` when empty."""
+    return {
+        rec.offset: rec.width for rec in (getattr(res, "typed_relocs", None) or []) if rec.width
+    } or None
+
+
+def _run_flag_sweep_for(
+    p: BuildParams, cl_cmd: str, inc_dir: str, profile: str, tier: str, jobs: int, **kwargs: Any
+) -> list[tuple[float, str]]:
+    """Run :func:`flag_sweep` for *p* with the given compiler profile and options."""
+    return flag_sweep(
+        p.seed_src,
+        p.target_bytes,
+        cl_cmd,
+        inc_dir,
+        p.cflags,
+        p.symbol,
+        jobs,
+        tier=tier,
+        env=p.msvc_env,
+        cache=p.cc,
+        timeout=p.cfg.compile_timeout,
+        extra_include_dirs=[str(p.seed_c.parent.resolve())],
+        profile=profile,
+        cfg=p.cfg,
+        section_va=p.va_int,
+        **kwargs,
+    )
+
+
 def run_single_flag_sweep(
     p: BuildParams,
     tier: str,
@@ -409,25 +440,16 @@ def run_single_flag_sweep(
     now = clock if clock is not None else time.monotonic
     deadline = now() + timeout_min * 60 if timeout_min > 0 else None
     try:
-        results = flag_sweep(
-            p.seed_src,
-            p.target_bytes,
+        results = _run_flag_sweep_for(
+            p,
             p.cl,
             p.inc,
-            p.cflags,
-            p.symbol,
+            getattr(p.cfg, "compiler_profile", ""),
+            tier,
             jobs,
-            tier=tier,
-            env=p.msvc_env,
-            cache=p.cc,
-            timeout=p.cfg.compile_timeout,
-            extra_include_dirs=[str(p.seed_c.parent.resolve())],
-            posix_style=getattr(p.cfg, "posix_style", False),
-            profile=getattr(p.cfg, "compiler_profile", ""),
-            cfg=p.cfg,
             deadline=deadline,
             clock=clock,
-            section_va=p.va_int,
+            posix_style=getattr(p.cfg, "posix_style", False),
         )
     except ValueError as exc:
         error_exit(str(exc), json_mode=json_output)
@@ -456,9 +478,6 @@ def run_single_flag_sweep(
         # and its pointer size (16-bit targets carry 2-byte reloc slots).
         sim_cs_arch, sim_cs_mode = capstone_target_config(p.cfg)
         sim_ptr_size = getattr(p.cfg, "pointer_size", 4)
-        reloc_widths = {
-            rec.offset: rec.width for rec in (getattr(res, "typed_relocs", None) or []) if rec.width
-        } or None
         sim_res = structural_similarity(
             p.target_bytes,
             obj_bytes,
@@ -466,7 +485,7 @@ def run_single_flag_sweep(
             cs_arch=sim_cs_arch,
             cs_mode=sim_cs_mode,
             pointer_size=sim_ptr_size,
-            reloc_widths=reloc_widths,
+            reloc_widths=_reloc_widths(res),
         )
 
     best_score = results[0][0] if results else float("inf")
@@ -787,9 +806,6 @@ def run_single_toolchain_sweep(
         # 16-bit targets must be scored in 16-bit mode with 2-byte reloc
         # slots (omf16 emits rel16/disp16); the 32-bit defaults would
         # produce wrong mnemonics and mask the bytes after every reloc.
-        reloc_widths = {
-            rec.offset: rec.width for rec in (getattr(res, "typed_relocs", None) or []) if rec.width
-        } or None
         score = score_candidate(
             p.target_bytes,
             obj,
@@ -799,7 +815,7 @@ def run_single_toolchain_sweep(
             cs_arch=cs_arch,
             cs_mode=cs_mode,
             pointer_size=ptr_size,
-            reloc_widths=reloc_widths,
+            reloc_widths=_reloc_widths(res),
         )
         score_val: float = score.total
         # As compile_and_compare compares: typed records (a REL32 call is checked against its
@@ -899,24 +915,8 @@ def run_single_toolchain_flag_sweep(
     rows: list[dict[str, Any]] = []
     for profile, cl_cmd, inc_dir in toolchains:
         sweep_deadline = now() + timeout_min * 60 if timeout_min > 0 else None
-        results = flag_sweep(
-            p.seed_src,
-            p.target_bytes,
-            cl_cmd,
-            inc_dir,
-            p.cflags,
-            p.symbol,
-            jobs,
-            tier=tier,
-            env=p.msvc_env,
-            cache=p.cc,
-            timeout=p.cfg.compile_timeout,
-            extra_include_dirs=[str(p.seed_c.parent.resolve())],
-            profile=profile,
-            cfg=p.cfg,
-            deadline=sweep_deadline,
-            clock=clock,
-            section_va=p.va_int,
+        results = _run_flag_sweep_for(
+            p, cl_cmd, inc_dir, profile, tier, jobs, deadline=sweep_deadline, clock=clock
         )
         best_score, best_flags = results[0] if results else (float("inf"), "")
         rows.append(

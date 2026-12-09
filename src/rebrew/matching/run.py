@@ -431,6 +431,35 @@ def run_single_ga(
         raise typer.Exit(code=EXIT_MISMATCH)
 
 
+def _patch_verify_cache_best_effort(
+    cfg: ProjectConfig, stub: Any, status: str, inputs: Any
+) -> None:
+    """Patch one function's verify-cache entry; log and continue on failure."""
+    try:
+        from rebrew.verify.cache import patch_verify_cache_entries
+
+        patch_verify_cache_entries(
+            cfg,
+            [
+                {
+                    "va": int(stub.va, 16),
+                    "status": status,
+                    "match_count": stub.size or 0,
+                    "total": stub.size or 0,
+                    "delta": 0,
+                    "inputs": inputs,
+                    "size": stub.size,
+                }
+            ],
+        )
+    except Exception:  # cache patch is best-effort
+        log.warning(
+            "Verify-cache patch failed for %s (status may be stale)",
+            stub.symbol,
+            exc_info=True,
+        )
+
+
 def _save_solution(
     cfg: Any,
     symbol: str,
@@ -739,34 +768,10 @@ def _run_one_stub_ga(
                 # Keep status/todo in sync after releasing the metadata lock
                 # (verify-cache has its own cross-process lock).  Best-effort:
                 # a failed cache write must not undo the splice.
+                # The splice replaced the source after the confirmation compile,
+                # so inputs=None lets verify measure the final file.
                 if spliced_ok:
-                    try:
-                        from rebrew.verify.cache import patch_verify_cache_entries
-
-                        patch_verify_cache_entries(
-                            cfg,
-                            [
-                                {
-                                    "va": int(stub.va, 16),
-                                    "status": "RELOC",
-                                    "match_count": stub.size or 0,
-                                    "total": stub.size or 0,
-                                    "delta": 0,
-                                    # The splice replaced the source after the
-                                    # confirmation compile. Let verify measure
-                                    # the final file instead of caching the
-                                    # temporary candidate's identity.
-                                    "inputs": None,
-                                    "size": stub.size,
-                                }
-                            ],
-                        )
-                    except Exception:  # cache patch is best-effort
-                        log.warning(
-                            "Verify-cache patch failed for %s (status may be stale)",
-                            stub.symbol,
-                            exc_info=True,
-                        )
+                    _patch_verify_cache_best_effort(cfg, stub, "RELOC", None)
             if spliced_ok:
                 # Append-only JSONL / in-memory collect: no metadata lock.
                 _save_solution(
@@ -1880,29 +1885,7 @@ def _run_batch_flag_sweep(
             else:
                 # Keep status/todo in sync with the fresh metadata (the
                 # verify cache may hold a stale NEAR_MATCHING entry).
-                try:
-                    from rebrew.verify.cache import patch_verify_cache_entries
-
-                    patch_verify_cache_entries(
-                        cfg,
-                        [
-                            {
-                                "va": int(stub.va, 16),
-                                "status": verdict,
-                                "match_count": stub.size or 0,
-                                "total": stub.size or 0,
-                                "delta": 0,
-                                "inputs": measured_inputs,
-                                "size": stub.size,
-                            }
-                        ],
-                    )
-                except Exception:  # cache patch is best-effort
-                    log.warning(
-                        "Verify-cache patch failed for %s (status may be stale)",
-                        stub.symbol,
-                        exc_info=True,
-                    )
+                _patch_verify_cache_best_effort(cfg, stub, verdict, measured_inputs)
             solved_entries.append(
                 SolutionEntry(
                     symbol=stub.symbol,

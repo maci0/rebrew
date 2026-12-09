@@ -20,7 +20,7 @@ from __future__ import annotations
 import logging
 lazy import functools
 lazy from pathlib import Path
-lazy from typing import Literal
+lazy from typing import Any, Literal
 
 import typer
 
@@ -202,6 +202,7 @@ def execute_search(
     dry_run = option_default(dry_run, False)
     json_output = option_default(json_output, False)
     ga_history = option_default(ga_history, False)
+    watch_kwargs = dict(locals()) if watch else None
 
     if all_targets and target is not None:
         error_exit(
@@ -495,60 +496,16 @@ def execute_search(
             # Re-run the single-function path without nesting --watch. Forward
             # every param: direct main() re-entry gets a truthy OptionInfo per
             # omission (docs/DEVELOPMENT.md).
-            execute_search(
-                seed_c=seed_c,
-                cl=cl,
-                inc=inc,
-                cflags=cflags,
-                symbol=symbol,
-                target_va=target_va,
-                target_size=target_size,
-                out_dir=out_dir,
-                compare_obj=compare_obj,
-                lib=lib,
-                link=link,
-                ldflags=ldflags,
-                flag_sweep_only=flag_sweep_only,
-                tier=tier,
-                flag_sweep_toolchains=flag_sweep_toolchains,
-                sweep_toolchains=sweep_toolchains,
-                sweep_exclude_toolchains=sweep_exclude_toolchains,
-                flag_sweep_then_ga=flag_sweep_then_ga,
-                skip_recent_hours=skip_recent_hours,
-                seed_solutions=seed_solutions,
-                llm_seed=llm_seed,
-                kuna_seed=kuna_seed,
-                resume=resume,
-                ignore_lint=ignore_lint,
-                seed=seed,
-                extra_seed=extra_seed,
-                no_seed=no_seed,
-                mutation_focus=mutation_focus,
-                generations=generations,
-                pop_size=pop_size,
-                jobs=jobs,
-                all_mode=False,
-                all_targets=False,  # never nest multi-target batch in watch mode
-                near_miss=near_miss,
-                improve=improve,
-                size_mismatch=size_mismatch,
-                threshold=threshold,
-                flag_sweep=flag_sweep,
-                fix_cflags=fix_cflags,
-                max_stubs=max_stubs,
-                min_size=min_size,
-                max_size=max_size,
-                filter_str=filter_str,
-                dry_run=dry_run,
-                timeout_min=timeout_min,
-                ga_history=False,
-                seed_from_solved=seed_from_solved,
-                collect_pairs=collect_pairs,
-                watch=False,
-                json_output=json_output,
-                target=target,
-                count_only=count_only,
-            )
+            assert watch_kwargs is not None
+            retest_kwargs: dict[str, Any] = {
+                **watch_kwargs,
+                "jobs": jobs,
+                "all_mode": False,
+                "all_targets": False,  # never nest multi-target batch in watch mode
+                "ga_history": False,
+                "watch": False,
+            }
+            execute_search(**retest_kwargs)
 
         watch_files([seed_path], _retest)
         return

@@ -1,5 +1,7 @@
 """Compare physical NE bytes independently of relocation and content inventories."""
 
+from __future__ import annotations
+
 lazy from pathlib import Path
 lazy from typing import Any
 

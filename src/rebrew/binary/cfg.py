@@ -23,6 +23,8 @@ Usage:
     rebrew cfg detect-crt apply [--dry-run]
 """
 
+from __future__ import annotations
+
 lazy import contextlib
 lazy import filecmp
 lazy import json

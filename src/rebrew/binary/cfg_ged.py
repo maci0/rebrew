@@ -216,7 +216,7 @@ def build_cfg_view(
     )
     total = len(blocks)
     kept = blocks[:MAX_CFG_BLOCKS_PER_FUNCTION]
-    kept_idx = set(range(len(kept)))
+    n_kept = len(kept)
     return {
         "blocks": [
             {
@@ -236,12 +236,12 @@ def build_cfg_view(
                 "kind": kind,
             }
             for a, b, kind in edges
-            if a in kept_idx and b in kept_idx
+            if a < n_kept and b < n_kept
         ],
-        "block_count": len(kept),
+        "block_count": n_kept,
         "block_total": total,
         "block_cap": MAX_CFG_BLOCKS_PER_FUNCTION,
-        "truncated": total > len(kept),
+        "truncated": total > n_kept,
         "note": None if kept else "no decodable instructions",
     }
 
@@ -806,6 +806,32 @@ def _jump_target_off(insn: Any, base_va: int) -> int | None:
     return None
 
 
+def _block_hists(blocks: list[tuple[int, int, list[str]]]) -> list[tuple[dict[str, int], float]]:
+    out: list[tuple[dict[str, int], float]] = []
+    for _, _, mnems in blocks:
+        h: dict[str, int] = {}
+        for m in mnems:
+            h[m] = h.get(m, 0) + 1
+        out.append((h, math.sqrt(sum(v * v for v in h.values()))))
+    return out
+
+
+def _collect_vocab_coords(
+    blocks: list[tuple[int, int, list[str]]], vocab: dict[str, int]
+) -> tuple[list[int], list[int]]:
+    rows: list[int] = []
+    cols: list[int] = []
+    for row_i, (_, _, mnems) in enumerate(blocks):
+        for m in mnems:
+            col = vocab.get(m)
+            if col is None:
+                col = len(vocab)
+                vocab[m] = col
+            rows.append(row_i)
+            cols.append(col)
+    return rows, cols
+
+
 def cfg_similarity(
     target_code: bytes,
     candidate_code: bytes,
@@ -844,18 +870,8 @@ def cfg_similarity(
     # Small CFGs (common in near-match diagnostics): pure-Python dict cosine
     # avoids 5+ NumPy array allocations and BLAS dispatch overhead per call.
     if n_t <= 16 and n_c <= 16:
-        t_hists: list[tuple[dict[str, int], float]] = []
-        for _, _, mnems in tb:
-            h: dict[str, int] = {}
-            for m in mnems:
-                h[m] = h.get(m, 0) + 1
-            t_hists.append((h, math.sqrt(sum(v * v for v in h.values()))))
-        c_hists: list[tuple[dict[str, int], float]] = []
-        for _, _, mnems in cb:
-            h = {}
-            for m in mnems:
-                h[m] = h.get(m, 0) + 1
-            c_hists.append((h, math.sqrt(sum(v * v for v in h.values()))))
+        t_hists = _block_hists(tb)
+        c_hists = _block_hists(cb)
         used_c = [False] * n_c
         for ti in sorted(range(n_t), key=lambda i: -sizes_t[i]):
             th, tn = t_hists[ti]
@@ -869,17 +885,8 @@ def cfg_similarity(
                 ch, cn = c_hists[ci]
                 if not cn:
                     continue
-                dot = 0
-                if len(th) <= len(ch):
-                    for k, v in th.items():
-                        cv = ch.get(k)
-                        if cv:
-                            dot += v * cv
-                else:
-                    for k, v in ch.items():
-                        tv = th.get(k)
-                        if tv:
-                            dot += v * tv
+                small, large = (th, ch) if len(th) <= len(ch) else (ch, th)
+                dot = sum(v * lv for k, v in small.items() if (lv := large.get(k)))
                 if dot:
                     sc = min(dot / (tn * cn), 1.0)
                     # Snap a cosine a few ulp below 1.0 (identical
@@ -903,31 +910,8 @@ def cfg_similarity(
         import numpy as np
 
         vocab: dict[str, int] = {}
-        t_flat: list[int] = []
-        c_flat: list[int] = []
-        # First assign vocab IDs and collect (row, col) pairs in Python lists so
-        # numpy builds the histogram matrices in two C-level bincount calls instead
-        # of millions of Python->numpy scalar index updates.
-        t_rows: list[int] = []
-        t_cols: list[int] = []
-        for row_i, (_, _, mnems) in enumerate(tb):
-            for m in mnems:
-                col = vocab.get(m)
-                if col is None:
-                    col = len(vocab)
-                    vocab[m] = col
-                t_rows.append(row_i)
-                t_cols.append(col)
-        c_rows: list[int] = []
-        c_cols: list[int] = []
-        for row_i, (_, _, mnems) in enumerate(cb):
-            for m in mnems:
-                col = vocab.get(m)
-                if col is None:
-                    col = len(vocab)
-                    vocab[m] = col
-                c_rows.append(row_i)
-                c_cols.append(col)
+        t_rows, t_cols = _collect_vocab_coords(tb, vocab)
+        c_rows, c_cols = _collect_vocab_coords(cb, vocab)
         dim = len(vocab)
         if dim == 0:
             sim_mat = np.zeros((n_t, n_c), dtype=np.float64)
@@ -950,11 +934,13 @@ def cfg_similarity(
             # Same few-ulp snap to 1.0 as the scalar lane.
             sim_mat[sim_mat > 1.0 - _COSINE_ONE_EPS] = 1.0
 
-        # 1D contiguous mask avoids strided sim_mat[:, best_c] = 0.0 column writes.
+        # 1D contiguous mask + reusable row buffer avoids strided column writes
+        # and per-iteration temporary allocations.
         avail = np.ones(n_c, dtype=np.float64)
+        row = np.empty(n_c, dtype=np.float64)
         # Order target blocks by size (largest first) for a stable greedy.
         for ti in sorted(range(n_t), key=lambda i: -sizes_t[i]):
-            row = sim_mat[ti] * avail
+            np.multiply(sim_mat[ti], avail, out=row)
             best_c = int(row.argmax())
             best_score = float(row[best_c])
             if best_score > 0.0:

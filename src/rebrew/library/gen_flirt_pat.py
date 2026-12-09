@@ -11,6 +11,8 @@ needed.  MIPS relocations mask the whole 4-byte instruction word (the fixup
 target field shares the word with the opcode).
 """
 
+from __future__ import annotations
+
 import logging
 from typing import NamedTuple
 lazy import bisect

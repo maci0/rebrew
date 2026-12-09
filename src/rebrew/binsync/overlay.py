@@ -833,22 +833,12 @@ def overlay_state(
                 else:
                     skipped += 1
 
-    applied_structs = 0
-    structs = load_binsync_structs(state_dir) if "types" in fields else {}
-    if structs:
-        applied_structs = import_type_definitions(cfg, structs, dry_run=dry_run, proposed=proposed)
-
-    applied_enums = 0
-    enums = load_binsync_enums(state_dir) if "types" in fields else {}
-    if enums:
-        applied_enums = import_type_definitions(cfg, enums, dry_run=dry_run, proposed=proposed)
-
-    applied_typedefs = 0
-    typedefs = load_binsync_typedefs(state_dir) if "types" in fields else {}
-    if typedefs:
-        applied_typedefs = import_type_definitions(
-            cfg, typedefs, dry_run=dry_run, proposed=proposed
-        )
+    applied_structs, applied_enums, applied_typedefs = (
+        import_type_definitions(cfg, defs, dry_run=dry_run, proposed=proposed)
+        if "types" in fields and (defs := loader(state_dir))
+        else 0
+        for loader in (load_binsync_structs, load_binsync_enums, load_binsync_typedefs)
+    )
 
     return {
         "state_dir": str(state_dir),

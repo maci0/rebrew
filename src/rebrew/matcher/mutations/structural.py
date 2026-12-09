@@ -118,27 +118,31 @@ def mut_while_to_goto_loop(s: str, rng: random.Random) -> str | None:
 # --- Stack frame manipulation ---
 
 
+def _inject_dummy_decl(
+    s: str, rng: random.Random, query: Any, prefix: bytes, sizes: tuple[int, ...] = ()
+) -> str | None:
+    b_source = encode_source(s)
+    caps = pick_match(b_source, query, rng)
+    if caps is None:
+        return None
+    name = prefix + str(rng.randint(0, 99)).encode("ascii")
+    if name in b_source:
+        return None
+    insert_pos = caps["body"].start_byte + 1
+    if sizes:
+        decl = b"\n    char " + name + f"[{rng.choice(sizes)}];".encode("ascii")
+    else:
+        decl = b"\n    int " + name + b";"
+    return decode_source(b_source[:insert_pos] + decl + b_source[insert_pos:])
+
+
 def mut_inject_dummy_var(s: str, rng: random.Random) -> str | None:
     """Inject an unused local variable to change stack frame allocation.
 
     Adding locals can switch MSVC6 between push ecx (small frame)
     and sub esp, N (larger frame).
     """
-    b_source = encode_source(s)
-    caps = pick_match(b_source, QUERY_INJECT_DUMMY_VAR, rng)
-    if caps is None:
-        return None
-    body_node = caps["body"]
-
-    dummy_id = rng.randint(0, 99)
-    dummy_name = f"_dummy_{dummy_id}".encode()
-    if dummy_name in b_source:
-        return None
-
-    insert_pos = body_node.start_byte + 1
-    decl = b"\n    int " + dummy_name + b";"
-    result = b_source[:insert_pos] + decl + b_source[insert_pos:]
-    return decode_source(result)
+    return _inject_dummy_decl(s, rng, QUERY_INJECT_DUMMY_VAR, b"_dummy_")
 
 
 def mut_inject_dummy_array(s: str, rng: random.Random) -> str | None:
@@ -146,22 +150,7 @@ def mut_inject_dummy_array(s: str, rng: random.Random) -> str | None:
 
     MSVC6 changes stack allocation strategy at certain byte boundaries.
     """
-    b_source = encode_source(s)
-    caps = pick_match(b_source, QUERY_INJECT_DUMMY_ARRAY, rng)
-    if caps is None:
-        return None
-    body_node = caps["body"]
-
-    pad_id = rng.randint(0, 99)
-    pad_name = f"_pad_{pad_id}".encode("ascii")
-    if pad_name in b_source:
-        return None
-
-    size = rng.choice([4, 8, 12, 16])
-    insert_pos = body_node.start_byte + 1
-    decl = f"\n    char {pad_name.decode('ascii')}[{size}];".encode("ascii")
-    result = b_source[:insert_pos] + decl + b_source[insert_pos:]
-    return decode_source(result)
+    return _inject_dummy_decl(s, rng, QUERY_INJECT_DUMMY_ARRAY, b"_pad_", (4, 8, 12, 16))
 
 
 def mut_scope_variable(s: str, rng: random.Random) -> str | None:
@@ -643,6 +632,28 @@ def mut_switch_to_if_chain(s: str, rng: random.Random) -> str | None:
     return decode_source(result)
 
 
+def _partition_switch_cases(
+    body_node: ts.Node,
+) -> tuple[list[ts.Node], ts.Node | None, ts.Node | None, int]:
+    """Partition switch body into ``(case_nodes, default_node, before_default, default_idx)``."""
+    case_nodes: list[ts.Node] = []
+    default_node: ts.Node | None = None
+    before_default: ts.Node | None = None
+    default_idx = -1
+    case_idx = 0
+    for child in body_node.children:
+        if child.type != "case_statement":
+            continue
+        if child.children and child.children[0].type == "default":
+            default_node = child
+            before_default = case_nodes[-1] if case_nodes else None
+            default_idx = case_idx
+        else:
+            case_nodes.append(child)
+        case_idx += 1
+    return case_nodes, default_node, before_default, default_idx
+
+
 def mut_split_switch(s: str, rng: random.Random) -> str | None:
     """Split a switch into two nested switches guarded by a range check.
 
@@ -663,19 +674,7 @@ def mut_split_switch(s: str, rng: random.Random) -> str | None:
     b_source, stmt_node, cond_node, body_node, cond_text = picked
     switch_head = b"switch " + b_source[cond_node.start_byte : cond_node.end_byte]
 
-    case_nodes: list[ts.Node] = []
-    default_node: ts.Node | None = None
-    before_default: ts.Node | None = None
-    for child in body_node.children:
-        if child.type != "case_statement":
-            continue
-        is_default = child.children and child.children[0].type == "default"
-        if is_default:
-            default_node = child
-            before_default = case_nodes[-1] if case_nodes else None
-        else:
-            case_nodes.append(child)
-
+    case_nodes, default_node, before_default, _ = _partition_switch_cases(body_node)
     # Need at least 3 cases to make splitting worthwhile
     if len(case_nodes) < 3:
         return None
@@ -739,35 +738,26 @@ def mut_move_switch_default(s: str, rng: random.Random) -> str | None:
         return None
 
     body_node = caps["body"][0]
-
-    default_node: ts.Node | None = None
-    case_nodes: list[ts.Node] = []
-    for child in body_node.children:
-        if child.type != "case_statement":
-            continue
-        is_default = child.children and child.children[0].type == "default"
-        if is_default:
-            default_node = child
-        else:
-            case_nodes.append(child)
-
+    case_nodes, default_node, _, default_idx = _partition_switch_cases(body_node)
     if default_node is None or not case_nodes:
         return None
 
     # Move default to top if currently at bottom, bottom if at top/middle
-    all_cases = [c for c in body_node.children if c.type == "case_statement"]
-    default_idx = all_cases.index(default_node)
     new_order = case_nodes + [default_node] if default_idx == 0 else [default_node] + case_nodes
 
     open_brace = b_source[body_node.start_byte : body_node.start_byte + 1]
     close_brace = b_source[body_node.end_byte - 1 : body_node.end_byte]
     indent = b"\n    "
-    new_body = open_brace + indent
-    new_body += indent.join(b_source[c.start_byte : c.end_byte] for c in new_order)
-    new_body += b"\n" + close_brace
-
-    result = b_source[: body_node.start_byte] + new_body + b_source[body_node.end_byte :]
-    return decode_source(result)
+    new_body = (
+        open_brace
+        + indent
+        + indent.join(b_source[c.start_byte : c.end_byte] for c in new_order)
+        + b"\n"
+        + close_brace
+    )
+    return decode_source(
+        b_source[: body_node.start_byte] + new_body + b_source[body_node.end_byte :]
+    )
 
 
 # --- Control flow & switch edge cases ---

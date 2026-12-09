@@ -10,6 +10,8 @@ returns ``(mutated_source, mutation_name)`` instead of just str.  Returns origin
 source unchanged if all attempts fail, paired with ``"none"`` when tracking.
 """
 
+from __future__ import annotations
+
 import logging
 import threading
 from functools import lru_cache

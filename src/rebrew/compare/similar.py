@@ -230,6 +230,17 @@ def _positive_finite_size(value: Any) -> bool:
     return value > 0
 
 
+def _size_or_zero(value: Any) -> int:
+    # Negative or fractional sizes read as unknown (size term off): a negative
+    # would score outside 0-100, and truncating 99.9 to 99 invents agreement.
+    # _positive_finite_size rejects inf/nan and bool.
+    if not _positive_finite_size(value):
+        return 0
+    if isinstance(value, float) and not value.is_integer():
+        return 0
+    return max(0, int(value))
+
+
 def _weighted_score(
     sig_a: dict[str, Any],
     sig_b: dict[str, Any],
@@ -237,16 +248,6 @@ def _weighted_score(
     size_a: int | None = None,
     size_b: int | None = None,
 ) -> float:
-    # Negative or fractional sizes read as unknown (size term off): a negative
-    # would score outside 0-100, and truncating 99.9 to 99 invents agreement.
-    # _positive_finite_size rejects inf/nan and bool.
-    def _size_or_zero(value: Any) -> int:
-        if not _positive_finite_size(value):
-            return 0
-        if isinstance(value, float) and not value.is_integer():
-            return 0
-        return max(0, int(value))
-
     size_a = _size_or_zero(sig_a.get("size") if size_a is None else size_a)
     size_b = _size_or_zero(sig_b.get("size") if size_b is None else size_b)
     # Callers pass _unscale_cosine output (0-1, finite); clamp anyway so a

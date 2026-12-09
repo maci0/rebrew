@@ -5,6 +5,8 @@ candidate function bytes, and diff_functions() for instruction-level diffs.
 Uses capstone for x86 disassembly and numpy for vectorized byte comparison.
 """
 
+from __future__ import annotations
+
 import threading
 from collections import OrderedDict
 from fractions import Fraction

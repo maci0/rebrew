@@ -614,24 +614,23 @@ def build_name_to_va(
                         ambiguous_names.add(name)
                     else:
                         name_to_va[name] = ann_va
-        ambiguous_keys = {
-            spelling
-            for name in ambiguous_names
-            for spelling in {
-                name,
-                c_name_from_symbol(name),
-                name.lstrip("_"),
-                c_name_from_symbol(name).lstrip("_"),
-            }
-            if spelling
-        }
-        for name in set(name_to_va) | ambiguous_keys:
-            if {
-                name,
-                c_name_from_symbol(name),
-                name.lstrip("_"),
-                c_name_from_symbol(name).lstrip("_"),
-            } & ambiguous_keys:
+        if ambiguous_names:
+            ambiguous_keys: set[str] = set()
+            for name in ambiguous_names:
+                c_name = c_name_from_symbol(name)
+                for spelling in (name, c_name, name.lstrip("_"), c_name.lstrip("_")):
+                    if spelling:
+                        ambiguous_keys.add(spelling)
+            for name in tuple(name_to_va):
+                c_name = c_name_from_symbol(name)
+                if (
+                    name in ambiguous_keys
+                    or c_name in ambiguous_keys
+                    or name.lstrip("_") in ambiguous_keys
+                    or c_name.lstrip("_") in ambiguous_keys
+                ):
+                    name_to_va[name] = AMBIGUOUS_VA
+            for name in ambiguous_keys:
                 name_to_va[name] = AMBIGUOUS_VA
         # Only explicit, binary-bound full-object reviews establish library names.
         from rebrew.metadata.native_identity import validate_native_identity
@@ -640,7 +639,7 @@ def build_name_to_va(
         native_binary_hash: str | None = None
         for (owner, va), entry in functions.items():
             if (
-                preset_module_key(owner) != preset_module_key(active_module)
+                preset_module_key(owner) != active_module_key
                 or entry.get("kind") != "LIBRARY"
                 or not entry.get("native_identity")
             ):
