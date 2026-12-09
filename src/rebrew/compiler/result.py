@@ -277,6 +277,9 @@ UNCLASSIFIED_DIFF = "NEAR_MATCHING/STUB"
 _STUB_BODY_MAX_BYTES = 8
 _STUB_TARGET_MIN_BYTES = 12
 
+#: The last place, in percent, that ``floored_match_percent`` keeps (six decimals).
+_FLOORED_PERCENT_STEP = 1e-6
+
 
 def _result_unavailable(error: RebrewError | None) -> bool:
     """True when *error* came from a remote/unoffered compiler that gave no verdict."""
@@ -306,15 +309,17 @@ def matched_byte_count(
         return compared_len
     if isinstance(match_percent, int) and match_percent <= 0:
         return 0
-    # ``match_percent`` came from ``count / total * 100`` in float, so the
-    # exact product can land a hair below the integer it encodes (1/3 of 3
-    # reconstructs as 0.999...). Nudge by a relative epsilon capped below
-    # half a byte so only that representation error is absorbed: uncapped,
-    # at >= 1e12 compared bytes the relative term alone exceeds one byte
-    # and floors a just-below-100% share up to a phantom full-length
-    # match. A true fraction (94.5% of 10) still floors.
+    # ``match_percent`` came from ``count / total * 100`` in float, or from
+    # ``floored_match_percent``, which sits up to one six-decimal step below
+    # it, so the product can land below the integer it encodes (1/3 of 3
+    # reconstructs as 0.99999999). Nudge by that step in bytes plus a
+    # relative epsilon, capped below half a byte so only that error is
+    # absorbed: uncapped, at >= 1e12 compared bytes the relative term alone
+    # exceeds one byte and floors a just-below-100% share up to a phantom
+    # full-length match. A true fraction (94.5% of 10) still floors.
     exact = match_percent / 100.0 * compared_len
-    exact += min(0.25, max(1e-9, abs(exact) * 1e-12))
+    step = compared_len * _FLOORED_PERCENT_STEP / 100.0
+    exact += min(0.25, step + max(1e-9, abs(exact) * 1e-12))
     return max(0, min(compared_len, math.floor(exact)))
 
 

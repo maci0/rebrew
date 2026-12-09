@@ -66,6 +66,7 @@
 - **Fixed:** the PostgreSQL metadata schema check, the v4 path-CHECK upgrade, the missing revision and schema_version CHECKs and the index rebuild are tested without a server again: `tests/test_metadata_pgsql.py` `TestPgsqlSchemaCatalog` runs them against a fake catalog that deparses CHECKs unlike their source text. Since 6.119.0 only the server tests covered them, and they skip without `REBREW_TEST_PGSQL_DSN`, which no CI job sets. (D-engines15-306)
 - **Fixed:** `rebrew data layout fix-ownership` sizes an unowned global to its recorded SIZE. A 16-byte `char` row holding `"hi"` was emitted as `char g_name[3]` (its first NUL), so every later global of the unit moved; a recorded SIZE that overlaps the next symbol leaves the global unemitted. (D-engines10-1808)
 - **Fixed:** `rebrew.data.ownership.resolve_backing_owners` walks a backing chain with its own stack. A chain deeper than the interpreter recursion limit (about 1000 aliases) raised `RecursionError`. (D-engines15-332)
+- **Fixed:** `rebrew.compiler.result.matched_byte_count` recovers the byte count from a `floored_match_percent` value when a result carries no `match_count`. The six-decimal floor sits up to one step below the share and the reconstruction floored again, so 1 of 3 read 0 bytes, 2 of 3 read 1 and 999 of 1001 read 998. (D-engines15-326)
 
 ## [6.142.0] - 2026-12-09
 

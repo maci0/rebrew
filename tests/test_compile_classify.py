@@ -45,6 +45,15 @@ class TestMatchedByteCount:
             pct = (count / total) * 100
             assert matched_byte_count(pct, matched=False, compared_len=total, total=total) == count
 
+    def test_floored_percent_round_trip_recovers_exact_count(self) -> None:
+        # floored_match_percent sits up to one six-decimal step below the
+        # share; flooring the product again lost a byte (1/3 read 0).
+        from rebrew.compiler.result import floored_match_percent
+
+        for count, total in [(1, 3), (2, 3), (999, 1001)]:
+            pct = floored_match_percent(count, total)
+            assert matched_byte_count(pct, matched=False, compared_len=total, total=total) == count
+
     def test_explicit_match_count_wins_over_percent(self) -> None:
         # A 1-decimal rounded percent of a 1500B body round-trips off-by-one;
         # the integer from classify must win.
