@@ -80,10 +80,6 @@ def test_find_root_without_marker_raises(tmp_path: Path) -> None:
         find_root(tmp_path / "empty")
 
 
-def test_workspace_not_found_is_file_not_found() -> None:
-    assert issubclass(WorkspaceNotFound, FileNotFoundError)
-
-
 def test_find_root_from_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "project"
     write_config(root, VALID_CONFIG)

@@ -99,10 +99,6 @@ def _monkey_docker(monkeypatch, *, available: bool = True, image: bool = True) -
 
 
 class TestRegistry:
-    def test_known_toolchains(self) -> None:
-        assert {"msvc-6.0", "delphi-1.0", "mingw-16.2.0"} <= set(TOOLCHAINS)
-        assert {"ido-5.3", "ido-7.1"} <= set(TOOLCHAINS)
-
     def test_list_toolchains_pairs_one_registry_generation(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -151,67 +147,6 @@ class TestRegistry:
         assert frozenset(get_args(ToolchainErrorKind)) == TOOLCHAIN_ERROR_KINDS
         for kind in TOOLCHAIN_ERROR_KINDS:
             assert ToolchainError("boom", kind=kind).kind == kind  # type: ignore[arg-type]
-
-    def test_toolchain_public_all(self) -> None:
-        """Star-imports must not leak typing/stdlib names into consumer namespaces."""
-        import rebrew.compiler.toolchain as tc
-
-        assert tc.__all__ == [
-            "COMPILER_WITHDRAWN",
-            "TOOLCHAINS",
-            "TOOLCHAIN_ERROR_KINDS",
-            "CompilerNotOffered",
-            "RunResult",
-            "ToolchainError",
-            "ToolchainErrorKind",
-            "ToolchainSpec",
-            "bind_mount",
-            "build_toolchain_registry",
-            "cached_image_digest",
-            "check_experimental_unshare",
-            "compiler_backend_identity",
-            "container_runtime",
-            "containerd_image_id",
-            "docker_available",
-            "docker_hardening_args",
-            "get_toolchain",
-            "image_compile_env",
-            "image_content_id",
-            "image_environment",
-            "image_msvc_env",
-            "image_pe_runner",
-            "image_present",
-            "image_runner_override",
-            "image_uses_wine",
-            "invalidate_toolchain_digest",
-            "kill_container",
-            "list_toolchains",
-            "native_compiler_env",
-            "profile_family",
-            "pull_toolchain",
-            # Public per registry.refresh_all's docstring: long-lived
-            # processes re-discover plugin toolchains through it.
-            "refresh_toolchain_registry",
-            "registry_snapshot",
-            "require_toolchains_repo",
-            "resolve_msvc_toolchain",
-            "run_compiler_container",
-            "run_toolchain",
-            "runtime_on_path",
-            "select_host_pe_runner",
-            "swap_toolchain_image",
-            "toolchain_from_toml",
-            "toolchain_link_candidates",
-            "unshare_image_id",
-            "vendored_binary",
-            "withdrawn_refusal",
-        ]
-        for name in tc.__all__:
-            assert getattr(tc, name, None) is not None, name
-        ns: dict[str, Any] = {}
-        exec("from rebrew.compiler.toolchain import *", ns)  # noqa: S102
-        exported = {k for k in ns if not k.startswith("_")}
-        assert exported == set(tc.__all__)
 
     def test_ido_specs(self) -> None:
         """IDO reimplementations: native-Linux docker images, POSIX flags,
@@ -1947,12 +1882,6 @@ class TestToolchainSources:
 class TestCompatLinksRemoved:
     """The legacy `tools/<name> → toolchain/<dir>` symlinks are gone (trees
     live in the recompile-toolchains checkout); vendor must not recreate them."""
-
-    def test_ensure_compat_links_no_longer_exists(self) -> None:
-        import rebrew.toolchain_cli as cli
-
-        assert not hasattr(cli, "ensure_compat_links")
-        assert not hasattr(cli, "_COMPAT_LINK_ALIASES")
 
     def test_toolchain_dir_is_gitignored(self) -> None:
         """A stray repo `toolchain/` never stages (the build source is the

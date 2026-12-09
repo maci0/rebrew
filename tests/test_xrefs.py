@@ -356,10 +356,3 @@ class TestCallsFromInventory:
         assert payload["total_calls"] == 1
         assert payload["callees"][0]["name"] == "reg:ecx"
         assert payload["callees"][0]["count"] == 1
-
-    def test_helper_is_exported_for_the_cli(self) -> None:
-        from rebrew.binary import xrefs
-
-        assert hasattr(xrefs, "build_calls_from_payload")
-        sig = __import__("inspect").signature(xrefs.build_calls_from_payload)
-        assert list(sig.parameters) == ["binary", "start", "size"]

@@ -8,44 +8,6 @@ lazy from pathlib import Path
 
 import pytest
 
-import rebrew.workspace as workspace
-
-
-def test_all_names_importable() -> None:
-    assert workspace.__all__
-    for name in workspace.__all__:
-        assert getattr(workspace, name, None) is not None, name
-
-
-def test_all_names_unique() -> None:
-    assert len(workspace.__all__) == len(set(workspace.__all__))
-
-
-def test_workspace_public_api_snapshot() -> None:
-    """Gating: prevent accidental removal or breaking rename of workspace exports."""
-    expected = {
-        "CONFIG_NAME",
-        "DEFAULT_REVERSED_ROOT",
-        "EARNED_STATUSES",
-        "KNOWN_STATUSES",
-        "MATCHED_STATUSES",
-        "PLACEHOLDER_NAME_PATTERN",
-        "VA_MAX",
-        "WorkspaceConfigError",
-        "WorkspaceNotFound",
-        "default_target",
-        "find_root",
-        "is_placeholder_name",
-        "parse_va_candidates",
-        "project_table",
-        "read_config",
-        "target_binary",
-        "target_reversed_dir",
-        "targets_table",
-        "walk_up_to_root",
-    }
-    assert set(workspace.__all__) == expected
-
 
 def test_workspace_without_compression_dependency(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

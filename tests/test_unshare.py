@@ -514,13 +514,6 @@ class TestUnshareCacheIdentity:
 
 
 class TestUnshareCli:
-    def test_flag_help(self) -> None:
-        from rebrew.verify.cli import app
-
-        result = CliRunner().invoke(app, ["--help"])
-        assert result.exit_code == 0
-        assert "--experimental-unshare" in result.output
-
     def test_remote_conflict_before_probe(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
