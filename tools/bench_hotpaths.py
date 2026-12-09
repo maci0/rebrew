@@ -2321,6 +2321,7 @@ def validate_compare_baseline(
             )
     for name, row_tuple in rows.items():
         saved_row = saved.get(name)
+        _child_samples: Any = None
         if isinstance(saved_row, dict):
             _check_workload_labels(name, saved_row)
             # A baseline whose samples already carried child CPU summed
@@ -2331,7 +2332,6 @@ def validate_compare_baseline(
             # off the deciding figure on both sides. Reports predating
             # the split clock carry no child samples; refuse them whole
             # rather than guess which clock summed them.
-            _child_samples = None
             for _key in ("child_cpu_samples", "child_cpu_samples_seconds"):
                 if _key in saved_row:
                     _child_samples = saved_row[_key]
@@ -2386,6 +2386,12 @@ def validate_compare_baseline(
                     " a median over fewer samples has no spread and cannot"
                     " verdict a change over noise; re-measure the baseline"
                 )
+        if _child_samples is not None and len(_child_samples) != len(cpu_samples):
+            raise ValueError(
+                f"{name}: baseline child_cpu sample count differs from cpu samples"
+                f" ({len(_child_samples)} != {len(cpu_samples)});"
+                " refusing to compare against an unverifiable baseline"
+            )
     return saved
 
 
@@ -2418,191 +2424,39 @@ def main() -> int:
             "run without --bench to verdict the whole table"
         )
     fingerprint = _runner_fingerprint()
-    before = None
+    extract = lambda row: (  # noqa: E731
+        row.get("cpu_seconds"),
+        row.get("cpu_samples"),
+        row.get("wall_seconds"),
+        row.get("wall_samples"),
+    )
+    saved: dict[str, Any] | None = None
     if args.compare:
         try:
             before = json.loads(args.compare.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             parser.error(f"cannot read comparison baseline {args.compare}: {exc}")
-        if not isinstance(before, dict) or (
-            before.get("schema") != 1
-            or before.get("clock") != CLOCK
-            or before.get("benchmark_sha256") != fingerprint
-        ):
-            parser.error("comparison requires the same benchmark workloads and measurement schema")
-        before_mode = before.get("environment", {}).get("build_mode")
-        if before_mode != BUILD_MODE:
-            parser.error(
-                "comparison requires the same build mode "
-                f"({before_mode!r} != {BUILD_MODE!r}); re-measure the baseline "
-                "in the current mode: a report without a build_mode label "
-                "cannot be shown to be the shipped (standard) mode"
+        if isinstance(before, dict):
+            if before.get("schema") != 1:
+                parser.error("comparison requires the same measurement schema (1)")
+            # This report keeps its labels under ``environment`` and its rows
+            # under ``benchmarks``; the shared validator reads both at the top.
+            environment = before.get("environment")
+            before = {
+                **before,
+                **(environment if isinstance(environment, dict) else {}),
+                "workloads": before.get("benchmarks"),
+            }
+        rows = before.get("workloads") if isinstance(before, dict) else None
+        try:
+            saved = validate_compare_baseline(
+                before,
+                fingerprint=fingerprint,
+                workload_names=_BENCHES,
+                rows=timing_rows(rows if isinstance(rows, dict) else {}, extract),
             )
-        requested = args.bench or list(_BENCHES)
-        saved = before.get("benchmarks") or {}
-        missing = [n for n in requested if n not in saved]
-        if missing:
-            parser.error(
-                "comparison baseline is missing workloads: "
-                + ", ".join(sorted(missing))
-                + " (fewer results than cases; refusing to compare a short baseline)"
-            )
-        # The reverse direction: a workload in the saved report that the
-        # current runner no longer has (renamed or dropped) must not pass
-        # silently. ``benchmark_sha256`` already binds the file bytes, so
-        # this is belt-and-braces for a hand-edited or stale baseline whose
-        # scenario set shrank while its fingerprint was kept.
-        dropped = [n for n in saved if n not in _BENCHES]
-        if dropped:
-            parser.error(
-                "comparison baseline lists workloads the current runner dropped: "
-                + ", ".join(sorted(dropped))
-                + " (a dropped or renamed scenario must not pass silently)"
-            )
-        # Same machine/interpreter or no verdict: a baseline timed on
-        # another platform or interpreter differs in the harness itself,
-        # so its speedup reads the machine change as a code change.
-        # Baselines predating the labels are refused whole, as with
-        # build_mode above.
-        before_env = before.get("environment") or {}
-        for field, current in (
-            ("platform", platform.platform()),
-            ("python", sys.version),
-        ):
-            if before_env.get(field) != current:
-                parser.error(
-                    f"comparison baseline {field} differs "
-                    f"({before_env.get(field)!r} != {current!r}); "
-                    "re-measure the baseline on this machine and interpreter"
-                )
-        # ``native_threads`` is forced to 1 by this runner and printed beside
-        # every figure: a baseline claiming another count timed its BLAS
-        # kernels on a different thread budget, so its CPU median is not
-        # comparable (``process_time_ns`` sums every thread). Reports
-        # predating the label carry no field and are refused whole, as
-        # with build_mode above.
-        if before_env.get("native_threads") != 1:
-            parser.error(
-                "comparison requires the same native thread count (1) "
-                f"({before_env.get('native_threads')!r} != 1); re-measure "
-                "the baseline with this runner"
-            )
-        # Same hash randomization or no verdict (see
-        # ``validate_compare_baseline``): iteration order is part of
-        # the timed work. Reports predating the label carry no field
-        # and are refused whole. ``random`` never matches, not even
-        # itself: two randomized runs iterate in different orders.
-        if (
-            before_env.get("hash_randomization") != HASH_RANDOMIZATION
-            or before_env.get("hash_seed") != HASH_SEED
-            or HASH_SEED == "random"
-            or before_env.get("hash_seed") == "random"
-        ):
-            parser.error(
-                "comparison requires the same hash randomization and seed "
-                f"(baseline hash_randomization={before_env.get('hash_randomization')!r}, "
-                f"hash_seed={before_env.get('hash_seed')!r} != {HASH_SEED!r}); "
-                "re-measure the baseline with this "
-                "runner (canonical: PYTHONHASHSEED=0)"
-            )
-        # Same child-CPU accounting or no verdict: a counted baseline
-        # against an uncounted current run compares two clocks (see
-        # ``validate_compare_baseline``). Reports predating the label
-        # carry no field and are refused whole.
-        if before_env.get("child_cpu_counted") != _child_cpu_counted():
-            parser.error(
-                "comparison requires the same child-CPU accounting "
-                f"(baseline child_cpu_counted={before_env.get('child_cpu_counted')!r} "
-                f"!= {_child_cpu_counted()!r}); "
-                "re-measure the baseline with this runner"
-            )
-        if not _child_cpu_counted():
-            # Two self-only reports match above and still cannot
-            # verdict: neither counted child work, so off-process work
-            # reads as a speedup. Plain runs still report, labelled.
-            parser.error(
-                "comparison refused: child CPU is not counted on this host "
-                "(child_cpu_counted=False); a self-only clock cannot verdict "
-                "work handed to subprocesses — off-process work would read "
-                "as a speedup. Re-measure on a host with RUSAGE_CHILDREN."
-            )
-        # The stored samples must recompute the stored median: the
-        # speedup divides by ``cpu_seconds`` alone, so a baseline whose
-        # samples disagree (hand-edited, truncated, or from a runner
-        # that dropped later samples) would verdict on a figure no
-        # sample supports. ``measure`` retains every sample; refuse a
-        # baseline that does not. The same loop refuses a report
-        # predating the split clock (no ``child_cpu_samples``: its CPU
-        # samples summed reaped children by reap time) and one whose
-        # samples carried off-process work the self figure cannot see.
-        for name, old in saved.items():
-            _child = old.get("child_cpu_samples")
-            if not isinstance(_child, list) or any(
-                not isinstance(s, int | float) or isinstance(s, bool) or s < 0 for s in _child
-            ):
-                parser.error(
-                    f"{name}: baseline carries no usable child_cpu_samples;"
-                    " refusing to compare a report predating the split clock"
-                )
-            if any(s > 0 for s in _child):
-                parser.error(
-                    f"{name}: baseline samples carry reaped-child CPU ({_child!r});"
-                    " refusing to verdict off-process work on the self-CPU figure"
-                )
-            median = old.get("cpu_seconds")
-            if (
-                not isinstance(median, int | float)
-                or isinstance(median, bool)
-                or not math.isfinite(median)
-                or median <= 0
-            ):
-                parser.error(f"{name}: baseline CPU median is not positive ({median!r})")
-            samples = old.get("cpu_samples")
-            if not _samples_recompute_median(median, samples):
-                parser.error(
-                    f"{name}: baseline CPU samples do not recompute its median "
-                    f"({median!r}); refusing to compare against an unverifiable baseline"
-                )
-            if len(samples) < MIN_COMPARE_SAMPLES:
-                parser.error(
-                    f"{name}: baseline CPU carries too few samples "
-                    f"({len(samples)} < {MIN_COMPARE_SAMPLES}); re-measure the baseline"
-                )
-            # Wall time is printed beside every speedup as the labeled
-            # second clock, so it owes the same recomputation: a baseline
-            # whose wall samples disagree with its wall median (or carry
-            # none) would print a wall verdict no sample supports while
-            # its CPU speedup still passes.
-            wall_median = old.get("wall_seconds")
-            if (
-                not isinstance(wall_median, int | float)
-                or isinstance(wall_median, bool)
-                or not math.isfinite(wall_median)
-                or wall_median <= 0
-            ):
-                parser.error(f"{name}: baseline wall median is not positive ({wall_median!r})")
-            wall_samples = old.get("wall_samples")
-            if not _samples_recompute_median(wall_median, wall_samples):
-                parser.error(
-                    f"{name}: baseline wall samples do not recompute its median "
-                    f"({wall_median!r}); refusing to compare against an unverifiable baseline"
-                )
-            if len(wall_samples) < MIN_COMPARE_SAMPLES:
-                parser.error(
-                    f"{name}: baseline wall carries too few samples "
-                    f"({len(wall_samples)} < {MIN_COMPARE_SAMPLES}); re-measure the baseline"
-                )
-            if len(samples) != len(wall_samples) or not _cpu_wall_paired(samples, wall_samples):
-                parser.error(
-                    f"{name}: baseline CPU/wall sample counts differ or wall < cpu "
-                    f"({len(samples)} != {len(wall_samples)})"
-                )
-            if len(_child) != len(samples):
-                parser.error(
-                    f"{name}: baseline child_cpu sample count differs from cpu samples"
-                    f" ({len(_child)} != {len(samples)});"
-                    " refusing to compare against an unverifiable baseline"
-                )
+        except ValueError as exc:
+            parser.error(str(exc))
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=_REPO_ROOT, capture_output=True, text=True, check=True
     ).stdout.strip()
@@ -2633,137 +2487,26 @@ def main() -> int:
     ).stdout.splitlines()
     for relpath in sorted(untracked):
         diff += relpath.encode() + b"\0" + (_REPO_ROOT / relpath).read_bytes() + b"\0"
-    results: dict[str, Any] = {}
-    for name in args.bench or list(_BENCHES):
-        row = _BENCHES[name]()
-        cpu = row["cpu_seconds"]
-        if not cpu or not math.isfinite(cpu):
-            # A zero or non-finite median means the workload did no work or
-            # the clock failed; a rate or speedup over it reads infinite.
-            parser.error(f"{name}: non-positive CPU median ({cpu!r}); refusing to report a rate")
-        # The emitted row must pass the same recomputation ``--compare``
-        # demands of a baseline: refusing here keeps a workload whose
-        # samples disagree with its median from printing a speedup now
-        # and poisoning every later baseline saved from this report.
+    results = {name: _BENCHES[name]() for name in args.bench or list(_BENCHES)}
+    validate_current(parser, results, extract=extract)
+    for name, row in results.items():
         ops = row.get("ops")
         if not isinstance(ops, int) or isinstance(ops, bool) or ops <= 0:
             parser.error(f"{name}: operation count is not positive ({ops!r})")
-        output_sha = row.get("output_sha256")
-        if not isinstance(output_sha, str) or not output_sha:
-            parser.error(
-                f"{name}: workload carries no output_sha256; refusing to report"
-                " timing without its pinned-output proof"
-            )
-        if before is not None:
-            saved_output = before["benchmarks"][name].get("output_sha256")
-            if saved_output != output_sha:
-                parser.error(
-                    f"{name}: baseline output_sha256 differs from this run"
-                    f" ({saved_output!r} != {output_sha!r}); refusing to compare"
-                    " timings of different work; re-measure the baseline"
-                )
-        _child_n = row.get("child_cpu_samples")
-        if not isinstance(_child_n, list) or any(
-            not isinstance(s, int | float) or isinstance(s, bool) or s < 0 for s in _child_n
-        ):
-            parser.error(
-                f"{name}: current row carries no usable child_cpu_samples; refusing to report a rate over an unlabelled clock"
-            )
-        if any(s > 0 for s in _child_n):
-            parser.error(
-                f"{name}: current samples carry reaped-child CPU ({_child_n!r}); refusing to verdict off-process work on the self-CPU figure"
-            )
-        _cpu_n = row.get("cpu_samples")
-        _wall_n = row.get("wall_samples")
-        if (
-            isinstance(_cpu_n, list)
-            and isinstance(_wall_n, list)
-            and not _cpu_wall_paired(_cpu_n, _wall_n)
-        ):
-            parser.error(
-                f"{name}: CPU/wall sample counts differ or wall < cpu "
-                f"({len(_cpu_n)} != {len(_wall_n)}); refusing to report a rate"
-            )
-        for clock, samples_key in (
-            ("cpu_seconds", "cpu_samples"),
-            ("wall_seconds", "wall_samples"),
-        ):
-            median = row.get(clock)
-            samples = row.get(samples_key)
-            if not isinstance(samples, list) or not _samples_recompute_median(median, samples):
-                parser.error(
-                    f"{name}: {clock} samples do not recompute its median "
-                    f"({median!r}); refusing to report a rate"
-                )
-            # ``_samples_recompute_median`` already proved ``samples`` a
-            # non-empty list; the explicit check narrows ``Any | None``
-            # for mypy, which cannot see through the helper.
-            if not isinstance(samples, list) or len(samples) < MIN_COMPARE_SAMPLES:
-                parser.error(
-                    f"{name}: {clock} carries too few samples "
-                    f"({len(samples) if isinstance(samples, list) else 0} < {MIN_COMPARE_SAMPLES}); "
-                    "a median over fewer samples has no spread and cannot "
-                    "verdict a change over noise; refusing to report a rate"
-                )
-        # Current side owes the child-work proof the baseline loop made
-        # above: a candidate handing work to a subprocess falls out of
-        # the self figure and, unchecked here, read as a speedup over
-        # work no deciding clock saw (baseline side alone was refused).
-        _child_now = row.get("child_cpu_samples")
-        if not isinstance(_child_now, list) or any(
-            not isinstance(s, int | float) or isinstance(s, bool) or s < 0 for s in _child_now
-        ):
-            parser.error(
-                f"{name}: current row carries no usable child_cpu_samples;"
-                " refusing to report a rate that cannot show work stayed in-process"
-            )
-        # ``parser.error`` exits, but mypy cannot see through it; the
-        # list check above proved both sides lists (the median loop
-        # proved ``_cpu_n`` one), so guard for the type checker.
-        if (
-            isinstance(_child_now, list)
-            and isinstance(_cpu_n, list)
-            and len(_child_now) != len(_cpu_n)
-        ):
-            parser.error(
-                f"{name}: child_cpu sample count differs from cpu samples"
-                f" ({len(_child_now)} != {len(_cpu_n)}); refusing to report a rate"
-            )
-        if any(s > 0 for s in _child_now if isinstance(s, int | float)):
-            parser.error(
-                f"{name}: current row samples carry reaped-child CPU ({_child_now!r});"
-                " refusing to verdict off-process work on the self-CPU figure"
-            )
-        row["ops_per_cpu_second"] = round(row["ops"] / cpu, 1)
-        if before is not None:
-            old = before["benchmarks"][name]
-            if old["ops"] != row["ops"]:
+    if saved is not None:
+        apply_compare_verdicts(
+            parser,
+            saved,
+            results,
+            cpu_median=lambda row: row["cpu_seconds"],
+            verdict_keys=("cpu_seconds", "cpu_samples", "wall_seconds", "wall_samples"),
+        )
+        for name, row in results.items():
+            if saved[name].get("ops") != row["ops"]:
                 parser.error(f"{name}: workload operation count changed")
-            old_cpu = old.get("cpu_seconds")
-            if (
-                not isinstance(old_cpu, int | float)
-                or isinstance(old_cpu, bool)
-                or not math.isfinite(old_cpu)
-            ):
-                parser.error(f"{name}: baseline CPU median is not positive ({old_cpu!r})")
-            row["speedup"] = old_cpu / cpu
-            # A ratio inside both sides' sample spreads is noise, not a
-            # verdict: label it inconclusive and drop the bare speedup so
-            # no reader can credit an unchanged build with a gain.
-            verdict = compare_verdict(
-                old_cpu,
-                old.get("cpu_samples") or [],
-                cpu,
-                row.get("cpu_samples") or [],
-                old_wall_median=old.get("wall_seconds"),
-                old_wall_samples=old.get("wall_samples") or [],
-                new_wall_median=row.get("wall_seconds"),
-                new_wall_samples=row.get("wall_samples") or [],
-            )
-            row["verdict"] = verdict
-            if verdict != "speedup":
-                del row["speedup"]
-        results[name] = row
+    for name, row in results.items():
+        cpu = row["cpu_seconds"]
+        row["ops_per_cpu_second"] = round(row["ops"] / cpu, 1)
         if not args.json:
             speedup = row.get("speedup")
             row_verdict = row.get("verdict")

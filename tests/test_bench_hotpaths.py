@@ -530,7 +530,8 @@ class TestMeasurement:
         with pytest.raises(SystemExit) as exc:
             bench.main()
         assert exc.value.code == 2
-        assert "baseline CPU median is not positive" in capsys.readouterr().err
+        # The shared validator refuses a zero median as one no sample recomputes.
+        assert "baseline CPU samples do not recompute its median (0)" in capsys.readouterr().err
 
     def test_compare_rejects_baseline_with_unrecomputable_median(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -553,7 +554,7 @@ class TestMeasurement:
         monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
         assert bench.main() == 0
         tampered = json.loads(report.read_text())
-        tampered["benchmarks"]["unit"]["cpu_samples"] = [999.0]
+        tampered["benchmarks"]["unit"]["cpu_samples"] = [0.9, 1.0, 1.1]
         report.write_text(json.dumps(tampered))
         monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
         with pytest.raises(SystemExit) as exc:
@@ -583,7 +584,7 @@ class TestMeasurement:
         monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
         assert bench.main() == 0
         tampered = json.loads(report.read_text())
-        tampered["benchmarks"]["unit"]["wall_samples"] = [999.0]
+        tampered["benchmarks"]["unit"]["wall_samples"] = [5.9, 6.0, 6.1]
         report.write_text(json.dumps(tampered))
         monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
         with pytest.raises(SystemExit) as exc:
@@ -1086,6 +1087,42 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "carry reaped-child CPU" in capsys.readouterr().err
 
+    def test_compare_applies_the_shared_baseline_refusals(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # ``main`` re-implemented the baseline rules inline and missed the
+        # ones only ``validate_compare_baseline`` makes: a row that is not an
+        # object crashed with a traceback, and an edited cache claim verdicted.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "output_sha256": "unit-output",
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        capsys.readouterr()
+        labelled = json.loads(report.read_text())
+        row = labelled["benchmarks"]["unit"]
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        for tampered, message in (
+            (5, "not a workload object"),
+            ({**row, "cache_state": "edited"}, "is not a cold:/warm: claim"),
+        ):
+            labelled["benchmarks"]["unit"] = tampered
+            report.write_text(json.dumps(labelled))
+            with pytest.raises(SystemExit) as exc:
+                bench.main()
+            assert exc.value.code == 2
+            assert message in capsys.readouterr().err
+
     def test_rejects_unrelated_wall_time_baselines(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1161,6 +1198,15 @@ class TestSharedCompareValidator:
         with pytest.raises(ValueError, match="missing workloads"):
             bench.validate_compare_baseline(
                 before, fingerprint="fp", workload_names=("unit", "extra"), rows=rows
+            )
+
+    def test_refuses_child_sample_count_unlike_cpu(self) -> None:
+        # bench_hotpaths.main refused this inline; every runner owes it.
+        before, rows = self._baseline()
+        before["workloads"]["unit"]["child_cpu_samples"] = [0.0, 0.0]
+        with pytest.raises(ValueError, match="child_cpu sample count differs"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit",), rows=rows
             )
 
     def test_refuses_dropped_workload(self) -> None:
