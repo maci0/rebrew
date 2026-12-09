@@ -78,6 +78,61 @@ SOURCE_PROVENANCE_FILENAME = "rebrew-functions.toml"
 _FUNCTION_FIELDS = METADATA_FIELDS | frozenset(k.upper() for k in FUNCTION_IDENTITY_FIELDS)
 
 
+_FILE_SCOPE_CONTAINERS: frozenset[str] = frozenset(
+    {
+        "translation_unit",
+        "preproc_if",
+        "preproc_ifdef",
+        "preproc_elif",
+        "preproc_elifdef",
+        "preproc_else",
+    }
+)
+_FN_DEF_QUERY: Any = None
+_FN_DEF_QUERY_LOCK = threading.Lock()
+
+
+def _fn_def_query() -> Any:
+    """Return compiled C-level ``(function_definition) @fn`` query lazily."""
+    global _FN_DEF_QUERY
+    cached = _FN_DEF_QUERY
+    if cached is not None:
+        return cached
+    import tree_sitter_c
+    from tree_sitter import Language, Query
+
+    query = Query(Language(tree_sitter_c.language()), "(function_definition) @fn")
+    with _FN_DEF_QUERY_LOCK:
+        if _FN_DEF_QUERY is None:
+            _FN_DEF_QUERY = query
+        return _FN_DEF_QUERY
+
+
+def _has_file_scope_compound(root: Any) -> bool:
+    """True when *root* contains a file-scope ``compound_statement`` (K&R pointer trigger)."""
+    containers = _FILE_SCOPE_CONTAINERS
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        for child in node.named_children:
+            ctype = child.type
+            if ctype == "compound_statement":
+                return True
+            if ctype in containers:
+                pending.append(child)
+    return False
+
+
+def _has_outer_fn_def(node: Any) -> bool:
+    """True when *node* is nested inside an enclosing ``function_definition``."""
+    cur = node.parent
+    while cur is not None:
+        if cur.type == "function_definition":
+            return True
+        cur = cur.parent
+    return False
+
+
 def function_definition_hashes(source: str) -> dict[str, str]:
     """Hash unique bounded definitions; ambiguous or malformed bodies are excluded.
 
@@ -86,24 +141,53 @@ def function_definition_hashes(source: str) -> dict[str, str]:
     name, a prototype, or a body or declarator the grammar cannot bound still
     produce no hash. The digest is the original source bytes of the node.
     """
-    tree, parsed = parse_c_source(
-        mask_va_arg_types(mask_old_style_parameters(mask_msvc_syntax(source)))
-    )
+    from tree_sitter import QueryCursor
+
+    masked = mask_msvc_syntax(source)
+    tree, parsed = parse_c_source(masked)
+    if (
+        "*" in masked
+        and "{" in masked
+        and ";" in masked
+        and _has_file_scope_compound(tree.root_node)
+    ):
+        kr_masked = mask_old_style_parameters(masked)
+        if kr_masked != masked:
+            masked = kr_masked
+            tree, parsed = parse_c_source(masked)
+    if "va_arg" in masked:
+        va_masked = mask_va_arg_types(masked)
+        if va_masked != masked:
+            tree, parsed = parse_c_source(va_masked)
     raw = source.encode("utf-8", errors="surrogateescape")
     hashes: dict[str, str] = {}
     ambiguous: set[str] = set()
     # Top-level nodes inside a reparsed block are judged from that block alone.
     recovered = list(recovered_trees(tree, parsed))
-    pending = [
-        node
-        for node in tree.root_node.children
-        if not any(node.start_byte < end and start < node.end_byte for _, start, end in recovered)
-    ]
-    pending.extend(block.root_node for block, _start, _end in recovered)
-    while pending:
-        node = pending.pop()
-        if node.type != "function_definition":
-            pending.extend(node.children)
+    cursor = QueryCursor(_fn_def_query())
+    fn_nodes: list[Any] = []
+    if recovered:
+        for child in tree.root_node.children:
+            if any(
+                child.start_byte < end and start < child.end_byte for _, start, end in recovered
+            ):
+                continue
+            if child.type == "function_definition":
+                fn_nodes.append(child)
+            else:
+                captured = cursor.captures(child).get("fn")
+                if captured:
+                    fn_nodes.extend(captured)
+        for block, _start, _end in recovered:
+            captured = cursor.captures(block.root_node).get("fn")
+            if captured:
+                fn_nodes.extend(captured)
+    else:
+        captured = cursor.captures(tree.root_node).get("fn")
+        if captured:
+            fn_nodes = captured
+    for node in fn_nodes:
+        if _has_outer_fn_def(node):
             continue
         declarator = node.child_by_field_name("declarator")
         name = find_function_name_in_node(declarator, parsed) if declarator else None
