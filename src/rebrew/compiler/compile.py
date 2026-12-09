@@ -2508,13 +2508,17 @@ def compile_to_obj(
             args = all_flags + inc_flags + [f"-I{src_parent!s}", "-c", "-o", obj_name, src_name]
         else:
             args = all_flags + [f"/Fo{obj_name}", src_name]
-        if source_changed():
+
+        def _source_changed_abort() -> tuple[None, str]:
             return _not_run(
                 backend_errors,
                 "Source changed during compilation",
                 kind="invocation",
                 name=active,
             )
+
+        if source_changed():
+            return _source_changed_abort()
         try:
             backend = getattr(cfg, "execution_backend", "")
             execution_options: dict[str, Any] = {"execution_backend": backend} if backend else {}
@@ -2537,12 +2541,7 @@ def compile_to_obj(
         if image_receipts is not None and measured_image:
             image_receipts.append(measured_image)
         if source_changed():
-            return _not_run(
-                backend_errors,
-                "Source changed during compilation",
-                kind="invocation",
-                name=active,
-            )
+            return _source_changed_abort()
         obj_file = workdir / obj_name
         if arg_style == "dos" and not obj_file.exists():
             # The DOSBox wrappers FAT-uppercase the object (T.OBJ).  Fold

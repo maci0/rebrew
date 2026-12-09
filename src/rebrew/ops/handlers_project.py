@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 lazy import base64
 lazy import hashlib
 lazy import os
 lazy import re
 lazy import shutil
 lazy import tempfile
-lazy from collections.abc import Iterable
+lazy from collections.abc import Generator, Iterable
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -808,28 +809,38 @@ def skeleton(config: WorkerConfig, req: SkeletonRequest) -> dict[str, Any]:
     return {"source": generate_skeleton(cfg, va, ghidra_name, target_module(cfg), req.name or None)}
 
 
+@contextlib.contextmanager
+def _verified_coverage_snapshot(
+    config: WorkerConfig, req: CoverageReportRequest | DataListRequest
+) -> Generator[tuple[Path, Any, Any]]:
+    """Stage and verify a retained snapshot carrying a signed coverage input."""
+    from rebrew.config import load_config
+
+    if req.coverage_input.version != 1 or not req.coverage_input_digest:
+        verified_coverage_inputs_required()
+    with retained_target_snapshot(
+        config,
+        req.files,
+        req.rebrew_target,
+        req.sha256,
+        req.binary_key,
+        req.binary_url,
+    ) as snapshot:
+        cfg = load_config(snapshot, target=req.rebrew_target)
+        trusted = checked_coverage_input(snapshot, req)
+        yield snapshot, cfg, trusted
+
+
 def coverage_report(config: WorkerConfig, req: CoverageReportRequest) -> dict[str, Any]:
     """The target's decomp.dev progress report (objdiff ``report.json``, version 2).
 
     ``report`` is the document ``rebrew coverage report --decomp-dev``
     writes; ``summary`` its totals (functions, code bytes, fuzzy match).
     """
-    from rebrew.config import load_config
     from rebrew.coverage.report import decomp_dev_report
 
     if req.files:
-        if req.coverage_input.version != 1 or not req.coverage_input_digest:
-            verified_coverage_inputs_required()
-        with retained_target_snapshot(
-            config,
-            req.files,
-            req.rebrew_target,
-            req.sha256,
-            req.binary_key,
-            req.binary_url,
-        ) as snapshot:
-            cfg = load_config(snapshot, target=req.rebrew_target)
-            trusted = checked_coverage_input(snapshot, req)
+        with _verified_coverage_snapshot(config, req) as (snapshot, cfg, trusted):
             try:
                 report, summary = decomp_dev_report(cfg, trusted=trusted)
             except ValueError as exc:
@@ -917,25 +928,12 @@ def flag_search(config: WorkerConfig, req: FlagSearchRequest) -> dict[str, Any]:
 
 def data_list(config: WorkerConfig, req: DataListRequest) -> dict[str, Any]:
     """The target's global data inventory and section summary (``rebrew data list --json``)."""
-    from rebrew.config import load_config
-
     if req.files:
         # Same contract as ``report`` and ``coverage_report``: a retained
         # snapshot that names a coverage input must carry the verified one,
         # so a caller cannot list a target under an input the other two ops
         # would refuse.
-        if req.coverage_input.version != 1 or not req.coverage_input_digest:
-            verified_coverage_inputs_required()
-        with retained_target_snapshot(
-            config,
-            req.files,
-            req.rebrew_target,
-            req.sha256,
-            req.binary_key,
-            req.binary_url,
-        ) as snapshot:
-            load_config(snapshot, target=req.rebrew_target)
-            checked_coverage_input(snapshot, req)
+        with _verified_coverage_snapshot(config, req) as (snapshot, _cfg, _trusted):
             return run_rebrew(
                 ["data", "list", "--json", f"--target={req.rebrew_target}"],
                 snapshot,

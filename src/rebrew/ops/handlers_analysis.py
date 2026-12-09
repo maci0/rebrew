@@ -1404,6 +1404,29 @@ def capture_project(
     captured_count = sum(1 for r in resolved_paths.values() if r.is_relative_to(root))
     if captured_count > max_files:
         raise readset_limit(f"{what} capture", captured_count, max_files)
+
+    def _capture_entry(
+        file_path: Path, relative: str, role: str, *, check_size_stable: bool
+    ) -> dict[str, Any]:
+        nonlocal total
+        size = file_path.stat().st_size
+        total += size
+        if size > max_file_bytes:
+            raise readset_limit(f"{what} input {relative}", size, max_file_bytes, "bytes")
+        if total > max_bytes:
+            raise readset_limit(f"{what} capture", total, max_bytes, "bytes")
+        data = file_path.read_bytes()
+        if check_size_stable and len(data) != size:
+            raise capture_failed(f"{what} input changed during capture")
+        return {
+            "path": relative,
+            "kind": "file",
+            "role": role,
+            "size": len(data),
+            "digest": hashlib.sha256(data).hexdigest(),
+            "data": base64.b64encode(data).decode("ascii"),
+        }
+
     for path in sorted(
         paths, key=lambda value: str(value).encode("utf-8", errors="surrogateescape")
     ):
@@ -1435,24 +1458,13 @@ def capture_project(
                 }
             )
             continue
-        size = path.stat().st_size
-        total += size
-        if size > max_file_bytes:
-            raise readset_limit(f"{what} input {relative}", size, max_file_bytes, "bytes")
-        if total > max_bytes:
-            raise readset_limit(f"{what} capture", total, max_bytes, "bytes")
-        data = path.read_bytes()
-        if len(data) != size:
-            raise capture_failed(f"{what} input changed during capture")
         entries.append(
-            {
-                "path": relative,
-                "kind": "file",
-                "role": "source" if resolved in source_paths else "analysis",
-                "size": size,
-                "digest": hashlib.sha256(data).hexdigest(),
-                "data": base64.b64encode(data).decode("ascii"),
-            }
+            _capture_entry(
+                path,
+                relative,
+                "source" if resolved in source_paths else "analysis",
+                check_size_stable=True,
+            )
         )
     report = ops_binding("project_report", project_report)(
         root, None, include_source=True, only=target
@@ -1485,23 +1497,9 @@ def capture_project(
             path = root / relative
             if captured is not None or not path.is_file() or path.is_symlink():
                 raise capture_failed(f"{what} report names a source it cannot capture")
-            size = path.stat().st_size
-            total += size
-            if size > max_file_bytes:
-                raise readset_limit(f"{what} input {relative}", size, max_file_bytes, "bytes")
-            if total > max_bytes:
-                raise readset_limit(f"{what} capture", total, max_bytes, "bytes")
             if len(by_path) >= max_files:
                 raise readset_limit(f"{what} capture", len(by_path) + 1, max_files)
-            data = path.read_bytes()
-            by_path[relative] = {
-                "path": relative,
-                "kind": "file",
-                "role": "source",
-                "size": len(data),
-                "digest": hashlib.sha256(data).hexdigest(),
-                "data": base64.b64encode(data).decode("ascii"),
-            }
+            by_path[relative] = _capture_entry(path, relative, "source", check_size_stable=False)
     entries = sorted(
         by_path.values(), key=lambda entry: entry["path"].encode("utf-8", errors="surrogateescape")
     )

@@ -3541,6 +3541,20 @@ _GIT_DRIVER_KEYS: frozenset[tuple[str, str]] = frozenset(
 )
 
 
+def _run_git(root: Path, args: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    argv = ["git"]
+    for pin in _GIT_EXEC_PINS:
+        argv.extend(("-c", pin))
+    return run_process_group(
+        [*argv, "-C", str(root), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        timeout=timeout,
+    )
+
+
 def _git_driver_refusal(root: Path, timeout: float) -> str:
     """The first driver key *root*'s local config defines, or ``""`` when none.
 
@@ -3550,17 +3564,9 @@ def _git_driver_refusal(root: Path, timeout: float) -> str:
     unreadable listing (no repository) refuses nothing here; the checked
     command below raises its own error for that.
     """
-    argv = ["git"]
-    for pin in _GIT_EXEC_PINS:
-        argv.extend(("-c", pin))
     try:
-        listed = run_process_group(
-            [*argv, "-C", str(root), "config", "--local", "--list", "--name-only", "--includes"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="surrogateescape",
-            timeout=timeout,
+        listed = _run_git(
+            root, ("config", "--local", "--list", "--name-only", "--includes"), timeout
         )
     except OSError, subprocess.SubprocessError:
         return ""
@@ -3593,17 +3599,7 @@ def git_text(root: Path, *args: str, timeout: float = 60.0) -> str:
             f"refusing to run git in {root}: its git config sets {driver}, "
             "which can make git run a program; remove it"
         )
-    git_argv: list[str] = ["git"]
-    for pin in _GIT_EXEC_PINS:
-        git_argv.extend(("-c", pin))
-    result = run_process_group(
-        [*git_argv, "--literal-pathspecs", "-C", str(root), *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="surrogateescape",
-        timeout=timeout,
-    )
+    result = _run_git(root, ("--literal-pathspecs", *args), timeout)
     if result.returncode:
         raise ValueError(result.stderr.strip() or f"git {args[0] if args else ''} failed".rstrip())
     stdout: str = result.stdout

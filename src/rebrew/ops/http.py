@@ -1121,7 +1121,7 @@ class OpsHandler(BaseHTTPRequestHandler):
             return f"/{name}"
         return f"/{name}" if name in ("health", "metrics") else "/unknown"
 
-    def _traced(self, method: str, work: Callable[[], None]) -> None:
+    def _traced(self, method: str, work: Callable[[], None], *, route: str | None = None) -> None:
         """Run *work* under one KIND_SERVER span, so its access/error lines carry trace_id.
 
         Without it a non-POST request (health/metrics probes, 404/405/403
@@ -1134,14 +1134,14 @@ class OpsHandler(BaseHTTPRequestHandler):
         if opened_now is not None and opened_now.kind == telemetry.KIND_SERVER:
             work()
             return
-        route = self._route()
+        span_route = self._route() if route is None else route
         with telemetry.span(
-            f"{method} {route}",
+            f"{method} {span_route}",
             kind=telemetry.KIND_SERVER,
             traceparent=self.headers.get("traceparent"),
         ) as opened:
             opened.set("http.request.method", method)
-            opened.set("http.route", route)
+            opened.set("http.route", span_route)
             opened.set("rebrew.request_id", self.request_id)
             work()
 
@@ -1515,19 +1515,7 @@ class OpsHandler(BaseHTTPRequestHandler):
             else "/unknown"
         )
         method = self.command or "GET"
-        opened_now = telemetry.current()
-        if opened_now is not None and opened_now.kind == telemetry.KIND_SERVER:
-            self._not_post_inner(server)
-            return
-        with telemetry.span(
-            f"{method} {route}",
-            kind=telemetry.KIND_SERVER,
-            traceparent=self.headers.get("traceparent"),
-        ) as opened:
-            opened.set("http.request.method", method)
-            opened.set("http.route", route)
-            opened.set("rebrew.request_id", self.request_id)
-            self._not_post_inner(server)
+        self._traced(method, lambda: self._not_post_inner(server), route=route)
 
     def _not_post_inner(self, server: OpsServer) -> None:
         if not self._check_host(server):

@@ -1032,39 +1032,44 @@ def main(
     if source_targets and file is not None:
         file = str(Path(file).resolve())
 
+    def _invoke_main(**overrides: Any) -> None:
+        kwargs: dict[str, Any] = {
+            "file": file,
+            "root": root,
+            "jobs": jobs,
+            "compile_timeout": compile_timeout,
+            "output_path": output_path,
+            "summary": summary,
+            "diff_mode": diff_mode,
+            "full": full,
+            "fix_sizes": fix_sizes,
+            "dry_run": dry_run,
+            "batch_dir": batch_dir,
+            "origin": origin,
+            "no_promote": no_promote,
+            "watch": False,
+            "skip_libraries": skip_libraries,
+            "prune_orphans": prune_orphans,
+            "data": data,
+            "functions": functions,
+            "built": built,
+            "raw_link": raw_link,
+            "link_map": link_map,
+            "text": text,
+            "whole_binary": whole_binary,
+            "context": context,
+            "experimental_unshare": experimental_unshare,
+            "instructions": instructions,
+            "json_output": json_output,
+            "target": target,
+            "all_targets": False,
+            "source_targets": False,
+        }
+        kwargs.update(overrides)
+        main(**kwargs)
+
     def run_one(n: str) -> None:
-        main(
-            file=file,
-            root=root,
-            jobs=jobs,
-            compile_timeout=compile_timeout,
-            output_path=None,
-            summary=summary,
-            diff_mode=diff_mode,
-            full=full,
-            fix_sizes=fix_sizes,
-            dry_run=dry_run,
-            batch_dir=batch_dir,
-            origin=origin,
-            no_promote=no_promote,
-            watch=False,
-            skip_libraries=skip_libraries,
-            prune_orphans=prune_orphans,
-            data=data,
-            functions=functions,
-            built=None,
-            raw_link=raw_link,
-            link_map=None,
-            text=text,
-            whole_binary=whole_binary,
-            context=context,
-            experimental_unshare=experimental_unshare,
-            instructions=instructions,
-            json_output=json_output,
-            target=n,
-            all_targets=False,
-            source_targets=False,
-        )
+        _invoke_main(output_path=None, built=None, link_map=None, target=n)
 
     if source_targets_run(
         file,
@@ -1194,39 +1199,7 @@ def main(
             # Refresh the watched paths so newly created sources are picked up.
             return list(iter_sources(cfg.reversed_dir, cfg))
 
-        def _retest() -> None:
-            main(
-                root=root,
-                jobs=jobs,
-                compile_timeout=compile_timeout,
-                output_path=output_path,
-                summary=summary,
-                diff_mode=diff_mode,
-                full=full,
-                json_output=json_output,
-                dry_run=dry_run,
-                fix_sizes=fix_sizes,
-                skip_libraries=skip_libraries,
-                prune_orphans=prune_orphans,
-                data=data,
-                functions=functions,
-                built=built,
-                raw_link=raw_link,
-                link_map=link_map,
-                text=text,
-                whole_binary=whole_binary,
-                context=context,
-                experimental_unshare=experimental_unshare,
-                instructions=instructions,
-                batch_dir=batch_dir,
-                origin=origin,
-                file=file,
-                no_promote=no_promote,
-                watch=False,  # never nest watch loops
-                target=target,
-            )
-
-        watch_files(_sources(), _retest, path_provider=_sources)
+        watch_files(_sources(), _invoke_main, path_provider=_sources)
         return
 
     previous_report: dict[str, Any] | None = None

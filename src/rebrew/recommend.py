@@ -132,6 +132,34 @@ class Recommendation:
         }
 
 
+def _rec(
+    kind: str,
+    evidence: list[str],
+    command: str,
+    *,
+    cluster_id: int = -1,
+    confidence: float = 1.0,
+    functions: list[int] | None = None,
+    files: list[str] | None = None,
+    applyable: bool = False,
+) -> Recommendation:
+    return Recommendation(
+        kind=kind,
+        cluster_id=cluster_id,
+        confidence=confidence,
+        functions=[] if functions is None else functions,
+        files=[] if files is None else files,
+        evidence=evidence,
+        command=command,
+        applyable=applyable,
+    )
+
+
+def _preview_items(items: Sequence[str], limit: int = 5) -> str:
+    shown = ", ".join(items[:limit])
+    return f"{shown} +{len(items) - limit} more" if len(items) > limit else shown
+
+
 # ---------------------------------------------------------------------------
 # TU layout lane (pure core)
 # ---------------------------------------------------------------------------
@@ -172,14 +200,14 @@ def recommend_layout(
         if len(files) >= 3 or min(counts.values()) >= 2:
             out = str(Path(files[0]).parent / f"merged_tu{cluster.cluster_id}.c")
             recs.append(
-                Recommendation(
-                    kind="merge",
+                _rec(
+                    "merge",
+                    list(cluster.evidence),
+                    f"rebrew source merge {' '.join(files)} --output {out} --consolidate",
                     cluster_id=cluster.cluster_id,
                     confidence=cluster.confidence,
                     functions=sorted(vas),
                     files=files,
-                    evidence=list(cluster.evidence),
-                    command=f"rebrew source merge {' '.join(files)} --output {out} --consolidate",
                 )
             )
             continue
@@ -188,16 +216,14 @@ def recommend_layout(
         majority = max(counts, key=lambda f: counts[f])
         strays = sorted(va for va in vas if va_to_file[va] == odd)
         recs.append(
-            Recommendation(
-                kind="move",
+            _rec(
+                "move",
+                [*cluster.evidence, f"{odd} holds {len(strays)} of {len(vas)}"],
+                "; ".join(f"move 0x{va:08x} block from {odd} to {majority}" for va in strays),
                 cluster_id=cluster.cluster_id,
                 confidence=cluster.confidence,
                 functions=strays,
                 files=files,
-                evidence=[*cluster.evidence, f"{odd} holds {len(strays)} of {len(vas)}"],
-                command="; ".join(
-                    f"move 0x{va:08x} block from {odd} to {majority}" for va in strays
-                ),
             )
         )
     # Split: one file spans 2+ clusters (computed over merge/move survivors
@@ -212,14 +238,13 @@ def recommend_layout(
     for name, cids in sorted(file_clusters.items()):
         if len(cids) > 1:
             recs.append(
-                Recommendation(
-                    kind="split",
+                _rec(
+                    "split",
+                    [f"spans clusters {sorted(cids)}"],
+                    f"rebrew source split {name}",
                     cluster_id=min(cids),
                     confidence=0.0,
-                    functions=[],
                     files=[name],
-                    evidence=[f"spans clusters {sorted(cids)}"],
-                    command=f"rebrew source split {name}",
                 )
             )
     order = {"merge": 0, "move": 1, "split": 2}
@@ -262,14 +287,10 @@ def recommend_link_order(
     """
     if current == ordered:
         return None
-    return Recommendation(
-        kind="link-order",
-        cluster_id=-1,
-        confidence=1.0,
-        functions=[],
-        files=[],
-        evidence=[f"{len(current)} sources out of VA order"],
-        command="rebrew build link-order --apply",
+    return _rec(
+        "link-order",
+        [f"{len(current)} sources out of VA order"],
+        "rebrew build link-order --apply",
         applyable=True,
     )
 
@@ -284,14 +305,10 @@ def recommend_orphans(
     """
     if not prunable:
         return None
-    return Recommendation(
-        kind="orphans",
-        cluster_id=-1,
-        confidence=1.0,
-        functions=[],
-        files=[],
-        evidence=[f"{len(prunable)} orphaned metadata blocks (earned held back)"],
-        command="rebrew orphans prune",
+    return _rec(
+        "orphans",
+        [f"{len(prunable)} orphaned metadata blocks (earned held back)"],
+        "rebrew orphans prune",
         applyable=True,
     )
 
@@ -312,14 +329,11 @@ def recommend_lint_fixable(
     fixable = sorted({f"{f}: {c}" for f, c in warnings if c in FIXABLE_LINT})
     if not fixable:
         return None
-    return Recommendation(
-        kind="lint-fixable",
-        cluster_id=-1,
-        confidence=1.0,
-        functions=[],
+    return _rec(
+        "lint-fixable",
+        [f"{len(fixable)} fixable findings ({sorted(FIXABLE_LINT)})"],
+        "rebrew lint --fix",
         files=sorted({f for f, _ in warnings if any(h.startswith(f + ":") for h in fixable)}),
-        evidence=[f"{len(fixable)} fixable findings ({sorted(FIXABLE_LINT)})"],
-        command="rebrew lint --fix",
         applyable=True,
     )
 
@@ -335,14 +349,12 @@ def recommend_shared_twins(
     for i, files in enumerate(groups):
         ordered = sorted(files)
         recs.append(
-            Recommendation(
-                kind="shared-twins",
+            _rec(
+                "shared-twins",
+                ["identical bodies across per-target copies"],
+                f"rebrew source merge {' '.join(ordered)} --output <shared> --shared",
                 cluster_id=i,
-                confidence=1.0,
-                functions=[],
                 files=ordered,
-                evidence=["identical bodies across per-target copies"],
-                command=f"rebrew source merge {' '.join(ordered)} --output <shared> --shared",
                 applyable=True,
             )
         )
@@ -356,15 +368,7 @@ def recommend_next_action(
     """Pointer to the highest-impact todo item (no duplicate ranking logic)."""
     if not command:
         return None
-    return Recommendation(
-        kind="next-action",
-        cluster_id=-1,
-        confidence=1.0,
-        functions=[],
-        files=[],
-        evidence=[description],
-        command=command,
-    )
+    return _rec("next-action", [description], command)
 
 
 def recommend_merge_sweep_hint(
@@ -373,14 +377,10 @@ def recommend_merge_sweep_hint(
     """Point at ``match partitions --dry-run`` when TU partitions are unproven."""
     if unmatched_clusters <= 1:
         return None
-    return Recommendation(
-        kind="merge-sweep",
-        cluster_id=-1,
-        confidence=1.0,
-        functions=[],
-        files=[],
-        evidence=[f"{unmatched_clusters} clusters without a proven partition"],
-        command="rebrew match partitions --dry-run",
+    return _rec(
+        "merge-sweep",
+        [f"{unmatched_clusters} clusters without a proven partition"],
+        "rebrew match partitions --dry-run",
     )
 
 
@@ -408,14 +408,12 @@ def recommend_flag_split(
             continue
         parts = sorted(f"{tc or '*'} {fl or '*'}: {len(v)}" for (tc, fl), v in groups.items())
         recs.append(
-            Recommendation(
-                kind="flag-split",
-                cluster_id=-1,
-                confidence=1.0,
+            _rec(
+                "flag-split",
+                [f"mixed flag sets — {'; '.join(parts)}"],
+                f"rebrew source split {name}",
                 functions=sorted(va for vs in groups.values() for va in vs),
                 files=[name],
-                evidence=[f"mixed flag sets — {'; '.join(parts)}"],
-                command=f"rebrew source split {name}",
             )
         )
     return recs
@@ -428,17 +426,12 @@ def recommend_fix_sizes(
     missing = sorted(va for va, size in va_to_size.items() if size <= 0)
     if not missing:
         return None
-    shown = ", ".join(f"0x{va:08x}" for va in missing[:5])
-    if len(missing) > 5:
-        shown += f" +{len(missing) - 5} more"
-    return Recommendation(
-        kind="fix-sizes",
-        cluster_id=-1,
-        confidence=1.0,
+    shown = _preview_items([f"0x{va:08x}" for va in missing])
+    return _rec(
+        "fix-sizes",
+        [f"{len(missing)} functions without SIZE ({shown})"],
+        "rebrew verify --fix-sizes",
         functions=missing,
-        files=[],
-        evidence=[f"{len(missing)} functions without SIZE ({shown})"],
-        command="rebrew verify --fix-sizes",
     )
 
 
@@ -454,14 +447,11 @@ def recommend_lint_errors(
     for name, code, _msg in errors:
         by_file.setdefault(name, []).append(code)
     return [
-        Recommendation(
-            kind="lint-errors",
-            cluster_id=-1,
-            confidence=1.0,
-            functions=[],
+        _rec(
+            "lint-errors",
+            [f"{len(codes)} error(s): {sorted(set(codes))}"],
+            f"rebrew lint {name}",
             files=[name],
-            evidence=[f"{len(codes)} error(s): {sorted(set(codes))}"],
-            command=f"rebrew lint {name}",
         )
         for name, codes in sorted(by_file.items())
     ]
@@ -474,16 +464,11 @@ def recommend_foreign_sources(
     """Note files excluded from this target's build (no binding for it)."""
     if not foreign:
         return None
-    return Recommendation(
-        kind="foreign-sources",
-        cluster_id=-1,
-        confidence=1.0,
-        functions=[],
+    return _rec(
+        "foreign-sources",
+        [f"{len(foreign)} files carry no {target_module_name} binding — excluded from build"],
+        "rebrew build cmake-sources --json",
         files=sorted(foreign),
-        evidence=[
-            f"{len(foreign)} files carry no {target_module_name} binding — excluded from build"
-        ],
-        command="rebrew build cmake-sources --json",
     )
 
 
@@ -512,24 +497,17 @@ def recommend_cluster_fill(
         if len(have) < 1 or not missing:
             continue
         neighbor = va_to_file[have[0]]
-        shown = ", ".join(f"0x{va:08x}" for va in missing[:5])
-        if len(missing) > 5:
-            shown += f" +{len(missing) - 5} more"
+        shown = _preview_items([f"0x{va:08x}" for va in missing])
         recs.append(
-            Recommendation(
-                kind="cluster-fill",
+            _rec(
+                "cluster-fill",
+                [f"{len(missing)} unreversed in cluster ({shown})", *list(cluster.evidence)],
+                "; ".join(f"rebrew skeleton 0x{va:08x} --append {neighbor}" for va in missing[:3])
+                + ("; …" if len(missing) > 3 else ""),
                 cluster_id=cluster.cluster_id,
                 confidence=cluster.confidence,
                 functions=missing,
                 files=[neighbor],
-                evidence=[
-                    f"{len(missing)} unreversed in cluster ({shown})",
-                    *list(cluster.evidence),
-                ],
-                command="; ".join(
-                    f"rebrew skeleton 0x{va:08x} --append {neighbor}" for va in missing[:3]
-                )
-                + ("; …" if len(missing) > 3 else ""),
             )
         )
     return recs
@@ -546,14 +524,10 @@ def recommend_matched_orphans(
     """
     matched = [o for o in orphans if o.get("status") in EARNED_STATUSES]
     return [
-        Recommendation(
-            kind="matched-orphans",
-            cluster_id=-1,
-            confidence=1.0,
-            functions=[],
-            files=[],
-            evidence=[f"{o.get('module')} {o.get('va')} claims {o.get('status')} with no binding"],
-            command=f"repair source binding for {o.get('module')} {o.get('va')} (never --include-matched)",
+        _rec(
+            "matched-orphans",
+            [f"{o.get('module')} {o.get('va')} claims {o.get('status')} with no binding"],
+            f"repair source binding for {o.get('module')} {o.get('va')} (never --include-matched)",
         )
         for o in matched
     ]
@@ -568,17 +542,12 @@ def recommend_data_drift(
     """
     if not drift:
         return None
-    shown = ", ".join(name for _, _, name in drift[:5])
-    if len(drift) > 5:
-        shown += f" +{len(drift) - 5} more"
-    return Recommendation(
-        kind="data-drift",
-        cluster_id=-1,
-        confidence=1.0,
+    shown = _preview_items([name for _, _, name in drift])
+    return _rec(
+        "data-drift",
+        [f"{len(drift)} data symbols drift ({shown})"],
+        "rebrew verify --data",
         functions=[va for _, va, _ in drift],
-        files=[],
-        evidence=[f"{len(drift)} data symbols drift ({shown})"],
-        command="rebrew verify --data",
     )
 
 
@@ -590,14 +559,11 @@ def recommend_stub_sort(
     missing = sorted(va for va in stub_vas if va not in covered)
     if not missing:
         return None
-    return Recommendation(
-        kind="stub-sort",
-        cluster_id=-1,
-        confidence=1.0,
+    return _rec(
+        "stub-sort",
+        [f"{len(missing)} inventory functions without annotations"],
+        "rebrew source document-unmatched --json",
         functions=missing[:10],
-        files=[],
-        evidence=[f"{len(missing)} inventory functions without annotations"],
-        command="rebrew source document-unmatched --json",
     )
 
 
@@ -611,14 +577,10 @@ def recommend_build_check(
         f"{Path(d.get('obj', '').replace(chr(92), '/')).name}:{d.get('flag', '')}"
         for d in drift[:3]
     )
-    return Recommendation(
-        kind="build-check",
-        cluster_id=-1,
-        confidence=1.0,
-        functions=[],
-        files=[],
-        evidence=[f"{len(drift)} unrecorded flag token(s) in build.make (first: {first})"],
-        command="rebrew build check",
+    return _rec(
+        "build-check",
+        [f"{len(drift)} unrecorded flag token(s) in build.make (first: {first})"],
+        "rebrew build check",
     )
 
 
@@ -652,14 +614,11 @@ def recommend_verify_failures(
         except ValueError:
             continue
         recs.append(
-            Recommendation(
-                kind="verify-failures",
-                cluster_id=-1,
-                confidence=1.0,
+            _rec(
+                "verify-failures",
+                [f"verify status {status}"],
+                template.format(va=va),
                 functions=[va],
-                files=[],
-                evidence=[f"verify status {status}"],
-                command=template.format(va=va),
             )
         )
     return recs
@@ -689,14 +648,10 @@ def recommend_missing_externs(
             continue
         by_callee.setdefault(callee, set()).add(caller)
     return [
-        Recommendation(
-            kind="missing-externs",
-            cluster_id=-1,
-            confidence=1.0,
-            functions=[],
-            files=[],
-            evidence=[f"declared by {len(callers)} file(s): {sorted(callers)[:3]}"],
-            command=f"rebrew skeleton <va> --name {callee}",
+        _rec(
+            "missing-externs",
+            [f"declared by {len(callers)} file(s): {sorted(callers)[:3]}"],
+            f"rebrew skeleton <va> --name {callee}",
         )
         for callee, callers in sorted(by_callee.items())
     ]
@@ -710,15 +665,12 @@ def recommend_default_names(
     if not hits:
         return []
     return [
-        Recommendation(
-            kind="default-names",
-            cluster_id=-1,
-            confidence=1.0,
-            functions=hits[:10],
-            files=[],
-            evidence=[f"{len(hits)} functions with default names"],
-            command="; ".join(f"rebrew source rename 0x{va:08x} <name>" for va in hits[:3])
+        _rec(
+            "default-names",
+            [f"{len(hits)} functions with default names"],
+            "; ".join(f"rebrew source rename 0x{va:08x} <name>" for va in hits[:3])
             + ("; …" if len(hits) > 3 else ""),
+            functions=hits[:10],
         )
     ]
 
@@ -730,15 +682,7 @@ def recommend_stale_cache(
     """Advise ``rebrew verify`` when sources are newer than the verify cache."""
     if newest_source_mtime_ns <= cache_mtime_ns:
         return None
-    return Recommendation(
-        kind="stale-cache",
-        cluster_id=-1,
-        confidence=1.0,
-        functions=[],
-        files=[],
-        evidence=["sources changed since the last verify run"],
-        command="rebrew verify",
-    )
+    return _rec("stale-cache", ["sources changed since the last verify run"], "rebrew verify")
 
 
 def recommend_duplicate_globals(
@@ -754,14 +698,11 @@ def recommend_duplicate_globals(
     for name, symbol in warnings:
         by_symbol.setdefault(symbol, set()).add(name)
     return [
-        Recommendation(
-            kind="duplicate-globals",
-            cluster_id=-1,
-            confidence=1.0,
-            functions=[],
+        _rec(
+            "duplicate-globals",
+            [f"global '{symbol}' annotated in {len(files)} files"],
+            f"keep one definition of {symbol}, extern elsewhere",
             files=sorted(files),
-            evidence=[f"global '{symbol}' annotated in {len(files)} files"],
-            command=f"keep one definition of {symbol}, extern elsewhere",
         )
         for symbol, files in sorted(by_symbol.items())
         if len(files) > 1
@@ -780,14 +721,11 @@ def recommend_stale_addresses(
     for name, va in warnings:
         by_file.setdefault(name, set()).add(va)
     return [
-        Recommendation(
-            kind="stale-addresses",
-            cluster_id=-1,
-            confidence=1.0,
-            functions=[],
+        _rec(
+            "stale-addresses",
+            [f"{len(vas)} stale address(es): {sorted(vas)[:3]}"],
+            f"rebrew lint {name}",
             files=[name],
-            evidence=[f"{len(vas)} stale address(es): {sorted(vas)[:3]}"],
-            command=f"rebrew lint {name}",
         )
         for name, vas in sorted(by_file.items())
     ]
@@ -803,17 +741,12 @@ def recommend_start_data(
     """
     if not unchecked:
         return None
-    shown = ", ".join(name for _, _, name in unchecked[:5])
-    if len(unchecked) > 5:
-        shown += f" +{len(unchecked) - 5} more"
-    return Recommendation(
-        kind="start-data",
-        cluster_id=-1,
-        confidence=1.0,
+    shown = _preview_items([name for _, _, name in unchecked])
+    return _rec(
+        "start-data",
+        [f"{len(unchecked)} data symbols never verified ({shown})"],
+        "rebrew verify --data",
         functions=[va for _, va, _ in unchecked[:10]],
-        files=[],
-        evidence=[f"{len(unchecked)} data symbols never verified ({shown})"],
-        command="rebrew verify --data",
     )
 
 
@@ -823,14 +756,10 @@ def recommend_backfill_blockers(
     """Advise ``document-unmatched --backfill-blockers`` for bare STUBs."""
     if stubs_without_blocker <= 0:
         return None
-    return Recommendation(
-        kind="backfill-blockers",
-        cluster_id=-1,
-        confidence=1.0,
-        functions=[],
-        files=[],
-        evidence=[f"{stubs_without_blocker} STUBs without BLOCKER text"],
-        command="rebrew source document-unmatched --backfill-blockers",
+    return _rec(
+        "backfill-blockers",
+        [f"{stubs_without_blocker} STUBs without BLOCKER text"],
+        "rebrew source document-unmatched --backfill-blockers",
     )
 
 

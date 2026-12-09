@@ -559,17 +559,6 @@ def _parse_declaration_node(
         return None
     if not _is_pasteable_declaration(var_type, None):
         return None
-    if brackets:
-        return {
-            "name": name,
-            "type": var_type,
-            "is_func": False,
-            "calling_conv": None,
-            "params": None,
-            "full_decl": full_decl,
-            "is_array": True,
-            "array_size": _array_size_text(brackets),
-        }
     return {
         "name": name,
         "type": var_type,
@@ -577,8 +566,8 @@ def _parse_declaration_node(
         "calling_conv": None,
         "params": None,
         "full_decl": full_decl,
-        "is_array": False,
-        "array_size": None,
+        "is_array": bool(brackets),
+        "array_size": _array_size_text(brackets) if brackets else None,
     }
 
 
@@ -2338,33 +2327,21 @@ def main(
                 "[dim]carry them via --specials/--footer, or keep the existing file[/dim]"
             )
 
-    if dry_run:
-        if json_output:
-            json_print(
-                {
-                    "unresolved": len(unresolved),
-                    "externs": len(extern_info),
-                    "dropped_existing": dropped,
-                    "generated": content,
-                    "written": False,
-                }
-            )
-        else:
-            print(content)
-        return
-
-    atomic_write_text(target, content, encoding="utf-8")
+    payload: dict[str, typing.Any] = {
+        "unresolved": len(unresolved),
+        "externs": len(extern_info),
+        "dropped_existing": dropped,
+        "generated": content,
+        "written": not dry_run,
+    }
+    if not dry_run:
+        atomic_write_text(target, content, encoding="utf-8")
+        payload["output"] = str(target)
     if json_output:
-        json_print(
-            {
-                "unresolved": len(unresolved),
-                "externs": len(extern_info),
-                "dropped_existing": dropped,
-                "generated": content,
-                "written": True,
-                "output": str(target),
-            }
-        )
+        json_print(payload)
+        return
+    if dry_run:
+        print(content)
         return
     console.print(f"[green]build symbol-stubs:[/] wrote {target} ({len(unresolved)} symbols)")
 

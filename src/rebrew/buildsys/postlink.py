@@ -1047,40 +1047,39 @@ def main(
     if dry_run:
         payload["dry_run"] = True
     payload["reports"] = [r.as_dict() for r in reports]
-    if dry_run:
-        if json_output:
-            json_print(payload)
-            return
-        for report in reports:
-            stats = " ".join(f"{k}={v}" for k, v in report.stats.items())
-            detail = f" [{stats}]" if stats else ""
-            console.print(f"[dim]Would apply {report.name}{detail} → {target}[/dim]")
-        return
-    try:
-        owner = _raw_link_owner(target)
-        if owner is None:
-            atomic_write_bytes(target, patched)
-        elif not (
-            target.is_file()
-            and target.stat().st_size == len(patched)
-            and file_bytes_equal(target, patched)
-        ):
-            error_exit(
-                f"refusing to overwrite configured raw_link for target {owner!r}: {target}",
-                json_mode=json_output,
-                code=EXIT_ERROR,
-                hint="Use --output to write the normalized image to a separate path.",
-            )
-    except (ConfigError, OSError, ValueError) as exc:
-        error_exit(str(exc), json_mode=json_output, code=EXIT_ERROR)
+
+    def _report_detail(report: Any) -> str:
+        stats = " ".join(f"{k}={v}" for k, v in report.stats.items())
+        return f" [{stats}]" if stats else ""
+
+    if not dry_run:
+        try:
+            owner = _raw_link_owner(target)
+            if owner is None:
+                atomic_write_bytes(target, patched)
+            elif not (
+                target.is_file()
+                and target.stat().st_size == len(patched)
+                and file_bytes_equal(target, patched)
+            ):
+                error_exit(
+                    f"refusing to overwrite configured raw_link for target {owner!r}: {target}",
+                    json_mode=json_output,
+                    code=EXIT_ERROR,
+                    hint="Use --output to write the normalized image to a separate path.",
+                )
+        except (ConfigError, OSError, ValueError) as exc:
+            error_exit(str(exc), json_mode=json_output, code=EXIT_ERROR)
 
     if json_output:
         json_print(payload)
         return
 
     for report in reports:
-        stats = " ".join(f"{k}={v}" for k, v in report.stats.items())
-        detail = f" [{stats}]" if stats else ""
+        detail = _report_detail(report)
+        if dry_run:
+            console.print(f"[dim]Would apply {report.name}{detail} → {target}[/dim]")
+            continue
         console.print(
             f"[green]{report.name}:[/] {'changed' if report.changed else 'no change'}{detail}"
         )
