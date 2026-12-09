@@ -5514,8 +5514,13 @@ def _runs_a_held_command(config: WorkerConfig, _request: Any) -> Mapping[str, An
         }
 
 
-#: The variables that hand recompile's address and credential to a compile.
-_RECOMPILE_CREDENTIALS = ("REBREW_RECOMPILE_API_KEY", "REBREW_RECOMPILE_URL")
+#: The variables that hand recompile's address and credential to a compile, and the
+#: in-cluster host that credential may reach over plain HTTP.
+_RECOMPILE_CREDENTIALS = (
+    "REBREW_RECOMPILE_API_KEY",
+    "REBREW_RECOMPILE_URL",
+    "REBREW_RECOMPILE_INSECURE_CLUSTER_HOST",
+)
 
 
 def _reports_progress(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
@@ -5534,6 +5539,35 @@ def _credentials_view(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
     assert config.workspace is not None
     held = {name: os.environ.get(name) for name in _RECOMPILE_CREDENTIALS}
     (config.workspace / "credentials.json").write_text(json.dumps(held))
+    return _EXACT_VERIFY
+
+
+#: An in-cluster recompile host; :func:`_compiles_on_the_cluster_host` resolves it to loopback.
+_CLUSTER_HOST = "recompile.recompile.svc.cluster.local"
+
+
+def _compiles_on_the_cluster_host(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A compiling op's child that compiles once on ``REBREW_RECOMPILE_URL`` with the
+    recompile client, :data:`_CLUSTER_HOST` resolving to 127.0.0.1, writes the refusal
+    it got (or null) and answers EXACT."""
+    from unittest import mock
+
+    from rebrew.compiler.recompile_client import RecompileError, compile_source
+
+    assert config.workspace is not None
+    real_getaddrinfo = socket.getaddrinfo
+
+    def loopback(host: Any, *args: Any, **kwargs: Any) -> Any:
+        return real_getaddrinfo("127.0.0.1" if host == _CLUSTER_HOST else host, *args, **kwargs)
+
+    url = os.environ["REBREW_RECOMPILE_URL"]
+    try:
+        with mock.patch.object(socket, "getaddrinfo", loopback):
+            compile_source(url, "msvc-5.0", "int f;", [], timeout=10)
+        refusal = None
+    except RecompileError as exc:
+        refusal = str(exc)
+    (config.workspace / "compile.json").write_text(json.dumps(refusal))
     return _EXACT_VERIFY
 
 
@@ -5685,7 +5719,8 @@ class TestSupervisedCompiles:
         config, request, _inventory = _tail_call_project(tmp_path)
         assert config.workspace is not None
         monkeypatch.setenv("REBREW_RECOMPILE_API_KEY", "k" * 32)
-        monkeypatch.setenv("REBREW_RECOMPILE_URL", "https://recompile.invalid")
+        monkeypatch.setenv("REBREW_RECOMPILE_URL", "http://recompile.recompile.svc:8001")
+        monkeypatch.setenv("REBREW_RECOMPILE_INSECURE_CLUSTER_HOST", "recompile.recompile.svc")
         skeleton = OPS["rebrew.skeleton"]
         monkeypatch.setitem(
             OPS, "rebrew.skeleton", dataclasses.replace(skeleton, run=_environment_view)
@@ -5700,8 +5735,56 @@ class TestSupervisedCompiles:
         held = json.loads((config.workspace / "credentials.json").read_text())
         assert held == {
             "REBREW_RECOMPILE_API_KEY": "k" * 32,
-            "REBREW_RECOMPILE_URL": "https://recompile.invalid",
+            "REBREW_RECOMPILE_URL": "http://recompile.recompile.svc:8001",
+            # Without it the child's compile refuses to send the key over plain HTTP.
+            "REBREW_RECOMPILE_INSECURE_CLUSTER_HOST": "recompile.recompile.svc",
         }
+
+    def test_a_compiling_child_sends_the_key_over_http_to_the_cluster_host(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        posts: list[tuple[str, str | None]] = []
+
+        class Recompile(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                posts.append((self.path, self.headers.get("Authorization")))
+                body = {"status": "error", "error_code": "toolchain_failure", "log": "error C2065"}
+                data = json.dumps(body).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            @override
+            def log_message(self, *_args: Any, **_kwargs: Any) -> None:
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Recompile)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
+        thread.start()
+        config = self._worker(tmp_path)
+        assert config.workspace is not None
+        monkeypatch.setenv("REBREW_RECOMPILE_API_KEY", "k" * 47)
+        monkeypatch.setenv("REBREW_RECOMPILE_URL", f"http://{_CLUSTER_HOST}:{server.server_port}")
+        monkeypatch.setenv("REBREW_RECOMPILE_INSECURE_CLUSTER_HOST", _CLUSTER_HOST)
+        monkeypatch.delenv("REBREW_JOB_COMPILE_SOCKET", raising=False)
+        name = "rebrew.verify_function"
+        monkeypatch.setitem(
+            OPS, name, dataclasses.replace(OPS[name], run=_compiles_on_the_cluster_host)
+        )
+        try:
+            status, reply = dispatch(config, name, _VERIFY_BODY)
+        finally:
+            server.shutdown()
+            server.server_close()
+        assert status == 200, reply
+        # The compile got its verdict; nothing refused the key before the POST.
+        assert json.loads((config.workspace / "compile.json").read_text()) is None
+        assert posts == [("/api/v1/compile", "Bearer " + "k" * 47)]
 
     def test_a_torn_ledger_line_is_never_dropped_nor_counted_twice(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

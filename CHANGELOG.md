@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** `rebrew ops serve` hands `REBREW_RECOMPILE_INSECURE_CLUSTER_HOST` to a compiling op's supervised child. Without it, an op with `REBREW_RECOMPILE_API_KEY` and an `http://` in-cluster `REBREW_RECOMPILE_URL` reported NOT_RUN (`authenticated recompile service requires HTTPS`) and sent no compile.
+
 ## [6.134.0] - 2026-12-09
 
 - **Changed:** accelerated hot paths across metadata, C parsing, binary formats, and relocations: added a single-walk anchor/definition scan in `metadata/anchors.py`, reused `parser_bytes` and parsed byte buffers in `c_syntax/parser.py`, avoided per-file copies in `metadata/bindings.py`, and precompiled `struct.Struct` unpackers in `formats/{import_table,ne_analysis,lzexe}.py`, `compare/coff_reloc.py`, and `matcher/parsers.py` (with single-pass `hoist_and_replace` in `matcher/mutations/`).
