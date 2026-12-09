@@ -43,6 +43,188 @@ lazy from rebrew.utils import TerminalTable, untrusted_ident
 MIN_CLUSTER_SIZE = 2
 
 
+_X86_32_JCC_MNEMS: tuple[str, ...] = (
+    "jo",
+    "jno",
+    "jb",
+    "jae",
+    "je",
+    "jne",
+    "jbe",
+    "ja",
+    "js",
+    "jns",
+    "jp",
+    "jnp",
+    "jl",
+    "jge",
+    "jle",
+    "jg",
+)
+_X86_32_GRP1_MNEMS: tuple[str, ...] = ("add", "or", "adc", "sbb", "and", "sub", "xor", "cmp")
+_X86_32_ONE_BYTE_TABLE: tuple[str | None, ...] = tuple(
+    "push"
+    if 0x50 <= op <= 0x57
+    else "pop"
+    if 0x58 <= op <= 0x5F
+    else {0x90: "nop", 0xC3: "ret", 0xC9: "leave", 0xCC: "int3"}.get(op)
+    for op in range(256)
+)
+_X86_32_MODRM_TABLE: tuple[str | None, ...] = tuple(
+    {
+        0x01: "add",
+        0x03: "add",
+        0x09: "or",
+        0x0B: "or",
+        0x21: "and",
+        0x23: "and",
+        0x29: "sub",
+        0x2B: "sub",
+        0x31: "xor",
+        0x33: "xor",
+        0x39: "cmp",
+        0x3B: "cmp",
+        0x85: "test",
+        0x89: "mov",
+        0x8B: "mov",
+        0x8D: "lea",
+    }.get(op)
+    for op in range(256)
+)
+
+
+def _x86_32_histogram(code: bytes, va: int, md: Any) -> dict[str, int]:
+    """Build a mnemonic histogram for x86-32 *code* with Capstone fallback for rare ops."""
+    code_len = len(code)
+    mnemonics: dict[str, int] = {}
+    mnem_get = mnemonics.get
+    one_byte = _X86_32_ONE_BYTE_TABLE
+    fast_modrm = _X86_32_MODRM_TABLE
+    jcc_mnems = _X86_32_JCC_MNEMS
+    grp1_mnems = _X86_32_GRP1_MNEMS
+    pos = 0
+    while pos < code_len:
+        op0 = code[pos]
+        m1 = one_byte[op0]
+        if m1 is not None:
+            mnemonics[m1] = mnem_get(m1, 0) + 1
+            pos += 1
+            continue
+        mm = fast_modrm[op0]
+        if mm is not None and pos + 2 <= code_len:
+            modrm = code[pos + 1]
+            mod = modrm >> 6
+            rm = modrm & 7
+            if mod == 3:
+                if op0 != 0x8D:
+                    mnemonics[mm] = mnem_get(mm, 0) + 1
+                    pos += 2
+                    continue
+            elif mod == 1:
+                ilen = 4 if rm == 4 else 3
+                if pos + ilen <= code_len:
+                    mnemonics[mm] = mnem_get(mm, 0) + 1
+                    pos += ilen
+                    continue
+            elif mod == 0:
+                if rm == 5:
+                    if pos + 6 <= code_len:
+                        mnemonics[mm] = mnem_get(mm, 0) + 1
+                        pos += 6
+                        continue
+                elif rm == 4:
+                    if pos + 3 <= code_len:
+                        ilen = 7 if (code[pos + 2] & 7) == 5 else 3
+                        if pos + ilen <= code_len:
+                            mnemonics[mm] = mnem_get(mm, 0) + 1
+                            pos += ilen
+                            continue
+                else:
+                    mnemonics[mm] = mnem_get(mm, 0) + 1
+                    pos += 2
+                    continue
+            else:
+                ilen = 7 if rm == 4 else 6
+                if pos + ilen <= code_len:
+                    mnemonics[mm] = mnem_get(mm, 0) + 1
+                    pos += ilen
+                    continue
+        if pos + 5 <= code_len:
+            if op0 == 0xE8:
+                mnemonics["call"] = mnem_get("call", 0) + 1
+                pos += 5
+                continue
+            if op0 == 0xE9:
+                mnemonics["jmp"] = mnem_get("jmp", 0) + 1
+                pos += 5
+                continue
+            if 0xB8 <= op0 <= 0xBF or 0xA0 <= op0 <= 0xA3:
+                mnemonics["mov"] = mnem_get("mov", 0) + 1
+                pos += 5
+                continue
+            if op0 == 0x68:
+                mnemonics["push"] = mnem_get("push", 0) + 1
+                pos += 5
+                continue
+        if pos + 2 <= code_len:
+            if 0x70 <= op0 <= 0x7F:
+                jm = jcc_mnems[op0 - 0x70]
+                mnemonics[jm] = mnem_get(jm, 0) + 1
+                pos += 2
+                continue
+            if op0 == 0xEB:
+                mnemonics["jmp"] = mnem_get("jmp", 0) + 1
+                pos += 2
+                continue
+            if op0 == 0x6A:
+                mnemonics["push"] = mnem_get("push", 0) + 1
+                pos += 2
+                continue
+        if op0 == 0x83 and pos + 2 <= code_len:
+            modrm = code[pos + 1]
+            mod = modrm >> 6
+            if mod == 3 and pos + 3 <= code_len:
+                gm = grp1_mnems[(modrm >> 3) & 7]
+                mnemonics[gm] = mnem_get(gm, 0) + 1
+                pos += 3
+                continue
+            if mod == 1:
+                ilen = 5 if (modrm & 7) == 4 else 4
+                if pos + ilen <= code_len:
+                    gm = grp1_mnems[(modrm >> 3) & 7]
+                    mnemonics[gm] = mnem_get(gm, 0) + 1
+                    pos += ilen
+                    continue
+            if modrm == 0x3D and pos + 7 <= code_len:
+                mnemonics["cmp"] = mnem_get("cmp", 0) + 1
+                pos += 7
+                continue
+        if op0 == 0x0F and pos + 6 <= code_len:
+            op1 = code[pos + 1]
+            if 0x80 <= op1 <= 0x8F:
+                jm = jcc_mnems[op1 - 0x80]
+                mnemonics[jm] = mnem_get(jm, 0) + 1
+                pos += 6
+                continue
+        if op0 == 0xFF and pos + 6 <= code_len:
+            op1 = code[pos + 1]
+            if op1 == 0x15:
+                mnemonics["call"] = mnem_get("call", 0) + 1
+                pos += 6
+                continue
+            if op1 == 0x25:
+                mnemonics["jmp"] = mnem_get("jmp", 0) + 1
+                pos += 6
+                continue
+        decoded = next(md.disasm_lite(code[pos : pos + 15], va + pos, count=1), None)
+        if decoded is None:
+            break
+        _, size, mnemonic, _ = decoded
+        mnemonics[mnemonic] = mnem_get(mnemonic, 0) + 1
+        pos += size
+    return mnemonics
+
+
 def disasm_signature(
     code: bytes, va: int, cs_arch: int | str, cs_mode: int | str
 ) -> dict[str, Any] | None:
@@ -56,27 +238,31 @@ def disasm_signature(
     unrelated destinations).  Returns ``None`` when nothing disassembles
     (empty or undecodable input).
     """
+    if not code:
+        return None
     import capstone
 
     from rebrew.matcher.scoring import get_cs
 
-    # cfg.capstone_arch/capstone_mode return ints; the defaults are the
-    # constant-name strings.  Accept either form.
-    def _resolve(value: int | str) -> int:
-        return value if isinstance(value, int) else int(getattr(capstone, value))
-
-    md = get_cs(_resolve(cs_arch), _resolve(cs_mode))
-    mnemonics: dict[str, int] = {}
-    calls = 0
-    branches = 0
-    for _, _, mnemonic, _ in md.disasm_lite(code, va):
-        mnemonics[mnemonic] = mnemonics.get(mnemonic, 0) + 1
-        if mnemonic.startswith("call"):
-            calls += 1
-        elif mnemonic == "jmp" or mnemonic.startswith("j"):
-            branches += 1
+    arch = cs_arch if isinstance(cs_arch, int) else int(getattr(capstone, cs_arch))
+    mode = cs_mode if isinstance(cs_mode, int) else int(getattr(capstone, cs_mode))
+    md = get_cs(arch, mode)
+    if arch == capstone.CS_ARCH_X86 and mode == capstone.CS_MODE_32:
+        mnemonics = _x86_32_histogram(code, va, md)
+    else:
+        mnemonics = {}
+        mnem_get = mnemonics.get
+        for _, _, mnemonic, _ in md.disasm_lite(code, va):
+            mnemonics[mnemonic] = mnem_get(mnemonic, 0) + 1
     if not mnemonics:
         return None
+    calls = 0
+    branches = 0
+    for mnemonic, count in mnemonics.items():
+        if mnemonic.startswith("call"):
+            calls += count
+        elif mnemonic.startswith("j"):
+            branches += count
     return {"histogram": mnemonics, "calls": calls, "branches": branches, "size": len(code)}
 
 
@@ -97,6 +283,9 @@ def clean_count(value: Any) -> float:
     return cleaned if math.isfinite(cleaned) and cleaned > 0 else 0.0
 
 
+_MAX_SAFE_INT = 1 << 1000
+
+
 def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
     """Cosine similarity between two mnemonic histograms (0.0-1.0).
 
@@ -108,9 +297,32 @@ def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
     cleaning, its per-row max scale (which cancels in the cosine and keeps
     huge counts finite), and its zero-norm -> 0.0 rule.
     """
-    clean_a = {m: c for m, v in hist_a.items() if (c := clean_count(v)) > 0}
-    clean_b = {m: c for m, v in hist_b.items() if (c := clean_count(v)) > 0}
-    if not clean_a or not clean_b:
+    max_safe = _MAX_SAFE_INT
+    clean_a: dict[str, float] = {}
+    for m, v in hist_a.items():
+        if type(v) is int:
+            if 0 < v < max_safe:
+                clean_a[m] = float(v)
+            elif v > 0:
+                c = clean_count(v)
+                if c > 0:
+                    clean_a[m] = c
+        elif (c := clean_count(v)) > 0:
+            clean_a[m] = c
+    if not clean_a:
+        return 0.0
+    clean_b: dict[str, float] = {}
+    for m, v in hist_b.items():
+        if type(v) is int:
+            if 0 < v < max_safe:
+                clean_b[m] = float(v)
+            elif v > 0:
+                c = clean_count(v)
+                if c > 0:
+                    clean_b[m] = c
+        elif (c := clean_count(v)) > 0:
+            clean_b[m] = c
+    if not clean_b:
         return 0.0
     # Scale by each side's max like score_matrix: an unscaled 1e308 count
     # overflows the dot/norm to inf, where the vectorised path reads 1.0
@@ -118,9 +330,17 @@ def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
     scale_a = max(clean_a.values())
     scale_b = max(clean_b.values())
     if len(clean_a) <= len(clean_b):
-        dot = sum((va / scale_a) * (clean_b.get(m, 0.0) / scale_b) for m, va in clean_a.items())
+        dot = sum(
+            (va / scale_a) * (vb / scale_b)
+            for m, va in clean_a.items()
+            if (vb := clean_b.get(m)) is not None
+        )
     else:
-        dot = sum((vb / scale_b) * (clean_a.get(m, 0.0) / scale_a) for m, vb in clean_b.items())
+        dot = sum(
+            (vb / scale_b) * (va / scale_a)
+            for m, vb in clean_b.items()
+            if (va := clean_a.get(m)) is not None
+        )
     if not dot > 0.0:
         return 0.0
     norm_a = math.sqrt(sum((c / scale_a) ** 2 for c in clean_a.values()))
