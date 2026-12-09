@@ -1122,8 +1122,23 @@ def run_rebrew_child(
     finally:
         if pipe is not None:
             pipe.close()
-    refused = process.returncode != 0 and not (outcome_exit and process.returncode == 1)
-    if refused and outcome_exit and process.returncode == EXIT_ERROR:
+    return _child_report(
+        name, project, process.returncode, stdout, stderr, outcome_exit=outcome_exit
+    )
+
+
+def _child_report(
+    name: str,
+    project: Path,
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    *,
+    outcome_exit: bool,
+) -> dict[str, Any]:
+    """The JSON report of a finished ``rebrew`` child, or the refusal its exit and stderr name."""
+    refused = returncode != 0 and not (outcome_exit and returncode == 1)
+    if refused and outcome_exit and returncode == EXIT_ERROR:
         # rebrew test prints a NOT_RUN result (the compile service never ran it) and exits 2.
         with contextlib.suppress(json.JSONDecodeError):
             printed = json.loads(stdout)
@@ -1156,7 +1171,7 @@ def run_rebrew_child(
         logger.error(
             "rebrew %s exited %d: %s",
             name,
-            process.returncode,
+            returncode,
             escape_log_text(without_host_paths(stderr.strip(), [project])),
         )
         raise OpsError(bounded(f"rebrew {name} failed: {without_host_paths(message, [project])}"))

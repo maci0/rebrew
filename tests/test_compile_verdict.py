@@ -216,7 +216,7 @@ class _RejectingRecompile(http.server.BaseHTTPRequestHandler):
 def test_a_retained_toolchain_rejection_is_a_verdictless_422(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The retained comparison runs ``rebrew test`` as a child; its rejection keeps its kind."""
+    """The retained comparison's ``rebrew test`` (run in process here) keeps its rejection's kind."""
     from ops_in_process import install_in_process_rebrew
 
     install_in_process_rebrew(monkeypatch)

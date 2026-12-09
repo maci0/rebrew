@@ -10425,3 +10425,50 @@ def test_parse_refusal_for_a_compiling_op_carries_remote_compile_totals(
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize(
+    ("kind", "code"),
+    [
+        ("usage", "invalid-request"),
+        ("compiler_not_offered", "compiler-not-offered"),
+        ("toolchain_rejected", "toolchain-rejected"),
+    ],
+)
+def test_a_child_refusal_maps_by_kind_past_a_trailing_warning(
+    tmp_path: Path, kind: str, code: str
+) -> None:
+    """The JSON error line counts wherever it sits in stderr, as the real child runner reads it."""
+    from rebrew.ops.core import OpsError
+    from rebrew.ops.handlers_analysis import _child_report
+
+    stderr = json.dumps({"error": {"kind": kind, "message": "m"}}) + "\nWARNING: x\n"
+    with pytest.raises(OpsError) as refused:
+        _child_report("test", tmp_path, 2, "", stderr, outcome_exit=False)
+    assert refused.value.code == code
+
+
+def test_a_child_refusal_of_another_kind_keeps_its_own_error(tmp_path: Path) -> None:
+    from rebrew.metadata.bindings import BindingConflictError
+    from rebrew.ops.core import DecompmeContextChanged
+    from rebrew.ops.handlers_analysis import _child_report
+
+    for kind, error in (
+        ("binding_conflict", BindingConflictError),
+        ("decompme_context_changed", DecompmeContextChanged),
+    ):
+        stderr = json.dumps({"error": {"kind": kind, "message": "m"}}) + "\nWARNING: x\n"
+        with pytest.raises(error):
+            _child_report("test", tmp_path, 2, "", stderr, outcome_exit=False)
+
+
+def test_a_child_without_an_error_line_or_report_is_named_so(tmp_path: Path) -> None:
+    from rebrew.ops.core import OpsError
+    from rebrew.ops.handlers_analysis import _child_report
+
+    with pytest.raises(OpsError, match="failed: no error report"):
+        _child_report("test", tmp_path, 2, "", "ValueError: boom\n", outcome_exit=False)
+    with pytest.raises(OpsError, match="printed no JSON report"):
+        _child_report("test", tmp_path, 0, "not json", "", outcome_exit=False)
+    with pytest.raises(OpsError, match="not an object"):
+        _child_report("test", tmp_path, 0, "[]", "", outcome_exit=False)
