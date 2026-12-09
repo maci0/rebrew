@@ -40,6 +40,12 @@ class TestDataPatch:
         assert len(report["input_digest"]) == 64
         assert not directory.exists()
 
+    def test_a_stale_digest_is_refused_before_the_lock_creates_files(self, tmp_path: Path) -> None:
+        (tmp_path / "rebrew-project.toml").write_text("")
+        with pytest.raises(ValueError, match="changed since preview"):
+            patch_data_fields_batch(tmp_path, [_update(note="x")], expected_digest="0" * 64)
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["rebrew-project.toml"]
+
     def test_multifield_multirow_has_one_publication(self, tmp_path: Path) -> None:
         from rebrew.utils import atomic_write_locked
 

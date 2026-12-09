@@ -807,9 +807,9 @@ def patch_data_fields_batch(
         changed = _patch_data_document(doc, normalized, now=now)
         return doc, digest, changed
 
-    if dry_run:
-        _doc, digest, changed = prepare(locked=False)
-    else:
+    # Validate the whole operation before the lock can create any files.
+    _doc, digest, changed = prepare(locked=False)
+    if not dry_run:
         with metadata_write_lock(directory, DATA_METADATA_FILENAME):
             doc, digest, changed = prepare(locked=True)
             if changed:
