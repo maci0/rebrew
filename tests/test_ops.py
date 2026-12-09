@@ -97,7 +97,7 @@ TOKEN = secrets.token_hex(16)
 #: Bound on any child process or HTTP wait, so a wedged worker fails the test.
 WAIT_SECONDS = 120
 #: Longest a stub recompile holds its first compile waiting for a concurrent one.
-_HOLD_SECONDS = 0.5
+_HOLD_SECONDS = 0.15
 #: The `remote_compile` of a compiling op that called no recompile service.
 NO_REMOTE_COMPILES = {"count": 0, "billed_undelivered": 0, "unsettled": 0, "wait_ms": 0}
 
@@ -498,6 +498,28 @@ def _tail_call_project(root: Path) -> tuple[WorkerConfig, dict[str, Any], Path]:
 def _in_process(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     """Answer op *name* in the test's own process, where a patch of its internals applies."""
     monkeypatch.setitem(OPS, name, dataclasses.replace(OPS[name], ceilings=None))
+
+
+def _call_references_in_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer ``rebrew.call_references`` in-process for tests not verifying supervision."""
+    from rebrew.ops import supervise
+
+    real_run = supervise.run_supervised
+
+    def _run(
+        config: WorkerConfig,
+        name: str,
+        fn: Any,
+        ceilings: Any,
+        policy: Any,
+        request: Any,
+        unsupervised: Any,
+    ) -> Any:
+        if name == "rebrew.call_references":
+            return fn(config, request)
+        return real_run(config, name, fn, ceilings, policy, request, unsupervised)
+
+    monkeypatch.setattr(supervise, "run_supervised", _run)
 
 
 def _barrier_address(config: WorkerConfig) -> str:
@@ -1047,6 +1069,13 @@ def _slot_calls(reply: dict[str, Any], slot: int) -> list[tuple[str, int]]:
 
 
 class TestCallReferences:
+    @pytest.fixture(autouse=True)
+    def _scan_in_process(
+        self, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        if request.node.name != "test_a_call_scan_runs_in_a_supervised_child":
+            _call_references_in_process(monkeypatch)
+
     def test_a_project_neither_reads_nor_warms_another_projects_scan(
         self, analysed_project: tuple[WorkerConfig, Path, Path]
     ) -> None:
@@ -2322,7 +2351,10 @@ class TestProjectOps:
 class TestProjectPaths:
     """project_dir is absolute and, with a workspace, resolves inside it."""
 
-    def test_relative_project_dir_is_refused(self, world: tuple[WorkerConfig, Path]) -> None:
+    def test_relative_project_dir_is_refused(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _in_process(monkeypatch, "rebrew.identify_library")
         config, project = world
         relative = os.path.relpath(project)
         body = json.dumps({"project_dir": relative}).encode()
@@ -2402,9 +2434,9 @@ def _self_signed_certificate(directory: Path) -> None:
     cert, key = directory / "cert.pem", directory / "key.pem"
     subprocess.run(
         [
-            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-            "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
-            "-keyout", str(key), "-out", str(cert),
+            "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+            "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1",
+            "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", str(key), "-out", str(cert),
         ],
         check=True,
         capture_output=True,
@@ -4622,10 +4654,14 @@ class TestReconstructionOps:
         [(status, body)] = answers
         assert (status, json.loads(body)["error"], json.loads(body)["detail"]) == answer
 
-    def test_reference_flirt_inflates_a_bounded_sig(self, world: tuple[WorkerConfig, Path]) -> None:
+    def test_reference_flirt_inflates_a_bounded_sig(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         import zlib
 
         from rebrew.library.flirt import MAX_SIG_INFLATED_BYTES
+
+        _in_process(monkeypatch, "rebrew.reference_flirt")
 
         config, project = world
         assert config.filestore is not None
@@ -7100,74 +7136,40 @@ class TestHttpTransport:
                 process.kill()
                 process.wait(timeout=WAIT_SECONDS)
 
+    @staticmethod
+    @contextlib.contextmanager
+    def _serve_in_process(root: Path) -> Generator[tuple[int, Path]]:
+        """Run a one-slot in-process ``OpsServer`` over a worker root; yields (port, workspace)."""
+        from rebrew.ops import OpsServer
+
+        filestore, workspace = _worker_dirs(root)
+        with OpsServer(("127.0.0.1", 0), WorkerConfig(filestore, workspace), TOKEN, 1) as srv:
+            port = srv.server_address[1]
+            srv.allowed_hosts = frozenset({*srv.allowed_hosts, f"relumea-rebrew:{port}"})
+            thread = threading.Thread(
+                target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            thread.start()
+            try:
+                yield port, workspace
+            finally:
+                srv.shutdown()
+                thread.join(timeout=WAIT_SECONDS)
+            assert not thread.is_alive()
+
     @pytest.fixture
-    def server(self, tmp_path: Path) -> Any:
-        """A one-slot ``rebrew ops serve`` of its own, for a test that holds the slot or writes."""
-        with self._serve(tmp_path) as served:
+    def server(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+        """A one-slot in-process ``OpsServer`` of its own, for a test that writes the workspace."""
+        install_in_process_rebrew(monkeypatch)
+        with self._serve_in_process(tmp_path) as served:
             yield served
 
     @pytest.fixture(scope="class")
     @classmethod
     def slot_free_server(cls, tmp_path_factory: pytest.TempPathFactory) -> Any:
         """One server shared by tests whose requests never take the slot or write the workspace."""
-        from rebrew.ops import OpsServer
-
-        filestore, workspace = _worker_dirs(tmp_path_factory.mktemp("serve"))
-        config = WorkerConfig(filestore, workspace)
-        with OpsServer(("127.0.0.1", 0), config, TOKEN, 1) as server:
-            port = server.server_address[1]
-            server.allowed_hosts = frozenset({*server.allowed_hosts, f"relumea-rebrew:{port}"})
-            thread = threading.Thread(
-                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-            )
-            thread.start()
-            try:
-                yield port, workspace
-            finally:
-                server.shutdown()
-                thread.join(timeout=WAIT_SECONDS)
-            assert not thread.is_alive()
-
-    @staticmethod
-    @contextlib.contextmanager
-    def _serve(root: Path) -> Generator[tuple[int, Path]]:
-        """Run ``rebrew ops serve`` with one slot over a worker root; yields (port, workspace)."""
-        filestore, workspace = _worker_dirs(root)
-        port = _free_port()
-        process = subprocess.Popen(
-            _rebrew(
-                "ops",
-                "serve",
-                "--port",
-                str(port),
-                "--filestore",
-                str(filestore),
-                "--workspace",
-                str(workspace),
-                "--concurrency",
-                "1",
-                "--allowed-hosts",
-                f"relumea-rebrew:{port}",
-            ),
-            env={**os.environ, "REBREW_OPS_TOKEN": TOKEN, "PYTHONUNBUFFERED": "1"},
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        deadline = time.monotonic() + WAIT_SECONDS
-        try:
-            while True:
-                assert process.poll() is None, "rebrew ops serve exited"
-                assert time.monotonic() < deadline, "rebrew ops serve did not start"
-                try:
-                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
-                    break
-                except OSError:
-                    time.sleep(0.02)
-            yield port, workspace
-        finally:
-            process.terminate()
-            process.wait(timeout=WAIT_SECONDS)
+        with cls._serve_in_process(tmp_path_factory.mktemp("serve")) as served:
+            yield served
 
     def _post(self, port: int, path: str, body: bytes, headers: dict[str, str]) -> tuple[int, Any]:
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
@@ -7949,7 +7951,7 @@ def _tar_bytes(
     import tarfile
 
     buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+    with tarfile.open(fileobj=buffer, mode="w:gz", compresslevel=1) as archive:
         for name, data, kind in members:
             info = tarfile.TarInfo(name)
             if kind == "file":
@@ -8146,6 +8148,7 @@ class TestImportArchive:
     ) -> None:
         if request.node.get_closest_marker("supervised") is None:
             _in_process(monkeypatch, "rebrew.import_archive")
+            _call_references_in_process(monkeypatch)
 
     def test_every_target_of_an_archive_is_confined_not_only_the_selected_one(
         self, analysed_project: tuple[WorkerConfig, Path, Path], tmp_path: Path
@@ -9749,8 +9752,9 @@ class TestMalformedInput:
     """A caller's malformed file is answered, never an engine fault or no answer."""
 
     def test_a_project_signature_python_flirt_panics_on_is_skipped_and_named(
-        self, world: tuple[WorkerConfig, Path]
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        _in_process(monkeypatch, "rebrew.identify_library")
         config, project = world
         sigs = project / "flirt_sigs"
         sigs.mkdir(exist_ok=True)
@@ -9763,8 +9767,9 @@ class TestMalformedInput:
         assert reply["unreadable_signatures"] == ["bad.sig"]
 
     def test_an_uploaded_signature_python_flirt_panics_on_is_the_callers_422(
-        self, world: tuple[WorkerConfig, Path]
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        _in_process(monkeypatch, "rebrew.reference_flirt")
         config, project = world
         assert config.filestore is not None
         digest, key = _store(config.filestore, (MALFORMED / "flirt-panic.sig").read_bytes())
