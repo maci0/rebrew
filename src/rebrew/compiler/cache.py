@@ -1550,6 +1550,7 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
 def _include_closure_valid(closure: _Closure) -> bool:
     paths, _, observed, misses, shadows = closure
     token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
+    rp_token = _CALL_REALPATH_CACHE.set({}) if _CALL_REALPATH_CACHE.get() is None else None
     try:
         return (
             _header_stats(paths) == observed
@@ -1562,6 +1563,8 @@ def _include_closure_valid(closure: _Closure) -> bool:
         # the tree, so the closure is stale and the caller re-resolves.
         return False
     finally:
+        if rp_token is not None:
+            _CALL_REALPATH_CACHE.reset(rp_token)
         if token is not None:
             _CALL_DIR_CACHE.reset(token)
 
@@ -1641,43 +1644,84 @@ def _resolve_include_paths_with_stats(
     # The plain and MSVC-parent scans resolve the same headers; share their
     # bracketing reads so each header is read+hashed once, not twice.
     read_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]] = {}
+    msvc_differs_flag: list[bool] = [False]
     dir_token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
     rp_token = _CALL_REALPATH_CACHE.set({}) if _CALL_REALPATH_CACHE.get() is None else None
     try:
-        paths, fallback, observed, consistent = scan_include_closure(
-            source_content,
-            source_dir,
-            include_dirs,
-            unresolved=misses,
-            probes=misses,
-            shadow=shadows,
-            read_cache=read_cache,
-        )
-        msvc_paths, msvc_fallback, msvc_observed, msvc_consistent = scan_include_closure(
-            source_content,
-            source_dir,
-            include_dirs,
-            unresolved=misses,
-            probes=misses,
-            shadow=shadows,
-            msvc_include_parents=True,
-            read_cache=read_cache,
-        )
+        if scan_include_closure is _DEFAULT_SCAN_INCLUDE_CLOSURE:
+            paths, fallback, observed, consistent = _scan_include_closure_impl(
+                source_content,
+                source_dir,
+                include_dirs,
+                unresolved=misses,
+                probes=misses,
+                shadow=shadows,
+                read_cache=read_cache,
+                msvc_differs_out=msvc_differs_flag,
+            )
+            if msvc_differs_flag[0] or not consistent:
+                msvc_paths, msvc_fallback, msvc_observed, msvc_consistent = (
+                    _scan_include_closure_impl(
+                        source_content,
+                        source_dir,
+                        include_dirs,
+                        unresolved=misses,
+                        probes=misses,
+                        shadow=shadows,
+                        msvc_include_parents=True,
+                        read_cache=read_cache,
+                    )
+                )
+                observations = dict(zip(paths, observed, strict=True))
+                for path, observation in zip(msvc_paths, msvc_observed, strict=True):
+                    if path in observations and observations[path] != observation:
+                        consistent = False
+                    observations[path] = observation
+                paths = tuple(sorted(observations))
+                observed = tuple(observations[path] for path in paths)
+                fallback = fallback or msvc_fallback
+                consistent = consistent and msvc_consistent
+        else:
+            paths, fallback, observed, consistent = scan_include_closure(
+                source_content,
+                source_dir,
+                include_dirs,
+                unresolved=misses,
+                probes=misses,
+                shadow=shadows,
+                read_cache=read_cache,
+            )
+            msvc_paths, msvc_fallback, msvc_observed, msvc_consistent = scan_include_closure(
+                source_content,
+                source_dir,
+                include_dirs,
+                unresolved=misses,
+                probes=misses,
+                shadow=shadows,
+                msvc_include_parents=True,
+                read_cache=read_cache,
+            )
+            observations = dict(zip(paths, observed, strict=True))
+            for path, observation in zip(msvc_paths, msvc_observed, strict=True):
+                if path in observations and observations[path] != observation:
+                    consistent = False
+                observations[path] = observation
+            paths = tuple(sorted(observations))
+            observed = tuple(observations[path] for path in paths)
+            fallback = fallback or msvc_fallback
+            consistent = consistent and msvc_consistent
     finally:
         if rp_token is not None:
             _CALL_REALPATH_CACHE.reset(rp_token)
         if dir_token is not None:
             _CALL_DIR_CACHE.reset(dir_token)
-    observations = dict(zip(paths, observed, strict=True))
-    for path, observation in zip(msvc_paths, msvc_observed, strict=True):
-        if path in observations and observations[path] != observation:
-            consistent = False
-        observations[path] = observation
-    paths = tuple(sorted(observations))
-    observed = tuple(observations[path] for path in paths)
-    fallback = fallback or msvc_fallback
-    consistent = consistent and msvc_consistent
-    closure = (paths, fallback, observed, tuple(misses), tuple(shadows))
+    closure = (
+        paths,
+        fallback,
+        observed,
+        tuple(dict.fromkeys(misses)),
+        tuple(dict.fromkeys(shadows)),
+    )
     if not consistent:
         return paths, True, None
     with _INCLUDE_CLOSURE_LOCK:
@@ -1826,6 +1870,40 @@ def scan_include_closure(
     *identities* pins each symlink chain around its read; differing lexical
     and resolved parents with nested quoted includes are refused for review.
     """
+    return _scan_include_closure_impl(
+        source_content,
+        source_dir,
+        include_dirs,
+        unresolved=unresolved,
+        probes=probes,
+        contents=contents,
+        shadow=shadow,
+        lexical=lexical,
+        identities=identities,
+        msvc_include_parents=msvc_include_parents,
+        read_cache=read_cache,
+    )
+
+
+_DEFAULT_SCAN_INCLUDE_CLOSURE = scan_include_closure
+
+
+def _scan_include_closure_impl(
+    source_content: str,
+    source_dir: str | None,
+    include_dirs: tuple[str, ...],
+    *,
+    unresolved: list[tuple[str, tuple[str, ...]]] | None = None,
+    probes: list[tuple[str, tuple[str, ...]]] | None = None,
+    contents: dict[str, bytes] | None = None,
+    shadow: list[_ShadowProbe] | None = None,
+    lexical: list[tuple[Path, Path]] | None = None,
+    identities: dict[Path, dict[str, Any]] | None = None,
+    msvc_include_parents: bool = False,
+    read_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]]
+    | None = None,
+    msvc_differs_out: list[bool] | None = None,
+) -> tuple[tuple[str, ...], bool, tuple[tuple[int, int, int, int, str], ...], bool]:
     source_path = _include_path(source_dir) if source_dir else None
     include_paths = [_include_path(d) for d in include_dirs]
     search_dirs = include_paths if source_path is None else [source_path, *include_paths]
@@ -1840,12 +1918,14 @@ def scan_include_closure(
     observed: dict[str, tuple[int, int, int, int, str]] = {}
     fallback = False
     consistent = True
+    track_msvc = msvc_differs_out is not None and not msvc_include_parents
 
     def _scan(
         text: str,
         base_dir: Path | None,
         current: Path | None = None,
         parents: tuple[Path, ...] = (),
+        msvc_parents: tuple[Path, ...] = (),
     ) -> bool:
         """Scan the directives and report whether there was an include to search for."""
         nonlocal fallback, consistent
@@ -1855,6 +1935,13 @@ def scan_include_closure(
             if kind == "nonliteral" or not name:
                 fallback = True
                 return True
+            if (
+                track_msvc
+                and msvc_differs_out is not None
+                and not msvc_differs_out[0]
+                and ("\\" in name or ":" in name or name.startswith("/"))
+            ):
+                msvc_differs_out[0] = True
             if msvc_include_parents:
                 if name.startswith(("\\", "/")) or ":" in name:
                     raise ValueError("unsupported rooted or drive-qualified MSVC include")
@@ -1865,13 +1952,18 @@ def scan_include_closure(
             # Quote includes search the including file's directory first,
             # then the /I dirs; angle includes search the /I dirs only.
             if kind == "quote" and base_dir is not None:
-                dirs = list(
-                    dict.fromkeys(
-                        (base_dir, *parents, *include_paths)
-                        if msvc_include_parents
-                        else (base_dir, *search_dirs)
+                if msvc_include_parents:
+                    dirs = list(dict.fromkeys((base_dir, *parents, *include_paths)))
+                else:
+                    dirs = (
+                        list(dict.fromkeys(search_dirs))
+                        if base_dir == source_path
+                        else list(dict.fromkeys((base_dir, *search_dirs)))
                     )
-                )
+                    if track_msvc and msvc_differs_out is not None and not msvc_differs_out[0]:
+                        msvc_dirs = list(dict.fromkeys((base_dir, *msvc_parents, *include_paths)))
+                        if dirs != msvc_dirs:
+                            msvc_differs_out[0] = True
             else:
                 dirs = include_paths
             # Include-next may select any later search root; track them all.
@@ -1961,8 +2053,20 @@ def scan_include_closure(
                 next_parents = parents
                 if msvc_include_parents and base_dir is not None:
                     next_parents = (base_dir, *(p for p in parents if p != base_dir))
+                next_msvc_parents = (
+                    (base_dir, *(p for p in msvc_parents if p != base_dir))
+                    if track_msvc and base_dir is not None
+                    else msvc_parents
+                )
                 visit = (found_str, str(lexical_parent), tuple(str(p) for p in next_parents))
                 if visit in visited:
+                    if (
+                        track_msvc
+                        and msvc_differs_out is not None
+                        and not msvc_differs_out[0]
+                        and next_msvc_parents != msvc_parents
+                    ):
+                        msvc_differs_out[0] = True
                     continue
                 visited.add(visit)
                 reached.add(found_str)
@@ -2068,12 +2172,12 @@ def scan_include_closure(
                     )
                 ):
                     raise ValueError(f"{spelled_path}: ambiguous symlinked include parent")
-                if _scan(header_text, lexical_parent, found, next_parents) and (
+                if _scan(header_text, lexical_parent, found, next_parents, next_msvc_parents) and (
                     (resolved_lexical_parent or lexical_parent.resolve()) != found.parent
                     if alias_parent is None
                     else alias_parent and _include_path(alias_parent) != found.parent
                 ):
-                    _scan(header_text, found.parent, found, next_parents)
+                    _scan(header_text, found.parent, found, next_parents, next_msvc_parents)
                 if fallback:
                     return True
             if kind == "next" and not next_found:
