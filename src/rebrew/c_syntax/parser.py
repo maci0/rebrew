@@ -3069,6 +3069,89 @@ _VARIABLE_ROLE_SKIP_KINDS: frozenset[str] = frozenset(
 )
 
 
+_IDENT_START_RE = re.compile(r"(?<![0-9A-Za-z_])[A-Za-z_]")
+_INIT_OPEN_RE = re.compile(r"=[ \t\r\n]*\{")
+_PREPROC_BRANCH_KINDS = frozenset({"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"})
+_EXPR_QUERY_KINDS = frozenset(
+    {
+        "expression_statement",
+        "return_statement",
+        "initializer_list",
+        "parenthesized_expression",
+        "assignment_expression",
+        "call_expression",
+        "binary_expression",
+        "conditional_expression",
+        "update_expression",
+        "unary_expression",
+        "subscript_expression",
+        "field_expression",
+        "cast_expression",
+    }
+)
+
+
+def _ident_query() -> Any:
+    """Thread-local native query matching C identifiers."""
+    query = getattr(_tls, "ident_query", None)
+    if query is None:
+        import tree_sitter_c
+        from tree_sitter import Language, Query
+
+        query = Query(Language(tree_sitter_c.language()), "(identifier) @id")
+        _tls.ident_query = query
+    return query
+
+
+def _blank_numeric_initializers(source: str) -> str:
+    """Blank large pure-numeric ``= { ... }`` initializers while preserving line numbers.
+
+    A pure-numeric initializer (no quotes, no ``#``, and no identifier start
+    outside hex/numeric suffixes) cannot contain any C variable use,
+    declaration, or definition.
+    """
+    if "{" not in source or "=" not in source or _INIT_OPEN_RE.search(source) is None:
+        return source
+    depth = 0
+    init_start = -1
+    out: list[str] = []
+    last = 0
+    for match in _BODY_SCAN_RE.finditer(source):
+        li = match.lastindex
+        if li is None or li == 1:
+            continue
+        if match.group(2) == "{":
+            if depth == 0:
+                idx = match.start() - 1
+                while idx >= 0 and source[idx] in " \t\r\n":
+                    idx -= 1
+                init_start = match.end() if idx >= 0 and source[idx] == "=" else -1
+            depth += 1
+        else:
+            if depth <= 0:
+                return source
+            depth -= 1
+            if depth == 0 and init_start >= 0:
+                end = match.start()
+                if end - init_start > 64:
+                    body = source[init_start:end]
+                    if (
+                        '"' not in body
+                        and "'" not in body
+                        and "#" not in body
+                        and _IDENT_START_RE.search(body) is None
+                    ):
+                        out.append(source[last:init_start])
+                        nl_count = body.count("\n")
+                        out.append("1" + ("\n" * nl_count) if nl_count else "1")
+                        last = end
+                init_start = -1
+    if not out:
+        return source
+    out.append(source[last:])
+    return "".join(out)
+
+
 def find_variable_roles(
     source: str,
     *,
@@ -3091,26 +3174,37 @@ def find_variable_roles(
     The walk keeps an explicit stack: an expression chain is one tree level per
     operator, so a recursion per level failed on a sum of about a thousand terms.
     """
-    tree, src = _variable_tree(source)
+    from tree_sitter import QueryCursor
+
+    parse_source = _blank_numeric_initializers(source) if len(source) > 1024 else source
+    tree, src = _variable_tree(parse_source)
     definitions: set[str] = set()
     declarations: set[str] = set()
     uses: set[str] = set()
     body_depth = 0
 
     _skip_leaf_kinds = _VARIABLE_ROLE_SKIP_KINDS
+    _preproc_branches = _PREPROC_BRANCH_KINDS
+    _expr_query_kinds = _EXPR_QUERY_KINDS
+    _id_cursor = QueryCursor(_ident_query())
+    _tuple = tuple
+    _type = type
+    _BodyEnd_cls = _BodyEnd
 
     def walk(root: Any) -> None:
         nonlocal uses, body_depth
         # Entries run in source order: a node with its scope's shadows and whether it is at file
         # scope, the end of a function body, or a declarator's name turning local.
-        stack: list[tuple[Any, set[str], bool] | _BodyEnd | _Shadow] = [(root, set(), True)]
+        stack: list[Any] = [(root, set(), True)]
         stack_pop = stack.pop
         stack_append = stack.append
         uses_add = uses.add
+        src_find = src.find
+        captures = _id_cursor.captures
         while stack:
             item = stack_pop()
-            if len(item) == 2:
-                if isinstance(item, _BodyEnd):
+            if _type(item) is not _tuple:
+                if _type(item) is _BodyEnd_cls:
                     body_depth -= 1
                     if function_uses is not None:
                         function_uses.setdefault(item.line, set()).update(uses)
@@ -3132,6 +3226,16 @@ def find_variable_roles(
                         global_uses.add(name)
                 continue
             if kind in _skip_leaf_kinds:
+                continue
+            if kind in _expr_query_kinds and src_find(b"#", node.start_byte, node.end_byte) < 0:
+                for id_node in captures(node).get("id", ()):
+                    name = src[id_node.start_byte : id_node.end_byte].decode(
+                        "utf-8", errors="surrogateescape"
+                    )
+                    if name not in shadows:
+                        uses_add(name)
+                        if global_uses is not None and body_depth == 0:
+                            global_uses.add(name)
                 continue
             if kind == "declaration":
                 has_extern = False
@@ -3166,7 +3270,7 @@ def find_variable_roles(
                             declarations.add(name)
                     elif not has_extern:
                         steps.append(_Shadow(name, shadows))
-                    if value is not None:
+                    if value is not None and value.type not in _skip_leaf_kinds:
                         steps.append((value, shadows, False))
                 for step in reversed(steps):
                     stack_append(step)
@@ -3175,7 +3279,8 @@ def find_variable_roles(
                 if node.named_child_count:
                     local = shadows.copy()
                     for child in reversed(node.named_children):
-                        stack_append((child, local, False))
+                        if child.type not in _skip_leaf_kinds:
+                            stack_append((child, local, False))
                 continue
             if kind == "function_definition":
                 # ``start_point`` carries the row: O(1) per definition, not an
@@ -3202,32 +3307,43 @@ def find_variable_roles(
                             parts.extend(part.named_children)
                 body = node.child_by_field_name("body")
                 if body is not None:
-                    stack_append(_BodyEnd(line, uses))
+                    stack_append(_BodyEnd_cls(line, uses))
                     if function_uses is not None:
                         uses = set()
                         uses_add = uses.add
                     body_depth += 1
                     stack_append((body, local, False))
                 continue
-            if kind.startswith("preproc_"):
+            if kind[0] == "p" and kind.startswith("preproc_"):
                 # Raw conditional branches can contain source facts; macro bodies
                 # are not C expression references and require preprocessing.
-                if kind in {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}:
+                if kind in _preproc_branches:
                     heads = (
                         node.child_by_field_name("condition"),
                         node.child_by_field_name("name"),
                     )
                     for child in reversed(node.named_children):
-                        if child not in heads:
+                        if child not in heads and child.type not in _skip_leaf_kinds:
                             stack_append((child, shadows, file_scope))
                 continue
             if node.named_child_count:
                 for child in reversed(node.named_children):
-                    stack_append((child, shadows, file_scope))
+                    ctype = child.type
+                    if ctype == "identifier":
+                        name = src[child.start_byte : child.end_byte].decode(
+                            "utf-8", errors="surrogateescape"
+                        )
+                        if name not in shadows:
+                            uses_add(name)
+                            if global_uses is not None and body_depth == 0:
+                                global_uses.add(name)
+                    elif ctype not in _skip_leaf_kinds:
+                        stack_append((child, shadows, file_scope))
 
     for variant_tree, _raw, _regions in _conditional_trees(tree, src):
         for node in variant_tree.root_node.named_children:
-            walk(node)
+            if node.type not in _skip_leaf_kinds:
+                walk(node)
     return definitions, declarations, uses
 
 
