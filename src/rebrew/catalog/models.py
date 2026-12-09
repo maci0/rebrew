@@ -99,7 +99,8 @@ class FunctionEntry:
         if va is None or size is None:
             raise ValueError(f"FunctionEntry dict must contain 'va' and 'size': got {sorted(d)}")
         if type(va) is not int:
-            if type(va) is str and va.startswith(("0x", "0X")):
+            # int() also takes "_" separators and non-ASCII digits, which _parse_int refuses.
+            if type(va) is str and va.startswith(("0x", "0X")) and va.isascii() and va.isalnum():
                 try:
                     va = int(va, 16)
                 except ValueError:

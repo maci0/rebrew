@@ -43,6 +43,11 @@ class TestFunctionEntryFromDict:
         assert e.size == 64
         assert e.name == "a"
 
+    @pytest.mark.parametrize("va", ["0x1_000", "0x\u0661\u0660", "0x"])
+    def test_hex_va_refuses_what_parse_int_refuses(self, va: str) -> None:
+        with pytest.raises(ValueError, match="Cannot parse integer"):
+            FunctionEntry.from_dict({"va": va, "size": 4})
+
     @pytest.mark.parametrize("field", ["va", "size"])
     @pytest.mark.parametrize("value", [-1, -1.0, "-0x1"])
     def test_negative_extent_is_rejected(self, field: str, value: float | str) -> None:
