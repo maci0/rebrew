@@ -49,22 +49,15 @@ _KEPT_IDENT_RE = re.compile(r"[A-Za-z0-9]")
 #: dropped, not compiled. One star per repetition (``\*+`` inside the group
 #: split a run of stars every way).
 _C_TYPE_RE = re.compile(
-    r"[A-Za-z_][A-Za-z0-9_]*(?:\s+[A-Za-z_][A-Za-z0-9_]*)*"
-    r"(?:\s+(?:const|volatile))*"
-    r"(?:\s*\*(?:\s+(?:const|volatile))*)*"
+    r"[A-Za-z_][A-Za-z0-9_]*+(?:\s++[A-Za-z_][A-Za-z0-9_]*+)*+"
+    r"(?:\s*+\*(?:\s++(?:const|volatile))*+)*+"
 )
 
 #: An array dimension: a decimal or ``0x`` integer, nothing else.
-_C_DIM_RE = re.compile(r"0[xX][0-9a-fA-F]+|[0-9]+")
+_C_DIM_RE = re.compile(r"0[xX][0-9a-fA-F]++|[0-9]++")
 
 #: Ghidra ``undefined``/``undefinedN`` raw-bytes type names.
-_UNDEFINED_RE = re.compile(r"undefined(\d+)?")
-
-#: ``<base> *`` pointer type names.
-_POINTER_TYPE_RE = re.compile(r"(.+?)\s*\*")
-
-#: ``<base>[<dim>]`` array type names.
-_ARRAY_TYPE_RE = re.compile(r"(.+?)\[(.+)\]")
+_UNDEFINED_RE = re.compile(r"undefined(\d++)?")
 
 #: Statuses that get a bookmark: the user-visible classifications the report,
 #: dashboard and terminal paint. Not machine verdicts (COMPILE_ERROR,
@@ -321,18 +314,18 @@ def pull_data(
         if lower in {"pointer", "pointer32"}:
             return f"extern void* {symbol_name};", ""
 
-        ptr_match = _POINTER_TYPE_RE.fullmatch(dtype)
-        if ptr_match:
-            base = ptr_match.group(1).strip()
+        if dtype.endswith("*") and len(dtype) > 1:
+            base = dtype[:-1].strip()
             base_lower = base.lower()
             if _UNDEFINED_RE.fullmatch(base_lower):
                 return f"extern void* {symbol_name};", ""
-            if not _C_TYPE_RE.fullmatch(_normalize_ghidra_type(base)):
+            norm_base = _normalize_ghidra_type(base)
+            if not _C_TYPE_RE.fullmatch(norm_base):
                 return (
                     f"extern void* {symbol_name};",
                     f"unsupported Ghidra type: {base[:40]!r}",
                 )
-            return f"extern {_normalize_ghidra_type(base)}* {symbol_name};", ""
+            return f"extern {norm_base}* {symbol_name};", ""
 
         undef_match = _UNDEFINED_RE.fullmatch(lower)
         if undef_match:
@@ -341,10 +334,10 @@ def pull_data(
                 return f"extern unsigned char {symbol_name}[{arr_len}];", ""
             return f"extern unsigned char {symbol_name}[];", "unknown size"
 
-        arr_match = _ARRAY_TYPE_RE.fullmatch(dtype)
-        if arr_match:
-            base = arr_match.group(1).strip()
-            dim = arr_match.group(2).strip()
+        lbracket = dtype.find("[")
+        if lbracket > 0 and dtype.endswith("]") and len(dtype) - 1 > lbracket + 1:
+            base = dtype[:lbracket].strip()
+            dim = dtype[lbracket + 1 : -1].strip()
             # Map ``undefined``/``undefinedN`` to raw bytes as the scalar branch
             # does, or the header declares ``extern undefined g_blob[16];``.
             if _UNDEFINED_RE.fullmatch(base.lower()):

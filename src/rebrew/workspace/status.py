@@ -17,7 +17,7 @@ from typing import Any
 lazy from collections.abc import Mapping, Sequence
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TrustedVerification:
     """A backend-authenticated verdict for one retained source and extent."""
 
@@ -28,7 +28,7 @@ class TrustedVerification:
     match_count: int = 0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TrustedCoverage:
     """Per-invocation verdicts; caller validates custody before constructing this."""
 

@@ -76,7 +76,13 @@ _SPDX_IDS = frozenset(
         "Zlib",
     }
 )
-_EXPRESSION_JOINER_RE = re.compile(r"\s+(?:AND|OR|WITH)\s+")
+_EXPRESSION_JOINER_RE = re.compile(r"(?<!\s)\s++(?:AND|OR|WITH)\s++")
+_CANON_RE = re.compile(r"[-_.]+")
+_LOCK_GIT_RE = re.compile(r'git = "([^"]+)"')
+_LOCK_PATH_RE = re.compile(r'(?:directory|editable) = "([^"]+)"')
+_LOCK_URL_RE = re.compile(r'url = "([^"]+)"')
+_LOCK_DEP_RE = re.compile(r'\{\s*name = "([^"]+)"')
+_LOCK_HASH_RE = re.compile(r'hash = "(sha256:[0-9a-f]+)"')
 
 
 def _license_field(source_kind: str, name: str, version: str) -> dict[str, Any]:
@@ -124,7 +130,7 @@ _NOTICE_FAMILIES = re.compile(r"AGPL|GPL|LGPL|MPL|CDDL|CECILL|EUPL|OSL|SSPL|OLDA
 
 def canonicalize(name: str) -> str:
     """PEP 503 name normalization, so ``Tree_Sitter`` and ``tree-sitter`` agree."""
-    return re.sub(r"[-_.]+", "-", name).lower()
+    return _CANON_RE.sub("-", name).lower()
 
 
 def notice_grant_names_in_environment() -> list[tuple[str, str]]:
@@ -230,61 +236,50 @@ def _parse_lock(text: str) -> _LockGraph:
     version: str | None = None
     source_kind = "registry"
     source_extra = ""
-    hashes: list[str] = []
+    hashes: set[str] = set()
     edges_of: set[str] = set()
     in_deps = False
 
     def flush() -> None:
         nonlocal name, version, source_kind, source_extra, hashes, edges_of, in_deps
-        if name is not None and version is not None and name != "rebrew":
+        try:
+            in_deps = False
+            if name is None or version is None or name == "rebrew":
+                # The editable self-package is metadata.component, not a dependency.
+                return
             edges[name] = frozenset(edges_of)
-        in_deps = False
-        if name is None or version is None:
+            # Refuse a hash-less registry or direct-URL artifact (unverifiable
+            # downstream). Git/path sources are exempt: pinned by commit or path gate.
+            if source_kind in {"registry", "url"} and not hashes:
+                raise ValueError(
+                    f"{name}=={version} ({source_kind}) carries no sha256 in the lock: "
+                    "re-lock with `uv lock` so every artifact hash is recorded"
+                )
+            purl = _purl(name, version, source_kind, source_extra)
+            component: dict[str, Any] = {
+                "type": "library",
+                "name": name,
+                "version": version,
+                "bom-ref": purl,
+                "purl": purl,
+            }
+            if source_kind == "url":
+                component["externalReferences"] = [{"type": "distribution", "url": source_extra}]
+            if hashes:
+                # Prefer a single sha256; CycloneDX accepts multiple.
+                component["hashes"] = [
+                    {"alg": "SHA-256", "content": h.removeprefix("sha256:")}
+                    for h in sorted(hashes)
+                    if h.startswith("sha256:")
+                ]
+            component["licenses"] = [_license_field(source_kind, name, version)]
+            components.append(component)
+        finally:
             name = version = None
             source_kind = "registry"
             source_extra = ""
-            hashes = []
+            hashes = set()
             edges_of = set()
-            return
-        if name == "rebrew":
-            # The editable self-package is metadata.component, not a dependency.
-            name = version = None
-            source_kind = "registry"
-            source_extra = ""
-            hashes = []
-            edges_of = set()
-            return
-        # Refuse a hash-less registry or direct-URL artifact (unverifiable
-        # downstream). Git/path sources are exempt: pinned by commit or path gate.
-        if source_kind in {"registry", "url"} and not hashes:
-            raise ValueError(
-                f"{name}=={version} ({source_kind}) carries no sha256 in the lock: "
-                "re-lock with `uv lock` so every artifact hash is recorded"
-            )
-        purl = _purl(name, version, source_kind, source_extra)
-        component: dict[str, Any] = {
-            "type": "library",
-            "name": name,
-            "version": version,
-            "bom-ref": purl,
-            "purl": purl,
-        }
-        if source_kind == "url":
-            component["externalReferences"] = [{"type": "distribution", "url": source_extra}]
-        if hashes:
-            # Prefer a single sha256; CycloneDX accepts multiple.
-            component["hashes"] = [
-                {"alg": "SHA-256", "content": h.removeprefix("sha256:")}
-                for h in sorted(hashes)
-                if h.startswith("sha256:")
-            ]
-        component["licenses"] = [_license_field(source_kind, name, version)]
-        components.append(component)
-        name = version = None
-        source_kind = "registry"
-        source_extra = ""
-        hashes = []
-        edges_of = set()
 
     for raw in text.splitlines():
         line = raw.strip()
@@ -300,15 +295,15 @@ def _parse_lock(text: str) -> _LockGraph:
         if line.startswith("source = "):
             if "git =" in line:
                 source_kind = "git"
-                m = re.search(r'git = "([^"]+)"', line)
+                m = _LOCK_GIT_RE.search(line)
                 source_extra = m.group(1) if m else ""
             elif "directory =" in line or "editable =" in line:
                 source_kind = "path"
-                m = re.search(r'(?:directory|editable) = "([^"]+)"', line)
+                m = _LOCK_PATH_RE.search(line)
                 source_extra = m.group(1) if m else ""
             elif "url =" in line:
                 source_kind = "url"
-                m = re.search(r'url = "([^"]+)"', line)
+                m = _LOCK_URL_RE.search(line)
                 source_extra = m.group(1) if m else ""
             else:
                 source_kind = "registry"
@@ -322,14 +317,14 @@ def _parse_lock(text: str) -> _LockGraph:
             continue
         if in_deps:
             # Edge `{ name = "click"[, marker = "..."] }`; only the name matters.
-            m = re.match(r'\{\s*name = "([^"]+)"', line)
+            m = _LOCK_DEP_RE.match(line)
             if m:
                 edges_of.add(canonicalize(m.group(1)))
             continue
         if "hash = " in line:
-            m = re.search(r'hash = "(sha256:[0-9a-f]+)"', line)
-            if m and m.group(1) not in hashes:
-                hashes.append(m.group(1))
+            m = _LOCK_HASH_RE.search(line)
+            if m:
+                hashes.add(m.group(1))
     flush()
     components.sort(key=lambda c: (canonicalize(c["name"]), c["version"], c.get("bom-ref", "")))
     return _LockGraph(components, edges)

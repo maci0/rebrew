@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 lazy import csv
-lazy from bisect import bisect_right
+lazy from bisect import bisect_left, bisect_right
 lazy from collections import Counter, defaultdict
 lazy from pathlib import Path
 
@@ -22,7 +22,7 @@ lazy from rebrew.utils import floor_places, parse_int_literal
 lazy from rebrew.workspace.status import MATCHED_STATUSES, canonical_status
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Instructions:
     """One complete decoded span, with address operands distinguished from opcodes."""
 
@@ -161,9 +161,16 @@ def pairing_candidates(
         index = bisect_right(dst_keys, destination)
         if 0 < index < len(in_order) and in_order[index - 1][1] < in_order[index][1]:
             groups[index].append(destination)
+    unanchored_donors = sorted(donors.keys() - anchored_source)
+    if groups:
+        from rapidfuzz.distance import Indel
+
+        cutoff = max(0.0, min_score / 100.0)
     for index, dest_vas in groups.items():
         lo, hi = in_order[index - 1][1], in_order[index][1]
-        source_vas = sorted(va for va in donors.keys() - anchored_source if lo < va < hi)
+        source_vas = unanchored_donors[
+            bisect_right(unanchored_donors, lo) : bisect_left(unanchored_donors, hi)
+        ]
         exact_donors: dict[tuple[bytes, ...], list[int]] = defaultdict(list)
         exact_destinations: dict[tuple[bytes, ...], list[int]] = defaultdict(list)
         for va in source_vas:
@@ -199,9 +206,6 @@ def pairing_candidates(
                 unit.append(fragment)
                 size += decoded.size
                 content += decoded.mnemonics
-                from rapidfuzz.distance import Indel
-
-                cutoff = max(0.0, min_score / 100.0)
                 scored: list[tuple[float, int]] = []
                 for source in source_vas:
                     if not _size_within_band(size, donors[source].size):
@@ -267,14 +271,23 @@ def global_pair_candidates(
     by_source: dict[int, list[tuple[float, int]]] = defaultdict(list)
     by_destination: dict[int, list[tuple[float, int]]] = defaultdict(list)
     cutoff = max(0.0, (min_score - min_gap) / 100.0)
+    # Index destinations by size so each donor only scores the 4/5..5/4 band.
+    dest_by_size = sorted(
+        (right.size, destination, right.mnemonics)
+        for destination, right in destinations.items()
+        if right.size > 0
+    )
+    dest_sizes = [sz for sz, _, _ in dest_by_size]
     for source, left in donors.items():
-        left_mnems = left.mnemonics
         left_size = left.size
-        for destination, right in destinations.items():
-            # Empty sides match nothing (Indel([], []) would score 100.0).
-            if not _size_within_band(right.size, left_size):
-                continue
-            sim = Indel.normalized_similarity(right.mnemonics, left_mnems, score_cutoff=cutoff)
+        if left_size <= 0:
+            continue
+        left_mnems = left.mnemonics
+        lo_i = bisect_left(dest_sizes, (4 * left_size + 4) // 5)
+        hi_i = bisect_right(dest_sizes, (5 * left_size) // 4)
+        for idx in range(lo_i, hi_i):
+            _, destination, right_mnems = dest_by_size[idx]
+            sim = Indel.normalized_similarity(right_mnems, left_mnems, score_cutoff=cutoff)
             if sim < cutoff:
                 continue
             score = 100.0 * sim
@@ -361,7 +374,9 @@ def collect_pairing_evidence(
     for key in shared:
         left, right = source_rows[key][0], dest_rows[key][0]
         if left in source_raw and right in destination_raw:
-            old = _decode(decoder, source_raw[left], left, source_image)
+            old = donors.get(left)
+            if old is None or old.size != len(source_raw[left]):
+                old = _decode(decoder, source_raw[left], left, source_image)
             new = _decode(decoder, destination_raw[right], right, destination_image)
             if old is not None and new is not None and old.mnemonics == new.mnemonics:
                 callers.append((old, new))
