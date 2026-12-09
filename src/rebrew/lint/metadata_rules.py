@@ -537,7 +537,7 @@ def check_W031_metadata_store(
     ).match
     _hex64_match = re.compile(r"\A[0-9a-f]{64}\Z").match
     _safe_ident_file_match = re.compile(
-        r"\A(?:[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}/)*[A-Za-z0-9_][A-Za-z0-9_\-]{0,127}\.[A-Za-z0-9]{1,8}\Z"
+        r"\A(?:[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}/)*[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}\.[A-Za-z0-9]{1,8}\Z"
     ).match
     _win_reserved_re = re.compile(
         r"(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|$)", re.IGNORECASE
@@ -626,7 +626,7 @@ def check_W031_metadata_store(
         for k, v in val.items():
             if k in _verif_non_str:
                 if k == "similarity":
-                    if not ((type(v) is float or type(v) is int) and 0.0 <= v <= 1.0):
+                    if not ((type(v) is float or type(v) is int) and 0.0 <= v <= 100.0):
                         return False
                 elif type(v) is not int or v < 0:
                     return False
@@ -915,7 +915,7 @@ def check_W034_identity_paths(
             results.append(res)
             continue
         safe_file_match = re.compile(
-            r"\A(?:[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}/)*[A-Za-z0-9_][A-Za-z0-9_\-]{0,127}\.[A-Za-z0-9]{1,8}\Z"
+            r"\A(?:[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}/)*[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}\.[A-Za-z0-9]{1,8}\Z"
         ).match
         win_reserved_re = re.compile(
             r"(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|$)", re.IGNORECASE

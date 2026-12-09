@@ -45,17 +45,11 @@ class ConditionalFragment:
 def conditional_fragments(
     raw: bytes, parse: Callable[[bytes], tuple[Any, bytes]]
 ) -> tuple[list[ConditionalFragment], list[tuple[int, int]]]:
-    """Find equal, nonzero brace effects using AST-selected lexical exclusions."""
+    """Find equal, nonzero brace effects using lexical exclusions."""
+    del parse
     if b"#" not in raw or _COND_DIRECTIVE.search(raw) is None:
         return [], []
-    # Removing only directive hashes leaves quotes, comments and continuations
-    # intact, even when the original grammar swallowed a branch as preproc_arg.
-    probe = bytearray(raw)
-    for match in _DIRECTIVE.finditer(raw):
-        position = raw.index(b"#", match.start(), match.end())
-        probe[position] = 32
-    tree, _ = parse(bytes(probe))
-    lexical, directives = _lexical_view(raw, tree)
+    lexical, directives = _lexical_view(raw, None)
     events = [(match.start(), match.end(), match[0]) for match in _BRACE.finditer(lexical)]
     events.extend(directives)
     events.sort()
@@ -95,42 +89,32 @@ def conditional_fragments(
 
 _LEXICAL_VIEW_LOCAL = threading.local()
 _LEXICAL_SCAN_RE = re.compile(rb'["\']|/[/*]')
+_LEXICAL_TOKEN_RE = re.compile(
+    rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
+    re.DOTALL,
+)
 
 
-def _blank_query() -> Any:
-    """Thread-local native query matching comments, strings, and char literals."""
-    query = getattr(_LEXICAL_VIEW_LOCAL, "blank_query", None)
-    if query is None:
-        import tree_sitter_c
-        from tree_sitter import Language, Query
-
-        query = Query(
-            Language(tree_sitter_c.language()),
-            "[(comment) (string_literal) (char_literal)] @blank",
-        )
-        _LEXICAL_VIEW_LOCAL.blank_query = query
-    return query
+def _blank_match(match: re.Match[bytes]) -> bytes:
+    return match.group(0).translate(_MASK)
 
 
 def _lexical_view(raw: bytes, tree: Any) -> tuple[bytes, tuple[tuple[int, int, bytes], ...]]:
-    """Blank comments, literals and directive lines selected from *tree*.
+    """Blank comments, literals and directive lines in *raw*.
 
     Returns the blanked copy and each directive's ``(start, end, keyword)``.
     Callers treat the result as read-only; a 1-slot thread-local memo shares
     one sweep when ``conditional_fragments`` and ``top_level_blocks`` both
-    inspect the same parsed file.
+    inspect the same source bytes.
     """
+    del tree
     cached = getattr(_LEXICAL_VIEW_LOCAL, "entry", None)
-    if cached is not None and cached[0] is tree and cached[1] == raw:
-        return cached[2], cached[3]
-    lexical = bytearray(raw)
+    if cached is not None and cached[0] == raw:
+        return cached[1], cached[2]
     if _LEXICAL_SCAN_RE.search(raw) is not None:
-        from tree_sitter import QueryCursor
-
-        for node in QueryCursor(_blank_query()).captures(tree.root_node).get("blank", ()):
-            start_byte = node.start_byte
-            end_byte = node.end_byte
-            lexical[start_byte:end_byte] = raw[start_byte:end_byte].translate(_MASK)
+        lexical = bytearray(_LEXICAL_TOKEN_RE.sub(_blank_match, raw))
+    else:
+        lexical = bytearray(raw)
 
     directives: list[tuple[int, int, bytes]] = []
     consumed = 0
@@ -147,7 +131,7 @@ def _lexical_view(raw: bytes, tree: Any) -> tuple[bytes, tuple[tuple[int, int, b
         lexical[match.start() : end] = raw[match.start() : end].translate(_MASK)
     result_lex = bytes(lexical)
     result_dirs = tuple(directives)
-    _LEXICAL_VIEW_LOCAL.entry = (tree, raw, result_lex, result_dirs)
+    _LEXICAL_VIEW_LOCAL.entry = (raw, result_lex, result_dirs)
     return result_lex, result_dirs
 
 

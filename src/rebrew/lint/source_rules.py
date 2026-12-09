@@ -42,6 +42,7 @@ lazy from rebrew.c_syntax.parser import (
     parse_c_source,
 )
 lazy from rebrew.c_syntax.parser import recall_source_value as _recall_source_value
+lazy from rebrew.c_syntax.parser import store_source_value as _store_source_value
 lazy from rebrew.config import DEFAULT_LINT_MAX_LINE_LENGTH, ProjectConfig, inventory_path_for
 lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
 lazy from rebrew.metadata.bindings import (
@@ -604,6 +605,78 @@ def check_E023_naked_asm(
     )
 
 
+_BODY_BLANK_RE = re.compile(
+    r'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|^[ \t]*#(?:\\\r?\n|[^\n])*)|([{}])',
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _blank_c_bodies(source: str) -> str | None:
+    """Blank top-level function bodies and large multi-element initializers, caching in skeleton_memo."""
+    cached = _recall_source_value("skeleton_memo", source)
+    if cached is not None:
+        return None if cached is False else cached
+    if "{" not in source:
+        _store_source_value("skeleton_memo", source, source)
+        return source
+    depth = 0
+    body_start = -1
+    is_init = False
+    out: list[str] = []
+    last = 0
+    for match in _BODY_BLANK_RE.finditer(source):
+        if match.lastindex is None:
+            continue
+        if match.group(1) == "{":
+            if depth == 0:
+                idx = match.start() - 1
+                while idx >= 0 and source[idx] in " \t\r\n":
+                    idx -= 1
+                if idx >= 0 and source[idx] == ")":
+                    body_start = match.end()
+                    is_init = False
+                elif idx >= 0 and source[idx] == "=":
+                    body_start = match.end()
+                    is_init = True
+                else:
+                    body_start = -1
+            depth += 1
+        else:
+            if depth <= 0:
+                _store_source_value("skeleton_memo", source, False)
+                return None
+            depth -= 1
+            if depth == 0 and body_start >= 0:
+                end = match.start()
+                body = source[body_start:end]
+                if is_init:
+                    if len(body) <= 32 or "," not in body or "#" in body or "ADDRESS:" in body:
+                        body_start = -1
+                        continue
+                    out.append(source[last:body_start])
+                    nl_count = body.count("\n")
+                    out.append("1" + ("\n" * nl_count) if nl_count else "1")
+                else:
+                    if "#" in body or "ADDRESS:" in body or "extern" in body:
+                        body_start = -1
+                        continue
+                    out.append(source[last:body_start])
+                    nl_count = body.count("\n")
+                    out.append("\n" * nl_count if nl_count else " ")
+                last = end
+                body_start = -1
+    if depth != 0:
+        _store_source_value("skeleton_memo", source, False)
+        return None
+    if not out:
+        _store_source_value("skeleton_memo", source, source)
+        return source
+    out.append(source[last:])
+    skeleton = "".join(out)
+    _store_source_value("skeleton_memo", source, skeleton)
+    return skeleton
+
+
 def check_W020_asm_dump(
     result: LintResult,
     code_lines: list[str],
@@ -647,7 +720,11 @@ def check_W020_asm_dump(
     definitions: list[tuple[int, int, str]] = []
     parsed = b""
     try:
-        cached_skeleton = _recall_source_value("skeleton_memo", source)
+        cached_skeleton = (
+            _blank_c_bodies(source)
+            if len(source) > 1024
+            else _recall_source_value("skeleton_memo", source)
+        )
         parse_input = cached_skeleton if isinstance(cached_skeleton, str) else source
         tree, parsed = parse_c_source(mask_msvc_syntax(parse_input))
         if parse_input is not source and tree.root_node.has_error:
@@ -1033,7 +1110,11 @@ def check_W022_zero_init_bss(
         else:
             if not _needs_w022_parse(source):
                 return
-            text = source
+            if len(source) > 1024:
+                sk = _blank_c_bodies(source)
+                text = sk if isinstance(sk, str) else source
+            else:
+                text = source
     else:
         text = "\n".join(code_lines)
         if "= 0" not in text and "={0}" not in text and "= {" not in text and "=0" not in text:
