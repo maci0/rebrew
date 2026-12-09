@@ -418,7 +418,7 @@ def arch_byte_order(arch: str, endian: str = "") -> str:
 TSAWARE_BIT = 0x8000
 
 
-@dataclass
+@dataclass(slots=True)
 class LinkConfig:
     """Declarative linker settings for byte-identical PE reconstruction.
 

@@ -38,7 +38,7 @@ lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_HEX
-lazy from rebrew.utils import atomic_write_text, fold_ident, try_parse_int
+lazy from rebrew.utils import atomic_write_text, fold_ident, read_source_text, try_parse_int
 lazy from rebrew.workspace.names import is_placeholder_name
 
 log = logging.getLogger(__name__)
@@ -168,18 +168,22 @@ def _sanitize_id(name: str) -> str:
     return f"n_{base}_{checksum}"
 
 
+_MERMAID_LABEL_TRANS = str.maketrans({"\\": "\\\\", '"': "&quot;", "\r": " ", "\n": " "})
+_DOT_LABEL_TRANS = str.maketrans({"\\": "\\\\", '"': '\\"', "\r": " ", "\n": " "})
+
+
 def _mermaid_label(label: str) -> str:
     """Escape a quoted Mermaid node label.
 
     Symbol names come straight from the binary, so a ``"`` in one would
     close the label and append further Mermaid statements to the graph.
     """
-    return label.replace("\\", "\\\\").replace('"', "&quot;").replace("\r", " ").replace("\n", " ")
+    return label.translate(_MERMAID_LABEL_TRANS)
 
 
 def _dot_label(label: str) -> str:
     """Escape a double-quoted Graphviz DOT label."""
-    return label.replace("\\", "\\\\").replace('"', '\\"').replace("\r", " ").replace("\n", " ")
+    return label.translate(_DOT_LABEL_TRANS)
 
 
 _EXTERN_FUNC_CANDIDATE_RE = re.compile(r"\bextern\b[^;]*\(")
@@ -194,8 +198,6 @@ def _extract_callees(c_path: Path, text: str | None = None) -> list[str]:
     """
     if text is None:
         try:
-            from rebrew.utils import read_source_text
-
             text = read_source_text(c_path)[0]
         except OSError as exc:
             # No callee list means no edges, so the file reads as a leaf in
@@ -310,7 +312,7 @@ def build_graph(
         min_valid_va_for,
     )
     from rebrew.source.discovery import iter_library_headers
-    from rebrew.utils import read_source_text, rel_display_path
+    from rebrew.utils import rel_display_path
 
     # Both loops below visit a whole tree; resolve the store root and module
     # once instead of per source and per library header.

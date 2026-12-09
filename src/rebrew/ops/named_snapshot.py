@@ -10,6 +10,8 @@ lazy import json
 lazy import unicodedata
 lazy from collections.abc import Generator
 
+lazy from rebrew.metadata.sqlite import DATABASE_FILENAME
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
@@ -129,7 +131,6 @@ def _capture_metadata(value: Any, version: int) -> dict[str, Any]:
     """
     from rebrew import ops
     from rebrew.metadata.replication import STATE_PATH
-    from rebrew.metadata.sqlite import DATABASE_FILENAME
     from rebrew.metadata.storage import managed_metadata_filenames
 
     if version == 3:
@@ -190,7 +191,7 @@ def _capture_metadata(value: Any, version: int) -> dict[str, Any]:
 
 def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
     from rebrew import ops
-    from rebrew.metadata.sqlite import DATABASE_FILENAME, metadata_database_documents
+    from rebrew.metadata.sqlite import metadata_database_documents
 
     try:
         if type(req.analysis_manifest) is not str:

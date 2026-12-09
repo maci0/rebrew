@@ -11,6 +11,8 @@ lazy import unicodedata
 lazy from collections.abc import Generator, Mapping
 lazy from typing import Any
 
+lazy import capstone
+
 from rebrew.config.address_comments import (
     AddressCommentFormat,
     parse_address_comment_format,
@@ -87,12 +89,13 @@ from rebrew.config.schema import (
     target_module_value,
     validate_target_name,
 )
+lazy from rebrew.compiler.cache import DEFAULT_CACHE_SIZE_LIMIT_MIB, available_cache_backends
 lazy from rebrew.errors import (
     ConfigError,
     ConfigKeyError,
     ConfigNotFoundError,
 )
-lazy from rebrew.metadata.storage import metadata_store
+lazy from rebrew.metadata.storage import backend_routes, metadata_store
 lazy from rebrew.utils import (
     BYTES_PER_MIB,
     COMPILER_EXECUTION_BACKENDS,
@@ -100,6 +103,7 @@ lazy from rebrew.utils import (
     EXECUTION_BACKEND_ERROR,
     load_tomllib,
     resolved_path,
+    try_parse_int,
 )
 lazy from rebrew.utils import available_cpus as _available_cpus
 lazy from rebrew.workspace import walk_up_to_root
@@ -117,7 +121,6 @@ def _content_window(value: Any, target: str) -> int:
     """
     if value is None:
         return DEFAULT_CONTENT_WINDOW
-    from rebrew.utils import try_parse_int
 
     parsed = try_parse_int(value)
     if parsed is None:
@@ -280,7 +283,6 @@ class ProjectConfig:
         A positive ``[cache] size_limit_mib`` sets the cap. Zero uses the shared
         :data:`rebrew.compiler.cache.DEFAULT_CACHE_SIZE_LIMIT_MIB` (500 MiB).
         """
-        from rebrew.compiler.cache import DEFAULT_CACHE_SIZE_LIMIT_MIB
 
         mib = (
             self.cache_size_limit_mib
@@ -366,7 +368,6 @@ class ProjectConfig:
     @property
     def capstone_arch(self) -> int:
         """Capstone CS_ARCH_* constant."""
-        import capstone
 
         preset = ARCH_PRESETS.get(self.arch)
         name = preset.get("capstone_arch", "CS_ARCH_X86") if preset else "CS_ARCH_X86"
@@ -386,7 +387,6 @@ class ProjectConfig:
         image is big-endian.  x86 never sets it: capstone rejects the
         combination.
         """
-        import capstone
 
         from rebrew.formats.binary_loader import endian_mode_bits, sniff_image_endian
 
@@ -469,7 +469,6 @@ class ProjectConfig:
 
     def as_dict(self, redact_secrets: bool = True) -> dict[str, Any]:
         """Return configuration as a dictionary, optionally redacting sensitive keys."""
-        from rebrew.compiler.cache import DEFAULT_CACHE_SIZE_LIMIT_MIB
 
         return {
             "root": str(self.root),
@@ -579,8 +578,6 @@ class ProjectConfig:
                     f"unknown profile {self.compiler_profile!r} (known: {', '.join(sorted(TOOLCHAINS))})"
                 )
         if self.cache_backend:
-            from rebrew.compiler.cache import available_cache_backends
-
             known_backends = available_cache_backends()
             if self.cache_backend not in known_backends:
                 raise ConfigError(
@@ -866,7 +863,7 @@ def apply_compile_cache_config(cfg: ProjectConfig, raw: dict[str, Any]) -> None:
     unknown_cache = set(cache_raw) - KNOWN_CACHE_KEYS
     if unknown_cache:
         config_warn(f"rebrew-project.toml [cache]: unrecognized keys: {sorted(unknown_cache)}")
-    from rebrew.compiler.cache import DEFAULT_CACHE_BACKEND, available_cache_backends
+    from rebrew.compiler.cache import DEFAULT_CACHE_BACKEND
 
     if "backend" in cache_raw:
         backend = as_str(cache_raw.get("backend"), "", "cache.backend").strip()
@@ -884,7 +881,6 @@ def apply_compile_cache_config(cfg: ProjectConfig, raw: dict[str, Any]) -> None:
 
     if "size_limit_mib" in cache_raw:
         raw_size = cache_raw.get("size_limit_mib")
-        from rebrew.utils import try_parse_int
 
         size_mib = try_parse_int(raw_size) if raw_size is not None else None
         if size_mib is None:
@@ -929,8 +925,6 @@ def validate_source_directories(
             root, shared_dir, "src/shared", "[project].shared_dir"
         )
     if metadata_root is None:
-        from rebrew.metadata.storage import backend_routes
-
         try:
             reads, _ = backend_routes(
                 load_tomllib(root / "rebrew-project.toml").get("metadata", {})
@@ -1489,8 +1483,6 @@ def load_config(
 
     # --- [cache] section: compile-cache backend selection ---
     apply_compile_cache_config(cfg, raw)
-
-    from rebrew.metadata.storage import backend_routes
 
     try:
         cfg.metadata_read_backends, cfg.metadata_write_backends = backend_routes(

@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from rebrew.catalog import FunctionEntry
 
 import typer
+lazy from capstone import CS_ARCH_X86, CS_MODE_32
 
 from rebrew.cli import (
     EXIT_ERROR,
@@ -622,7 +623,6 @@ def _stale_size_note(cfg: ProjectConfig, va: int, size: int) -> str | None:
         raw = extract_raw_bytes(cfg.target_binary, va, min(size, 512))
         if raw:
             import capstone
-            from capstone import CS_ARCH_X86, CS_MODE_32
 
             from rebrew.binary.analysis import capstone_handle
 
@@ -888,8 +888,6 @@ def list_uncovered(
     extract_raw_bytes_fn: Any = None
     if is_x86_32:
         try:
-            from capstone import CS_ARCH_X86, CS_MODE_32
-
             import rebrew.formats.binary_loader as bl
             from rebrew.binary.analysis import capstone_handle
 

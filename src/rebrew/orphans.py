@@ -24,8 +24,9 @@ import typer
 
 from rebrew.cli import SOURCE_HELP, TargetOption, console, error_exit, json_print, require_config
 from rebrew.errors import RebrewError
-lazy from rebrew.config import inventory_path_for
+lazy from rebrew.config import inventory_path_for, target_module
 lazy from rebrew.metadata.data import DATA_STATUS_VERIFIED
+lazy from rebrew.metadata.functions import stored_file_matches
 lazy from rebrew.utils import preset_module_key
 lazy from rebrew.workspace.status import EARNED_STATUSES
 
@@ -132,7 +133,6 @@ def _block_was_stored(cfg: Any, module: str, va: int) -> bool:
 
 def _support_was_stored(cfg: Any, stored: str, module: str) -> bool:
     """True when a drop or prune snapshot holds *module*'s purpose of *stored*."""
-    from rebrew.metadata.functions import stored_file_matches
 
     return any(
         stored_file_matches(file, stored)
@@ -168,7 +168,6 @@ def find_orphans(
     """
     from rebrew.catalog import scan_reversed_dir
     from rebrew.catalog.loaders import load_function_structure
-    from rebrew.config import target_module
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
@@ -227,7 +226,6 @@ def find_orphans(
 
 def support_orphans(cfg: Any) -> list[dict[str, str]]:
     """Support-file purposes of the target's module whose file no longer exists."""
-    from rebrew.config import target_module
     from rebrew.metadata.source_provenance import load_source_files
 
     root = Path(cfg.metadata_dir).resolve()
@@ -553,8 +551,7 @@ def drop(
 
 def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> None:
     """Remove the target module's support-file purpose of *file*, previewed with *dry_run*."""
-    from rebrew.config import target_module
-    from rebrew.metadata.functions import identity_file, stored_file_matches
+    from rebrew.metadata.functions import identity_file
     from rebrew.metadata.source_provenance import load_source_files, remove_source_files
 
     module = target_module(cfg)

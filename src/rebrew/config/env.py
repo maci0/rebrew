@@ -45,6 +45,7 @@ lazy from rebrew.config.constants import (
 lazy from rebrew.errors import (
     ConfigError,
 )
+lazy from rebrew.utils import strip_bidi_format
 
 
 def validate_http_url(value: str, field_name: str) -> str:
@@ -350,10 +351,19 @@ def check_env_insecure_cluster_host(raw: str) -> None:
         )
 
 
+def _check_printable_ascii_header(value: str, name: str) -> None:
+    if value and (not value.isascii() or any(not 33 <= ord(c) <= 126 for c in value)):
+        raise ConfigError(f"{name} is not a printable ASCII header value")
+
+
+def _check_no_control_or_bidi(value: str, name: str) -> None:
+    if value and (KEY_CONTROL_RE.search(value) or strip_bidi_format(value) != value):
+        raise ConfigError(f"{name} contains a control or bidi-format character")
+
+
 def check_env_recompile_api_key(raw: str) -> None:
     """Raise when ``REBREW_RECOMPILE_API_KEY`` is not a printable ASCII header value."""
-    if raw and (not raw.isascii() or any(not 33 <= ord(c) <= 126 for c in raw)):
-        raise ConfigError("REBREW_RECOMPILE_API_KEY is not a printable ASCII header value")
+    _check_printable_ascii_header(raw, "REBREW_RECOMPILE_API_KEY")
 
 
 def check_env_github_token(raw: str, *, name: str) -> None:
@@ -365,9 +375,7 @@ def check_env_github_token(raw: str, *, name: str) -> None:
     either be refused by GitHub as a silent 401 or, worse, split the
     ``Authorization`` header. Blank is valid: the request goes anonymous.
     """
-    stripped = raw.strip()
-    if stripped and (not stripped.isascii() or any(not 33 <= ord(c) <= 126 for c in stripped)):
-        raise ConfigError(f"{name} is not a printable ASCII header value")
+    _check_printable_ascii_header(raw.strip(), name)
 
 
 def check_env_llm_api_key(raw: str) -> None:
@@ -377,13 +385,7 @@ def check_env_llm_api_key(raw: str) -> None:
     whitespace is stripped, including an embedded CR or LF. A blank value
     is valid. An explicitly empty override clears the TOML key.
     """
-    stripped = raw.strip()
-    if not stripped:
-        return
-    from rebrew.utils import strip_bidi_format
-
-    if KEY_CONTROL_RE.search(stripped) or strip_bidi_format(stripped) != stripped:
-        raise ConfigError("REBREW_LLM_API_KEY contains a control or bidi-format character")
+    _check_no_control_or_bidi(raw.strip(), "REBREW_LLM_API_KEY")
 
 
 def check_env_ops_token(raw: str, *, name: str = "REBREW_OPS_TOKEN") -> None:
@@ -403,11 +405,7 @@ def check_env_ops_token(raw: str, *, name: str = "REBREW_OPS_TOKEN") -> None:
             f"{name} must not be a repeated low-variety value; "
             "use a random token (e.g. openssl rand -hex 32)"
         )
-    if stripped:
-        from rebrew.utils import strip_bidi_format
-
-        if KEY_CONTROL_RE.search(stripped) or strip_bidi_format(stripped) != stripped:
-            raise ConfigError(f"{name} contains a control or bidi-format character")
+    _check_no_control_or_bidi(stripped, name)
 
 
 def check_env_job_token(raw: str) -> None:
