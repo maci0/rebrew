@@ -1,10 +1,12 @@
 """PostgreSQL metadata contract; integration cases use REBREW_TEST_PGSQL_DSN."""
 
 import contextlib
+import copy
 import os
 from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 lazy from collections.abc import Generator
@@ -403,6 +405,287 @@ class TestPgsqlConfig:
         assert first is not second
         second["functions"]["M!0x401000"]["status"] = "CORRUPT"
         assert store.read("test", clone=False)["functions"]["M!0x401000"]["status"] == "STUB"
+
+
+_TABLE_NAME = "public.rebrew_metadata_documents"
+_REVISION_CHECK = "rebrew_metadata_documents_revision_check"
+
+
+def _deparse(expression: str) -> str:
+    """The fake server's CHECK deparse: not the source text, as on PostgreSQL."""
+    return "(" + expression.replace(" AND ", ") AND (") + ")"
+
+
+class _Rows:
+    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+        self._rows = rows
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        return self._rows
+
+
+class _FakeCatalog:
+    """A connection whose catalog holds the tables the store's own DDL built.
+
+    Runs ``CREATE TABLE``/``CREATE INDEX``, the ``ALTER TABLE`` CHECK and
+    default changes and the ``DROP`` statements on per-table state and
+    answers the schema check's catalog reads from it. ``calls`` records each
+    statement with its parameters.
+    """
+
+    def __init__(self) -> None:
+        self.tables: dict[str, dict[str, Any]] = {}
+        self.calls: list[tuple[str, Any]] = []
+        self.info = SimpleNamespace(server_version=180000)
+
+    @contextlib.contextmanager
+    def transaction(self) -> Generator[None]:
+        yield
+
+    def public(self) -> dict[str, Any]:
+        return self.tables[_TABLE_NAME]
+
+    def execute(self, sql: str, params: Any = None) -> _Rows:
+        from rebrew.metadata import pgsql
+
+        self.calls.append((sql, params))
+        words = sql.split()
+        if sql == "SELECT to_regclass(%s)":
+            return _Rows([(params[0] if params[0] in self.tables else None,)])
+        if sql.startswith(("SET LOCAL ", "SELECT pg_advisory_xact_lock(")):
+            return _Rows([])
+        if sql.startswith("CREATE TABLE IF NOT EXISTS "):
+            self.tables.setdefault(
+                words[5],
+                {
+                    "columns": [
+                        ("project", "text", True),
+                        ("path", "text", True),
+                        ("content", "text", True),
+                        ("revision", "bigint", True),
+                        ("schema_version", "integer", True),
+                    ],
+                    "defaults": {"revision": "1", "schema_version": "1"},
+                    "pk": ["project", "path"],
+                    "pk_valid": True,
+                    "checks": {
+                        name: [source.removeprefix("CHECK (").removesuffix(")"), True]
+                        for name, source in pgsql._CHECKS.items()
+                    },
+                    "indexes": {},
+                },
+            )
+            return _Rows([])
+        if sql.startswith("CREATE INDEX IF NOT EXISTS "):
+            table = self.tables[words[7]]
+            table["indexes"].setdefault(words[5], (True, sql.split(words[7], 1)[1]))
+            return _Rows([])
+        if sql.startswith("DROP INDEX IF EXISTS public."):
+            del self.public()["indexes"][words[4].removeprefix("public.")]
+            return _Rows([])
+        if sql.startswith("DROP TABLE "):
+            del self.tables[words[2]]
+            return _Rows([])
+        if sql.startswith("ALTER TABLE "):
+            table = self.tables[words[2]]
+            if words[3:5] == ["ALTER", "COLUMN"] and words[6:8] == ["SET", "DEFAULT"]:
+                table["defaults"][words[5]] = words[8]
+            elif words[3:5] == ["ADD", "CONSTRAINT"]:
+                expression = sql.split(" CHECK (", 1)[1]
+                valid = not expression.endswith(" NOT VALID")
+                expression = expression.removesuffix(" NOT VALID").removesuffix(")")
+                table["checks"][words[5]] = [expression, valid]
+            elif words[3:5] == ["DROP", "CONSTRAINT"]:
+                del table["checks"][words[5]]
+            elif words[3:5] == ["VALIDATE", "CONSTRAINT"]:
+                table["checks"][words[5]][1] = True
+            else:
+                raise AssertionError(sql)
+            return _Rows([])
+        table = self.tables[params[0]]
+        if sql == pgsql._COLUMNS_SQL:
+            return _Rows(list(table["columns"]))
+        if sql == pgsql._DEFAULTS_SQL:
+            return _Rows([(c, table["defaults"].get(c)) for c in ("revision", "schema_version")])
+        if sql == pgsql._PRIMARY_KEY_SQL:
+            return _Rows([(c,) for c in table["pk"]] if table["pk_valid"] else [])
+        if sql == pgsql._VALID_CHECKS_SQL:
+            return _Rows(
+                sorted((f"CHECK ({_deparse(e)})",) for e, ok in table["checks"].values() if ok)
+            )
+        if sql == pgsql._NAMED_CHECKS_SQL:
+            return _Rows([(name, _deparse(e)) for name, (e, _valid) in table["checks"].items()])
+        if sql == pgsql._INDEX_SHAPES_SQL:
+            return _Rows([(name, *shape) for name, shape in table["indexes"].items()])
+        raise AssertionError(sql)
+
+
+def _current_catalog() -> _FakeCatalog:
+    """A catalog holding the table and indexes a first-use transaction creates."""
+    from rebrew.metadata import pgsql
+
+    catalog = _FakeCatalog()
+    catalog.execute(pgsql._DDL)
+    for _name, ddl in pgsql._INDEXES:
+        catalog.execute(ddl)
+    catalog.calls.clear()
+    return catalog
+
+
+def _catalog_store(tmp_path: Path, catalog: _FakeCatalog) -> PgsqlStore:
+    store = PgsqlStore.__new__(PgsqlStore)
+    store.path = tmp_path / "rebrew-functions.toml"
+    store.root = tmp_path
+    store.project = "game"
+    store.dsn = "fake"
+    store.identity = ("fake", "game")
+
+    @contextlib.contextmanager
+    def _connection() -> Generator[Any]:
+        yield catalog
+
+    store._connection = _connection  # type: ignore[method-assign]
+    return store
+
+
+def _public_ddl(catalog: _FakeCatalog) -> list[tuple[str, Any]]:
+    from rebrew.metadata import pgsql
+
+    return [
+        (sql, params)
+        for sql, params in catalog.calls
+        if sql.startswith(("ALTER TABLE public.", "DROP INDEX"))
+        or (sql.startswith("CREATE INDEX") and f"ON {_TABLE_NAME} " in sql)
+        or params == (pgsql._DDL_LOCK,)
+    ]
+
+
+#: Drift on a current table, and whether a writer's upgrade repairs it.
+_DRIFTS = [
+    pytest.param(
+        lambda t: t["checks"].update({_REVISION_CHECK: ["revision >= 0", True]}),
+        False,
+        id="changed-check",
+    ),
+    pytest.param(
+        lambda t: t["checks"].update(extra=["content <> ''", True]), False, id="extra-check"
+    ),
+    pytest.param(
+        lambda t: t["checks"].update({_REVISION_CHECK: ["revision > 0", False]}),
+        True,
+        id="unvalidated-check",
+    ),
+    pytest.param(lambda t: t.update(pk=["path", "project"]), False, id="primary-key-order"),
+    pytest.param(lambda t: t.update(pk_valid=False), False, id="invalid-primary-key"),
+    pytest.param(lambda t: t["defaults"].pop("revision"), True, id="missing-revision-default"),
+    pytest.param(lambda t: t["columns"].append(("extra", "text", False)), False, id="extra-column"),
+]
+
+
+class TestPgsqlSchemaCatalog:
+    """The schema check, upgrade and index repair against a fake catalog, no server.
+
+    ``TestPgsqlSchemaOnServer`` runs the same paths on PostgreSQL when
+    ``REBREW_TEST_PGSQL_DSN`` is set; these run everywhere.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _fresh_references(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.metadata import pgsql
+
+        monkeypatch.setattr(pgsql, "_REFERENCES", {})
+
+    def test_current_table_passes_though_checks_deparse_unlike_their_source(
+        self, tmp_path: Path
+    ) -> None:
+        from rebrew.metadata import pgsql
+
+        catalog = _current_catalog()
+        deparsed = catalog.execute(pgsql._VALID_CHECKS_SQL, (_TABLE_NAME,)).fetchall()
+        assert ("CHECK (revision > 0)",) not in deparsed
+        assert _catalog_store(tmp_path, catalog)._present(catalog) is True
+
+    @pytest.mark.parametrize(("drift", "repaired"), _DRIFTS)
+    def test_reader_refuses_drift(self, tmp_path: Path, drift: Any, repaired: bool) -> None:
+        catalog = _current_catalog()
+        drift(catalog.public())
+        with pytest.raises(MetadataStorageError, match="unsupported PostgreSQL metadata schema"):
+            _catalog_store(tmp_path, catalog)._present(catalog)
+
+    @pytest.mark.parametrize(("drift", "repaired"), _DRIFTS)
+    def test_writer_repairs_its_own_drift_and_refuses_the_rest(
+        self, tmp_path: Path, drift: Any, repaired: bool
+    ) -> None:
+        catalog = _current_catalog()
+        drift(catalog.public())
+        before = copy.deepcopy(catalog.public())
+        store = _catalog_store(tmp_path, catalog)
+        if repaired:
+            with store.transaction():
+                pass
+            assert catalog.public() == _current_catalog().public()
+        else:
+            with pytest.raises(MetadataStorageError, match="unsupported"), store.transaction():
+                pass
+            assert catalog.public() == before
+            assert not [sql for sql, _ in _public_ddl(catalog) if "ADD CONSTRAINT" in sql]
+
+    def test_writer_upgrades_a_v4_table_in_place(self, tmp_path: Path) -> None:
+        # The table older releases left: the v4 path CHECK, no revision or
+        # schema_version CHECK, no revision default, a tail index over the
+        # wrong key and a root index without its predicate.
+        from rebrew.metadata import pgsql
+
+        catalog = _current_catalog()
+        table = catalog.public()
+        table["checks"] = {pgsql._PATH_CHECK_NAME: [pgsql._V4_PATH_CHECK, True]}
+        del table["defaults"]["revision"]
+        table["indexes"]["rebrew_metadata_documents_path_tail17"] = (True, " (path)")
+        table["indexes"][pgsql._ROOT_INDEX_NAME] = (True, " (project, path text_pattern_ops)")
+        store = _catalog_store(tmp_path, catalog)
+        with pytest.raises(MetadataStorageError, match="unsupported"):
+            store._present(catalog)
+        with store.transaction():
+            pass
+        assert catalog.public() == _current_catalog().public()
+        statements = [sql for sql, _params in _public_ddl(catalog)]
+        assert [sql for sql in statements if "DROP CONSTRAINT" in sql] == [
+            f"ALTER TABLE {_TABLE_NAME} DROP CONSTRAINT {pgsql._PATH_CHECK_NAME}",
+        ]
+        adds = [sql for sql in statements if "ADD CONSTRAINT" in sql]
+        assert len(adds) == len(pgsql._CHECKS)
+        assert all(sql.endswith(" NOT VALID") for sql in adds)
+        assert sorted(sql.split()[-1] for sql in statements if sql.startswith("DROP INDEX")) == [
+            f"public.{pgsql._ROOT_INDEX_NAME}",
+            "public.rebrew_metadata_documents_path_tail17",
+        ]
+        assert _catalog_store(tmp_path, catalog)._present(catalog) is True
+
+    def test_steady_writers_take_no_ddl_lock_and_rebuild_only_a_wrong_index(
+        self, tmp_path: Path
+    ) -> None:
+        from rebrew.metadata import pgsql
+
+        catalog = _current_catalog()
+        store = _catalog_store(tmp_path, catalog)
+        for _ in range(2):
+            with store.transaction():
+                pass
+        assert _public_ddl(catalog) == []
+
+        # Same name, built but invalid: IF NOT EXISTS alone would keep it.
+        catalog.public()["indexes"][pgsql._INDEX_NAME] = (False, pgsql._INDEX.split(_TABLE_NAME)[1])
+        with store.transaction():
+            pass
+        assert _public_ddl(catalog) == [
+            ("SELECT pg_advisory_xact_lock(%s)", (pgsql._DDL_LOCK,)),
+            (f"DROP INDEX IF EXISTS public.{pgsql._INDEX_NAME}", None),
+            (pgsql._INDEX, None),
+        ]
+        assert catalog.public() == _current_catalog().public()
 
 
 @pytest.mark.skipif(not _DSN, reason="set REBREW_TEST_PGSQL_DSN for PostgreSQL integration")
