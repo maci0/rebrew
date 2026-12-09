@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [6.125.0] - 2026-12-09
+
+- **Changed:** parallelized large `rebrew lint` batches via `ThreadPoolExecutor` (scales up to 8 cores, 1.52x faster on 2 cores with deterministic diagnostic replay and byte-identical output) and added O(1) substring fast-paths in `c_syntax/parser.py`.
+- **Changed:** sped up `rebrew status --json` to sub-half-second (448.7ms warm on `guild-rebrew`, 5.8x faster) via hoisted `_span` bounds and an ASCII digit fast-path in `status/collect.py`, ~10x faster `FunctionEntry.from_dict` (`145ms -> 14.79ms`), and 2.4x faster `_copy_flat_or_clone` with single-lookup `apply_metadata_entry` and `validate_provenance_table` in `metadata/`.
+- **Changed:** added `slots=True` to 23+ dataclasses (`FunctionEntry`, `GhidraDataLabel`, `EntryFingerprint`, `LinkConfig`, `data/scan.py`, `source/{inline_strings,merge,rename_ops}.py`), single-pass `str.translate` in `depgraph.py`, `resolved_path` in `merge_sweep.py`, and -60 net LOC from repeated local-import promotions and deduplication.
+- **Changed:** sped up tests: `test_bench_hotpaths.py` (-60–85s, 20–40x faster on compare-verdict tests), `test_bench_source_scans.py` (11.2x–33.5x faster), in-process `ops serve` arg checks in `test_ops.py`, and single-pass `CHANGELOG.md` scanning in `test_packaging.py`.
+
 ## [6.124.0] - 2026-12-09
 
 - **Changed:** sped up startup and imports by converting 180+ eager module imports and 70+ repeated local imports to PEP 810 `lazy` imports across `metadata/`, `source/`, `data/`, `buildsys/`, `coverage/`, `status/`, `todo/`, `c_syntax/`, `lint/`, `matcher/`, `matching/`, `compare/`, `library/`, `formats/`, `binary/`, `binsync/`, `toolchain_detect/`, `cross_import/`, `ghidra/`, `decompiler.py`, and `cli.py` (`formats.coff` 5.1x, `data` 3.58x, `symbolize_cli` 3.0x, `coverage` 2.78x, `pdb_info` 2.7x, `status` 2.55x faster).
