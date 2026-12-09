@@ -47,6 +47,7 @@ lazy import tempfile
 lazy import time
 
 import typer
+lazy import capstone
 lazy from capstone import CS_ARCH_X86, CS_MODE_32
 lazy from rich.markup import escape
 lazy from rich.text import Text
@@ -62,10 +63,22 @@ from rebrew.cli import (
     require_config,
 )
 lazy from rebrew import __version__
-lazy from rebrew.binary.analysis import CapstoneUnavailable, direct_call_target, direct_jump_target
+lazy from rebrew.binary.analysis import (
+    CapstoneUnavailable,
+    capstone_handle,
+    direct_call_target,
+    direct_jump_target,
+)
 lazy from rebrew.binary.cfg_ged import ImageReader
 lazy from rebrew.catalog import load_function_structure
+lazy from rebrew.compiler.xtensa import disassemble_xtensa
 lazy from rebrew.config import ProjectConfig, inventory_path_for, load_config, target_module
+lazy from rebrew.formats.binary_loader import (
+    capstone_config_for,
+    extract_raw_bytes,
+    function_extent_from_disasm,
+)
+lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import c_name_from_symbol
@@ -74,6 +87,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     floor_pct,
     parse_int_literal,
+    resolved_path,
     run_process_group,
     untrusted_ident,
 )
@@ -179,8 +193,6 @@ def disasm_bytes(code_bytes: bytes, va: int, cfg: ProjectConfig | None = None) -
     representation without the full hex-mode output of :func:`_run_hex_mode`.
     """
     if cfg is not None and getattr(cfg, "arch", "") == "xtensa":
-        from rebrew.compiler.xtensa import disassemble_xtensa
-
         return "\n".join(
             f"  {i.address:08X}  {i.bytes.hex():20s}  {i.mnemonic:6s} {i.op_str}"
             for i in disassemble_xtensa(cfg, code_bytes, va)
@@ -190,8 +202,6 @@ def disasm_bytes(code_bytes: bytes, va: int, cfg: ProjectConfig | None = None) -
         from capstone import CS_ARCH_X86, CS_MODE_32
     except ImportError as exc:
         raise CapstoneUnavailable("capstone not installed") from exc
-
-    from rebrew.binary.analysis import capstone_handle
 
     arch = cfg.capstone_arch if cfg is not None else CS_ARCH_X86
     mode = cfg.capstone_mode if cfg is not None else CS_MODE_32
@@ -404,14 +414,9 @@ def detect_function_pattern(cfg: ProjectConfig, va: int) -> str | None:
     if getattr(cfg, "arch", "") != "x86_32" or not cfg.target_binary.exists():
         return None
     try:
-        from rebrew.formats.binary_loader import extract_raw_bytes
-
         raw = extract_raw_bytes(cfg.target_binary, va, 64)
         if not raw:
             return None
-        import capstone
-
-        from rebrew.binary.analysis import capstone_handle
 
         md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32, detail=False)
         insns = list(md.disasm(raw, va))
@@ -572,8 +577,6 @@ def disassembled_extent_window(cfg: ProjectConfig, va: int) -> tuple[list[Any], 
     if arch not in ("x86_32", "x86_16"):
         return [], None
     try:
-        from rebrew.formats.binary_loader import extract_raw_bytes, function_extent_from_disasm
-
         kind = None
         extent: int | None = None
         extent_kind = function_extent_from_disasm(cfg.target_binary, va, with_kind=True)
@@ -588,14 +591,10 @@ def disassembled_extent_window(cfg: ProjectConfig, va: int) -> tuple[list[Any], 
         raw = extract_raw_bytes(cfg.target_binary, va, window)
         if not raw:
             return [], None
-        from rebrew.binary.analysis import capstone_handle
 
         capstone_arch = getattr(cfg, "capstone_arch", None)
         capstone_mode = getattr(cfg, "capstone_mode", None)
         if capstone_arch is None or capstone_mode is None:
-            from rebrew.formats.binary_loader import capstone_config_for
-            from rebrew.formats.binary_model import BinaryInfo
-
             capstone_arch, capstone_mode = capstone_config_for(
                 BinaryInfo(path=Path(), format="", arch=arch, endian="")
             )
@@ -781,8 +780,6 @@ def _hex_view(
     if resolve_strings:
         string_map = _build_string_map(bin_path)
 
-    from rebrew.formats.binary_loader import extract_raw_bytes
-
     data = extract_raw_bytes(cfg.target_binary, va_int, size)
     if not data:
         raise ValueError(f"No code at VA 0x{va_int:08x} — address is outside the binary image")
@@ -794,8 +791,6 @@ def _hex_view(
         )
 
     if getattr(cfg, "arch", "") == "xtensa":
-        from rebrew.compiler.xtensa import disassemble_xtensa
-
         decoded = disassemble_xtensa(cfg, data, va_int, binary=cfg.target_binary)
         return _HexView(
             bin_path,
@@ -884,7 +879,6 @@ def _x86_hex_rows(data: bytes, va: int, binary: Path, insn_list: list[Any]) -> l
     (:func:`rebrew.binary.cfg_ged.listing_items`), without undecodable bytes."""
 
     from rebrew.binary.cfg_ged import listing_items
-    from rebrew.formats.binary_loader import extract_raw_bytes
 
     listing = listing_items(
         data, va, CS_ARCH_X86, CS_MODE_32, functools.partial(extract_raw_bytes, binary)
@@ -1160,7 +1154,6 @@ def build_cfg_payload(cfg: ProjectConfig, va_int: int, size: int = 0) -> dict[st
         FileNotFoundError: The target binary does not exist.
         ValueError: The target architecture is not x86.
     """
-    from rebrew.formats.binary_loader import extract_raw_bytes
 
     if not cfg.target_binary.exists():
         raise FileNotFoundError(f"Binary not found at {cfg.target_binary}")
@@ -1246,8 +1239,6 @@ def _cfg_extent(cfg: ProjectConfig, va_int: int) -> int | None:
     declared = _list_size_for(cfg, va_int)
     walked: int | None = None
     if cfg.target_binary.exists():
-        from rebrew.formats.binary_loader import function_extent_from_disasm
-
         walked = function_extent_from_disasm(cfg.target_binary, va_int)
     if walked:
         return walked
@@ -1561,9 +1552,6 @@ def generate_inline_c(
     # Disassemble *code* for the per-instruction mnemonic comments (any
     # trailing bytes capstone cannot decode are emitted as bare data).
     # The comment follows the target arch: an ARM BL is not an x86 add.
-    from rebrew.binary.analysis import capstone_handle
-    from rebrew.formats.binary_loader import capstone_config_for
-    from rebrew.formats.binary_model import BinaryInfo
 
     image = BinaryInfo(
         path=Path(getattr(cfg, "target_binary", "") or ""),
@@ -1765,7 +1753,6 @@ def _nasm_on_path() -> bool:
 @functools.lru_cache(maxsize=1)
 def _listing_renderer_cached() -> str:
     """Memoized complete listing renderer (nasm answered ``-v``)."""
-    import capstone
 
     nasm = "none"
     if _nasm_on_path():
@@ -1888,7 +1875,7 @@ def _batch_input_roots(cfg: ProjectConfig) -> set[Path]:
         if target != getattr(cfg, "target_name", "")
     )
     return {
-        Path(directory).resolve()
+        resolved_path(Path(directory))
         for config in configs
         for directory in (config.reversed_dir, getattr(config, "shared_dir", None))
         if directory is not None
@@ -1920,7 +1907,7 @@ def batch_extract_nasm(
     containing any configured source root is rejected before scanning or writes.
     """
     reversed_dir = cfg.reversed_dir
-    resolved_output = out_dir.resolve()
+    resolved_output = resolved_path(out_dir)
     for source_root in sorted(_batch_input_roots(cfg)):
         if source_root.is_relative_to(resolved_output):
             raise ValueError(
@@ -1943,7 +1930,7 @@ def batch_extract_nasm(
         if cfile.is_absolute():
             inside_output = cfile.is_relative_to(resolved_output)
         else:
-            inside_output = cfile.resolve().is_relative_to(resolved_output)
+            inside_output = resolved_path(cfile).is_relative_to(resolved_output)
         if inside_output:
             continue
         for info in _parse_annotations(
@@ -1971,7 +1958,7 @@ def batch_extract_nasm(
     # and re-stat'd the same target (and re-hashed it while racy-fresh) once
     # per function.  Bytes are still sliced per entry below, so only one
     # function is in memory at a time.
-    from rebrew.formats.binary_loader import extract_bytes_at_va, extract_raw_bytes, load_binary
+    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
     binary_info = None
     try:
@@ -2208,8 +2195,6 @@ def disassemble(
     stale_size = False
     declared_size = effective_size
     if va_int is not None and getattr(cfg, "arch", "") == "x86_32" and cfg.target_binary.exists():
-        from rebrew.formats.binary_loader import function_extent_from_disasm
-
         walked = function_extent_from_disasm(cfg.target_binary, va_int, with_kind=True)
         if walked is not None:
             disasm_extent, stale_kind = walked
@@ -2273,7 +2258,6 @@ def disassemble(
     elif va_str and effective_size:
         assert va_int is not None  # va_str is truthy above
         computed_va = va_int
-        from rebrew.formats.binary_loader import extract_raw_bytes
 
         code = extract_raw_bytes(cfg.target_binary, computed_va, effective_size)
         read_image = functools.partial(extract_raw_bytes, cfg.target_binary)

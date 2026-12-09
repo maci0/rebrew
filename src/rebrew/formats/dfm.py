@@ -24,7 +24,7 @@ class DfmError(RebrewError, ValueError):
     """The byte stream is not a form this decoder understands."""
 
 
-@dataclass
+@dataclass(slots=True)
 class Component:
     """One ``object Name: Class`` block with ordered properties and children."""
 

@@ -32,6 +32,7 @@ lazy from pathlib import Path
 lazy import capstone
 
 from rebrew.errors import RebrewError
+lazy from rebrew.formats.binary_loader import capstone_handle
 lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
 
 logger = logging.getLogger(__name__)
@@ -157,8 +158,6 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
     pos = 0
     while pos < len(window) and _looks_like_name_string(window, pos):
         pos += 1 + window[pos]
-
-    from rebrew.formats.binary_loader import capstone_handle
 
     md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
 
@@ -315,8 +314,6 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
     implausible (< 3 bytes) are dropped.  Returns a list sorted by VA with
     synthetic flat VAs (``((segment - 1) << 16) | offset``).
     """
-
-    from rebrew.formats.binary_loader import capstone_handle
 
     data = info.data
     md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16)

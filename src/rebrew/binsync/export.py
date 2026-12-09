@@ -45,6 +45,7 @@ lazy from rebrew.catalog import scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.bindings import SourceBinding as _SourceBinding
 lazy from rebrew.metadata.bindings import span_contains_factory
+lazy from rebrew.metadata.document import stamp_now
 lazy from rebrew.utils import (
     is_safe_c_ident,
     md5_file,
@@ -306,8 +307,6 @@ def _git_commit_state_dir(state_dir: Path, target: str) -> str | None:
     if status.returncode == 0 and not status.stdout.strip():
         console.print("[dim]No changes to commit.[/dim]")
         return None
-
-    from rebrew.metadata.document import stamp_now
 
     utc = stamp_now(None, timespec="seconds")
     msg = f"rebrew binsync export: {target} @ {utc}"
@@ -816,7 +815,7 @@ def _write_manifest(
     left unchanged — a hash that skipped that file would report the tree
     unchanged while it still differed on disk.
     """
-    from rebrew.metadata.document import FORMAT_VERSION, stamp_now
+    from rebrew.metadata.document import FORMAT_VERSION
 
     content_hash = artifact_hash(outdir)
     manifest_path = outdir / "manifest.toml"

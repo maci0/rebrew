@@ -71,14 +71,19 @@ lazy from rebrew.binsync.state import (
     sync_value_hash,
     type_aliases,
 )
+lazy from rebrew.c_syntax.parser import parse_c_source
+lazy from rebrew.c_syntax.types import parse_structs
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.naming import avoid_windows_reserved
+lazy from rebrew.source.rename_ops import RenameError
 lazy from rebrew.utils import (
+    atomic_write_text,
     c_comment_safe,
     fold_ident,
     is_safe_c_ident,
     parse_int_literal,
     preset_module_key,
+    read_source_text,
     strip_body,
     try_parse_int,
 )
@@ -204,7 +209,7 @@ def rename_struct_member(cfg: Any, record: str, old_name: str, new_name: str) ->
     Returns ``None`` on success, else the reason the rename was refused
     (nothing is written then).
     """
-    from rebrew.source.rename_ops import RenameError, apply_rename_plan, plan_field_rename
+    from rebrew.source.rename_ops import apply_rename_plan, plan_field_rename
 
     try:
         apply_rename_plan(cfg, plan_field_rename(cfg, record, old_name, new_name))
@@ -223,13 +228,7 @@ def rename_global(cfg: Any, module: str, va: int, old_name: str, new_name: str) 
     """
     from rebrew.metadata.data import get_data_entry
     from rebrew.source.discovery import contained_path, source_roots
-    from rebrew.source.rename_ops import (
-        KIND_DATA,
-        RenameError,
-        Selection,
-        apply_rename_plan,
-        plan_symbol_rename,
-    )
+    from rebrew.source.rename_ops import KIND_DATA, Selection, apply_rename_plan, plan_symbol_rename
 
     stored = str(get_data_entry(cfg.metadata_dir, va, module).get("file") or "")
     definition = contained_path(source_roots(cfg), stored) if stored else None
@@ -402,7 +401,7 @@ def apply_binsync_func_name(cfg: Any, local: Any, bs_name: str, local_filepath: 
     on the definition but left a call site behind: reporting True there would
     tell the drift report the name is in sync while the tree no longer builds.
     """
-    from rebrew.source.rename_ops import RenameError, rename_function_everywhere
+    from rebrew.source.rename_ops import rename_function_everywhere
 
     if not local_filepath:
         return False
@@ -434,7 +433,6 @@ def apply_binsync_func_name(cfg: Any, local: Any, bs_name: str, local_filepath: 
 def apply_binsync_prototype(cfg: Any, local: Any, prototype: str, filepath: str) -> bool:
     """Apply a received prototype to the C definition, the canonical signature source."""
     from rebrew.c_syntax.parser import replace_function_prototype
-    from rebrew.utils import atomic_write_text, read_source_text
 
     path = Path(cfg.reversed_dir) / filepath
     if not _inside_project(path, cfg) or not is_safe_prototype(prototype):
@@ -1510,7 +1508,7 @@ def _definition_files(cfg: ProjectConfig) -> list[Path]:
 
 def _declared_type_names(definition: str) -> set[str]:
     """Return top-level typedef or enum/struct tag names in *definition*."""
-    from rebrew.c_syntax.parser import find_declarator_name, node_text, parse_c_source
+    from rebrew.c_syntax.parser import find_declarator_name, node_text
 
     tree, raw = parse_c_source(definition.strip())
     found: set[str] = set()
@@ -1549,7 +1547,6 @@ def _local_type_names(cfg: ProjectConfig, *, files: list[Path] | None = None) ->
     *files* is an already-built :func:`_definition_files` list.
     """
     from rebrew.c_syntax.struct_parser import extract_type_blocks
-    from rebrew.c_syntax.types import parse_structs
 
     names: set[str] = set()
     for path in files if files is not None else _definition_files(cfg):
@@ -1625,7 +1622,7 @@ def _has_preprocessor_line(definition: str) -> bool:
     preceded by comments such as ``/*x*/ #define FOO 1``) and rejects any bare
     leading ``#`` line remaining after comments and literals are masked.
     """
-    from rebrew.c_syntax.parser import mask_comments_and_literals, parse_c_source
+    from rebrew.c_syntax.parser import mask_comments_and_literals
 
     tree, _raw = parse_c_source(definition)
     stack = [tree.root_node]
@@ -1671,8 +1668,6 @@ def _top_level_names(node: Any, raw: bytes) -> set[str]:
 
 def _definition_is_valid(definition: str, name: str, entry: dict[str, object]) -> bool:
     """Whether *definition* is a complete, non-breaking declaration for *name*."""
-    from rebrew.c_syntax.parser import parse_c_source
-    from rebrew.c_syntax.types import parse_structs
 
     # Shared state must not smuggle preprocessor lines into binsync_types.h.
     if _has_preprocessor_line(definition):
@@ -1727,7 +1722,6 @@ def import_type_definitions(
     rewritten = 0
     if update_names:
         from rebrew.c_syntax.struct_parser import replace_type_definition
-        from rebrew.utils import atomic_write_text, read_source_text
 
         edits: dict[Path, tuple[str, str]] = {}
         file_texts: dict[Path, tuple[str, str]] = {}
@@ -1792,7 +1786,6 @@ def import_type_definitions(
                 {kind: name, "field": f"{kind}_definition", "local": "", "binsync": name}
             )
         return rewritten + len(new)
-    from rebrew.utils import atomic_write_text, read_source_text
 
     reversed_dir = Path(cfg.reversed_dir)
     header = reversed_dir / "binsync_types.h"

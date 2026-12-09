@@ -37,6 +37,7 @@ lazy from dataclasses import asdict, replace
 lazy from pathlib import Path
 
 lazy import capstone
+lazy import msgspec
 
 from rebrew.errors import RebrewError
 from rebrew.formats.binary_model import (
@@ -935,8 +936,6 @@ def _load_regular(path: Path, fmt: str, resolved: str, size: int) -> BinaryInfo:
     # while LIEF runs. A cache miss uses the original LIEF format selection.
     info = _parse_regular(path, fmt, data)
     if info.format == "pe":
-        import msgspec
-
         layout = asdict(info)
         payload = msgspec.json.encode([key, {name: layout[name] for name in _PE_LAYOUT_FIELDS}])
         if len(payload) + 32 <= _PE_LAYOUT_CACHE_LIMIT:
@@ -950,8 +949,6 @@ def _load_regular(path: Path, fmt: str, resolved: str, size: int) -> BinaryInfo:
 def _read_pe_layout(entry: Path, key: list[str], path: Path) -> BinaryInfo | None:
     """Decode a complete, checksummed cache entry or force a fresh parse."""
     try:
-        import msgspec
-
         with entry.open("rb") as stream:
             blob = stream.read(_PE_LAYOUT_CACHE_LIMIT + 1)
         checksum, payload = blob[:32], blob[32:]

@@ -26,13 +26,20 @@ lazy import msgspec
 lazy import tomlkit
 lazy from tomlkit.exceptions import TOMLKitError
 
-lazy from rebrew.c_syntax.types import StructDef
+lazy from rebrew.c_syntax.parser import node_text, parse_c_source
+lazy from rebrew.c_syntax.struct_parser import extract_type_blocks
+lazy from rebrew.c_syntax.types import StructDef, type_size
 lazy from rebrew.catalog import build_function_registry, cached_function_list, scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.metadata.functions import SYNC_FIELD_RULES
+lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import (
+    atomic_write_locked,
+    file_lock,
     is_safe_c_ident,
     parse_int_literal,
     preset_module_key,
+    read_source_text,
     read_toml_text,
     try_parse_int,
     warnings_filters_locked,
@@ -426,7 +433,6 @@ def global_name_and_type(
     from rebrew.c_syntax.parser import find_extern_variables
     from rebrew.metadata.bindings import DATA_KINDS, read_source_bindings
     from rebrew.source.discovery import iter_sources
-    from rebrew.utils import read_source_text
 
     directory = getattr(cfg, "reversed_dir", None)
     if directory is None:
@@ -618,7 +624,6 @@ def normalize_sync_value(field: str, value: Any, *, kind: str = "function") -> A
         if kind == "function":
             # The sync name is the linker symbol. ``hook@@12`` and ``_hook``
             # are one C function; stripping one ``_`` left the decoration.
-            from rebrew.source.rename_ops import c_name_from_symbol
 
             text = c_name_from_symbol(text)
         return fold_ident(text)
@@ -681,8 +686,7 @@ def local_sync_records(
     """Project native field values from the same annotations all sync paths use."""
     from rebrew.config import target_module
     from rebrew.metadata.data import load_data_metadata
-    from rebrew.metadata.functions import SYNC_FIELD_RULES, load_metadata
-    from rebrew.source.rename_ops import c_name_from_symbol
+    from rebrew.metadata.functions import load_metadata
     from rebrew.utils import clone_plain
 
     if entries is None:
@@ -769,7 +773,6 @@ def remote_sync_records(
 ) -> dict[str, dict[str, Any]]:
     """Read native records under their local module identity; ignore private fields."""
     from rebrew.config import target_module
-    from rebrew.metadata.functions import SYNC_FIELD_RULES
 
     if funcs is None or globals_ is None:
         funcs, globals_ = load_binsync_state(state_dir)
@@ -938,7 +941,6 @@ def acknowledge_sync(
     remote: dict[str, dict[str, Any]],
 ) -> None:
     """Advance only fields equal after successful application; preserve unresolved bases."""
-    from rebrew.utils import atomic_write_locked, file_lock
 
     path = sync_baseline_path(cfg, state_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -967,7 +969,6 @@ def seed_peer_baseline(cfg: ProjectConfig, state_dir: Path, peer_dir: Path) -> N
     value rebrew published, which a peer's differing value then edited.
     Only identities present in the peer's state are seeded.
     """
-    from rebrew.utils import atomic_write_locked, file_lock
 
     own = load_sync_baseline(cfg, state_dir)
     if not own:
@@ -1038,7 +1039,6 @@ def sync_health(
     removal and is left out of the field decisions.
     """
     from rebrew.metadata.document import FORMAT_VERSION
-    from rebrew.metadata.functions import SYNC_FIELD_RULES
 
     manifest = load_manifest(state_dir)
     binary = binary_identity(cfg)
@@ -1231,7 +1231,6 @@ def prepare_sync_import(
         health = sync_health(cfg, state_dir, local, remote, peer=peer)
     if health["blocked"]:
         raise ValueError(f"sync refused: {', '.join(health['issues'])}")
-    from rebrew.metadata.functions import SYNC_FIELD_RULES
 
     baseline = load_sync_baseline(cfg, state_dir)
     prepared = (
@@ -1335,7 +1334,6 @@ def merge_sync_record(
     baseline: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """Push local changes while retaining incoming/conflicting native field values."""
-    from rebrew.metadata.functions import SYNC_FIELD_RULES
 
     kind = key.split(".", 1)[0]
     result = dict(local)
@@ -1433,7 +1431,6 @@ def expand_type_aliases(text: str, aliases: dict[str, str]) -> str:
 
 def _expand_member_types(source_text: str, aliases: dict[str, str]) -> str:
     """Expand member type identifiers without changing names, bounds or pragmas."""
-    from rebrew.c_syntax.parser import node_text, parse_c_source
 
     tree, source = parse_c_source(source_text)
     declared: set[str] = set()
@@ -1479,7 +1476,6 @@ def _parsed_struct_fields(
     name: str, struct: StructDef, known: dict[str, StructDef]
 ) -> list[dict[str, Any]]:
     """Convert the shared layout without losing its file's packing context."""
-    from rebrew.c_syntax.types import type_size
 
     fields = [
         {"name": field, "type": spelling, "offset": offset, "size": type_size(spelling, known) or 0}
@@ -1510,7 +1506,6 @@ def _typedef_declarator_or_tag(
 
 def _tag_or_typedef_name(definition: str, specifier_type: str) -> str:
     """Return the typedef alias or tag name for a top-level struct/enum definition."""
-    from rebrew.c_syntax.parser import node_text, parse_c_source
 
     tree, raw = parse_c_source(definition.strip())
     for node in tree.root_node.named_children:
@@ -1568,7 +1563,6 @@ def _node_type_name(node: Any, raw: bytes, node_text: Callable[[Any, bytes], str
 
 def _unsafe_type_names(source: str) -> set[str]:
     """Names whose scope, conditional selection or repeated definition is unknown."""
-    from rebrew.c_syntax.parser import node_text, parse_c_source
 
     tree, raw = parse_c_source(source)
     root = tree.root_node
@@ -1621,8 +1615,6 @@ def _unsafe_names_for(
     if unsafe_cache is not None and path in unsafe_cache:
         return unsafe_cache[path]
     if source is None:
-        from rebrew.utils import read_source_text
-
         source, _ = read_source_text(path)
     unsafe = _unsafe_type_names(source)
     if unsafe_cache is not None:
@@ -1648,9 +1640,7 @@ def collect_struct_definitions(
     *type_blocks*, when provided, maps each file to its pre-extracted
     ``(structs, typedefs, enums)`` tuple from :func:`extract_type_blocks`.
     """
-    from rebrew.c_syntax.struct_parser import extract_type_blocks
     from rebrew.c_syntax.types import parse_structs
-    from rebrew.utils import read_source_text
 
     result: dict[str, tuple[str, list[dict[str, Any]], int | None]] = {}
     duplicates: set[str] = set()
@@ -1772,7 +1762,6 @@ def _enum_members(definition: str) -> dict[str, int]:
     A bare ``IDENT`` takes the previous value + 1, starting at 0.
     An unknown explicit value invalidates the complete projection.
     """
-    from rebrew.c_syntax.parser import node_text, parse_c_source
 
     tree, raw = parse_c_source(definition.strip())
     enum_spec: Any = None
@@ -1894,7 +1883,6 @@ def _typedef_name_and_type(definition: str) -> tuple[str, str] | None:
     hex size (``x106`` in ``typedef char Pad[0x106];``), which the sync
     exported as a type of that name.
     """
-    from rebrew.c_syntax.parser import node_text, parse_c_source
 
     tree, raw = parse_c_source(definition.strip())
     nodes = [node for node in tree.root_node.named_children if node.type != "comment"]
@@ -1963,8 +1951,6 @@ def collect_typedef_definitions(
 
 def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
     """Native type projections shared by hashing, reconciliation and export."""
-    from rebrew.c_syntax.struct_parser import extract_type_blocks
-    from rebrew.c_syntax.types import type_size
 
     records: dict[str, dict[str, Any]] = {}
     files = _iter_definition_files(cfg)

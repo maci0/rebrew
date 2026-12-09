@@ -11,6 +11,8 @@ import re
 lazy import logging
 lazy from typing import Any
 
+lazy from capstone.x86 import X86_OP_REG
+
 lazy from rebrew.utils import parse_int_literal
 
 #: Cap on table entries read, beyond the bounds check, so a misread data
@@ -111,7 +113,7 @@ def _insn_reg_imm(insn: Any) -> tuple[str, int] | None:
     ops = _insn_operands(insn)
     if ops is None:
         return None
-    from capstone.x86 import X86_OP_IMM, X86_OP_REG
+    from capstone.x86 import X86_OP_IMM
 
     if len(ops) == 2 and ops[0].type == X86_OP_REG and ops[1].type == X86_OP_IMM:
         return str(insn.reg_name(ops[0].reg)), int(ops[1].imm)
@@ -123,7 +125,6 @@ def _insn_reg_reg(insn: Any) -> tuple[str, str] | None:
     ops = _insn_operands(insn)
     if ops is None:
         return None
-    from capstone.x86 import X86_OP_REG
 
     if len(ops) == 2 and ops[0].type == X86_OP_REG and ops[1].type == X86_OP_REG:
         return str(insn.reg_name(ops[0].reg)), str(insn.reg_name(ops[1].reg))

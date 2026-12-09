@@ -32,6 +32,7 @@ import typer
 from rebrew.cli import MIN_STRING_LEN_HELP, TargetOption, console, json_print, untrusted_ident
 lazy from rebrew.binary.analysis import SCAN_FAILED
 lazy from rebrew.config import load_config
+lazy from rebrew.formats.binary_loader import is_ne
 lazy from rebrew.utils import TerminalTable, truncate_text, try_parse_int
 
 logger = logging.getLogger(__name__)
@@ -143,7 +144,7 @@ def _collect_strings(
 
 def _collect_imports(binary: Path) -> dict[str, Any]:
     """Summarize imported APIs and stubs, or imported module counts for NE."""
-    from rebrew.formats.binary_loader import is_ne, load_binary
+    from rebrew.formats.binary_loader import load_binary
     from rebrew.formats.import_table import find_import_stubs, read_imports
 
     # 16-bit NE (Borland Delphi/Turbo Pascal Windows): the loader parses the
@@ -202,7 +203,7 @@ def _collect_far_calls(binary: Path) -> list[dict[str, Any]] | None:
     sorted by count, or None for non-NE binaries.
     """
     from rebrew.binary.analysis import extract_bytes, ne_code_segments, section_range
-    from rebrew.formats.binary_loader import is_ne, load_binary
+    from rebrew.formats.binary_loader import load_binary
 
     if not is_ne(binary):
         return None

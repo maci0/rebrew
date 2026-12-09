@@ -18,6 +18,8 @@ lazy from typing import Any
 
 lazy import lief
 
+lazy from rebrew.formats.binary_loader import capstone_config_for, capstone_handle
+
 log = logging.getLogger(__name__)
 
 #: Bytes of an import thunk, ``FF 25`` and its 32-bit operand: the whole stub.
@@ -439,8 +441,6 @@ def _disasm_x86_plt_stubs(
     import capstone
     from capstone.x86 import X86_INS_JMP, X86_OP_MEM, X86_REG_EBX, X86_REG_RIP
 
-    from rebrew.formats.binary_loader import capstone_config_for, capstone_handle
-
     if info.arch:
         cs_arch, cs_mode = capstone_config_for(info)
     else:
@@ -496,8 +496,6 @@ def _disasm_mips_plt_stubs(
         MIPS_OP_REG,
         MIPS_REG_GP,
     )
-
-    from rebrew.formats.binary_loader import capstone_config_for, capstone_handle
 
     cs_arch, cs_mode = capstone_config_for(info)
     cs = capstone_handle(cs_arch, cs_mode, detail=True)
