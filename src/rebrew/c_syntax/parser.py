@@ -65,8 +65,8 @@ _CC_PATTERN = re.compile(
 _NON_NEWLINE_RE = re.compile(rb"[^\r\n]")
 _BLANK_NON_NEWLINE = bytes(b if b in (10, 13) else 32 for b in range(256))
 _CDECL_WORD_RE = re.compile(r"\b__cdecl\b")
-_PUNCT_SPACE_RE = re.compile(r"\s*([(),*\[\]])\s*")
-_PROTO_PUNCT_RE = re.compile(r"\s*([(),*])\s*")
+_PUNCT_SPACE_RE = re.compile(r"(?:(?<!\s)\s++)?([(),*\[\]])\s*+")
+_PROTO_PUNCT_RE = re.compile(r"(?:(?<!\s)\s++)?([(),*])\s*+")
 _OPEN_PAREN_WS_RE = re.compile(r"\(\s+")
 _WS_CLOSE_PAREN_RE = re.compile(r"(?<!\s)\s+\)")
 

@@ -1390,7 +1390,7 @@ _BUILTIN_TYPE_ALIASES: dict[str, str] = {
 
 #: An alias's underlying type must be this simple to substitute textually:
 #: words and trailing pointers, nothing a function-pointer typedef carries.
-_SIMPLE_TYPE_RE = re.compile(r"[A-Za-z_][\w ]*[\s*]*\Z")
+_SIMPLE_TYPE_RE = re.compile(r"[A-Za-z_]\w*+(?: ++\w++)*+[\s*]*+\Z")
 
 #: Rounds of alias substitution (an alias may name another alias).
 _ALIAS_DEPTH = 4
@@ -1398,7 +1398,7 @@ _ALIAS_DEPTH = 4
 _WORD_RE = re.compile(r"\b[A-Za-z_]\w*\b")
 
 #: Hot-path patterns compiled once at module load.
-_PUNCT_SPACE_RE = re.compile(r"\s*([(),;*])\s*")
+_PUNCT_SPACE_RE = re.compile(r"(?:(?<!\s)\s++)?([(),;*])\s*+")
 _STRUCT_OR_ENUM_RE = re.compile(r"\b(?:struct|enum)\b")
 
 

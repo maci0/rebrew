@@ -37,7 +37,7 @@ def is_delphi(cfg: ProjectConfig, toolchain: str | None = None) -> bool:
 
 def program_source(unit: Path) -> Path:
     """The program a unit compiles in: the one ``.dpr`` file beside it."""
-    programs = [p for p in sorted(unit.parent.iterdir()) if p.suffix.lower() == ".dpr"]
+    programs = [p for p in unit.parent.iterdir() if p.suffix.lower() == ".dpr"]
     if len(programs) != 1:
         raise Delphi16Error(
             f"{unit.parent} needs exactly one .dpr program to build {unit.name}; "
@@ -53,13 +53,17 @@ def program_inputs_digest(unit: Path) -> str:
     its own unit. Returns ``""`` when the program cannot be read, which marks the entry stale.
     """
     try:
-        program = program_source(unit)
+        entries = sorted(unit.parent.iterdir())
+        programs = [p for p in entries if p.suffix.lower() == ".dpr"]
+        if len(programs) != 1:
+            return ""
+        program = programs[0]
         h = hashlib.sha256()
-        for path in sorted(unit.parent.iterdir()):
-            if path == program or (path.is_file() and path.suffix.lower() in UNIT_SUFFIXES):
+        for path in entries:
+            if path == program or (path.suffix.lower() in UNIT_SUFFIXES and path.is_file()):
                 h.update(path.name.encode("utf-8", errors="surrogateescape") + b"\0")
                 h.update(hashlib.sha256(path.read_bytes()).digest())
-    except OSError, Delphi16Error:
+    except OSError:
         return ""
     return h.hexdigest()
 
@@ -79,7 +83,7 @@ def build_program(
     ).exe_path
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Span:
     """Up to *size* bytes of one function: file bytes, loaded bytes, and fixup coverage."""
 
@@ -97,10 +101,15 @@ def _segment_span(image: bytes, va: int, size: int) -> _Span:
     covered: set[int] = set()
     starts: set[int] = set()
     for location, fixup in segment.fixups.items():
-        span = range(max(location, start), min(location + fixup.width, end))
-        if span:
-            covered.update(offset - start for offset in span)
-            starts.add(span.start - start)
+        if location >= end:
+            continue
+        hi = location + fixup.width
+        if hi <= start:
+            continue
+        lo = max(start, location)
+        hi = min(hi, end)
+        covered.update(range(lo - start, hi - start))
+        starts.add(lo - start)
     return _Span(
         segment.raw[start:end], segment.image[start:end], frozenset(covered), frozenset(starts)
     )

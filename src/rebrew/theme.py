@@ -180,7 +180,7 @@ SOCIAL_SVG = (
 _VAR = re.compile(r"var\(--rb-([a-z-]+)\)")
 
 _CSS_STRING = re.compile(r'("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')')
-_CSS_PUNCT = re.compile(r"\s*([;,{}>])\s*")
+_CSS_PUNCT = re.compile(r"(?:(?<!\s)\s++)?([;,{}>])\s*+")
 _CSS_COLON = re.compile(r":\s*")
 _CSS_SPACE = re.compile(r"\s+")
 _CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)

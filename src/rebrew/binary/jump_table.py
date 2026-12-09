@@ -24,17 +24,17 @@ BOUND_WINDOW = 8
 #: first); 64-bit: ``qword ptr [reg*8 + addr]``. 16-bit has no SIB:
 #: ``word ptr [base + addr]``, index doubled by ``add reg,reg``/``shl reg,1``.
 _INDIRECT_JMP_RE = re.compile(
-    r"(dword|qword) ptr \[([a-z0-9]+)\s*\*\s*([48])\s*\+\s*0x([0-9a-fA-F]+)\]"
+    r"(dword|qword) ptr \[([a-z0-9]++)\s*+\*\s*+([48])\s*+\+\s*+0x([0-9a-fA-F]++)\]"
 )
-_INDIRECT_JMP_BASE_RE = re.compile(r"word ptr \[([a-z]+)\s*\+\s*0x([0-9a-fA-F]+)\]")
+_INDIRECT_JMP_BASE_RE = re.compile(r"word ptr \[([a-z]++)\s*+\+\s*+0x([0-9a-fA-F]++)\]")
 
 #: Bounds-check immediate (``cmp ecx, 0xb``), decimal or hex; a register supplies no bound.
-_CMP_IMM_RE = re.compile(r"([a-z0-9]+),\s*(0x[0-9a-fA-F]+|\d+)\s*$")
+_CMP_IMM_RE = re.compile(r"(?<![a-z0-9])([a-z0-9]++),\s*+(0x[0-9a-fA-F]++|\d++)\s*+$")
 
 #: Index mask as bounds check (MSVC memcpy/memmove byte-tail dispatch:
 #: ``and reg, N; jmp [reg*scale + table]``). Any register name matches
 #: (``and rax, 3`` too); it is checked against the table index afterwards.
-_MASK_RE = re.compile(r"^([a-z0-9]+),\s*(?:0x)?([0-9a-fA-F]+)$")
+_MASK_RE = re.compile(r"^([a-z0-9]++),\s*+(?:0x)?([0-9a-fA-F]++)$")
 
 
 #: After ``cmp reg, N``, ``jb`` (taken to dispatch) or ``jae`` (taken away)

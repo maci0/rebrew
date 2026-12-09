@@ -1080,9 +1080,9 @@ def fill_data(
 # One nested pair inside a bound. Stopping at the first ``]`` dropped
 # ``char g[sizeof(wchar_t[3])] = {0};`` from the stub inventory.
 _STUB_DEF_RE = re.compile(
-    r"^\s*([\w\s\*]+?)\s+(\w+)"
-    r"((?:\[(?:[^\[\]]|\[[^\]]*\])*\])*)"
-    r"\s*=\s*(?:\{[^;]*\}|[^;]+);\s*$"
+    r"^\s*+([\w\*]++(?:\s++(?!\w++(?:\[|\s*+=))[\w\*]++)*+)\s++(\w++)"
+    r"((?:\[(?:[^\[\]]++|\[[^\]]*+\])*+\])*+)"
+    r"\s*+=\s*+(?:\{[^;]*+\}|[^;]++);\s*+$"
 )
 
 

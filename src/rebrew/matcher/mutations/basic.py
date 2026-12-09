@@ -1168,10 +1168,12 @@ def mut_reorder_declarations(s: str, rng: random.Random) -> str | None:
 # ---------------------------------------------------------------------------
 
 _RE_FUNC_START = re.compile(
-    r"^[a-zA-Z_][a-zA-Z0-9_*\s]*\s+[a-zA-Z_][a-zA-Z0-9_]*\s*\(",
+    r"^[a-zA-Z_][a-zA-Z0-9_*]*+"
+    r"(?:[^\S\n]++(?![a-zA-Z_][a-zA-Z0-9_]*+[^\S\n]*+\()[a-zA-Z0-9_*]++)*+"
+    r"[^\S\n]++[a-zA-Z_][a-zA-Z0-9_]*+[^\S\n]*+\(",
     re.MULTILINE,
 )
-_RE_VALIDATE_LABEL = re.compile(r"^\s*([a-zA-Z_]\w*)\s*:", re.MULTILINE)
+_RE_VALIDATE_LABEL = re.compile(r"^[^\S\n]*+([a-zA-Z_]\w*+)[^\S\n]*+:", re.MULTILINE)
 _LABEL_IGNORE = frozenset({"case", "default", "public", "private", "protected"})
 _TYPE_KEYWORDS_RE = (
     r"(?:BOOL|int|DWORD|HANDLE|LPVOID|void|char|short|long|float|double|"

@@ -41,7 +41,7 @@ app = typer.Typer(
 #: before that separator is one class, not repeated segments: segments that may contain a
 #: separator split ``a/a/a/...`` every way, and a long such string hung the match.
 _SOURCE_PATH = re.compile(
-    r"[^\r\n\x00<>\"|?*]+[/\\][^/\\\r\n\x00<>\"|?*]+\.(?:c|cc|cpp|cxx|pas|asm|s)",
+    r"(?<![^\r\n\x00<>\"|?*])[^\r\n\x00<>\"|?*]+[/\\][^/\\\r\n\x00<>\"|?*]+\.(?:c|cc|cpp|cxx|pas|asm|s)",
     re.IGNORECASE,
 )
 
