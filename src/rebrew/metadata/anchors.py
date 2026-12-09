@@ -716,6 +716,13 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             brace = source.find("{", p)
             if brace < 0 or source.find(";", p, brace) >= 0:
                 return None
+            line_end = source.find("\n", p)
+            if line_end < 0:
+                line_end = n
+            # A ';' or '}' on the anchored line may end another top-level item there
+            # (`int f() {} int g_x;`): the full parse decides, as _parse_address_anchors does.
+            if source.find(";", p, line_end) >= 0 or source.find("}", p, line_end) >= 0:
+                return None
             header = source[p:brace]
             if (
                 "/*" in header
@@ -883,15 +890,16 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
             raise ValueError(f"line {line}: address must precede exactly one declaration")
         resolved.append((module, va, line, found_line, pos))
 
-    # Most anchored C files contain only function definitions; avoid the extra
-    # variable-tree parse/walk unless an anchored line is not a function or has
-    # a semicolon before any '{' (e.g. `int x; int f() {}` on one line).
     if fn_nodes is not None and not tree.root_node.has_error and not has_top_compound:
         declarations = _declarations_from_fn_nodes(
             source, src, fn_nodes, {item[3] for item in resolved}
         )
     else:
         declarations = _function_declarations(source)
+    # Most anchored C files contain only function definitions; avoid the extra
+    # variable-tree parse/walk unless an anchored line is not a function or may
+    # hold another top-level item: a ';' or '}' on it (`int x; int f() {}`,
+    # `int f() {} int g_x;`). A line ending in the function's opening '{' cannot.
     need_vars = False
     for _module, _va, _line, found_line, pos in resolved:
         if found_line not in declarations:
@@ -900,12 +908,9 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
         line_end = src.find(b"\n", pos)
         if line_end < 0:
             line_end = src_len
-        semi = src.find(b";", pos, line_end)
-        if semi >= 0:
-            brace = src.find(b"{", pos, line_end)
-            if brace < 0 or semi < brace:
-                need_vars = True
-                break
+        if src.find(b";", pos, line_end) >= 0 or src.find(b"}", pos, line_end) >= 0:
+            need_vars = True
+            break
     if need_vars:
         _add_variable_declarations(source, declarations)
 

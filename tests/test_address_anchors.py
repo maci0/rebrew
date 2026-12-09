@@ -6,6 +6,16 @@ from rebrew.metadata.anchors import add_address_anchor, parse_address_anchors
 
 
 class TestAddressAnchors:
+    @pytest.mark.parametrize(
+        "line",
+        ["int f(void) { return 0; } int g_x;", "int f(void) { return 0; } int arr[] = {\n1, 2 };"],
+    )
+    def test_a_variable_after_a_function_on_the_anchored_line_is_ambiguous(self, line: str) -> None:
+        with pytest.raises(ValueError, match="exactly one declaration"):
+            parse_address_anchors(f"/* ADDRESS: GAME 0x401000 */\n{line}\n")
+        one_line = "/* ADDRESS: GAME 0x401000 */\nint f(void) { return 0; }\n"
+        assert [a.name for a in parse_address_anchors(one_line)] == ["f"]
+
     @pytest.mark.parametrize("blank", [" ", "　", "\x1c", "\x85", " \t "])
     @pytest.mark.parametrize(
         "declaration",
