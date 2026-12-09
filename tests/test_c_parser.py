@@ -623,6 +623,50 @@ class TestCallingConventionDeclarators:
         assert expected in result[1]
 
 
+class TestConventionDefines:
+    """A ``#define`` whose whole value is a calling convention keeps the next line."""
+
+    _TAIL = "int f(void) { return 1; }\nint g(void) { return 2; }\n"
+
+    @pytest.mark.parametrize(
+        "head",
+        [
+            "#define CC __stdcall\n",
+            "#define NAKED __declspec(naked)\n",
+            "#define WINAPI __stdcall\n",
+            "#define CC \\\n  __stdcall\n",
+            "#define CC __stdcall /* note */\n",
+        ],
+    )
+    def test_next_definition_survives(self, head: str) -> None:
+        from rebrew.c_syntax.parser import clear_parse_caches
+
+        clear_parse_caches()
+        rows = len(head.splitlines())
+        assert find_c_function_definitions(head + self._TAIL) == [("f", rows + 1), ("g", rows + 2)]
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "#define CC __stdcall\nint total;\nint __cdecl f(int a) { return total + a; }\n",
+            "#define CB __stdcall\nint __cdecl f(int a) { int v = a; return v; }\nint g(void) { return 0; }\n",
+        ],
+    )
+    def test_variable_roles_ignore_an_earlier_mask(self, source: str) -> None:
+        from rebrew.c_syntax.parser import clear_parse_caches, find_variable_roles, mask_msvc_syntax
+
+        def roles() -> tuple[Any, ...]:
+            uses: dict[int, set[str]] = {}
+            found = find_variable_roles(source, function_uses=uses)
+            return (*found, uses)
+
+        clear_parse_caches()
+        cold = roles()
+        clear_parse_caches()
+        mask_msvc_syntax(source)
+        assert roles() == cold
+
+
 class TestDefinitionsAndDllimport:
     """Definitions carry a global's real type; dllimport must never be reported."""
 

@@ -1427,13 +1427,13 @@ def _declspec_spans(source: str) -> Iterator[tuple[int, int]]:
             return
 
 
-def _replace_declspecs(source: str, replacement: Callable[[str], str]) -> str:
+def _replace_declspecs(source: str, replacement: Callable[[str, int], str]) -> str:
     if "__declspec" not in source:
         return source
     parts: list[str] = []
     previous = 0
     for start, end in _declspec_spans(source):
-        parts.extend((source[previous:start], replacement(source[start:end])))
+        parts.extend((source[previous:start], replacement(source[start:end], start)))
         previous = end
     if not parts:
         return source
@@ -1443,7 +1443,7 @@ def _replace_declspecs(source: str, replacement: Callable[[str], str]) -> str:
 
 def strip_declspecs(source: str) -> str:
     """Remove complete MSVC declaration attributes while keeping calling conventions."""
-    return _replace_declspecs(source, lambda _text: "")
+    return _replace_declspecs(source, lambda _text, _start: "")
 
 
 def strip_cc(source: str) -> str:
@@ -3424,14 +3424,40 @@ def type_from_declaration(decl: str, var_name: str) -> str | None:
     return result.strip() or None
 
 
+def _on_directive_line(text: str, pos: int) -> bool:
+    """Whether *pos* sits on a preprocessor directive line or one of its continuations."""
+    line_start = text.rfind("\n", 0, pos) + 1
+    while not text[line_start:pos].lstrip(" \t").startswith("#"):
+        line_end = line_start - 1
+        if line_end > 0 and text[line_end - 1] == "\r":
+            line_end -= 1
+        if line_end <= 0 or text[line_end - 1] != "\\":
+            return False
+        pos = line_end
+        line_start = text.rfind("\n", 0, pos) + 1
+    return True
+
+
 def _mask_cc(source: str) -> str:
-    """Hide compiler extensions while retaining AST byte offsets in the original text."""
+    """Hide compiler extensions while retaining AST byte offsets in the original text.
+
+    Directive lines keep their text: a ``#define`` whose whole value was blanked
+    has no value token, and the grammar takes the next line as its value.
+    """
     if _has_cc_keyword(source):
-        source = _CC_PATTERN.sub(_blank_cc_match, source)
+        original = source
+        source = _CC_PATTERN.sub(
+            lambda match: (
+                match[0] if _on_directive_line(original, match.start()) else _blank_cc_match(match)
+            ),
+            source,
+        )
     if "__declspec" not in source:
         return source
 
-    def blank(text: str) -> str:
+    def blank(text: str, start: int) -> str:
+        if _on_directive_line(source, start):
+            return text
         if text.isascii() and "\n" not in text and "\r" not in text:
             return " " * len(text)
         raw = text.encode("utf-8", errors="surrogateescape")

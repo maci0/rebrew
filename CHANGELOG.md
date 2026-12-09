@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - **Fixed:** an Xtensa `R_XTENSA_SLOT0_OP` relocation on `l32r a1`, `a5`, `a9` or `a13` is applied again. A guard added after 6.118.0 read bits 4-5 of the word as a CALL sub-opcode, but in L32R they are the low bits of the target register, so these four raised "unsupported Xtensa SLOT0 instruction": `round-trip` recorded `reloc_application_failed` and every relocation-aware compare (sweep, diff, GA, prove) matched 0 bytes of such a function. (D-engines15-801)
+- **Fixed:** a `#define` whose whole value is a calling convention or `__declspec(...)` (`#define NAKED __declspec(naked)`, `#define CC __stdcall`) no longer hides the line after it from C scans. `mask_msvc_syntax` blanked the value, so the grammar took the next line as the macro body and function lists, signatures, extern names and variable roles missed that line's definition. Directive lines and their continuations now keep their text in the masked view. This also makes `find_variable_roles` independent of an earlier `mask_msvc_syntax` call on the same text: since a change after 6.118.0 it reused that masked view, so the same file gave different roles (ownership, link anchors, lint) depending on call order. (D-engines15-804, D-engines15-803)
 
 ## [6.142.0] - 2026-12-09
 
