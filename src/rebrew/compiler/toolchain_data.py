@@ -228,31 +228,54 @@ def _specs(
     }
 
 
+def _vendored(rel: str) -> Path | None:
+    p = vendored_path(rel)
+    return p if p.exists() else None
+
+
+def _msvc_win32_specs(
+    rows: tuple[tuple[str, str, str, str, str, str], ...],
+) -> dict[str, ToolchainSpec]:
+    return {
+        name: ToolchainSpec(
+            name=name,
+            image=image,
+            binary="cl",
+            runtime="wine",
+            flags_style="msvc",
+            obj_ext=".obj",
+            tool_root=tool_root,
+            host_path=_vendored(vrel),
+            host_bin=host_bin,
+            description=description,
+        )
+        for name, image, tool_root, vrel, host_bin, description in rows
+    }
+
+
 #: Packaged toolchain registry, the base discovered toolchains merge onto.
 #: Public :data:`TOOLCHAINS` adds entry-point providers and the project TOML
 #: overlay; keep packaged specs distinct from user components.
 BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
-    "vbcc-0.9h-p2-amiga": ToolchainSpec(
-        name="vbcc-0.9h-p2-amiga",
-        image="rebrew/vbcc:0.9h-p2-amiga",
+    **_specs(
+        (
+            (
+                "vbcc-0.9h-p2-amiga",
+                "rebrew/vbcc:0.9h-p2-amiga",
+                "VBCC 0.9h p2 / VASM 2.0d / VLINK 0.18a; Amiga Hunk compile-only, matching unsupported",
+            ),
+            (
+                "ack-6.2-7afa32a-linux386",
+                "rebrew/ack:6.2-7afa32a-linux386",
+                "ack-6.2-7afa32a-linux386; compile-only, matching unsupported",
+            ),
+        ),
         binary="cc",
         image_entrypoint="/usr/local/bin/cc",
         runtime="native",
         flags_style="posix",
         obj_ext=".o",
         bits=32,
-        description="VBCC 0.9h p2 / VASM 2.0d / VLINK 0.18a; Amiga Hunk compile-only, matching unsupported",
-    ),
-    "ack-6.2-7afa32a-linux386": ToolchainSpec(
-        name="ack-6.2-7afa32a-linux386",
-        image="rebrew/ack:6.2-7afa32a-linux386",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="ack-6.2-7afa32a-linux386; compile-only, matching unsupported",
     ),
     "cc65-2.19-c64": ToolchainSpec(
         name="cc65-2.19-c64",
@@ -276,27 +299,17 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         bits=64,
         description="devkitA64 GCC 16.1.0-1",
     ),
-    "devkitarm-16.1.0-1": ToolchainSpec(
-        name="devkitarm-16.1.0-1",
-        image="rebrew/devkitarm:16.1.0-1-elf",
+    **_specs(
+        (
+            ("devkitarm-16.1.0-1", "rebrew/devkitarm:16.1.0-1-elf", "devkitARM GCC 16.1.0-1"),
+            ("devkitppc-16.2.0-1", "rebrew/devkitppc:16.2.0-1-elf", "devkitPPC GCC 16.2.0-1"),
+        ),
         binary="cc",
         image_entrypoint="/usr/local/bin/cc",
         runtime="native",
         flags_style="posix",
         obj_ext=".o",
         bits=32,
-        description="devkitARM GCC 16.1.0-1",
-    ),
-    "devkitppc-16.2.0-1": ToolchainSpec(
-        name="devkitppc-16.2.0-1",
-        image="rebrew/devkitppc:16.2.0-1-elf",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="devkitPPC GCC 16.2.0-1",
     ),
     "gbdk-4.5.0-sm83": ToolchainSpec(
         name="gbdk-4.5.0-sm83",
@@ -320,27 +333,25 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         bits=16,
         description="IA-16 GCC 6.3.0 (20260612)",
     ),
-    "llvm-mos-23.3.0-c64": ToolchainSpec(
-        name="llvm-mos-23.3.0-c64",
-        image="rebrew/llvm-mos:23.3.0-c64-mos",
+    **_specs(
+        (
+            (
+                "llvm-mos-23.3.0-c64",
+                "rebrew/llvm-mos:23.3.0-c64-mos",
+                "llvm-mos-23.3.0-c64; compile-only, matching unsupported",
+            ),
+            (
+                "llvm-mos-23.3.0-nes",
+                "rebrew/llvm-mos:23.3.0-nes-mos",
+                "llvm-mos-23.3.0-nes; compile-only, matching unsupported",
+            ),
+        ),
         binary="cc",
         image_entrypoint="/usr/local/bin/cc",
         runtime="native",
         flags_style="posix",
         obj_ext=".o",
         bits=8,
-        description="llvm-mos-23.3.0-c64; compile-only, matching unsupported",
-    ),
-    "llvm-mos-23.3.0-nes": ToolchainSpec(
-        name="llvm-mos-23.3.0-nes",
-        image="rebrew/llvm-mos:23.3.0-nes-mos",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=8,
-        description="llvm-mos-23.3.0-nes; compile-only, matching unsupported",
     ),
     "mintelf-gcc-15.2.0": ToolchainSpec(
         name="mintelf-gcc-15.2.0",
@@ -551,28 +562,25 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         description="Turbo C 1.0 (16-bit, DOSBox)",
         arg_style="dos",
     ),
-    "borland-2.0-decompme": ToolchainSpec(
-        name="borland-2.0-decompme",
-        image="rebrew/borland:2.0-decompme-win16",
+    **_specs(
+        (
+            (
+                "borland-2.0-decompme",
+                "rebrew/borland:2.0-decompme-win16",
+                "Borland C++ 2.0 (decomp.me repack)",
+            ),
+            (
+                "borland-3.1-decompme",
+                "rebrew/borland:3.1-decompme-win16",
+                "Borland C++ 3.1 (decomp.me repack)",
+            ),
+        ),
         binary="bcc",
         image_entrypoint="/usr/local/bin/bcc",
         runtime="dosbox",
         flags_style="posix",
         obj_ext=".obj",
         bits=16,
-        description="Borland C++ 2.0 (decomp.me repack)",
-        arg_style="dos",
-    ),
-    "borland-3.1-decompme": ToolchainSpec(
-        name="borland-3.1-decompme",
-        image="rebrew/borland:3.1-decompme-win16",
-        binary="bcc",
-        image_entrypoint="/usr/local/bin/bcc",
-        runtime="dosbox",
-        flags_style="posix",
-        obj_ext=".obj",
-        bits=16,
-        description="Borland C++ 3.1 (decomp.me repack)",
         arg_style="dos",
     ),
     "borland-5.0": ToolchainSpec(
@@ -749,27 +757,17 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         bits=32,
         description="EE-GCC 3.2-030210-beta2 (PS2)",
     ),
-    "ee-gcc-3.2-030926": ToolchainSpec(
-        name="ee-gcc-3.2-030926",
-        image="rebrew/ee-gcc:3.2-030926-ps2",
+    **_specs(
+        (
+            ("ee-gcc-3.2-030926", "rebrew/ee-gcc:3.2-030926-ps2", "EE-GCC 3.2-030926 (PS2)"),
+            ("ee-gcc-3.2-040921", "rebrew/ee-gcc:3.2-040921-ps2", "EE-GCC 3.2-040921 (PS2)"),
+        ),
         binary="ee-gcc",
         image_entrypoint="/usr/local/bin/ee-gcc",
         runtime="native",
         flags_style="posix",
         obj_ext=".o",
         bits=32,
-        description="EE-GCC 3.2-030926 (PS2)",
-    ),
-    "ee-gcc-3.2-040921": ToolchainSpec(
-        name="ee-gcc-3.2-040921",
-        image="rebrew/ee-gcc:3.2-040921-ps2",
-        binary="ee-gcc",
-        image_entrypoint="/usr/local/bin/ee-gcc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="EE-GCC 3.2-040921 (PS2)",
     ),
     **_specs(
         (
@@ -1073,27 +1071,25 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         bits=32,
         description="MSVC 8.0 portable repack (win32)",
     ),
-    "msvc-ppc-14.00.2110": ToolchainSpec(
-        name="msvc-ppc-14.00.2110",
-        image="rebrew/msvc-ppc:14.00.2110-x360",
+    **_specs(
+        (
+            (
+                "msvc-ppc-14.00.2110",
+                "rebrew/msvc-ppc:14.00.2110-x360",
+                "MSVC PPC 14.00.2110 (Xbox 360)",
+            ),
+            (
+                "msvc-ppc-16.00.11886",
+                "rebrew/msvc-ppc:16.00.11886-x360",
+                "MSVC PPC 16.00.11886 (Xbox 360)",
+            ),
+        ),
         binary="cl",
         image_entrypoint="/usr/local/bin/cl",
         runtime="wine",
         flags_style="msvc",
         obj_ext=".obj",
         bits=32,
-        description="MSVC PPC 14.00.2110 (Xbox 360)",
-    ),
-    "msvc-ppc-16.00.11886": ToolchainSpec(
-        name="msvc-ppc-16.00.11886",
-        image="rebrew/msvc-ppc:16.00.11886-x360",
-        binary="cl",
-        image_entrypoint="/usr/local/bin/cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        bits=32,
-        description="MSVC PPC 16.00.11886 (Xbox 360)",
     ),
     **_specs(
         (
@@ -1189,27 +1185,17 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=32,
     ),
-    "mwcps2-2.3-991202": ToolchainSpec(
-        name="mwcps2-2.3-991202",
-        image="rebrew/mwcps2:2.3-991202-ps2",
+    **_specs(
+        (
+            ("mwcps2-2.3-991202", "rebrew/mwcps2:2.3-991202-ps2", "MWCPS2 2.3-991202 (PS2)"),
+            ("mwcps2-2.3.3-000906", "rebrew/mwcps2:2.3.3-000906-ps2", "MWCPS2 2.3.3-000906 (PS2)"),
+        ),
         binary="mwcps2",
         image_entrypoint="/usr/local/bin/mwcps2",
         runtime="wibo",
         flags_style="posix",
         obj_ext=".o",
         bits=32,
-        description="MWCPS2 2.3-991202 (PS2)",
-    ),
-    "mwcps2-2.3.3-000906": ToolchainSpec(
-        name="mwcps2-2.3.3-000906",
-        image="rebrew/mwcps2:2.3.3-000906-ps2",
-        binary="mwcps2",
-        image_entrypoint="/usr/local/bin/mwcps2",
-        runtime="wibo",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="MWCPS2 2.3.3-000906 (PS2)",
     ),
     "mwcps2-2.4-001213": ToolchainSpec(
         name="mwcps2-2.4-001213",
@@ -1360,27 +1346,21 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=32,
     ),
-    "ndk-r8e-4.4.3": ToolchainSpec(
-        name="ndk-r8e-4.4.3",
-        image="rebrew/ndk:r8e-4.4.3-android-x86",
+    **_specs(
+        (
+            (
+                "ndk-r8e-4.4.3",
+                "rebrew/ndk:r8e-4.4.3-android-x86",
+                "Android NDK r8e GCC 4.4.3 (x86)",
+            ),
+            ("ndk-r8e-4.7", "rebrew/ndk:r8e-4.7-android-x86", "Android NDK r8e GCC 4.7 (x86)"),
+        ),
         binary="ndk-gcc",
         image_entrypoint="/usr/local/bin/ndk-gcc",
         runtime="native",
         flags_style="posix",
         obj_ext=".o",
         bits=32,
-        description="Android NDK r8e GCC 4.4.3 (x86)",
-    ),
-    "ndk-r8e-4.7": ToolchainSpec(
-        name="ndk-r8e-4.7",
-        image="rebrew/ndk:r8e-4.7-android-x86",
-        binary="ndk-gcc",
-        image_entrypoint="/usr/local/bin/ndk-gcc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="Android NDK r8e GCC 4.7 (x86)",
     ),
     **_specs(
         (
@@ -2007,307 +1987,177 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         else None,
         description="MSVC 1.52 (16-bit, Windows 3.x, DOSBox)",
     ),
-    "msvc-2.0": ToolchainSpec(
-        name="msvc-2.0",
-        image="rebrew/msvc:2.0-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc2.0/bin",
-        host_path=vendored_path("msvc/2.0-win32")
-        if vendored_path("msvc/2.0-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 2.0 (32-bit PE, C89) — docker image (wine inside)",
-    ),
-    "msvc-4.1": ToolchainSpec(
-        name="msvc-4.1",
-        image="rebrew/msvc:4.1-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc4.1/bin",
-        host_path=vendored_path("msvc/4.1-win32")
-        if vendored_path("msvc/4.1-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 4.1 (32-bit PE, C89) — docker image (wine inside)",
-    ),
-    "msvc-5.0-sp1": ToolchainSpec(
-        name="msvc-5.0-sp1",
-        image="rebrew/msvc:5.0-sp1-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc5.0-sp1/bin",
-        host_path=vendored_path("msvc/5.0-sp1-win32")
-        if vendored_path("msvc/5.0-sp1-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 5.0 SP1 (32-bit PE, C89) — docker image (wine inside)",
-    ),
-    "msvc-5.0-sp2": ToolchainSpec(
-        name="msvc-5.0-sp2",
-        image="rebrew/msvc:5.0-sp2-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc5.0-sp2/bin",
-        host_path=vendored_path("msvc/5.0-sp2-win32")
-        if vendored_path("msvc/5.0-sp2-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 5.0 SP2 (32-bit PE, C89) — docker image (wine inside)",
-    ),
-    "msvc-5.0-sp3": ToolchainSpec(
-        name="msvc-5.0-sp3",
-        image="rebrew/msvc:5.0-sp3-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc5.0-sp3/bin",
-        host_path=vendored_path("msvc/5.0-sp3-win32")
-        if vendored_path("msvc/5.0-sp3-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 5.0 SP3 (32-bit PE, C89) — docker image (wine inside)",
-    ),
-    "msvc-6.0-sp3": ToolchainSpec(
-        name="msvc-6.0-sp3",
-        image="rebrew/msvc:6.0-sp3-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc6.0-sp3/VC98/Bin",
-        host_path=vendored_path("msvc/6.0-sp3-win32")
-        if vendored_path("msvc/6.0-sp3-win32").exists()
-        else None,
-        host_bin="Bin",
-        description="MSVC 6.0 SP3 (32-bit PE, C89) — docker image (wine inside)",
-    ),
-    "msvc-6.0-sp1": ToolchainSpec(
-        name="msvc-6.0-sp1",
-        image="rebrew/msvc:6.0-sp1-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc6.0-sp1/VC98/bin",
-        host_path=vendored_path("msvc/6.0-sp1-win32")
-        if vendored_path("msvc/6.0-sp1-win32").exists()
-        else None,
-        host_bin="Bin",
-        description="MSVC 6.0 SP1 (32-bit PE, C89) — docker image (wine inside)",
-    ),
-    "msvc-6.0-sp2": ToolchainSpec(
-        name="msvc-6.0-sp2",
-        image="rebrew/msvc:6.0-sp2-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc6.0-sp2/VC98/bin",
-        host_path=vendored_path("msvc/6.0-sp2-win32")
-        if vendored_path("msvc/6.0-sp2-win32").exists()
-        else None,
-        host_bin="Bin",
-        description="MSVC 6.0 SP2 (32-bit PE, C89) — docker image (wine inside)",
-    ),
-    "msvc-6.0-sp4": ToolchainSpec(
-        name="msvc-6.0-sp4",
-        image="rebrew/msvc:6.0-sp4-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc6.0-sp4/VC98/bin",
-        host_path=vendored_path("msvc/6.0-sp4-win32")
-        if vendored_path("msvc/6.0-sp4-win32").exists()
-        else None,
-        host_bin="Bin",
-        description="MSVC 6.0 SP4 (32-bit PE, C89) — docker image (wine inside)",
-    ),
-    "msvc-6.0-sp5": ToolchainSpec(
-        name="msvc-6.0-sp5",
-        image="rebrew/msvc:6.0-sp5-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc6.0-sp5/VC98/Bin",
-        host_path=vendored_path("msvc/6.0-sp5-win32")
-        if vendored_path("msvc/6.0-sp5-win32").exists()
-        else None,
-        host_bin="Bin",
-        description="MSVC 6.0 SP5 (32-bit PE, C89) — docker image (wine inside)",
-    ),
-    "msvc-6.0-win9x": ToolchainSpec(
-        name="msvc-6.0-win9x",
-        image="rebrew/msvc:6.0-win9x-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc6.0-win9x/Bin",
-        host_path=vendored_path("msvc/6.0-win9x-win32")
-        if vendored_path("msvc/6.0-win9x-win32").exists()
-        else None,
-        host_bin="Bin",
-        description=(
-            "MSVC 6.0 win9x-hosted tree (32-bit PE, C89) -- docker image (wine inside). "
-            "A NINTH distinct 6.0 code generator: C2.DLL md5 3c21de2c matches none of "
-            "the other eight, CL 12.00.8168.  Registered so service-pack sweeps can "
-            "reach it from the CLI instead of docker-by-hand."
-        ),
-    ),
-    "msvc-6.0-sp5-pp": ToolchainSpec(
-        name="msvc-6.0-sp5-pp",
-        image="rebrew/msvc:6.0-sp5-pp-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc6.0-sp5-pp/VC98/Bin",
-        host_path=vendored_path("msvc/6.0-sp5-pp-win32")
-        if vendored_path("msvc/6.0-sp5-pp-win32").exists()
-        else None,
-        host_bin="Bin",
-        description=(
-            "MSVC 6.0 SP5 + VC6 Processor Pack (32-bit PE, C89, SSE/SSE2 intrinsics) "
-            "— docker image (wine inside)"
-        ),
-    ),
-    "msvc-6.0-sp6": ToolchainSpec(
-        name="msvc-6.0-sp6",
-        image="rebrew/msvc:6.0-sp6-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc6.0-sp6/VC98/Bin",
-        host_path=vendored_path("msvc/6.0-sp6-win32")
-        if vendored_path("msvc/6.0-sp6-win32").exists()
-        else None,
-        host_bin="Bin",
-        description="MSVC 6.0 SP6 (32-bit PE, C89) — docker image (wine inside)",
-    ),
-    "msvc-7.0": ToolchainSpec(
-        name="msvc-7.0",
-        image="rebrew/msvc:7.0-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc7.0/Vc7/bin",
-        host_path=vendored_path("msvc/7.0-win32")
-        if vendored_path("msvc/7.0-win32").exists()
-        else None,
-        host_bin="Bin",
-        description="MSVC 7.0 RTM (32-bit PE, C89, 13.00.9466) — docker image (wine inside)",
-    ),
-    "msvc-7.0-rtm": ToolchainSpec(
-        name="msvc-7.0-rtm",
-        image="rebrew/msvc:7.0-rtm-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc7.0-rtm/Vc7/bin",
-        host_path=vendored_path("msvc/7.0-rtm-win32")
-        if vendored_path("msvc/7.0-rtm-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 7.0 RTM (32-bit PE, C89, 13.00.9466) — docker image (wine inside)",
-    ),
-    "msvc-7.0-sp1": ToolchainSpec(
-        name="msvc-7.0-sp1",
-        image="rebrew/msvc:7.0-sp1-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc7.0-sp1/Vc7/bin",
-        host_path=vendored_path("msvc/7.0-sp1-win32")
-        if vendored_path("msvc/7.0-sp1-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 7.0 SP1 (32-bit PE, C89, 13.00.9466) — docker image (wine inside)",
-    ),
-    "msvc-7.1": ToolchainSpec(
-        name="msvc-7.1",
-        image="rebrew/msvc:7.1-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc7.1/Vc7/bin",
-        host_path=vendored_path("msvc/7.1-win32")
-        if vendored_path("msvc/7.1-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 7.1 (32-bit PE, C89, 13.10.3077) — docker image (wine inside)",
-    ),
-    "msvc-7.1-sp1": ToolchainSpec(
-        name="msvc-7.1-sp1",
-        image="rebrew/msvc:7.1-sp1-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc7.1-sp1/Vc7/bin",
-        host_path=vendored_path("msvc/7.1-sp1-win32")
-        if vendored_path("msvc/7.1-sp1-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 7.1 SP1 (32-bit PE, C89, 13.10.6030) — docker image (wine inside)",
-    ),
-    "msvc-8.0": ToolchainSpec(
-        name="msvc-8.0",
-        image="rebrew/msvc:8.0-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc8.0/VC/bin",
-        host_path=vendored_path("msvc/8.0-win32")
-        if vendored_path("msvc/8.0-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 8.0 (32-bit PE, C89, 14.00.50727) — docker image (wine inside)",
-    ),
-    "msvc-8.0-sp1": ToolchainSpec(
-        name="msvc-8.0-sp1",
-        image="rebrew/msvc:8.0-sp1-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc8.0-sp1/VC/bin",
-        host_path=vendored_path("msvc/8.0-sp1-win32")
-        if vendored_path("msvc/8.0-sp1-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 8.0 SP1 (32-bit PE, C89, 14.00.50727.762) — docker image (wine inside)",
-    ),
-    "msvc-9.0": ToolchainSpec(
-        name="msvc-9.0",
-        image="rebrew/msvc:9.0-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc9.0/VC/bin",
-        host_path=vendored_path("msvc/9.0-win32")
-        if vendored_path("msvc/9.0-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 9.0 (32-bit PE, C89, 15.00.21022) — docker image (wine inside)",
+    **_msvc_win32_specs(
+        (
+            (
+                "msvc-2.0",
+                "rebrew/msvc:2.0-win32",
+                "/opt/msvc2.0/bin",
+                "msvc/2.0-win32",
+                "bin",
+                "MSVC 2.0 (32-bit PE, C89) — docker image (wine inside)",
+            ),
+            (
+                "msvc-4.1",
+                "rebrew/msvc:4.1-win32",
+                "/opt/msvc4.1/bin",
+                "msvc/4.1-win32",
+                "bin",
+                "MSVC 4.1 (32-bit PE, C89) — docker image (wine inside)",
+            ),
+            (
+                "msvc-5.0-sp1",
+                "rebrew/msvc:5.0-sp1-win32",
+                "/opt/msvc5.0-sp1/bin",
+                "msvc/5.0-sp1-win32",
+                "bin",
+                "MSVC 5.0 SP1 (32-bit PE, C89) — docker image (wine inside)",
+            ),
+            (
+                "msvc-5.0-sp2",
+                "rebrew/msvc:5.0-sp2-win32",
+                "/opt/msvc5.0-sp2/bin",
+                "msvc/5.0-sp2-win32",
+                "bin",
+                "MSVC 5.0 SP2 (32-bit PE, C89) — docker image (wine inside)",
+            ),
+            (
+                "msvc-5.0-sp3",
+                "rebrew/msvc:5.0-sp3-win32",
+                "/opt/msvc5.0-sp3/bin",
+                "msvc/5.0-sp3-win32",
+                "bin",
+                "MSVC 5.0 SP3 (32-bit PE, C89) — docker image (wine inside)",
+            ),
+            (
+                "msvc-6.0-sp3",
+                "rebrew/msvc:6.0-sp3-win32",
+                "/opt/msvc6.0-sp3/VC98/Bin",
+                "msvc/6.0-sp3-win32",
+                "Bin",
+                "MSVC 6.0 SP3 (32-bit PE, C89) — docker image (wine inside)",
+            ),
+            (
+                "msvc-6.0-sp1",
+                "rebrew/msvc:6.0-sp1-win32",
+                "/opt/msvc6.0-sp1/VC98/bin",
+                "msvc/6.0-sp1-win32",
+                "Bin",
+                "MSVC 6.0 SP1 (32-bit PE, C89) — docker image (wine inside)",
+            ),
+            (
+                "msvc-6.0-sp2",
+                "rebrew/msvc:6.0-sp2-win32",
+                "/opt/msvc6.0-sp2/VC98/bin",
+                "msvc/6.0-sp2-win32",
+                "Bin",
+                "MSVC 6.0 SP2 (32-bit PE, C89) — docker image (wine inside)",
+            ),
+            (
+                "msvc-6.0-sp4",
+                "rebrew/msvc:6.0-sp4-win32",
+                "/opt/msvc6.0-sp4/VC98/bin",
+                "msvc/6.0-sp4-win32",
+                "Bin",
+                "MSVC 6.0 SP4 (32-bit PE, C89) — docker image (wine inside)",
+            ),
+            (
+                "msvc-6.0-sp5",
+                "rebrew/msvc:6.0-sp5-win32",
+                "/opt/msvc6.0-sp5/VC98/Bin",
+                "msvc/6.0-sp5-win32",
+                "Bin",
+                "MSVC 6.0 SP5 (32-bit PE, C89) — docker image (wine inside)",
+            ),
+            (
+                "msvc-6.0-win9x",
+                "rebrew/msvc:6.0-win9x-win32",
+                "/opt/msvc6.0-win9x/Bin",
+                "msvc/6.0-win9x-win32",
+                "Bin",
+                "MSVC 6.0 win9x-hosted tree (32-bit PE, C89) -- docker image (wine inside). A NINTH distinct 6.0 code generator: C2.DLL md5 3c21de2c matches none of the other eight, CL 12.00.8168.  Registered so service-pack sweeps can reach it from the CLI instead of docker-by-hand.",
+            ),
+            (
+                "msvc-6.0-sp5-pp",
+                "rebrew/msvc:6.0-sp5-pp-win32",
+                "/opt/msvc6.0-sp5-pp/VC98/Bin",
+                "msvc/6.0-sp5-pp-win32",
+                "Bin",
+                "MSVC 6.0 SP5 + VC6 Processor Pack (32-bit PE, C89, SSE/SSE2 intrinsics) — docker image (wine inside)",
+            ),
+            (
+                "msvc-6.0-sp6",
+                "rebrew/msvc:6.0-sp6-win32",
+                "/opt/msvc6.0-sp6/VC98/Bin",
+                "msvc/6.0-sp6-win32",
+                "Bin",
+                "MSVC 6.0 SP6 (32-bit PE, C89) — docker image (wine inside)",
+            ),
+            (
+                "msvc-7.0",
+                "rebrew/msvc:7.0-win32",
+                "/opt/msvc7.0/Vc7/bin",
+                "msvc/7.0-win32",
+                "Bin",
+                "MSVC 7.0 RTM (32-bit PE, C89, 13.00.9466) — docker image (wine inside)",
+            ),
+            (
+                "msvc-7.0-rtm",
+                "rebrew/msvc:7.0-rtm-win32",
+                "/opt/msvc7.0-rtm/Vc7/bin",
+                "msvc/7.0-rtm-win32",
+                "bin",
+                "MSVC 7.0 RTM (32-bit PE, C89, 13.00.9466) — docker image (wine inside)",
+            ),
+            (
+                "msvc-7.0-sp1",
+                "rebrew/msvc:7.0-sp1-win32",
+                "/opt/msvc7.0-sp1/Vc7/bin",
+                "msvc/7.0-sp1-win32",
+                "bin",
+                "MSVC 7.0 SP1 (32-bit PE, C89, 13.00.9466) — docker image (wine inside)",
+            ),
+            (
+                "msvc-7.1",
+                "rebrew/msvc:7.1-win32",
+                "/opt/msvc7.1/Vc7/bin",
+                "msvc/7.1-win32",
+                "bin",
+                "MSVC 7.1 (32-bit PE, C89, 13.10.3077) — docker image (wine inside)",
+            ),
+            (
+                "msvc-7.1-sp1",
+                "rebrew/msvc:7.1-sp1-win32",
+                "/opt/msvc7.1-sp1/Vc7/bin",
+                "msvc/7.1-sp1-win32",
+                "bin",
+                "MSVC 7.1 SP1 (32-bit PE, C89, 13.10.6030) — docker image (wine inside)",
+            ),
+            (
+                "msvc-8.0",
+                "rebrew/msvc:8.0-win32",
+                "/opt/msvc8.0/VC/bin",
+                "msvc/8.0-win32",
+                "bin",
+                "MSVC 8.0 (32-bit PE, C89, 14.00.50727) — docker image (wine inside)",
+            ),
+            (
+                "msvc-8.0-sp1",
+                "rebrew/msvc:8.0-sp1-win32",
+                "/opt/msvc8.0-sp1/VC/bin",
+                "msvc/8.0-sp1-win32",
+                "bin",
+                "MSVC 8.0 SP1 (32-bit PE, C89, 14.00.50727.762) — docker image (wine inside)",
+            ),
+            (
+                "msvc-9.0",
+                "rebrew/msvc:9.0-win32",
+                "/opt/msvc9.0/VC/bin",
+                "msvc/9.0-win32",
+                "bin",
+                "MSVC 9.0 (32-bit PE, C89, 15.00.21022) — docker image (wine inside)",
+            ),
+        )
     ),
     "msvc-9.0-sp1": ToolchainSpec(
         name="msvc-9.0-sp1",
@@ -2330,47 +2180,33 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
             "the archive carries the x86 SP1 compiler"
         ),
     ),
-    "msvc-11.0": ToolchainSpec(
-        name="msvc-11.0",
-        image="rebrew/msvc:11.0-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc11.0/VC/bin",
-        host_path=vendored_path("msvc/11.0-win32")
-        if vendored_path("msvc/11.0-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 11.0 (32-bit PE, C++, 17.00.50522) — docker image (wine inside)",
-    ),
-    "msvc-10.0": ToolchainSpec(
-        name="msvc-10.0",
-        image="rebrew/msvc:10.0-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc10.0/VC/bin",
-        host_path=vendored_path("msvc/10.0-win32")
-        if vendored_path("msvc/10.0-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 10.0 (32-bit PE, C89, 16.00.30319) — docker image (wine inside)",
-    ),
-    "msvc-10.0-sp1": ToolchainSpec(
-        name="msvc-10.0-sp1",
-        image="rebrew/msvc:10.0-sp1-win32",
-        binary="cl",
-        runtime="wine",
-        flags_style="msvc",
-        obj_ext=".obj",
-        tool_root="/opt/msvc10.0-sp1/VC/bin",
-        host_path=vendored_path("msvc/10.0-sp1-win32")
-        if vendored_path("msvc/10.0-sp1-win32").exists()
-        else None,
-        host_bin="bin",
-        description="MSVC 10.0 SP1 (32-bit PE, C89, 16.00.40219) — docker image (wine inside)",
+    **_msvc_win32_specs(
+        (
+            (
+                "msvc-11.0",
+                "rebrew/msvc:11.0-win32",
+                "/opt/msvc11.0/VC/bin",
+                "msvc/11.0-win32",
+                "bin",
+                "MSVC 11.0 (32-bit PE, C++, 17.00.50522) — docker image (wine inside)",
+            ),
+            (
+                "msvc-10.0",
+                "rebrew/msvc:10.0-win32",
+                "/opt/msvc10.0/VC/bin",
+                "msvc/10.0-win32",
+                "bin",
+                "MSVC 10.0 (32-bit PE, C89, 16.00.30319) — docker image (wine inside)",
+            ),
+            (
+                "msvc-10.0-sp1",
+                "rebrew/msvc:10.0-sp1-win32",
+                "/opt/msvc10.0-sp1/VC/bin",
+                "msvc/10.0-sp1-win32",
+                "bin",
+                "MSVC 10.0 SP1 (32-bit PE, C89, 16.00.40219) — docker image (wine inside)",
+            ),
+        )
     ),
     "msvc-1.5": ToolchainSpec(
         name="msvc-1.5",

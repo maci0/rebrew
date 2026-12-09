@@ -893,22 +893,16 @@ def build_coverage_data(
     # byte in a 150 KB .text reads 100.0% while the CLI beside it says 99.99.
     adjusted_pct = floor_pct(adjusted_covered, text_size, 2)
 
-    original_dll_path = ""
-    if bin_path and root_dir:
+    def _web_rel(path: Path | None) -> str:
+        if not path or not root_dir:
+            return ""
         try:
-            original_dll_path = f"/{bin_path.relative_to(root_dir).as_posix()}"
+            return f"/{path.relative_to(root_dir).as_posix()}"
         except ValueError:
-            original_dll_path = f"/{bin_path.name}"
+            return f"/{path.name}"
 
-    # Publish the project-relative reversed-source root as sourceRoot.
-    # A source directory outside the project uses its basename.
-    # Without both directories, sourceRoot is empty.
-    source_root = ""
-    if src_dir and root_dir:
-        try:
-            source_root = f"/{src_dir.relative_to(root_dir).as_posix()}"
-        except ValueError:
-            source_root = "/" + src_dir.name
+    original_dll_path = _web_rel(bin_path)
+    source_root = _web_rel(src_dir)
 
     # Status buckets tally the EMITTED functions only: entries dropped
     # above (no section, no resolvable size) must not be counted, or the

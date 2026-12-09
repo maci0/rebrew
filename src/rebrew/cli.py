@@ -1544,16 +1544,15 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
 
         cmd.parse_args = parse_args  # type: ignore[method-assign]
         cmd.__dict__["_rebrew_target_listing"] = True
-    if not _declares(cmd, "--version"):
-        cmd.params.append(copy.copy(_global_option("version")))
-    if not _declares(cmd, "--verbose", "-v"):
-        cmd.params.append(copy.copy(_global_option("verbose")))
-    if not _declares(cmd, "--quiet", "-q"):
-        cmd.params.append(copy.copy(_global_option("quiet")))
-    if not _declares(cmd, "--no-color"):
-        cmd.params.append(copy.copy(_global_option("no_color")))
-    if not _declares(cmd, "--no-input"):
-        cmd.params.append(copy.copy(_global_option("no_input")))
+    for key, flags in (
+        ("version", ("--version",)),
+        ("verbose", ("--verbose", "-v")),
+        ("quiet", ("--quiet", "-q")),
+        ("no_color", ("--no-color",)),
+        ("no_input", ("--no-input",)),
+    ):
+        if not _declares(cmd, *flags):
+            cmd.params.append(copy.copy(_global_option(key)))
     # Typer 0.29 labels a flag <bool> and a repeatable option <list[str]> in help. A flag takes no value
     # and each use of a repeatable option takes one, and the wider labels narrow the flag column until
     # long names are cut at 60 columns, so the help labels what one use takes. --help is built per
