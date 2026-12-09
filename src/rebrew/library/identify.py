@@ -520,20 +520,22 @@ def _flirt_candidates(
     files are compiled in batches of at most :data:`IDENTIFY_BATCH_BYTES` of signature
     files, so the peak is about a batch's and not every file's at once, and their
     matches are merged offset by offset and filtered once, as one matcher over every
-    file filters them (a scan answers the same); a name's module
-    comes from the file that declares it (``msvcrt_vc6.pat`` → MSVCRT,
-    ``zlib_vc6.pat`` → ZLIB; the first such file when several do), refined by
-    the name-prefix tables (CRT/zlib).  A file that cannot be read, parsed or compiled
-    is skipped, and its key goes to *unreadable* when given.  The VA of each hit
-    skipped as zero fill goes to *zero_fill* when given.  A match of a name an
-    earlier match already carries within the 32 bytes before it is the same
-    function through a sibling pattern: it is dropped, and its VA goes to
-    *same_name* when given.  A file whose architecture the index does not state
-    is left out (its key to *unknown_architecture*) unless
-    *include_unknown_architecture*; then it is matched on its own and its
-    candidates name it.  Raises :class:`~rebrew.library.flirt.SignatureIndexKeyError`
-    when a signature index lists a key outside its directory; any other failure to
-    select the signature files skips the FLIRT scan with a warning.
+    file filters them (a scan answers the same); a candidate's ``modules`` are the
+    libraries whose selected files declare its name, matched or not
+    (``msvcrt_vc6.pat`` → MSVCRT, ``zlib_vc6.pat`` → ZLIB), refined by the
+    name-prefix tables (CRT/zlib), and its ``module`` is set only when there is one.
+    A file that cannot be read, parsed or compiled is skipped, and its key goes to
+    *unreadable* when given.  The VA of each hit skipped as zero fill goes to
+    *zero_fill* when given.  A match of a name an earlier match already carries
+    within the 32 bytes before it is the same function through a sibling pattern:
+    it is dropped, and its VA goes to *same_name* when given.  A file whose
+    architecture the index does not state is left out (its key to
+    *unknown_architecture*) unless *include_unknown_architecture*; then it is
+    matched on its own and its candidates name it.  Raises
+    :class:`~rebrew.library.flirt.SignatureIndexKeyError` when a signature index
+    lists a key outside its directory, and whatever loading the target binary or
+    selecting the signature files raises (an unreadable or wrong-schema
+    ``index.json``, a binary the loader refuses), never a silent empty scan.
     """
     if not getattr(cfg, "root", None):
         return []
@@ -541,7 +543,6 @@ def _flirt_candidates(
     from rebrew.library.flirt import (
         ARCH_FAMILIES,
         SignatureFileError,
-        SignatureIndexKeyError,
         arch_stride,
         code_regions,
         compile_signatures,
@@ -555,16 +556,11 @@ def _flirt_candidates(
     )
 
     unstated: list[tuple[Path, str]] = []
-    try:
-        info = load_binary(cfg.target_binary)
-        regions = code_regions(info)
-        arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
-        selected = select_signature_files(signature_roots(cfg.root), arch, unstated=unstated)
-    except SignatureIndexKeyError:
-        raise  # the caller's own index names a file outside it: a partial scan would look whole
-    except Exception as exc:
-        console.print(f"[yellow]warning:[/yellow] FLIRT identification skipped: {exc}")
-        return []
+    # Failures propagate: an empty list would read as a scan that matched nothing.
+    info = load_binary(cfg.target_binary)
+    regions = code_regions(info)
+    arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
+    selected = select_signature_files(signature_roots(cfg.root), arch, unstated=unstated)
     if not include_unknown_architecture and unknown_architecture is not None:
         unknown_architecture.extend(key for _base, key in unstated)
 

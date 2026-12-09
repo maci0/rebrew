@@ -2079,6 +2079,21 @@ class TestFunctionOps:
         )
         assert answers[0] == answers[1]
 
+    def test_identify_library_fails_when_the_checkout_index_cannot_be_read(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A FLIRT scan that did not run is the engine's 500, never 200 with no FLIRT candidate."""
+        config, project = _project_copy(world, "flirt-index-unread")
+        checkout = tmp_path / "recondb" / "sigs"
+        checkout.mkdir(parents=True)
+        index = {"schema_version": 2, "files": {}}
+        (checkout / "index.json").write_text(json.dumps(index), encoding="utf-8")
+        monkeypatch.setenv("REBREW_FLIRT_SIGS_DIR", str(tmp_path / "recondb"))
+        body = json.dumps({"project_dir": str(project)}).encode()
+        refusal = _refusal(config, "rebrew.identify_library", body)
+        assert (refusal["status"], refusal["error"]) == (500, "engine-error"), refusal
+        assert "is not schema_version 3" in refusal["detail"]
+
     @pytest.mark.parametrize("include", [False, True])
     def test_identify_library_loads_unstated_architecture_only_on_request(
         self,
