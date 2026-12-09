@@ -307,9 +307,7 @@ def build_graph(
     # Single pass: collect all reversed functions and cache file text.
     # Uses iter_source_bindings(inventory_only=True) first so files belonging to
     # other targets in a multi-target tree are skipped without disk reads or AST parses.
-    import os
     import time
-    from concurrent.futures import ThreadPoolExecutor
 
     from rebrew.c_syntax.parser import find_extern_function_names, find_variable_roles
     from rebrew.metadata.bindings import (
@@ -438,17 +436,9 @@ def build_graph(
     parsed_by_idx: dict[
         int, tuple[bool, list[str], dict[str, int], dict[int, set[str]], set[str]]
     ] = {}
-    workers = min(os.cpu_count() or 1, 8)
-    if len(parse_indices) >= 8 and workers > 1:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            for rec_idx, ok, externs, lines_by_name, function_uses, global_uses in pool.map(
-                _parse_one, parse_indices
-            ):
-                parsed_by_idx[rec_idx] = (ok, externs, lines_by_name, function_uses, global_uses)
-    else:
-        for rec_idx in parse_indices:
-            _, ok, externs, lines_by_name, function_uses, global_uses = _parse_one(rec_idx)
-            parsed_by_idx[rec_idx] = (ok, externs, lines_by_name, function_uses, global_uses)
+    for rec_idx in parse_indices:
+        _, ok, externs, lines_by_name, function_uses, global_uses = _parse_one(rec_idx)
+        parsed_by_idx[rec_idx] = (ok, externs, lines_by_name, function_uses, global_uses)
 
     if extern_cache is not None:
         flush_extern_cache(extern_cache)
