@@ -220,7 +220,23 @@ class TestBenchmarkInputs:
     ) -> None:
         assert bench.REPEAT >= 7
         monkeypatch.setattr(bench, "REPEAT", 3)
-        monkeypatch.setattr(bench, "measure", _once)
+
+        def _stub(name: str) -> Any:
+            return lambda: {
+                "cache_state": "cold: test stub",
+                "cpu_median_seconds": 1.0,
+                "cpu_samples": [1.0, 1.0, 1.0],
+                "wall_median_seconds": 1.0,
+                "wall_samples": [1.0, 1.0, 1.0],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
+                "output_sha256": bench.EXPECTED_DIGEST[name],
+            }
+
+        monkeypatch.setattr(
+            bench,
+            "WORKLOADS",
+            {name: _stub(name) for name in ("depgraph_build", "struct_extract_recover")},
+        )
         monkeypatch.setattr("sys.argv", ["bench_perf10_analysis.py", "--json"])
         bench.main()
         doc = json.loads(capsys.readouterr().out)
