@@ -348,31 +348,33 @@ class StatusReport:
         }
         if self.data_total_bytes > 0:
             data: dict[str, Any] = d["data"]
-            data["verified_bytes"] = self.data_verified_bytes
-            data["total_bytes"] = self.data_total_bytes
-            data["byte_pct"] = self.data_byte_pct
-            data["bytes"] = self.data_bytes
-            data["conflicting_verified_bytes"] = self.data_conflicting_verified_bytes
+            data.update(
+                verified_bytes=self.data_verified_bytes,
+                total_bytes=self.data_total_bytes,
+                byte_pct=self.data_byte_pct,
+                bytes=self.data_bytes,
+                conflicting_verified_bytes=self.data_conflicting_verified_bytes,
+            )
         if self.total_text_bytes > 0:
-            d["matched_bytes"] = self.matched_bytes
-            d["total_text_bytes"] = self.total_text_bytes
-            d["byte_coverage_pct"] = self.byte_coverage_pct
-            d["unmatched_bytes"] = self.unmatched_bytes
-            d["padding_bytes"] = self.padding_bytes
-            d["embedded_data_bytes"] = self.embedded_data_bytes
-            d["embedded_data_matched_bytes"] = self.embedded_data_matched_bytes
-            d["unattributed_bytes"] = self.unattributed_bytes
-            d["status_bytes"] = self.status_bytes
-            d["accounted_text_bytes"] = self.accounted_text_bytes
-            d["library_derived_bytes"] = self.library_derived_bytes
-        if self.unattributed_ranges:
-            d["unattributed_ranges"] = [
-                {"va": f"0x{va:08x}", "size": size} for va, size in self.unattributed_ranges
-            ]
-        if self.unverified_tail_ranges:
-            d["unverified_tail_ranges"] = [
-                {"va": f"0x{va:08x}", "size": size} for va, size in self.unverified_tail_ranges
-            ]
+            d.update(
+                matched_bytes=self.matched_bytes,
+                total_text_bytes=self.total_text_bytes,
+                byte_coverage_pct=self.byte_coverage_pct,
+                unmatched_bytes=self.unmatched_bytes,
+                padding_bytes=self.padding_bytes,
+                embedded_data_bytes=self.embedded_data_bytes,
+                embedded_data_matched_bytes=self.embedded_data_matched_bytes,
+                unattributed_bytes=self.unattributed_bytes,
+                status_bytes=self.status_bytes,
+                accounted_text_bytes=self.accounted_text_bytes,
+                library_derived_bytes=self.library_derived_bytes,
+            )
+        for key, ranges in (
+            ("unattributed_ranges", self.unattributed_ranges),
+            ("unverified_tail_ranges", self.unverified_tail_ranges),
+        ):
+            if ranges:
+                d[key] = [{"va": f"0x{va:08x}", "size": size} for va, size in ranges]
         if self.verify_info is not None:
             d["last_verify"] = {
                 "timestamp": self.verify_info.timestamp,

@@ -1116,16 +1116,15 @@ class Dashboard:
             return self._error(
                 405, "method_not_allowed", "method not allowed (read-only; GET, HEAD only)"
             )
-        if parsed.path == "/":
-            return 200, "text/html; charset=utf-8", INDEX_HTML
-        if parsed.path == "/app.js":
-            return 200, "application/javascript; charset=utf-8", APP_JS_WIRE
-        if parsed.path == "/views.js":
-            return 200, "application/javascript; charset=utf-8", VIEWS_JS_WIRE
-        if parsed.path == _FAVICON_PATH:
-            return 200, "image/svg+xml", FAVICON_SVG
-        if parsed.path == _SOCIAL_PATH:
-            return 200, "image/svg+xml", SOCIAL_SVG
+        static = {
+            "/": ("text/html; charset=utf-8", INDEX_HTML),
+            "/app.js": ("application/javascript; charset=utf-8", APP_JS_WIRE),
+            "/views.js": ("application/javascript; charset=utf-8", VIEWS_JS_WIRE),
+            _FAVICON_PATH: ("image/svg+xml", FAVICON_SVG),
+            _SOCIAL_PATH: ("image/svg+xml", SOCIAL_SVG),
+        }.get(parsed.path)
+        if static is not None:
+            return 200, static[0], static[1]
         if parsed.path == "/api/bootstrap":
             return self._json(200, self._bootstrap_payload())
         if parsed.path == "/api/health":
@@ -1200,6 +1199,11 @@ class Dashboard:
                 return self._json(200, result)
             if not self.target_known(target):
                 return self._error(404, "unknown_target", f"unknown target {target!r}")
+            if parsed.path == "/api/sections":
+                return self._json(200, self.sections(target))
+            q = _opt_query(query, "q")
+            limit = _int_param(query, "limit", _DEFAULT_LIMIT)
+            offset = _offset_param(query)
             if parsed.path == "/api/functions":
                 status = _opt_query(query, "status")
                 if status is not None and canonical_status(status) not in COVERAGE_DB_STATUSES:
@@ -1217,35 +1221,21 @@ class Dashboard:
                         target,
                         status=status,
                         module=_module_query(query),
-                        q=_opt_query(query, "q"),
-                        limit=_int_param(query, "limit", _DEFAULT_LIMIT),
-                        offset=_offset_param(query),
+                        q=q,
+                        limit=limit,
+                        offset=offset,
                     ),
                 )
-            if parsed.path == "/api/sections":
-                return self._json(200, self.sections(target))
             if parsed.path == "/api/globals":
                 return self._json(
                     200,
                     self.globals(
-                        target,
-                        module=_module_query(query),
-                        q=_opt_query(query, "q"),
-                        limit=_int_param(query, "limit", _DEFAULT_LIMIT),
-                        offset=_offset_param(query),
+                        target, module=_module_query(query), q=q, limit=limit, offset=offset
                     ),
                 )
             # Guard against registering a target route without a handler.
             if parsed.path == "/api/history":
-                return self._json(
-                    200,
-                    self.history(
-                        target,
-                        q=_opt_query(query, "q"),
-                        limit=_int_param(query, "limit", _DEFAULT_LIMIT),
-                        offset=_offset_param(query),
-                    ),
-                )
+                return self._json(200, self.history(target, q=q, limit=limit, offset=offset))
             # Unreachable while ``_KNOWN_ROUTES`` and these branches agree. 404,
             # not a raise (500 ``internal_error``), for an unserved path.
             return self._error(404, "not_found", "no such endpoint")
@@ -2285,6 +2275,11 @@ class _Handler(BaseHTTPRequestHandler):
                 entry["server_errors"] += 1
             elif status >= 400:
                 entry["client_errors"] += 1
+        req_method = escape_log_text(
+            getattr(self, "command", "") or (getattr(self, "requestline", "").split() or ["-"])[0]
+        )
+        req_target = _log_target(self)
+        tid = _trace_id()
         if elapsed_ms >= _SLOW_REQUEST_MS:
             # An outlier, not a fault: report the latency. The request line is
             # remote text, escaped like all request-derived strings.
@@ -2292,25 +2287,19 @@ class _Handler(BaseHTTPRequestHandler):
                 "%s slow request %.1fms trace_id=%s: %s %s",
                 self._request_id,
                 elapsed_ms,
-                _trace_id(),
-                escape_log_text(
-                    getattr(self, "command", "")
-                    or (getattr(self, "requestline", "").split() or ["-"])[0]
-                ),
-                _log_target(self),
+                tid,
+                req_method,
+                req_target,
             )
         self.log_message(
             '%s "%s %s" %s %s %.1fms trace_id=%s',
             self._request_id,
-            escape_log_text(
-                getattr(self, "command", "")
-                or (getattr(self, "requestline", "").split() or ["-"])[0]
-            ),
-            _log_target(self),
+            req_method,
+            req_target,
             str(code),
             str(size),
             elapsed_ms,
-            _trace_id(),
+            tid,
         )
 
 
@@ -2431,92 +2420,134 @@ def _metrics_text(totals: dict[str, Any]) -> str:
     for _bucket in totals.get("latency_buckets", []):
         _running += _bucket
         _cumulative.append(_running)
-    lines = [
-        "# HELP rebrew_dashboard_requests_total Total dashboard requests answered.",
-        "# TYPE rebrew_dashboard_requests_total counter",
-        f"rebrew_dashboard_requests_total {totals['requests']}",
-        "# HELP rebrew_dashboard_server_errors_total Total dashboard requests answered with a 5xx status.",
-        "# TYPE rebrew_dashboard_server_errors_total counter",
-        f"rebrew_dashboard_server_errors_total {totals['server_errors']}",
-        "# HELP rebrew_dashboard_client_errors_total Total dashboard requests answered with a 4xx status.",
-        "# TYPE rebrew_dashboard_client_errors_total counter",
-        f"rebrew_dashboard_client_errors_total {totals['client_errors']}",
-        "# HELP rebrew_dashboard_not_modified_total Total dashboard 304 revalidations.",
-        "# TYPE rebrew_dashboard_not_modified_total counter",
-        f"rebrew_dashboard_not_modified_total {totals['not_modified']}",
-        "# HELP rebrew_dashboard_timeouts_total Handler faults that timed out before a response was written.",
-        "# TYPE rebrew_dashboard_timeouts_total counter",
-        f"rebrew_dashboard_timeouts_total {totals['timeouts']}",
-        "# HELP rebrew_dashboard_busy_refusals_total Connections refused by the in-flight cap (503 server_busy), answered before a handler thread existed.",
-        "# TYPE rebrew_dashboard_busy_refusals_total counter",
-        f"rebrew_dashboard_busy_refusals_total {totals['busy_refusals']}",
-        "# HELP rebrew_dashboard_slow_requests_total Requests at or over the slow threshold.",
-        "# TYPE rebrew_dashboard_slow_requests_total counter",
-        f"rebrew_dashboard_slow_requests_total {totals['slow_requests']}",
-        "# HELP rebrew_dashboard_latency_ms_total Total latency of answered requests, in milliseconds.",
-        "# TYPE rebrew_dashboard_latency_ms_total counter",
-        f"rebrew_dashboard_latency_ms_total {totals['latency_ms_total']:.1f}",
-        "# HELP rebrew_dashboard_latency_ms_max Maximum latency of an answered request, in milliseconds.",
-        "# TYPE rebrew_dashboard_latency_ms_max gauge",
-        f"rebrew_dashboard_latency_ms_max {totals['slowest_ms']:.1f}",
-        "# HELP rebrew_dashboard_active_connections Connections currently holding a handler thread.",
-        "# TYPE rebrew_dashboard_active_connections gauge",
-        f"rebrew_dashboard_active_connections {totals['active_connections']}",
-        "# HELP rebrew_dashboard_trace_spans_dropped_total Finished spans dropped because the export queue was full.",
-        "# TYPE rebrew_dashboard_trace_spans_dropped_total counter",
-        f"rebrew_dashboard_trace_spans_dropped_total {_export_stats['dropped']}",
-        "# HELP rebrew_dashboard_trace_spans_failed_total Finished spans lost to a failed export POST.",
-        "# TYPE rebrew_dashboard_trace_spans_failed_total counter",
-        f"rebrew_dashboard_trace_spans_failed_total {_export_stats['failed']}",
-        "# HELP rebrew_dashboard_trace_spans_queued Finished spans waiting for export.",
-        "# TYPE rebrew_dashboard_trace_spans_queued gauge",
-        f"rebrew_dashboard_trace_spans_queued {_export_stats['queued']}",
-        "# HELP rebrew_dashboard_latency Latency of answered requests, in milliseconds.",
-        "# TYPE rebrew_dashboard_latency histogram",
-        *(
-            f'rebrew_dashboard_latency_bucket{{le="{"+Inf" if bound == float("inf") else bound}"}} '
-            f"{_cumulative[i] if i < len(_cumulative) else _running}"
-            for i, bound in enumerate(LATENCY_BUCKETS_MS)
+    lines: list[str] = []
+    for metric, kind, help_text, value in (
+        ("requests_total", "counter", "Total dashboard requests answered.", totals["requests"]),
+        (
+            "server_errors_total",
+            "counter",
+            "Total dashboard requests answered with a 5xx status.",
+            totals["server_errors"],
         ),
-        f"rebrew_dashboard_latency_count {totals['requests']}",
-        f"rebrew_dashboard_latency_sum {totals['latency_ms_total']:.1f}",
-        "# HELP rebrew_dashboard_per_route_requests_total Requests per route (bounded by the served set).",
-        "# TYPE rebrew_dashboard_per_route_requests_total counter",
-        *(
-            f'rebrew_dashboard_per_route_requests_total{{route="{route}"}} {entry["requests"]}'
-            for route, entry in _per_route
+        (
+            "client_errors_total",
+            "counter",
+            "Total dashboard requests answered with a 4xx status.",
+            totals["client_errors"],
         ),
-        "# HELP rebrew_dashboard_per_route_server_errors_total 5xx responses per route.",
-        "# TYPE rebrew_dashboard_per_route_server_errors_total counter",
-        *(
-            f'rebrew_dashboard_per_route_server_errors_total{{route="{route}"}} {entry["server_errors"]}'
-            for route, entry in _per_route
+        (
+            "not_modified_total",
+            "counter",
+            "Total dashboard 304 revalidations.",
+            totals["not_modified"],
         ),
-        "# HELP rebrew_dashboard_per_route_client_errors_total 4xx responses per route.",
-        "# TYPE rebrew_dashboard_per_route_client_errors_total counter",
-        *(
-            f'rebrew_dashboard_per_route_client_errors_total{{route="{route}"}} {entry["client_errors"]}'
-            for route, entry in _per_route
+        (
+            "timeouts_total",
+            "counter",
+            "Handler faults that timed out before a response was written.",
+            totals["timeouts"],
         ),
-        "# HELP rebrew_dashboard_per_route_latency_ms_total Total latency per route, in milliseconds.",
-        "# TYPE rebrew_dashboard_per_route_latency_ms_total counter",
-        *(
-            f'rebrew_dashboard_per_route_latency_ms_total{{route="{route}"}} {entry["latency_ms_total"]:.1f}'
-            for route, entry in _per_route
+        (
+            "busy_refusals_total",
+            "counter",
+            "Connections refused by the in-flight cap (503 server_busy), answered before a handler thread existed.",
+            totals["busy_refusals"],
         ),
-        "# HELP rebrew_dashboard_per_route_latency_ms_max Maximum latency per route, in milliseconds.",
-        "# TYPE rebrew_dashboard_per_route_latency_ms_max gauge",
-        *(
-            f'rebrew_dashboard_per_route_latency_ms_max{{route="{route}"}} {entry["latency_ms_max"]:.1f}'
-            for route, entry in _per_route
+        (
+            "slow_requests_total",
+            "counter",
+            "Requests at or over the slow threshold.",
+            totals["slow_requests"],
         ),
-        "# HELP rebrew_dashboard_per_route_slow_requests_total Slow requests per route.",
-        "# TYPE rebrew_dashboard_per_route_slow_requests_total counter",
-        *(
-            f'rebrew_dashboard_per_route_slow_requests_total{{route="{route}"}} {entry["slow_requests"]}'
-            for route, entry in _per_route
+        (
+            "latency_ms_total",
+            "counter",
+            "Total latency of answered requests, in milliseconds.",
+            f"{totals['latency_ms_total']:.1f}",
         ),
-    ]
+        (
+            "latency_ms_max",
+            "gauge",
+            "Maximum latency of an answered request, in milliseconds.",
+            f"{totals['slowest_ms']:.1f}",
+        ),
+        (
+            "active_connections",
+            "gauge",
+            "Connections currently holding a handler thread.",
+            totals["active_connections"],
+        ),
+        (
+            "trace_spans_dropped_total",
+            "counter",
+            "Finished spans dropped because the export queue was full.",
+            _export_stats["dropped"],
+        ),
+        (
+            "trace_spans_failed_total",
+            "counter",
+            "Finished spans lost to a failed export POST.",
+            _export_stats["failed"],
+        ),
+        (
+            "trace_spans_queued",
+            "gauge",
+            "Finished spans waiting for export.",
+            _export_stats["queued"],
+        ),
+    ):
+        name = f"rebrew_dashboard_{metric}"
+        lines.extend((f"# HELP {name} {help_text}", f"# TYPE {name} {kind}", f"{name} {value}"))
+    lines.extend(
+        (
+            "# HELP rebrew_dashboard_latency Latency of answered requests, in milliseconds.",
+            "# TYPE rebrew_dashboard_latency histogram",
+            *(
+                f'rebrew_dashboard_latency_bucket{{le="{"+Inf" if bound == float("inf") else bound}"}} '
+                f"{_cumulative[i] if i < len(_cumulative) else _running}"
+                for i, bound in enumerate(LATENCY_BUCKETS_MS)
+            ),
+            f"rebrew_dashboard_latency_count {totals['requests']}",
+            f"rebrew_dashboard_latency_sum {totals['latency_ms_total']:.1f}",
+        )
+    )
+    for metric, kind, help_text, field, is_float in (
+        (
+            "requests_total",
+            "counter",
+            "Requests per route (bounded by the served set).",
+            "requests",
+            False,
+        ),
+        ("server_errors_total", "counter", "5xx responses per route.", "server_errors", False),
+        ("client_errors_total", "counter", "4xx responses per route.", "client_errors", False),
+        (
+            "latency_ms_total",
+            "counter",
+            "Total latency per route, in milliseconds.",
+            "latency_ms_total",
+            True,
+        ),
+        (
+            "latency_ms_max",
+            "gauge",
+            "Maximum latency per route, in milliseconds.",
+            "latency_ms_max",
+            True,
+        ),
+        ("slow_requests_total", "counter", "Slow requests per route.", "slow_requests", False),
+    ):
+        name = f"rebrew_dashboard_per_route_{metric}"
+        lines.extend(
+            (
+                f"# HELP {name} {help_text}",
+                f"# TYPE {name} {kind}",
+                *(
+                    f'{name}{{route="{route}"}} {f"{entry[field]:.1f}" if is_float else entry[field]}'
+                    for route, entry in _per_route
+                ),
+            )
+        )
     return "\n".join(lines) + "\n"
 
 

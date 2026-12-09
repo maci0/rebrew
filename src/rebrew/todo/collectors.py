@@ -265,16 +265,13 @@ def collect_active_functions(
 
         # VA form is CWD-independent (rebrew test resolves it via resolve_source_arg).
         cmd = f"rebrew test 0x{va:08x}"
-
         # GA mutation suggestions parsed from a near-diag-written blocker
         # (populated in the improve-match branch below).
         mutations: list[str] = []
+        score = calculate_roi(size, v_match, calc_delta)
 
         if status == "COMPILE_ERROR":
-            category = CAT_COMPILE_ERROR
-            desc = "Compile error — fix syntax/includes"
-            score = 200.0  # High priority blocker
-
+            category, desc, score = CAT_COMPILE_ERROR, "Compile error — fix syntax/includes", 200.0
         elif status == "EXTRACT_ERROR":
             # Symbol absent from the .obj (wrong symbol, optimized away, or a
             # STUB whose decorated name differs). delta is 0, so it would read
@@ -282,7 +279,6 @@ def collect_active_functions(
             category = CAT_EXTRACT_ERROR
             desc = "Symbol not found in .obj — check STUB/FUNCTION binding, symbol name, or implementation"
             score = 150.0  # High priority: nothing else can proceed until resolved
-
         elif (not name or name.startswith("FUN_")) and v_status not in (
             "NEAR_MATCHING",
             "MISSING_SIZE",
@@ -293,34 +289,25 @@ def collect_active_functions(
             # diff became a flag-sweep quick-win and MISSING_SIZE went to `skeleton`.
             category = CAT_MISSING_ANNOTATION
             desc = "Missing C function definition (needs skeleton)"
-            score = calculate_roi(size, v_match, calc_delta)
             cmd = f"rebrew skeleton 0x{va:08x}"
-
         elif v_status == "MISSING_SIZE":
             # No SIZE in binding or metadata: rebrew test refuses the entry and
-            # byte extraction is vacuous.
-            # verify --fix-sizes backfills the binary-derived size.
+            # byte extraction is vacuous. verify --fix-sizes backfills the binary-derived size.
             category = CAT_MISSING_ANNOTATION
             desc = "Missing SIZE annotation — backfill with rebrew verify --fix-sizes"
-            score = calculate_roi(size, v_match, calc_delta)
             cmd = "rebrew verify --fix-sizes"
-
         elif zero_delta:
             category = CAT_IMPROVE_MATCH
             desc = "Zero delta without a byte-match verdict — rerun rebrew test"
-            score = calculate_roi(size, v_match, calc_delta)
-
         elif status == "PROVEN":
             # Semantic equivalence is established but the bytes still differ:
             # the prover has nothing left to add and the GA/flag sweep that
             # led here already ran, so this is improve-match work.
             category = CAT_IMPROVE_MATCH
-            desc = "PROVEN, bytes still differ"
-            if blocker:
-                desc += f" — Blocked: {truncate_text(blocker, 50)}"
-            score = calculate_roi(size, v_match, calc_delta)
+            desc = "PROVEN, bytes still differ" + (
+                f" — Blocked: {truncate_text(blocker, 50)}" if blocker else ""
+            )
             cmd = f"rebrew diff 0x{va:08x}"
-
         elif blocker.startswith(GA_CEILING_PREFIX):
             # A register-only result is a candidate for symbolic verification.
             # Without angr, keep the item in the matching queue.
@@ -329,7 +316,7 @@ def collect_active_functions(
             if prover_available:
                 category = CAT_RUN_PROVER
                 desc = "GA ceiling (register-only delta) — prove semantic equivalence for PROVEN"
-                score = calculate_roi(size, v_match, calc_delta) + 10.0
+                score += 10.0
                 cmd = f"rebrew prove 0x{va:08x}"
             else:
                 category = CAT_IMPROVE_MATCH
@@ -337,13 +324,10 @@ def collect_active_functions(
                     "GA ceiling (register-only delta) — angr unavailable, "
                     "no prover to run; try match variants or diagnose near"
                 )
-                score = calculate_roi(size, v_match, calc_delta)
                 cmd = f"rebrew diagnose near 0x{va:08x}"
-
         elif calc_delta is not None and calc_delta <= 20:
             category = CAT_FIX_DELTA
             desc = f"{calc_delta}B diff — try flag sweep, GA, or padding adjustments"
-            score = calculate_roi(size, v_match, calc_delta)
             # A near-diag STRUCTURAL verdict means the diff is control-flow
             # layout, not a flag/padding quick-win, so demote it rather than
             # offering it as one.
@@ -360,25 +344,21 @@ def collect_active_functions(
                 if structural or calc_delta <= 4
                 else f"rebrew match flags 0x{va:08x}"
             )
-
         else:
             category = CAT_IMPROVE_MATCH
             desc = "Needs implementation/fixing"
-            score = calculate_roi(size, v_match, calc_delta)
-
             if blocker:
                 desc += f" — Blocked: {truncate_text(blocker, 50)}"
                 # rebrew diagnose near --fix-blocker writes the suggested GA operators
                 # after "— try: "; expose them as structured data (and a
                 # short terminal hint) so todo consumers can act without
                 # re-running diagnose near.
-                try_marker = "— try: "
-                if try_marker in blocker:
-                    tail = blocker.split(try_marker, 1)[1]
-                    mutations = [m.strip() for m in tail.split(",") if m.strip()]
+                if "— try: " in blocker:
+                    mutations = [
+                        m.strip() for m in blocker.split("— try: ", 1)[1].split(",") if m.strip()
+                    ]
                     if mutations:
                         desc += f" [try: {', '.join(mutations[:3])}]"
-
             # Use the VA instead of a reversed_dir-relative path: rebrew diff calls
             # resolve_source_arg from the project root.
             cmd = f"rebrew diff 0x{va:08x}"
@@ -699,17 +679,7 @@ def collect_new_functions(
         if size < 10:
             continue
 
-        reason = detect_unmatchable(
-            va,
-            size,
-            binary_info,
-            iat_set,
-            ignored,
-            name,
-            cs_arch=getattr(cfg, "capstone_arch", None),
-            cs_mode=getattr(cfg, "capstone_mode", None),
-        )
-        if reason:
+        if _is_unmatchable(cfg, va, size, binary_info, iat_set, ignored, name):
             continue
 
         difficulty, desc = estimate_difficulty(
@@ -725,10 +695,7 @@ def collect_new_functions(
         neighbor = find_neighbor_file(va, covered_vas, _sorted_keys=sorted_covered)
         # --append takes a reversed_dir-relative path; leave it as-is (skeleton
         # resolves it against reversed_dir) but keep the VA for the function.
-        if neighbor:
-            cmd = f"rebrew skeleton 0x{va:08x} --append {neighbor}"
-        else:
-            cmd = f"rebrew skeleton 0x{va:08x}"
+        cmd = f"rebrew skeleton 0x{va:08x}" + (f" --append {neighbor}" if neighbor else "")
 
         items.append(
             TodoItem(
@@ -745,6 +712,29 @@ def collect_new_functions(
         )
 
     return items
+
+
+def _is_unmatchable(
+    cfg: ProjectConfig,
+    va: int,
+    size: int,
+    binary_info: Any,
+    iat_set: set[int],
+    ignored: set[str],
+    name: str,
+) -> bool:
+    return bool(
+        detect_unmatchable(
+            va,
+            size,
+            binary_info,
+            iat_set,
+            ignored,
+            name,
+            cs_arch=getattr(cfg, "capstone_arch", None),
+            cs_mode=getattr(cfg, "capstone_mode", None),
+        )
+    )
 
 
 def collect_library_candidates(
@@ -783,16 +773,7 @@ def collect_library_candidates(
         # then recommended as a candidate, which is exactly the wrong answer
         # for a thunk or library stub the probe could not classify.
         try:
-            unmatchable = detect_unmatchable(
-                va,
-                size,
-                binary_info,
-                iat_set,
-                ignored,
-                name,
-                cs_arch=getattr(cfg, "capstone_arch", None),
-                cs_mode=getattr(cfg, "capstone_mode", None),
-            )
+            unmatchable = _is_unmatchable(cfg, va, size, binary_info, iat_set, ignored, name)
         except (TypeError, ValueError, AttributeError) as exc:
             log.warning(
                 "unmatchable probe failed for %s (0x%08x): %s", name, va, exc, exc_info=True
