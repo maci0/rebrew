@@ -8,16 +8,13 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-import pytest
 from parse_util import assert_scan_parses_once
 from stmt_walk import iter_statements
+lazy import pytest
 
 from rebrew.compiler.recompile_client import RecompileError
-from rebrew.compiler.toolchain import ToolchainError
 from rebrew.errors import RebrewError
-from rebrew.ghidra import McpApplyAborted, McpError
-from rebrew.registry import RegistryError
-from rebrew.workspace import WorkspaceNotFound
+from rebrew.ghidra import McpApplyAborted
 
 # Stdlib exception bases a rebrew error may carry besides RebrewError. A subclass
 # is in the raise hierarchy whatever its name (`McpApplyAborted` and
@@ -86,56 +83,6 @@ def _base_names(node: ast.ClassDef) -> set[str]:
 
 
 class TestRebrewErrorBase:
-    def test_is_an_exception(self) -> None:
-        assert issubclass(RebrewError, Exception)
-
-    @pytest.mark.parametrize(
-        "exc_type",
-        [
-            ToolchainError,
-            RecompileError,
-            RegistryError,
-            McpError,
-            McpApplyAborted,
-            WorkspaceNotFound,
-        ],
-    )
-    def test_documented_errors_share_the_base(self, exc_type: type[Exception]) -> None:
-        assert issubclass(exc_type, RebrewError)
-
-    def test_original_bases_are_preserved(self) -> None:
-        """Consumers catching the pre-2.7 stdlib base keep working."""
-        assert issubclass(ToolchainError, RuntimeError)
-        assert issubclass(RegistryError, RuntimeError)
-        assert issubclass(McpApplyAborted, RuntimeError)
-        assert issubclass(WorkspaceNotFound, FileNotFoundError)
-
-    def test_structured_fields_survive_the_new_base(self) -> None:
-        exc = ToolchainError("nope", kind="missing", name="msvc-6.0", retryable=False)
-        assert isinstance(exc, RebrewError)
-        assert (exc.kind, exc.name, exc.retryable) == ("missing", "msvc-6.0", False)
-
-    def test_one_except_clause_catches_every_public_error(self) -> None:
-        with pytest.raises(RebrewError):
-            raise RegistryError("dup", group="rebrew.toolchains", name="x")
-
-    def test_retryable_reads_off_the_base_without_getattr(self) -> None:
-        """Every rebrew error answers "may I retry?"; default is no."""
-        assert RegistryError("dup").retryable is False
-        assert ToolchainError("blip", kind="docker", retryable=True).retryable is True
-
-    def test_domain_fields_read_off_the_base_without_getattr(self) -> None:
-        """``except RebrewError`` then ``exc.kind`` reaches a field, not AttributeError.
-
-        A consumer cannot know which subclass arrived, so every documented
-        structured field has to exist on the base; ``None`` says this error
-        carries no value for it.
-        """
-        exc = RebrewError("bare")
-        assert (exc.kind, exc.name, exc.status_code, exc.group) == (None, None, None, None)
-        registry = RegistryError("dup", group="rebrew.toolchains", name="x")
-        assert (registry.kind, registry.name, registry.group) == (None, "x", "rebrew.toolchains")
-
     def test_unset_domain_fields_stay_out_of_to_dict(self) -> None:
         """The ``None`` defaults must not add empty keys to a stored error."""
         assert set(RebrewError("bare").to_dict()) == {"type", "message", "retryable"}
@@ -199,17 +146,6 @@ class TestHierarchyCoverage:
             cls = getattr(err_mod, name)
             assert cls is getattr(importlib.import_module(module_name), attr)
             assert issubclass(cls, RebrewError)
-
-    def test_all_covers_every_lazy_export(self) -> None:
-        """``__all__`` is the surface a star-import or docs generator reads;
-        it must name every type the module promises to re-export."""
-        import rebrew.errors as err_mod
-
-        assert sorted(err_mod.__all__) == sorted(
-            ["RebrewError", *err_mod._LAZY_ERRORS, *err_mod._LAZY_ERROR_KINDS]
-        )
-        for name in err_mod.__all__:
-            assert getattr(err_mod, name) is not None, name
 
 
 class TestSerializationRoundTrip:

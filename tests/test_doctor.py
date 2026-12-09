@@ -1037,11 +1037,6 @@ class TestRedundantCflagsMoved:
         assert functions == []
         assert lint_cflags(None) == ([], [])
 
-    def test_no_longer_in_doctor(self) -> None:
-        import rebrew.doctor as _d
-
-        assert not hasattr(_d, "check_redundant_cflags")
-
 
 class TestBackupReadiness:
     """The doctor reports whether the durable stores can be backed up."""

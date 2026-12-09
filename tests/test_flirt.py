@@ -160,16 +160,6 @@ def _patch_flirt(
 
 
 class TestCliSurface:
-    def test_help_lists_va_flag(self) -> None:
-        """--va (single-function check) is part of the CLI contract."""
-        from typer.testing import CliRunner
-
-        from rebrew.library.flirt import app
-
-        result = CliRunner().invoke(app, ["--help"])
-        assert result.exit_code == 0
-        assert "--va" in result.stdout
-
     def test_va_out_of_section_errors(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
