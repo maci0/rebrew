@@ -103,6 +103,20 @@ def main(
     new_in_binsync: list[dict[str, str]] = []
     skipped = 0
 
+    def _add_div(
+        va_str: str, field: str, local_val: str, bs_val: str, kind: str, **extra: str
+    ) -> None:
+        divergences.append(
+            {
+                "va": va_str,
+                "field": field,
+                "local": local_val,
+                "binsync": bs_val,
+                "kind": kind,
+                **extra,
+            }
+        )
+
     for va, bs_entry in sorted(funcs_by_va.items()):
         bs_name = bs_entry.get("name", "")
         bs_proto = bs_entry.get("prototype", "")
@@ -117,15 +131,7 @@ def main(
                 new_in_binsync.append(
                     {"va": f"0x{va:08x}", "binsync": bs_name, "status": "new_in_binsync"}
                 )
-                divergences.append(
-                    {
-                        "va": f"0x{va:08x}",
-                        "field": "new_function",
-                        "local": "",
-                        "binsync": bs_name,
-                        "kind": "new_in_binsync",
-                    }
-                )
+                _add_div(f"0x{va:08x}", "new_function", "", bs_name, "new_in_binsync")
             else:
                 skipped += 1
             continue
@@ -139,15 +145,7 @@ def main(
         if bs_proto and normalize_prototype(bs_proto) != normalize_prototype(local_proto):
             # Report local prototypes (body stripped) differing from the BinSync
             # header type independently of name conflicts.
-            divergences.append(
-                {
-                    "va": f"0x{va:08x}",
-                    "field": "prototype",
-                    "local": local_proto,
-                    "binsync": bs_proto,
-                    "kind": "prototype_mismatch",
-                }
-            )
+            _add_div(f"0x{va:08x}", "prototype", local_proto, bs_proto, "prototype_mismatch")
 
         if not bs_name or not is_meaningful(bs_name):
             continue
@@ -157,25 +155,15 @@ def main(
         if same_function_name(bs_name, local_name):
             continue
         if not is_meaningful(local_name):
-            divergences.append(
-                {
-                    "va": f"0x{va:08x}",
-                    "field": "name",
-                    "local": local_name,
-                    "binsync": bs_name,
-                    "kind": "generic_vs_meaningful",
-                }
-            )
+            _add_div(f"0x{va:08x}", "name", local_name, bs_name, "generic_vs_meaningful")
         else:
-            divergences.append(
-                {
-                    "va": f"0x{va:08x}",
-                    "field": "name",
-                    "local": local_name,
-                    "binsync": bs_name,
-                    "kind": "conflict",
-                    "filepath": str(getattr(local, "filepath", "")),
-                }
+            _add_div(
+                f"0x{va:08x}",
+                "name",
+                local_name,
+                bs_name,
+                "conflict",
+                filepath=str(getattr(local, "filepath", "")),
             )
 
     for va, bs_entry in sorted(globals_by_va.items()):
@@ -190,25 +178,9 @@ def main(
             continue
         local_name = getattr(local, "name", "") or getattr(local, "symbol", "") or ""
         if local is None:
-            divergences.append(
-                {
-                    "va": f"0x{va:08x}",
-                    "field": "global_name",
-                    "local": "",
-                    "binsync": bs_name,
-                    "kind": "new_global_in_binsync",
-                }
-            )
+            _add_div(f"0x{va:08x}", "global_name", "", bs_name, "new_global_in_binsync")
         elif fold_ident(local_name.strip()) != fold_ident(bs_name.strip()):
-            divergences.append(
-                {
-                    "va": f"0x{va:08x}",
-                    "field": "global_name",
-                    "local": local_name,
-                    "binsync": bs_name,
-                    "kind": "global_name_mismatch",
-                }
-            )
+            _add_div(f"0x{va:08x}", "global_name", local_name, bs_name, "global_name_mismatch")
 
     seen = {(row.get("va"), row.get("field")) for row in divergences}
     for item in health["items"]:
@@ -220,14 +192,12 @@ def main(
         report_va = f"0x{int(address, 16):08x}" if kind in {"function", "global"} else address
         field = "global_name" if kind == "global" and item["field"] == "name" else item["field"]
         if (report_va, field) not in seen:
-            divergences.append(
-                {
-                    "va": report_va,
-                    "field": field,
-                    "local": str(item["local"] or ""),
-                    "binsync": str(item["remote"] or ""),
-                    "kind": item["action"],
-                }
+            _add_div(
+                report_va,
+                field,
+                str(item["local"] or ""),
+                str(item["remote"] or ""),
+                item["action"],
             )
             seen.add((report_va, field))
 

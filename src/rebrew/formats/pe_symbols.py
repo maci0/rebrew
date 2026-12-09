@@ -635,80 +635,54 @@ def pe_symbols(path: str | Path) -> PeSymbolTable:
     symbols: list[PeSymbol] = []
 
     if directories.entrypoint is not None:
-        symbols.append(
-            PeSymbol(
-                va=directories.entrypoint,
-                name="entrypoint",
-                kind=KIND_FUNC,
-                origin=ORIGIN_ENTRYPOINT,
-            )
-        )
+        symbols.append(PeSymbol(directories.entrypoint, "entrypoint", KIND_FUNC, ORIGIN_ENTRYPOINT))
     for export in directories.exports:
         sanitized = _sanitize_identifier(export.name)
-        if export.va is None:
-            symbols.append(
-                PeSymbol(
-                    va=None,
-                    name=sanitized,
-                    kind=KIND_FORWARDER,
-                    origin=ORIGIN_FORWARDER,
-                    forwarder=export.forwarder,
-                    detail=export.name if export.name != sanitized else "",
-                )
-            )
-            continue
+        is_fwd = export.va is None
         symbols.append(
             PeSymbol(
                 va=export.va,
                 name=sanitized,
-                kind=KIND_FUNC,
-                origin=ORIGIN_EXPORT,
+                kind=KIND_FORWARDER if is_fwd else KIND_FUNC,
+                origin=ORIGIN_FORWARDER if is_fwd else ORIGIN_EXPORT,
+                forwarder=export.forwarder if is_fwd else "",
                 detail=export.name if export.name != sanitized else "",
             )
         )
-    for record in directories.imports:
-        symbols.append(
-            PeSymbol(
-                va=record.va,
-                name=iat_symbol_name(record.dll, record.name, record.ordinal),
-                kind=KIND_U32,
-                origin=ORIGIN_IMPORT,
-                size=_SLOT_SIZE,
-                detail=f"import from {record.dll}",
+    for records, namer, origin, prefix in (
+        (directories.imports, iat_symbol_name, ORIGIN_IMPORT, "import from"),
+        (
+            directories.delay_imports,
+            delay_import_symbol_name,
+            ORIGIN_DELAY_IMPORT,
+            "delay-loaded import from",
+        ),
+    ):
+        for record in records:
+            symbols.append(
+                PeSymbol(
+                    va=record.va,
+                    name=namer(record.dll, record.name, record.ordinal),
+                    kind=KIND_U32,
+                    origin=origin,
+                    size=_SLOT_SIZE,
+                    detail=f"{prefix} {record.dll}",
+                )
             )
-        )
-    for record in directories.delay_imports:
-        symbols.append(
-            PeSymbol(
-                va=record.va,
-                name=delay_import_symbol_name(record.dll, record.name, record.ordinal),
-                kind=KIND_U32,
-                origin=ORIGIN_DELAY_IMPORT,
-                size=_SLOT_SIZE,
-                detail=f"delay-loaded import from {record.dll}",
-            )
-        )
-    for index, va in enumerate(directories.tls_callbacks):
-        symbols.append(
-            PeSymbol(
-                va=va, name=f"tls_callback_{index}", kind=KIND_FUNC, origin=ORIGIN_TLS_CALLBACK
-            )
-        )
-    for index, va in enumerate(directories.safe_seh_handlers):
-        symbols.append(
-            PeSymbol(va=va, name=f"safeseh_{index}", kind=KIND_FUNC, origin=ORIGIN_SAFESEH)
-        )
-    for index, va in enumerate(directories.cfg_targets):
-        symbols.append(
-            PeSymbol(va=va, name=f"cfg_target_{index}", kind=KIND_FUNC, origin=ORIGIN_CFG_TARGET)
-        )
+    for vas, prefix, origin in (
+        (directories.tls_callbacks, "tls_callback", ORIGIN_TLS_CALLBACK),
+        (directories.safe_seh_handlers, "safeseh", ORIGIN_SAFESEH),
+        (directories.cfg_targets, "cfg_target", ORIGIN_CFG_TARGET),
+    ):
+        for index, va in enumerate(vas):
+            symbols.append(PeSymbol(va=va, name=f"{prefix}_{index}", kind=KIND_FUNC, origin=origin))
     if directories.security_cookie is not None:
         symbols.append(
             PeSymbol(
-                va=directories.security_cookie,
-                name="security_cookie",
-                kind=KIND_U32,
-                origin=ORIGIN_SECURITY_COOKIE,
+                directories.security_cookie,
+                "security_cookie",
+                KIND_U32,
+                ORIGIN_SECURITY_COOKIE,
                 size=_SLOT_SIZE,
             )
         )

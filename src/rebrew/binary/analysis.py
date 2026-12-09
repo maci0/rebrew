@@ -669,6 +669,14 @@ def scan_references(
         # instruction stream; skipping it keeps the disasm aligned.
         start = 2 if info.format == "ne" else 0
         held = _RegisterImportCalls(md, raw, va, slots, starts, ends) if slots else None
+
+        def _append_refs(refs: tuple[tuple[str, int, int], ...]) -> None:
+            for kind, from_va, to_va in refs:
+                if target_va is not None and to_va != target_va:
+                    continue
+                if _inside_ranges(starts, ends, to_va):
+                    xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
+
         if md_lite is not None:
             # Two-phase: disasm_lite drops ~85% of instructions without
             # detail CsInsn allocation; only candidates decode full details.
@@ -682,13 +690,12 @@ def scan_references(
                         insn = next(
                             md.disasm(raw_view[off : off + insn_size], address, count=1), None
                         )
-                        if insn is None:
-                            continue
-                        for kind, from_va, to_va in _classify_insn(
-                            info, insn, include_indexed=include_indexed
-                        ):
-                            if to_va == target_va:
-                                xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
+                        if insn is not None:
+                            for kind, from_va, to_va in _classify_insn(
+                                info, insn, include_indexed=include_indexed
+                            ):
+                                if to_va == target_va:
+                                    xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
             else:
                 for address, insn_size, mnemonic, op_str in md_lite.disasm_lite(
                     raw_view[start:], va + start
@@ -705,11 +712,7 @@ def scan_references(
                         refs = _classify_insn(info, insn, include_indexed=include_indexed)
                         if held is not None:
                             held.observe(insn, mnemonic, refs, True)
-                        for kind, from_va, to_va in refs:
-                            if target_va is not None and to_va != target_va:
-                                continue
-                            if _inside_ranges(starts, ends, to_va):
-                                xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
+                        _append_refs(refs)
                     elif held is not None:
                         held.observe_lite(address, mnemonic, op_str)
         else:
@@ -721,11 +724,7 @@ def scan_references(
                 )
                 if held is not None:
                     held.observe(insn, mnemonic, refs, candidate)
-                for kind, from_va, to_va in refs:
-                    if target_va is not None and to_va != target_va:
-                        continue
-                    if _inside_ranges(starts, ends, to_va):
-                        xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
+                _append_refs(refs)
         if held is not None:
             xrefs.extend(
                 Xref(kind=kind, from_va=from_va, to_va=to_va)

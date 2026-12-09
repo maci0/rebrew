@@ -319,29 +319,8 @@ def match_function(
             for entry in index
             if entry.module_upper == module_upper and entry.name_norm == binary_norm
         )
-    for source_entry in raw_hits:
-        if source_entry.line == 0:
-            continue
-        matches.append(
-            CrtMatch(
-                va=va,
-                binary_name=name,
-                binary_size=size,
-                source=source_entry,
-                confidence=0.95,
-                reason=_match_reason("exact name match", asm_only),
-                is_asm_only=asm_only,
-            )
-        )
-    for source_entry in norm_hits:
-        if source_entry.line != 0:
-            if source_entry.name_raw == binary_raw:
-                continue
-            confidence = 0.90
-            reason = "normalized name match"
-        else:
-            confidence = 0.85
-            reason = "filename-based source match"
+
+    def _add(source_entry: CrtSourceEntry, confidence: float, base_reason: str) -> None:
         matches.append(
             CrtMatch(
                 va=va,
@@ -349,10 +328,21 @@ def match_function(
                 binary_size=size,
                 source=source_entry,
                 confidence=confidence,
-                reason=_match_reason(reason, asm_only),
+                reason=_match_reason(base_reason, asm_only),
                 is_asm_only=asm_only,
             )
         )
+
+    for source_entry in raw_hits:
+        if source_entry.line != 0:
+            _add(source_entry, 0.95, "exact name match")
+    for source_entry in norm_hits:
+        if source_entry.line != 0:
+            if source_entry.name_raw == binary_raw:
+                continue
+            _add(source_entry, 0.90, "normalized name match")
+        else:
+            _add(source_entry, 0.85, "filename-based source match")
 
     return sorted(matches, key=lambda item: (item.confidence, item.source.line), reverse=True)
 

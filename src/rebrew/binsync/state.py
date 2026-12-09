@@ -1056,6 +1056,7 @@ def sync_health(
     if manifest.get("input_hash") and manifest["input_hash"] != local_hash:
         issues.append("local_changed_since_export")
     baseline = load_sync_baseline(cfg, state_dir)
+    counts = dict.fromkeys(("push", "pull", "conflict", "unbased", "deletion_required"), 0)
     items: list[dict[str, Any]] = []
     for key in sorted(local.keys() | remote.keys()):
         if peer and key not in remote:
@@ -1070,6 +1071,8 @@ def sync_health(
                 continue
             if direction == "push":
                 action = "push"
+            if action in counts:
+                counts[action] += 1
             items.append(
                 {
                     "identity": key,
@@ -1080,16 +1083,6 @@ def sync_health(
                     "remote": right.get(field),
                 }
             )
-    counts = {
-        action: sum(i["action"] == action for i in items)
-        for action in (
-            "push",
-            "pull",
-            "conflict",
-            "unbased",
-            "deletion_required",
-        )
-    }
     stale_verification: list[str] = []
     stale_origins: list[dict[str, str]] = []
     from rebrew.compiler.overrides import batch_override_scope

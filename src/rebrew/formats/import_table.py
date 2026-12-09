@@ -576,28 +576,23 @@ def _find_elf_import_stub_slots(
     ]
     if not pltgot:
         return stubs
-    if ".plt.sec" in info.sections:
-        sec = info.sections[".plt.sec"]
-        if sec.file_offset >= 0 and sec.raw_size >= len(pltgot) * 16:
-            for idx, reloc in enumerate(pltgot):
-                slot = int(reloc.address)
-                if slot not in mapped_slots:
-                    stubs.setdefault(sec.va + idx * 16, slot)
-    elif ".plt" in info.sections:
-        sec = info.sections[".plt"]
-        hdr_size, entry_size = (
-            (20, 12) if arch == "arm32" else (32, 16) if arch == "arm64" else (16, 16)
-        )
+    plt_layout = (
+        (".plt.sec", 0, 16),
+        (
+            ".plt",
+            20 if arch == "arm32" else 32 if arch == "arm64" else 16,
+            12 if arch == "arm32" else 16,
+        ),
+        (".MIPS.stubs", 0, 16),
+    )
+    for sec_name, hdr_size, entry_size in plt_layout:
+        sec = info.sections.get(sec_name)
+        if sec is None:
+            continue
         if sec.file_offset >= 0 and sec.raw_size >= hdr_size + len(pltgot) * entry_size:
             for idx, reloc in enumerate(pltgot):
                 slot = int(reloc.address)
                 if slot not in mapped_slots:
                     stubs.setdefault(sec.va + hdr_size + idx * entry_size, slot)
-    elif ".MIPS.stubs" in info.sections:
-        sec = info.sections[".MIPS.stubs"]
-        if sec.file_offset >= 0 and sec.raw_size >= len(pltgot) * 16:
-            for idx, reloc in enumerate(pltgot):
-                slot = int(reloc.address)
-                if slot not in mapped_slots:
-                    stubs.setdefault(sec.va + idx * 16, slot)
+        break
     return stubs

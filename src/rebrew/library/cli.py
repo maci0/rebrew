@@ -503,15 +503,7 @@ def list_cmd(
     for p in sorted(stores):
         meta = parse_library_metadata(p)
         merged, presets = apply_library_presets(meta)
-        found.append(
-            {
-                "file": str(p),
-                "library": str(merged.get("library", "")),
-                "toolchain": str(merged.get("toolchain", "")),
-                "cflags": str(merged.get("cflags", "")),
-                "presets": list(presets),
-            }
-        )
+        found.append(_library_payload(p, merged, presets))
     page = found[offset : offset + limit if limit is not None else None]
     truncated = page_truncated(len(found), offset, len(page))
     if json_output:
@@ -541,6 +533,18 @@ def list_cmd(
         tc = lib["toolchain"] or "(inherit)"
         cf = lib["cflags"] or "(inherit)"
         console.print(f"{lib['file']}  toolchain={tc}  cflags={cf}")
+
+
+def _library_payload(
+    path: Path, merged: dict[str, Any], presets: list[str] | tuple[str, ...]
+) -> dict[str, Any]:
+    return {
+        "file": str(path),
+        "library": str(merged.get("library", "")),
+        "toolchain": str(merged.get("toolchain", "")),
+        "cflags": str(merged.get("cflags", "")),
+        "presets": list(presets),
+    }
 
 
 @app.command(
@@ -614,14 +618,7 @@ def set_cmd(
         if cflags is not None:
             doc["cflags"] = cflags
         merged, presets = apply_library_presets({str(k): doc[k] for k in doc})
-        payload: dict[str, Any] = {
-            "file": str(path),
-            "library": str(merged.get("library", "")),
-            "toolchain": str(merged.get("toolchain", "")),
-            "cflags": str(merged.get("cflags", "")),
-            "presets": list(presets),
-        }
-        return doc, payload
+        return doc, _library_payload(path, merged, presets)
 
     if dry_run:
         _doc, payload = prepare()

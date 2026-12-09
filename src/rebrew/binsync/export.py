@@ -851,32 +851,28 @@ def _write_manifest(
     return content_hash
 
 
+_EXPORT_COUNT_KEYS: tuple[str, ...] = (
+    "functions",
+    "globals",
+    "structs",
+    "enums",
+    "typedefs",
+    "comments",
+)
+
+
 def print_export_result(result: dict[str, object], *, json_output: bool, dry_run: bool) -> None:
     """Render an :func:`export_state` result (the CLI summary path)."""
     if bool(result.get("empty")):
         error_exit("No annotations found.", json_mode=json_output)
 
     outdir = str(result["outdir"])
-    written_funcs = result_count(result, "functions")
-    globals_list = result_count(result, "globals")
-    written_structs = result_count(result, "structs")
-    written_enums = result_count(result, "enums")
-    written_typedefs = result_count(result, "typedefs")
-    written_comments = result_count(result, "comments")
-    warnings_list = result_paths(result, "warnings")
-    cleaned = result_paths(result, "cleaned")
-    commit_hash = result.get("commit")
-    module = result.get("module")
+    counts = {k: result_count(result, k) for k in _EXPORT_COUNT_KEYS}
     if json_output:
         payload: dict[str, object] = {
             "outdir": outdir,
             "dry_run": dry_run,
-            "functions": written_funcs,
-            "globals": globals_list,
-            "structs": written_structs,
-            "enums": written_enums,
-            "typedefs": written_typedefs,
-            "comments": written_comments,
+            **counts,
             "function_files": result_paths(result, "function_files"),
             "global_vars_file": result.get("global_vars_file"),
             "struct_files": result_paths(result, "struct_files"),
@@ -885,33 +881,25 @@ def print_export_result(result: dict[str, object], *, json_output: bool, dry_run
             "comments_file": result.get("comments_file"),
             "metadata_file": result.get("metadata_file"),
         }
-        if result.get("user"):
-            payload["user"] = result["user"]
+        for key in ("warnings", "cleaned"):
+            items = result_paths(result, key)
+            if items:
+                payload[key] = items
+        for key in ("user", "commit"):
+            if result.get(key):
+                payload[key] = result[key]
         if "health" in result:
             payload["health"] = result["health"]
-        if warnings_list:
-            payload["warnings"] = warnings_list
-        if cleaned:
-            payload["cleaned"] = cleaned
         clean_skipped = result.get("clean_skipped")
         if isinstance(clean_skipped, str) and clean_skipped:
             payload["clean_skipped"] = clean_skipped
-        if commit_hash:
-            payload["commit"] = commit_hash
-        if module is not None:
-            payload["module"] = module
+        if result.get("module") is not None:
+            payload["module"] = result["module"]
         json_print(payload)
     else:
         action = "[dim]would write[/dim]" if dry_run else "Wrote"
-        console.print(
-            f"{action} [bold]{written_funcs}[/bold] functions, "
-            f"[bold]{globals_list}[/bold] globals, "
-            f"[bold]{written_structs}[/bold] structs, "
-            f"[bold]{written_enums}[/bold] enums, "
-            f"[bold]{written_typedefs}[/bold] typedefs, "
-            f"[bold]{written_comments}[/bold] comments "
-            f"to [cyan]{outdir}[/cyan]"
-        )
+        summary = ", ".join(f"[bold]{counts[k]}[/bold] {k}" for k in _EXPORT_COUNT_KEYS)
+        console.print(f"{action} {summary} to [cyan]{outdir}[/cyan]")
         health = result.get("health", {})
         if isinstance(health, dict):
             for message in sync_health_messages(health):

@@ -387,21 +387,18 @@ def _compute_strings(
     """
     strings = _dossier_strings(info)
     if all_refs is not None:
-        targets = {s.va for s in strings}
-        refs: dict[int, list[Xref]] = {}
-        for xref in all_refs:
-            if xref.to_va in targets:
-                refs.setdefault(xref.to_va, []).append(xref)
-        for xrefs_at_va in refs.values():
-            xrefs_at_va.sort(key=lambda x: x.from_va)
-    else:
-        refs = string_refs(info, strings)
-    out: list[dict[str, Any]] = [
+        referenced = {xref.to_va for xref in all_refs if start <= xref.from_va < end}
+        return [
+            {"va": s.va, "text": s.text}
+            for s in sorted(strings, key=lambda s: s.va)
+            if s.va in referenced
+        ]
+    refs = string_refs(info, strings)
+    return [
         {"va": s.va, "text": s.text}
         for s in sorted(strings, key=lambda s: s.va)
         if any(start <= r.from_va < end for r in refs.get(s.va, []))
     ]
-    return out
 
 
 def _compute_globals(

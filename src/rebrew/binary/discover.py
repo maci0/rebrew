@@ -403,43 +403,30 @@ def _discover_pdata(binary: Path) -> list[tuple[int, int, str]]:
     return sorted(set(out))
 
 
-def _extent_contains(extents: list[tuple[int, int]]) -> Callable[[int], bool]:
-    """Whether a VA falls strictly inside a sorted ``(start, size)`` extent.
-
-    *extents* must be sorted by start. The greatest end among extents that
-    start strictly before the probe decides: checking only the latest such
-    start hides an outer function once a shorter extent nested inside it
-    has ended. Built once so each probe is a binary search.
-    """
-    starts = [start for start, _size in extents]
+def _interval_contains(
+    intervals: list[tuple[int, int]], *, strict_start: bool
+) -> Callable[[int], bool]:
+    starts = [lo for lo, _hi in intervals]
     prefix_max_end = [0]
-    for start, size in extents:
-        prefix_max_end.append(max(prefix_max_end[-1], start + size))
+    for _lo, hi in intervals:
+        prefix_max_end.append(max(prefix_max_end[-1], hi))
+    locate = bisect.bisect_left if strict_start else bisect.bisect_right
 
     def contains(va: int) -> bool:
-        index = bisect.bisect_left(starts, va)
+        index = locate(starts, va)
         return index > 0 and prefix_max_end[index] > va
 
     return contains
+
+
+def _extent_contains(extents: list[tuple[int, int]]) -> Callable[[int], bool]:
+    """Whether a VA falls strictly inside a sorted ``(start, size)`` extent."""
+    return _interval_contains([(s, s + sz) for s, sz in extents], strict_start=True)
 
 
 def _ranges_contains(ranges: list[tuple[int, int]]) -> Callable[[int], bool]:
-    """Whether a VA falls in any ``[lo, hi)`` range; ranges need not be sorted.
-
-    One sort + prefix-max index serves every probe via binary search
-    instead of a linear ``any(...)`` scan per extent/symbol.
-    """
-    ordered = sorted(ranges)
-    starts = [lo for lo, _hi in ordered]
-    prefix_max_end = [0]
-    for _lo, hi in ordered:
-        prefix_max_end.append(max(prefix_max_end[-1], hi))
-
-    def contains(va: int) -> bool:
-        index = bisect.bisect_right(starts, va)
-        return index > 0 and prefix_max_end[index] > va
-
-    return contains
+    """Whether a VA falls in any ``[lo, hi)`` range; ranges need not be sorted."""
+    return _interval_contains(sorted(ranges), strict_start=False)
 
 
 def _discover_ne_loader(binary: Path) -> list[tuple[int, int, str]]:

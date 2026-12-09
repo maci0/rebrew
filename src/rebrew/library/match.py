@@ -228,6 +228,25 @@ def match_bytes(
     return matches
 
 
+def _body_matches_complete(
+    body: bytes,
+    relocs: set[int],
+    data: bytes,
+    n_data: int,
+    d0: int,
+    d1: int,
+    min_fixed: float,
+) -> bool:
+    """True when *body* matches *data* up to trailing 0x90/0xCC padding and reloc mask."""
+    if len(body) > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
+        return False
+    if relocs and any(i >= n_data for i in relocs):
+        return False
+    if not relocs:
+        return body[:n_data] == data
+    return _matches_fixed(body, relocs, data, d0, d1, min_fixed)
+
+
 def match_complete_body(
     index: Index,
     data: bytes,
@@ -246,18 +265,9 @@ def match_complete_body(
     min_fixed = min_fixed_fraction * n_data
     for sym, entries in index.items():
         for obj, body, relocs in entries:
-            blen = len(body)
-            if blen < n_data or blen - n_data > 15:
+            if not (n_data <= len(body) <= n_data + 15):
                 continue
-            if blen > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
-                continue
-            if relocs and any(i >= n_data for i in relocs):
-                continue
-            if not relocs:
-                if body[:n_data] == data:
-                    _record_match(matches, seen, (sym, obj))
-                continue
-            if _matches_fixed(body, relocs, data, d0, d1, min_fixed):
+            if _body_matches_complete(body, relocs, data, n_data, d0, d1, min_fixed):
                 _record_match(matches, seen, (sym, obj))
     return matches
 
@@ -551,15 +561,7 @@ def _findings(
                 if not bucket:
                     continue
                 for sym, obj, body, relocs in bucket:
-                    if blen > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
-                        continue
-                    if relocs and any(i >= n_data for i in relocs):
-                        continue
-                    if not relocs:
-                        if body[:n_data] == data:
-                            _record_match(hit, seen_hits, (sym, obj))
-                        continue
-                    if _matches_fixed(body, relocs, data, d0, d1, min_fixed):
+                    if _body_matches_complete(body, relocs, data, n_data, d0, d1, min_fixed):
                         _record_match(hit, seen_hits, (sym, obj))
         if hit:
             found.append(

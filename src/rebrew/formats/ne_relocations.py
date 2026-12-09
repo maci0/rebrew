@@ -250,6 +250,14 @@ class _Builder:
             return
         self.applied += 1
 
+    def _resolve_internal(
+        self, location: int, width: int, fixup: NeFixup, addend: int
+    ) -> tuple[int, int] | None:
+        target = self._internal(fixup, addend)
+        if target is None:
+            self._skip("entry ordinals missing from the entry table", location, width)
+        return target
+
     def apply(self, location: int, fixup: NeFixup) -> None:
         prep = self._prepare(location, fixup)
         if prep is None:
@@ -257,9 +265,8 @@ class _Builder:
         width, kind, addend = prep
         far_transfer = location > 0 and self.raw[location - 1] in (FAR_CALL_OPCODE, FAR_JUMP_OPCODE)
         if kind == TARGET_INTERNAL:
-            target = self._internal(fixup, addend)
+            target = self._resolve_internal(location, width, fixup, addend)
             if target is None:
-                self._skip("entry ordinals missing from the entry table", location, width)
                 return
             segment, offset = target
             selector = segment
@@ -301,9 +308,8 @@ class _Loader(_Builder):
             return
         width, kind, addend = prep
         if kind == TARGET_INTERNAL:
-            target = self._internal(fixup, addend)
+            target = self._resolve_internal(location, width, fixup, addend)
             if target is None:
-                self._skip("entry ordinals missing from the entry table", location, width)
                 return
             selector, offset = target
         else:

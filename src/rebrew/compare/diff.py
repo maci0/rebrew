@@ -366,28 +366,19 @@ def run_diff(
         )
 
         names = build_name_to_va(p.cfg)
-        iat = build_iat_region(p.cfg)
-        reloc_table = getattr(p.cfg, "reloc_table", "coff-i386")
+        reloc_args = (res.obj_bytes, p.target_bytes, relocs, names)
+        reloc_kw: dict[str, Any] = {
+            "section_va": p.va_int,
+            "iat_region": build_iat_region(p.cfg),
+            "reloc_table": getattr(p.cfg, "reloc_table", "coff-i386"),
+        }
         _, _, _, valid_relocs, invalid_relocs = smart_reloc_compare(
-            res.obj_bytes,
-            p.target_bytes,
-            relocs,
-            names,
-            section_va=p.va_int,
-            iat_region=iat,
-            reloc_table=reloc_table,
+            *reloc_args,
+            **reloc_kw,
             check_known_bindings=getattr(p.cfg, "check_known_bindings", False),
         )
         reloc_offsets = sorted(set(valid_relocs) | set(invalid_relocs))
-        bindings = relocation_binding_evidence(
-            res.obj_bytes,
-            p.target_bytes,
-            relocs,
-            names,
-            section_va=p.va_int,
-            iat_region=iat,
-            reloc_table=reloc_table,
-        )
+        bindings = relocation_binding_evidence(*reloc_args, **reloc_kw)
 
     # Both halves of the capstone engine: the mode alone still decodes with
     # the x86 architecture, so a MIPS/PPC/ARM/SH target disassembles as

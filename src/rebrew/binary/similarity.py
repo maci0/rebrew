@@ -138,29 +138,17 @@ def _prepare_score_inputs(
             np.divide(hist, scale, out=hist, where=scale > 0)
     na = np.linalg.norm(ha, axis=1)
     nb = np.linalg.norm(hb, axis=1)
-    counts = [
-        (
-            np.array(
-                [
-                    float(v)
-                    if type(v := s[key]) is int and 0 < v < max_safe_int
-                    else clean_count(v)
-                    for s in sigs_a
-                ],
-                dtype=float,
-            ),
-            np.array(
-                [
-                    float(v)
-                    if type(v := s[key]) is int and 0 < v < max_safe_int
-                    else clean_count(v)
-                    for s in sigs_b
-                ],
-                dtype=float,
-            ),
+
+    def _count_vec(sigs: list[dict[str, Any]], key: str) -> np.ndarray:
+        return np.array(
+            [
+                float(v) if type(v := s[key]) is int and 0 < v < max_safe_int else clean_count(v)
+                for s in sigs
+            ],
+            dtype=float,
         )
-        for key in ("calls", "branches")
-    ]
+
+    counts = [(_count_vec(sigs_a, key), _count_vec(sigs_b, key)) for key in ("calls", "branches")]
     # Precompute unique right-hand count values once across all row blocks.
     count_specs: list[tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]] = []
     for left, right in counts:
@@ -263,6 +251,7 @@ def _count_agreement_precomputed(
     a: np.ndarray, b: np.ndarray, ub: np.ndarray, ib: np.ndarray
 ) -> np.ndarray:
     """Variant of :func:`_count_agreement` reusing precomputed unique values for *b*."""
+    import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
     if a.size * b.size >= _COUNT_TABLE_MIN_CELLS:
         ua, ia = np.unique(a, return_inverse=True)
@@ -283,12 +272,8 @@ def _count_agreement(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
     if a.size * b.size >= _COUNT_TABLE_MIN_CELLS:
-        ua, ia = np.unique(a, return_inverse=True)
         ub, ib = np.unique(b, return_inverse=True)
-        if ua.size * ub.size * _COUNT_TABLE_MIN_REUSE <= a.size * b.size:
-            table: np.ndarray = 0.2 * _pair_ratio(ua[:, None], ub[None, :]) * 100.0
-            gathered: np.ndarray = table[ia[:, None], ib[None, :]]
-            return gathered
+        return _count_agreement_precomputed(a, b, ub, ib)
     return 0.2 * _pair_ratio(a[:, None], b[None, :]) * 100.0
 
 

@@ -271,7 +271,7 @@ def read_pe_header_fields(data: bytes) -> dict[str, int] | None:
     return values
 
 
-def _pe_checksum(data: bytes) -> int:
+def _pe_checksum(data: bytes | bytearray) -> int:
     """Compute the PE checksum per the spec: sum of all 16-bit LE words with the
     checksum field itself treated as zero, plus the file length, folded."""
     import numpy as np
@@ -332,7 +332,7 @@ def patch_pe_headers(data: bytes, fields: dict[str, int]) -> bytes:
     # field is left as-is rather than raising struct.error.
     cksum_pos = lfanew + 0x58
     if cksum_pos + 4 <= len(out):
-        struct.pack_into("<I", out, cksum_pos, _pe_checksum(bytes(out)))
+        struct.pack_into("<I", out, cksum_pos, _pe_checksum(out))
     return bytes(out)
 
 

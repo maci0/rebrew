@@ -62,6 +62,7 @@ from rebrew.cli import (
     parse_va,
     require_config,
 )
+lazy import rebrew.formats.binary_loader as _binary_loader
 lazy from rebrew import __version__
 lazy from rebrew.binary.analysis import (
     CapstoneUnavailable,
@@ -73,11 +74,7 @@ lazy from rebrew.binary.cfg_ged import ImageReader
 lazy from rebrew.catalog import load_function_structure
 lazy from rebrew.compiler.xtensa import disassemble_xtensa
 lazy from rebrew.config import ProjectConfig, inventory_path_for, load_config, target_module
-lazy from rebrew.formats.binary_loader import (
-    capstone_config_for,
-    extract_raw_bytes,
-    function_extent_from_disasm,
-)
+lazy from rebrew.formats.binary_loader import capstone_config_for
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.source.discovery import iter_sources
@@ -414,7 +411,7 @@ def detect_function_pattern(cfg: ProjectConfig, va: int) -> str | None:
     if getattr(cfg, "arch", "") != "x86_32" or not cfg.target_binary.exists():
         return None
     try:
-        raw = extract_raw_bytes(cfg.target_binary, va, 64)
+        raw = _binary_loader.extract_raw_bytes(cfg.target_binary, va, 64)
         if not raw:
             return None
 
@@ -579,7 +576,9 @@ def disassembled_extent_window(cfg: ProjectConfig, va: int) -> tuple[list[Any], 
     try:
         kind = None
         extent: int | None = None
-        extent_kind = function_extent_from_disasm(cfg.target_binary, va, with_kind=True)
+        extent_kind = _binary_loader.function_extent_from_disasm(
+            cfg.target_binary, va, with_kind=True
+        )
         if extent_kind is not None:
             extent, kind = extent_kind
         if (kind == "jmp" and extent is not None and extent <= 16) or (
@@ -588,7 +587,7 @@ def disassembled_extent_window(cfg: ProjectConfig, va: int) -> tuple[list[Any], 
             window = extent
         else:
             window = min(max(extent or 0, 48) + 96, 256)
-        raw = extract_raw_bytes(cfg.target_binary, va, window)
+        raw = _binary_loader.extract_raw_bytes(cfg.target_binary, va, window)
         if not raw:
             return [], None
 
@@ -780,7 +779,7 @@ def _hex_view(
     if resolve_strings:
         string_map = _build_string_map(bin_path)
 
-    data = extract_raw_bytes(cfg.target_binary, va_int, size)
+    data = _binary_loader.extract_raw_bytes(cfg.target_binary, va_int, size)
     if not data:
         raise ValueError(f"No code at VA 0x{va_int:08x} — address is outside the binary image")
     truncated = size > 0 and len(data) < size
@@ -843,7 +842,7 @@ def _hex_view(
         except Exception:  # lookbehind is best-effort
             logger.debug("lookbehind window probe failed", exc_info=True)
             pre_va = va_int - 12
-    pre_data = extract_raw_bytes(cfg.target_binary, pre_va, size + (va_int - pre_va))
+    pre_data = _binary_loader.extract_raw_bytes(cfg.target_binary, pre_va, size + (va_int - pre_va))
     insn_list = list(md.disasm(pre_data, pre_va))
     shown_offset = next((i for i, insn in enumerate(insn_list) if insn.address >= va_int), 0)
     shown = _hex_rows(insn_list[shown_offset:], shown_offset)
@@ -870,7 +869,11 @@ def _x86_hex_rows(data: bytes, va: int, binary: Path, insn_list: list[Any]) -> l
     from rebrew.binary.cfg_ged import listing_items
 
     listing = listing_items(
-        data, va, CS_ARCH_X86, CS_MODE_32, functools.partial(extract_raw_bytes, binary)
+        data,
+        va,
+        CS_ARCH_X86,
+        CS_MODE_32,
+        functools.partial(_binary_loader.extract_raw_bytes, binary),
     )
     index_of = {insn.address: k for k, insn in enumerate(insn_list)}
     return [
@@ -1154,7 +1157,7 @@ def build_cfg_payload(cfg: ProjectConfig, va_int: int, size: int = 0) -> dict[st
     if extent is None:
         return _cfg_payload(va_int, 0, None, _CFG_NO_EXTENT_NOTE)
 
-    code = extract_raw_bytes(cfg.target_binary, va_int, extent)
+    code = _binary_loader.extract_raw_bytes(cfg.target_binary, va_int, extent)
     if not code:
         return _cfg_payload(va_int, 0, None, f"no bytes readable at 0x{va_int:08x}")
 
@@ -1165,7 +1168,7 @@ def build_cfg_payload(cfg: ProjectConfig, va_int: int, size: int = 0) -> dict[st
         code,
         va_int,
         cfg.capstone_mode,
-        read_image=lambda at, n: extract_raw_bytes(cfg.target_binary, at, n),
+        read_image=lambda at, n: _binary_loader.extract_raw_bytes(cfg.target_binary, at, n),
     )
     return _cfg_payload(va_int, len(code), view, None)
 
@@ -1228,7 +1231,7 @@ def _cfg_extent(cfg: ProjectConfig, va_int: int) -> int | None:
     declared = _list_size_for(cfg, va_int)
     walked: int | None = None
     if cfg.target_binary.exists():
-        walked = function_extent_from_disasm(cfg.target_binary, va_int)
+        walked = _binary_loader.function_extent_from_disasm(cfg.target_binary, va_int)
     if walked:
         return walked
     return declared
@@ -1964,7 +1967,7 @@ def batch_extract_nasm(
         if binary_info is None:
             # A patched extract_raw_bytes (tests) bypasses the load entirely.
             try:
-                code = extract_raw_bytes(cfg.target_binary, va, size)
+                code = _binary_loader.extract_raw_bytes(cfg.target_binary, va, size)
             except (OSError, KeyError, ValueError) as e:
                 skipped += 1
                 console.print(
@@ -1993,7 +1996,7 @@ def batch_extract_nasm(
             code,
             va,
             symbol,
-            functools.partial(extract_raw_bytes, cfg.target_binary),
+            functools.partial(_binary_loader.extract_raw_bytes, cfg.target_binary),
         )
         # Multi-function sources share a file stem; include the VA or the
         # second function's output would silently overwrite the first's.
@@ -2184,7 +2187,9 @@ def disassemble(
     stale_size = False
     declared_size = effective_size
     if va_int is not None and getattr(cfg, "arch", "") == "x86_32" and cfg.target_binary.exists():
-        walked = function_extent_from_disasm(cfg.target_binary, va_int, with_kind=True)
+        walked = _binary_loader.function_extent_from_disasm(
+            cfg.target_binary, va_int, with_kind=True
+        )
         if walked is not None:
             disasm_extent, stale_kind = walked
         else:
@@ -2248,8 +2253,8 @@ def disassemble(
         assert va_int is not None  # va_str is truthy above
         computed_va = va_int
 
-        code = extract_raw_bytes(cfg.target_binary, computed_va, effective_size)
-        read_image = functools.partial(extract_raw_bytes, cfg.target_binary)
+        code = _binary_loader.extract_raw_bytes(cfg.target_binary, computed_va, effective_size)
+        read_image = functools.partial(_binary_loader.extract_raw_bytes, cfg.target_binary)
         if code is None:
             error_exit(
                 f"Could not extract {effective_size} bytes at VA 0x{computed_va:08X}",

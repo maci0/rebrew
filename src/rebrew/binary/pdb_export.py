@@ -659,6 +659,34 @@ def _pdbutil() -> str:
     return tool
 
 
+def _run_pdbutil(
+    args: list[str],
+    *,
+    label: str,
+    fail_label: str = "",
+    input_text: str | None = None,
+    context: str = "",
+) -> subprocess.CompletedProcess[str]:
+    try:
+        result = run_process_group(
+            [_pdbutil(), *args],
+            input=input_text,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_PDBUTIL_TIMEOUT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PdbExportError(f"llvm-pdbutil {fail_label or label} failed: {exc}") from exc
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip().splitlines()[:3]
+        raise PdbExportError(
+            f"llvm-pdbutil {label} exited {result.returncode}{context}: " + " | ".join(detail)
+        )
+    return result
+
+
 def write_pdb(document: dict[str, Any], output: Path) -> None:
     """Assemble *document* into the PDB at *output* (atomically replaced).
 
@@ -666,23 +694,13 @@ def write_pdb(document: dict[str, Any], output: Path) -> None:
     It crashes rather than reporting some malformed input, so any non-zero
     exit or missing output is an error carrying its stderr.
     """
-    tool = _pdbutil()
     output.parent.mkdir(parents=True, exist_ok=True)
     partial = output.with_name(f".{output.name}.{os.getpid()}.tmp")
     try:
-        try:
-            result = run_process_group(
-                [tool, "yaml2pdb", f"-pdb={partial}", "-"],
-                input=json.dumps(document),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=_PDBUTIL_TIMEOUT_S,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise PdbExportError(f"llvm-pdbutil yaml2pdb failed: {exc}") from exc
-        if result.returncode != 0 or not partial.is_file():
+        result = _run_pdbutil(
+            ["yaml2pdb", f"-pdb={partial}", "-"], label="yaml2pdb", input_text=json.dumps(document)
+        )
+        if not partial.is_file():
             detail = (result.stderr or result.stdout).strip().splitlines()[:3]
             raise PdbExportError(
                 f"llvm-pdbutil yaml2pdb exited {result.returncode}: " + " | ".join(detail)
@@ -694,26 +712,15 @@ def write_pdb(document: dict[str, Any], output: Path) -> None:
 
 def read_back_identity(pdb: Path) -> tuple[str, int, int]:
     """``(GUID, age, signature)`` of *pdb* per ``llvm-pdbutil dump -summary``."""
-    tool = _pdbutil()
-    try:
-        result = run_process_group(
-            [tool, "dump", "-summary", argv_operand(pdb)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_PDBUTIL_TIMEOUT_S,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise PdbExportError(f"llvm-pdbutil dump failed: {exc}") from exc
     # A non-zero dump can still print a partial/stale summary; accepting it
     # would stamp the PDB with the wrong identity. Carry stderr so the
     # operator sees why the dump failed.
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip().splitlines()[:3]
-        raise PdbExportError(
-            f"llvm-pdbutil dump -summary exited {result.returncode} on {pdb}: " + " | ".join(detail)
-        )
+    result = _run_pdbutil(
+        ["dump", "-summary", argv_operand(pdb)],
+        label="dump -summary",
+        fail_label="dump",
+        context=f" on {pdb}",
+    )
     guid = _SUMMARY_GUID.search(result.stdout)
     age = _SUMMARY_AGE.search(result.stdout)
     signature = _SUMMARY_SIGNATURE.search(result.stdout)

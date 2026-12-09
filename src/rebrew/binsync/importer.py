@@ -40,6 +40,7 @@ from rebrew.cli import (
     require_config,
     run_standalone,
 )
+lazy from rebrew import utils as _utils
 lazy from rebrew.binsync.serial import DeclibUnavailable, require_declib
 lazy from rebrew.binsync.state import (
     acknowledge_sync,
@@ -83,7 +84,6 @@ lazy from rebrew.utils import (
     is_safe_c_ident,
     parse_int_literal,
     preset_module_key,
-    read_source_text,
     strip_body,
     try_parse_int,
 )
@@ -437,7 +437,7 @@ def apply_binsync_prototype(cfg: Any, local: Any, prototype: str, filepath: str)
     path = Path(cfg.reversed_dir) / filepath
     if not _inside_project(path, cfg) or not is_safe_prototype(prototype):
         return False
-    text, encoding = read_source_text(path)
+    text, encoding = _utils.read_source_text(path)
     name = str(getattr(local, "name", "") or strip_cdecl_prefix(getattr(local, "symbol", "")))
     updated = replace_function_prototype(text, name, prototype)
     if updated == text:
@@ -1737,7 +1737,7 @@ def import_type_definitions(
                     cached_entry = file_texts.get(path)
                     if cached_entry is None:
                         try:
-                            cached_entry = read_source_text(path)
+                            cached_entry = _utils.read_source_text(path)
                         except OSError:
                             continue
                         file_texts[path] = cached_entry
@@ -1790,7 +1790,7 @@ def import_type_definitions(
     reversed_dir = Path(cfg.reversed_dir)
     header = reversed_dir / "binsync_types.h"
     try:
-        existing, header_encoding = read_source_text(header)
+        existing, header_encoding = _utils.read_source_text(header)
     except FileNotFoundError:
         existing, header_encoding = "", "utf-8"
     blocks = [
