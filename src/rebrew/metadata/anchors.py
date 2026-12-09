@@ -872,6 +872,11 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
             elif b in (32, 9, 13, 11, 12):  # ASCII whitespace
                 pos += 1
             else:
+                # str.isspace also covers \x1c-\x1f and non-ASCII spaces (U+00A0, U+3000).
+                width = 1 if b < 0xC0 else 2 if b < 0xE0 else 3 if b < 0xF0 else 4
+                if src[pos : pos + width].decode("utf-8", errors="surrogateescape").isspace():
+                    pos += width
+                    continue
                 found_line = target_line
                 break
         if found_line is None:

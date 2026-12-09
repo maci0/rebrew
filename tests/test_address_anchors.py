@@ -6,6 +6,16 @@ from rebrew.metadata.anchors import add_address_anchor, parse_address_anchors
 
 
 class TestAddressAnchors:
+    @pytest.mark.parametrize("blank", [" ", "　", "\x1c", "\x85", " \t "])
+    @pytest.mark.parametrize(
+        "declaration",
+        # The fast anchored-function path, and the full parse a header comment sends it to.
+        ["void f(void) {}", "void /* full parse */ f(void) {}"],
+    )
+    def test_a_line_of_non_ascii_whitespace_is_blank(self, blank: str, declaration: str) -> None:
+        source = f"/* ADDRESS: GAME 0x401000 */\n{blank}\n{declaration}\n"
+        assert [(a.va, a.name) for a in parse_address_anchors(source)] == [(0x401000, "f")]
+
     def test_worker_refuses_custom_syntax_even_if_anchors_were_cached(self) -> None:
         from rebrew.config import (
             AddressCommentFormat,
