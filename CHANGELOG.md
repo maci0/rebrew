@@ -8,6 +8,7 @@
 - **Breaking:** `security_score.total` in `rebrew binary pe --json` and the `rebrew.pe_info` op reply counts the checklist items whose state is known, no longer the fixed 11; `enabled` still counts the items that are on, and the text line reads `security score: N/K` on the same counts. An item LIEF cannot read (`enabled: null`) used to count as off, so an unreadable PE scored 0/11; it now scores 0/0, and a PE with `bound_image` unknown scores out of 10. Clients that took `total` as 11 read it per binary. `docs/CLI.md` describes the new meaning. (D-engines15-809)
 - **Fixed:** the NE window index refuses an image above about 4 GiB (`ValueError`) instead of hashing it with the chunked branch added after 6.118.0, which took differences of residues in uint64 and so gave identical windows different keys. No caller reaches that size: NE reads stop at 512 MiB. (D-engines15-811)
 - **Changed:** `score_matrix` (binary similarity) always takes the reusable-right count table when it was precomputed. Since a change after 6.118.0 it fell back to the direct count form whenever a test had replaced `_count_agreement`, so the scratch-bound test measured a path production does not run; it now watches the pairwise ratio both forms build. No output changes. (D-engines15-812)
+- **Fixed:** `tests/test_binary_similarity.py::TestScoreMatrix::test_similarity_scores_match_scalar_oracle` states the 3e-6 bound it asserts (two six-decimal floors) instead of 1e-6. (D-engines15-815)
 
 ## [6.142.0] - 2026-12-09
 

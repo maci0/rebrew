@@ -105,15 +105,15 @@ class TestScoreMatrix:
             assert (blocked[i] == single).all(), i
 
     def test_similarity_scores_match_scalar_oracle(self) -> None:
-        """Batch ``similarity_scores`` lanes equal the scalar oracle to 1e-6.
+        """Batch ``similarity_scores`` lanes equal the scalar oracle to 3e-6.
 
         ``similarity_score`` is the scalar reference; ``similarity_scores``
         recomputes the cosine with a BLAS matmul, whose reassociation moves
-        the final 6-decimal score by 1e-6 on a large share of inputs. The
-        cross-import gates (``min_score``, tie/gap) read these scores, so
-        the batch form must stay within the stated rounding quantum of the
-        scalar form: a drift past 1e-6 (a changed weight, a dropped
-        agreement term) would silently move matches across the gate.
+        the final 6-decimal score by 1e-6 on a large share of inputs, and two
+        six-decimal floors (batch cosine, scalar combine) can land 2e-6 apart.
+        The cross-import gates (``min_score``, tie/gap) read these scores, so
+        a drift past 3e-6 (a changed weight, a dropped agreement term) would
+        silently move matches across the gate.
         """
         import random
 
