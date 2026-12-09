@@ -49,7 +49,7 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-__version__ = "6.135.0"
+__version__ = "6.136.0"
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "CompareResult": ("rebrew.compiler.compile", "CompareResult"),
