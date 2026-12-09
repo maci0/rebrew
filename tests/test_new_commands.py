@@ -351,6 +351,18 @@ class TestGapTraceHelpers:
         assert payload["fault"]["ref_off"] == 5
         assert payload["fault"]["reference"]["mnemonic"] == "inc"
 
+    def test_diagnose_gap_relocated_global_aligns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Identical code reading a relocated global is one equal block: the linked
+        absolute address and the object's blanked one key equal."""
+        reference = b"\xa1\x78\x56\x34\x12\x40\xc3"
+        obj = b"\xa1\x00\x00\x00\x00\x40\xc3"
+        payload = self._diagnose_gap(tmp_path, monkeypatch, reference, obj, {1, 2, 3, 4})
+        assert payload["fault"] is None
+        assert [event["type"] for event in payload["events"]] == ["gap"]
+        assert payload["events"][0]["gap"] == 0
+
 
 class TestResidueHelpers:
     def test_residue_report_identical(self) -> None:

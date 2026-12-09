@@ -351,8 +351,10 @@ def main(
 
     # One decoder and one key for both streams, so equal instructions key equal.
     md = capstone_for(info)
-    ref_seq = _key_seq(md, extract_bytes(info, va_int, size), va_int, set())
     body, rels = _obj_text(obj_path)
+    # The streams share offsets up to the first gap, so the object's relocated bytes
+    # are masked on the reference too: an absolute operand keys equal on both sides.
+    ref_seq = _key_seq(md, extract_bytes(info, va_int, size), va_int, rels)
     obj_seq = _key_seq(md, body, va_int, rels)
 
     events = trace_gaps(ref_seq, obj_seq)
