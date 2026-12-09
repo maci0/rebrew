@@ -1319,7 +1319,7 @@ def _check_stored_rows(
     project_root: Path,
     annos: list[SourceBinding],
     function_entries: dict[tuple[str, int], dict[str, Any]],
-) -> list[SourceBinding]:
+) -> list[SourceBinding] | None:
     """Refuse the source and drop contradicted function rows as :func:`source_bindings` does.
 
     The inventory-only read takes rows from the store without parsing the
@@ -1328,7 +1328,9 @@ def _check_stored_rows(
     functions at one address raise :class:`SourceRefusal`. A row whose anchor
     names another function, unless a reviewed rebind retired that anchor, is
     recorded in the open :func:`binding_conflicts` collectors and skipped
-    (refused under :func:`strict_bindings`).
+    (refused under :func:`strict_bindings`). Returns None when an anchor binds
+    a function or variable no stored row of this file holds: the caller reads
+    that source in full.
     """
     from rebrew.config import address_comments_for_file
     from rebrew.metadata.binding_history import (
@@ -1350,14 +1352,25 @@ def _check_stored_rows(
     except ValueError as exc:
         raise SourceRefusal(f"{src}: {exc}") from exc
     rows = {(preset_module_key(ann.module), ann.va): ann for ann in annos if not ann.is_data}
+    data_names: dict[tuple[str, int], set[str]] = {}
+    for ann in annos:
+        if ann.is_data:
+            data_names.setdefault((preset_module_key(ann.module), ann.va), set()).add(ann.name)
     target_key = preset_module_key(target) if target else ""
     named: dict[tuple[str, int], str] = {}
+    unrowed = False
     for anchor in anchors:
         key = (preset_module_key(anchor.module), anchor.va)
-        if anchor.kind != "FUNCTION" or (target_key and key[0] != target_key):
+        if target_key and key[0] != target_key:
+            continue
+        if anchor.kind != "FUNCTION":
+            # The full read binds a variable anchor to an unnamed or same-named row.
+            unrowed = unrowed or not data_names.get(key, set()) & {"", anchor.name}
             continue
         row = rows.get(key)
-        if row is not None and row.name and anchor.name != row.name:
+        if row is None:
+            unrowed = True
+        elif row.name and anchor.name != row.name:
             stored = function_entries.get((row.module, row.va), {})
             history = validated_history(stored) if stored.get("binding_history") else []
             if history and (
@@ -1375,6 +1388,8 @@ def _check_stored_rows(
                 f"{src}:{anchor.line}: address anchor names {anchor.name!r}, "
                 f"but another address anchor names {claimed!r}"
             )
+    if unrowed:
+        return None
     kept: list[SourceBinding] = []
     for ann in annos:
         anchored = None if ann.is_data else named.get((preset_module_key(ann.module), ann.va))
@@ -1428,8 +1443,9 @@ def iter_source_bindings(
         check_sources: With *inventory_only*, read each stored file's comments and
             address anchors: skip a source the full read refuses and a function record
             whose anchor names another function (recorded in :func:`binding_conflicts`),
-            as the full read does. Readers that serve the stored identity as is
-            pass False.
+            as the full read does. A source with an anchor no stored row of that
+            file holds is read in full. Readers that serve the stored identity as
+            is pass False.
         raise_source_errors: Raise a source's failure instead of logging it and
             skipping the source.
     """
@@ -1508,13 +1524,17 @@ def iter_source_bindings(
                         )
                     )
                     annos.sort(key=lambda ann: ann.va)
-                    if check_sources:
-                        annos = _check_stored_rows(
+                    checked = (
+                        _check_stored_rows(
                             src, target, metadata_dir, project_root, annos, function_entries
                         )
-                    if annos:
-                        results.append((src, annos))
-                    continue
+                        if check_sources
+                        else annos
+                    )
+                    if checked is not None:
+                        if checked:
+                            results.append((src, checked))
+                        continue
             preloaded_data = data_index.get(store_rel, []) if metadata_root is not None else None
             annos = read_source_bindings(
                 src,

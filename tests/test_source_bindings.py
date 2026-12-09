@@ -584,6 +584,24 @@ class TestInventoryReadChecksTheSource:
             read_source_bindings(source, "GAME", metadata_dir=tmp_path)
         assert self._inventory(tmp_path, source) == []
 
+    @pytest.mark.parametrize(
+        ("row_elsewhere", "expected"),
+        [(False, [("right", 0x1000), ("extra", 0x2000)]), (True, [])],
+    )
+    def test_an_anchor_without_a_row_in_the_file_binds_as_the_full_read(
+        self, tmp_path: Path, row_elsewhere: bool, expected: list[tuple[str, int]]
+    ) -> None:
+        """The full read binds the unregistered anchor, or refuses one whose row names g.c."""
+        source = tmp_path / "f.c"
+        source.write_text(
+            "/* ADDRESS: GAME 0x1000 */\nint right(void) { return 0; }\n"
+            "/* ADDRESS: GAME 0x2000 */\nint extra(void) { return 1; }\n"
+        )
+        _record(tmp_path, "GAME", 0x1000, "f.c", "right")
+        if row_elsewhere:
+            _record(tmp_path, "GAME", 0x2000, "g.c", "extra")
+        assert self._inventory(tmp_path, source) == expected
+
     def test_catalog_scan_drops_a_contradicted_record(self, tmp_path: Path) -> None:
         from rebrew.catalog.loaders import scan_reversed_dir
         from rebrew.metadata.bindings import binding_conflicts
