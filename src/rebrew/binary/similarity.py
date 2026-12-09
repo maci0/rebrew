@@ -223,14 +223,10 @@ def _score_block(
     # Preserve operation order and rounding at the report's threshold edges.
     block *= 0.6
     block *= 100.0
-    use_fast = _count_agreement is _DEFAULT_COUNT_AGREEMENT
-    use_pre_table = (
-        use_fast and _count_agreement_precomputed is _DEFAULT_COUNT_AGREEMENT_PRECOMPUTED
-    )
     for left, right, ub_opt, ib_opt, pre_table, ia_opt in count_specs:
-        if use_pre_table and pre_table is not None and ia_opt is not None:
+        if pre_table is not None and ia_opt is not None:
             block += pre_table[ia_opt[rows]]
-        elif use_fast and ub_opt is not None and ib_opt is not None:
+        elif ub_opt is not None and ib_opt is not None:
             block += _count_agreement_precomputed(left[rows], right, ub_opt, ib_opt)
         else:
             block += _count_agreement(left[rows], right)
@@ -350,10 +346,6 @@ def _count_agreement(a: np.ndarray, b: np.ndarray) -> np.ndarray:
         ub, ib = np.unique(b, return_inverse=True)
         return _count_agreement_precomputed(a, b, ub, ib)
     return 0.2 * _pair_ratio(a[:, None], b[None, :]) * 100.0
-
-
-_DEFAULT_COUNT_AGREEMENT = _count_agreement
-_DEFAULT_COUNT_AGREEMENT_PRECOMPUTED = _count_agreement_precomputed
 
 
 def aggregate_similarity(

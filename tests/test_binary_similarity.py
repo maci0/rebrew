@@ -486,29 +486,25 @@ class TestAggregateSimilarity:
             got = _count_agreement_precomputed(a, b, ub, ib)
             want = 0.2 * _pair_ratio(a[:, None], b[None, :]) * 100.0
             assert np.array_equal(got, want), (size_a, size_b)
-        # The reusable-right table must actually run above the threshold:
-        # a one-cell unique-pair spy proves the lanes above compared the
-        # table gather, not two direct forms with themselves, and that
-        # score_matrix routes its large-matrix blocks through this form.
-        widths: list[tuple] = []
-        orig_precomputed = sim._count_agreement_precomputed
-        real_precomputed = orig_precomputed
+        # score_matrix must take a unique-pair table above the threshold: every
+        # ratio it computes for one distinct count per side is a single cell,
+        # where the direct form would be a 600x300 block.
+        cells: list[int] = []
+        orig_ratio = sim._pair_ratio
 
-        def _spy(left, right, ub_opt, ib_opt):
-            result = real_precomputed(left, right, ub_opt, ib_opt)
-            widths.append((left.shape, right.shape, ub_opt.shape))
-            return result
+        def _spy(left, right):
+            cells.append(np.broadcast(left, right).size)
+            return orig_ratio(left, right)
 
-        sim._count_agreement_precomputed = _spy  # type: ignore[misc]
+        sim._pair_ratio = _spy  # type: ignore[misc]
         try:
             nan_sig = _sig(MOV_RET, calls=float("nan"), branches=1)
             score_matrix([nan_sig] * 600, [nan_sig] * 300)
         finally:
-            sim._count_agreement_precomputed = orig_precomputed
-        # One call per count axis per row block, each with the single
-        # distinct right-hand count value; >= proves both axes routed here.
-        assert len(widths) >= 2, widths
-        assert all(w[2] == (1,) for w in widths), widths
+            sim._pair_ratio = orig_ratio  # type: ignore[misc]
+        # One table per count axis; >= proves both axes took the table form.
+        assert len(cells) >= 2, cells
+        assert all(c == 1 for c in cells), cells
 
     def test_score_matrix_histogram_lanes_match_scalar_cosine(self) -> None:
         """Every histogram lane must match the scalar cosine form exactly.

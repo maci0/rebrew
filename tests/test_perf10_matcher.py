@@ -271,19 +271,24 @@ class TestScoreMatrixParity:
     def test_large_matrix_bounds_pairwise_scratch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.binary import similarity
 
-        agreement = similarity._count_agreement
+        ratio = similarity._pair_ratio
+        scratch: list[int] = []
 
         def measured(left: np.ndarray, right: np.ndarray) -> np.ndarray:
-            assert left.size * right.size <= 131_072
-            return agreement(left, right)
+            # Every count-agreement form builds its pairwise scratch here.
+            scratch.append(left.size * right.size)
+            return ratio(left, right)
 
-        monkeypatch.setattr(similarity, "_count_agreement", measured)
+        monkeypatch.setattr(similarity, "_pair_ratio", measured)
         sigs = [
             {"histogram": {"mov": i % 5, "ret": 1}, "calls": i, "branches": i % 7}
             for i in range(513)
         ]
         right = sigs[:301]
-        assert np.array_equal(similarity.score_matrix(sigs, right), _old_score_matrix(sigs, right))
+        got = similarity.score_matrix(sigs, right)
+        assert scratch
+        assert max(scratch) <= 131_072
+        assert np.array_equal(got, _old_score_matrix(sigs, right))
 
     @pytest.mark.parametrize(("na", "nb"), [(0, 3), (3, 0), (1, 1)])
     def test_degenerate_shapes(self, na: int, nb: int) -> None:
