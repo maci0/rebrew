@@ -385,13 +385,12 @@ def load_data(
         own_modules = {_mod_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
         if module_name:
             own_modules.add(_mod_key(module_name))
-        # Pre-filter to LIBRARY rows so each header's file index skips non-library entries.
-        lib_metadata = {k: v for k, v in metadata.items() if v.get("kind") == "LIBRARY"}
+        lib_by_name = _library_metadata_by_name(metadata)
         for hfile in lib_headers:
             lib_entries = library_bindings_for_file(
                 hfile,
                 metadata_dir=metadata_root,
-                function_entries=lib_metadata,
+                function_entries=lib_by_name.get(hfile.name.casefold(), {}),
                 inventory_only=True,
             )
             for entry in lib_entries:
@@ -461,6 +460,21 @@ def load_data(
     return ghidra_funcs, existing, covered_vas
 
 
+def _library_metadata_by_name(
+    metadata: dict[tuple[str, int], dict[str, Any]],
+) -> dict[str, dict[tuple[str, int], dict[str, Any]]]:
+    """Bucket LIBRARY metadata rows by casefolded file basename for O(1) per-header lookup."""
+    by_name: dict[str, dict[tuple[str, int], dict[str, Any]]] = {}
+    for key, row in metadata.items():
+        if row.get("kind") != "LIBRARY":
+            continue
+        stored = row.get("file")
+        if isinstance(stored, str) and stored:
+            base = stored.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].casefold()
+            by_name.setdefault(base, {})[key] = row
+    return by_name
+
+
 def _clip_to_next_start(funcs: list[FunctionEntry], annotated: Iterable[int]) -> None:
     """Cut each inventory size at the next known function start, in place.
 
@@ -491,23 +505,34 @@ def inside_annotated_vas(
     probes = [f.va for f in funcs if f.va not in existing]
     if not probes or not existing:
         return set()
-    if len(probes) <= 64:
+    if len(probes) <= 256:
         sorted_probes = sorted(probes)
         lo_p = sorted_probes[0]
         hi_p = sorted_probes[-1]
         n_probes = len(sorted_probes)
+        bisect_left = bisect.bisect_left
         hits: set[int] = set()
         for va, info in existing.items():
             if va > hi_p:
                 continue
             raw_size = info.get("size")
-            s = raw_size.strip() if type(raw_size) is str else str(raw_size or "").strip()
-            if not s.isdecimal():
-                continue
-            end = va + int(s)
+            if type(raw_size) is str:
+                if raw_size.isdecimal():
+                    size = int(raw_size)
+                else:
+                    s = raw_size.strip()
+                    if not s.isdecimal():
+                        continue
+                    size = int(s)
+            else:
+                s = str(raw_size or "").strip()
+                if not s.isdecimal():
+                    continue
+                size = int(s)
+            end = va + size
             if end <= lo_p or end <= va:
                 continue
-            idx = bisect.bisect_left(sorted_probes, va)
+            idx = bisect_left(sorted_probes, va)
             while idx < n_probes and sorted_probes[idx] < end:
                 hits.add(sorted_probes[idx])
                 idx += 1
@@ -647,16 +672,16 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
     # project's shared root when cfg says this directory is the target tree).
     lib_headers = list(iter_library_headers(src_path, cfg, scanned=tree))
     if lib_headers:
-        lib_metadata = (
-            {k: v for k, v in function_entries.items() if v.get("kind") == "LIBRARY"}
-            if function_entries is not None
-            else None
+        lib_by_name = (
+            _library_metadata_by_name(function_entries) if function_entries is not None else None
         )
         for hfile in lib_headers:
             lib_entries = library_bindings_for_file(
                 hfile,
                 metadata_dir=metadata_dir,
-                function_entries=lib_metadata,
+                function_entries=(
+                    lib_by_name.get(hfile.name.casefold(), {}) if lib_by_name is not None else None
+                ),
                 inventory_only=True,
                 project_root=project_root,
             )

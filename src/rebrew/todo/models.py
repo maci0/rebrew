@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 lazy import json
 lazy import math
+lazy import time
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
@@ -346,12 +347,13 @@ def extern_path_key(path: Path) -> str:
     """Return a canonical string key for *path* without needless resolves."""
     # The source walk yields real absolute paths, so only a relative spelling
     # (or a symlinked config root) needs the component walk.
-    if path.is_absolute():
-        return str(path)
+    text = str(path)
+    if text.startswith("/") or path.is_absolute():
+        return text
     try:
         return str(path.resolve())
     except OSError:
-        return str(path)
+        return text
 
 
 def display_path(path: Path, base: Path, base_text: str) -> str:
@@ -537,6 +539,8 @@ def caller_counts(
     base = Path(cfg.reversed_dir)
     base_root = str(base).rstrip("/\\")
     snapshot_get = files_snapshot.get
+    # Racy-stat window is a few seconds; files older than 10s cannot be racy.
+    safe_cutoff_ns = time.time_ns() - 10_000_000_000
     for path in files:
         key = extern_path_key(path)
         stamp = extern_source_stamp(path)
@@ -545,7 +549,7 @@ def caller_counts(
             stamp is not None
             and entry is not None
             and entry["stamp"] == stamp
-            and not is_racy_stat(stamp[0])
+            and (stamp[0] < safe_cutoff_ns or not is_racy_stat(stamp[0]))
         ):
             names = entry["names"]
         else:

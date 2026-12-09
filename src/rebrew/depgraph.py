@@ -305,6 +305,7 @@ def build_graph(
     # Uses iter_source_bindings(inventory_only=True) first so files belonging to
     # other targets in a multi-target tree are skipped without disk reads or AST parses.
     import os
+    import time
     from concurrent.futures import ThreadPoolExecutor
 
     from rebrew.c_syntax.parser import find_extern_function_names, find_variable_roles
@@ -346,6 +347,7 @@ def build_graph(
         with extern_cache["lock"]:
             files_snapshot = dict(extern_cache["files"])
     snapshot_get = files_snapshot.get
+    safe_cutoff_ns = time.time_ns() - 10_000_000_000
 
     # Collect bound source files and fast-path files with cached empty externs.
     file_records: list[tuple[Path, str, list[Any], list[str] | None, list[int] | None]] = []
@@ -377,7 +379,11 @@ def build_graph(
                     log.warning("skipping unreadable source %s: %s", cfile, exc)
                 continue
             hit = snapshot_get(extern_path_key(cfile))
-            if hit is not None and hit["stamp"] == stamp and not is_racy_stat(stamp[0]):
+            if (
+                hit is not None
+                and hit["stamp"] == stamp
+                and (stamp[0] < safe_cutoff_ns or not is_racy_stat(stamp[0]))
+            ):
                 cached_externs = [n for n in hit["names"] if n not in _NOISE_CALLEES]
         idx = len(file_records)
         file_records.append((cfile, rel_name, fn_annos, cached_externs, stamp))
@@ -492,17 +498,24 @@ def build_graph(
     min_va = min_valid_va_for(cfg)
     lib_headers = list(iter_library_headers(reversed_dir, cfg, scanned=scanned))
     if lib_headers:
-        lib_metadata = (
-            {k: v for k, v in function_entries.items() if v.get("kind") == "LIBRARY"}
-            if function_entries is not None
-            else None
-        )
+        lib_by_name: dict[str, dict[tuple[str, int], dict[str, Any]]] | None = None
+        if function_entries is not None:
+            lib_by_name = {}
+            for row_key, row in function_entries.items():
+                if row.get("kind") != "LIBRARY":
+                    continue
+                stored = row.get("file")
+                if isinstance(stored, str) and stored:
+                    base = stored.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].casefold()
+                    lib_by_name.setdefault(base, {})[row_key] = row
         for header in lib_headers:
             header_rel = rel_display_path(header, reversed_dir)
             for entry in library_bindings_for_file(
                 header,
                 metadata_dir=metadata_dir,
-                function_entries=lib_metadata,
+                function_entries=(
+                    lib_by_name.get(header.name.casefold(), {}) if lib_by_name is not None else None
+                ),
                 inventory_only=True,
                 project_root=project_root,
             ):
