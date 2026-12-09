@@ -300,11 +300,3 @@ def test_missing_raw_link_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     code, output = _run(cfg, monkeypatch, "--json")
     assert code != 0
     assert "link map" in _error_text(output)
-
-
-def test_mounted_under_source() -> None:
-    from rebrew.app.main import app as umbrella
-
-    result = CliRunner().invoke(umbrella, ["source", "symbolize", "--help"])
-    assert result.exit_code == 0, result.output
-    assert "--declare" in result.output

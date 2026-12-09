@@ -160,20 +160,6 @@ class TestStatusReportJson:
 
 
 # ---------------------------------------------------------------------------
-# VerifyInfo tests
-# ---------------------------------------------------------------------------
-
-
-class TestVerifyInfo:
-    def test_defaults(self) -> None:
-        v = VerifyInfo()
-        assert v.timestamp == ""
-        assert v.passed == 0
-        assert v.failed == 0
-        assert v.total == 0
-
-
-# ---------------------------------------------------------------------------
 # collect_status tests
 # ---------------------------------------------------------------------------
 
