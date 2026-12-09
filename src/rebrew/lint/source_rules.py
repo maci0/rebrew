@@ -804,7 +804,15 @@ def check_W020_asm_dump(
                 for record in source_records
                 if record.file == relative and record.module == mod_key
             ]
-            hashes = function_definition_hashes(source) if records else {}
+            if records:
+                cached_hashes = _recall_source_value("provenance_hashes_memo", source)
+                if isinstance(cached_hashes, dict):
+                    hashes = cached_hashes
+                else:
+                    hashes = function_definition_hashes(source)
+                    _store_source_value("provenance_hashes_memo", source, hashes)
+            else:
+                hashes = {}
             documented = {r.symbol for r in records if hashes.get(r.symbol) == r.source_hash}
         except OSError, ValueError, ImportError:
             # The batch artifact check reports unusable records; they never exempt assembly.
@@ -1109,10 +1117,16 @@ def _brace_in_noncode(source: str, limit: int) -> bool:
             ):
                 return True
             if (
-                source.find('"', ls, pos) >= 0
-                or source.find("'", ls, pos) >= 0
-                or source.find("//", ls, pos) >= 0
+                source.find("//", ls, pos) >= 0
                 or source.find("#", ls, pos) >= 0
+                or (
+                    (source.find('"', ls, pos) >= 0 or source.find("'", ls, pos) >= 0)
+                    and (
+                        source.find("\\", ls, pos) >= 0
+                        or (source.count('"', ls, pos) & 1) != 0
+                        or (source.count("'", ls, pos) & 1) != 0
+                    )
+                )
             ):
                 return True
             pos = source.find(ch, pos + 1, limit)
@@ -1753,7 +1767,6 @@ def lint_file(
             _file_modules.add(mod)
         va_str = found_keys.get("VA", "")
 
-        _metadata_sourced_keys: set[str] = set()
         _va_int: int | None = None
         _metadata_size: str | None = None
         _metadata_override: dict[str, Any] = {}
@@ -1761,13 +1774,17 @@ def lint_file(
             try:
                 _va_int = int(va_str, 16)
                 _metadata_override = _metadata_entries.get((mod, _va_int), {})
-                _metadata_size = str(_metadata_override.get("size", "")).strip() or None
-                for _toml_key, _found_key in METADATA_TO_FOUND.items():
-                    if _toml_key not in _metadata_override:
-                        continue
-                    store_val = str(_metadata_override[_toml_key])
-                    found_keys[_found_key] = store_val
-                    _metadata_sourced_keys.add(_found_key)
+                if _metadata_override:
+                    raw_sz = _metadata_override.get("size")
+                    if raw_sz is not None:
+                        _metadata_size = str(raw_sz).strip() or None
+                    _m2f_get = METADATA_TO_FOUND.get
+                    for _toml_key, _toml_val in _metadata_override.items():
+                        _found_key = _m2f_get(_toml_key)
+                        if _found_key is not None:
+                            found_keys[_found_key] = (
+                                _toml_val if type(_toml_val) is str else str(_toml_val)
+                            )
             except (ValueError, KeyError) as exc:
                 # A malformed metadata key drops the field from the drift
                 # comparison, so a disagreeing SIZE would go unreported.
@@ -1831,7 +1848,11 @@ def lint_file(
                 # A stacked shared-source block for ANOTHER target answers to
                 # its own target's defaults, not this one's: flagging it for
                 # missing CFLAGS here is misattribution (ADR-010).
-                _mod_key = preset_module_key(mod) if mod else ""
+                _mod_key = (
+                    mod
+                    if mod and mod.isascii() and mod.isupper()
+                    else (preset_module_key(mod) if mod else "")
+                )
                 if not (
                     cfg is not None
                     and _own_module
@@ -1853,9 +1874,10 @@ def lint_file(
                 for _ds_key, _ds_found_key in _DS_TO_FOUND:
                     if _ds_key not in _ds_override:
                         continue
-                    store_val = str(_ds_override[_ds_key])
-                    found_keys[_ds_found_key] = store_val
-                    _metadata_sourced_keys.add(_ds_found_key)
+                    store_val = _ds_override[_ds_key]
+                    found_keys[_ds_found_key] = (
+                        store_val if type(store_val) is str else str(store_val)
+                    )
 
             module = found_keys.get("MODULE", "")
             # Canonicalize so a hand-edited `status = "exact"` feeds

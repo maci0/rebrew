@@ -608,56 +608,81 @@ def check_W031_metadata_store(
         ]
     )
 
+    _verif_count_fields = frozenset(
+        {"aligned_pairs", "target_instructions", "candidate_instructions", "hunks"}
+    )
+
     def _fast_verification_ok(val: Any) -> bool:
-        if type(val) is not dict:
+        _type = type
+        _str = str
+        if _type(val) is not dict:
             return False
         raw_status = val.get("status")
         writer = val.get("writer")
         input_hash = val.get("input_hash")
         if (
-            type(raw_status) is not str
-            or type(writer) is not str
-            or type(input_hash) is not str
+            _type(raw_status) is not _str
+            or _type(writer) is not _str
+            or _type(input_hash) is not _str
             or raw_status not in _all_verif_statuses
             or writer not in _verif_writers
             or _hex64_match(input_hash) is None
         ):
             return False
+        measured_at = val.get("measured_at")
+        if measured_at is not None and (
+            _type(measured_at) is not _str or _utc_safe_stamp_match(measured_at) is None
+        ):
+            return False
+        linked_image = val.get("linked_image")
+        if linked_image is not None and (
+            _type(linked_image) is not _str or not _is_safe_ident_file(linked_image)
+        ):
+            return False
+        if _verif_count_fields.isdisjoint(val):
+            sim = val.get("similarity")
+            if sim is None:
+                if "similarity" in val:
+                    return False
+                return all(_type(v) is _str for v in val.values())
+            if not ((_type(sim) is float or _type(sim) is int) and 0.0 <= sim <= 100.0):
+                return False
+            return all(_type(v) is _str or k == "similarity" for k, v in val.items())
         for k, v in val.items():
             if k in _verif_non_str:
                 if k == "similarity":
-                    if not ((type(v) is float or type(v) is int) and 0.0 <= v <= 100.0):
+                    if not ((_type(v) is float or _type(v) is int) and 0.0 <= v <= 100.0):
                         return False
-                elif type(v) is not int or v < 0:
+                elif _type(v) is not int or v < 0:
                     return False
-            elif type(v) is str:
-                if k == "linked_image":
-                    if not _is_safe_ident_file(v):
-                        return False
-                elif k == "measured_at" and _utc_safe_stamp_match(v) is None:
-                    return False
-            else:
+            elif _type(v) is not _str:
                 return False
         return True
 
     def _fast_status_history_ok(val: Any) -> bool:
-        if type(val) is not list:
+        _type = type
+        _dict = dict
+        _str = str
+        if _type(val) is not list:
             return False
+        h_keys = _history_event_keys
+        h_statuses = _history_statuses
+        utc_match = _utc_safe_stamp_match
         for row in val:
-            if type(row) is not dict or row.keys() != _history_event_keys:
+            if _type(row) is not _dict or row.keys() != h_keys:
                 return False
             old_s = row["old_status"]
             new_s = row["new_status"]
             changed_at = row["changed_at"]
             updated_by = row["updated_by"]
             if (
-                type(old_s) is not str
-                or type(new_s) is not str
-                or type(changed_at) is not str
-                or type(updated_by) is not str
-                or old_s not in _history_statuses
-                or new_s not in _history_statuses
-                or _utc_safe_stamp_match(changed_at) is None
+                _type(old_s) is not _str
+                or _type(new_s) is not _str
+                or _type(changed_at) is not _str
+                or _type(updated_by) is not _str
+                or old_s not in h_statuses
+                or new_s not in h_statuses
+                or utc_match(changed_at) is None
             ):
                 return False
         return True
@@ -1421,7 +1446,14 @@ def check_W031_source_provenance(
                 path = resolved_path(metadata_dir / record.file)
                 path.relative_to(metadata_root)
                 source, _ = read_source_text(path)
-                hashes[record.file] = function_definition_hashes(source)
+                from rebrew.c_syntax.parser import recall_source_value
+
+                cached_hashes = recall_source_value("provenance_hashes_memo", source)
+                hashes[record.file] = (
+                    cached_hashes
+                    if isinstance(cached_hashes, dict)
+                    else function_definition_hashes(source)
+                )
             current = hashes[record.file].get(record.symbol)
         except (OSError, ValueError, ImportError) as exc:
             result.warning(1, "W031", f"source provenance {label} cannot be checked: {exc}")

@@ -1011,7 +1011,7 @@ def _indexed_function_rows(
     index: dict[str, list[tuple[str, int, dict[str, Any]]]],
 ) -> list[tuple[str, int, dict[str, Any]]]:
     rel = _relative_posix(filepath, metadata_dir)
-    if project_root == metadata_dir:
+    if os.fspath(project_root) == os.fspath(metadata_dir) or project_root == metadata_dir:
         rows = index.get(rel)
         return list(rows) if rows else []
     project_rel = _relative_posix(filepath, project_root)
