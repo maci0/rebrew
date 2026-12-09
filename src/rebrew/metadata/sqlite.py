@@ -21,7 +21,6 @@ from rebrew.errors import RebrewError
 lazy from rebrew.metadata import lazydoc, rendered_toml
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import file_transaction, project_transaction
-lazy from rebrew.utils import atomic_write_bytes as _atomic_write_bytes
 lazy from rebrew.utils import (
     clone_plain,
     file_bytes_equal,
@@ -3182,6 +3181,8 @@ def _rollback_files(
     paths: list[Path], before: dict[Path, tuple[bytes, int] | None]
 ) -> list[BaseException]:
     """Restore *paths* in reverse order from *before*, collecting any rollback errors."""
+    from rebrew.utils import atomic_write_bytes
+
     errors: list[BaseException] = []
     for dest in reversed(paths):
         original = before[dest]
@@ -3189,7 +3190,7 @@ def _rollback_files(
             if original is None:
                 dest.unlink(missing_ok=True)
             else:
-                _atomic_write_bytes(dest, original[0], mode=original[1])
+                atomic_write_bytes(dest, original[0], mode=original[1])
         except BaseException as exc:
             errors.append(exc)
     return errors
@@ -3626,7 +3627,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                     rotate_preserved_copy(preserved, preserved.read_bytes())
                 staged.replace(preserved)
 
-        from rebrew.utils import make_writable_for_replace
+        from rebrew.utils import atomic_write_bytes, make_writable_for_replace
 
         # Snapshot the extras first, so a database staging failure rolls them
         # back instead of leaving a half-restored tree.
@@ -3652,7 +3653,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                 else:
                     mode = _extra_mode(_dest)
                 _installed.append(_dest)
-                _atomic_write_bytes(_dest, _raw, mode=mode)
+                atomic_write_bytes(_dest, _raw, mode=mode)
                 if not file_bytes_equal(_dest, _raw):
                     raise MetadataStorageError(f"{_dest}: restored copy verification failed")
         except BaseException as original_error:
