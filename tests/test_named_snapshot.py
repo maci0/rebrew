@@ -98,9 +98,12 @@ def _sample(
     Every intake the analysis runs is a copy of the *intake* tree. *legacy*
     writes the version 1 manifest of a TOML capture.
     """
+    from ops_in_process import install_in_process_rebrew
+
     filestore, workspace = _worker_dirs(directory)
     config = WorkerConfig(filestore.resolve(), workspace.resolve())
     with pytest.MonkeyPatch.context() as patch:
+        install_in_process_rebrew(patch)
         patch.setattr(rebrew.ops, "run_intake", _copied_intake(*intake))
         if legacy:
             request = rebrew.ops.parse_request(rebrew.ops.AnalyseRequest, _analyse_request())

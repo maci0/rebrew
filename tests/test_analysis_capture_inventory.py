@@ -57,9 +57,14 @@ def _session_intake(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dic
     Built once per session for every module and xdist worker that asks. The
     tree is never written: callers copy it (:func:`_copied_intake`).
     """
-    return build_once(
-        tmp_path_factory, "mini-intake", lambda tree: ops.run_intake(BINARY, tree, "mini")
-    )
+    from ops_in_process import install_in_process_rebrew
+
+    def _build(tree: Path) -> dict[str, Any]:
+        with pytest.MonkeyPatch.context() as mp:
+            install_in_process_rebrew(mp)
+            return ops.run_intake(BINARY, tree, "mini")
+
+    return build_once(tmp_path_factory, "mini-intake", _build)
 
 
 @pytest.fixture(scope="module")

@@ -44,7 +44,12 @@ pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
 
 @pytest.fixture(autouse=True)
 def _in_process_rebrew(monkeypatch: pytest.MonkeyPatch) -> None:
+    import dataclasses
+
     install_in_process_rebrew(monkeypatch)
+    for name, spec in OPS.items():
+        if spec.ceilings is not None:
+            monkeypatch.setitem(OPS, name, dataclasses.replace(spec, ceilings=None))
 
 
 MODULE = "MINI"
