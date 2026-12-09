@@ -50,7 +50,13 @@ lazy from rebrew.metadata.document import (
     stamp_format,
 )
 lazy from rebrew.metadata.storage import metadata_store, metadata_write_lock
-lazy from rebrew.utils import clone_plain, posix_child, resolved_path
+lazy from rebrew.utils import (
+    clone_plain,
+    posix_child,
+    preset_module_key,
+    resolved_path,
+    toml_safe,
+)
 
 if TYPE_CHECKING:
     from rebrew.metadata.bindings import SourceBinding
@@ -427,7 +433,6 @@ def _target_scope(cfg: Any) -> tuple[str, frozenset[str]]:
     """
     global _scope_memo
     from rebrew.config import target_module
-    from rebrew.utils import preset_module_key
 
     modules = tuple(getattr(cfg, "target_modules", None) or ())
     key = (
@@ -467,7 +472,6 @@ def module_visible_in_scope(module: str, scope: tuple[str, frozenset[str]]) -> b
     the memo key and lock per row; the caller recomputes it if ``cfg``
     mutates mid-pass.  :func:`visible_modules_in_scope` is the batch form.
     """
-    from rebrew.utils import preset_module_key
 
     active, others = scope
     if not active:
@@ -825,7 +829,6 @@ def _patch_data_document(
     """Apply validated edits to an unpublished document shared by preview and writers."""
     changed_entries = 0
     key_index = build_metadata_key_index(doc)
-    from rebrew.utils import toml_safe
 
     for u in updates:
         module = str(u.get("module") or "")
@@ -946,7 +949,6 @@ def move_data_entry(
     """
     from rebrew.config import address_comments_for_file
     from rebrew.metadata.bindings import address_pairs
-    from rebrew.utils import preset_module_key
 
     module = unicodedata.normalize("NFC", module)
     if not module:
@@ -1036,7 +1038,6 @@ def record_data_rows(metadata_dir: Path | str | Any, rows: list[dict[str, Any]])
     """
     if not rows:
         return
-    from rebrew.utils import toml_safe
 
     dir_path = resolve_metadata_dir(metadata_dir)
     path = (dir_path / DATA_METADATA_FILENAME).resolve()

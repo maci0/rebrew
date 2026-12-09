@@ -21,7 +21,13 @@ from rebrew.errors import RebrewError
 lazy from rebrew.metadata import lazydoc, rendered_toml
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import file_transaction, project_transaction
-lazy from rebrew.utils import clone_plain, resolved_path
+lazy from rebrew.utils import (
+    clone_plain,
+    file_bytes_equal,
+    load_tomllib,
+    resolved_path,
+    unlink_readonly,
+)
 
 _SQLITE_PARSED_DOCS: OrderedDict[tuple[str, str, int, str], dict[str, Any]] = OrderedDict()
 _SQLITE_PARSED_DOCS_MAX = 8
@@ -1792,7 +1798,7 @@ def preserve_prune_snapshot(root: Path, logical: Path, current: bytes) -> Path:
     overwrite the live file's own restore copy.  Returns the snapshot
     path.  Raises on a failed copy so the caller aborts before deleting.
     """
-    from rebrew.utils import atomic_write_bytes, file_bytes_equal
+    from rebrew.utils import atomic_write_bytes
 
     target = prune_snapshot_path(root, logical)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -1853,20 +1859,17 @@ def rotate_preserved_copy(target: Path, held: bytes) -> None:
     with file_transaction(target.parent, target.name):
         # Bounded: one sibling per prior rotation of this sidecar; past the
         # bound the directory holds copies no restore path will reach.
-        from rebrew.utils import file_bytes_equal
 
         for index in range(1, _PRESERVED_COPY_SLOTS + 1):
             sibling = target.with_name(f"{target.name}.{index}")
             if not sibling.exists():
                 break
             if sibling.is_file() and file_bytes_equal(sibling, held):
-                from rebrew.utils import unlink_readonly
-
                 unlink_readonly(target)
                 return
         else:
             raise OSError(f"preserved copy slot limit exceeded for {target}")
-        from rebrew.utils import atomic_write_bytes, unlink_readonly
+        from rebrew.utils import atomic_write_bytes
 
         atomic_write_bytes(sibling, held, mode=target.stat().st_mode & 0o777)
         if not file_bytes_equal(sibling, held):
@@ -2469,7 +2472,6 @@ def _read_project_config(config: Path) -> dict[str, Any]:
     Backup/doctor probes re-read rebrew-project.toml several times per
     run; routing through load_tomllib collapses them to one parse.
     """
-    from rebrew.utils import load_tomllib
 
     return load_tomllib(config)
 
@@ -2782,7 +2784,6 @@ def _file_digests(bundle: Path) -> tuple[tuple[str, int, str], ...] | None:
     (the manifest lives at the destination root): their identity is the
     exact set of files they contain.
     """
-    import hashlib
 
     rows: list[tuple[str, int, str]] = []
     try:
@@ -3071,7 +3072,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
 def _stage_backup_file(
     root: Path, bundle: Path, source: Path, mode: int, written: list[tuple[str, bytes]]
 ) -> None:
-    from rebrew.utils import atomic_write_bytes, file_bytes_equal
+    from rebrew.utils import atomic_write_bytes
 
     rel = source.relative_to(root)
     dest = bundle / rel
@@ -3090,7 +3091,7 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
     paths still resolve. Preserve bytes displaced or removed by the restore
     as ``<file>.before-restore``.
     """
-    from rebrew.utils import atomic_write_bytes, file_bytes_equal, load_tomllib
+    from rebrew.utils import atomic_write_bytes
 
     if not bundle.is_dir():
         raise FileNotFoundError(f"no metadata backup bundle at {bundle}")
@@ -3641,11 +3642,10 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                 if preserved.is_file() and preserved_content != current_content:
                     rotate_preserved_copy(preserved, preserved.read_bytes())
                 staged.replace(preserved)
-        import time
 
         from rebrew.utils import atomic_write_bytes as _awb
         from rebrew.utils import file_bytes_equal as _fbe
-        from rebrew.utils import make_writable_for_replace, unlink_readonly
+        from rebrew.utils import make_writable_for_replace
 
         # Snapshot the extras first, so a database staging failure rolls them
         # back instead of leaving a half-restored tree.

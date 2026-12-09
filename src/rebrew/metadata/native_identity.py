@@ -20,7 +20,7 @@ lazy from rebrew.metadata.functions import (
     resolve_metadata_dir,
 )
 lazy from rebrew.metadata.storage import input_digest, metadata_store, metadata_write_lock
-lazy from rebrew.utils import within_char_limit
+lazy from rebrew.utils import clone_plain, within_char_limit
 
 
 def validate_native_identity(value: Any) -> dict[str, Any]:
@@ -68,7 +68,6 @@ def validate_native_identity(value: Any) -> dict[str, Any]:
         or any(not isinstance(v, str) for v in value["claim"].values())
     ):
         raise ValueError("invalid native identity source claim")
-    from rebrew.utils import clone_plain
 
     return clone_plain(value)
 
@@ -115,7 +114,6 @@ def record_native_identity(
         if isinstance(stored, dict):
             # tomlkit ``size`` is an Integer that the validator's
             # ``type(...) is int`` rejects: compare plain values instead.
-            from rebrew.utils import clone_plain
 
             stored_proof = stored.unwrap() if hasattr(stored, "unwrap") else clone_plain(stored)
             if {k: v for k, v in stored_proof.items() if k != "reviewed_at"} == {

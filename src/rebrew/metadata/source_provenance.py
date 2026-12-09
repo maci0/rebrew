@@ -10,6 +10,7 @@ lazy from dataclasses import replace
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy import msgspec
 lazy import tomlkit
 
 from rebrew.metadata.functions import FUNCTION_IDENTITY_FIELDS, METADATA_FIELDS
@@ -140,7 +141,6 @@ def _source_cache_payload_type() -> Any:
     cached = _SOURCE_CACHE_PAYLOAD_TYPE
     if cached is not None:
         return cached
-    import msgspec
 
     class _SourceCachePayload(msgspec.Struct):
         version: int
@@ -169,7 +169,6 @@ def _read_source_sidecar(
         raw = cache_path.read_bytes()
     except OSError:
         return None
-    import msgspec
 
     try:
         payload = msgspec.json.decode(raw, type=_source_cache_payload_type())
@@ -196,7 +195,6 @@ def _write_source_sidecar(
 ) -> None:
     if digest is None:
         return
-    import msgspec
 
     from rebrew.utils import atomic_write_bytes
 
