@@ -207,7 +207,7 @@ def counted(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
     _counting(monkeypatch, counts, "fsync", os, "fsync")
     _counting(monkeypatch, counts, "fsync", os, "fdatasync")
     _counting(monkeypatch, counts, "spawn", subprocess.Popen, "__init__")
-    _counting(monkeypatch, counts, "snapshot", rebrew.ops, "_stage_retained_snapshot")
+    _counting(monkeypatch, counts, "snapshot", rebrew.ops, "stage_retained_snapshot")
     _counting(monkeypatch, counts, "parse", rebrew.formats.binary_loader, "_parse_regular")
     _counting(monkeypatch, counts, "scan", rebrew.catalog.loaders, "scan_reversed_dir")
     _counting(monkeypatch, counts, "bind", rebrew.metadata.bindings, "source_bindings")

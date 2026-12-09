@@ -44,7 +44,6 @@ _MAX_BYTES = 65536
 #: comment, which every TOML reader ignores, so parity is preserved.
 _LAZY_MARKER = b"L"
 _LAZY_PAD = b"# fuzz pad\n" * 4000
-_LAZY_PAD_LINES = 4000
 
 
 def _same(got: Any, expected: Any, where: str = "$") -> None:

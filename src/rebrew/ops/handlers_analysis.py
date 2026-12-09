@@ -1007,7 +1007,7 @@ def run_rebrew_child(
     environment: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """:func:`run_rebrew` with the file the child writes its skipped records to."""
-    override = ops_binding("_run_rebrew_child", run_rebrew_child)
+    override = ops_binding("run_rebrew_child", run_rebrew_child)
     if override is not run_rebrew_child:
         return typing.cast(
             "dict[str, Any]",
@@ -1198,7 +1198,7 @@ def communicate(
     either way.  *relay* forwards the child's progress at each check and once
     the child is done.
     """
-    override = ops_binding("_communicate", communicate)
+    override = ops_binding("communicate", communicate)
     if override is not communicate:
         return typing.cast("tuple[str, str]", override(process, timeout, cancellation, relay))
     deadline = ops_binding("time", time).monotonic() + timeout
@@ -1274,7 +1274,7 @@ def analyse(config: WorkerConfig, req: AnalyseRequest) -> dict[str, Any]:
         project.mkdir(parents=True, exist_ok=True)
         if inside_dir(workspace, relative, "analysis project") != project:
             raise invalid_request("analysis project must not traverse symlinks")
-        intake_fn = ops_binding("_run_intake", run_intake)
+        intake_fn = ops_binding("run_intake", run_intake)
         target_id = target_name(req.name)
         intake = (
             run_intake(binary, project, target_id)
@@ -1345,7 +1345,7 @@ def capture_fresh_analysis(
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="analysis-capture-", dir=scratch) as temp:
         root = Path(temp).resolve()
-        intake_fn = ops_binding("_run_intake", run_intake)
+        intake_fn = ops_binding("run_intake", run_intake)
         if intake_fn is run_intake:
             run_intake(binary, root, target)
         else:
@@ -1355,7 +1355,7 @@ def capture_fresh_analysis(
                 raise capture_failed("fresh analysis capture contains a symlink")
         check_cancelled()
         try:
-            metadata = ops_binding("_fresh_sqlite_metadata", fresh_sqlite_metadata)(
+            metadata = ops_binding("fresh_sqlite_metadata", fresh_sqlite_metadata)(
                 root, target, scratch
             )
         except OpsError:
@@ -1887,7 +1887,7 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
         try:
             dropped = scope_metadata_to_module(cfg, module)
             check_cancelled()
-            metadata = ops_binding("_fresh_sqlite_metadata", fresh_sqlite_metadata)(
+            metadata = ops_binding("fresh_sqlite_metadata", fresh_sqlite_metadata)(
                 root, target, scratch
             )
         except OpsError:

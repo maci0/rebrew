@@ -356,39 +356,6 @@ _SLOW_REQUEST_MS = 500.0
 #: (``float_info.max / 1e6 * 1e6`` itself rounds up to inf.)
 _MAX_LATENCY_MS = 1e302
 
-
-def _latency_ms_from_ns(ns: float) -> float:
-    """Integer-ns latency sum as float ms, saturating past float range.
-
-    ``huge_int / 1_000_000`` raises ``OverflowError`` (a corrupt or
-    test-built total past float max): the snapshot reads the largest
-    finite ms instead of crashing the health probe. A negative sum is
-    corrupt the same way (samples are clamped non-negative before they
-    accumulate): it reads as 0.0 instead of a negative total/mean.
-    """
-    if isinstance(ns, bool):
-        return 0.0
-    if isinstance(ns, float) and not math.isfinite(ns):
-        return sys.float_info.max if ns > 0 else 0.0
-    try:
-        if ns <= 0:
-            return 0.0
-        return ns / 1_000_000
-    except OverflowError:
-        return sys.float_info.max if ns > 0 else 0.0
-
-
-def _finite_latency_ms(value: Any) -> float:
-    """A legacy already-ms total as finite float ms (``+inf`` saturates)."""
-    if isinstance(value, float):
-        if value == float("inf"):
-            return sys.float_info.max
-        return value if math.isfinite(value) and value > 0 else 0.0
-    if isinstance(value, int) and not isinstance(value, bool):
-        return _latency_ms_from_ns(value * 1_000_000)
-    return 0.0
-
-
 #: Latency histogram upper bounds in ms for the request metric, mirroring
 #: the ops server: without buckets an operator gets only mean and maximum,
 #: so a p95 degradation hidden behind one outlier is invisible.
@@ -2461,7 +2428,7 @@ class _Handler(BaseHTTPRequestHandler):
                 },
             )
             entry["requests"] += 1
-            entry["latency_ns_total"] = entry.get("latency_ns_total", 0) + elapsed_ns
+            entry["latency_ns_total"] += elapsed_ns
             entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
             if elapsed_ms >= _SLOW_REQUEST_MS:
                 entry["slow_requests"] += 1
@@ -2554,7 +2521,21 @@ def served_totals() -> dict[str, Any]:
     separates a route degraded on every request from one outlier.
     """
     with _Handler._stats_lock:
-        latency_ms_total = _latency_ms_from_ns(_Handler._latency_ns_total)
+        latency_ms_total = telemetry.latency_ms_from_ns(_Handler._latency_ns_total)
+        per_route = {}
+        for route, entry in sorted(_Handler._per_route.items()):
+            latency_ms = telemetry.latency_ms_from_ns(entry["latency_ns_total"])
+            per_route[route] = {
+                "requests": int(entry["requests"]),
+                "server_errors": int(entry["server_errors"]),
+                "client_errors": int(entry["client_errors"]),
+                "latency_ms_total": round(latency_ms, 1),
+                "latency_ms_max": round(entry["latency_ms_max"], 1),
+                "latency_ms_avg": round(latency_ms / entry["requests"], 1)
+                if entry["requests"]
+                else 0.0,
+                "slow_requests": int(entry["slow_requests"]),
+            }
         totals = {
             "requests": _Handler._requests,
             "server_errors": _Handler._server_errors,
@@ -2569,35 +2550,7 @@ def served_totals() -> dict[str, Any]:
                 round(latency_ms_total / _Handler._requests, 1) if _Handler._requests else 0.0
             ),
             "latency_buckets": list(_Handler._latency_ms_buckets),
-            "per_route": {
-                route: {
-                    "requests": int(entry["requests"]),
-                    "server_errors": int(entry["server_errors"]),
-                    "client_errors": int(entry["client_errors"]),
-                    "latency_ms_total": round(
-                        _latency_ms_from_ns(entry["latency_ns_total"])
-                        if "latency_ns_total" in entry
-                        else _finite_latency_ms(entry.get("latency_ms_total", 0.0)),
-                        1,
-                    ),
-                    "latency_ms_max": round(entry["latency_ms_max"], 1),
-                    "latency_ms_avg": (
-                        round(
-                            (
-                                _latency_ms_from_ns(entry["latency_ns_total"])
-                                if "latency_ns_total" in entry
-                                else _finite_latency_ms(entry.get("latency_ms_total", 0.0))
-                            )
-                            / entry["requests"],
-                            1,
-                        )
-                        if entry["requests"]
-                        else 0.0
-                    ),
-                    "slow_requests": int(entry["slow_requests"]),
-                }
-                for route, entry in sorted(_Handler._per_route.items())
-            },
+            "per_route": per_route,
         }
     totals["active_connections"] = active_connections()
     _stats = telemetry.export_stats()

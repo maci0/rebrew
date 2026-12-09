@@ -605,19 +605,12 @@ def _normalize_cflags(cflags: str) -> str:
 #: Fields that differ between two otherwise identical runs.
 _VOLATILE_RECORD_FIELDS = frozenset({"ts", "solved_at"})
 
-#: How far back the repeat check reads.  Sized to hold a full-project batch
-#: replay (a record is a few hundred bytes); a repeat that falls outside it is
-#: appended, which is safe: the only cost of a miss is the duplicate the drop
-#: was meant to avoid.
+#: Tail window sized for a full-project batch replay. Older records are
+#: scanned only after a miss.
 _TAIL_READ_BYTES = 1024 * 1024
 
-#: Bounded check for *any* record. The 1 MiB tail window above is sized for a
-#: batch replay; a record older than that window (or pruned away) would
-#: otherwise append a second copy on replay, and ``load_solutions`` derives
-#: the newest win per ``(target, symbol)`` from the log. Wins are never
-#: pruned, so a whole-file scan that stops at the first match closes that
-#: gap; losses are retained (20k) so the scan stays bounded.
-_WIN_SCAN_CHUNK_BYTES = 64 * 1024
+#: Read older records in chunks to avoid loading the whole log at once.
+_RUN_SCAN_CHUNK_BYTES = 64 * 1024
 
 #: How far before the window the tail read reaches to cover the record the
 #: window opens inside.  A record is a few hundred bytes; this is the slack
@@ -629,91 +622,6 @@ _TAIL_ALIGN_BYTES = 64 * 1024
 #: never shrinks the log below what that window already read.
 _LOSS_RECORD_RETENTION = 20_000
 _PRUNE_MIN_BYTES = 4 * _TAIL_READ_BYTES
-
-
-def _tail_records(path: Path) -> list[dict[str, Any]]:
-    """Well-formed records in the tail window of *path*, oldest first.
-
-    A torn or malformed line is skipped rather than aborting the scan: one
-    unreadable line must not turn every later append into a duplicate.
-    """
-    try:
-        with path.open("rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            size = fh.tell()
-            start = max(0, size - _TAIL_READ_BYTES)
-            aligned = max(0, start - _TAIL_ALIGN_BYTES)
-            fh.seek(aligned)
-            tail = fh.read().decode("utf-8", errors="replace")
-    except OSError as exc:
-        if path.exists():
-            log.warning("cannot read GA run log %s for tail scan: %s", path, exc)
-        return []
-    lines = tail.splitlines()
-    if aligned:
-        lines = lines[1:]
-    records: list[dict[str, Any]] = []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            record = msgspec.json.decode(line)
-        except ValueError:
-            continue
-        if isinstance(record, dict):
-            records.append(record)
-    return records
-
-
-def _recent_run_keys(path: Path) -> set[str]:
-    """Run keys in the tail window of *path*.
-
-    The duplicate check only needs keys, not records: reading the whole
-    tail and re-serializing every record on every append was O(tail) JSON
-    work per GA run, paid again for every record in a batch replay.
-    """
-    return {_run_key(r) for r in _tail_records(path)}
-
-
-def _win_present(path: Path, key: str) -> bool:
-    """True when a record with run key *key* is anywhere in *path*.
-
-    Streams the log in chunks (keeping the last partial line across a
-    chunk), so the check stays bounded on an unbounded log and stops at
-    the first match. Every record is scanned this way: a replay past the
-    tail window is the case the tail check misses, and losses are capped
-    at ``_LOSS_RECORD_RETENTION`` so the scan is bounded. A torn or
-    malformed line is skipped, never fatal.
-    """
-    try:
-        with path.open("rb") as fh:
-            pending = b""
-            while chunk := fh.read(_WIN_SCAN_CHUNK_BYTES):
-                lines = (pending + chunk).splitlines(keepends=True)
-                pending = lines.pop() if lines and not lines[-1].endswith(b"\n") else b""
-                for raw in lines:
-                    stripped = raw.decode("utf-8", errors="replace").strip()
-                    if not stripped:
-                        continue
-                    try:
-                        record = msgspec.json.decode(stripped)
-                    except ValueError:
-                        continue
-                    if isinstance(record, dict) and _run_key(record) == key:
-                        return True
-            if pending.strip():
-                try:
-                    record = msgspec.json.decode(pending.decode("utf-8", errors="replace").strip())
-                except ValueError:
-                    record = None
-                if isinstance(record, dict) and _run_key(record) == key:
-                    return True
-    except OSError as exc:
-        if path.exists():
-            log.warning("cannot read GA run log %s while checking for a prior win: %s", path, exc)
-        return False
-    return False
 
 
 def _run_key(record: dict[str, Any]) -> str:
@@ -798,7 +706,7 @@ def _record_present(path: Path, key: str, target: str, symbol: str, matched: boo
             remaining = start
             pending = b""
             while remaining > 0:
-                chunk = fh.read(min(_WIN_SCAN_CHUNK_BYTES, remaining))
+                chunk = fh.read(min(_RUN_SCAN_CHUNK_BYTES, remaining))
                 if not chunk:
                     break
                 remaining -= len(chunk)

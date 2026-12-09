@@ -337,19 +337,19 @@ class TestBinsyncExportComments:
 
 
 class TestBinsyncExportGlobals:
-    def test_global_vars_toml_written(
+    def test_direct_global_declaration_exports_without_fallback_scan(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from rebrew.data.scan import scan_globals
 
         scans = 0
 
-        def scan_once(*args: Any, **kwargs: Any) -> Any:
+        def count_scans(*args: Any, **kwargs: Any) -> Any:
             nonlocal scans
             scans += 1
             return scan_globals(*args, **kwargs)
 
-        monkeypatch.setattr("rebrew.data.scan.scan_globals", scan_once)
+        monkeypatch.setattr("rebrew.data.scan.scan_globals", count_scans)
         _make_project(
             tmp_path,
             {
@@ -374,15 +374,12 @@ class TestBinsyncExportGlobals:
         assert globals_list[0].name == "g_szBuffer"
         assert globals_list[0].type == "char[64]"
         assert globals_list[0].size == 64
-        assert scans == 1
+        assert scans == 0
 
     def test_data_marker_above_include_not_misparsed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A `// DATA:` marker placed above `#include <windows.h>` (synthetic
-        link-stub VAs like notepad's 0xDEADBEEF) must not fabricate
-        name='<windows.h>' / type='#include' in global_vars.toml — it falls
-        back to the g_<hex> name instead."""
+        """Warn and use the synthetic name for a data row with no declaration."""
         _make_project(
             tmp_path,
             {

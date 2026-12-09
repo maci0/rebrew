@@ -492,8 +492,6 @@ def resolve_global_types(
     if not global_entries:
         return va_to_type
 
-    # Build a name→type index from scan_globals lazily only if a global misses
-    # direct declaration parsing.
     name_to_type: dict[str, str] | None = None
     _cache: dict[Path, Any] = cache if cache is not None else {}
     for e in global_entries:
@@ -505,27 +503,26 @@ def resolve_global_types(
         if found_type:
             va_to_type[va] = found_type
             continue
-        # Supplementary: if the declaration lookup failed, try name-indexed map
-        gname = getattr(e, "symbol", "") or getattr(e, "name", "")
-        if gname:
-            if name_to_type is None:
-                name_to_type = {}
-                try:
-                    from rebrew.data.scan import scan_globals as _scan_globals
+        # Scan once on a declaration miss, including diagnostics for unnamed rows.
+        if name_to_type is None:
+            name_to_type = {}
+            try:
+                from rebrew.data.scan import scan_globals
 
-                    scan = _scan_globals(cfg.reversed_dir, cfg=cfg)
-                    for ge in scan.globals.values():
-                        if ge.type_str and not ge.conflict and ge.name and ge.name != "unknown":
-                            name_to_type[ge.name] = ge.type_str
-                except Exception:
-                    log.warning(
-                        "scan_globals unavailable for type resolution in %s; "
-                        "data types fall back to declaration parsing only",
-                        cfg.reversed_dir,
-                        exc_info=True,
-                    )
-            if gname in name_to_type:
-                va_to_type[va] = name_to_type[gname]
+                scan = scan_globals(cfg.reversed_dir, cfg=cfg)
+                for ge in scan.globals.values():
+                    if ge.type_str and not ge.conflict and ge.name and ge.name != "unknown":
+                        name_to_type[ge.name] = ge.type_str
+            except Exception:
+                log.warning(
+                    "scan_globals unavailable for type resolution in %s; "
+                    "data types fall back to declaration parsing only",
+                    cfg.reversed_dir,
+                    exc_info=True,
+                )
+        gname = getattr(e, "symbol", "") or getattr(e, "name", "")
+        if gname in name_to_type:
+            va_to_type[va] = name_to_type[gname]
 
     return va_to_type
 

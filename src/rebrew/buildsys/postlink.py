@@ -270,10 +270,6 @@ def _pe_import_signature(pe: Any) -> list[tuple[str, list[str]]]:
     return sig
 
 
-def _built_import_signature(raw: bytes) -> list[tuple[str, list[str]]]:
-    return _pe_import_signature(_pe(raw))
-
-
 def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> FixerReport:
     """Converge the built import layer onto the reference's.
 

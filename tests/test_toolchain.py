@@ -273,7 +273,7 @@ class TestRegistry:
 
         from rebrew.compiler.toolchain_data import TOOLCHAINS_MANIFEST_SHA256, TOOLCHAINS_RELEASE
         from rebrew.compiler.toolchain_paths import toolchains_repo
-        from rebrew.toolchain_cli import _SMOKE_GOLDEN
+        from rebrew.toolchain_cli.smoke import SMOKE_GOLDEN
 
         manifest = toolchains_repo() / "sources.json"
         if not manifest.exists():
@@ -285,7 +285,7 @@ class TestRegistry:
             spec = TOOLCHAINS[name]
             assert spec.image == "rebrew/" + entry["host_dir"].replace("/", ":", 1), name
             assert spec.image_entrypoint == "/usr/local/bin/" + entry["recipe"]["entrypoint"], name
-            assert name in _SMOKE_GOLDEN, name
+            assert name in SMOKE_GOLDEN, name
 
     def test_every_image_spec_publishes_entrypoint(self) -> None:
         """Every image-backed spec names its image's ENTRYPOINT wrapper in
@@ -1299,8 +1299,8 @@ class TestCli:
             asked.append(args)
             return "c" * 40
 
-        monkeypatch.setattr("rebrew.toolchain_cli._download_pinned_url", download)
-        monkeypatch.setattr("rebrew.toolchain_cli._live_commit_sha", live)
+        monkeypatch.setattr("rebrew.toolchain_cli.vendor.download_pinned_url", download)
+        monkeypatch.setattr("rebrew.toolchain_cli.updates.live_commit_sha", live)
         result = CliRunner().invoke(umbrella, ["toolchain", "update", "msvc-6.0", "--json"])
         assert result.exit_code == 0, result.output
         # The pin names a commit, so the new one is the default branch head's archive.
@@ -1956,7 +1956,7 @@ class TestToolchainSources:
             downloads.append(url)
             dest.write_bytes(payload)
 
-        monkeypatch.setattr("rebrew.toolchain_cli._download_pinned_url", download)
+        monkeypatch.setattr("rebrew.toolchain_cli.vendor.download_pinned_url", download)
         result = CliRunner().invoke(umbrella, ["toolchain", "check-updates", "--json"])
         # Drift is an actionable finding: exit 1 after the report, so a shell
         # caller gates on the exit code without parsing the JSON.
@@ -2290,25 +2290,25 @@ class TestProfileFamily:
 
 
 class TestSmokeGoldenCoverage:
-    """`_SMOKE_GOLDEN` is hand-maintained per toolchain, so it must cover
+    """`SMOKE_GOLDEN` is hand-maintained per toolchain, so it must cover
     exactly the packaged image-backed set — a new registry toolchain without a
     golden would be silently ungated by `toolchain smoke`."""
 
     def test_covers_every_packaged_image_backed_toolchain(self) -> None:
         from rebrew.compiler.toolchain_data import BUILTIN_TOOLCHAINS
-        from rebrew.toolchain_cli import _SMOKE_GOLDEN
+        from rebrew.toolchain_cli.smoke import SMOKE_GOLDEN
 
         packaged = {n for n, s in BUILTIN_TOOLCHAINS.items() if s.image is not None}
-        assert set(_SMOKE_GOLDEN) == packaged, (
+        assert set(SMOKE_GOLDEN) == packaged, (
             "smoke golden table drifted from the packaged registry: no golden for "
-            f"{sorted(packaged - set(_SMOKE_GOLDEN))}, stale golden for "
-            f"{sorted(set(_SMOKE_GOLDEN) - packaged)}"
+            f"{sorted(packaged - set(SMOKE_GOLDEN))}, stale golden for "
+            f"{sorted(set(SMOKE_GOLDEN) - packaged)}"
         )
 
 
 class TestSmokePrintGoldens:
     """`toolchain smoke --print-goldens` recomputes the masked hashes
-    without comparing (the regeneration path for _SMOKE_GOLDEN after a
+    without comparing (the regeneration path for SMOKE_GOLDEN after a
     toolchain source change)."""
 
     @pytest.mark.parametrize(
@@ -2331,7 +2331,7 @@ class TestSmokePrintGoldens:
 
         from rebrew.app.main import app as umbrella
         from rebrew.compiler.toolchain import get_toolchain
-        from rebrew.toolchain_cli import _SMOKE_GOLDEN
+        from rebrew.toolchain_cli.smoke import SMOKE_GOLDEN
 
         name = "overlay-msvc-6.0-sp5"
         spec = replace(
@@ -2340,16 +2340,16 @@ class TestSmokePrintGoldens:
         monkeypatch.setattr("rebrew.compiler.toolchain.get_toolchain", lambda tool: spec)
         calls = []
         obj = b"OBJ" + b"\x01\x02\x03\x04" + b"TAIL"
-        before = dict(_SMOKE_GOLDEN)
+        before = dict(SMOKE_GOLDEN)
 
-        def compile_image(image, prefix, workdir, flags, *, kvm=False):
+        def compile_image(image, prefix, workdir, flags, *, kvm=False, runner=""):
             assert not kvm
             calls.append((image, flags))
             assert (workdir / "t.c").read_text() == "int add(int a, int b) { return a + b; }\n"
             (workdir / "t.obj").write_bytes(obj)
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-        monkeypatch.setattr("rebrew.toolchain_cli._run_smoke_container", compile_image)
+        monkeypatch.setattr("rebrew.toolchain_cli.smoke.run_smoke_container", compile_image)
         args = ["toolchain", "smoke", name, "--json"]
         if fixture:
             args.extend(["--fixture", fixture])
@@ -2387,7 +2387,7 @@ class TestSmokePrintGoldens:
                     )
                 }
             }, payload
-        assert before == _SMOKE_GOLDEN
+        assert before == SMOKE_GOLDEN
 
     @pytest.mark.parametrize("missing_runner", [False, True])
     def test_failed_compile_cannot_pass_with_a_matching_object(
@@ -2399,7 +2399,7 @@ class TestSmokePrintGoldens:
 
         from rebrew.app.main import app as umbrella
 
-        def compile_image(image, prefix, workdir, flags, *, kvm=False):
+        def compile_image(image, prefix, workdir, flags, *, kvm=False, runner=""):
             assert not kvm
             (workdir / "t.obj").write_bytes(b"incomplete object")
             if missing_runner:
@@ -2409,8 +2409,8 @@ class TestSmokePrintGoldens:
         def unexpected_hash(*args):
             pytest.fail("failed compile output must not be compared or accepted")
 
-        monkeypatch.setattr("rebrew.toolchain_cli._run_smoke_container", compile_image)
-        monkeypatch.setattr("rebrew.toolchain_cli._masked_obj_sha256", unexpected_hash)
+        monkeypatch.setattr("rebrew.toolchain_cli.smoke.run_smoke_container", compile_image)
+        monkeypatch.setattr("rebrew.toolchain_cli.smoke.masked_obj_sha256", unexpected_hash)
         result = CliRunner().invoke(umbrella, ["toolchain", "smoke", "msvc-6.0", "--json"])
         assert result.exit_code == 2, result.output
         payload = cli_payload(result)
@@ -2419,21 +2419,21 @@ class TestSmokePrintGoldens:
         assert message in payload["results"]["msvc-6.0"]
 
     def test_turbo_c_timestamp_mask_preserves_omf_header(self, tmp_path: Path) -> None:
-        from rebrew.toolchain_cli import _SMOKE_GOLDEN, _masked_obj_sha256
+        from rebrew.toolchain_cli.smoke import SMOKE_GOLDEN, masked_obj_sha256
 
         # A real E9 COMENT record: timestamp at 47:51, checksum at 57.
         obj = bytearray(bytes(range(80)))
         path = tmp_path / "t.OBJ"
         path.write_bytes(obj)
-        mask = _SMOKE_GOLDEN["borland-2.0"][4]
-        expected = _masked_obj_sha256(path, mask)
+        mask = SMOKE_GOLDEN["borland-2.0"][4]
+        expected = masked_obj_sha256(path, mask)
         obj[47:51] = b"date"
         obj[57] ^= 1
         path.write_bytes(obj)
-        assert _masked_obj_sha256(path, mask) == expected
+        assert masked_obj_sha256(path, mask) == expected
         obj[44] ^= 1
         path.write_bytes(obj)
-        assert _masked_obj_sha256(path, mask) != expected
+        assert masked_obj_sha256(path, mask) != expected
 
     def test_print_goldens_emits_masked_hash(self, tmp_path: Path, monkeypatch, capsys) -> None:
         import hashlib
@@ -2454,7 +2454,7 @@ class TestSmokePrintGoldens:
             (Path(v.split(":")[0]) / "t.obj").write_bytes(obj)
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
-        monkeypatch.setattr("rebrew.toolchain_cli.run_process_group", _fake_run)
+        monkeypatch.setattr("rebrew.toolchain_cli.smoke.run_process_group", _fake_run)
         result = CliRunner().invoke(
             umbrella, ["toolchain", "smoke", "msvc-6.0", "--print-goldens", "--json"]
         )
@@ -2480,7 +2480,7 @@ class TestSmokePrintGoldens:
             names.append(cmd[cmd.index("--name") + 1])
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
 
-        monkeypatch.setattr("rebrew.toolchain_cli.run_process_group", _fake_run)
+        monkeypatch.setattr("rebrew.toolchain_cli.smoke.run_process_group", _fake_run)
         monkeypatch.setattr("rebrew.utils.kill_process_group", lambda proc: killed.append("group"))
         result = CliRunner().invoke(umbrella, ["toolchain", "smoke", "msvc-6.0", "--json"])
         payload = cli_payload(result)
@@ -2505,7 +2505,7 @@ class TestSmokePrintGoldens:
             (Path(v.split(":")[0]) / "t.obj").write_bytes(b"OBJ" + b"\xff" * 4 + b"TAIL")
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
-        monkeypatch.setattr("rebrew.toolchain_cli.run_process_group", _fake_run)
+        monkeypatch.setattr("rebrew.toolchain_cli.smoke.run_process_group", _fake_run)
         result = CliRunner().invoke(umbrella, ["toolchain", "smoke", "msvc-6.0", "--json"])
         assert result.exit_code == 1, result.output
         payload = cli_payload(result)
@@ -2523,7 +2523,7 @@ class TestSmokePrintGoldens:
         def _fake_run(cmd, **kwargs):
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
 
-        monkeypatch.setattr("rebrew.toolchain_cli.run_process_group", _fake_run)
+        monkeypatch.setattr("rebrew.toolchain_cli.smoke.run_process_group", _fake_run)
         result = CliRunner().invoke(umbrella, ["toolchain", "smoke", "msvc-6.0", "--json"])
         assert result.exit_code == 2, result.output
 
@@ -2554,7 +2554,7 @@ class TestVendorFlatten:
     so the vendored host tree matches every other toolchain."""
 
     def test_unwraps_the_single_top_level_dir(self, tmp_path: Path) -> None:
-        from rebrew.toolchain_cli import _flatten_wrapper_dir
+        from rebrew.toolchain_cli.vendor import flatten_wrapper_dir
 
         payload = tmp_path / "payload"
         (payload / "mingw32" / "bin").mkdir(parents=True)
@@ -2562,13 +2562,13 @@ class TestVendorFlatten:
         dest = tmp_path / "dest"
         dest.mkdir()
 
-        _flatten_wrapper_dir(payload, dest)
+        flatten_wrapper_dir(payload, dest)
 
         assert (dest / "bin" / "gcc.exe").read_bytes() == b"MZ"
         assert not (dest / "mingw32").exists()
 
     def test_flat_payload_moves_its_children(self, tmp_path: Path) -> None:
-        from rebrew.toolchain_cli import _flatten_wrapper_dir
+        from rebrew.toolchain_cli.vendor import flatten_wrapper_dir
 
         payload = tmp_path / "payload"
         (payload / "bin").mkdir(parents=True)
@@ -2577,7 +2577,7 @@ class TestVendorFlatten:
         dest = tmp_path / "dest"
         dest.mkdir()
 
-        _flatten_wrapper_dir(payload, dest)
+        flatten_wrapper_dir(payload, dest)
 
         # Contents, not just entries: an emptied dir would pass an is_dir check.
         assert (dest / "bin" / "gcc.exe").read_bytes() == b"MZ"
@@ -2590,7 +2590,7 @@ class TestVendorFlatten:
         import errno
         import os
 
-        from rebrew.toolchain_cli import _flatten_wrapper_dir
+        from rebrew.toolchain_cli.vendor import flatten_wrapper_dir
 
         payload = tmp_path / "payload"
         (payload / "TC" / "BIN").mkdir(parents=True)
@@ -2603,7 +2603,7 @@ class TestVendorFlatten:
 
         monkeypatch.setattr(os, "rename", _exdev)
 
-        _flatten_wrapper_dir(payload, dest)
+        flatten_wrapper_dir(payload, dest)
 
         assert (dest / "BIN" / "TCC.EXE").read_bytes() == b"MZ"
         assert not (payload / "TC" / "BIN").exists()
@@ -2612,7 +2612,7 @@ class TestVendorFlatten:
         """Move order follows the sorted names, not the payload's readdir order."""
         import shutil
 
-        from rebrew.toolchain_cli import _flatten_wrapper_dir
+        from rebrew.toolchain_cli.vendor import flatten_wrapper_dir
 
         payload = tmp_path / "payload"
         payload.mkdir()
@@ -2629,14 +2629,14 @@ class TestVendorFlatten:
             return real_move(src, dst)
 
         monkeypatch.setattr(shutil, "move", _record)
-        _flatten_wrapper_dir(payload, dest)
+        flatten_wrapper_dir(payload, dest)
 
         assert moved == sorted(names)
         assert {p.name for p in dest.iterdir()} == set(names)
 
     def test_refuses_symlink_members(self, tmp_path: Path) -> None:
         from rebrew.compiler.toolchain import ToolchainError
-        from rebrew.toolchain_cli import _flatten_wrapper_dir
+        from rebrew.toolchain_cli.vendor import flatten_wrapper_dir
 
         payload = tmp_path / "payload"
         payload.mkdir()
@@ -2646,7 +2646,7 @@ class TestVendorFlatten:
         dest.mkdir()
 
         with pytest.raises(ToolchainError, match="unsafe path"):
-            _flatten_wrapper_dir(payload, dest)
+            flatten_wrapper_dir(payload, dest)
 
 
 class TestSafeArchiveExtract:
@@ -2657,7 +2657,7 @@ class TestSafeArchiveExtract:
         import tarfile
 
         from rebrew.compiler.toolchain import ToolchainError
-        from rebrew.toolchain_cli import _safe_extract_tar
+        from rebrew.toolchain_cli.vendor import safe_extract_tar
 
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w") as tf:
@@ -2670,7 +2670,7 @@ class TestSafeArchiveExtract:
         dest = tmp_path / "out"
         dest.mkdir()
         with pytest.raises((ToolchainError, tarfile.OutsideDestinationError)):
-            _safe_extract_tar(archive, dest)
+            safe_extract_tar(archive, dest)
         assert not (tmp_path / "evil.txt").exists()
 
     @pytest.mark.parametrize("strip_components", [0, 1])
@@ -2680,7 +2680,7 @@ class TestSafeArchiveExtract:
         import io
         import tarfile
 
-        from rebrew.toolchain_cli import _safe_extract_tar
+        from rebrew.toolchain_cli.vendor import safe_extract_tar
 
         archive = tmp_path / "hardlinks.tar"
         with tarfile.open(archive, "w") as tf:
@@ -2692,7 +2692,7 @@ class TestSafeArchiveExtract:
             link.linkname = info.name
             tf.addfile(link)
         dest = tmp_path / "out"
-        _safe_extract_tar(archive, dest, strip_components=strip_components)
+        safe_extract_tar(archive, dest, strip_components=strip_components)
         output = dest if strip_components else dest / "package"
         assert (output / "bin/compiler").read_bytes() == b"mz"
         assert (output / "bin/compiler-alias").read_bytes() == b"mz"
@@ -2705,7 +2705,7 @@ class TestSafeArchiveExtract:
         import tarfile
 
         from rebrew.compiler.toolchain import ToolchainError
-        from rebrew.toolchain_cli import _safe_extract_tar
+        from rebrew.toolchain_cli.vendor import safe_extract_tar
 
         archive = tmp_path / "bad-link.tar"
         with tarfile.open(archive, "w") as tf:
@@ -2715,7 +2715,7 @@ class TestSafeArchiveExtract:
             tf.addfile(link)
         dest = tmp_path / "out"
         with pytest.raises(ToolchainError, match="unsafe tar hard link"):
-            _safe_extract_tar(archive, dest, strip_components=1)
+            safe_extract_tar(archive, dest, strip_components=1)
         assert not (dest / "link").exists()
         assert not (tmp_path / "outside").exists()
 
@@ -2723,7 +2723,7 @@ class TestSafeArchiveExtract:
         import io
         import tarfile
 
-        from rebrew.toolchain_cli import _safe_extract_tar
+        from rebrew.toolchain_cli.vendor import safe_extract_tar
 
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w") as tf:
@@ -2734,7 +2734,7 @@ class TestSafeArchiveExtract:
         archive = tmp_path / "ok.tar"
         archive.write_bytes(buf.getvalue())
         dest = tmp_path / "out"
-        _safe_extract_tar(archive, dest)
+        safe_extract_tar(archive, dest)
         assert (dest / "Bin" / "CL.EXE").read_bytes() == b"mz"
 
     @pytest.mark.parametrize(
@@ -2847,7 +2847,7 @@ class TestTrustedToolchainDownload:
         import httpx
 
         from rebrew.compiler.toolchain import ToolchainError
-        from rebrew.toolchain_cli import _download_pinned_url
+        from rebrew.toolchain_cli.vendor import download_pinned_url
 
         def _stream(method: str, url: str, **kwargs: object) -> _DownloadResponse:
             assert method == "GET"
@@ -2860,7 +2860,7 @@ class TestTrustedToolchainDownload:
         monkeypatch.setattr(httpx, "stream", _stream)
         dest = tmp_path / "out.bin"
         with pytest.raises(ToolchainError, match="trusted https"):
-            _download_pinned_url(
+            download_pinned_url(
                 "https://github.com/niXman/mingw-builds-binaries/releases/download/x/y.7z",
                 dest,
             )
@@ -2875,14 +2875,14 @@ class TestTrustedToolchainDownload:
         import httpx
 
         from rebrew.compiler.toolchain import ToolchainError
-        from rebrew.toolchain_cli import _download_pinned_url
+        from rebrew.toolchain_cli.vendor import download_pinned_url
 
         response = _DownloadResponse(b"partial", error=httpx.ReadError("connection reset"))
         monkeypatch.setattr(httpx, "stream", lambda *a, **kw: response)
         monkeypatch.setattr("rebrew.toolchain_cli.time.sleep", lambda _s: None)
         dest = tmp_path / "out.bin"
         with pytest.raises(ToolchainError, match="toolchain download failed"):
-            _download_pinned_url("https://github.com/o/r/releases/download/v1/m.7z", dest)
+            download_pinned_url("https://github.com/o/r/releases/download/v1/m.7z", dest)
         assert not dest.exists()
 
     def test_transient_transport_failure_is_retried(
@@ -2890,7 +2890,7 @@ class TestTrustedToolchainDownload:
     ) -> None:
         import httpx
 
-        from rebrew.toolchain_cli import _download_pinned_url
+        from rebrew.toolchain_cli.vendor import download_pinned_url
 
         calls = 0
 
@@ -2904,7 +2904,7 @@ class TestTrustedToolchainDownload:
         monkeypatch.setattr(httpx, "stream", _stream)
         monkeypatch.setattr("rebrew.toolchain_cli.time.sleep", lambda _s: None)
         dest = tmp_path / "out.bin"
-        _download_pinned_url("https://github.com/o/r/releases/download/v1/m.7z", dest)
+        download_pinned_url("https://github.com/o/r/releases/download/v1/m.7z", dest)
         assert calls == 2
         assert dest.read_bytes() == b"payload"
 
@@ -2914,8 +2914,7 @@ class TestTrustedToolchainDownload:
         """A flaky fetch records its backoff without waiting on the wall clock."""
         import httpx
 
-        from rebrew.toolchain_cli import _download_pinned_url
-        from rebrew.toolchain_cli.vendor import HTTP_RETRY_BACKOFF_S
+        from rebrew.toolchain_cli.vendor import HTTP_RETRY_BACKOFF_S, download_pinned_url
 
         calls = 0
 
@@ -2930,7 +2929,7 @@ class TestTrustedToolchainDownload:
         naps: list[float] = []
         monkeypatch.setattr("rebrew.toolchain_cli.time.sleep", naps.append)
         dest = tmp_path / "out.bin"
-        _download_pinned_url("https://github.com/o/r/releases/download/v1/m.7z", dest)
+        download_pinned_url("https://github.com/o/r/releases/download/v1/m.7z", dest)
         assert naps == [HTTP_RETRY_BACKOFF_S]
 
 
@@ -2946,7 +2945,7 @@ def _streamed(get: Callable[..., Any]) -> Callable[..., Any]:
 
 
 class TestLiveCommitShaRetry:
-    """`check-updates` calls `_live_commit_sha` once per codeload source, and
+    """`check-updates` calls `live_commit_sha` once per codeload source, and
     the nightly drift gate fails the job on a `check failed` row. A single
     502 or reset connection must not read as a pin that moved."""
 
@@ -2977,7 +2976,7 @@ class TestLiveCommitShaRetry:
     def test_retryable_status_is_retried(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import httpx
 
-        from rebrew.toolchain_cli import _live_commit_sha
+        from rebrew.toolchain_cli.updates import live_commit_sha
 
         calls = 0
 
@@ -2990,13 +2989,13 @@ class TestLiveCommitShaRetry:
 
         monkeypatch.setattr(httpx, "stream", _streamed(_get))
         monkeypatch.setattr("rebrew.toolchain_cli.time.sleep", lambda _s: None)
-        assert _live_commit_sha("o", "r", "master") == "a" * 40
+        assert live_commit_sha("o", "r", "master") == "a" * 40
         assert calls == 2
 
     def test_transport_failure_is_retried(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import httpx
 
-        from rebrew.toolchain_cli import _live_commit_sha
+        from rebrew.toolchain_cli.updates import live_commit_sha
 
         calls = 0
 
@@ -3009,14 +3008,14 @@ class TestLiveCommitShaRetry:
 
         monkeypatch.setattr(httpx, "stream", _streamed(_get))
         monkeypatch.setattr("rebrew.toolchain_cli.time.sleep", lambda _s: None)
-        assert _live_commit_sha("o", "r", "master") == "b" * 40
+        assert live_commit_sha("o", "r", "master") == "b" * 40
         assert calls == 3
 
     def test_missing_repo_is_not_retried(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A 404 is an answer, not a blip: retrying only delays the report."""
         import httpx
 
-        from rebrew.toolchain_cli import _live_commit_sha
+        from rebrew.toolchain_cli.updates import live_commit_sha
 
         calls = 0
 
@@ -3028,14 +3027,14 @@ class TestLiveCommitShaRetry:
         monkeypatch.setattr(httpx, "stream", _streamed(_get))
         monkeypatch.setattr("rebrew.toolchain_cli.time.sleep", lambda _s: None)
         with pytest.raises(httpx.HTTPStatusError):
-            _live_commit_sha("o", "r", "master")
+            live_commit_sha("o", "r", "master")
         assert calls == 1
 
     def test_budget_is_spent_then_reported(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Every attempt failing still raises, so the row reads `check failed`."""
         import httpx
 
-        from rebrew.toolchain_cli import _live_commit_sha
+        from rebrew.toolchain_cli.updates import live_commit_sha
         from rebrew.toolchain_cli.vendor import HTTP_ATTEMPTS
 
         calls = 0
@@ -3048,7 +3047,7 @@ class TestLiveCommitShaRetry:
         monkeypatch.setattr(httpx, "stream", _streamed(_get))
         monkeypatch.setattr("rebrew.toolchain_cli.time.sleep", lambda _s: None)
         with pytest.raises(httpx.ReadTimeout):
-            _live_commit_sha("o", "r", "master")
+            live_commit_sha("o", "r", "master")
         assert calls == HTTP_ATTEMPTS
 
 
@@ -3084,14 +3083,14 @@ class TestLiveCommitShaReply:
     def test_a_reply_that_is_not_a_sha_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import httpx
 
-        from rebrew.toolchain_cli import _live_commit_sha
+        from rebrew.toolchain_cli.updates import live_commit_sha
 
         def _proxy_page(url: str, **_kw: object) -> httpx.Response:
             return httpx.Response(200, text="<html>", request=httpx.Request("GET", url))
 
         monkeypatch.setattr(httpx, "stream", _streamed(_proxy_page))
         with pytest.raises(ToolchainError, match="not a commit sha"):
-            _live_commit_sha("o", "r", "master")
+            live_commit_sha("o", "r", "master")
 
     def test_an_oversized_reply_stops_being_read_at_the_cap(
         self, monkeypatch: pytest.MonkeyPatch
@@ -3101,8 +3100,7 @@ class TestLiveCommitShaReply:
         finite so a broken cap fails the test instead of hanging it."""
         import httpx
 
-        from rebrew.toolchain_cli import _live_commit_sha
-        from rebrew.toolchain_cli.updates import MAX_LIVE_SHA_BYTES
+        from rebrew.toolchain_cli.updates import MAX_LIVE_SHA_BYTES, live_commit_sha
 
         chunk = 64 * 1024
         pulled = 0
@@ -3119,7 +3117,7 @@ class TestLiveCommitShaReply:
 
         monkeypatch.setattr(httpx, "stream", _streamed(_github))
         with pytest.raises(ToolchainError, match="exceeds"):
-            _live_commit_sha("o", "r", "master")
+            live_commit_sha("o", "r", "master")
         assert pulled == MAX_LIVE_SHA_BYTES // chunk + 1
 
 
@@ -3129,29 +3127,29 @@ class TestVendorRetryAfterPartialFailure:
     ``already has files``."""
 
     def test_empty_source_is_incomplete(self, tmp_path: Path) -> None:
-        from rebrew.toolchain_cli import _vendor_tree_complete
+        from rebrew.toolchain_cli.vendor import vendor_tree_complete
 
         host = tmp_path / "msvc" / "6.0-win32"
         (host / "source").mkdir(parents=True)
-        assert _vendor_tree_complete(host, "msvc-6.0") is False
+        assert vendor_tree_complete(host, "msvc-6.0") is False
 
     def test_partial_source_without_binary_is_incomplete(self, tmp_path: Path) -> None:
-        from rebrew.toolchain_cli import _vendor_tree_complete
+        from rebrew.toolchain_cli.vendor import vendor_tree_complete
 
         host = tmp_path / "msvc" / "6.0-win32"
         junk = host / "source" / "VC98" / "Include"
         junk.mkdir(parents=True)
         (junk / "stdio.h").write_text("/* partial */\n", encoding="utf-8")
-        assert _vendor_tree_complete(host, "msvc-6.0") is False
+        assert vendor_tree_complete(host, "msvc-6.0") is False
 
     def test_source_with_cl_is_complete(self, tmp_path: Path) -> None:
-        from rebrew.toolchain_cli import _vendor_tree_complete
+        from rebrew.toolchain_cli.vendor import vendor_tree_complete
 
         host = tmp_path / "msvc" / "6.0-win32"
         bin_dir = host / "source" / "VC98" / "Bin"
         bin_dir.mkdir(parents=True)
         (bin_dir / "CL.EXE").write_bytes(b"MZ")
-        assert _vendor_tree_complete(host, "msvc-6.0") is True
+        assert vendor_tree_complete(host, "msvc-6.0") is True
 
     def test_vendor_retries_after_empty_source(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -3182,7 +3180,7 @@ class TestVendorRetryAfterPartialFailure:
         def download(url: str, dest: Path, **_k: object) -> None:
             dest.write_bytes(archive)
 
-        monkeypatch.setattr("rebrew.toolchain_cli._download_pinned_url", download)
+        monkeypatch.setattr("rebrew.toolchain_cli.vendor.download_pinned_url", download)
         src = ToolchainSource(
             url="https://example.invalid/fake.tar",
             sha256=hashlib.sha256(archive).hexdigest(),
@@ -3225,6 +3223,7 @@ class TestVendorRetryAfterPartialFailure:
         import rebrew.toolchain_cli as tc_mod
         from rebrew.compiler.toolchain import get_toolchain
         from rebrew.compiler.toolchain_spec import ToolchainSource
+        from rebrew.toolchain_cli.vendor import safe_extract_tar
 
         host = tmp_path / "fake" / "1.0-win32"
         (host / "source").mkdir(parents=True)
@@ -3238,18 +3237,17 @@ class TestVendorRetryAfterPartialFailure:
 
         extracting = threading.Event()
         release = threading.Event()
-        real_extract = tc_mod._safe_extract_tar
 
         def slow_extract(archive_path: Path, dest: Path, **_k: object) -> None:
             extracting.set()
             assert release.wait(timeout=30)
-            real_extract(archive_path, dest)
+            safe_extract_tar(archive_path, dest)
 
         monkeypatch.setattr(
-            "rebrew.toolchain_cli._download_pinned_url",
+            "rebrew.toolchain_cli.vendor.download_pinned_url",
             lambda url, dest, **_k: Path(dest).write_bytes(archive),
         )
-        monkeypatch.setattr("rebrew.toolchain_cli._safe_extract_tar", slow_extract)
+        monkeypatch.setattr("rebrew.toolchain_cli.vendor.safe_extract_tar", slow_extract)
         src = ToolchainSource(
             url="https://example.invalid/fake.tar",
             sha256=hashlib.sha256(archive).hexdigest(),
@@ -3426,7 +3424,7 @@ class TestDockerBuildProcessGroup:
     leaves the daemon-side build holding a build slot."""
 
     def test_build_uses_run_process_group(self, tmp_path: Path, monkeypatch) -> None:
-        import rebrew.toolchain_cli as cli
+        from rebrew.toolchain_cli import smoke
 
         calls: list[dict[str, Any]] = []
 
@@ -3434,10 +3432,10 @@ class TestDockerBuildProcessGroup:
             calls.append({"argv": argv, "kwargs": kwargs})
             return _FakeProc(0, "log line", "err line")
 
-        monkeypatch.setattr(cli, "run_process_group", _run)
-        monkeypatch.setattr(cli, "container_runtime", lambda: "docker")
+        monkeypatch.setattr(smoke, "run_process_group", _run)
+        monkeypatch.setattr(smoke, "container_runtime", lambda: "docker")
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "1767225600")
-        rc, log = cli._docker_build("rebrew/msvc-6.0:6.0", tmp_path, stream=False)
+        rc, log = smoke.docker_build("rebrew/msvc-6.0:6.0", tmp_path, stream=False)
         assert rc == 0
         assert log == "log lineerr line"
         assert calls[0]["argv"] == [
@@ -3460,7 +3458,7 @@ class TestDockerBuildProcessGroup:
     def test_streaming_build_passes_no_timeout_kwarg_conflict(
         self, tmp_path: Path, monkeypatch
     ) -> None:
-        import rebrew.toolchain_cli as cli
+        from rebrew.toolchain_cli import smoke
 
         calls: list[dict[str, Any]] = []
 
@@ -3468,10 +3466,10 @@ class TestDockerBuildProcessGroup:
             calls.append({"argv": argv, "kwargs": kwargs})
             return _FakeProc(1, "", "")
 
-        monkeypatch.setattr(cli, "run_process_group", _run)
-        monkeypatch.setattr(cli, "container_runtime", lambda: "docker")
+        monkeypatch.setattr(smoke, "run_process_group", _run)
+        monkeypatch.setattr(smoke, "container_runtime", lambda: "docker")
         monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
-        rc, log = cli._docker_build("rebrew/base:latest", tmp_path, stream=True)
+        rc, log = smoke.docker_build("rebrew/base:latest", tmp_path, stream=True)
         assert (rc, log) == (1, "")
         assert "capture_output" not in calls[0]["kwargs"]
         # No caller epoch: pin 0 instead of stamping the build wall clock.
@@ -3513,7 +3511,7 @@ class TestGeneratedBaseDependency:
             calls.append((tag, path))
             return 0, ""
 
-        monkeypatch.setattr(cli, "_docker_build", build)
+        monkeypatch.setattr("rebrew.toolchain_cli.smoke.docker_build", build)
         cli.build_cmd("clock", json_output=True)
         assert calls == [(f"rebrew/{item}:1.0", tmp_path / item) for item in chain] + [
             (spec.image, directory)
@@ -3536,8 +3534,8 @@ class TestBuildPullPolicy:
         from typer.testing import CliRunner
 
         import rebrew.compiler.toolchain as tc
-        import rebrew.toolchain_cli as cli
         from rebrew.app.main import app as umbrella
+        from rebrew.toolchain_cli import smoke
 
         spec = ToolchainSpec(name="clock", image="rebrew/msvc:clock-win32")
         directory = tmp_path / "msvc/clock-win32"
@@ -3559,7 +3557,7 @@ class TestBuildPullPolicy:
         monkeypatch.setattr(tc, "require_toolchains_repo", lambda: tmp_path)
         monkeypatch.setattr(tc, "swap_toolchain_image", lambda image, build: build())
         monkeypatch.setattr(tc, "image_present", image_present)
-        monkeypatch.setattr(cli, "run_process_group", run)
+        monkeypatch.setattr(smoke, "run_process_group", run)
         result = CliRunner().invoke(umbrella, ["toolchain", "build", "clock", "--json"])
         return result, argvs, inspected
 
@@ -3625,11 +3623,11 @@ class TestSmokeObjectTarget:
 
         from rebrew.app.main import app as umbrella
 
-        def compile_image(image, prefix, workdir, flags, *, kvm=False):
+        def compile_image(image, prefix, workdir, flags, *, kvm=False, runner=""):
             (workdir / out).write_bytes(obj)
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-        monkeypatch.setattr("rebrew.toolchain_cli._run_smoke_container", compile_image)
+        monkeypatch.setattr("rebrew.toolchain_cli.smoke.run_smoke_container", compile_image)
         return CliRunner().invoke(umbrella, ["toolchain", "smoke", name, "--json"])
 
     def test_an_itanium_object_under_an_x86_profile_fails(

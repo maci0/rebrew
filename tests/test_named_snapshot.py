@@ -86,7 +86,7 @@ def toml_sample(
     Skipping the SQLite import reproduces the TOML capture an earlier worker recorded.
     """
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("rebrew.ops._fresh_sqlite_metadata", lambda *_args: {})
+        patch.setattr("rebrew.ops.fresh_sqlite_metadata", lambda *_args: {})
         return _sample(tmp_path_factory.mktemp("named-snapshot-toml"), intake, legacy=True)
 
 
@@ -101,7 +101,7 @@ def _sample(
     filestore, workspace = _worker_dirs(directory)
     config = WorkerConfig(filestore.resolve(), workspace.resolve())
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(rebrew.ops, "_run_intake", _copied_intake(*intake))
+        patch.setattr(rebrew.ops, "run_intake", _copied_intake(*intake))
         if legacy:
             request = rebrew.ops.parse_request(rebrew.ops.AnalyseRequest, _analyse_request())
             result = rebrew.ops.analyse(config, request)

@@ -129,37 +129,6 @@ from rebrew.utils import SOURCE_CHECKOUT, fold_ident, run_process_group
 
 logger = logging.getLogger(__name__)
 
-# Read by this module, or by name through ``resolve_pkg_hook`` and the
-# detection-table refresh in ``tables`` (``_DETECTION_TABLES``, ``_PLUGIN_DETECTORS``).
-_DELPHI_MARKERS = DELPHI_MARKERS
-_MSVC_MARKERS = MSVC_MARKERS
-_BORLAND_SECTIONS = BORLAND_SECTIONS
-_WATCOM_MARKERS = WATCOM_MARKERS
-_BORLANDC_MARKERS = BORLANDC_MARKERS
-_SYMANTEC_MARKERS = SYMANTEC_MARKERS
-_ZORTECH_MARKERS = ZORTECH_MARKERS
-_ICC_MARKERS = ICC_MARKERS
-_BORLANDC_IMPORTS = BORLANDC_IMPORTS
-_PLUGIN_DETECTORS = PLUGIN_DETECTORS
-_DETECTION_TABLES = DETECTION_TABLES
-_CONFIDENCE_RANK = CONFIDENCE_RANK
-_find_diec = find_diec
-_diec_env = diec_env
-_run_diec = run_diec
-_linker_era_hint = linker_era_hint
-_diec_version_hint = diec_version_hint
-_scan_strings = scan_strings
-_gcc_era_hint = gcc_era_hint
-_count_const_hoists = count_const_hoists
-_mz_codegen_scan = mz_codegen_scan
-_O2_WRAPPERS = O2_WRAPPERS
-_O1_WRAPPERS = O1_WRAPPERS
-_PROBE_SYMBOLS = PROBE_SYMBOLS
-_pattern_vas = pattern_vas
-_count_codegen_signals = count_codegen_signals
-_msvc_version_hint = msvc_version_hint
-_is_16bit_target = is_16bit_target
-
 
 def __getattr__(name: str) -> Any:
     """Lazily import LIEF on first external attribute use (148ms native load).
@@ -278,9 +247,7 @@ def _detect_toolchain_core(
             # always beats a coarser DIE/PDB era hint ("MSVC 6.0").
             if pe_info.msvc_version:
                 info.version_hint = pe_info.version_hint
-            if _CONFIDENCE_RANK.get(pe_info.confidence, 0) > _CONFIDENCE_RANK.get(
-                info.confidence, 0
-            ):
+            if CONFIDENCE_RANK.get(pe_info.confidence, 0) > CONFIDENCE_RANK.get(info.confidence, 0):
                 info.confidence = pe_info.confidence
 
     # --- Backend 3: structural heuristics (always available) ---
@@ -295,8 +262,8 @@ def _detect_toolchain_core(
     # String signals run FIRST — they decide the family for formats
     # load_binary cannot parse (e.g. 16-bit NE Delphi), where the
     # section/import/codegen signals below are unavailable.
-    strings = _scan_strings(raw)
-    delphi_hits = [s for s in strings if s in _DELPHI_MARKERS]
+    strings = scan_strings(raw)
+    delphi_hits = [s for s in strings if s in DELPHI_MARKERS]
     if not delphi_hits:
         # The capped string list can miss markers beyond the first 256
         # strings (16-bit NE files carry long header/name tables first).
@@ -304,17 +271,17 @@ def _detect_toolchain_core(
         if b"Borland Delphi" in raw:
             delphi_hits = ["Borland Delphi"]
         else:
-            delphi_hits = [m for m in _DELPHI_MARKERS if m.encode() in raw][:3]
+            delphi_hits = [m for m in DELPHI_MARKERS if m.encode() in raw][:3]
     # One joined haystack for every marker family: each marker was
     # any-marker-in-each-string, i.e. markers x strings substring scans.
     joined_strings = "\x00".join(strings)
     has_ms_chkstk_ms = "___chkstk_ms" in joined_strings
-    msvc_hits = [m for m in _MSVC_MARKERS if m in joined_strings]
-    watcom_hits = [m for m in _WATCOM_MARKERS if m in joined_strings]
-    borlandc_hits = [m for m in _BORLANDC_MARKERS if m in joined_strings]
-    symantec_hits = [m for m in _SYMANTEC_MARKERS if m in joined_strings]
-    zortech_hits = [m for m in _ZORTECH_MARKERS if m in joined_strings]
-    icc_hits = [m for m in _ICC_MARKERS if m in joined_strings]
+    msvc_hits = [m for m in MSVC_MARKERS if m in joined_strings]
+    watcom_hits = [m for m in WATCOM_MARKERS if m in joined_strings]
+    borlandc_hits = [m for m in BORLANDC_MARKERS if m in joined_strings]
+    symantec_hits = [m for m in SYMANTEC_MARKERS if m in joined_strings]
+    zortech_hits = [m for m in ZORTECH_MARKERS if m in joined_strings]
+    icc_hits = [m for m in ICC_MARKERS if m in joined_strings]
     if delphi_hits:
         info.add(f"Delphi RTL strings: {', '.join(delphi_hits[:3])}")
     if msvc_hits:
@@ -336,7 +303,7 @@ def _detect_toolchain_core(
     # __chkstk (MSVC 32-bit), ___chkstk_ms (MinGW), __aNchkstk (16-bit
     # MSVC), __CHK (Watcom), __security_check_cookie (VC 8.0+ /GS).
     probe_hits: list[str] = []
-    for sym in _PROBE_SYMBOLS:
+    for sym in PROBE_SYMBOLS:
         if sym in joined_strings:
             # "___chkstk_ms" also contains "__chkstk" — prefer the longer,
             # more specific name when both match.
@@ -344,7 +311,7 @@ def _detect_toolchain_core(
                 continue
             probe_hits.append(sym)
     for sym in probe_hits:
-        info.add(f"{_PROBE_SYMBOLS[sym][1]}")
+        info.add(f"{PROBE_SYMBOLS[sym][1]}")
 
     # --- packer detection: LZEXE-compressed DOS executables ---
     # A packed MZ reveals nothing about the compiler (the visible code is
@@ -507,7 +474,7 @@ def _detect_toolchain_core(
 
         # 16-bit codegen scan: confirms the family from the entry code
         # (evidence only — the string evidence above stays the decider).
-        mz_cg = _mz_codegen_scan(getattr(binfo, "data", b""))
+        mz_cg = mz_codegen_scan(getattr(binfo, "data", b""))
         if mz_cg.get("leave", 0) >= 3:
             info.add(f"{mz_cg['leave']} leave epilogues in entry code (MSVC 1.5x style)")
         if mz_cg.get("loop", 0) >= 2:
@@ -546,12 +513,12 @@ def _detect_toolchain_core(
 
     # --- section-level signals ---
     has_buildid = any(n.lower() == ".buildid" for n in sections)
-    borland_sections = bool(sections & _BORLAND_SECTIONS)
+    borland_sections = bool(sections & BORLAND_SECTIONS)
     watcom_sections = "_TEXT" in sections
     if has_buildid:
         info.add(".buildid section present (GNU ld signature)")
     if borland_sections:
-        info.add(f"Borland-style sections: {sorted(sections & _BORLAND_SECTIONS)}")
+        info.add(f"Borland-style sections: {sorted(sections & BORLAND_SECTIONS)}")
     if watcom_sections:
         info.add("_TEXT section present (Watcom-style layout)")
 
@@ -573,7 +540,7 @@ def _detect_toolchain_core(
         info.add("no imports (standalone build)")
     elif imports <= {"kernel32.dll"}:
         info.add(f"minimal imports: {sorted(imports)}")
-    borlandc_imports = imports & _BORLANDC_IMPORTS
+    borlandc_imports = imports & BORLANDC_IMPORTS
     if borlandc_imports:
         info.add(f"Borland C/C++ runtime imports: {sorted(borlandc_imports)}")
 
@@ -622,12 +589,12 @@ def _detect_toolchain_core(
         # the /O they were built with and must not decide the program's level.
         text_base = binfo.text_va if binfo.text_size else 0
         excluded = exclude_ranges or []
-        info.o2_wrapper_sites = _pattern_vas(text_bytes, text_base, _O2_WRAPPERS, excluded)
-        info.o1_wrapper_sites = _pattern_vas(text_bytes, text_base, _O1_WRAPPERS, excluded)
+        info.o2_wrapper_sites = pattern_vas(text_bytes, text_base, O2_WRAPPERS, excluded)
+        info.o1_wrapper_sites = pattern_vas(text_bytes, text_base, O1_WRAPPERS, excluded)
         o2_wrappers = len(info.o2_wrapper_sites)
         o1_wrappers = len(info.o1_wrapper_sites)
-        const_hoists = _count_const_hoists(text_bytes)
-        signals = _count_codegen_signals(
+        const_hoists = count_const_hoists(text_bytes)
+        signals = count_codegen_signals(
             text_bytes, binfo.text_va if binfo.text_size else 0, exclude_ranges
         )
     except Exception:
@@ -725,7 +692,7 @@ def _detect_toolchain_core(
     if info.family != "unknown":
         # higher backends won; keep their decision but append era hints
         if info.family == "mingw" and not info.version_hint:
-            info.version_hint = _gcc_era_hint(modern_mov_calls, old_push_calls)
+            info.version_hint = gcc_era_hint(modern_mov_calls, old_push_calls)
         return info
 
     if delphi_hits and borland_sections:
@@ -783,11 +750,11 @@ def _detect_toolchain_core(
     elif has_buildid and gnu_nops:
         info.family = "mingw"
         info.confidence = "high"
-        info.version_hint = _gcc_era_hint(modern_mov_calls, old_push_calls)
+        info.version_hint = gcc_era_hint(modern_mov_calls, old_push_calls)
     elif has_buildid:
         info.family = "mingw"
         info.confidence = "medium"
-        info.version_hint = _gcc_era_hint(modern_mov_calls, old_push_calls)
+        info.version_hint = gcc_era_hint(modern_mov_calls, old_push_calls)
     elif msvc_hits and not gnu_nops:
         info.family = "msvc"
         info.confidence = "high"
@@ -809,7 +776,7 @@ def _detect_toolchain_core(
         # section (stripped/renamed) — still MinGW codegen.
         info.family = "mingw"
         info.confidence = "medium"
-        info.version_hint = _gcc_era_hint(modern_mov_calls, old_push_calls)
+        info.version_hint = gcc_era_hint(modern_mov_calls, old_push_calls)
     elif signals.rep_string_ops and signals.fp_prologues:
         # rep movs/stos inlining + frame-pointer prologues with no CRT
         # strings or imports to lean on — MSVC-style codegen.
@@ -980,7 +947,7 @@ def suggest_profile(info: ToolchainInfo, binary: Path | None = None) -> str | No
     )
     if not compatible:
         return None
-    is16 = _is_16bit_target(info, binary)
+    is16 = is_16bit_target(info, binary)
     # Version-exact: the metadata pinned the compiler build — prefer a
     # profile carrying that build over the generic family default.  The
     # suggestion must agree with the target bitness (a 32-bit suggestion on

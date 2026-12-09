@@ -31,8 +31,6 @@ lazy from rebrew.config import (
 lazy from rebrew.metadata.pascal import pascal_syntax
 lazy from rebrew.utils import split_source_lines
 
-_COMMENT_MASK = bytes(byte if byte in (10, 13) else 32 for byte in range(256))
-
 _VA_RE = re.compile(r"0x[0-9a-fA-F]+")
 
 

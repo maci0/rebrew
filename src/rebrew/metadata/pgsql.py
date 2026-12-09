@@ -68,7 +68,6 @@ _DDL = f"""CREATE TABLE IF NOT EXISTS {_TABLE} (
 #: project's rows.  ``text_pattern_ops`` indexes byte order regardless of
 #: collation, which is what the prefix and range predicates need.
 _INDEX_NAME = "rebrew_metadata_documents_path_prefix"
-_INDEX_QUALIFIED = f"public.{_INDEX_NAME}"
 _INDEX = f"CREATE INDEX IF NOT EXISTS {_INDEX_NAME} ON {_TABLE} (project, path text_pattern_ops)"
 #: Partial index for the root-level listing (``documents()`` at the project
 #: root, non-recursive): ``position('/' in path) = 0`` is not a range on
@@ -76,7 +75,6 @@ _INDEX = f"CREATE INDEX IF NOT EXISTS {_INDEX_NAME} ON {_TABLE} (project, path t
 #: ``metadata_documents_path_root``).  ``_ensure_prefix_index`` verifies
 #: and rebuilds it alongside the prefix index.
 _ROOT_INDEX_NAME = "rebrew_metadata_documents_path_root"
-_ROOT_INDEX_QUALIFIED = f"public.{_ROOT_INDEX_NAME}"
 _ROOT_INDEX = (
     f"CREATE INDEX IF NOT EXISTS {_ROOT_INDEX_NAME} ON {_TABLE} (project, path text_pattern_ops) "
     "WHERE position('/' IN path) = 0"

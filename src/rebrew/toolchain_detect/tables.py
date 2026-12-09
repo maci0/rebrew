@@ -493,7 +493,7 @@ def detection_tables() -> DetectionTables:
     with _DETECTION_REFRESH_LOCK:
         pkg = sys.modules.get(__package__ or "")
         tables = (
-            getattr(pkg, "_DETECTION_TABLES", DETECTION_TABLES)
+            getattr(pkg, "DETECTION_TABLES", DETECTION_TABLES)
             if pkg is not None
             else DETECTION_TABLES
         )
@@ -549,8 +549,8 @@ def refresh_detection_tables() -> dict[str, int]:
             pkg.__dict__["PROFILE_COMPAT_ALL"] = compat
             pkg.__dict__["RICH_BUILD_PROFILES_ALL"] = rich
             pkg.__dict__["LINKER_ERA_PROFILES_ALL"] = eras
-            pkg.__dict__["_PLUGIN_DETECTORS"] = detectors
-            pkg.__dict__["_DETECTION_TABLES"] = new_tables
+            pkg.__dict__["PLUGIN_DETECTORS"] = detectors
+            pkg.__dict__["DETECTION_TABLES"] = new_tables
     return {
         "binary_detectors": len(detectors),
         "toolchain_detectors": len(compat),

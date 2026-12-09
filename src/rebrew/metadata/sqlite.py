@@ -1549,16 +1549,6 @@ def backup_receipt_age(root: Path) -> tuple[float, str] | None:
 #: 0600 mode from ``rebrew.decompme.record_upload``: a 0444 backup exposes tokens and blocks the
 #: next in-place update.
 _GA_RUNS_REL = Path(".rebrew") / "ga_runs.jsonl"
-#: Operator-chosen ``--collect-pairs`` corpora under ``.rebrew/``: append-only
-#: source/binary training pairs, fsynced per record because recollecting them
-#: costs the compile-and-compare run. A path outside ``.rebrew/`` (or outside
-#: the tree) is not discoverable here and rides nowhere; doctor cannot name
-#: it because it lives only in a CLI argument, so the backup docs say to keep
-#: the corpus at ``.rebrew/<name>.jsonl``. Discovery matches the suffix
-#: case-insensitively (``.JSONL`` rides too): the validators already fold
-#: case, so a case-sensitive glob would silently drop a corpus the rest
-#: of the backup path accepts.
-_COLLECT_PAIRS_GLOB = "*.jsonl"
 _SYNC_DIR_REL = Path(".rebrew") / "sync"
 _UPLOADS_REL = Path(".rebrew") / "decompme-uploads.json"
 _VERIFY_CACHE_REL = Path(".rebrew") / "verify_cache.toml"

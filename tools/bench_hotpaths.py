@@ -607,25 +607,6 @@ def _child_cpu_ns() -> int:
     return round((children.ru_utime + children.ru_stime) * 1e9)
 
 
-def _cpu_total_ns() -> int:
-    """Process CPU plus reaped-child CPU, in ns (totals, not windows).
-
-    ``time.process_time_ns`` omits child processes: work handed to a
-    subprocess or compiler driver reads near zero on the primary clock
-    while its wall time stays, so moving work off-process read as a
-    speedup. ``RUSAGE_CHILDREN`` charges children this process has
-    waited for (``subprocess.run`` does), summed beside the self count
-    for a whole-run total only. Without ``resource`` the self count
-    alone is returned and ``CLOCK`` labels it self-only, so no reader
-    credits it with child work it never counted;
-    ``_child_cpu_counted()`` warns once and reports carry that label
-    so a fallback run never stands in for a counted one. Timed
-    windows use :func:`_self_cpu_ns`/:func:`_child_cpu_ns` deltas kept
-    separate (see :func:`measure`).
-    """
-    return _self_cpu_ns() + _child_cpu_ns()
-
-
 def _cpu_wall_paired(cpu_samples: Any, wall_samples: Any) -> bool:
     """True when every paired sample pair is physical: 0 < cpu <= wall (+jitter).
 

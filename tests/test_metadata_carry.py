@@ -29,7 +29,7 @@ REGISTRY = "rebrew-functions.toml"
 CONFIG = "rebrew-project.toml"
 
 
-#: ``ops._run_intake``'s signature.
+#: ``ops.run_intake``'s signature.
 Intake = Callable[[Path, Path, str], dict[str, Any]]
 
 
@@ -41,10 +41,10 @@ def real_intake(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Intake]:
     re-intake of an unchanged published project does. :func:`_reanalysed` runs
     the real one into its published project, once per session.
     """
-    real = ops._run_intake
+    real = ops.run_intake
     with pytest.MonkeyPatch.context() as patch:
         install_in_process_rebrew(patch)
-        patch.setattr(ops, "_run_intake", _copied_intake(*_session_intake(tmp_path_factory)))
+        patch.setattr(ops, "run_intake", _copied_intake(*_session_intake(tmp_path_factory)))
         yield real
 
 
@@ -134,7 +134,7 @@ def _applied_files(reply: dict[str, Any]) -> dict[str, bytes]:
 def _v1_target_with_applied_name(config: WorkerConfig) -> dict[str, bytes]:
     """The tree of a target published from a version 1 capture, after a rename was applied."""
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(ops, "_fresh_sqlite_metadata", lambda *_args: None)
+        patch.setattr(ops, "fresh_sqlite_metadata", lambda *_args: None)
         # Build an old capture for the migration test outside the current wire contract.
         request = ops.parse_request(ops.AnalyseRequest, _analyse_request())
         capture = ops.analyse(config, request)["analysis_capture"]
@@ -196,13 +196,13 @@ def _reanalysed(tmp_path_factory: pytest.TempPathFactory, real: Intake) -> Reana
     def build(root: Path) -> dict[str, Any]:
         published, tree = _published(tmp_path_factory)
         config, _ = _worker_copy((published, tree), root)
-        copied = ops._run_intake
+        copied = ops.run_intake
 
         def reintake(binary: Path, project: Path, target: str) -> dict[str, Any]:
             return (real if any(project.iterdir()) else copied)(binary, project, target)
 
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(ops, "_run_intake", reintake)
+            patch.setattr(ops, "run_intake", reintake)
             capture = _analyse(config)["analysis_capture"]
         return {"tree": tree, "capture": capture}
 
@@ -241,7 +241,7 @@ def _with_fresh_data(note: str) -> Any:
     """An intake that also records one data row, so a re-analysis brings a changed data document."""
     from rebrew.metadata.data import set_data_field
 
-    intake = ops._run_intake
+    intake = ops.run_intake
 
     def seed(binary: Path, root: Path, target: str) -> Any:
         result = intake(binary, root, target)
@@ -423,7 +423,7 @@ def test_carry_moves_a_toml_target_with_applied_names_to_sqlite(
 
     # Re-analysis returns a SQLite capture, which the TOML tree cannot read.
     with monkeypatch.context() as patch:
-        patch.setattr(ops, "_run_intake", _with_fresh_data("fresh"))
+        patch.setattr(ops, "run_intake", _with_fresh_data("fresh"))
         reanalysed = _analyse(config)
     capture = reanalysed["analysis_capture"]
     assert capture["version"] == 3
@@ -479,7 +479,7 @@ def test_carry_keeps_an_attested_store_on_a_new_capture(
 
     # A later re-analysis brings a changed data document; the attested store keeps the applied rows.
     with monkeypatch.context() as patch:
-        patch.setattr(ops, "_run_intake", _with_fresh_data("later"))
+        patch.setattr(ops, "run_intake", _with_fresh_data("later"))
         reanalysed = _analyse(config)
     capture = reanalysed["analysis_capture"]
     status, reply = _carry(config, sqlite_tree, capture, DATABASE_FILENAME)
@@ -506,7 +506,7 @@ def _with_fresh_rows() -> Any:
     the published applied function."""
     from rebrew.metadata.functions import record_function_rows
 
-    intake = ops._run_intake
+    intake = ops.run_intake
 
     def seed(binary: Path, root: Path, target: str) -> Any:
         result = intake(binary, root, target)
@@ -555,7 +555,7 @@ def test_carry_merges_the_function_registry_per_record(
     else:
         before = tree[REGISTRY]
     with monkeypatch.context() as patch:
-        patch.setattr(ops, "_run_intake", _with_fresh_rows())
+        patch.setattr(ops, "run_intake", _with_fresh_rows())
         capture = _analyse(config)["analysis_capture"]
     status, reply = _carry(config, tree, capture, registry)
     assert status == 200, reply

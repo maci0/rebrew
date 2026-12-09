@@ -1396,24 +1396,24 @@ class TestBackendIntegration:
             assert "_rebrew_metadata_dropins" in result.output
 
     def test_lint_diagnostics_read_sqlite_documents(self, tmp_path: Path) -> None:
-        from rebrew.lint import _check_W031_metadata_store, _check_W034_identity_paths
+        from rebrew.lint.metadata_rules import check_W031_metadata_store, check_W034_identity_paths
 
         cfg = _project(tmp_path, "sqlite")
         metadata_store(tmp_path / "rebrew-functions.toml").write(
             {"format": 2, "GAME.0x1000": {"file": "../outside.c", "typo": "bad"}}, "test"
         )
-        assert _check_W031_metadata_store(cfg)
-        assert _check_W034_identity_paths(cfg)
+        assert check_W031_metadata_store(cfg)
+        assert check_W034_identity_paths(cfg)
 
     def test_stray_store_lint_discovers_only_the_active_backend(self, tmp_path: Path) -> None:
-        from rebrew.lint import _check_W036_stray_metadata_store
+        from rebrew.lint.metadata_rules import check_W036_stray_metadata_store
 
         cfg = _project(tmp_path, "sqlite")
         inactive = tmp_path / "old/rebrew-data.toml"
         metadata_store(inactive, backend="toml").write({"format": 2}, "test")
         stray = tmp_path / "other/rebrew-data.toml"
         metadata_store(stray).write({"format": 2}, "test")
-        results = _check_W036_stray_metadata_store(cfg)
+        results = check_W036_stray_metadata_store(cfg)
         assert [result.filepath for result in results] == [stray]
 
 

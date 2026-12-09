@@ -830,29 +830,6 @@ def _is_thunk_bytes(raw: bytes, va: int, md: Any) -> bool:
     return mnem0 == "call" and len(insns) > 1 and insns[1][2] == "jmp"
 
 
-def _is_thunk(cfg: ProjectConfig, va: int) -> bool:
-    """True when the function at *va* is a jump/import/call thunk — a single
-    ``jmp`` (IAT or relative) or ``call X; jmp Y`` stub — rather than real
-    code.  Batch skeleton generation skips these: they have no decompilable
-    body.  32-bit PE only (16-bit NE disassembly needs the 16-bit decoder)."""
-    if getattr(cfg, "arch", "") != "x86_32":
-        return False
-    try:
-        from capstone import CS_ARCH_X86, CS_MODE_32
-
-        from rebrew.binary.analysis import capstone_handle
-        from rebrew.formats.binary_loader import extract_raw_bytes
-
-        raw = extract_raw_bytes(cfg.target_binary, va, 16)
-        if len(raw) < 2:
-            return False
-        md = capstone_handle(CS_ARCH_X86, CS_MODE_32)
-        return _is_thunk_bytes(raw, va, md)
-    except Exception:  # best-effort filter
-        logger.debug("thunk probe failed at 0x%08x", va, exc_info=True)
-        return False
-
-
 def list_uncovered(
     ghidra_funcs: list[FunctionEntry],
     existing_vas: dict[int, str],

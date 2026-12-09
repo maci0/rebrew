@@ -51,9 +51,8 @@ class TrustedCoverage:
         resolved_root = self._roots.get(root)
         if resolved_root is None:
             resolved_root = self._roots.setdefault(root, root.resolve())
-        from rebrew.utils import resolved_path
-
-        source = resolved_path(source)
+        # A parent symlink can change while the final file's stat stays the same.
+        source = source.resolve()
         if not source.is_relative_to(resolved_root):
             return None
         name = source.relative_to(resolved_root).as_posix()
@@ -61,8 +60,6 @@ class TrustedCoverage:
 
     def bind(self, cfg: Any, entries: list[Any], funcs: Sequence[Mapping[str, Any]]) -> list[Any]:
         """Return *entries* with trusted statuses/sizes bound, or raise if binding is ambiguous or unbound."""
-        from rebrew.utils import resolved_path
-
         inventory = {int(item["va"]): int(item["size"]) for item in funcs}
         records = self._by_va
         counts = Counter(entry.va for entry in entries if not entry.is_data and entry.va in records)
@@ -100,7 +97,7 @@ class TrustedCoverage:
             rec = records.get(entry.va)
             matched = False
             if rec is not None and not entry.is_data:
-                source = resolved_path(reversed_dir / entry.filepath)
+                source = (reversed_dir / entry.filepath).resolve()
                 matched = (
                     source.is_relative_to(root)
                     and source.relative_to(root).as_posix() == rec.source

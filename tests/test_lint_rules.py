@@ -4,15 +4,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
-from rebrew.lint import (
+from rebrew.lint.metadata_rules import (
     LintResult,
-    _check_E001_kind,
-    _check_E002_va,
-    _check_E013_duplicate_va,
-    _check_E015_kind_consistency,
-    _check_W005_blocker,
-    _check_W015_va_case,
-    _check_W018_cflags,
+    check_E001_kind,
+    check_E002_va,
+    check_E013_duplicate_va,
+    check_E015_kind_consistency,
+    check_W005_blocker,
+    check_W015_va_case,
+    check_W018_cflags,
 )
 lazy from rebrew.config import ProjectConfig
 
@@ -26,42 +26,42 @@ def _result() -> LintResult:
 class TestRuleChecks:
     def test_E001_invalid_marker(self) -> None:
         r = _result()
-        _check_E001_kind(r, "NOTAMARKER")
+        check_E001_kind(r, "NOTAMARKER")
         assert any(e[1] == "E001" for e in r.errors)
 
     def test_E002_valid_va(self) -> None:
         r = _result()
-        va = _check_E002_va(r, "10001000")
+        va = check_E002_va(r, "10001000")
         assert va == 0x10001000
         assert r.errors == []
 
     def test_E002_invalid_va(self) -> None:
         r = _result()
-        va = _check_E002_va(r, "zzz")
+        va = check_E002_va(r, "zzz")
         assert va is None
         assert any(e[1] == "E002" for e in r.errors)
 
     def test_E002_suspicious_va(self) -> None:
         r = _result()
-        _check_E002_va(r, "10")  # below 0x1000
+        check_E002_va(r, "10")  # below 0x1000
         assert any(e[1] == "E002" for e in r.errors)
 
     def test_E013_duplicate_va(self) -> None:
         r = _result()
         seen: dict[int, str] = {}
-        _check_E013_duplicate_va(r, 0x1000, "1000", Path("a.c"), seen)
+        check_E013_duplicate_va(r, 0x1000, "1000", Path("a.c"), seen)
         assert r.errors == []
-        _check_E013_duplicate_va(r, 0x1000, "1000", Path("b.c"), seen)
+        check_E013_duplicate_va(r, 0x1000, "1000", Path("b.c"), seen)
         assert any(e[1] == "E013" for e in r.errors)
 
     def test_W018_missing_cflags_warns(self) -> None:
         r = _result()
-        _check_W018_cflags(r, {}, cast("ProjectConfig", SimpleNamespace(base_cflags="")))
+        check_W018_cflags(r, {}, cast("ProjectConfig", SimpleNamespace(base_cflags="")))
         assert any(w[1] == "W018" for w in r.warnings)
 
     def test_W018_annotation_suppresses(self) -> None:
         r = _result()
-        _check_W018_cflags(
+        check_W018_cflags(
             r, {"CFLAGS": "/O2"}, cast("ProjectConfig", SimpleNamespace(base_cflags=""))
         )
         assert r.warnings == []
@@ -69,19 +69,19 @@ class TestRuleChecks:
     def test_E015_library_target_module_mismatch(self) -> None:
         r = _result()
         cfg = cast("ProjectConfig", SimpleNamespace(library_modules={"MSVCRT"}))
-        _check_E015_kind_consistency(r, "FUNCTION", "MSVCRT", "EXACT", cfg)
+        check_E015_kind_consistency(r, "FUNCTION", "MSVCRT", "EXACT", cfg)
         # A LIBRARY-origin module with a FUNCTION marker is inconsistent.
         assert any(e[1] == "E015" for e in r.errors)
 
     def test_W005_blocker_without_blocker_key(self) -> None:
         r = _result()
-        _check_W005_blocker(r, "STUB", {})
+        check_W005_blocker(r, "STUB", {})
         # W005 fires when STUB/blocked status lacks a BLOCKER annotation.
         assert any(w[1] == "W005" for w in r.warnings)
 
     def test_W015_va_lowercase(self) -> None:
         r = _result()
-        _check_W015_va_case(r, "0x1000Ab")  # mixed-case hex → warn
+        check_W015_va_case(r, "0x1000Ab")  # mixed-case hex → warn
         assert any(w[1] == "W015" for w in r.warnings)
 
 
@@ -93,18 +93,18 @@ class TestE015StubStatus:
 
     def test_function_marker_with_stub_status_ok(self) -> None:
         r = LintResult(filepath=Path("x.c"))
-        _check_E015_kind_consistency(r, "FUNCTION", "SERVER", "STUB", self._cfg())
+        check_E015_kind_consistency(r, "FUNCTION", "SERVER", "STUB", self._cfg())
         assert r.errors == []
 
     def test_stub_marker_with_stub_status_ok(self) -> None:
         r = LintResult(filepath=Path("x.c"))
-        _check_E015_kind_consistency(r, "STUB", "SERVER", "STUB", self._cfg())
+        check_E015_kind_consistency(r, "STUB", "SERVER", "STUB", self._cfg())
         assert r.errors == []
 
     def test_function_marker_with_library_module_fires(self) -> None:
         r = LintResult(filepath=Path("x.c"))
         cfg = cast("ProjectConfig", SimpleNamespace(library_modules={"MSVCRT"}))
-        _check_E015_kind_consistency(r, "FUNCTION", "MSVCRT", "EXACT", cfg)
+        check_E015_kind_consistency(r, "FUNCTION", "MSVCRT", "EXACT", cfg)
         assert any(e[1] == "E015" for e in r.errors)
 
 

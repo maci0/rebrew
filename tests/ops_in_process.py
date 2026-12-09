@@ -1,4 +1,4 @@
-"""Shared in-process ``ops._run_rebrew_child`` helper for fast single-threaded ops tests."""
+"""Shared in-process ``ops.run_rebrew_child`` helper for fast single-threaded ops tests."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import pytest
 def install_in_process_rebrew(
     monkeypatch: pytest.MonkeyPatch, *, zero_retry_sleep: bool = True
 ) -> None:
-    """Route ``ops._run_rebrew_child`` through ``CliRunner`` in the test process.
+    """Route ``ops.run_rebrew_child`` through ``CliRunner`` in the test process.
 
     Preserves the child's environment variables (deadlines, skipped-records file,
     remote-compile ledger, job cap) and refusal/``NOT_RUN`` translation while
@@ -143,4 +143,4 @@ def install_in_process_rebrew(
         report: dict[str, Any] = json.loads(stdout)
         return report
 
-    monkeypatch.setattr(ops, "_run_rebrew_child", _run_in_process)
+    monkeypatch.setattr(ops, "run_rebrew_child", _run_in_process)

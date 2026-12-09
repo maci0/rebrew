@@ -65,11 +65,11 @@ def run_diec(path: Path, diec: Path | None = None) -> list[dict[str, object]] | 
     that is treated as "diec unavailable" (return None), never an exception.
     """
     if diec is None:
-        diec = resolve_pkg_hook(find_diec, _ORIG_FIND_DIEC, "_find_diec", "find_diec")()
+        diec = resolve_pkg_hook(find_diec, _ORIG_FIND_DIEC, "find_diec")()
     if diec is None:
         return None
     runner = resolve_pkg_hook(run_process_group, _ORIG_RUN_PROCESS_GROUP, "run_process_group")
-    env_fn = resolve_pkg_hook(diec_env, _ORIG_DIEC_ENV, "_diec_env", "diec_env")
+    env_fn = resolve_pkg_hook(diec_env, _ORIG_DIEC_ENV, "diec_env")
     try:
         # The resolved path: Detect It Easy 4.0 prints nothing, exit 0, for a path through a
         # symlinked directory.
@@ -172,9 +172,7 @@ def diec_version_hint(dets: list[dict[str, object]]) -> str:
                 return "MinGW GCC" if "MinGW" in name else "GNU C"
     # No compiler record — fall back to the linker version, which still pins
     # the MSVC era.
-    era_hint_fn = resolve_pkg_hook(
-        linker_era_hint, _ORIG_LINKER_ERA_HINT, "_linker_era_hint", "linker_era_hint"
-    )
+    era_hint_fn = resolve_pkg_hook(linker_era_hint, _ORIG_LINKER_ERA_HINT, "linker_era_hint")
     for det in dets:
         values = det.get("values") or []
         if not isinstance(values, list):
@@ -198,13 +196,13 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
     callers can tell "DIE ran but found nothing" apart from "no diec".
     """
     if diec is None:
-        diec = resolve_pkg_hook(find_diec, _ORIG_FIND_DIEC, "_find_diec", "find_diec")()
+        diec = resolve_pkg_hook(find_diec, _ORIG_FIND_DIEC, "find_diec")()
     if diec is None:
         info = ToolchainInfo(detected_by="die")
         info.add(DIE_UNAVAILABLE)
         return info
 
-    run_fn = resolve_pkg_hook(run_diec, _ORIG_RUN_DIEC, "_run_diec", "run_diec")
+    run_fn = resolve_pkg_hook(run_diec, _ORIG_RUN_DIEC, "run_diec")
     dets = run_fn(path, diec)
     if not dets:
         info = ToolchainInfo(detected_by="die")
@@ -246,9 +244,7 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
 
     if info.family != "unknown":
         info.confidence = "high"
-        hint_fn = resolve_pkg_hook(
-            diec_version_hint, _ORIG_DIEC_VERSION_HINT, "_diec_version_hint", "diec_version_hint"
-        )
+        hint_fn = resolve_pkg_hook(diec_version_hint, _ORIG_DIEC_VERSION_HINT, "diec_version_hint")
         info.version_hint = hint_fn(dets)
     else:
         # DIE ran but found no compiler/linker signature (e.g. MinGW GCC

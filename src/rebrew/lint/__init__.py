@@ -35,13 +35,27 @@ from rebrew.lint.metadata_rules import (
     MissingSection as MissingSection,
 )
 from rebrew.lint.metadata_rules import (
-    check_E001_kind,
-    check_E002_va,
-    check_E013_duplicate_va,
-    check_E015_kind_consistency,
-    check_W005_blocker,
-    check_W015_va_case,
-    check_W018_cflags,
+    check_E001_kind as check_E001_kind,
+)
+from rebrew.lint.metadata_rules import (
+    check_E002_va as check_E002_va,
+)
+from rebrew.lint.metadata_rules import (
+    check_E013_duplicate_va as check_E013_duplicate_va,
+)
+from rebrew.lint.metadata_rules import (
+    check_E015_kind_consistency as check_E015_kind_consistency,
+)
+from rebrew.lint.metadata_rules import (
+    check_W005_blocker as check_W005_blocker,
+)
+from rebrew.lint.metadata_rules import (
+    check_W015_va_case as check_W015_va_case,
+)
+from rebrew.lint.metadata_rules import (
+    check_W018_cflags as check_W018_cflags,
+)
+from rebrew.lint.metadata_rules import (
     check_W031_metadata_store,
     check_W031_source_provenance,
     check_W031_type_metadata,
@@ -58,9 +72,13 @@ from rebrew.lint.source_rules import (
     lint_file as lint_file_core,
 )
 from rebrew.lint.source_rules import (
-    retired_leftover,
+    retired_leftover as retired_leftover,
+)
+from rebrew.lint.source_rules import (
     source_headers,
-    strip_c_comments_strings,
+)
+from rebrew.lint.source_rules import (
+    strip_c_comments_strings as strip_c_comments_strings,
 )
 from rebrew.metadata.bindings import SourceBinding as SourceBinding
 lazy from rebrew.config import ProjectConfig, load_config
@@ -78,25 +96,6 @@ lazy from rebrew.source.discovery import fold_suffix, iter_sources, source_exts
 lazy from rebrew.utils import TerminalTable, resolved_path, untrusted_ident
 
 log = logging.getLogger(__name__)
-
-# Local `_`-aliases retained for test compatibility (never imported across modules).
-_check_E001_kind = check_E001_kind  # noqa: N816
-_check_E002_va = check_E002_va  # noqa: N816
-_check_E013_duplicate_va = check_E013_duplicate_va  # noqa: N816
-_check_E015_kind_consistency = check_E015_kind_consistency  # noqa: N816
-_check_W005_blocker = check_W005_blocker  # noqa: N816
-_check_W015_va_case = check_W015_va_case  # noqa: N816
-_check_W018_cflags = check_W018_cflags  # noqa: N816
-_check_W031_metadata_store = check_W031_metadata_store  # noqa: N816
-_check_W031_source_provenance = check_W031_source_provenance  # noqa: N816
-_check_W031_type_metadata = check_W031_type_metadata  # noqa: N816
-_check_W034_identity_paths = check_W034_identity_paths  # noqa: N816
-_check_W035_unknown_modules = check_W035_unknown_modules  # noqa: N816
-_check_W036_stray_metadata_store = check_W036_stray_metadata_store  # noqa: N816
-_check_W038_data_row_overlap = check_W038_data_row_overlap  # noqa: N816
-_retired_leftover = retired_leftover
-_source_headers = source_headers
-_strip_c_comments_strings = strip_c_comments_strings
 
 
 def _check_W033_agent_scaffold(cfg: ProjectConfig) -> list[LintResult]:
@@ -150,8 +149,6 @@ def lint_file(
         pedantic=pedantic,
         section_for_va=section_for_va,
         section_hits=section_hits,
-        strip_line=_strip_c_comments_strings,
-        retired_leftover_fn=_retired_leftover,
     )
 
 
@@ -487,7 +484,7 @@ def main(
             # the header's own line travels with the index.
             va_to_result: dict[tuple[str, int], tuple[LintResult, int]] = {}
             for r in all_results:
-                headers = r.headers if r.headers is not None else _source_headers(r.lines)
+                headers = r.headers if r.headers is not None else source_headers(r.lines)
                 for keys, _flags in headers:
                     m = keys.get("MODULE", "")
                     v = keys.get("VA", "")
@@ -545,15 +542,15 @@ def main(
     if cfg is not None:
         raw_docs: dict[Path, tuple[Any, Exception | None]] = {}
         for artifact_result in (
-            *_check_W031_metadata_store(cfg, raw_docs=raw_docs),
-            *_check_W031_source_provenance(
+            *check_W031_metadata_store(cfg, raw_docs=raw_docs),
+            *check_W031_source_provenance(
                 cfg, preloaded_records=provenance_records, preloaded_error=provenance_error
             ),
-            *_check_W031_type_metadata(cfg),
-            *_check_W036_stray_metadata_store(cfg),
-            *_check_W034_identity_paths(cfg, raw_docs=raw_docs),
-            *_check_W035_unknown_modules(cfg, preloaded_metadata=_preloaded_metadata),
-            *_check_W038_data_row_overlap(cfg, preloaded_data_metadata=_preloaded_data_metadata),
+            *check_W031_type_metadata(cfg),
+            *check_W036_stray_metadata_store(cfg),
+            *check_W034_identity_paths(cfg, raw_docs=raw_docs),
+            *check_W035_unknown_modules(cfg, preloaded_metadata=_preloaded_metadata),
+            *check_W038_data_row_overlap(cfg, preloaded_data_metadata=_preloaded_data_metadata),
             *_check_W033_agent_scaffold(cfg),
         ):
             all_results.append(artifact_result)

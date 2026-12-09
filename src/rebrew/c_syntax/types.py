@@ -541,22 +541,6 @@ def _build_struct_from_fields(
     )
 
 
-def _build_struct(
-    name: str,
-    body: Any,
-    source: bytes,
-    known: dict[str, StructDef],
-    pack: int,
-    *,
-    pointer_width: int = 4,
-) -> StructDef:
-    """Lay out one struct_specifier body under its active packing cap."""
-    raw_fields, raw_complete = _extract_struct_fields(body, source)
-    return _build_struct_from_fields(
-        name, raw_fields, raw_complete, known, pack, pointer_width=pointer_width
-    )
-
-
 def _field_align(
     spelling: str,
     size: int,

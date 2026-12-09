@@ -105,6 +105,8 @@ def utc_from_epoch_ns(ns: int) -> datetime:
 @lru_cache(maxsize=16384)
 def _parse_iso_stamp(raw: str) -> tuple[datetime | None, bool]:
     """Parse stripped ISO 8601 *raw*; return ``(datetime | None, has_tz)``."""
+    if raw.endswith(("Z", "z")):
+        raw = raw[:-1] + "+00:00"
     try:
         stamp = datetime.fromisoformat(raw)
     except ValueError:

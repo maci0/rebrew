@@ -89,7 +89,7 @@ from rebrew.doctor.checks import (
     check_toolchain_backed as check_toolchain_backed,
 )
 from rebrew.doctor.checks import (
-    image_toolchain_check,
+    image_toolchain_check as image_toolchain_check,
 )
 from rebrew.doctor.integrations import (
     check_binsync_state as check_binsync_state,
@@ -194,11 +194,6 @@ def check_opt_level(cfg: ProjectConfig) -> CheckResult:
 
     return base_check_opt_level(cfg, exclude_ranges_fn=external_ranges)
 
-
-# Read by name through ``resolve_pkg_hook`` in ``doctor.checks`` and
-# ``doctor.integrations``; the site counter carries this command's match helpers.
-_image_toolchain_check = image_toolchain_check
-_library_site_counts = library_site_counts
 
 # ---------------------------------------------------------------------------
 # CLI

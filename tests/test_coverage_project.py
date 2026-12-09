@@ -66,6 +66,26 @@ class TestTrustedVerdict:
         assert trusted.verdict(root, root / "src/function.c", 0x402000) is None
         assert resolved.count(root) == 1
 
+    def test_verdict_rechecks_a_retargeted_source_directory(self, tmp_path: Path) -> None:
+        from rebrew.workspace.status import TrustedCoverage, TrustedVerification
+
+        root = tmp_path / "project"
+        source = root / "src/function.c"
+        source.parent.mkdir(parents=True)
+        source.write_text("int foo(void) { return 0; }\n")
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / source.name).hardlink_to(source)
+        alias = root / "alias"
+        alias.symlink_to(source.parent, target_is_directory=True)
+        record = TrustedVerification("src/function.c", 0x401000, 1, "EXACT", 1)
+        trusted = TrustedCoverage((record,))
+
+        assert trusted.verdict(root, alias / source.name, record.va) is record
+        alias.unlink()
+        alias.symlink_to(outside, target_is_directory=True)
+        assert trusted.verdict(root, alias / source.name, record.va) is None
+
 
 class TestLiveProjectCoverage:
     def test_trusted_near_match_uses_verified_byte_count(self, tmp_path: Path) -> None:

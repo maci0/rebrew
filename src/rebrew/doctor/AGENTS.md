@@ -9,4 +9,4 @@ Externals (the only allowed imports from other Rebrew packages): `binsync.git`, 
 ## Contracts
 
 - Helper submodules (`checks.py`, `integrations.py`) stay library-only: no `app = typer.Typer`, no `main_entry()`, and never import `__init__.py`.
-- Cross-module imports never target `_`-prefixed names; `resolve_pkg_hook` reads `__init__.py`'s `_image_toolchain_check` and `_library_site_counts` by name.
+- `resolve_pkg_hook` reads the public hook names in `__init__.py`.

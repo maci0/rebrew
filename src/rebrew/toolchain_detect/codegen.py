@@ -531,9 +531,7 @@ def detect_with_pe_meta(path: Path) -> ToolchainInfo | None:
     if msvcp_version:
         info.add(f"msvcp import names MSVC {msvcp_version} CRT")
 
-    hint_fn = resolve_pkg_hook(
-        msvc_version_hint, _ORIG_MSVC_VERSION_HINT, "_msvc_version_hint", "msvc_version_hint"
-    )
+    hint_fn = resolve_pkg_hook(msvc_version_hint, _ORIG_MSVC_VERSION_HINT, "msvc_version_hint")
     linker_mm = MSVC_LINKER_VERSIONS.get(linker_ver)
     if rich_builds:
         # Rich header present = the MSVC linker wrote it — family is proven.

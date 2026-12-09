@@ -31,7 +31,7 @@ from rebrew.ops import WorkerConfig
 def _copied_intake(
     tree: Path, report: dict[str, Any]
 ) -> Callable[[Path, Path, str], dict[str, Any]]:
-    """An ``ops._run_intake`` that copies *tree* into the project and answers a copy of *report*.
+    """An ``ops.run_intake`` that copies *tree* into the project and answers a copy of *report*.
 
     *tree* is one real intake of :data:`BINARY` as target ``mini``. A file the
     project already has stays as it is. The ``.rebrew`` caches are left behind;
@@ -58,7 +58,7 @@ def _session_intake(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dic
     tree is never written: callers copy it (:func:`_copied_intake`).
     """
     return build_once(
-        tmp_path_factory, "mini-intake", lambda tree: ops._run_intake(BINARY, tree, "mini")
+        tmp_path_factory, "mini-intake", lambda tree: ops.run_intake(BINARY, tree, "mini")
     )
 
 
@@ -71,7 +71,7 @@ def _intake(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, A
 @pytest.fixture
 def intake_copy(_intake: tuple[Path, dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
     """Every intake in the test is a private copy of the session's one intake."""
-    monkeypatch.setattr(ops, "_run_intake", _copied_intake(*_intake))
+    monkeypatch.setattr(ops, "run_intake", _copied_intake(*_intake))
 
 
 def _first_intake_copied(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -81,7 +81,7 @@ def _first_intake_copied(monkeypatch: pytest.MonkeyPatch) -> None:
     of the same binary as the same target into an empty directory. The ``.rebrew``
     caches are left behind, as in :func:`_copied_intake`.
     """
-    intake = ops._run_intake
+    intake = ops.run_intake
     first: list[tuple[str, str, Path, dict[str, Any]]] = []
 
     def run(binary: Path, root: Path, target: str) -> dict[str, Any]:
@@ -97,7 +97,7 @@ def _first_intake_copied(monkeypatch: pytest.MonkeyPatch) -> None:
         first.append((digest, target, root, copy.deepcopy(report)))
         return report
 
-    monkeypatch.setattr(ops, "_run_intake", run)
+    monkeypatch.setattr(ops, "run_intake", run)
 
 
 def _capture(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -148,7 +148,7 @@ def _report(capture: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
 def test_capture_refuses_file_over_eight_mib(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    intake = ops._run_intake
+    intake = ops.run_intake
     limit = 8 * 1024 * 1024
 
     def run(binary: Path, root: Path, target: str) -> Any:
@@ -157,7 +157,7 @@ def test_capture_refuses_file_over_eight_mib(
         (cfg.reversed_dir / "too-large.h").write_bytes(b" " * (limit + 1))
         return result
 
-    monkeypatch.setattr(ops, "_run_intake", run)
+    monkeypatch.setattr(ops, "run_intake", run)
     with pytest.raises(ops.OpsError, match=f"over the limit of {limit}") as caught:
         _capture(tmp_path)
     assert caught.value.code == ops.READSET_TOO_LARGE
@@ -273,7 +273,7 @@ def test_installed_http_worker_captures_inventory(tmp_path: Path) -> None:
 
 @pytest.mark.usefixtures("intake_copy")
 def test_configured_inventory_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    intake = ops._run_intake
+    intake = ops.run_intake
 
     def run(binary: Path, root: Path, target: str) -> dict[str, Any]:
         result = intake(binary, root, target)
@@ -290,7 +290,7 @@ def test_configured_inventory_override(tmp_path: Path, monkeypatch: pytest.Monke
         )
         return result
 
-    monkeypatch.setattr(ops, "_run_intake", run)
+    monkeypatch.setattr(ops, "run_intake", run)
     capture, _ = _capture(tmp_path)
     _selected(capture, "src/mini/custom-functions.json")
     # The configured inventory replaces the default. Capturing both would
@@ -302,7 +302,7 @@ def test_configured_inventory_override(tmp_path: Path, monkeypatch: pytest.Monke
 def test_missing_selected_inventory_has_no_name_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    intake = ops._run_intake
+    intake = ops.run_intake
 
     def run(binary: Path, root: Path, target: str) -> dict[str, Any]:
         result = intake(binary, root, target)
@@ -310,7 +310,7 @@ def test_missing_selected_inventory_has_no_name_evidence(
         inventory_path_for(cfg.reversed_dir, cfg).unlink()
         return result
 
-    monkeypatch.setattr(ops, "_run_intake", run)
+    monkeypatch.setattr(ops, "run_intake", run)
     capture, _ = _capture(tmp_path)
     assert "inventory_path" not in capture
 

@@ -144,14 +144,14 @@ class TestTypeMetadata:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from rebrew.c_syntax.type_metadata import bind_type
-        from rebrew.lint import _check_W031_type_metadata
+        from rebrew.lint.metadata_rules import check_W031_type_metadata
 
         cfg = _project(tmp_path)
         monkeypatch.setattr("rebrew.c_syntax.type_metadata.compile_type", lambda *args: None)
         bind_type(cfg, "engine.item", Path("types.h"), "ITEM", 4, 4, "allocation", "native", {})
-        assert _check_W031_type_metadata(cfg) == []
+        assert check_W031_type_metadata(cfg) == []
         cfg.base_cflags = "/Zp1"
-        assert _check_W031_type_metadata(cfg)[0].warnings
+        assert check_W031_type_metadata(cfg)[0].warnings
 
     def test_conditional_fields_are_not_a_complete_layout(self) -> None:
         types = parse_structs(

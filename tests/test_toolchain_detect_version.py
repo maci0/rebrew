@@ -10,9 +10,9 @@ from rebrew.toolchain_detect import (
     MSVCP_IMPORT_VERSIONS,
     RICH_BUILD_PROFILES,
     ToolchainInfo,
-    _is_16bit_target,
-    _msvc_version_hint,
     detect_with_pe_meta,
+    is_16bit_target,
+    msvc_version_hint,
     profile_matches_detection,
     suggest_profile,
 )
@@ -69,15 +69,14 @@ class TestVersionTables:
 class TestMsvcVersionHint:
     def test_with_profiles(self) -> None:
         assert (
-            _msvc_version_hint("12.00.8168", ("msvc-6.0",))
+            msvc_version_hint("12.00.8168", ("msvc-6.0",))
             == "MSVC 6.0 (cl 12.00.8168): matches msvc-6.0"
         )
 
     def test_without_profiles(self) -> None:
-        assert _msvc_version_hint("9.00", None) == "MSVC 9.00"
+        assert msvc_version_hint("9.00", None) == "MSVC 9.00"
         assert (
-            _msvc_version_hint("11.00.0", ("msvc-5.0",))
-            == "MSVC 5.0 (cl 11.00.0): matches msvc-5.0"
+            msvc_version_hint("11.00.0", ("msvc-5.0",)) == "MSVC 5.0 (cl 11.00.0): matches msvc-5.0"
         )
 
 
@@ -247,15 +246,15 @@ class TestIs16bitTarget:
         mz += b"\x00" * (0x40 - len(mz))
         mz += b"PE\x00\x00"
         info = ToolchainInfo(family="msvc", arch="x86_32")
-        assert _is_16bit_target(info, self._write(tmp_path, bytes(mz))) is False
+        assert is_16bit_target(info, self._write(tmp_path, bytes(mz))) is False
 
     def test_plain_dos_mz_is_16bit(self, tmp_path: Path) -> None:
         info = ToolchainInfo(family="unknown")
-        assert _is_16bit_target(info, self._write(tmp_path, b"MZ" + b"\x00" * 30)) is True
+        assert is_16bit_target(info, self._write(tmp_path, b"MZ" + b"\x00" * 30)) is True
 
     def test_arch_x86_16_is_16bit(self, tmp_path: Path) -> None:
         info = ToolchainInfo(family="msvc", arch="x86_16")
-        assert _is_16bit_target(info, self._write(tmp_path, b"not-mz")) is True
+        assert is_16bit_target(info, self._write(tmp_path, b"not-mz")) is True
 
     def test_second_call_reuses_header_read_until_rewrite(self, tmp_path: Path) -> None:
         """Memoised on stat identity: repeat calls skip the open; a rewrite re-reads."""
@@ -275,14 +274,14 @@ class TestIs16bitTarget:
         import unittest.mock as mock
 
         with mock.patch.object(Path, "open", counting_open):
-            assert _is_16bit_target(info, path) is True
-            assert _is_16bit_target(info, path) is True
+            assert is_16bit_target(info, path) is True
+            assert is_16bit_target(info, path) is True
             assert opens == 1
             # Rewrite with different size -> stat identity changes -> re-read.
             # (write_bytes itself opens the path, hence snapshots of `opens`.)
             before = opens
             path.write_bytes(b"not-mz-at-all")
-            assert _is_16bit_target(info, path) is False
+            assert is_16bit_target(info, path) is False
             assert opens == before + 2  # write_bytes open + header re-read
 
     def test_reads_only_the_header(self, tmp_path: Path, monkeypatch) -> None:
@@ -296,10 +295,10 @@ class TestIs16bitTarget:
         info = ToolchainInfo(family="msvc", arch="x86_32")
 
         def fail(_path: Path) -> bytes:
-            raise AssertionError("_is_16bit_target read the whole binary")
+            raise AssertionError("is_16bit_target read the whole binary")
 
         monkeypatch.setattr(Path, "read_bytes", fail)
-        assert _is_16bit_target(info, path) is False
+        assert is_16bit_target(info, path) is False
 
 
 class TestCodeGeneratorFamily:
@@ -330,23 +329,23 @@ class TestCodeGeneratorFamily:
         assert x87_codegen_family(CodegenSignals()) == "unknown"
 
     def test_signal_counter_needs_the_fnstsw_prefix(self) -> None:
-        from rebrew.toolchain_detect import _count_codegen_signals
+        from rebrew.toolchain_detect import count_codegen_signals
 
-        assert _count_codegen_signals(self.PP).pp_compares == 1
-        assert _count_codegen_signals(self.PLAIN).plain_compares == 1
-        assert _count_codegen_signals(self.PLAIN_01).plain_compares == 1
+        assert count_codegen_signals(self.PP).pp_compares == 1
+        assert count_codegen_signals(self.PLAIN).plain_compares == 1
+        assert count_codegen_signals(self.PLAIN_01).plain_compares == 1
         # `f6 c4 40` alone (integer test eax,0x4000 strength reduction) is not
         # a compare and must not be counted.
-        assert _count_codegen_signals(self.INTEGER_TEST).plain_compares == 0
-        assert _count_codegen_signals(self.INTEGER_TEST).pp_compares == 0
+        assert count_codegen_signals(self.INTEGER_TEST).plain_compares == 0
+        assert count_codegen_signals(self.INTEGER_TEST).pp_compares == 0
 
     def test_excluded_band_is_not_counted(self) -> None:
         """Library bands compiled by Microsoft must not decide the family."""
-        from rebrew.toolchain_detect import _count_codegen_signals
+        from rebrew.toolchain_detect import count_codegen_signals
 
         base = 0x5E0000
         text = b"\x90" * 0x100 + self.PLAIN + b"\x90" * 0x100 + self.PP
-        signals = _count_codegen_signals(text, base, [(base, base + 0x1FF)])
+        signals = count_codegen_signals(text, base, [(base, base + 0x1FF)])
         assert signals.plain_compares == 0  # inside the excluded library band
         assert signals.pp_compares == 1  # game code, outside it
 

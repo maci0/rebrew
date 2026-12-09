@@ -17,10 +17,6 @@ def _from_import(source: str) -> ast.ImportFrom:
     return node
 
 
-def _tree(source: str) -> ast.Module:
-    return ast.parse(source)
-
-
 class TestRebrewTargets:
     def test_absolute_module_import(self) -> None:
         node = _from_import("from rebrew.formats.pe_image import PeImport")
@@ -56,26 +52,6 @@ class TestRebrewTargets:
         assert cl._rebrew_targets("rebrew.utils", False, node, {"rebrew.utils"}) == set()
 
 
-class TestModuleScopeImports:
-    def test_function_import_skipped(self) -> None:
-        tree = _tree(
-            "from rebrew.cli import error_exit\ndef f():\n    from rebrew.app.main import app\n"
-        )
-        assert len(list(cl._module_scope_imports(tree))) == 1
-
-    def test_type_checking_guard_skipped(self) -> None:
-        tree = _tree(
-            "from rebrew.cli import error_exit\nif TYPE_CHECKING:\n    from rebrew.app.main import app\n"
-        )
-        assert len(list(cl._module_scope_imports(tree))) == 1
-
-    def test_try_block_included(self) -> None:
-        tree = _tree(
-            "try:\n    from rebrew.app.main import app\nexcept ImportError:\n    app = None\n"
-        )
-        assert len(list(cl._module_scope_imports(tree))) == 1
-
-
 class TestCheckLayering:
     def _write(self, root: Path, rel: str, content: str) -> None:
         path = root / rel
@@ -109,6 +85,22 @@ class TestCheckLayering:
         assert [(v.module, v.rule, v.target) for v in violations] == [
             ("rebrew.status", "composition-layer import", "rebrew.coverage.dashboard")
         ]
+
+    @pytest.mark.parametrize(
+        ("source", "violates"),
+        [
+            ("def build():\n    from rebrew.app.main import app\n", False),
+            ("if TYPE_CHECKING:\n    from rebrew.app.main import app\n", False),
+            ("try:\n    from rebrew.app.main import app\nexcept ImportError:\n    pass\n", True),
+        ],
+        ids=["deferred", "type-checking", "try-at-module-scope"],
+    )
+    def test_composition_import_scope(self, tmp_path: Path, source: str, violates: bool) -> None:
+        pkg = tmp_path / "src" / "rebrew"
+        self._write(pkg, "app/main.py", "app = None\n")
+        self._write(pkg, "schema_cmd.py", source)
+        rules = [v.rule for v in cl.check_layering(str(pkg))]
+        assert rules == (["composition-layer import"] if violates else [])
 
     def test_composition_layer_may_import_itself(self, tmp_path: Path) -> None:
         pkg = tmp_path / "src" / "rebrew"

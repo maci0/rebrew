@@ -40,78 +40,18 @@ lazy from rebrew.compiler.toolchain import (
     list_toolchains,
     pull_toolchain,
 )
+lazy from rebrew.toolchain_cli import smoke, updates, vendor
 lazy from rebrew.toolchain_cli.smoke import (
-    SDE as _SDE,
+    docker_build as docker_build,
 )
 lazy from rebrew.toolchain_cli.smoke import (
-    SMOKE_GOLDEN as _SMOKE_GOLDEN,
-)
-lazy from rebrew.toolchain_cli.smoke import (
-    SMOKE_SOURCES as _SMOKE_SOURCES,
-)
-lazy from rebrew.toolchain_cli.smoke import (
-    SMOKE_TIMEOUT_S as _SMOKE_TIMEOUT_S,
-)
-lazy from rebrew.toolchain_cli.smoke import (
-    build_failure as _build_failure,
-)
-lazy from rebrew.toolchain_cli.smoke import (
-    declared_target as _declared_target,
-)
-lazy from rebrew.toolchain_cli.smoke import (
-    docker_build,
-    run_smoke_container,
-)
-lazy from rebrew.toolchain_cli.smoke import (
-    masked_obj_sha256 as _masked_obj_sha256,
-)
-lazy from rebrew.toolchain_cli.smoke import (
-    object_target as _object_target,
+    run_smoke_container as run_smoke_container,
 )
 lazy from rebrew.toolchain_cli.updates import (
     STATUS_CURRENT as STATUS_CURRENT,
 )
 lazy from rebrew.toolchain_cli.updates import (
     STATUS_STATIC_ASSET as STATUS_STATIC_ASSET,
-)
-lazy from rebrew.toolchain_cli.updates import (
-    codeload_pattern as _codeload_pattern,
-)
-lazy from rebrew.toolchain_cli.updates import (
-    codeload_ref as _codeload_ref,
-)
-lazy from rebrew.toolchain_cli.updates import (
-    is_moving_release_url as _is_moving_release_url,
-)
-lazy from rebrew.toolchain_cli.updates import (
-    live_commit_sha as _live_commit_sha,
-)
-lazy from rebrew.toolchain_cli.vendor import (
-    EXTRACT_TIMEOUT_S as _EXTRACT_TIMEOUT_S,
-)
-lazy from rebrew.toolchain_cli.vendor import (
-    TRACKED_META_PATTERNS as _TRACKED_META_PATTERNS,
-)
-lazy from rebrew.toolchain_cli.vendor import (
-    abort_incomplete_vendor as _abort_incomplete_vendor,
-)
-lazy from rebrew.toolchain_cli.vendor import (
-    download_pinned_url as _download_pinned_url,
-)
-lazy from rebrew.toolchain_cli.vendor import (
-    extract_7z as _extract_7z,
-)
-lazy from rebrew.toolchain_cli.vendor import (
-    flatten_wrapper_dir as _flatten_wrapper_dir,
-)
-lazy from rebrew.toolchain_cli.vendor import (
-    probe_vendored as _probe_vendored,
-)
-lazy from rebrew.toolchain_cli.vendor import (
-    safe_extract_tar as _safe_extract_tar,
-)
-lazy from rebrew.toolchain_cli.vendor import (
-    vendor_tree_complete as _vendor_tree_complete,
 )
 lazy from rebrew.utils import (
     TerminalTable,
@@ -127,39 +67,6 @@ lazy from rebrew.utils import (
 #: Serializes ``toolchain vendor`` installs in-process; paired with the
 #: per-host ``file_lock`` in :func:`vendor_cmd` for cross-process runs.
 _VENDOR_INSTALL_LOCK = threading.Lock()
-
-
-def _docker_build(tag: str, context: Path, *, stream: bool) -> tuple[int, str]:
-    """Run ``docker build`` via the module-bound runtime and process runner."""
-    return docker_build(
-        tag,
-        context,
-        stream=stream,
-        run_fn=run_process_group,
-        runtime_fn=container_runtime,
-    )
-
-
-def _run_smoke_container(
-    image: str,
-    name_prefix: str,
-    workdir: Path,
-    flags: list[str],
-    *,
-    kvm: bool = False,
-    runner: str = "",
-) -> subprocess.CompletedProcess[str]:
-    """Run the smoke container via the module-bound runtime and process runner."""
-    return run_smoke_container(
-        image,
-        name_prefix,
-        workdir,
-        flags,
-        kvm=kvm,
-        runner=runner,
-        run_fn=run_process_group,
-        runtime_fn=container_runtime,
-    )
 
 
 app = typer.Typer(
@@ -578,9 +485,9 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
     # and is not vendored content, so a dir holding only those is empty for
     # clobber purposes.
     # Complete tree: re-run is a no-op success (same posture as ``pull``).
-    if host.exists() and _vendor_tree_complete(host, name):
+    if host.exists() and vendor.vendor_tree_complete(host, name):
         spec = get_toolchain(name)
-        probe = _probe_vendored(spec, host)
+        probe = vendor.probe_vendored(spec, host)
         if probe is None:
             error_exit(
                 f"vendor {name}: tree reported complete but {spec.binary} missing under {host}",
@@ -594,10 +501,10 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
     # Crash / timeout mid-extract leaves source/ (often empty or partial).
     # Wipe incomplete trees so a re-run succeeds instead of "already has files".
     # remove_tree clears read-only tar members Windows refuses to unlink.
-    if host.exists() and extract_dir.exists() and not _vendor_tree_complete(host, name):
+    if host.exists() and extract_dir.exists() and not vendor.vendor_tree_complete(host, name):
         remove_tree(extract_dir)
     content = (
-        [p for p in host.iterdir() if not any(p.match(m) for m in _TRACKED_META_PATTERNS)]
+        [p for p in host.iterdir() if not any(p.match(m) for m in vendor.TRACKED_META_PATTERNS)]
         if host.exists()
         else []
     )
@@ -612,9 +519,9 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
             td_path = Path(td)
             archive = td_path / "src.bin"
             try:
-                _download_pinned_url(src.url, archive, timeout=1800)
+                vendor.download_pinned_url(src.url, archive, timeout=1800)
             except ToolchainError as exc:
-                _abort_incomplete_vendor(extract_dir, str(exc), json_mode=json_output)
+                vendor.abort_incomplete_vendor(extract_dir, str(exc), json_mode=json_output)
             actual = sha256_file(archive)
             if actual != src.sha256:
                 msg = f"sha256 mismatch for {name}: expected {src.sha256}, got {actual}"
@@ -625,21 +532,23 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
                 # and validates every entry before extracting (zip-slip /
                 # symlink containment, like safe_extract_tar for tars).
                 extract_tmp = td_path / "7z"
-                _extract_7z(archive, extract_tmp, timeout=_EXTRACT_TIMEOUT_S)
-                _flatten_wrapper_dir(extract_tmp, extract_dir)
+                vendor.extract_7z(archive, extract_tmp, timeout=vendor.EXTRACT_TIMEOUT_S)
+                vendor.flatten_wrapper_dir(extract_tmp, extract_dir)
             elif src.layout == "tar-strip1":
                 # Auto-detect compression: gzip codeload (msvc-4.0/420/5)
                 # and xz snapshots (watcom-2.0-win32) alike.
-                _safe_extract_tar(archive, extract_dir, strip_components=1)
+                vendor.safe_extract_tar(archive, extract_dir, strip_components=1)
             else:
-                _safe_extract_tar(archive, extract_dir)
+                vendor.safe_extract_tar(archive, extract_dir)
             console.print(
                 f"[green]Downloaded + verified[/green] {untrusted_text(src.url)} -> {src.host_dir}"
             )
     except ToolchainError as exc:
-        _abort_incomplete_vendor(extract_dir, str(exc), json_mode=json_output)
+        vendor.abort_incomplete_vendor(extract_dir, str(exc), json_mode=json_output)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
-        _abort_incomplete_vendor(extract_dir, f"vendor {name} failed: {exc}", json_mode=json_output)
+        vendor.abort_incomplete_vendor(
+            extract_dir, f"vendor {name} failed: {exc}", json_mode=json_output
+        )
     except Exception as exc:
         # tarfile.ReadError / FilterError — keep the vendor tree retryable
         # instead of leaving a partial extract.
@@ -647,7 +556,9 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
 
         if not isinstance(exc, tarfile.TarError):
             raise
-        _abort_incomplete_vendor(extract_dir, f"vendor {name} failed: {exc}", json_mode=json_output)
+        vendor.abort_incomplete_vendor(
+            extract_dir, f"vendor {name} failed: {exc}", json_mode=json_output
+        )
 
     # The restructures below move children one by one, so an OSError part
     # way through leaves the tree split between two layouts.  The completeness
@@ -675,7 +586,7 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
             bin_dll.write_bytes(ide_dll.read_bytes())
             console.print("[dim]relocated MSPDB60.DLL -> VC98/Bin (CL requires it in-dir)[/dim]")
     except OSError as exc:
-        _abort_incomplete_vendor(
+        vendor.abort_incomplete_vendor(
             extract_dir,
             f"vendor {name} restructure failed: {exc}",
             json_mode=json_output,
@@ -685,9 +596,9 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
     # Probe the ACTUAL extracted dir (src.host_dir) — the spec's host_path
     # is captured at import time and may predate the extraction.
     spec = get_toolchain(name)
-    probe = _probe_vendored(spec, host)
+    probe = vendor.probe_vendored(spec, host)
     if probe is None:
-        _abort_incomplete_vendor(
+        vendor.abort_incomplete_vendor(
             extract_dir,
             f"vendor {name} produced no {spec.binary} under {host}",
             json_mode=json_output,
@@ -736,7 +647,7 @@ def smoke_cmd(
         error_exit(
             "--fixture requires a named toolchain and --print-goldens", json_mode=json_output
         )
-    targets = [name] if name else sorted(_SMOKE_GOLDEN)
+    targets = [name] if name else sorted(smoke.SMOKE_GOLDEN)
     results: dict[str, str] = {}
     # Two failure kinds, two exit codes: a toolchain that cannot run at all
     # is infrastructure (2), an image that compiles different bytes than its
@@ -758,7 +669,7 @@ def smoke_cmd(
             if spec.image is None and spec.host_path is None:
                 results[tool] = "skip (no image, no vendored host tree)"
                 continue
-            recipe = _SMOKE_GOLDEN.get(fixture or tool)
+            recipe = smoke.SMOKE_GOLDEN.get(fixture or tool)
             if recipe is None:
                 results[tool] = (
                     f"FAIL (no smoke fixture for {fixture or tool!r}; "
@@ -769,23 +680,23 @@ def smoke_cmd(
             flags, out_name, golden, src_name, mask = recipe
             obj = workdir / out_name
             obj.unlink(missing_ok=True)
-            src = _SMOKE_SOURCES[src_name]
+            src = smoke.SMOKE_SOURCES[src_name]
             src_path = workdir / src_name
             src_path.write_text(src, encoding="utf-8", newline="")
-            os.utime(src_path, (_SDE, _SDE))
+            os.utime(src_path, (smoke.SDE, smoke.SDE))
             if spec.image is not None:
                 try:
                     runner = image_runner_override(spec)
-                    r = _run_smoke_container(
+                    r = smoke.run_smoke_container(
                         spec.image,
                         f"rebrew-smoke-{spec.name}",
                         workdir,
                         flags,
                         kvm=spec.runtime == "dosemu2",
-                        **({"runner": runner} if runner else {}),
+                        runner=runner,
                     )
                 except subprocess.TimeoutExpired:
-                    results[tool] = f"FAIL (docker run timed out after {_SMOKE_TIMEOUT_S}s)"
+                    results[tool] = f"FAIL (docker run timed out after {smoke.SMOKE_TIMEOUT_S}s)"
                     infra_ok = False
                     continue
                 except OSError as exc:
@@ -806,7 +717,7 @@ def smoke_cmd(
                 from rebrew.compiler.toolchain import ToolchainError, run_toolchain
 
                 try:
-                    rr = run_toolchain(spec, flags, workdir=workdir, timeout=_SMOKE_TIMEOUT_S)
+                    rr = run_toolchain(spec, flags, workdir=workdir, timeout=smoke.SMOKE_TIMEOUT_S)
                     detail = (rr.stdout + rr.stderr)[-120:].strip()
                 except ToolchainError as exc:
                     results[tool] = "FAIL (" + str(exc)[-120:] + ")"
@@ -819,8 +730,8 @@ def smoke_cmd(
             # An object for another machine than the profile declares can never
             # match a target of it, whatever its golden says (msvc-9.0-sp1's
             # image wrote IA-64 objects under an x86 name).
-            declared = _declared_target(spec)
-            wrote = _object_target(obj) if declared is not None else None
+            declared = smoke.declared_target(spec)
+            wrote = smoke.object_target(obj) if declared is not None else None
             if declared is not None and wrote is not None and wrote != declared:
                 results[tool] = (
                     f"MISMATCH (writes {wrote[0]}/{wrote[1]}, declared {declared[0]}/{declared[1]})"
@@ -831,7 +742,7 @@ def smoke_cmd(
             # Mask timestamp fields (COFF TimeDateStamp or Turbo C's per-run
             # COMENT ticks and record checksums) for determinism across the
             # remaining bytes. Accept one range or a list.
-            actual = _masked_obj_sha256(obj, mask)
+            actual = smoke.masked_obj_sha256(obj, mask)
             if print_goldens:
                 results[tool] = actual
                 obj.unlink(missing_ok=True)
@@ -950,19 +861,19 @@ def build_cmd(
             break
         bases.append((base_from, dependency))
     for base_tag, base_dir in reversed(bases):
-        rc, log = _docker_build(base_tag, base_dir, stream=not json_output)
+        rc, log = smoke.docker_build(base_tag, base_dir, stream=not json_output)
         if rc != 0:
-            msg = f"docker build {base_tag} failed: {_build_failure(rc, log)}"
+            msg = f"docker build {base_tag} failed: {smoke.build_failure(rc, log)}"
             error_exit(msg, json_mode=json_output)
 
     # Build through swap_toolchain_image (backup→swap→rollback): docker tags
     # on success, and a failed build leaves the previous image under the tag —
     # the swap verifies that and restores it if the tag was ever left dangling.
     def _build_image() -> None:
-        rc, log = _docker_build(image, build_dir, stream=not json_output)
+        rc, log = smoke.docker_build(image, build_dir, stream=not json_output)
         if rc != 0:
             raise ToolchainError(
-                f"docker build {image} failed: {_build_failure(rc, log)}", kind="docker"
+                f"docker build {image} failed: {smoke.build_failure(rc, log)}", kind="docker"
             )
 
     try:
@@ -1017,11 +928,11 @@ def check_updates_cmd(
         key = (url, src.sha256, src.commit)
         status = verdicts.get(key)
         if status is None:
-            m = _codeload_pattern().match(url)
+            m = updates.codeload_pattern().match(url)
             if m:
-                owner, repo, branch = m.group(1), m.group(2), _codeload_ref(m)
+                owner, repo, branch = m.group(1), m.group(2), updates.codeload_ref(m)
                 try:
-                    live = _live_commit_sha(owner, repo, branch)
+                    live = updates.live_commit_sha(owner, repo, branch)
                 except Exception as exc:
                     logging.getLogger(__name__).warning(
                         "cannot check %s (%s/%s@%s): %s", name, owner, repo, branch, exc
@@ -1034,11 +945,11 @@ def check_updates_cmd(
                         status = STATUS_CURRENT
                     else:
                         status = f"DRIFTED {src.commit[:12]} -> {live[:12]}"
-            elif _is_moving_release_url(url):
+            elif updates.is_moving_release_url(url):
                 try:
                     with tempfile.TemporaryDirectory() as td:
                         path = Path(td) / "src.bin"
-                        _download_pinned_url(url, path, timeout=60)
+                        vendor.download_pinned_url(url, path, timeout=60)
                         actual = sha256_file(path)
                     status = (
                         STATUS_CURRENT
@@ -1102,14 +1013,14 @@ def update_cmd(
     if src is None:
         msg = f"no pinned source for toolchain {name!r} (known: {sorted(sources)})"
         error_exit(msg, json_mode=json_output)
-    m = _codeload_pattern().match(src.url)
+    m = updates.codeload_pattern().match(src.url)
     url = src.url
     live_commit = ""
     if m is not None and m.group(4):
         # A pin naming a commit downloads that commit for ever: the current
         # upstream is the default branch's head, so the new pin is that commit's.
         try:
-            live_commit = _live_commit_sha(m.group(1), m.group(2), "HEAD")
+            live_commit = updates.live_commit_sha(m.group(1), m.group(2), "HEAD")
         except Exception as exc:
             error_exit(
                 f"cannot resolve the default branch of {m.group(1)}/{m.group(2)}: {exc}",
@@ -1119,7 +1030,7 @@ def update_cmd(
     with tempfile.TemporaryDirectory(prefix="rebrew_update_") as td:
         archive = Path(td) / "src.bin"
         try:
-            _download_pinned_url(url, archive, timeout=1800)
+            vendor.download_pinned_url(url, archive, timeout=1800)
         except ToolchainError as exc:
             error_exit(str(exc), json_mode=json_output)
         actual_sha = sha256_file(archive)
@@ -1132,7 +1043,7 @@ def update_cmd(
         return
     if m is not None and not live_commit:
         try:
-            live_commit = _live_commit_sha(m.group(1), m.group(2), _codeload_ref(m))
+            live_commit = updates.live_commit_sha(m.group(1), m.group(2), updates.codeload_ref(m))
         except Exception as exc:
             # The sha256 still names the new pin; an empty commit string must not
             # look like "upstream has no commit" when the lookup just failed.

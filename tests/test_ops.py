@@ -2563,7 +2563,7 @@ class TestUrlBinaries:
             return []
 
         monkeypatch.setattr(ops, "DNS_TIMEOUT_SECONDS", 0.05)
-        monkeypatch.setattr(ops, "_DNS_SLOTS", threading.BoundedSemaphore(1), raising=False)
+        monkeypatch.setattr(ops, "DNS_SLOTS", threading.BoundedSemaphore(1), raising=False)
         config = self._config(tmp_path)
         try:
             with mock.patch.object(socket, "getaddrinfo", _hung):
@@ -3174,7 +3174,7 @@ class TestStoredFileOps:
         import rebrew.toolchain_detect as detect
 
         if not diec:
-            monkeypatch.setattr(detect, "_find_diec", lambda: None)
+            monkeypatch.setattr(detect, "find_diec", lambda: None)
         filestore, workspace = _worker_dirs(tmp_path)
         config = WorkerConfig(filestore.resolve(), workspace.resolve())
         reply = _call(config, "rebrew.identify_compiler", _binary_file())
@@ -5159,7 +5159,7 @@ def test_run_rebrew_passes_environment_only_to_the_child(
         )
         return {}
 
-    monkeypatch.setattr(ops, "_run_rebrew_child", child)
+    monkeypatch.setattr(ops, "run_rebrew_child", child)
     environment = {"REBREW_TEST_CHILD_ONLY": "yes"}
     assert ops.run_rebrew(["schema"], tmp_path, 5, environment=environment) == {}
     assert captured["environment"] == environment
@@ -6139,11 +6139,11 @@ class TestOpDeadlines:
                 time.sleep(0.005)
             raise subprocess.TimeoutExpired(process.args, timeout)
 
-        monkeypatch.setattr(ops, "_communicate", time_out_after_the_helper_starts)
+        monkeypatch.setattr(ops, "communicate", time_out_after_the_helper_starts)
         grandchild = 0
         try:
             with pytest.raises(ops.OpsError):
-                ops._run_rebrew_child(
+                ops.run_rebrew_child(
                     ["data", "list", "--json"],
                     tmp_path,
                     1,
@@ -6835,7 +6835,7 @@ class TestHttpTransport:
             raise RuntimeError("host resolution failed")
 
         monkeypatch.setattr(OpsServer, "server_close", close)
-        monkeypatch.setattr("rebrew.ops._allowed_hosts_for", fail)
+        monkeypatch.setattr("rebrew.ops.allowed_hosts_for", fail)
         with pytest.raises(RuntimeError, match="host resolution failed"):
             OpsServer(("127.0.0.1", 0), WorkerConfig(), TOKEN, 1)
         assert len(closed) == 1

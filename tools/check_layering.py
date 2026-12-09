@@ -980,48 +980,6 @@ def _statement_string_load_targets(stmt: ast.stmt, known: set[str]) -> set[str]:
     return targets
 
 
-def _runtime_statements(tree: ast.Module) -> Iterator[ast.stmt]:
-    """Statements an import can hide in at run time, mirroring :func:`_all_runtime_imports`."""
-    stack: list[list[ast.stmt]] = [list(tree.body)]
-    while stack:
-        for stmt in stack.pop():
-            yield stmt
-            if isinstance(stmt, (ast.If, ast.Try, ast.ClassDef, ast.FunctionDef, ast.With)):
-                if (
-                    isinstance(stmt, ast.If)
-                    and isinstance(stmt.test, ast.Name)
-                    and stmt.test.id == "TYPE_CHECKING"
-                ):
-                    continue
-                if isinstance(stmt, ast.FunctionDef) and stmt.name == "main_entry":
-                    continue
-                stack.append(list(stmt.body))
-                stack.append(list(getattr(stmt, "orelse", [])))
-                for handler in getattr(stmt, "handlers", []):
-                    stack.append(list(handler.body))
-                stack.append(list(getattr(stmt, "finalbody", [])))
-
-
-def _module_scope_statements(tree: ast.Module) -> Iterator[ast.stmt]:
-    """Module-scope statements, mirroring :func:`_module_scope_imports`' suites."""
-    stack: list[list[ast.stmt]] = [list(tree.body)]
-    while stack:
-        for stmt in stack.pop():
-            yield stmt
-            if isinstance(stmt, (ast.If, ast.Try, ast.ClassDef)):
-                if (
-                    isinstance(stmt, ast.If)
-                    and isinstance(stmt.test, ast.Name)
-                    and stmt.test.id == "TYPE_CHECKING"
-                ):
-                    continue
-                stack.append(list(stmt.body))
-                stack.append(list(getattr(stmt, "orelse", [])))
-                for handler in getattr(stmt, "handlers", []):
-                    stack.append(list(handler.body))
-                stack.append(list(getattr(stmt, "finalbody", [])))
-
-
 def _rebrew_targets(
     module: str, is_package: bool, node: ast.Import | ast.ImportFrom, known: set[str]
 ) -> set[str]:
@@ -1065,37 +1023,6 @@ def _rebrew_targets(
     return targets
 
 
-def _module_scope_imports(tree: ast.Module) -> Iterator[ast.Import | ast.ImportFrom]:
-    """Yield module-scope imports, including PEP 810 ``lazy`` ones.
-
-    Function bodies (including the ``__getattr__`` export loaders) and
-    ``if TYPE_CHECKING:`` guards are skipped: a local import runs only when
-    its function is called, so neither makes one module depend on another at
-    load time.  A module-scope ``lazy import`` is deferred to first use too,
-    but it stays in the module's static dependency graph, so an edge here
-    still counts.
-    """
-    stack: list[list[ast.stmt]] = [list(tree.body)]
-    while stack:
-        for node in stack.pop():
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                yield node
-            elif isinstance(node, (ast.If, ast.Try)):
-                if (
-                    isinstance(node, ast.If)
-                    and isinstance(node.test, ast.Name)
-                    and node.test.id == "TYPE_CHECKING"
-                ):
-                    continue
-                stack.append(list(node.body))
-                stack.append(list(getattr(node, "orelse", [])))
-                for handler in getattr(node, "handlers", []):
-                    stack.append(list(handler.body))
-                stack.append(list(getattr(node, "finalbody", [])))
-            elif isinstance(node, ast.ClassDef):
-                stack.append(list(node.body))
-
-
 def _owning_package(module: str) -> str | None:
     """The subpackage a module lives in, or ``None`` at the package root."""
     parts = module.split(".")
@@ -1129,103 +1056,6 @@ _TRY_STMTS = (ast.Try, ast.TryStar)
 _COMPOUND_STMT_SET = frozenset((*_BODY_ONLY_STMTS, *_BODY_ORELSE_STMTS, *_TRY_STMTS, ast.Match))
 
 
-def _statement_nodes(tree: ast.Module) -> Iterator[ast.AST]:
-    """Walk statement suites, including exception handlers and match cases."""
-    pending: list[ast.AST] = list(tree.body)
-    while pending:
-        node = pending.pop()
-        yield node
-        if isinstance(node, _BODY_ONLY_STMTS):
-            pending.extend(node.body)
-        elif isinstance(node, _BODY_ORELSE_STMTS):
-            pending.extend(node.body)
-            if node.orelse:
-                pending.extend(node.orelse)
-        elif isinstance(node, _TRY_STMTS):
-            pending.extend(node.body)
-            if node.orelse:
-                pending.extend(node.orelse)
-            if node.finalbody:
-                pending.extend(node.finalbody)
-            if node.handlers:
-                pending.extend(node.handlers)
-        elif isinstance(node, ast.Match):
-            pending.extend(node.cases)
-
-
-def _package_externals(
-    module: str,
-    is_package: bool,
-    known: set[str],
-    tree: ast.Module,
-    *,
-    has_import_module: bool = True,
-) -> list[Violation]:
-    """Imports that leave *module*'s subpackage for something it did not declare.
-
-    This reads every import in the file, including lazy imports. For example, catalog's
-    ``formats.binary_loader`` edge is deliberately lazy.  Imports of the package's own
-    modules are the package's business, not an outward reach.
-    """
-    package = _owning_package(module)
-    if package is None or package not in PACKAGE_EXTERNALS:
-        return []
-    violations: list[Violation] = []
-    for node in _statement_nodes(tree):
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            targets = _rebrew_targets(module, is_package, node, known)
-        elif has_import_module and isinstance(node, ast.stmt):
-            targets = _statement_string_load_targets(node, known)
-        else:
-            targets = set()
-        for target in targets:
-            # The package root loads before any submodule, so `from rebrew
-            # import __version__` adds no edge the import did not already have.
-            if target in (module, "rebrew"):
-                continue
-            rest = target[len("rebrew.") :]
-            if rest.split(".")[0] == package:
-                continue
-            if not _is_declared_external(package, rest):
-                violations.append(
-                    Violation(
-                        module,
-                        "undeclared package external",
-                        target,
-                        getattr(node, "lineno", 0),
-                    )
-                )
-    return violations
-
-
-def _all_runtime_imports(tree: ast.Module) -> Iterator[ast.Import | ast.ImportFrom]:
-    """Yield every import that runs, lazy ones inside function bodies included.
-
-    ``if TYPE_CHECKING:`` blocks are skipped for the reason
-    :func:`_module_scope_imports` gives: a type-only re-export never executes,
-    so it cannot make one module depend on another at run time.
-    """
-    stack: list[list[ast.stmt]] = [list(tree.body)]
-    while stack:
-        for node in stack.pop():
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                yield node
-            elif isinstance(node, (ast.If, ast.Try, ast.ClassDef, ast.FunctionDef, ast.With)):
-                if (
-                    isinstance(node, ast.If)
-                    and isinstance(node.test, ast.Name)
-                    and node.test.id == "TYPE_CHECKING"
-                ):
-                    continue
-                if isinstance(node, ast.FunctionDef) and node.name == "main_entry":
-                    continue
-                stack.append(list(node.body))
-                stack.append(list(getattr(node, "orelse", [])))
-                for handler in getattr(node, "handlers", []):
-                    stack.append(list(handler.body))
-                stack.append(list(getattr(node, "finalbody", [])))
-
-
 def _is_command_node(node: ast.AST) -> bool:
     """True when *node* defines ``main_entry`` or assigns ``app = ...Typer(...)``."""
     if isinstance(node, ast.FunctionDef) and node.name == "main_entry":
@@ -1238,11 +1068,6 @@ def _is_command_node(node: ast.AST) -> bool:
             isinstance(t, ast.Attribute) and t.attr == "app" for t in node.targets
         )
     return False
-
-
-def _is_command_module(tree: ast.Module) -> bool:
-    """Whether *tree* defines ``main_entry`` or assigns a ``typer.Typer`` app."""
-    return any(_is_command_node(node) for node in _statement_nodes(tree))
 
 
 #: Library modules reaching a command for a name the command does not own, one
@@ -1300,9 +1125,7 @@ def check_layering(root: str) -> list[Violation]:
         check_externals = package is not None and package in PACKAGE_EXTERNALS
         mod_library_edges: list[Violation] = []
 
-        # Single-pass AST walk tracking (module_scope, runtime_scope) flags
-        # equivalent to _module_scope_imports, _all_runtime_imports,
-        # _is_command_module, and _package_externals.
+        # Walk once, tracking module and runtime scope separately.
         stack: list[tuple[list[ast.stmt], bool, bool]] = [(parsed.body, True, True)]
         while stack:
             stmts, mod_scope, runtime = stack.pop()

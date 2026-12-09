@@ -1,6 +1,6 @@
 """Tests for the codegen fingerprint detectors in rebrew.toolchain_detect.
 
-Covers the pure pattern counter (``_count_codegen_signals``), the evidence
+Covers the pure pattern counter (``count_codegen_signals``), the evidence
 wiring in ``detect_toolchain``, stack-probe symbol detection, and the 16-bit
 MZ codegen scan.  Every byte pattern is verified against real toolchain
 output — see docs/codegen/README.md for the provenance.
@@ -16,9 +16,9 @@ import pytest
 from rebrew.toolchain_detect import (
     CodegenSignals,
     ToolchainInfo,
-    _count_codegen_signals,
-    _mz_codegen_scan,
+    count_codegen_signals,
     detect_toolchain,
+    mz_codegen_scan,
 )
 
 
@@ -53,7 +53,7 @@ def _run(
     *text_bytes* (family forced via the die backend unless 'unknown')."""
     import rebrew.toolchain_detect as td
 
-    monkeypatch.setattr(td, "_run_diec", lambda *a, **k: None)
+    monkeypatch.setattr(td, "run_diec", lambda *a, **k: None)
     monkeypatch.setattr(td, "detect_with_pdb", lambda *a, **k: None)
     monkeypatch.setattr(
         td,
@@ -73,7 +73,7 @@ def _run(
         "rebrew.formats.binary_loader.extract_bytes_at_va",
         lambda binfo, va, size: text_bytes[:size],
     )
-    monkeypatch.setattr(td, "_scan_strings", lambda *a, **k: strings or [])
+    monkeypatch.setattr(td, "scan_strings", lambda *a, **k: strings or [])
     return detect_toolchain(Path("/tmp/nonexistent-prog.exe"))
 
 
@@ -81,11 +81,11 @@ class TestCountCodegenSignals:
     """The pure pattern counter — each pattern family counts independently."""
 
     def test_lea_esp_nops(self) -> None:
-        s = _count_codegen_signals(bytes.fromhex("8d 64 24 00 90 8d 64 24 00"))
+        s = count_codegen_signals(bytes.fromhex("8d 64 24 00 90 8d 64 24 00"))
         assert s.lea_esp_nops == 2
 
     def test_rep_string_ops(self) -> None:
-        s = _count_codegen_signals(bytes.fromhex("f3 ab 90 f3 a5 90 f3 aa 90 f3 a4"))
+        s = count_codegen_signals(bytes.fromhex("f3 ab 90 f3 a5 90 f3 aa 90 f3 a4"))
         assert s.rep_stosd == 1
         assert s.rep_movsd == 1
         assert s.rep_stosb == 1
@@ -93,31 +93,31 @@ class TestCountCodegenSignals:
         assert s.rep_string_ops == 4
 
     def test_rep_ret(self) -> None:
-        s = _count_codegen_signals(bytes.fromhex("f3 c3 90 f3 c3"))
+        s = count_codegen_signals(bytes.fromhex("f3 c3 90 f3 c3"))
         assert s.rep_ret == 2
 
     def test_magic_divs_sums_all_constants(self) -> None:
-        s = _count_codegen_signals(bytes.fromhex("aa aa aa ab 90 cd cc cc cc 90 67 66 66 66"))
+        s = count_codegen_signals(bytes.fromhex("aa aa aa ab 90 cd cc cc cc 90 67 66 66 66"))
         assert s.magic_divs == 3
 
     def test_sse2_fp_ops(self) -> None:
-        s = _count_codegen_signals(bytes.fromhex("f2 0f 58 c0 f2 0f 59 c0 f2 0f 5c c0 f2 0f 5e c0"))
+        s = count_codegen_signals(bytes.fromhex("f2 0f 58 c0 f2 0f 59 c0 f2 0f 5c c0 f2 0f 5e c0"))
         assert s.sse2_fp == 4
 
     def test_x87_esp_loads(self) -> None:
-        s = _count_codegen_signals(bytes.fromhex("dd 44 24 04 d9 44 24 08"))
+        s = count_codegen_signals(bytes.fromhex("dd 44 24 04 d9 44 24 08"))
         assert s.x87_fp == 2
 
     def test_fp_prologue(self) -> None:
-        s = _count_codegen_signals(bytes.fromhex("55 8b ec 90 55 8b ec"))
+        s = count_codegen_signals(bytes.fromhex("55 8b ec 90 55 8b ec"))
         assert s.fp_prologues == 2
 
     def test_mov_edi_edi(self) -> None:
-        s = _count_codegen_signals(bytes.fromhex("8b ff 90 8b ff"))
+        s = count_codegen_signals(bytes.fromhex("8b ff 90 8b ff"))
         assert s.mov_edi_edi == 2
 
     def test_empty(self) -> None:
-        assert _count_codegen_signals(b"") == CodegenSignals()
+        assert count_codegen_signals(b"") == CodegenSignals()
 
 
 class TestCodegenEvidence:
@@ -227,7 +227,7 @@ class TestWeakCodegenFamily:
 
 
 class TestMZCodegenScan:
-    """_mz_codegen_scan disassembles a DOS MZ entry point (16-bit)."""
+    """mz_codegen_scan disassembles a DOS MZ entry point (16-bit)."""
 
     @staticmethod
     def _mz_with_code(code: bytes) -> bytes:
@@ -245,40 +245,40 @@ class TestMZCodegenScan:
         # Code at file offset e_ip (ignoring the header) must not be scanned.
         data = bytearray(self._mz_with_code(b""))
         data[0x100:0x103] = bytes.fromhex("cb cb cb")
-        assert _mz_codegen_scan(bytes(data))["retf"] == 0
+        assert mz_codegen_scan(bytes(data))["retf"] == 0
 
     def test_leave_epilogues(self) -> None:
         # msvc 1.5x style: push bp / mov bp,sp / ... / leave / ret
         code = bytes.fromhex("55 8b ec c9 c3 c9 c3 c9 c3")
-        c = _mz_codegen_scan(self._mz_with_code(code))
+        c = mz_codegen_scan(self._mz_with_code(code))
         assert c["leave"] == 3
         assert c["fp_prologue"] == 1
 
     def test_loop_instructions(self) -> None:
         code = bytes.fromhex("b8 0a 00 e2 fe e0 02")  # mov ax,10 / loop $-2 / loopne +2
-        c = _mz_codegen_scan(self._mz_with_code(code))
+        c = mz_codegen_scan(self._mz_with_code(code))
         assert c["loop"] == 2
 
     def test_far_returns(self) -> None:
-        c = _mz_codegen_scan(self._mz_with_code(bytes.fromhex("cb cb 90 cb")))
+        c = mz_codegen_scan(self._mz_with_code(bytes.fromhex("cb cb 90 cb")))
         assert c["retf"] == 3
 
     def test_not_mz_returns_empty(self) -> None:
-        assert _mz_codegen_scan(b"not a binary") == {}
-        assert _mz_codegen_scan(b"") == {}
+        assert mz_codegen_scan(b"not a binary") == {}
+        assert mz_codegen_scan(b"") == {}
 
     def test_negative_code_segment_wraps(self) -> None:
         # COM-to-EXE conversions enter at FFF0:0100, the first image byte.
         data = bytearray(self._mz_with_code(b""))
         data[0x16:0x18] = (0xFFF0).to_bytes(2, "little")
         data[0x20:0x23] = bytes.fromhex("cb cb cb")
-        assert _mz_codegen_scan(bytes(data))["retf"] == 3
+        assert mz_codegen_scan(bytes(data))["retf"] == 3
 
     def test_bad_entry_returns_empty(self) -> None:
         data = bytearray(b"MZ" + b"\x00" * 0x20)
         data[0x14:0x16] = (0xFFFF).to_bytes(2, "little")
         data[0x16:0x18] = (0xFFFF).to_bytes(2, "little")
-        assert _mz_codegen_scan(bytes(data)) == {}
+        assert mz_codegen_scan(bytes(data)) == {}
 
 
 class TestMZDetection:
@@ -287,13 +287,13 @@ class TestMZDetection:
     def test_mz_with_an_chkstk_string_is_msvc(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import rebrew.toolchain_detect as td
 
-        monkeypatch.setattr(td, "_run_diec", lambda *a, **k: None)
+        monkeypatch.setattr(td, "run_diec", lambda *a, **k: None)
         monkeypatch.setattr(td, "detect_with_pdb", lambda *a, **k: None)
         monkeypatch.setattr(td, "detect_with_die", lambda *a, **k: None)
         monkeypatch.setattr(
             td, "load_binary", lambda *a, **k: SimpleNamespace(format="mz", data=b"", imports=[])
         )
-        monkeypatch.setattr(td, "_scan_strings", lambda *a, **k: ["__aNchkstk"])
+        monkeypatch.setattr(td, "scan_strings", lambda *a, **k: ["__aNchkstk"])
         info = detect_toolchain(Path("/tmp/prog.exe"))
         assert info.family == "msvc"
         assert info.arch == "x86_16"
@@ -305,7 +305,7 @@ class TestMZDetection:
         data[0:2] = b"MZ"
         data[0x14:0x16] = (0x100).to_bytes(2, "little")
         data[0x100:0x103] = bytes.fromhex("c9 c9 c9")  # leave x3
-        monkeypatch.setattr(td, "_run_diec", lambda *a, **k: None)
+        monkeypatch.setattr(td, "run_diec", lambda *a, **k: None)
         monkeypatch.setattr(td, "detect_with_pdb", lambda *a, **k: None)
         monkeypatch.setattr(td, "detect_with_die", lambda *a, **k: None)
         monkeypatch.setattr(
@@ -313,7 +313,7 @@ class TestMZDetection:
             "load_binary",
             lambda *a, **k: SimpleNamespace(format="mz", data=bytes(data), imports=[]),
         )
-        monkeypatch.setattr(td, "_scan_strings", lambda *a, **k: [])
+        monkeypatch.setattr(td, "scan_strings", lambda *a, **k: [])
         info = detect_toolchain(Path("/tmp/prog.exe"))
         assert any("leave epilogues" in e for e in info.evidence)
 

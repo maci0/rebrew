@@ -855,7 +855,7 @@ def check_includes(cfg: ProjectConfig) -> CheckResult:
             + " (its vendored INCLUDE is staged as C:\\INCLUDE in the sandbox).",
         )
     image_check = resolve_pkg_hook(
-        "_image_toolchain_check", image_toolchain_check, _DEFAULT_IMAGE_TOOLCHAIN_CHECK
+        "image_toolchain_check", image_toolchain_check, _DEFAULT_IMAGE_TOOLCHAIN_CHECK
     )
     image = image_check(cfg, "Include path", "includes")
     if image is not None:
@@ -888,7 +888,7 @@ def check_includes(cfg: ProjectConfig) -> CheckResult:
 def check_libs(cfg: ProjectConfig) -> CheckResult:
     """Check that the compiler lib directory exists."""
     image_check = resolve_pkg_hook(
-        "_image_toolchain_check", image_toolchain_check, _DEFAULT_IMAGE_TOOLCHAIN_CHECK
+        "image_toolchain_check", image_toolchain_check, _DEFAULT_IMAGE_TOOLCHAIN_CHECK
     )
     image = image_check(cfg, "Lib path", "libs")
     if image is not None:

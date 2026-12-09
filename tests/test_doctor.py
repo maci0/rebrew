@@ -993,7 +993,7 @@ class TestOptLevel:
         )
         monkeypatch.setattr(td, "detect_toolchain", lambda *a, **k: info)
         monkeypatch.setattr("rebrew.toolchain_cli.external_ranges", lambda cfg: [])
-        monkeypatch.setattr(doctor_mod, "_library_site_counts", lambda cfg, found: (1, 4))
+        monkeypatch.setattr(doctor_mod, "library_site_counts", lambda cfg, found: (1, 4))
         cfg = self._cfg(tmp_path, external_libs={"LIBCMT": "LIBCMT.lib"})
         res = self.check(cfg)
         assert res.status == OK

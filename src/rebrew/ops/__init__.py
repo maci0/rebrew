@@ -964,24 +964,12 @@ lazy from rebrew.ops.http import (
     accepts_progress as accepts_progress,
 )
 lazy from rebrew.ops.http import (
-    allowed_hosts_for as _allowed_hosts_for,  # noqa: F401
-)
-lazy from rebrew.ops.http import (
     allowed_hosts_for as allowed_hosts_for,
 )
 
 logger = logging.getLogger(__name__)
 
 _ALLOWED_HOST_RE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?")
-
-# Read by name through ``ops_binding`` (``invalid_request`` is public on
-# this module; ``named_snapshot`` imports it from here under that name).
-_DNS_SLOTS = DNS_SLOTS
-_communicate = communicate
-_run_rebrew_child = run_rebrew_child
-_stage_retained_snapshot = stage_retained_snapshot
-_fresh_sqlite_metadata = fresh_sqlite_metadata
-_run_intake = run_intake
 
 
 @dataclass(frozen=True)

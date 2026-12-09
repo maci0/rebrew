@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import override
 lazy import os
 lazy import re
+lazy import sys
 lazy import time
 lazy from collections.abc import Callable, Generator
 lazy from typing import Any
@@ -68,6 +69,20 @@ _ZERO_TRACE = "0" * 32
 _ZERO_SPAN = "0" * 16
 
 type Attribute = str | int | float | bool
+
+
+def latency_ms_from_ns(ns: float) -> float:
+    """Convert a latency sum to milliseconds, clamping corrupt totals to a finite value."""
+    if isinstance(ns, bool):
+        return 0.0
+    if isinstance(ns, float) and not math.isfinite(ns):
+        return sys.float_info.max if ns > 0 else 0.0
+    try:
+        if ns <= 0:
+            return 0.0
+        return ns / 1_000_000
+    except OverflowError:
+        return sys.float_info.max if ns > 0 else 0.0
 
 
 # ---------------------------------------------------------------------------

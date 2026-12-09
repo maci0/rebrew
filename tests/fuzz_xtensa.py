@@ -28,9 +28,6 @@ from fuzz_harness import run_main
 
 from rebrew.formats.xtensa import apply_xtensa_relocation, xtensa_symbol_relocations
 
-# Structured RELA entry: <IIi offset, info(sym<<8|kind), addend.
-_ENTRY = 12
-
 
 def _elf_mock(rela_content: bytes, size: int, sym_count: int = 2) -> tuple[Any, Any]:
     """Minimal ELF mock: one .text, one RELA section pointing at a symtab."""

@@ -687,24 +687,19 @@ class TestGaRunHistory:
         assert [r["symbol"] for r in iter_ga_runs(project_root)] == after_first
 
     def test_the_tail_window_keeps_the_record_it_cuts_into(self, project_root: Path) -> None:
-        # The dedupe reads a 1 MiB tail, so on a log this size the window
-        # starts mid-line.  Only the fragment of that first line is dropped;
-        # the record it was cut out of still has to be seen, or that one run
-        # duplicates on every replay.
-        p = project_root / ".rebrew" / "ga_runs.jsonl"
+        p = record_ga_run(project_root, target="S", va=0x1000, symbol="_victim", matched=True)
+        victim = p.read_bytes()
         pad = (
             json.dumps({"ts": "", "target": "S", "va": "0x2000", "symbol": "_pad"}) + "\n"
         ).encode()
-        victim = (
-            json.dumps({"ts": "", "target": "S", "va": "0x1000", "symbol": "_victim"}) + "\n"
-        ).encode()
-        # Size the tail so the window's first byte lands one byte into the
-        # victim line: size - TAIL == offset(victim) + 1.
+        # Make the nominal tail start inside the matching line, beyond the alignment slack.
+        prefix = pad * (solutions_module._TAIL_ALIGN_BYTES // len(pad) + 1)
         trailing = solutions_module._TAIL_READ_BYTES - len(victim) + 1
-        p.write_bytes(pad * 1000 + victim + b"\n" * trailing)
-        assert p.stat().st_size - solutions_module._TAIL_READ_BYTES == len(pad) * 1000 + 1
-        records = solutions_module._tail_records(p)
-        assert records[-1]["symbol"] == "_victim"
+        before = prefix + victim + b"\n" * trailing
+        p.write_bytes(before)
+        assert p.stat().st_size - solutions_module._TAIL_READ_BYTES == len(prefix) + 1
+        record_ga_run(project_root, target="S", va=0x1000, symbol="_victim", matched=True)
+        assert p.read_bytes() == before
 
     def test_target_filter(self, project_root: Path) -> None:
         record_ga_run(project_root, target="SERVER", va=0x1000, symbol="_a", matched=True)
@@ -1159,13 +1154,13 @@ class TestJsonParserLimits:
         assert path.read_bytes() == before
 
     @pytest.mark.parametrize("newline", [b"", b"\n"])
-    def test_full_scan_skips_records_exceeding_parser_limits(
+    def test_duplicate_scan_skips_records_exceeding_parser_limits(
         self, project_root: Path, newline: bytes
     ) -> None:
         path = project_root / ".rebrew" / "ga_runs.jsonl"
         raw = self._BAD_LINE + newline
         path.write_bytes(raw)
-        assert not solutions_module._win_present(path, "missing-run")
+        assert not solutions_module._record_present(path, "missing-run", "SERVER", "", True)
         assert path.read_bytes() == raw
 
     def test_unreadable_log_warns_but_stays_fail_open(
@@ -1174,8 +1169,7 @@ class TestJsonParserLimits:
         path = project_root / ".rebrew" / "ga_runs.jsonl"
         path.mkdir(parents=True)
         with caplog.at_level("WARNING", logger="rebrew.matcher.solutions"):
-            assert solutions_module._tail_records(path) == []
-            assert solutions_module._win_present(path, "missing-run") is False
+            assert not solutions_module._record_present(path, "missing-run", "SERVER", "", True)
         assert "cannot read GA run log" in caplog.text
 
     def test_missing_log_stays_silent(
@@ -1183,7 +1177,7 @@ class TestJsonParserLimits:
     ) -> None:
         path = project_root / ".rebrew" / "ga_runs.jsonl"
         with caplog.at_level("WARNING", logger="rebrew.matcher.solutions"):
-            assert solutions_module._tail_records(path) == []
+            assert not solutions_module._record_present(path, "missing-run", "SERVER", "", True)
         assert "cannot read GA run log" not in caplog.text
 
     def test_pruning_preserves_records_exceeding_parser_limits(

@@ -68,12 +68,6 @@ from pathlib import Path
 
 # --- Makefile recipe extraction ---
 
-# A target header starts at column 0 and carries a ':' that is not
-# ':=' and not inside a variable value (``VAR := ...`` / ``VAR = ...``
-# never reach a recipe). Continuation lines of a wrapped header are
-# indented with a tab in this tree and are consumed as part of the
-# header before any recipe lines are collected.
-_TARGET_RE = re.compile(r"^[^ \t#][^=]*:(?!=)")
 _PLAIN_VAR_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 

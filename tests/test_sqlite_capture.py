@@ -67,7 +67,7 @@ def _verify_cli(
 def test_fresh_capture_has_verified_self_contained_sqlite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    intake = ops._run_intake
+    intake = ops.run_intake
     migrate = transfer.migrate_metadata
     calls: list[dict[str, Any]] = []
     original = b""
@@ -110,7 +110,7 @@ def test_fresh_capture_has_verified_self_contained_sqlite(
         assert (cfg.metadata_dir / "rebrew-functions.toml").read_bytes() == original
         return report
 
-    monkeypatch.setattr(ops, "_run_intake", seed)
+    monkeypatch.setattr(ops, "run_intake", seed)
     monkeypatch.setattr(transfer, "migrate_metadata", observe)
     capture, report = _capture(tmp_path)
     assert capture["version"] == 3
@@ -373,14 +373,14 @@ def test_fresh_capture_refuses_missing_function_document(
 ) -> None:
     from rebrew.metadata.storage import metadata_store
 
-    intake = ops._run_intake
+    intake = ops.run_intake
 
     def missing(binary: Path, root: Path, target: str) -> Any:
         result = intake(binary, root, target)
         metadata_store(root / "rebrew-functions.toml").remove()
         return result
 
-    monkeypatch.setattr(ops, "_run_intake", missing)
+    monkeypatch.setattr(ops, "run_intake", missing)
     with pytest.raises(ops.OpsError, match="requires function metadata before import"):
         _capture(tmp_path)
 

@@ -17,58 +17,58 @@ import pytest
 
 from rebrew.toolchain_detect import (
     ToolchainInfo,
-    _diec_version_hint,
-    _gcc_era_hint,
     detect_toolchain,
     detect_with_die,
     detect_with_pdb,
+    diec_version_hint,
+    gcc_era_hint,
     profile_matches_detection,
 )
 
 
 class TestGccEraHint:
     def test_old_style_majority(self) -> None:
-        assert "pre-8" in _gcc_era_hint(count_modern=2, count_old=50)
+        assert "pre-8" in gcc_era_hint(count_modern=2, count_old=50)
 
     def test_modern_style_majority(self) -> None:
-        assert "modern" in _gcc_era_hint(count_modern=50, count_old=2)
+        assert "modern" in gcc_era_hint(count_modern=50, count_old=2)
 
     def test_too_few_samples(self) -> None:
-        assert _gcc_era_hint(count_modern=1, count_old=2) == ""
+        assert gcc_era_hint(count_modern=1, count_old=2) == ""
 
 
 class TestDiecVersionHint:
     def test_msvc_version_mapping(self) -> None:
         dets = [{"values": [{"name": "Microsoft Visual C/C++", "version": "12.00.9782"}]}]
-        assert _diec_version_hint(dets) == "MSVC 6.0"
+        assert diec_version_hint(dets) == "MSVC 6.0"
 
     def test_delphi_version(self) -> None:
         dets = [{"values": [{"name": "Borland Delphi", "version": "2"}]}]
-        assert _diec_version_hint(dets) == "Borland Delphi 2"
+        assert diec_version_hint(dets) == "Borland Delphi 2"
 
     def test_mingw_without_version(self) -> None:
         dets = [{"values": [{"name": "MinGW", "version": ""}]}]
-        assert _diec_version_hint(dets) == "MinGW GCC"
+        assert diec_version_hint(dets) == "MinGW GCC"
 
     def test_no_compiler(self) -> None:
-        assert _diec_version_hint([]) == ""
+        assert diec_version_hint([]) == ""
 
     def test_linker_fallback(self) -> None:
         # explorer.exe on Win2K yields only a Linker record — the era comes
         # from the linker version.
         dets = [{"values": [{"name": "Microsoft Linker", "version": "5.12.9049"}]}]
-        assert _diec_version_hint(dets) == "MSVC 5.0 (linker 5.12.9049)"
+        assert diec_version_hint(dets) == "MSVC 5.0 (linker 5.12.9049)"
 
     def test_linker_fallback_unmapped_era(self) -> None:
         dets = [{"values": [{"name": "Microsoft Linker", "version": "9.00.30729"}]}]
-        assert _diec_version_hint(dets) == "MSVC 9.0 (linker 9.00.30729)"
+        assert diec_version_hint(dets) == "MSVC 9.0 (linker 9.00.30729)"
 
     def test_linker_fallback_msvc10_and_11(self) -> None:
         # VC 10.0/11.0 linkers report 10.00 / 11.00; the era map stopped at 9.
         dets = [{"values": [{"name": "Microsoft Linker", "version": "10.00.40219"}]}]
-        assert _diec_version_hint(dets) == "MSVC 10.0 (linker 10.00.40219)"
+        assert diec_version_hint(dets) == "MSVC 10.0 (linker 10.00.40219)"
         dets = [{"values": [{"name": "Microsoft Linker", "version": "11.00.51106"}]}]
-        assert _diec_version_hint(dets) == "MSVC 11.0 (linker 11.00.51106)"
+        assert diec_version_hint(dets) == "MSVC 11.0 (linker 11.00.51106)"
 
 
 class TestProfileMatches:
@@ -176,7 +176,7 @@ class TestDetectionText:
 
 class TestDetectWithDie:
     def test_diec_missing_reports_status(self, monkeypatch) -> None:
-        monkeypatch.setattr("rebrew.toolchain_detect._find_diec", lambda: None)
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: None)
         info = detect_with_die(Path("x.exe"))
         assert info is not None
         assert info.family == "unknown"
@@ -200,8 +200,8 @@ class TestDetectWithDie:
                 ]
             }
         ]
-        monkeypatch.setattr("rebrew.toolchain_detect._find_diec", lambda: Path("diec"))
-        monkeypatch.setattr("rebrew.toolchain_detect._run_diec", lambda *a, **k: dets)
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: dets)
         info = detect_with_die(Path("x.exe"))
         assert info is not None
         assert info.family == "msvc"
@@ -222,8 +222,8 @@ class TestDetectWithDie:
                 ]
             }
         ]
-        monkeypatch.setattr("rebrew.toolchain_detect._find_diec", lambda: Path("diec"))
-        monkeypatch.setattr("rebrew.toolchain_detect._run_diec", lambda *a, **k: dets)
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: dets)
         info = detect_with_die(Path("x.exe"))
         assert info is not None
         assert info.family == "delphi"
@@ -235,8 +235,8 @@ class TestDetectWithDie:
         dets = [
             {"values": [{"type": "Heur", "name": "Debug data", "string": "Debug data: Contains"}]}
         ]
-        monkeypatch.setattr("rebrew.toolchain_detect._find_diec", lambda: Path("diec"))
-        monkeypatch.setattr("rebrew.toolchain_detect._run_diec", lambda *a, **k: dets)
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: dets)
         info = detect_with_die(Path("x.exe"))
         assert info is not None
         assert info.family == "unknown"
@@ -307,8 +307,8 @@ class TestOrchestration:
                 ]
             }
         ]
-        monkeypatch.setattr("rebrew.toolchain_detect._find_diec", lambda: Path("diec"))
-        monkeypatch.setattr("rebrew.toolchain_detect._run_diec", lambda *a, **k: dets)
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: dets)
         monkeypatch.setattr("rebrew.toolchain_detect.detect_with_pdb", lambda *a, **k: None)
 
         # fake binary parse: write a minimal file; load_binary will fail,
@@ -336,8 +336,8 @@ class TestOrchestration:
                 ]
             }
         ]
-        monkeypatch.setattr("rebrew.toolchain_detect._find_diec", lambda: Path("diec"))
-        monkeypatch.setattr("rebrew.toolchain_detect._run_diec", lambda *a, **k: dets)
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: dets)
         info = detect_with_die(Path("x.exe"))
         assert info.family == "watcom"
         assert "Watcom C/C++" in info.version_hint
@@ -355,8 +355,8 @@ class TestOrchestration:
                 ]
             }
         ]
-        monkeypatch.setattr("rebrew.toolchain_detect._find_diec", lambda: Path("diec"))
-        monkeypatch.setattr("rebrew.toolchain_detect._run_diec", lambda *a, **k: dets)
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: dets)
         info = detect_with_die(Path("x.exe"))
         assert info.family == "borlandc"
 
@@ -413,14 +413,14 @@ def _fake_binary(
 
 class TestHeuristicsFamilies:
     def test_watcom_sections_and_strings(self, monkeypatch, tmp_path: Path) -> None:
-        monkeypatch.setattr("rebrew.toolchain_detect._run_diec", lambda *a, **k: None)
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: None)
         monkeypatch.setattr("rebrew.toolchain_detect.detect_with_pdb", lambda *a, **k: None)
         monkeypatch.setattr(
             "rebrew.toolchain_detect.load_binary",
             lambda *a, **k: _fake_binary(["_TEXT", "_DATA", "_BSS"]),
         )
         monkeypatch.setattr(
-            "rebrew.toolchain_detect._scan_strings", lambda *a, **k: ["Open Watcom C/C++"]
+            "rebrew.toolchain_detect.scan_strings", lambda *a, **k: ["Open Watcom C/C++"]
         )
         info = detect_toolchain(tmp_path / "prog.exe")
         assert info.family == "watcom"
@@ -428,39 +428,39 @@ class TestHeuristicsFamilies:
         assert info.detected_by == "heuristics"
 
     def test_watcom_sections_without_strings(self, monkeypatch, tmp_path: Path) -> None:
-        monkeypatch.setattr("rebrew.toolchain_detect._run_diec", lambda *a, **k: None)
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: None)
         monkeypatch.setattr("rebrew.toolchain_detect.detect_with_pdb", lambda *a, **k: None)
         monkeypatch.setattr(
             "rebrew.toolchain_detect.load_binary",
             lambda *a, **k: _fake_binary(["_TEXT", "_DATA"]),
         )
-        monkeypatch.setattr("rebrew.toolchain_detect._scan_strings", lambda *a, **k: [])
+        monkeypatch.setattr("rebrew.toolchain_detect.scan_strings", lambda *a, **k: [])
         info = detect_toolchain(tmp_path / "prog.exe")
         assert info.family == "watcom"
         assert info.confidence == "medium"
 
     def test_borlandc_runtime_imports(self, monkeypatch, tmp_path: Path) -> None:
-        monkeypatch.setattr("rebrew.toolchain_detect._run_diec", lambda *a, **k: None)
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: None)
         monkeypatch.setattr("rebrew.toolchain_detect.detect_with_pdb", lambda *a, **k: None)
         # CODE/DATA/BSS without Delphi strings + a C++Builder runtime import.
         monkeypatch.setattr(
             "rebrew.toolchain_detect.load_binary",
             lambda *a, **k: _fake_binary(["CODE", "DATA", "BSS"], dlls=["CW32.DLL"]),
         )
-        monkeypatch.setattr("rebrew.toolchain_detect._scan_strings", lambda *a, **k: [])
+        monkeypatch.setattr("rebrew.toolchain_detect.scan_strings", lambda *a, **k: [])
         info = detect_toolchain(tmp_path / "prog.exe")
         assert info.family == "borlandc"
         assert info.confidence == "medium"
 
     def test_borlandc_strings_without_delphi(self, monkeypatch, tmp_path: Path) -> None:
-        monkeypatch.setattr("rebrew.toolchain_detect._run_diec", lambda *a, **k: None)
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: None)
         monkeypatch.setattr("rebrew.toolchain_detect.detect_with_pdb", lambda *a, **k: None)
         monkeypatch.setattr(
             "rebrew.toolchain_detect.load_binary",
             lambda *a, **k: _fake_binary(["CODE", "DATA", "BSS"], dlls=["KERNEL32.dll"]),
         )
         monkeypatch.setattr(
-            "rebrew.toolchain_detect._scan_strings", lambda *a, **k: ["Borland C++ Runtime Library"]
+            "rebrew.toolchain_detect.scan_strings", lambda *a, **k: ["Borland C++ Runtime Library"]
         )
         info = detect_toolchain(tmp_path / "prog.exe")
         assert info.family == "borlandc"
@@ -469,25 +469,25 @@ class TestHeuristicsFamilies:
     def test_borland_sections_without_any_strings_stays_unknown(
         self, monkeypatch, tmp_path: Path
     ) -> None:
-        monkeypatch.setattr("rebrew.toolchain_detect._run_diec", lambda *a, **k: None)
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: None)
         monkeypatch.setattr("rebrew.toolchain_detect.detect_with_pdb", lambda *a, **k: None)
         monkeypatch.setattr(
             "rebrew.toolchain_detect.load_binary",
             lambda *a, **k: _fake_binary(["CODE", "DATA", "BSS"], dlls=["KERNEL32.dll"]),
         )
-        monkeypatch.setattr("rebrew.toolchain_detect._scan_strings", lambda *a, **k: [])
+        monkeypatch.setattr("rebrew.toolchain_detect.scan_strings", lambda *a, **k: [])
         info = detect_toolchain(tmp_path / "prog.exe")
         assert info.family == "unknown"
 
     def test_symantec_strings_detected(self, monkeypatch, tmp_path: Path) -> None:
-        monkeypatch.setattr("rebrew.toolchain_detect._run_diec", lambda *a, **k: None)
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: None)
         monkeypatch.setattr("rebrew.toolchain_detect.detect_with_pdb", lambda *a, **k: None)
         monkeypatch.setattr(
             "rebrew.toolchain_detect.load_binary",
             lambda *a, **k: _fake_binary(["CODE", "DATA"]),
         )
         monkeypatch.setattr(
-            "rebrew.toolchain_detect._scan_strings",
+            "rebrew.toolchain_detect.scan_strings",
             lambda *a, **k: ["Symantec C++ Runtime"],
         )
         info = detect_toolchain(tmp_path / "prog.exe")
@@ -503,7 +503,7 @@ class TestNEStringDetection:
         from rebrew.toolchain_detect import detect_toolchain
 
         # Minimal MZ+NE header + the Delphi copyright string far into the file
-        # (beyond _scan_strings' 256-string cap — exercises the byte scan).
+        # (beyond scan_strings' 256-string cap — exercises the byte scan).
         ne = tmp_path / "game.ne"
         data = bytearray(0x4000)
         data[0:2] = b"MZ"
@@ -555,7 +555,7 @@ class TestNEStringDetection:
         )
         ne.write_bytes(bytes(data))
 
-        monkeypatch.setattr("rebrew.toolchain_detect._scan_strings", lambda *a, **k: [])
+        monkeypatch.setattr("rebrew.toolchain_detect.scan_strings", lambda *a, **k: [])
         info = detect_toolchain(ne)
         assert info.family == "delphi"
         assert info.confidence == "high"
@@ -584,7 +584,7 @@ class TestNEStringDetection:
         )
         ne.write_bytes(bytes(data))
 
-        monkeypatch.setattr("rebrew.toolchain_detect._scan_strings", lambda *a, **k: [])
+        monkeypatch.setattr("rebrew.toolchain_detect.scan_strings", lambda *a, **k: [])
         info = detect_toolchain(ne)
         assert info.family == "msvc"
         assert "MSVC" in info.version_hint
@@ -647,14 +647,14 @@ class TestCrtLinkage:
     ]
 
     def _detect(self, monkeypatch, tmp_path: Path, dlls: list[str]) -> ToolchainInfo:
-        monkeypatch.setattr("rebrew.toolchain_detect._find_diec", lambda: Path("diec"))
-        monkeypatch.setattr("rebrew.toolchain_detect._run_diec", lambda *a, **k: self._MSVC_DETS)
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: self._MSVC_DETS)
         monkeypatch.setattr("rebrew.toolchain_detect.detect_with_pdb", lambda *a, **k: None)
         monkeypatch.setattr(
             "rebrew.toolchain_detect.load_binary",
             lambda *a, **k: _fake_binary([".text", ".data", ".rdata"], dlls=dlls),
         )
-        monkeypatch.setattr("rebrew.toolchain_detect._scan_strings", lambda *a, **k: [])
+        monkeypatch.setattr("rebrew.toolchain_detect.scan_strings", lambda *a, **k: [])
         return detect_toolchain(tmp_path / "prog.exe")
 
     def test_dynamic_crt_msvcrt(self, monkeypatch, tmp_path: Path) -> None:
@@ -703,7 +703,7 @@ class TestOptLevelFingerprint:
     ) -> ToolchainInfo:
         import rebrew.toolchain_detect as td
 
-        monkeypatch.setattr(td, "_run_diec", lambda *a, **k: None)
+        monkeypatch.setattr(td, "run_diec", lambda *a, **k: None)
         monkeypatch.setattr(td, "detect_with_pdb", lambda *a, **k: None)
         monkeypatch.setattr(td, "detect_with_die", lambda *a, **k: self._msvc_die())
         monkeypatch.setattr(
@@ -770,7 +770,7 @@ class TestOptLevelFingerprint:
     def test_non_msvc_skips_fingerprint(self, monkeypatch: object, tmp_path: Path) -> None:
         import rebrew.toolchain_detect as td
 
-        monkeypatch.setattr(td, "_run_diec", lambda *a, **k: None)
+        monkeypatch.setattr(td, "run_diec", lambda *a, **k: None)
         monkeypatch.setattr(td, "detect_with_pdb", lambda *a, **k: None)
         monkeypatch.setattr(
             td, "detect_with_die", lambda *a, **k: ToolchainInfo(family="mingw", confidence="high")
@@ -844,8 +844,8 @@ class TestCodegenCorpusOptLevel:
         import rebrew.toolchain_detect as td
 
         rule = self._opt_level()
-        assert [bytes.fromhex(p) for p in rule["o2_wrappers"]] == list(td._O2_WRAPPERS)
-        assert [bytes.fromhex(p) for p in rule["o1_wrappers"]] == list(td._O1_WRAPPERS)
+        assert [bytes.fromhex(p) for p in rule["o2_wrappers"]] == list(td.O2_WRAPPERS)
+        assert [bytes.fromhex(p) for p in rule["o1_wrappers"]] == list(td.O1_WRAPPERS)
         sites, ratio = rule["min_sites"], rule["dominance_ratio"]
         assert sites == td.OPT_MIN_SITES
         assert td.opt_level_from_counts(sites, 0) == "/O2"
@@ -992,7 +992,7 @@ class TestDiecPath:
     ) -> None:
         import subprocess
 
-        from rebrew.toolchain_detect import _run_diec
+        from rebrew.toolchain_detect import run_diec
 
         real = tmp_path / "real"
         real.mkdir()
@@ -1005,13 +1005,13 @@ class TestDiecPath:
             return subprocess.CompletedProcess(argv, 0, stdout='{"detects": []}', stderr="")
 
         monkeypatch.setattr("rebrew.toolchain_detect.run_process_group", _run)
-        _run_diec(tmp_path / "link" / "x.exe", diec=Path("/opt/diec"))
+        run_diec(tmp_path / "link" / "x.exe", diec=Path("/opt/diec"))
         assert seen[0][-1] == str((real / "x.exe").resolve())
 
     def test_installed_diec_reads_a_file_behind_a_symlinked_directory(self, tmp_path: Path) -> None:
         import shutil
 
-        from rebrew.toolchain_detect import _run_diec
+        from rebrew.toolchain_detect import run_diec
 
         if shutil.which("diec") is None:
             pytest.skip("no diec on PATH")
@@ -1019,7 +1019,7 @@ class TestDiecPath:
         link.symlink_to(Path(__file__).parent / "fixtures", target_is_directory=True)
         # Resolved path reads: a non-empty detects list of dicts, where an
         # unresolved symlinked path makes diec print nothing (None here).
-        dets = _run_diec(link / "mini_pe.exe")
+        dets = run_diec(link / "mini_pe.exe")
         assert dets
         assert all(isinstance(d, dict) for d in dets)
 

@@ -107,39 +107,6 @@ _DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
 _MAX_LATENCY_MS = 1e302
 
 
-def _latency_ms_from_ns(ns: float) -> float:
-    """Integer-ns latency sum as float ms, saturating past float range.
-
-    ``huge_int / 1_000_000`` raises ``OverflowError`` (a corrupt or
-    test-built total past float max), and a legacy float total can be
-    inf: both read as the largest finite ms instead of crashing the
-    scrape or emitting a bare ``inf`` Prometheus gauge.
-    """
-    if isinstance(ns, bool):
-        return 0.0
-    if isinstance(ns, float) and not math.isfinite(ns):
-        return sys.float_info.max if ns > 0 else 0.0
-    try:
-        # A negative sum is corrupt (samples are clamped non-negative
-        # before they accumulate): read 0.0, not a negative total/mean.
-        if ns <= 0:
-            return 0.0
-        return ns / 1_000_000
-    except OverflowError:
-        return sys.float_info.max if ns > 0 else 0.0
-
-
-def _finite_latency_ms(value: Any) -> float:
-    """A legacy already-ms total as finite float ms (``+inf`` saturates)."""
-    if isinstance(value, float):
-        if value == float("inf"):
-            return sys.float_info.max
-        return value if math.isfinite(value) and value > 0 else 0.0
-    if isinstance(value, int) and not isinstance(value, bool):
-        return _latency_ms_from_ns(value * 1_000_000)
-    return 0.0
-
-
 def _finite_count(value: Any) -> int:
     """Counter as int, or 0 when corrupt: ``int(2.9)`` truncates, ``int(inf)`` raises."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -293,7 +260,7 @@ class OpsServer(ThreadingHTTPServer):
             self._draining = False
             self._idle = threading.Condition()
             self.allowed_hosts = (
-                ops_binding("_allowed_hosts_for", allowed_hosts_for)(
+                ops_binding("allowed_hosts_for", allowed_hosts_for)(
                     address[0], self.server_address[1]
                 )
                 | allowed_hosts
@@ -596,7 +563,7 @@ class OpsServer(ThreadingHTTPServer):
                 },
             )
             entry["count"] += 1
-            entry["latency_ns"] = entry.get("latency_ns", 0) + elapsed_ns
+            entry["latency_ns"] += elapsed_ns
             entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
             slow = elapsed_ms >= SLOW_REQUEST_MS
             if slow:
@@ -609,7 +576,7 @@ class OpsServer(ThreadingHTTPServer):
                 entry["server_errors"] += 1
             elif code >= 400:
                 entry["client_errors"] += 1
-            self._latency_ns_total = getattr(self, "_latency_ns_total", 0) + elapsed_ns
+            self._latency_ns_total += elapsed_ns
             self._latency_ms_max = max(self._latency_ms_max, elapsed_ms)
             for index, bound in enumerate(LATENCY_BUCKETS_MS):
                 if elapsed_ms <= bound:
@@ -725,14 +692,7 @@ class OpsServer(ThreadingHTTPServer):
             uptime = ops_binding("time", time).monotonic() - self._started_at
             if not math.isfinite(uptime) or uptime < 0:
                 uptime = 0.0
-            # Convert the exact integer-ns sum to float ms once, here:
-            # ``getattr`` keeps a bare (test-built) server with only the
-            # legacy float field reporting its value instead of raising.
-            latency_ms_total = getattr(self, "_latency_ns_total", None)
-            if latency_ms_total is None:
-                latency_ms_total = _finite_latency_ms(getattr(self, "_latency_ms_total", 0.0))
-            else:
-                latency_ms_total = _latency_ms_from_ns(latency_ms_total)
+            latency_ms_total = telemetry.latency_ms_from_ns(self._latency_ns_total)
             return (
                 {
                     "request_count": self._request_count,
@@ -757,11 +717,7 @@ class OpsServer(ThreadingHTTPServer):
                 {
                     op: {
                         **entry,
-                        # Exact integer-ns sum converted once; legacy
-                        # entries carrying only float ms keep their value.
-                        "latency_ms": _latency_ms_from_ns(entry["latency_ns"])
-                        if "latency_ns" in entry
-                        else _finite_latency_ms(entry.get("latency_ms", 0.0)),
+                        "latency_ms": telemetry.latency_ms_from_ns(entry["latency_ns"]),
                     }
                     for op, entry in self._per_op.items()
                 },

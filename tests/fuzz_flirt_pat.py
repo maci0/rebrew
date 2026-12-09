@@ -82,10 +82,8 @@ def TestOneInput(data: bytes) -> None:
     ValueError/OSError/struct.error and LIEF's own rejections); whatever
     they return must keep its documented shape.
 
-    _reloc_span / _reloc_fixup_width never return an unbounded width:
-    a bogus LIEF bit-size yields a clamped 1..8 span, and an unknown
-    COFF type falls back to a positive width.  _crc16_flirt stays in
-    domain and is deterministic.
+    _reloc_span clamps invalid bit sizes to 1..8 bytes. _crc16_flirt stays
+    in range and is deterministic.
     """
     assert 1 <= _reloc_span(0) <= 8
     assert _reloc_span(2**64 - 1) <= 8

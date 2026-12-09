@@ -38,7 +38,7 @@ _JSON_SCALAR = st.one_of(
     st.none(),
     st.booleans(),
     st.integers(min_value=-(2**63), max_value=2**64),
-    st.floats(allow_nan=True, allow_infinity=True),
+    st.floats(allow_nan=False, allow_infinity=False),
     st.text(max_size=16),
 )
 _JSON_VALUE = st.recursive(
@@ -69,7 +69,7 @@ def _reply_tree(root: Path, files: dict[str, Any]) -> Path:
     reply = root / ".cmake" / "api" / "v1" / "reply"
     reply.mkdir(parents=True)
     for name, payload in files.items():
-        text = payload if isinstance(payload, str) else json.dumps(payload)
+        text = payload if isinstance(payload, str) else json.dumps(payload, allow_nan=False)
         (reply / name).write_text(text, encoding="utf-8")
     return root
 
@@ -99,7 +99,7 @@ def test_compile_commands_survive_arbitrary_json(work_dir: Path, payload: Any) -
     would pass vacuously below.
     """
     root = _case_dir(work_dir)
-    raw = payload if isinstance(payload, str) else json.dumps(payload)
+    raw = payload if isinstance(payload, str) else json.dumps(payload, allow_nan=False)
     (root / "compile_commands.json").write_text(raw, encoding="utf-8")
     entries = parse_compile_commands(root)
     if entries is None:
@@ -117,6 +117,14 @@ def test_compile_commands_survive_arbitrary_json(work_dir: Path, payload: Any) -
                 # A string-file entry is kept (see parser contract); its
                 # tokens come from arguments/command when present.
                 assert any(e["file"] == raw_entry["file"] for e in entries), raw_entry
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_compile_commands_reject_non_finite_json_literals(tmp_path: Path, constant: str) -> None:
+    (tmp_path / "compile_commands.json").write_text(
+        f'[{constant}, {{"file": "src/a.c"}}]', encoding="utf-8"
+    )
+    assert parse_compile_commands(tmp_path) is None
 
 
 @settings(max_examples=200, deadline=None)

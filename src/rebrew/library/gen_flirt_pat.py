@@ -614,20 +614,6 @@ def _elf_fixup_width(reloc: Any) -> int:
     return 4
 
 
-def _reloc_fixup_width(reloc: Any) -> int:
-    """Fixup width in bytes for a COFF relocation, derived from its type.
-
-    Falls back to the LIEF ``size`` field (bits) when the type is unknown.
-    """
-    name = str(reloc.type).rsplit(".", 1)[-1]
-    if name.endswith("_ABSOLUTE"):
-        return 0  # COFF padding records do not modify the image.
-    width = _COFF_FIXUP_WIDTHS.get(name)
-    if width is not None:
-        return width
-    return max(int(reloc.size) // 8, 1)
-
-
 def _build_crc16_table() -> list[int]:
     """Build the 256-entry lookup table for IDA's FLIRT CRC16 variant."""
     table = []

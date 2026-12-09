@@ -291,24 +291,24 @@ class TestAssemblyLint:
         assert any(c == "E023" for _, c, _ in lint_file(file, cfg).errors)
 
     def test_stale_missing_and_foreign_records_are_visible(self, tmp_path: Path) -> None:
-        from rebrew.lint import _check_W031_source_provenance
+        from rebrew.lint.metadata_rules import check_W031_source_provenance
 
         file = _source(tmp_path)
         cfg = ProjectConfig(root=tmp_path, reversed_dir=tmp_path, module="CLIENT")
         cfg.target_modules = {"CLIENT", "SERVER"}
         for module in ("CLIENT", "SERVER"):
             document_assembly(tmp_path, file, "fill0", module, "Original")
-        assert _check_W031_source_provenance(cfg) == []
+        assert check_W031_source_provenance(cfg) == []
         file.write_text(SOURCE.replace("eax, 0", "eax, 2"))
-        results = _check_W031_source_provenance(cfg)
+        results = check_W031_source_provenance(cfg)
         assert len(results[0].warnings) == 1
         assert "stale" in results[0].warnings[0][2]
         assert "CLIENT:helpers.c:fill0" in results[0].warnings[0][2]
         file.unlink()
-        assert "cannot be checked" in _check_W031_source_provenance(cfg)[0].warnings[0][2]
+        assert "cannot be checked" in check_W031_source_provenance(cfg)[0].warnings[0][2]
         _source(tmp_path)
         document_assembly(tmp_path, file, "fill0", "REMOVED", "Original")
-        assert "unknown target" in _check_W031_source_provenance(cfg)[0].warnings[0][2]
+        assert "unknown target" in check_W031_source_provenance(cfg)[0].warnings[0][2]
 
     def test_malformed_store_never_exempts_assembly(self, tmp_path: Path) -> None:
 

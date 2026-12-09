@@ -1020,7 +1020,7 @@ def _install_in_process_rebrew(monkeypatch: pytest.MonkeyPatch) -> None:
         report: dict[str, Any] = json.loads(stdout)
         return report
 
-    monkeypatch.setattr(ops, "_run_rebrew_child", _run_in_process)
+    monkeypatch.setattr(ops, "run_rebrew_child", _run_in_process)
 
 
 def _compiling_at(

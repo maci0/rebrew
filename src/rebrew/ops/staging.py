@@ -156,7 +156,7 @@ def check_download_host(hostname: str) -> str:
     # request thread (and its worker slot) for the kernel timeout. A timed-out
     # resolver cannot be cancelled, so retain at most DNS_RESOLUTION_LIMIT of
     # them and refuse further URL lookups until one finishes.
-    slots = ops_binding("_DNS_SLOTS", DNS_SLOTS)
+    slots = ops_binding("DNS_SLOTS", DNS_SLOTS)
     if not slots.acquire(blocking=False):
         raise OpsError("url host cannot be resolved")
     _result: list[Any] = []
@@ -660,7 +660,7 @@ def retained_target_snapshot(
     ):
         root = Path(temp).resolve()
         with step("staging the retained snapshot"):
-            destination = ops_binding("_stage_retained_snapshot", stage_retained_snapshot)(
+            destination = ops_binding("stage_retained_snapshot", stage_retained_snapshot)(
                 config, root, files, target_name, sha256, binary_key, binary_url, exclusive=False
             )
             from rebrew.metadata.sqlite import DATABASE_FILENAME

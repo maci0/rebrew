@@ -111,7 +111,7 @@ _DETECTION_FIELDS = {
     "profile_compat": "PROFILE_COMPAT_ALL",
     "rich_build_profiles": "RICH_BUILD_PROFILES_ALL",
     "linker_era_profiles": "LINKER_ERA_PROFILES_ALL",
-    "detectors": "_PLUGIN_DETECTORS",
+    "detectors": "PLUGIN_DETECTORS",
 }
 
 
@@ -129,7 +129,7 @@ def _publish_detection_tables(monkeypatch: pytest.MonkeyPatch, **fields: Any) ->
     for field, value in fields.items():
         monkeypatch.setattr(td, _DETECTION_FIELDS[field], value)
     monkeypatch.setattr(
-        td, "_DETECTION_TABLES", dataclasses.replace(td.detection_tables(), **fields)
+        td, "DETECTION_TABLES", dataclasses.replace(td.detection_tables(), **fields)
     )
 
 
@@ -151,8 +151,8 @@ _REGISTRY_SNAPSHOTS: tuple[tuple[str, str], ...] = (
     ("rebrew.compiler.toolchain", "TOOLCHAINS"),
     ("rebrew.compiler.toolchain", "TOOLCHAIN_ORIGINS"),
     ("rebrew.toolchain_detect", "LINKER_ERA_PROFILES_ALL"),
-    ("rebrew.toolchain_detect", "_DETECTION_TABLES"),
-    ("rebrew.toolchain_detect", "_PLUGIN_DETECTORS"),
+    ("rebrew.toolchain_detect", "DETECTION_TABLES"),
+    ("rebrew.toolchain_detect", "PLUGIN_DETECTORS"),
     ("rebrew.toolchain_detect", "PROFILE_COMPAT_ALL"),
     ("rebrew.toolchain_detect", "RICH_BUILD_PROFILES_ALL"),
 )
@@ -1353,7 +1353,7 @@ class TestDetectionTablesSnapshot:
         assert tables.profile_compat == td.PROFILE_COMPAT_ALL
         assert tables.rich_build_profiles == td.RICH_BUILD_PROFILES_ALL
         assert tables.linker_era_profiles == td.LINKER_ERA_PROFILES_ALL
-        assert tables.detectors == td._PLUGIN_DETECTORS
+        assert tables.detectors == td.PLUGIN_DETECTORS
 
     def test_returned_tables_cannot_modify_the_live_generation(self) -> None:
         import rebrew.toolchain_detect as td

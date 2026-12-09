@@ -10,7 +10,7 @@ from source_util import write_source
 from rebrew.compiler.overrides import resolve_compile_overrides_cached
 from rebrew.config import load_config
 from rebrew.coverage.project import load_project_coverage
-from rebrew.lint import _check_W031_metadata_store
+from rebrew.lint.metadata_rules import check_W031_metadata_store
 from rebrew.metadata.functions import (
     get_entry,
     remove_field,
@@ -211,7 +211,7 @@ def test_lint_requires_a_verdict_for_similarity(tmp_path: Path) -> None:
     path = tmp_path / "rebrew-functions.toml"
     path.chmod(0o644)
     path.write_text('format=3\n["GOOD.0x401000"]\nsimilarity=50\n')
-    findings = _check_W031_metadata_store(cfg)
+    findings = check_W031_metadata_store(cfg)
     assert any(
         "similarity" in message and "verdict" in message
         for result in findings

@@ -3065,29 +3065,25 @@ class TestStripWorkCounter:
     CPU).  The counter is load-independent, so this holds on busy CI.
     """
 
-    def test_one_strip_call_per_line(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        from rebrew import lint as lint_mod
+    def test_one_strip_pass_per_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.lint import source_rules
 
         calls = 0
-        orig = lint_mod._strip_c_comments_strings
+        orig = source_rules._strip_all_with_text
 
-        def counting(line: str, in_block_comment: bool) -> tuple[str, bool]:
+        def counting(lines: list[str], **kwargs: Any) -> tuple[list[str], str]:
             nonlocal calls
             calls += 1
-            return orig(line, in_block_comment)
+            return orig(lines, **kwargs)
 
-        monkeypatch.setattr(lint_mod, "_strip_c_comments_strings", counting)
+        monkeypatch.setattr(source_rules, "_strip_all_with_text", counting)
         content = SourceFixture(
             "\n\n\nint g_zero = {0};   /* file-scope zero init — W022 */\n\n/* ADDRESS: SERVER 0x10008880 */\nint __cdecl helper(int x)\n{\n    // __declspec(naked) only inside this comment — no E023\n    return x / 2;   // divide\n}\n",
             {"SERVER.0x10008880": {"kind": "FUNCTION", "size": 32, "status": "EXACT"}},
         )
         f = _write_c(tmp_path, "strip_counter.c", content)
-        lines = content.splitlines()
         result = lint_file(f, cfg=None)
-        assert calls == len(lines), (
-            f"expected one strip call per line ({len(lines)}), got {calls} — "
-            "a check is re-stripping lines instead of reading the shared view"
-        )
+        assert calls == 1
         # The shared view keeps the checks correct, not just fast.
         assert any((c == "W022" for _, c, _ in result.warnings))
         assert not any((c == "E023" for _, c, _ in result.errors))
@@ -3096,7 +3092,7 @@ class TestStripWorkCounter:
 def _reference_strip(line: str, in_block_comment: bool) -> tuple[str, bool]:
     """The original per-character stripper, pinned verbatim as the oracle.
 
-    ``_strip_c_comments_strings`` now jumps between special characters with
+    ``strip_c_comments_strings`` now jumps between special characters with
     regex ``search`` and copies ordinary runs as slices; this naive loop is
     the behaviour it must match exactly, quirks included (a backslash escape
     inside a literal emits nothing, literal content becomes one space per
@@ -3162,7 +3158,7 @@ class TestStripOracle:
     """Differential gate: fast stripper == pinned per-character oracle."""
 
     def test_edge_cases(self) -> None:
-        from rebrew.lint import _strip_c_comments_strings
+        from rebrew.lint.source_rules import strip_c_comments_strings
 
         lines = [
             "",
@@ -3187,7 +3183,7 @@ class TestStripOracle:
         state = False
         for line in lines:
             want_out, want_state = _reference_strip(line, state)
-            got_out, got_state = _strip_c_comments_strings(line, state)
+            got_out, got_state = strip_c_comments_strings(line, state)
             assert (got_out, got_state) == (want_out, want_state), (
                 f"line={line!r} state={state}: got {(got_out, got_state)!r}, "
                 f"want {(want_out, want_state)!r}"
@@ -3197,7 +3193,7 @@ class TestStripOracle:
     def test_fuzz_matches_oracle(self) -> None:
         import random
 
-        from rebrew.lint import _strip_c_comments_strings
+        from rebrew.lint.source_rules import strip_c_comments_strings
 
         rng = random.Random(1337)
         pool = [
@@ -3240,7 +3236,7 @@ class TestStripOracle:
         for _ in range(400):
             line = "".join(rng.choice(pool) for _ in range(rng.randrange(0, 12)))
             want = _reference_strip(line, state)
-            got = _strip_c_comments_strings(line, state)
+            got = strip_c_comments_strings(line, state)
             assert got == want, f"line={line!r} state={state}: got {got!r}, want {want!r}"
             state = want[1]
 
@@ -3448,9 +3444,9 @@ class TestW031MetadataStore:
         return SimpleNamespace(root=tmp_path, metadata_dir=tmp_path)
 
     def _warnings(self, cfg: SimpleNamespace) -> str:
-        from rebrew.lint import _check_W031_metadata_store
+        from rebrew.lint.metadata_rules import check_W031_metadata_store
 
-        return "\n".join(m for res in _check_W031_metadata_store(cfg) for _, _, m in res.warnings)
+        return "\n".join(m for res in check_W031_metadata_store(cfg) for _, _, m in res.warnings)
 
     def test_clean_store_with_stamps_is_silent(self, tmp_path: Path) -> None:
         write_store_fixture(
@@ -3558,7 +3554,7 @@ class TestW036StrayMetadataStoreSingleDir:
     """W036 with one configured directory (no ``shared_dir``/``reversed_dir`` pair)."""
 
     def _messages(self, tmp_path: Path, metadata_dir: Path) -> str:
-        from rebrew.lint import _check_W036_stray_metadata_store
+        from rebrew.lint.metadata_rules import check_W036_stray_metadata_store
 
         cfg = SimpleNamespace(
             root=tmp_path,
@@ -3567,7 +3563,7 @@ class TestW036StrayMetadataStoreSingleDir:
             shared_dir=None,
         )
         return "\n".join(
-            m for res in _check_W036_stray_metadata_store(cfg) for _, _, m in res.warnings
+            m for res in check_W036_stray_metadata_store(cfg) for _, _, m in res.warnings
         )
 
     def test_store_in_the_configured_directory_is_silent(self, tmp_path: Path) -> None:
@@ -3616,7 +3612,7 @@ class TestW036StrayMetadataStoreSingleDir:
         assert self._messages(root, src) == ""
 
     def test_symlink_store_keeps_its_logical_filepath(self, tmp_path: Path) -> None:
-        from rebrew.lint import _check_W036_stray_metadata_store
+        from rebrew.lint.metadata_rules import check_W036_stray_metadata_store
 
         root = tmp_path / "project"
         src = root / "src"
@@ -3628,7 +3624,7 @@ class TestW036StrayMetadataStoreSingleDir:
         link = root / "rebrew-data.toml"
         link.symlink_to(target)
         cfg = SimpleNamespace(root=root, metadata_dir=src, reversed_dir=src, shared_dir=None)
-        assert [result.filepath for result in _check_W036_stray_metadata_store(cfg)] == [link]
+        assert [result.filepath for result in check_W036_stray_metadata_store(cfg)] == [link]
 
     def test_store_under_an_ignored_directory_is_skipped(self, tmp_path: Path) -> None:
         src = tmp_path / "src"
@@ -3808,9 +3804,9 @@ class TestW034IdentityPaths:
         return SimpleNamespace(metadata_dir=tmp_path, root=tmp_path)
 
     def _warnings(self, cfg: SimpleNamespace) -> str:
-        from rebrew.lint import _check_W034_identity_paths
+        from rebrew.lint.metadata_rules import check_W034_identity_paths
 
-        return "\n".join(m for res in _check_W034_identity_paths(cfg) for _, _, m in res.warnings)
+        return "\n".join(m for res in check_W034_identity_paths(cfg) for _, _, m in res.warnings)
 
     def test_relative_path_is_silent(self, tmp_path: Path) -> None:
         write_store_fixture(
@@ -3868,9 +3864,9 @@ class TestW035UnknownModules:
         return SimpleNamespace(**base)
 
     def _warnings(self, cfg: SimpleNamespace) -> str:
-        from rebrew.lint import _check_W035_unknown_modules
+        from rebrew.lint.metadata_rules import check_W035_unknown_modules
 
-        return "\n".join(m for res in _check_W035_unknown_modules(cfg) for _, _, m in res.warnings)
+        return "\n".join(m for res in check_W035_unknown_modules(cfg) for _, _, m in res.warnings)
 
     def test_declared_modules_are_silent(self, tmp_path: Path) -> None:
         write_store_fixture(
@@ -3907,14 +3903,14 @@ class TestW036StrayMetadataStore:
     """W036: a store copy outside the directories the readers resolve."""
 
     def _warnings(self, tmp_path: Path, **overrides: object) -> str:
-        from rebrew.lint import _check_W036_stray_metadata_store
+        from rebrew.lint.metadata_rules import check_W036_stray_metadata_store
 
         cfg = SimpleNamespace(
             root=tmp_path,
             **{"metadata_dir": tmp_path, "reversed_dir": tmp_path, **overrides},
         )
         return "\n".join(
-            m for res in _check_W036_stray_metadata_store(cfg) for _, _, m in res.warnings
+            m for res in check_W036_stray_metadata_store(cfg) for _, _, m in res.warnings
         )
 
     def test_the_configured_store_is_silent(self, tmp_path: Path) -> None:
@@ -3943,9 +3939,9 @@ class TestW036StrayMetadataStore:
             reversed_dir=tmp_path / "reversed",
             shared_dir=tmp_path / "shared",
         )
-        from rebrew.lint import _check_W036_stray_metadata_store
+        from rebrew.lint.metadata_rules import check_W036_stray_metadata_store
 
-        assert _check_W036_stray_metadata_store(cfg) == []
+        assert check_W036_stray_metadata_store(cfg) == []
 
     def test_a_skipped_tree_is_not_walked(self, tmp_path: Path) -> None:
         build = tmp_path / "build"
@@ -4360,7 +4356,7 @@ class TestE023EvidenceAcrossTargets:
 def test_unbound_sources_check_only_nonempty_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import rebrew.lint as lint_module
+    from rebrew.lint import source_rules
     from rebrew.metadata import binding_history, bindings, source_provenance
 
     old = tmp_path / "old.c"
@@ -4385,7 +4381,7 @@ def test_unbound_sources_check_only_nonempty_history(
 
     monkeypatch.setattr(source_provenance, "load_source_files", lambda directory: ())
     monkeypatch.setattr(bindings, "source_bindings", lambda *args, **kwargs: [])
-    monkeypatch.setattr(lint_module, "_retired_leftover", lambda *args: False)
+    monkeypatch.setattr(source_rules, "retired_leftover", lambda *args: False)
     monkeypatch.setattr(binding_history, "historical_source_files", counted)
     inactive = lint_file(old, preloaded_metadata=rows, preloaded_data_metadata={})
     unbound = lint_file(other, preloaded_metadata=rows, preloaded_data_metadata={})

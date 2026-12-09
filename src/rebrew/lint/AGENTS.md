@@ -9,4 +9,4 @@ Externals (the only allowed imports from other Rebrew packages): `c_syntax.parse
 ## Contracts
 
 - Helper submodules (`metadata_rules.py`, `source_rules.py`) stay library-only: no `app = typer.Typer`, no `main_entry()`, and never import `__init__.py`.
-- Cross-module imports never target `_`-prefixed names; `__init__.py` binds local `_`-aliases to public submodule symbols for test compatibility.
+- Rule tests import from the owning submodule.

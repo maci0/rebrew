@@ -4999,6 +4999,37 @@ class TestSlowRequestLine:
         finally:
             _Handler.reset_served_totals()
 
+    def test_snapshot_converts_each_latency_total_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from unittest.mock import patch
+
+        from rebrew import telemetry
+        from rebrew.coverage.dashboard import _Handler, served_totals
+
+        monkeypatch.setattr(_Handler, "_latency_ns_total", 8_000_000)
+        monkeypatch.setattr(
+            _Handler,
+            "_per_route",
+            {
+                "/api/summary": {
+                    "requests": 2,
+                    "latency_ns_total": 8_000_000,
+                    "latency_ms_max": 5.0,
+                    "server_errors": 0,
+                    "client_errors": 0,
+                    "slow_requests": 0,
+                }
+            },
+        )
+        with patch.object(
+            telemetry, "latency_ms_from_ns", wraps=telemetry.latency_ms_from_ns
+        ) as convert:
+            stats = served_totals()["per_route"]["/api/summary"]
+        assert convert.call_count == 2  # One server total and one route total.
+        assert stats["latency_ms_total"] == 8.0
+        assert stats["latency_ms_avg"] == 4.0
+
     def test_an_ordinary_request_is_not_reported(
         self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -5101,16 +5132,14 @@ class TestSlowRequestLine:
             assert totals["per_route"]["/unknown"]["latency_ms_total"] == round(
                 sys.float_info.max, 1
             )
-            # Negative sums and a bool legacy total are corrupt too:
-            # they read as unmeasured 0.0, not a negative mean or 1.0ms.
+            # Negative and bool totals read as unmeasured 0.0.
             _Handler._latency_ns_total = -5_000_000
             _Handler._per_route["/unknown"]["latency_ns_total"] = -5_000_000
             totals = served_totals()
             assert totals["latency_ms_total"] == 0.0
             assert totals["latency_ms_avg"] == 0.0
             assert totals["per_route"]["/unknown"]["latency_ms_total"] == 0.0
-            del _Handler._per_route["/unknown"]["latency_ns_total"]
-            _Handler._per_route["/unknown"]["latency_ms_total"] = True
+            _Handler._per_route["/unknown"]["latency_ns_total"] = True
             totals = served_totals()
             assert totals["per_route"]["/unknown"]["latency_ms_total"] == 0.0
         finally:

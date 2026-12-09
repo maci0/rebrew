@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Breaking:** import `iter_instruction_stream` and `disasm_insns` from `rebrew.binary.analysis` instead of `rebrew.binary.discover` and `rebrew.compare.instruction_clones`, respectively. Import `iter_c_nodes` from `rebrew.c_syntax.parser` instead of `rebrew.c_syntax.operand_rewrite`.
+- **Fixed:** coverage rechecks source directory symlinks before applying trusted verdicts, metadata accepts lowercase `z` UTC timestamps, and BinSync export warns about unnamed data rows without a declaration.
+
 ## [6.120.0] - 2026-12-09
 
 - **Added:** `rebrew verify` and `rebrew test` give Delphi 1.0 (`delphi-1.0`) functions byte verdicts. They build the program a unit belongs to (the one `.dpr` beside it), once per verify batch, and compare each function's target bytes with the same NE segment and offset of the build, both as loaded (every fixup applied as the Windows loader would, imports by module and name): EXACT when identical, RELOC when only fixed-up bytes differ (a different or unresolvable target). Verify used to refuse an NE target with this profile and exit 2. Each Delphi function's verification fingerprint covers every staged program input, so editing any unit invalidates its stored verdict. New module `rebrew.compiler.delphi_compare`; `rebrew.formats.ne_relocations.load_ne_segment` returns a segment's file and loaded bytes with its fixups, `NeFixup.width` the bytes a fixup covers, and `rebrew.compiler.delphi16.UNIT_SUFFIXES` (was private) names the staged sibling suffixes.

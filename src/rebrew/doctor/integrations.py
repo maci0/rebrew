@@ -698,7 +698,7 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
         and getattr(info, "crt_linkage", "") == "static"
     ):
         site_counts_fn = resolve_pkg_hook(
-            "_library_site_counts", library_site_counts, _DEFAULT_LIBRARY_SITE_COUNTS
+            "library_site_counts", library_site_counts, _DEFAULT_LIBRARY_SITE_COUNTS
         )
         try:
             counts = site_counts_fn(cfg, info)
