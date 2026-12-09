@@ -202,10 +202,10 @@ paths:
     get:
       tags: [assets]
       operationId: getSocialCard
-      summary: The share card for link previews.
+      summary: The share card.
       description: |
-        The `og:image` the shell names: the title band at card size, painted
-        from the shared chrome tokens. A matching `?v=<content hash>` gets
+        The title band at card size, painted from the shared chrome tokens. The
+        shell names it in no `og:image` meta. A matching `?v=<content hash>` gets
         `private, max-age=31536000, immutable`. Otherwise clients revalidate
         under `private, no-cache`.
       parameters:
@@ -765,9 +765,9 @@ components:
       in: query
       required: false
       description: |
-        The asset's content hash. The shell links `/app.js`, `/views.js`, `/favicon.svg`, and `/og.svg` at
-        `?v=<content hash>`, and that exact value is the one served
-        `immutable`; any other value revalidates.  A repeated parameter takes
+        The asset's content hash. The shell links `/app.js`, `/views.js`, and `/favicon.svg` at
+        `?v=<content hash>`; that exact value is the one served `immutable` on
+        those and on `/og.svg`; any other value revalidates.  A repeated parameter takes
         its first value.
       schema: { type: string }
 

@@ -319,7 +319,7 @@ _TARGET_ROUTES = frozenset(
         "/api/history",
     }
 )
-#: Same-origin paths the shell links for the mark and the share card.
+#: Same-origin paths of the mark (the shell links it) and the share card (no page names it).
 _FAVICON_PATH = "/favicon.svg"
 _SOCIAL_PATH = "/og.svg"
 #: Constant shell and assets: they read no coverage, so they answer while
@@ -2780,7 +2780,7 @@ app = typer.Typer(
         "  / · · · · · · · · · · · · · HTML shell (targets, summary, function search)\n\n"
         "  /app.js · · · · · · · · · · Deferred dashboard client\n\n"
         "  /views.js · · · · · · · · · Lazy Sections/Globals/History chunk (imported on first use)\n\n"
-        "  /favicon.svg · · · · · · ·  The rebrew mark\n\n  /og.svg · · · · · · · · · · ·  Share card (link previews)\n\n"
+        "  /favicon.svg · · · · · · ·  The rebrew mark\n\n  /og.svg · · · · · · · · · · ·  Share card (no page names it)\n\n"
         "  /api/bootstrap · · · · · ·  Targets + first target summary/functions\n\n"
         "  /api/health · · · · · · · · Liveness: server up + coverage readable\n\n"
         "  /api/metrics · · · · · · · Prometheus text exposition of the server totals\n\n"

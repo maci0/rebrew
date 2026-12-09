@@ -5511,7 +5511,7 @@ rows' address span in the pager.
 A Mermaid call graph over 32 KB goes to `callgraph.mmd`; `graph.html` keeps
 the opening lines and links it. The rebrew mark is written once as
 `favicon.svg` beside the pages (not inlined per head), alongside `og.svg`,
-the share card every page names as its `og:image`. Each text file also gets
+a share card no page names (no `og:image` meta). Each text file also gets
 `.gz` and `.zst` sidecars when smaller. Regenerating deletes pages and
 sidecars the new report does not write.
 
