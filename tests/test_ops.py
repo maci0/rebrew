@@ -5331,21 +5331,25 @@ def _child_pid(path: Path) -> int:
 
 
 def _deadline_once_the_child_runs(monkeypatch: pytest.MonkeyPatch, pid_file: Path) -> None:
-    """Let the op's deadline end the call only once its child command has written *pid_file*.
+    """Hold the op's deadline until its child writes *pid_file*, then expire it immediately.
 
     A 1 s deadline could otherwise pass before the op spawned the child (a loaded
     host stages the snapshot slowly): the call answered 504 with no child to stop,
-    and the test waited for a pid that never came.  A caller's own cancellation
-    is not held.
+    and the test waited for a pid that never came. Once the child is running,
+    expiring the deadline immediately exercises the same 504 + kill path without
+    sleeping a full second per test. A caller's own cancellation is not held.
     """
     import rebrew.ops as ops
 
     real_check = ops.Cancellation.check
 
     def check(self: Any) -> None:
-        if self._refusal is not None or (
-            pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip()
-        ):
+        if self._refusal is not None:
+            real_check(self)
+            return
+        if pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip():
+            if self._deadline is not None:
+                self._deadline = (0.0, self._deadline[1])
             real_check(self)
 
     monkeypatch.setattr(ops.Cancellation, "check", check)
@@ -6237,21 +6241,22 @@ class TestOpDeadlines:
         }
         assert attributed == reported == COMPILING_OPS
 
-    def test_a_child_command_past_its_op_deadline_answers_504_and_stops(
-        self, world: tuple[WorkerConfig, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @staticmethod
+    def _assert_deadline_stops_child(
+        config: WorkerConfig,
+        op: str,
+        body: bytes,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """With no caller deadline (the exec transport has none) the op's own one stops the child."""
-        config, project = world
         pid_file = tmp_path / "child.pid"
         monkeypatch.setattr(sys, "executable", str(_sleeping_python(tmp_path)))
         monkeypatch.setenv(_CHILD_PID_ENV, str(pid_file))
-        op = OPS["rebrew.data_list"]
-        monkeypatch.setitem(OPS, "rebrew.data_list", dataclasses.replace(op, timeout_seconds=1))
+        monkeypatch.setitem(OPS, op, dataclasses.replace(OPS[op], timeout_seconds=1))
         _deadline_once_the_child_runs(monkeypatch, pid_file)
-        body = json.dumps({"project_dir": str(project)}).encode()
         replies: list[tuple[int, bytes]] = []
         call = threading.Thread(
-            target=lambda: replies.append(dispatch(config, "rebrew.data_list", body)), daemon=True
+            target=lambda: replies.append(dispatch(config, op, body)), daemon=True
         )
         call.start()
         child = _child_pid(pid_file)
@@ -6264,6 +6269,14 @@ class TestOpDeadlines:
         finally:
             _kill_leftover(child)
             call.join(WAIT_SECONDS)
+
+    def test_a_child_command_past_its_op_deadline_answers_504_and_stops(
+        self, world: tuple[WorkerConfig, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With no caller deadline (the exec transport has none) the op's own one stops the child."""
+        config, project = world
+        body = json.dumps({"project_dir": str(project)}).encode()
+        self._assert_deadline_stops_child(config, "rebrew.data_list", body, tmp_path, monkeypatch)
 
     @pytest.mark.parametrize("op", ["rebrew.verify_function", "rebrew.apply_candidate"])
     def test_a_candidate_past_its_op_deadline_answers_504_and_stops_its_child(
@@ -6274,26 +6287,7 @@ class TestOpDeadlines:
 
         config, entries = _stage(tmp_path)
         monkeypatch.setenv("REBREW_RECOMPILE_URL", "http://127.0.0.1:18953")
-        pid_file = tmp_path / "child.pid"
-        monkeypatch.setattr(sys, "executable", str(_sleeping_python(tmp_path)))
-        monkeypatch.setenv(_CHILD_PID_ENV, str(pid_file))
-        monkeypatch.setitem(OPS, op, dataclasses.replace(OPS[op], timeout_seconds=1))
-        _deadline_once_the_child_runs(monkeypatch, pid_file)
-        replies: list[tuple[int, bytes]] = []
-        call = threading.Thread(
-            target=lambda: replies.append(dispatch(config, op, _request(entries))), daemon=True
-        )
-        call.start()
-        child = _child_pid(pid_file)
-        try:
-            call.join(_STOP_SECONDS)
-            assert replies, "the call ran past its op deadline"
-            status, reply = replies[0]
-            assert (status, json.loads(reply)["error"]) == (504, "deadline-exceeded")
-            assert _stopped(child, _STOP_SECONDS)
-        finally:
-            _kill_leftover(child)
-            call.join(WAIT_SECONDS)
+        self._assert_deadline_stops_child(config, op, _request(entries), tmp_path, monkeypatch)
 
     def test_verify_function_without_a_candidate_runs_in_process_past_its_deadline(
         self,

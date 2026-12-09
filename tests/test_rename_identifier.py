@@ -2,14 +2,27 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import Any
 lazy from pathlib import Path
 
+import pytest
 from test_metadata_sets import _call
 from test_ops import _worker_dirs
 
-from rebrew.ops import MAX_IDENTIFIER_RENAMES, WorkerConfig, dispatch
+from rebrew.ops import MAX_IDENTIFIER_RENAMES, OPS, WorkerConfig, dispatch
+
+
+@pytest.fixture(autouse=True)
+def _rename_in_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests check C renaming semantics, not fork-server supervision."""
+    monkeypatch.setitem(
+        OPS,
+        "rebrew.rename_identifier",
+        dataclasses.replace(OPS["rebrew.rename_identifier"], ceilings=None),
+    )
+
 
 SOURCE = (
     "/* local_10 counts */\n"
