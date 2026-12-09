@@ -72,15 +72,30 @@ def _content_sha256(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
-def _normalized(value: Any) -> Any:
+def _normalized(value: Any, enc: Callable[[str], str] | None = None) -> str:
+    """Render canonical ASCII normalized JSON directly without intermediate lists."""
+    if enc is None:
+        enc = json.encoder.encode_basestring_ascii
     kind = type(value)
     if kind is str:
-        return ["str", value]
+        return f'["str", {enc(value)}]'
+    if kind is int:
+        return f'["int", "{value}"]'
+    if kind is bool:
+        return '["bool", "True"]' if value else '["bool", "False"]'
     if kind is dict:
-        return ["table", [(key, _normalized(value[key])) for key in sorted(value)]]
+        if not value:
+            return '["table", []]'
+        return (
+            '["table", ['
+            + ", ".join([f"[{enc(k)}, {_normalized(value[k], enc)}]" for k in sorted(value)])
+            + "]]"
+        )
     if kind is list:
-        return ["array", [_normalized(item) for item in value]]
-    return [kind.__name__, str(value)]
+        if not value:
+            return '["array", []]'
+        return '["array", [' + ", ".join([_normalized(item, enc) for item in value]) + "]]"
+    return f"[{enc(kind.__name__)}, {enc(str(value))}]"
 
 
 def _record_items(content: str) -> list[tuple[str, str]] | None:
@@ -94,16 +109,14 @@ def _record_items(content: str) -> list[tuple[str, str]] | None:
     if split is None:
         return None
     _preamble, head, records = split
-    items = [
-        (key, json.dumps([key, _normalized(value)], ensure_ascii=True))
-        for key, value in head.items()
-    ]
+    enc = json.encoder.encode_basestring_ascii
+    items = [(key, f"[{enc(key)}, {_normalized(value, enc)}]") for key, value in head.items()]
     with _DIGEST_LOCK:
         known = [_RECORD_JSON.get(raw) for _key, raw, _value in records]
     computed: list[tuple[str, str]] = []
     for (key, raw, value), item in zip(records, known, strict=True):
         if item is None:
-            item = json.dumps([key, _normalized(value)], ensure_ascii=True)
+            item = f"[{enc(key)}, {_normalized(value, enc)}]"
             computed.append((raw, item))
         items.append((key, item))
     if computed:
@@ -119,7 +132,7 @@ def _digest_normalized(content: str) -> str:
     """Hash the normalized JSON of *content* without materializing a joined 33 MB string."""
     items = _record_items(content)
     if items is None:
-        raw_json = json.dumps(_normalized(rendered_toml.loads(content)), ensure_ascii=True)
+        raw_json = _normalized(rendered_toml.loads(content), json.encoder.encode_basestring_ascii)
         return hashlib.sha256(raw_json.encode("ascii")).hexdigest()
     hasher = hashlib.sha256(b'["table", [')
     first = True

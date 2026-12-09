@@ -229,23 +229,38 @@ def _canonical_cell_state(value: Any) -> str | None:
 
 def normalize_cell_row(target_name: str, sec_name: str, cell: dict[str, Any]) -> _CellRow:
     """Normalize one cell row from generated coverage data."""
-    start = max(0, parse_int(cell.get("start"), 0))
-    end = max(start, parse_int(cell.get("end"), start))
-    span = max(1, parse_int(cell.get("span"), 1))
-    state = _canonical_cell_state(cell.get("state"))
+    cell_get = cell.get
+    raw_start = cell_get("start")
+    start = raw_start if type(raw_start) is int else parse_int(raw_start, 0)
+    start = max(start, 0)
+    raw_end = cell_get("end")
+    end = raw_end if type(raw_end) is int else parse_int(raw_end, start)
+    end = max(end, start)
+    raw_span = cell_get("span")
+    span = raw_span if type(raw_span) is int else parse_int(raw_span, 1)
+    span = max(span, 1)
+    raw_state = cell_get("state")
+    if type(raw_state) is str and raw_state in KNOWN_CELL_STATES:
+        state: str | None = raw_state
+    else:
+        state = _canonical_cell_state(raw_state)
     if state is None:
         log.warning(
             "build_db: cell state %r not in known set — coercing to "
             "'unknown' (check the generator or hand-edited JSON); known: %s",
-            cell.get("state"),
+            raw_state,
             ", ".join(sorted(KNOWN_CELL_STATES)),
         )
         state = "unknown"
-    functions = cell.get("functions", [])
-    if not isinstance(functions, list):
-        functions = []
-    label = cell.get("label")
-    parent_function = cell.get("parent_function")
+    functions = cell_get("functions")
+    if (type(functions) is not list and not isinstance(functions, list)) or not functions:
+        funcs_json = "[]"
+    elif len(functions) == 1 and type(functions[0]) is int:
+        funcs_json = f"[{functions[0]}]"
+    else:
+        funcs_json = json.dumps(functions)
+    label = cell_get("label")
+    parent_function = cell_get("parent_function")
     return (
         target_name,
         sec_name,
@@ -253,9 +268,11 @@ def normalize_cell_row(target_name: str, sec_name: str, cell: dict[str, Any]) ->
         end,
         span,
         state,
-        json.dumps(functions),
-        str(label) if label is not None else None,
-        str(parent_function) if parent_function is not None else None,
+        funcs_json,
+        (label if type(label) is str else str(label)) if label is not None else None,
+        (parent_function if type(parent_function) is str else str(parent_function))
+        if parent_function is not None
+        else None,
     )
 
 
