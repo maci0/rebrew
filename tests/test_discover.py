@@ -1026,6 +1026,39 @@ def test_a_stripped_x64_pe_is_discovered_from_its_pdata(tmp_path: Path) -> None:
     assert truth <= found
 
 
+class TestCapstoneSweepRawData:
+    def test_bytes_past_text_raw_data_are_not_decoded(self, tmp_path: Path) -> None:
+        """A .text whose VirtualSize exceeds SizeOfRawData has no file bytes past the raw data.
+
+        The next section's bytes or the overlay sit there; a call decoded from them
+        must not become a function start.
+        """
+        from rebrew.binary.discover import _capstone_sweep
+
+        data = bytearray((Path(__file__).parent / "fixtures" / "mini_pe.exe").read_bytes())
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        count = struct.unpack_from("<H", data, pe + 6)[0]
+        optional = struct.unpack_from("<H", data, pe + 20)[0]
+        image_base = struct.unpack_from("<I", data, pe + 24 + 28)[0]
+        headers = [pe + 24 + optional + 40 * i for i in range(count)]
+        hdr = next(h for h in headers if bytes(data[h : h + 8]).rstrip(b"\0") == b".text")
+        _vsize, rva, raw_size, raw_ptr = struct.unpack_from("<IIII", data, hdr + 8)
+        grow = 0x40
+        # File bytes after the raw data keep the virtual span inside the file.
+        data += bytes(max(0, raw_ptr + raw_size + grow - len(data)))
+        struct.pack_into("<I", data, hdr + 8, raw_size + grow)
+        site, target = rva + raw_size, rva + raw_size + grow - 8
+        data[raw_ptr + raw_size - 16 : raw_ptr + raw_size] = b"\x90" * 16
+        data[raw_ptr + raw_size : raw_ptr + raw_size + 5] = b"\xe8" + struct.pack(
+            "<i", target - (site + 5)
+        )
+        binary = tmp_path / "grown.exe"
+        binary.write_bytes(bytes(data))
+        starts = {va for va, _size, _name in _capstone_sweep(binary)}
+        assert image_base + target not in starts
+        assert image_base + rva in starts
+
+
 class TestRecoveredBoundaryPadding:
     @pytest.mark.parametrize("padding", [b"", b"\x90", b"\xcc\xcc", b"\x90\xcc\x90"])
     @pytest.mark.parametrize("known_start", [False, True])

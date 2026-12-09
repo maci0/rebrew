@@ -530,12 +530,15 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     text = next((s for s in info.sections.values() if s.name.lower() == ".text"), None)
     if text is None:
         return []
-    if text.size <= 0 or text.file_offset < 0:
+    # Past its raw data a section has no file bytes: what follows is the next
+    # section or the overlay, and decoding it would fabricate starts.
+    file_size = min(text.size, text.raw_size)
+    if file_size <= 0 or text.file_offset < 0:
         return []
-    if text.file_offset + text.size > len(info.data):
+    if text.file_offset + file_size > len(info.data):
         return []
     data = info.data
-    raw = data[text.file_offset : text.file_offset + text.size]
+    raw = data[text.file_offset : text.file_offset + file_size]
     va_base = text.va
 
     arch = getattr(info, "arch", "") or ""

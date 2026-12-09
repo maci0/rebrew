@@ -14,6 +14,7 @@
 - **Fixed:** `rebrew build cmake-flags` skips, with the binding read's warning, a source outside `rebrew-functions.toml` whose `ADDRESS:` anchor is malformed, and reads such sources with the target's address-comment syntax. Since 6.126.0 one malformed anchor raised `ValueError` out of the command and no source got its flags. (D-engines16-1503)
 - **Fixed:** a `function_structure.json` row whose `va` is a `0x` string with digit-group underscores or non-ASCII digits (`"0x1_000"`) is refused again, as every other address reader refuses it. Since 6.125.0 the hex fast path in `FunctionEntry.from_dict` accepted it and bound the row to that address. (D-engines16-301)
 - **Fixed:** `rebrew binary analyze` with a project signature that python-flirt parses but cannot compile (an empty pattern) in `flirt_sigs/` leaves the `flirt` section null and names it in `unread`, as its other best-effort sections do. It compiled the signatures with the raw python-flirt call, whose Rust panic is not an `Exception`, so the whole command died with a traceback. (D-engines16-302)
+- **Fixed:** the Capstone discovery sweep (`rebrew binary functions`, `rebrew intake`) reads `.text` only up to its file-backed size. When VirtualSize exceeds SizeOfRawData, it decoded the next section's bytes or the overlay as code, and since 6.120.0 a direct call there aimed into `.text` became a discovered function start. (D-engines16-303)
 
 ## [6.134.0] - 2026-12-09
 
