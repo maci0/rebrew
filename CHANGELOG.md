@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [6.138.0] - 2026-12-09
+
+- **Changed:** cut `rebrew lint --json` CPU to **7.76s (-56.9% cumulative vs 18.01s, wall 8.07s)** via memoized valid identity files in `lint/metadata_rules.py` (`W034` & `W031` fast known-fields branch), fast ASCII `ADDRESS:` splitting in `metadata/anchors.py`, `_posix_child` relative-path fast path and unanchored single-function definition-line fast path in `lint/source_rules.py`, and direct conditional-keyword capture in `c_syntax/parser.py` body blanking.
+- **Changed:** accelerated stub generation, comment stripping, and target source selection: `utils.py:strip_comment_blocks` (-72.2% / 3.6x via regex token scanner), `buildsys/gen_stubs.py:collect_source_facts` (-33.2% real CPU, -74.8% `Parser.parse` calls, -90.0% own `tottime` via tree-sitter `QueryCursor` and direct `_parse_declaration_node`), and `source/selection.py:collect_target_sources` (reused discovered `Path` objects, single-pass `function_entries`, and `ADDRESS:` prefilter).
+- **Changed:** accelerated binary analysis, clone detection, and stack frame comparison: `compare/stack_analysis.py` (`analyze_frame` + `compare_frames` -92.8% / 13.8x via two-phase `disasm_lite` and fast BP slot parsing), `binary/analysis.py` (`iter_strings` -69.9% / 3.3x via vectorized NumPy ASCII + UTF-16LE scanning), and `compare/instruction_clones.py` (-64.5% / 2.8x via fast-path x86-32 normalized instruction decoder).
+- **Changed:** accelerated link-map parsing, coverage grid/dashboard rendering, and data owner lookup: `data/ownership.py:parse_link_map` (-84.7% / 6.5x via single-split lines, `origin_cache`, and `seg_cache`), `catalog/grid.py:build_coverage_data` (-75.3% / 4.0x via direct `SourceBinding` access, O(1) next-start, and C `rstrip`), `coverage/dashboard.py:Dashboard._json` (-74.8% / 4.0x via `msgspec.json.encode` and zero-copy `_scrub_invisible`), and `metadata/data.py:data_address_owners` (-59.7% / 2.5x).
+
 ## [6.137.0] - 2026-12-09
 
 - **Changed:** further slashed `rebrew lint --json` CPU to **-54.3% cumulative** (18.01s -> 8.23s, wall 9.46s) via direct UTF-8 fast-read in `lint_file` (eliminating ~15k `lstat`s and 5.3k `stat`s), guarded per-header rules, cached `function_definition_hashes` shared between `W020` and `W031`, fixed quote-parity `W022` prefiltering, inline `MODULE.0xHEX` key parsing in `lint/metadata_rules.py`, and `os.fspath` fast path in `metadata/bindings.py`.
