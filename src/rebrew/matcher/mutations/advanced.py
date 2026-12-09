@@ -29,6 +29,9 @@ lazy from rebrew.matcher.mutations.runtime import (
     pick_match,
     query_cursor,
 )
+lazy from rebrew.matcher.mutations.runtime import (
+    hoist_and_replace as _hoist_and_replace,
+)
 
 # --- Logical & evaluation mutations ---
 
@@ -190,28 +193,25 @@ def mut_extract_condition_to_var(s: str, rng: random.Random) -> str | None:
     var_id = rng.randint(0, 999)
     var_name = f"_cond_{var_id}".encode()
 
-    insert_pos = find_function_body_insert_pos(b_source, stmt.start_byte)
-    if insert_pos is None:
-        return None
-
     hoisted_decl = b"\n    int " + var_name + b";"
-    inline_assign = var_name + b" = (" + cond_str + b");\n    "
-
-    out = b_source[:insert_pos] + hoisted_decl + b_source[insert_pos:]
-    offset = len(hoisted_decl)
-
-    stmt_start = stmt.start_byte + offset
-    stmt_end = stmt.end_byte + offset
-    bin_start = bin_node.start_byte + offset
-    bin_end = bin_node.end_byte + offset
-
-    new_stmt_str = out[stmt_start:bin_start] + var_name + out[bin_end:stmt_end]
-
-    hoisted = inline_assign + new_stmt_str
+    new_stmt_str = (
+        b_source[stmt.start_byte : bin_node.start_byte]
+        + var_name
+        + b_source[bin_node.end_byte : stmt.end_byte]
+    )
+    hoisted = var_name + b" = (" + cond_str + b");\n    " + new_stmt_str
     if stmt.parent is not None and stmt.parent.type != "compound_statement":
         # An ``else if`` arm or a bare loop body: unbraced, the ``if`` would leave it.
         hoisted = brace_block(hoisted)
-    return decode_source(out[:stmt_start] + hoisted + out[stmt_end:])
+    result = _hoist_and_replace(
+        b_source,
+        find_function_body_insert_pos(b_source, stmt.start_byte),
+        hoisted_decl,
+        stmt.start_byte,
+        stmt.end_byte,
+        hoisted,
+    )
+    return decode_source(result) if result is not None else None
 
 
 def mut_loop_condition_extraction(s: str, rng: random.Random) -> str | None:
@@ -358,10 +358,6 @@ def mut_memcpy_to_loop(s: str, rng: random.Random) -> str | None:
     idx = rng.randint(0, 999)
     var = f"_ci_{idx}".encode()
 
-    insert_pos = find_function_body_insert_pos(b_source, m.start())
-    if insert_pos is None:
-        return None
-
     hoisted_decl = b"\n    int " + var + b";"
     loop = (
         b"for ("
@@ -382,12 +378,15 @@ def mut_memcpy_to_loop(s: str, rng: random.Random) -> str | None:
         + var
         + b"];"
     )
-
-    out = b_source[:insert_pos] + hoisted_decl + b_source[insert_pos:]
-    offset = len(hoisted_decl)
-
-    res = out[: m.start() + offset] + loop + out[m.end() + offset :]
-    return decode_source(res)
+    res = _hoist_and_replace(
+        b_source,
+        find_function_body_insert_pos(b_source, m.start()),
+        hoisted_decl,
+        m.start(),
+        m.end(),
+        loop,
+    )
+    return decode_source(res) if res is not None else None
 
 
 _BYTE_COPY_LOOP_RE = re.compile(

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass
 from functools import lru_cache
 lazy import collections
 lazy import re
-lazy import struct
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -97,16 +97,21 @@ class NeImage:
         )
         if start + 2 > limit:
             raise NeParseError(f"segment {index + 1} has a truncated fixup count")
-        count = struct.unpack_from("<H", self.data, start)[0]
+        count = _UNPACK_U16(self.data, start)[0]
         if start + 2 + count * 8 > limit:
             raise NeParseError(f"segment {index + 1} has a truncated fixup block")
+        unpack_fixup = _UNPACK_FIXUP
         records = []
         for i in range(count):
-            address_type, relocation_type, source, target, addend = struct.unpack_from(
-                "<BBHHH", self.data, start + 2 + i * 8
+            address_type, relocation_type, source, target, addend = unpack_fixup(
+                self.data, start + 2 + i * 8
             )
             records.append((source, NeFixup(address_type, relocation_type, target, addend)))
         return records
+
+
+_UNPACK_U16 = struct.Struct("<H").unpack_from
+_UNPACK_FIXUP = struct.Struct("<BBHHH").unpack_from
 
 
 #: Two primes below 2**32, so a residue product fits uint64. A window's key is

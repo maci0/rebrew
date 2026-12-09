@@ -1167,34 +1167,24 @@ def import_state(
             structs_by_name.pop(name, None)
 
     # --- Structs / enums / typedefs: unknown definitions into a local header ---
-    applied_structs = applied_members
-    if structs_by_name:
-        applied_structs += import_type_definitions(
-            cfg,
-            structs_by_name,
-            dry_run=dry_run,
-            proposed=proposed,
-            update_names=type_updates["struct"],
-            skipped_details=skipped_details,
-        )
-    if enums_by_name:
-        applied_enums = import_type_definitions(
-            cfg,
-            enums_by_name,
-            dry_run=dry_run,
-            proposed=proposed,
-            update_names=type_updates["enum"],
-            skipped_details=skipped_details,
-        )
-    if typedefs_by_name:
-        applied_typedefs = import_type_definitions(
-            cfg,
-            typedefs_by_name,
-            dry_run=dry_run,
-            proposed=proposed,
-            update_names=type_updates["typedef"],
-            skipped_details=skipped_details,
-        )
+    type_applied = {"struct": applied_members, "enum": 0, "typedef": 0}
+    for kind, definitions in (
+        ("struct", structs_by_name),
+        ("enum", enums_by_name),
+        ("typedef", typedefs_by_name),
+    ):
+        if definitions:
+            type_applied[kind] += import_type_definitions(
+                cfg,
+                definitions,
+                dry_run=dry_run,
+                proposed=proposed,
+                update_names=type_updates[kind],
+                skipped_details=skipped_details,
+            )
+    applied_structs = type_applied["struct"]
+    applied_enums = type_applied["enum"]
+    applied_typedefs = type_applied["typedef"]
 
     # --- LOCALS / COMMENTS: declib stack vars + per-instruction comments ---
 

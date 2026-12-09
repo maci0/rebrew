@@ -45,8 +45,8 @@ relocation table re-encoded as standard MZ ``(offset, segment)`` entries at
 
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass, field
-lazy import struct
 lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
@@ -207,14 +207,14 @@ class _BitReader:
     def __init__(self, data: bytes, offset: int) -> None:
         self.data = data
         self.si = offset
-        self.bp = int(struct.unpack_from("<H", data, self.si)[0])
+        self.bp = int(_UNPACK_U16(data, self.si)[0])
         self.si += 2
         self.bits = 16
 
     def bit(self) -> int:
         v = self.bp & 1
         if self.bits == 1:
-            self.bp = int(struct.unpack_from("<H", self.data, self.si)[0])
+            self.bp = int(_UNPACK_U16(self.data, self.si)[0])
             self.si += 2
             self.bits = 16
         else:
@@ -226,6 +226,9 @@ class _BitReader:
         v = self.data[self.si]
         self.si += 1
         return v
+
+
+_UNPACK_U16 = struct.Struct("<H").unpack_from
 
 
 def _decompress(data: bytes, stream_off: int, *, max_out: int | None = None) -> bytes:
@@ -309,13 +312,14 @@ def _reloc_table91(data: bytes, offset: int) -> tuple[list[tuple[int, int]], int
     si = offset
     n = len(data)
     terminated = False
+    unpack_u16 = _UNPACK_U16
     while si < n:
         span = data[si]
         si += 1
         if span == 0:
             if si + 2 > n:
                 break
-            (word,) = struct.unpack_from("<H", data, si)
+            (word,) = unpack_u16(data, si)
             si += 2
             if word == 0:
                 rel_seg += 0x0FFF
@@ -339,15 +343,16 @@ def _reloc_table90(data: bytes, offset: int) -> tuple[list[tuple[int, int]], int
     rel_seg = 0
     si = offset
     n = len(data)
+    unpack_u16 = _UNPACK_U16
     while rel_seg != 0x10000 and si + 2 <= n:
-        (count,) = struct.unpack_from("<H", data, si)
+        (count,) = unpack_u16(data, si)
         si += 2
         for _ in range(count):
             if si + 2 > n:
                 raise NotLzexeError(
                     "corrupt LZEXE file: relocation table truncated (no terminator)"
                 )
-            (rel_off,) = struct.unpack_from("<H", data, si)
+            (rel_off,) = unpack_u16(data, si)
             si += 2
             relocs.append((rel_off, rel_seg))
         rel_seg += 0x1000

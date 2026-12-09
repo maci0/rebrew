@@ -29,6 +29,7 @@ lazy from typing import Any
 
 import capstone
 
+from rebrew.formats.binary_loader import X86_COND_JUMPS as _X86_COND_JUMPS
 lazy from rebrew.binary.analysis import Insn, capstone_handle, instruction_text
 lazy from rebrew.binary.jump_table import (
     BOUND_WINDOW,
@@ -49,45 +50,7 @@ _BLOCK_END_MNEMONICS = frozenset(
     {"jmp", "ret", "retf", "iret", "hlt", "int3", "ud2", "jecxz", "jcxz"}
 )
 #: Conditional jumps (fallthrough + target edges).
-_COND_JUMPS = frozenset(
-    {
-        "ja",
-        "jae",
-        "jb",
-        "jbe",
-        "jc",
-        "je",
-        "jg",
-        "jge",
-        "jl",
-        "jle",
-        "jna",
-        "jnae",
-        "jnb",
-        "jnbe",
-        "jnc",
-        "jne",
-        "jng",
-        "jnge",
-        "jnl",
-        "jnle",
-        "jno",
-        "jnp",
-        "jns",
-        "jnz",
-        "jo",
-        "jp",
-        "jpe",
-        "jpo",
-        "js",
-        "jz",
-        "jecxz",
-        "jcxz",
-        "loop",
-        "loope",
-        "loopne",
-    }
-)
+_COND_JUMPS = (_X86_COND_JUMPS - {"jrcxz"}) | {"loop", "loope", "loopne"}
 # Direct jumps only: op_str is a bare ``0x<addr>``; an indirect operand
 # (``dword ptr [0x<addr>]``, ``eax``) must not become a direct edge.
 # ``_jump_target_off`` checks the shape (prefix + ASCII-alnum hex tail)

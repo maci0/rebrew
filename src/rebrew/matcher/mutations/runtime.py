@@ -40,6 +40,7 @@ __all__ = [
     "first_caps",
     "get_target_range",
     "grouped_bytes",
+    "hoist_and_replace",
     "operand_bytes",
     "pick_match",
     "query_cursor",
@@ -296,6 +297,26 @@ def find_function_body_insert_pos(source: bytes, ref_byte: int) -> int | None:
                 return int(node.start_byte) + 1
         node = node.parent
     return None
+
+
+def hoist_and_replace(
+    b_source: bytes,
+    insert_pos: int | None,
+    hoisted_decl: bytes,
+    start: int,
+    end: int,
+    replacement: bytes,
+) -> bytes | None:
+    """Insert *hoisted_decl* at *insert_pos* and replace ``[start:end]`` in one pass."""
+    if insert_pos is None:
+        return None
+    return (
+        b_source[:insert_pos]
+        + hoisted_decl
+        + b_source[insert_pos:start]
+        + replacement
+        + b_source[end:]
+    )
 
 
 def statement_region_start(block: ts.Node) -> int:

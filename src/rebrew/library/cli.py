@@ -874,6 +874,25 @@ def adopt_cmd(
             sort_keys=True,
         ).encode()
     ).hexdigest()
+
+    def _emit_adopt(action: Any) -> None:
+        payload = {
+            "va": f"0x{address:08x}",
+            "provider": "stock-archive",
+            "object": object_label,
+            "input_digest": digest,
+            "dry_run": dry_run,
+            **identity,
+            "action": action,
+        }
+        if json_output:
+            json_print(payload)
+        else:
+            console.print(
+                f"{'Would adopt' if dry_run else 'Adopted'} 0x{address:08x} as LIBRARY "
+                f"({symbol} from {object_label})"
+            )
+
     if (
         row.get("kind") == "LIBRARY"
         and not retired_binding(row)
@@ -883,22 +902,7 @@ def adopt_cmd(
         # instead of refusing the replay, so a double run ends in the same
         # state and exit code as one. A LIBRARY row naming another symbol or
         # header still falls through to the binding-history rebind below.
-        payload = {
-            "va": f"0x{address:08x}",
-            "provider": "stock-archive",
-            "object": object_label,
-            "input_digest": digest,
-            "dry_run": dry_run,
-            **identity,
-            "action": "already_present",
-        }
-        if json_output:
-            json_print(payload)
-        else:
-            console.print(
-                f"{'Would adopt' if dry_run else 'Adopted'} 0x{address:08x} as LIBRARY "
-                f"({symbol} from {object_label})"
-            )
+        _emit_adopt("already_present")
         return
     if expected_digest is not None and digest != expected_digest:
         error_exit("library adopt inputs changed; review a new preview", json_mode=json_output)
@@ -960,22 +964,7 @@ def adopt_cmd(
         remove_fields_batch(
             cfg.metadata_dir, [{"module": module, "va": address, "keys": ["verification"]}]
         )
-    payload = {
-        "va": f"0x{address:08x}",
-        "provider": "stock-archive",
-        "object": object_label,
-        "input_digest": digest,
-        "dry_run": dry_run,
-        **identity,
-        "action": result.get("action"),
-    }
-    if json_output:
-        json_print(payload)
-    else:
-        console.print(
-            f"{'Would adopt' if dry_run else 'Adopted'} 0x{address:08x} as LIBRARY "
-            f"({symbol} from {object_label})"
-        )
+    _emit_adopt(result.get("action"))
 
 
 def main_entry() -> None:

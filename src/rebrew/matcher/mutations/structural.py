@@ -46,6 +46,9 @@ lazy from rebrew.matcher.mutations.runtime import (
     query_cursor,
     under_postfix,
 )
+lazy from rebrew.matcher.mutations.runtime import (
+    hoist_and_replace as _hoist_and_replace,
+)
 lazy from rebrew.utils import parse_c_integer_literal
 
 # --- Control flow & branch inversion ---
@@ -228,23 +231,21 @@ def mut_decouple_index_math(s: str, rng: random.Random) -> str | None:
     if off_name in b_source:
         return None
 
-    insert_pos = find_function_body_insert_pos(b_source, expr.start_byte)
-    if insert_pos is None:
-        return None
-
     hoisted_decl = b"\n    int " + off_name + b";"
     # (off = i * N, off): valid C comma-expression with the same value as
     # i * N, computed before the subscript is evaluated.
     new_expr = (
         arr + b"[(" + off_name + b" = " + idx_left + b" * " + idx_right + b", " + off_name + b")]"
     )
-
-    out = b_source[:insert_pos] + hoisted_decl + b_source[insert_pos:]
-    offset = len(hoisted_decl)
-    e_start = expr.start_byte + offset
-    e_end = expr.end_byte + offset
-    result = out[:e_start] + new_expr + out[e_end:]
-    return decode_source(result)
+    result = _hoist_and_replace(
+        b_source,
+        find_function_body_insert_pos(b_source, expr.start_byte),
+        hoisted_decl,
+        expr.start_byte,
+        expr.end_byte,
+        new_expr,
+    )
+    return decode_source(result) if result is not None else None
 
 
 # --- Zero-extension & register clearing ---
@@ -400,20 +401,17 @@ def mut_add_volatile_intermediate(s: str, rng: random.Random) -> str | None:
     if tmp_name in b_source:
         return None
 
-    insert_pos = find_function_body_insert_pos(b_source, stmt.start_byte)
-    if insert_pos is None:
-        return None
-
     hoisted_decl = b"\n    volatile int " + tmp_name + b";"
     inline_replacement = tmp_name + b" = " + rhs + b";\n    " + var + b" = " + tmp_name + b";"
-
-    out = b_source[:insert_pos] + hoisted_decl + b_source[insert_pos:]
-    offset = len(hoisted_decl)
-    stmt_start = stmt.start_byte + offset
-    stmt_end = stmt.end_byte + offset
-
-    result = out[:stmt_start] + inline_replacement + out[stmt_end:]
-    return decode_source(result)
+    result = _hoist_and_replace(
+        b_source,
+        find_function_body_insert_pos(b_source, stmt.start_byte),
+        hoisted_decl,
+        stmt.start_byte,
+        stmt.end_byte,
+        inline_replacement,
+    )
+    return decode_source(result) if result is not None else None
 
 
 def mut_reorder_register_vars(s: str, rng: random.Random) -> str | None:

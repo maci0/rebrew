@@ -102,6 +102,9 @@ lazy from rebrew.matcher.mutations.runtime import (
     statement_region_start,
     toggle_zero_assignment,
 )
+lazy from rebrew.matcher.mutations.runtime import (
+    hoist_and_replace as _hoist_and_replace,
+)
 lazy from rebrew.utils import parse_c_integer_literal, split_source_lines
 
 # --- Mutations ---
@@ -481,18 +484,15 @@ def mut_introduce_temp_for_call(s: str, rng: random.Random) -> str | None:
         res = replace_node(b_source, target_node, inline_repl)
         return decode_source(res) if res else None
 
-    insert_pos = find_function_body_insert_pos(b_source, target_node.start_byte)
-    if insert_pos is None:
-        return None
-
-    hoisted_decl = b"\n    BOOL tmp;"
-    out = b_source[:insert_pos] + hoisted_decl + b_source[insert_pos:]
-    offset = len(hoisted_decl)
-
-    new_start = target_node.start_byte + offset
-    new_end = target_node.end_byte + offset
-    result = out[:new_start] + inline_repl + out[new_end:]
-    return decode_source(result)
+    result = _hoist_and_replace(
+        b_source,
+        find_function_body_insert_pos(b_source, target_node.start_byte),
+        b"\n    BOOL tmp;",
+        target_node.start_byte,
+        target_node.end_byte,
+        inline_repl,
+    )
+    return decode_source(result) if result is not None else None
 
 
 def mut_remove_temp_var(s: str, rng: random.Random) -> str | None:
@@ -872,10 +872,6 @@ def mut_materialize_constant(s: str, rng: random.Random) -> str | None:
     name = f"_mk_{rng.randint(0, 99)}".encode()
     if name in b_source:
         return None
-    body_pos = find_function_body_insert_pos(b_source, lit_node.start_byte)
-    if body_pos is None:
-        return None
-
     raw = b_source[lit_node.start_byte : lit_node.end_byte]
     magnitude = abs(_parse_int_literal(decode_source(raw)) or 0)
     if magnitude <= 0xFF:
@@ -885,12 +881,15 @@ def mut_materialize_constant(s: str, rng: random.Random) -> str | None:
     else:
         ctype = b"int"
     decl = b"\n    " + ctype + b" " + name + b" = " + raw + b";"
-
-    # Replace first, then insert: the insertion point precedes the literal, so
-    # the replacement cannot shift it.
-    result = b_source[: lit_node.start_byte] + name + b_source[lit_node.end_byte :]
-    result = result[:body_pos] + decl + result[body_pos:]
-    return decode_source(result)
+    result = _hoist_and_replace(
+        b_source,
+        find_function_body_insert_pos(b_source, lit_node.start_byte),
+        decl,
+        lit_node.start_byte,
+        lit_node.end_byte,
+        name,
+    )
+    return decode_source(result) if result is not None else None
 
 
 def mut_unfold_constant_add(s: str, rng: random.Random) -> str | None:
@@ -1646,26 +1645,27 @@ def mut_hoist_return(s: str, rng: random.Random) -> str | None:
     if _RE_HAS_RETVAL.search(b_source):
         return None
 
-    insert_pos = find_function_body_insert_pos(b_source, stmt.start_byte)
-    if insert_pos is None:
-        return None
-
     hoisted = b"\n    int " + ret_var + b";"
-    out = b_source[:insert_pos] + hoisted + b_source[insert_pos:]
-    offset = len(hoisted)
-    s_start = stmt.start_byte + offset
-    s_end = stmt.end_byte + offset
-
     replacement = ret_var + b" = " + val + b";\n    goto end;"
-    result = out[:s_start] + replacement + out[s_end:]
+    result = _hoist_and_replace(
+        b_source,
+        find_function_body_insert_pos(b_source, stmt.start_byte),
+        hoisted,
+        stmt.start_byte,
+        stmt.end_byte,
+        replacement,
+    )
+    if result is None:
+        return None
 
     # The label must close the SAME function: ``result.rfind(b"}")`` hit the
     # file's last brace (sibling function/struct), dangling ``goto end;``.
     # Anchor on ``parent`` (validated enclosing body)'s closing brace, shifted
     # by the hoisted declaration and the replacement's length delta.
-    brace_pos = parent.end_byte + offset - 1 + (len(replacement) - (s_end - s_start))
+    brace_pos = (
+        parent.end_byte + len(hoisted) - 1 + (len(replacement) - (stmt.end_byte - stmt.start_byte))
+    )
     result = result[:brace_pos] + b"\nend:\n    return " + ret_var + b";\n" + result[brace_pos:]
-
     return decode_source(result)
 
 

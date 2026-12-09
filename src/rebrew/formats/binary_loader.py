@@ -1230,8 +1230,8 @@ def capstone_handle(
 
 
 #: x86 conditional-jump mnemonics (CS_GRP_JUMP excluding unconditional jmp/ljmp).
-_X86_COND_JUMPS = frozenset(
-    {
+X86_COND_JUMPS = frozenset(
+    [
         "ja",
         "jae",
         "jb",
@@ -1265,7 +1265,7 @@ _X86_COND_JUMPS = frozenset(
         "jrcxz",
         "js",
         "jz",
-    }
+    ]
 )
 
 
@@ -1316,7 +1316,7 @@ def function_extent_from_bytes(
                     break
                 if is_x86 and mnem not in jmps:
                     base_mnem = mnem.rsplit(" ", 1)[-1] if " " in mnem else mnem
-                    if base_mnem in _X86_COND_JUMPS:
+                    if base_mnem in X86_COND_JUMPS:
                         try:
                             target = int(op_str, 0)
                         except ValueError:

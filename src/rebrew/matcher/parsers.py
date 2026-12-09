@@ -12,8 +12,8 @@ converted to COFF with objconv first.
 from __future__ import annotations
 
 import logging
+import struct
 lazy import bisect
-lazy import struct
 lazy import warnings
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
@@ -265,6 +265,10 @@ def _parse_coff(
     return code, reloc_offsets, records
 
 
+_UNPACK_COFF_RELOC = struct.Struct("<IIH").unpack_from
+_UNPACK_MACHO_RELOC = struct.Struct(">II").unpack_from
+
+
 def _coff_reloc_types(path: str | Path, section: Any, relocations: list[Any]) -> list[int]:
     """The raw ``IMAGE_REL_*`` type of each of *section*'s *relocations*, in order.
 
@@ -277,11 +281,10 @@ def _coff_reloc_types(path: str | Path, section: Any, relocations: list[Any]) ->
     if section.has_extended_relocations:
         start += _COFF_RELOC_SIZE  # the first entry holds the count
     types = []
+    unpack = _UNPACK_COFF_RELOC
     for index, reloc in enumerate(relocations):
         try:
-            address, _symbol, rtype = struct.unpack_from(
-                "<IIH", data, start + index * _COFF_RELOC_SIZE
-            )
+            address, _symbol, rtype = unpack(data, start + index * _COFF_RELOC_SIZE)
         except struct.error as exc:
             raise ValueError("COFF relocation table is truncated") from exc
         if address != reloc.address:
@@ -669,11 +672,10 @@ def _macho_ppc_relocs(
     symbols = list(binary.symbols)
     offsets: dict[int, str] = {}
     records: list[CoffRelocRecord] = []
+    unpack = _UNPACK_MACHO_RELOC
     for index in range(section.numberof_relocations):
         try:
-            first, second = struct.unpack_from(
-                ">II", data, section.relocation_offset + index * _MACHO_RELOC_SIZE
-            )
+            first, second = unpack(data, section.relocation_offset + index * _MACHO_RELOC_SIZE)
         except struct.error as exc:
             raise ValueError("Mach-O relocation table is truncated") from exc
         name = ""

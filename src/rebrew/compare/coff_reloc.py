@@ -7,12 +7,12 @@ with COFF relocation masking, using NumPy vectorization for performance.
 from __future__ import annotations
 
 import logging
+import struct
 import threading
 from dataclasses import dataclass
 from functools import lru_cache
 lazy import hashlib
 lazy import os
-lazy import struct
 lazy from collections.abc import Callable, Iterable, Sequence
 lazy from pathlib import Path
 lazy from typing import TYPE_CHECKING, Any, TypeGuard, cast
@@ -147,9 +147,13 @@ def reloc_byte_order(reloc_table: str) -> str:
     return "<" if _RELOC_BYTE_ORDER.get(reloc_table, "little") == "little" else ">"
 
 
-def _reloc_fmt(reloc_table: str) -> str:
-    """Format string for a 4-byte relocation addend slot in *reloc_table*."""
-    return f"{reloc_byte_order(reloc_table)}I"
+_U32_LE = struct.Struct("<I")
+_U32_BE = struct.Struct(">I")
+
+
+def _reloc_struct(reloc_table: str) -> struct.Struct:
+    """Precompiled 4-byte uint32 struct for *reloc_table*'s relocation slots."""
+    return _U32_LE if _RELOC_BYTE_ORDER.get(reloc_table, "little") == "little" else _U32_BE
 
 
 def _rel32_pc_bias(reloc_table: str) -> int:
@@ -712,7 +716,7 @@ def apply_coff_relocations(
         coff_i386 = r.format == "coff-i386"
         rec_table = reloc_table if coff_i386 else r.format
         table = _RELOC_TABLES.get(rec_table, _RELOC_TABLES["coff-i386"] if coff_i386 else {})
-        fmt = _reloc_fmt(rec_table)
+        rec_struct = _reloc_struct(rec_table)
         if r.format == "elf-xtensa":
             from rebrew.formats.xtensa import apply_xtensa_relocation
 
@@ -741,14 +745,14 @@ def apply_coff_relocations(
             # The record offset is bounded by the compiled bytes, not by the
             # function body handed in (which may be rstrip()ed shorter).
             continue
-        addend = struct.unpack_from(fmt, buf, r.offset)[0]
+        addend = rec_struct.unpack_from(buf, r.offset)[0]
         if kind == "abs32":
             value = (target_va + addend) & 0xFFFFFFFF
         elif kind == "rel32":
             pc = section_va + r.offset + _rel32_pc_bias(rec_table)
             value = (target_va + addend - pc) & 0xFFFFFFFF
         elif kind in {"mips26", "mips_hi16", "mips_lo16"}:
-            value = _mips_linked_word(relocs, idx, buf, fmt, target_va)
+            value = _mips_linked_word(relocs, idx, buf, rec_struct, target_va)
         elif kind == "ppc_rel24":
             imm26 = addend & 0x03FFFFFC
             inline_addend = (imm26 - 0x04000000) if (imm26 & 0x02000000) else imm26
@@ -759,7 +763,7 @@ def apply_coff_relocations(
         else:
             raise NotImplementedError(f"reloc kind {kind!r} not supported")
 
-        struct.pack_into(fmt, buf, r.offset, value)
+        rec_struct.pack_into(buf, r.offset, value)
 
     return bytes(buf)
 
@@ -817,10 +821,10 @@ def _validate_dir32(
 ) -> bool:
     """Return True if the DIR32 slot is valid (or uncatalogued)."""
     target_va = _resolve_exact_then_stripped(name_to_va, symbol)
-    fmt = _reloc_fmt(reloc_table)
+    unpack = _reloc_struct(reloc_table).unpack_from
     try:
-        addend = struct.unpack_from(fmt, obj_bytes, offset)[0]
-        actual = struct.unpack_from(fmt, target_bytes, offset)[0]
+        addend = unpack(obj_bytes, offset)[0]
+        actual = unpack(target_bytes, offset)[0]
     except struct.error:
         return False
     # IAT values are linker-filled pointers: a catalog name↔VA mismatch there
@@ -859,10 +863,10 @@ def _validate_rel32(
         return False
     if target_va is None:
         return not strict  # uncatalogued — agreement only, never a bound proof
-    fmt = _reloc_fmt(reloc_table)
+    unpack = _reloc_struct(reloc_table).unpack_from
     try:
-        addend = struct.unpack_from(fmt, obj_bytes, offset)[0]
-        actual = struct.unpack_from(fmt, target_bytes, offset)[0]
+        addend = unpack(obj_bytes, offset)[0]
+        actual = unpack(target_bytes, offset)[0]
     except struct.error:
         return False
     pc = section_va + offset + _rel32_pc_bias(reloc_table)
@@ -912,11 +916,16 @@ def _sign16(word: int) -> int:
 
 
 def _mips_linked_word(
-    records: Sequence[CoffRelocRecord], idx: int, buf: bytes | bytearray, fmt: str, target_va: int
+    records: Sequence[CoffRelocRecord],
+    idx: int,
+    buf: bytes | bytearray,
+    rec_struct: struct.Struct,
+    target_va: int,
 ) -> int:
     """The R_MIPS_26, R_MIPS_HI16 or R_MIPS_LO16 word at ``records[idx]`` linked to *target_va*."""
     rec = records[idx]
-    word: int = struct.unpack_from(fmt, buf, rec.offset)[0]
+    unpack = rec_struct.unpack_from
+    word: int = unpack(buf, rec.offset)[0]
     if rec.type == _R_MIPS_26:
         return _mips_jump_word(word, target_va, rec.addend)
     if rec.type == _R_MIPS_LO16:
@@ -924,7 +933,7 @@ def _mips_linked_word(
     # R_MIPS_HI16 takes the signed AHL addend from the next R_MIPS_LO16 for the same symbol.
     lo_addend = next(
         (
-            _sign16(struct.unpack_from(fmt, buf, paired.offset)[0])
+            _sign16(unpack(buf, paired.offset)[0])
             for paired in records[idx + 1 :]
             if paired.type == _R_MIPS_LO16
             and (paired.symbol, paired.local_offset) == (rec.symbol, rec.local_offset)
@@ -991,7 +1000,8 @@ def relocation_binding_evidence(
             mips = record is not None and record.format in _MIPS_ELF_FORMATS
             own_format = record is not None and (mips or record.format == "elf-i386")
             fmt = record.format if own_format and record is not None else reloc_table
-            addend = struct.unpack_from(_reloc_fmt(fmt), obj_bytes, offset)[0]
+            rec_struct = _reloc_struct(fmt)
+            addend = rec_struct.unpack_from(obj_bytes, offset)[0]
             bound = _resolve_exact_then_stripped(name_to_va or {}, symbol)
             if mips and record is not None and record.local_offset is not None:
                 row["local_offset"] = record.local_offset
@@ -1010,7 +1020,7 @@ def relocation_binding_evidence(
                         cast("Sequence[CoffRelocRecord]", coff_relocs),
                         idx,
                         obj_bytes,
-                        _reloc_fmt(fmt),
+                        rec_struct,
                         bound,
                     )
                 row["expected_value"] = expected
@@ -1018,7 +1028,7 @@ def relocation_binding_evidence(
                 row["status"] = "OUT_OF_EXTENT"
                 evidence.append(row)
                 continue
-            actual = struct.unpack_from(_reloc_fmt(fmt), target_bytes, offset)[0]
+            actual = rec_struct.unpack_from(target_bytes, offset)[0]
             row["native_value"] = actual
             if kind == "abs32" and iat_region and actual in iat_region:
                 row["status"] = "IAT_POLICY"
@@ -1266,9 +1276,9 @@ def smart_reloc_compare(
                 valid = True
                 mips_elf = rec.format in _MIPS_ELF_FORMATS
                 if mips_elf and rec.type in _MIPS_LINKED_KINDS:
-                    fmt = _reloc_fmt(rec.format)
-                    original = struct.unpack_from(fmt, obj_bytes, r)[0]
-                    actual = struct.unpack_from(fmt, target_bytes, r)[0]
+                    rec_struct = _reloc_struct(rec.format)
+                    original = rec_struct.unpack_from(obj_bytes, r)[0]
+                    actual = rec_struct.unpack_from(target_bytes, r)[0]
                     if rec.local_offset is None:
                         bound = _resolve_exact_then_stripped(name_to_va or {}, rec.symbol)
                     else:
@@ -1276,7 +1286,7 @@ def smart_reloc_compare(
                     linked = (
                         None
                         if bound is None or bound < 0
-                        else _mips_linked_word(typed_relocs, idx, obj_bytes, fmt, bound)
+                        else _mips_linked_word(typed_relocs, idx, obj_bytes, rec_struct, bound)
                     )
                     # A bound jump must reach its callee. An external callee the
                     # catalog does not name is masked below like any unbound operand.
@@ -1302,15 +1312,15 @@ def smart_reloc_compare(
                 elif mips_elf and rec.type in _MIPS_IMM16_TYPES:
                     # No gp or GOT model binds the value: mask the immediate only
                     # when the opcode and registers agree.
-                    fmt = _reloc_fmt(rec.format)
-                    original = struct.unpack_from(fmt, obj_bytes, r)[0]
-                    actual = struct.unpack_from(fmt, target_bytes, r)[0]
+                    unpack = _reloc_struct(rec.format).unpack_from
+                    original = unpack(obj_bytes, r)[0]
+                    actual = unpack(target_bytes, r)[0]
                     valid = not strict and not (original ^ actual) & ~0xFFFF
                 elif ppc_field is not None:
                     # Nothing binds the field: mask it only when every other bit agrees.
-                    fmt = _reloc_fmt(rec.format)
-                    original = struct.unpack_from(fmt, obj_bytes, r)[0]
-                    actual = struct.unpack_from(fmt, target_bytes, r)[0]
+                    unpack = _reloc_struct(rec.format).unpack_from
+                    original = unpack(obj_bytes, r)[0]
+                    actual = unpack(target_bytes, r)[0]
                     valid = not strict and not (original ^ actual) & ~ppc_field[1]
                 elif ppc and not _ppc_abs32(rec):
                     valid = False

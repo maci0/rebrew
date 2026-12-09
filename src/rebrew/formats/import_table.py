@@ -11,8 +11,8 @@ Library layer under the ``rebrew binary imports list`` command
 from __future__ import annotations
 
 import logging
+import struct
 import threading
-lazy import struct
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -352,6 +352,9 @@ def find_import_stub_slots(binary_path: Path) -> dict[int, int]:
     return _find_import_stub_slots_with_table(binary_path, parse_import_table(binary_path))
 
 
+_UNPACK_I32 = struct.Struct("<i").unpack_from
+
+
 def _find_import_stub_slots_with_table(binary_path: Path, table: dict[int, str]) -> dict[int, int]:
     """``find_import_stub_slots`` over a caller-parsed import *table*."""
     if not table:
@@ -372,13 +375,15 @@ def _find_import_stub_slots_with_table(binary_path: Path, table: dict[int, str])
     stub_va = text.va
     blob = info.data[text.file_offset : text.file_offset + text.size]
     stubs: dict[int, int] = {}
+    unpack_i32 = _UNPACK_I32
+    limit = max(0, len(blob) - 4)
     pos = 0
-    while (i := blob.find(b"\xff\x25", pos, max(0, len(blob) - 4))) != -1:
+    while (i := blob.find(b"\xff\x25", pos, limit)) != -1:
         pos = i + 1
         # ``<i`` is signed (RIP-relative disp32), but a PE32 operand is an
         # absolute VA: mask to 32 bits so images based at >= 0x80000000 do
         # not look up a negative key.
-        operand = struct.unpack_from("<i", blob, i + 2)[0]
+        operand = unpack_i32(blob, i + 2)[0]
         target = (
             (stub_va + i + IMPORT_THUNK_SIZE + operand) & 0xFFFFFFFFFFFFFFFF
             if rip_relative
@@ -390,9 +395,9 @@ def _find_import_stub_slots_with_table(binary_path: Path, table: dict[int, str])
         return {}
     called: set[int] = set()
     pos = 0
-    while (i := blob.find(b"\xe8", pos, max(0, len(blob) - 4))) != -1:
+    while (i := blob.find(b"\xe8", pos, limit)) != -1:
         pos = i + 1
-        callee = stub_va + i + _CALL_SIZE + struct.unpack_from("<i", blob, i + 1)[0]
+        callee = stub_va + i + _CALL_SIZE + unpack_i32(blob, i + 1)[0]
         if callee in stubs:
             called.add(callee)
     alone = {

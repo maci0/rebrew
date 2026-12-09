@@ -29,6 +29,9 @@ lazy from rebrew.matcher.mutations.runtime import (
     statement_region_start,
     toggle_zero_assignment,
 )
+lazy from rebrew.matcher.mutations.runtime import (
+    hoist_and_replace as _hoist_and_replace,
+)
 
 # --- Queries ---
 
@@ -534,24 +537,22 @@ def mut_extract_complex_args(s: str, rng: random.Random) -> str | None:
         return None
 
     # C89: hoist declaration to function body top
-    insert_pos = find_function_body_insert_pos(b_source, stmt.start_byte)
-    if insert_pos is None:
-        return None
-
     hoisted_decl = b"\n    int " + var_name + b";"
-    inline_assign = var_name + b" = " + extract_text + b";\n    "
-
-    out = b_source[:insert_pos] + hoisted_decl + b_source[insert_pos:]
-    offset = len(hoisted_decl)
-    s_start = stmt.start_byte + offset
-    s_end = stmt.end_byte + offset
-    e_start = extract_node.start_byte + offset
-    e_end = extract_node.end_byte + offset
-
-    new_stmt = out[s_start:e_start] + var_name + out[e_end:s_end]
-    result = out[:s_start] + inline_assign + new_stmt + out[s_end:]
-
-    return decode_source(result)
+    new_stmt = (
+        b_source[stmt.start_byte : extract_node.start_byte]
+        + var_name
+        + b_source[extract_node.end_byte : stmt.end_byte]
+    )
+    replacement = var_name + b" = " + extract_text + b";\n    " + new_stmt
+    result = _hoist_and_replace(
+        b_source,
+        find_function_body_insert_pos(b_source, stmt.start_byte),
+        hoisted_decl,
+        stmt.start_byte,
+        stmt.end_byte,
+        replacement,
+    )
+    return decode_source(result) if result is not None else None
 
 
 def mut_hoist_repeated_deref(s: str, rng: random.Random) -> str | None:
