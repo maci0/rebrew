@@ -4571,8 +4571,15 @@ class TestReconstructionOps:
     def test_a_supervised_child_sees_only_the_allowed_environment(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        from rebrew.config.constants import (
+            DECOMPME_API_ENV,
+            OTLP_ALLOW_HTTP_ENV,
+            OTLP_ENDPOINT_ENV,
+        )
         from rebrew.ops.supervise import CHILD_ENVIRONMENT
 
+        # The worker hands each call these when it has them (the session sets the decomp.me one).
+        per_call = {OTLP_ENDPOINT_ENV, OTLP_ALLOW_HTTP_ENV, DECOMPME_API_ENV}
         monkeypatch.setenv("REBREW_OPS_TOKEN", "t" * 32)
         config, request, _inventory = _tail_call_project(tmp_path)
         op = OPS["rebrew.skeleton"]
@@ -4582,7 +4589,9 @@ class TestReconstructionOps:
         assert set(os.environ) - CHILD_ENVIRONMENT
         assert "REBREW_OPS_TOKEN" not in names
         assert [
-            name for name in names if name not in CHILD_ENVIRONMENT and not name.startswith("LC_")
+            name
+            for name in names
+            if name not in CHILD_ENVIRONMENT | per_call and not name.startswith("LC_")
         ] == []
 
     @pytest.mark.parametrize(
