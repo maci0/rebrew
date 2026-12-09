@@ -1495,6 +1495,22 @@ def posix_child(text: str, root: str) -> str | None:
     slashes. An empty string means the paths name the same location.
     Without a direct prefix match, return None for the caller to resolve.
     """
+    # Fast-path POSIX absolute paths (99.9% of calls in binding/todo loops);
+    # non-slash paths fall through so Windows spellings and monkeypatched
+    # ``_host_absolute`` behave identically.
+    if os.sep == "/" and text.startswith("/") and root.startswith("/"):
+        if text == root:
+            return ""
+        if not text.startswith(root):
+            return None
+        root_len = len(root)
+        if root[-1] == "/":
+            tail = text[root_len:]
+        elif len(text) > root_len and text[root_len] == "/":
+            tail = text[root_len + 1 :]
+        else:
+            return None
+        return tail.replace("\\", "/") if "\\" in tail else tail
     # String test, not Path.is_absolute: this runs once per source in the
     # binding and todo loops, and building two Path objects per row was the
     # cost the slice exists to avoid.  A UNC path and a drive path count;

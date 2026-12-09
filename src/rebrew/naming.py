@@ -328,24 +328,39 @@ def load_data(
             include_evidence=False,
         )
     )
+
+    def _existing_row(filename: str, entry: Any, *, default_status: str = "") -> dict[str, str]:
+        return {
+            "filename": filename,
+            "size": str(entry.size),
+            "status": entry.status or default_status if default_status else entry.status,
+            "module": entry.module or "",
+            "kind": entry.kind or "",
+            "blocker": entry.blocker or "",
+            "blocker_delta": _blocker_delta_text(entry.blocker_delta),
+            "symbol": entry.symbol,
+            "source": entry.source or "",
+        }
+
+    src_dir_str = str(src_dir)
+    src_prefix = (
+        (src_dir_str if src_dir_str.endswith("/") else src_dir_str + "/")
+        if src_dir_str.startswith("/")
+        else ""
+    )
+    src_prefix_len = len(src_prefix)
     for cfile, entries in bound_iter:
-        rel_name = rel_display_path(cfile, src_dir)
+        if not entries:
+            continue
+        cfile_str = str(cfile)
+        if src_prefix and cfile_str.startswith(src_prefix) and "\\" not in cfile_str:
+            rel_name = cfile_str[src_prefix_len:]
+        else:
+            rel_name = rel_display_path(cfile, src_dir)
         for entry in entries:
-            if entry.is_data:
+            if entry.is_data or entry.va < floor:
                 continue
-            if entry.va < floor:
-                continue
-            existing[entry.va] = {
-                "filename": rel_name,
-                "size": str(entry.size),
-                "status": entry.status,
-                "module": entry.module or "",
-                "kind": entry.kind or "",
-                "blocker": entry.blocker,
-                "blocker_delta": _blocker_delta_text(entry.blocker_delta),
-                "symbol": entry.symbol,
-                "source": entry.source or "",
-            }
+            existing[entry.va] = _existing_row(rel_name, entry)
             covered_vas[entry.va] = rel_name
             if not target_key or preset_module_key(entry.module or "") == target_key:
                 source_vas.add(entry.va)
@@ -367,17 +382,7 @@ def load_data(
                 continue
             if target_module_name and preset_module_key(entry.module or "") not in own_modules:
                 continue
-            existing[entry.va] = {
-                "filename": hfile.name,
-                "size": str(entry.size),
-                "status": entry.status,
-                "module": entry.module or "",
-                "kind": entry.kind or "",
-                "blocker": entry.blocker or "",
-                "blocker_delta": _blocker_delta_text(entry.blocker_delta),
-                "symbol": entry.symbol,
-                "source": entry.source or "",
-            }
+            existing[entry.va] = _existing_row(hfile.name, entry)
             covered_vas[entry.va] = hfile.name
             source_vas.discard(entry.va)
 
@@ -390,24 +395,18 @@ def load_data(
     ):
         if entry.va < floor:
             continue
-        existing[entry.va] = {
-            "filename": entry.filepath,
-            "size": str(entry.size),
-            "status": entry.status or "STUB",
-            "module": entry.module or "",
-            "kind": entry.kind,
-            "blocker": entry.blocker or "",
-            "blocker_delta": _blocker_delta_text(entry.blocker_delta),
-            "symbol": entry.symbol,
-            "source": entry.source or "",
-        }
+        existing[entry.va] = _existing_row(entry.filepath, entry, default_status="STUB")
         covered_vas[entry.va] = entry.filepath
 
-    from rebrew.verify.hash import similarity_checker
-
-    check_similarity = similarity_checker(cfg)
+    check_similarity = None
     for va, values in existing.items():
-        row = metadata.get((values.get("module", ""), va), {})
+        row = metadata.get((values["module"], va))
+        if row is None or row.get("similarity") is None:
+            continue
+        if check_similarity is None:
+            from rebrew.verify.hash import similarity_checker
+
+            check_similarity = similarity_checker(cfg)
         score = check_similarity(row)
         if score is not None:
             values["similarity"] = str(score)
