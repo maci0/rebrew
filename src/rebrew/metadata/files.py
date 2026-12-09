@@ -68,26 +68,32 @@ def metadata_fingerprint(
     ``metadata_paths`` would stat the main file again and stat every fragment
     once just to answer ``is_file``, and this runs on every cached metadata read.
     """
+
+    def _fingerprint_entry(
+        label: str, target: Path, st: os.stat_result
+    ) -> tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str]:
+        entry: tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str] = (
+            label,
+            st.st_mtime_ns,
+            st.st_ctime_ns,
+            st.st_size,
+            st.st_ino,
+        )
+        if is_racy_stat(st.st_mtime_ns):
+            try:
+                entry = (*entry, sha256_file(target))
+            except OSError as exc:
+                logger.debug("metadata fingerprint: cannot hash %s: %s", label, exc)
+                entry = (*entry, "unreadable")
+        return entry
+
     result: list[tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str]] = []
     try:
         stat = path.stat()
     except FileNotFoundError:
         pass
     else:
-        main_entry: tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str] = (
-            str(path),
-            stat.st_mtime_ns,
-            stat.st_ctime_ns,
-            stat.st_size,
-            stat.st_ino,
-        )
-        if is_racy_stat(stat.st_mtime_ns):
-            try:
-                main_entry = (*main_entry, sha256_file(path))
-            except OSError as exc:
-                logger.debug("metadata fingerprint: cannot hash %s: %s", path, exc)
-                main_entry = (*main_entry, "unreadable")
-        result.append(main_entry)
+        result.append(_fingerprint_entry(str(path), path, stat))
     try:
         with os.scandir(path.with_suffix(".d")) as entries:
             members = sorted(
@@ -103,23 +109,7 @@ def metadata_fingerprint(
                     stat = entry.stat()
                 except FileNotFoundError:
                     continue
-                member: tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str] = (
-                    entry.path,
-                    stat.st_mtime_ns,
-                    stat.st_ctime_ns,
-                    stat.st_size,
-                    stat.st_ino,
-                )
-                if is_racy_stat(stat.st_mtime_ns):
-                    try:
-                        member = (
-                            *member,
-                            sha256_file(Path(entry.path)),
-                        )
-                    except OSError as exc:
-                        logger.debug("metadata fingerprint: cannot hash %s: %s", entry.path, exc)
-                        member = (*member, "unreadable")
-                result.append(member)
+                result.append(_fingerprint_entry(entry.path, Path(entry.path), stat))
     except FileNotFoundError, NotADirectoryError:
         pass
     return tuple(result)
@@ -143,43 +133,17 @@ def metadata_bytes(path: Path) -> bytes | None:
     return b"".join(chunks)
 
 
-def metadata_digest(path: Path) -> str | None:
-    """Hash every file and its name; ``None`` means the whole store is absent."""
-    paths = metadata_paths(path)
-    if not paths:
-        return None
-    if paths == (path,):
-        return sha256_file(path)
-    # Same byte stream as metadata_bytes(), hashed per fragment so a sharded
-    # store is never joined in memory for a digest.
-    digest = hashlib.sha256()
-    digest.update(b"rebrew metadata collection\0")
-    for member in paths:
-        name = member.relative_to(path.parent).as_posix().encode("utf-8", errors="surrogateescape")
-        content = member.read_bytes()
-        digest.update(str(len(name)).encode())
-        digest.update(b":")
-        digest.update(name)
-        digest.update(str(len(content)).encode())
-        digest.update(b":")
-        digest.update(content)
-    return digest.hexdigest()
-
-
-def metadata_cache_digest(path: Path) -> str | None:
-    """Fast internal content token for cache/sidecar validation (blake2b-128).
-
-    Public :func:`metadata_digest` stays SHA-256; cache layers only need a
-    collision-resistant token to detect same-stat rewrites of an aged store.
-    ``hashlib.file_digest`` hashes directly in C without pinning the file.
-    """
+def _hash_collection(path: Path, factory: Callable[[], Any]) -> str | None:
+    """Hash a metadata collection (single file or sharded .d/) using *factory*."""
     paths = metadata_paths(path)
     if not paths:
         return None
     if paths == (path,):
         with path.open("rb") as fh:
-            return hashlib.file_digest(fh, lambda: hashlib.blake2b(digest_size=16)).hexdigest()
-    digest = hashlib.blake2b(digest_size=16)
+            return hashlib.file_digest(fh, factory).hexdigest()
+    # Same byte stream as metadata_bytes(), hashed per fragment so a sharded
+    # store is never joined in memory for a digest.
+    digest = factory()
     digest.update(b"rebrew metadata collection\0")
     for member in paths:
         name = member.relative_to(path.parent).as_posix().encode("utf-8", errors="surrogateescape")
@@ -193,6 +157,21 @@ def metadata_cache_digest(path: Path) -> str | None:
             while chunk := fh.read(1024 * 1024):
                 digest.update(chunk)
     return digest.hexdigest()
+
+
+def metadata_digest(path: Path) -> str | None:
+    """Hash every file and its name; ``None`` means the whole store is absent."""
+    return _hash_collection(path, hashlib.sha256)
+
+
+def metadata_cache_digest(path: Path) -> str | None:
+    """Fast internal content token for cache/sidecar validation (blake2b-128).
+
+    Public :func:`metadata_digest` stays SHA-256; cache layers only need a
+    collision-resistant token to detect same-stat rewrites of an aged store.
+    ``hashlib.file_digest`` hashes directly in C without pinning the file.
+    """
+    return _hash_collection(path, lambda: hashlib.blake2b(digest_size=16))
 
 
 def _set_record(doc: Any, keys: tuple[str, ...], value: Any) -> None:

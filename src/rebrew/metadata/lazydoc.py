@@ -441,13 +441,7 @@ def parse_roundtrip(
     a record split across non-adjacent headers can prevent segmentation. The
     fallback retains tomlkit's parse errors for invalid TOML.
     """
-    if len(text) < LAZY_MIN_CHARS:
-        doc = tomlkit.parse(text)
-        if validate is not None:
-            validate(doc)
-        return doc
-    split = split_records(text)
-    if split is not None:
+    if len(text) >= LAZY_MIN_CHARS and (split := split_records(text)) is not None:
         preamble, head, records = split
         plain = dict(head)
         plain.update((key, value) for key, _raw, value in records)

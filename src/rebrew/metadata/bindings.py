@@ -1628,15 +1628,8 @@ def read_source_bindings(
     all three, :func:`reuse_source_bindings` can answer from an earlier read.
     """
     text, _ = read_source_text(filepath)
-    reused = _REUSED_BINDINGS.get()
-    if (
-        reused is None
-        or not _STRICT_BINDINGS.get()
-        or metadata_dir is None
-        or function_entries is None
-        or preloaded_data_rows is None
-        or data_entries is None
-    ):
+
+    def _bind(syntax: Any = None) -> list[SourceBinding]:
         return source_bindings(
             text,
             filepath,
@@ -1648,51 +1641,47 @@ def read_source_bindings(
             function_entries=function_entries,
             preloaded_data_rows=preloaded_data_rows,
             data_entries=data_entries,
+            syntax=syntax,
         )
+
+    reused = _REUSED_BINDINGS.get()
+    if (
+        reused is None
+        or not _STRICT_BINDINGS.get()
+        or metadata_dir is None
+        or function_entries is None
+        or preloaded_data_rows is None
+        or data_entries is None
+    ):
+        return _bind()
     from rebrew.config import address_comments_for_file
 
     key = (filepath, target_name, base_dir, metadata_dir, project_root, with_prototypes)
     syntax = address_comments_for_file(filepath, module=target_name, project_root=project_root)
+
+    def _inputs(anchors: tuple[Any, ...]) -> Any:
+        return _binding_inputs(
+            filepath,
+            metadata_dir,
+            project_root,
+            anchors,
+            function_entries,
+            preloaded_data_rows,
+            data_entries,
+        )
+
     previous = reused.get(key)
     if (
         previous is not None
         and previous.text == text
         and previous.syntax == syntax
-        and _binding_inputs(
-            filepath,
-            metadata_dir,
-            project_root,
-            previous.anchors,
-            function_entries,
-            preloaded_data_rows,
-            data_entries,
-        )
-        == previous.inputs
+        and _inputs(previous.anchors) == previous.inputs
     ):
         return [copy.copy(binding) for binding in previous.bindings]
-    bindings = source_bindings(
-        text,
-        filepath,
-        target_name,
-        base_dir,
-        metadata_dir,
-        project_root=project_root,
-        with_prototypes=with_prototypes,
-        function_entries=function_entries,
-        preloaded_data_rows=preloaded_data_rows,
-        data_entries=data_entries,
-    )
+    bindings = _bind(syntax)
     # Bindings came back, so the anchors parsed; this is the parse cache's copy.
     anchors = tuple(parse_address_anchors(text, syntax=syntax))
-    inputs = _binding_inputs(
-        filepath,
-        metadata_dir,
-        project_root,
-        anchors,
-        function_entries,
-        preloaded_data_rows,
-        data_entries,
-    )
+    inputs = _inputs(anchors)
     if inputs is None:
         reused.pop(key, None)
     else:

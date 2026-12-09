@@ -446,6 +446,18 @@ def main(
         "section_for_va": section_for_va,
     }
 
+    def _record_result(res: LintResult) -> None:
+        nonlocal passed, error_count, warning_count
+        if res.headers is not None:
+            res.lines = []
+        all_results.append(res)
+        if res.passed:
+            passed += 1
+        if not json_output and (not res.passed or (not quiet and res.warnings)):
+            display_buf.extend(res.display_lines(quiet))
+        error_count += len(res.errors)
+        warning_count += len(res.warnings)
+
     if use_parallel:
         from concurrent.futures import ThreadPoolExecutor
 
@@ -500,15 +512,7 @@ def main(
                         seen_globals=seen_globals,
                         **batch_lint_kwargs,
                     )
-                if result.headers is not None:
-                    result.lines = []
-                all_results.append(result)
-                if result.passed:
-                    passed += 1
-                if not json_output and (not result.passed or (not quiet and result.warnings)):
-                    display_buf.extend(result.display_lines(quiet))
-                error_count += len(result.errors)
-                warning_count += len(result.warnings)
+                _record_result(result)
             if w031_future is not None:
                 w031_store_results = w031_future.result()
     else:
@@ -522,19 +526,11 @@ def main(
                 **batch_lint_kwargs,
                 section_hits=section_hits,
             )
-            if result.headers is not None:
-                result.lines = []
             if total & 255 == 0:
                 # Each file is linted once; clearing per-thread tree-sitter memos
                 # every 256 files keeps every intra-file hit while capping C-heap RSS.
                 clear_parse_caches()
-            all_results.append(result)
-            if result.passed:
-                passed += 1
-            if not json_output and (not result.passed or (not quiet and result.warnings)):
-                display_buf.extend(result.display_lines(quiet))
-            error_count += len(result.errors)
-            warning_count += len(result.warnings)
+            _record_result(result)
 
     if display_buf:
         # One Rich print for the whole batch: nothing else prints during the

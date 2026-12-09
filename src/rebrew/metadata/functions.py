@@ -312,9 +312,14 @@ def save_metadata(
         )
         if "source" in existing:
             doc["source"] = existing["source"]
-        stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
-        metadata_store(path).write(doc, "metadata")
-        pop_metadata_doc_cache(_metadata_cache, path)
+        _save_metadata_doc(path, doc)
+
+
+def _save_metadata_doc(path: Path, doc: Any) -> None:
+    """Stamp format, write *doc* to *path*, and drop its in-process cache entry."""
+    stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
+    metadata_store(path).write(doc, "metadata")
+    pop_metadata_doc_cache(_metadata_cache, path)
 
 
 # ---------------------------------------------------------------------------
@@ -744,9 +749,7 @@ def _set_field(
         entry[key] = safe
         if updated_by:
             stamp_provenance(entry, updated_by, now=now)
-        stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
-        metadata_store(path).write(doc, "metadata")
-        pop_metadata_doc_cache(_metadata_cache, path)
+        _save_metadata_doc(path, doc)
 
 
 #: Provenance tags writers stamp into `UPDATED_BY`, one per tool writing a
@@ -836,9 +839,7 @@ def set_fields(
         if changed:
             if updated_by:
                 stamp_provenance(entry, updated_by, now=now)
-            stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
-            metadata_store(path).write(doc, "metadata")
-            pop_metadata_doc_cache(_metadata_cache, path)
+            _save_metadata_doc(path, doc)
 
 
 def set_fields_batch(
@@ -906,9 +907,9 @@ def set_fields_batch(
                 stamp_provenance(entry, tag, now=now)
             changed_entries += 1
         if changed_entries:
-            stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
-            metadata_store(path).write(doc, "metadata")
-        pop_metadata_doc_cache(_metadata_cache, path)
+            _save_metadata_doc(path, doc)
+        else:
+            pop_metadata_doc_cache(_metadata_cache, path)
     return changed_entries
 
 
@@ -938,45 +939,17 @@ _HISTORY_EVENT_KEYS: frozenset[str] = frozenset(
 _HISTORY_STATUSES: frozenset[str] = KNOWN_STATUSES | {"UNKNOWN"}
 
 
-def _validate_status_history_readonly(value: Any) -> None:
-    """Validate *value* as a status_history list without copying, sorting, or formatting."""
-    if not isinstance(value, list):
-        raise ValueError("status_history must be an array")
-    keys_expected = _HISTORY_EVENT_KEYS
-    valid_statuses = _HISTORY_STATUSES
-    for row in value:
-        if not isinstance(row, dict) or row.keys() != keys_expected:
-            raise ValueError(
-                "status history requires old_status, new_status, changed_at and updated_by"
-            )
-        old_s = row["old_status"]
-        new_s = row["new_status"]
-        changed_at = row["changed_at"]
-        updated_by = row["updated_by"]
-        if (
-            not isinstance(old_s, str)
-            or not isinstance(new_s, str)
-            or not isinstance(changed_at, str)
-            or not isinstance(updated_by, str)
-        ):
-            raise ValueError("status history facts must be strings")
-        if old_s and old_s not in valid_statuses:
-            raise ValueError(f"unknown history status {old_s!r}")
-        if new_s and new_s not in valid_statuses:
-            raise ValueError(f"unknown history status {new_s!r}")
-        if _UTC_ISO_FAST_RE.match(changed_at) is None:
-            parse_stamp(changed_at, field="status history changed_at")
-
-
-def _history_event(row: Any) -> dict[str, str]:
+def _check_status_history_row(row: Any) -> tuple[str, str, str, str]:
     if not isinstance(row, dict) or row.keys() != _HISTORY_EVENT_KEYS:
         raise ValueError(
             "status history requires old_status, new_status, changed_at and updated_by"
         )
-    old_s = row["old_status"]
-    new_s = row["new_status"]
-    changed_at = row["changed_at"]
-    updated_by = row["updated_by"]
+    old_s, new_s, changed_at, updated_by = (
+        row["old_status"],
+        row["new_status"],
+        row["changed_at"],
+        row["updated_by"],
+    )
     if (
         not isinstance(old_s, str)
         or not isinstance(new_s, str)
@@ -984,16 +957,29 @@ def _history_event(row: Any) -> dict[str, str]:
         or not isinstance(updated_by, str)
     ):
         raise ValueError("status history facts must be strings")
-    old_norm = "UNKNOWN" if old_s == "" else old_s
-    new_norm = "UNKNOWN" if new_s == "" else new_s
-    if old_norm not in _HISTORY_STATUSES:
-        raise ValueError(f"unknown history status {old_norm!r}")
-    if new_norm not in _HISTORY_STATUSES:
-        raise ValueError(f"unknown history status {new_norm!r}")
+    if old_s and old_s not in _HISTORY_STATUSES:
+        raise ValueError(f"unknown history status {old_s!r}")
+    if new_s and new_s not in _HISTORY_STATUSES:
+        raise ValueError(f"unknown history status {new_s!r}")
+    return old_s, new_s, changed_at, updated_by
+
+
+def _validate_status_history_readonly(value: Any) -> None:
+    """Validate *value* as a status_history list without copying, sorting, or formatting."""
+    if not isinstance(value, list):
+        raise ValueError("status_history must be an array")
+    for row in value:
+        _old_s, _new_s, changed_at, _updated_by = _check_status_history_row(row)
+        if _UTC_ISO_FAST_RE.match(changed_at) is None:
+            parse_stamp(changed_at, field="status history changed_at")
+
+
+def _history_event(row: Any) -> dict[str, str]:
+    old_s, new_s, changed_at, updated_by = _check_status_history_row(row)
     stamp = parse_stamp(changed_at, field="status history changed_at")
     return {
-        "old_status": old_norm,
-        "new_status": new_norm,
+        "old_status": old_s or "UNKNOWN",
+        "new_status": new_s or "UNKNOWN",
         "changed_at": stamp.astimezone(UTC).isoformat(),
         "updated_by": updated_by,
     }
@@ -1091,9 +1077,7 @@ def import_status_history(
                 entry["status_history"] = merged
                 changed += 1
         if changed and not dry_run:
-            stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
-            metadata_store(path).write(doc, "metadata")
-            pop_metadata_doc_cache(_metadata_cache, path)
+            _save_metadata_doc(path, doc)
     return changed
 
 
@@ -1178,9 +1162,9 @@ def record_function_rows(
             if updated_by and row_changed:
                 stamp_provenance(entry, updated_by)
         if changed:
-            stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
-            metadata_store(path).write(doc, "metadata")
-        pop_metadata_doc_cache(_metadata_cache, path)
+            _save_metadata_doc(path, doc)
+        else:
+            pop_metadata_doc_cache(_metadata_cache, path)
 
 
 def identity_file(filepath: Path | str, metadata_dir: Path | str) -> str:
@@ -1357,9 +1341,9 @@ def remove_fields_batch(metadata_dir: Path | str | Any, updates: list[dict[str, 
             if changed:
                 changed_entries += 1
         if changed_entries:
-            stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
-            metadata_store(path).write(doc, "metadata")
-        pop_metadata_doc_cache(_metadata_cache, path)
+            _save_metadata_doc(path, doc)
+        else:
+            pop_metadata_doc_cache(_metadata_cache, path)
     return changed_entries
 
 
@@ -1385,9 +1369,9 @@ def delete_entries_batch(metadata_dir: Path | str | Any, targets: list[tuple[str
         doc = load_metadata_for_write(path, "metadata", known_fields=_KNOWN_METADATA_FIELDS)
         removed = delete_metadata_entries(doc, targets)
         if removed:
-            stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
-            metadata_store(path).write(doc, "metadata")
-        pop_metadata_doc_cache(_metadata_cache, path)
+            _save_metadata_doc(path, doc)
+        else:
+            pop_metadata_doc_cache(_metadata_cache, path)
     return removed
 
 
@@ -1418,9 +1402,7 @@ def _mutate_entry_doc(
             return False
         if not mutate(doc, toml_key):
             return False
-        stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
-        metadata_store(path).write(doc, "metadata")
-        pop_metadata_doc_cache(_metadata_cache, path)
+        _save_metadata_doc(path, doc)
         return True
 
 
@@ -1815,9 +1797,9 @@ def update_statuses_batch(
             changed += 1
 
         if changed:
-            stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
-            metadata_store(path).write(doc, "metadata")
-        pop_metadata_doc_cache(_metadata_cache, path)
+            _save_metadata_doc(path, doc)
+        else:
+            pop_metadata_doc_cache(_metadata_cache, path)
     return changed
 
 
