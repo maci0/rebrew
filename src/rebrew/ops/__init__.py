@@ -575,6 +575,20 @@ def _answer(config: WorkerConfig, name: str, body: bytes) -> Mapping[str, Any]:
             CANCELLATION_VAR.reset(token)
 
 
+#: ``remote_compile`` when the ledger cannot be read: compiles may have run, and zero
+#: totals read as none billed, so one unsettled call sends the op to reconciliation.
+_UNREADABLE_LEDGER_TOTALS = {"count": 0, "billed_undelivered": 0, "unsettled": 1, "wait_ms": 0}
+
+
+def _closed_ledger_totals(remote: RemoteCompiles, name: str) -> dict[str, int]:
+    """*remote*'s totals, or :data:`_UNREADABLE_LEDGER_TOTALS` when its ledger cannot be read."""
+    try:
+        return remote.close()
+    except OSError, ValueError:  # ValueError: a non-ASCII byte in the ledger
+        logger.exception("%s: its remote compile ledger could not be read", name)
+        return dict(_UNREADABLE_LEDGER_TOTALS)
+
+
 def _counting_remote_compiles(
     config: WorkerConfig, name: str, op: Op, request: Any
 ) -> dict[str, Any]:
@@ -602,13 +616,13 @@ def _counting_remote_compiles(
             try:
                 reply = dict(run_parsed(config, name, op, request))
             except OpsError as exc:
-                exc.remote_compile = totals = remote.close()
+                exc.remote_compile = totals = _closed_ledger_totals(remote, name)
                 raise
             except Exception as exc:  # the compiles ran: any reply fault keeps their totals
                 refusal = OpsError(f"{name} produced a reply that is not JSON")
-                refusal.remote_compile = totals = remote.close()
+                refusal.remote_compile = totals = _closed_ledger_totals(remote, name)
                 raise refusal from exc
-            reply["remote_compile"] = totals = remote.close()
+            reply["remote_compile"] = totals = _closed_ledger_totals(remote, name)
         return reply
     finally:
         try:

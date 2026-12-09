@@ -6316,6 +6316,40 @@ class TestFailureDetails:
             "wait_ms": 13,
         }
 
+    @pytest.mark.parametrize("op_fails", [False, True], ids=("reply", "refusal"))
+    def test_an_unreadable_ledger_reports_an_unsettled_call(
+        self, monkeypatch: pytest.MonkeyPatch, op_fails: bool
+    ) -> None:
+        """Zero totals would tell the backend nothing was billed, though a compile ran."""
+        from rebrew.compiler.compile import RemoteCompiles, current_remote_compiles
+        from rebrew.ops import OpsError
+
+        def compiled_reply(_config: WorkerConfig, _request: VerifyRequest) -> dict[str, Any]:
+            remote = current_remote_compiles()
+            assert remote is not None
+            remote.record(remote.begin(), outcome="verdict", wait_ms=13)
+            if op_fails:
+                raise OpsError("the candidate failed to compile")
+            return _EXACT_VERIFY
+
+        def unreadable(_self: RemoteCompiles) -> dict[str, int]:
+            raise OSError(5, "Input/output error")
+
+        name = "rebrew.verify_function"
+        monkeypatch.setitem(OPS, name, dataclasses.replace(OPS[name], run=compiled_reply))
+        monkeypatch.setattr(RemoteCompiles, "close", unreadable)
+        body = b'{"project_dir":".","source":"src/add.c"}'
+        if op_fails:
+            answer = _refusal(WorkerConfig(), name, body)
+        else:
+            answer = _call(WorkerConfig(), name, json.loads(body))
+        assert answer["remote_compile"] == {
+            "count": 0,
+            "billed_undelivered": 0,
+            "unsettled": 1,
+            "wait_ms": 0,
+        }
+
 
 class TestOpDeadlines:
     """Every op runs under the deadline the dispatch schema publishes for it.

@@ -624,7 +624,8 @@ by the CLI layer and win for that invocation.
   compiles: the file the child appends to when it sends a recompile call (`+ <call>`) and
   when the call ends (`1` billed with a verdict stored, `b` billed without one, `?`
   unsettled, `0` free, then the milliseconds it waited and the call), which the op sums
-  into its `remote_compile`; a call sent and never ended (the child killed) is unsettled.
+  into its `remote_compile`; a call sent and never ended (the child killed) is unsettled, and a
+  ledger the op cannot read answers one unsettled call with the other totals zero.
 - `REBREW_RECOMPILE_ATTRIBUTION`: internal, set beside it when the op's request named an
   `attribution`: the JSON object every recompile call of the child sends in
   `X-Relumea-Attribution`. A value that is not exactly `org`/`project`/`user`/`job`
