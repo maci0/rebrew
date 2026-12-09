@@ -15,10 +15,11 @@ lazy import hashlib
 lazy import io
 lazy from pathlib import Path, PureWindowsPath
 
+lazy import lief
 lazy import msgspec
 
 lazy from rebrew.formats.binary_loader import decode_binary_name
-lazy from rebrew.utils import detect_source_encoding, fold_ident
+lazy from rebrew.utils import detect_source_encoding, fold_ident, read_json_text
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -169,8 +170,6 @@ def ownership_inputs(cfg: ProjectConfig) -> set[Path]:
         commands = cfg.raw_link.parent / "compile_commands.json"
         paths.add(commands)
         if commands.is_file():
-            from rebrew.utils import read_json_text
-
             try:
                 rows = msgspec.json.decode(read_json_text(commands))
             except OSError, ValueError:
@@ -231,7 +230,6 @@ def _common_definitions(
     archive: Path, selected: set[str], names: set[str], static_names: set[str], data: bytes
 ) -> dict[str, list[str]]:
     """Data definitions in the archive members this map demonstrably selected."""
-    import lief
 
     from rebrew.formats.archives import parse_archive_bytes
 
@@ -288,7 +286,6 @@ def enrich_library_owners(
     for entry in scan.globals.values():
         entry.library_owners.clear()
         entry.generated_owners.clear()
-    import lief
 
     binary = getattr(cfg, "target_binary", None)
     if binary and Path(binary).is_file() and getattr(cfg, "binary_format", "pe") == "pe":
@@ -367,8 +364,6 @@ def enrich_library_owners(
     source_objects: dict[str, set[Path]] = {}
     compilation_db = link_map.parent / "compile_commands.json"
     if compilation_db.is_file():
-        from rebrew.utils import read_json_text
-
         try:
             commands = msgspec.json.decode(read_json_text(compilation_db))
             for command in commands:

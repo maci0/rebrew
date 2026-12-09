@@ -72,7 +72,9 @@ lazy from rebrew.utils import (
     atomic_write_text,
     fold_ident,
     is_safe_c_ident,
+    preset_module_key,
     read_source_text,
+    rel_display_path,
     resolved_path,
     sha256_file,
 )
@@ -215,7 +217,7 @@ class RenameError(RebrewError, RuntimeError):
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class SourceEdit:
     """One rewritten occurrence."""
 
@@ -224,7 +226,7 @@ class SourceEdit:
     role: str
 
 
-@dataclass
+@dataclass(slots=True)
 class FileChange:
     """A source file and the text it gets."""
 
@@ -235,7 +237,7 @@ class FileChange:
     edits: list[SourceEdit]
 
 
-@dataclass
+@dataclass(slots=True)
 class RowChange:
     """A metadata row and the fields it gets (``store`` is ``function`` or ``data``)."""
 
@@ -246,7 +248,7 @@ class RowChange:
     new: dict[str, Any]
 
 
-@dataclass
+@dataclass(slots=True)
 class RenamePlan:
     """Everything one rename writes, computed before any write."""
 
@@ -286,7 +288,6 @@ class RenamePlan:
 
     def as_dict(self, root: Path | None) -> dict[str, Any]:
         """JSON-ready change list; paths relative to *root* when given."""
-        from rebrew.utils import rel_display_path
 
         def show(path: Path) -> str:
             return rel_display_path(path, root) if root is not None else str(path)
@@ -520,8 +521,6 @@ class _Project:
             return self._modules[path]
         import unicodedata
 
-        from rebrew.utils import preset_module_key
-
         if path.suffix.lower() == _HEADER_SUFFIX:
             self._modules[path] = None
             return None
@@ -588,7 +587,6 @@ def _file_change(
 
 
 def _sites(paths: list[tuple[Path, int]], root: Path | None) -> str:
-    from rebrew.utils import rel_display_path
 
     shown = [
         f"{rel_display_path(p, root) if root else p}:{line}"
@@ -674,7 +672,7 @@ def _row_name_collisions(
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Selection:
     """The row a rename starts from (absent for a source-level rename)."""
 
@@ -690,7 +688,6 @@ def _linker_reference_changes(
 ) -> list[FileChange]:
     """Plan exact MSVC symbol references in each affected target's layout response files."""
     from rebrew.config import load_config
-    from rebrew.utils import preset_module_key
 
     root = _root(cfg)
     if root is None or not symbols or not (root / "layout").is_dir():
@@ -903,7 +900,6 @@ def plan_rebound_references(
 ) -> RenamePlan:
     """Plan target-owned references while the selected old definition still exists."""
     from rebrew.metadata.functions import get_entry
-    from rebrew.utils import preset_module_key
 
     project = _Project(cfg)
     row = get_entry(project.metadata_dir, selected.va, selected.module)
@@ -1032,7 +1028,6 @@ def plan_symbol_rename(
     )
     if definition_file is not None and not dry_run and old_name != new_name:
         read_source_text(definition_file)  # a missing definition is reported as itself
-    from rebrew.utils import preset_module_key
 
     project = _Project(cfg, [definition_file] if definition_file is not None else [])
     kind = KIND_DATA if store == KIND_DATA else KIND_FUNCTION
@@ -1280,8 +1275,6 @@ def plan_symbol_rename(
         symbols.setdefault(row_change.module, {})[old] = new
     ambiguous_symbols: set[tuple[str, str]] = set()
     if reference_owners or preserved_references or pending_owners:
-        from rebrew.utils import preset_module_key
-
         for other in external - chosen:
             for ann in project.annotations(other):
                 native = ann.symbol or "_" + ann.name
@@ -1423,8 +1416,6 @@ def _attributed_references(
             continue
         mods = project.modules(path)
         if path in (owners or {}):
-            from rebrew.utils import preset_module_key
-
             owner = (owners or {})[path]
             owner_mods = frozenset(
                 preset_module_key(a.module)
@@ -1470,7 +1461,6 @@ def _validate_pending_owner(
     from rebrew.catalog.loaders import load_function_structure
     from rebrew.config import inventory_path_for, load_config, target_module
     from rebrew.metadata.functions import get_entry
-    from rebrew.utils import preset_module_key
 
     module = preset_module_key(pending.module)
     mods = project.modules(path)
@@ -1690,7 +1680,6 @@ def plan_header_row_rename(
 def _check_acknowledged(
     plan: RenamePlan, selected: Selection | None, *, all_modules: bool, require_ack: bool
 ) -> None:
-    from rebrew.utils import preset_module_key
 
     if selected is None or all_modules or not require_ack:
         return

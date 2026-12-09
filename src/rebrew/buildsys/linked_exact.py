@@ -24,6 +24,7 @@ lazy import stat
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy from rebrew.source.discovery import contained_path
 lazy from rebrew.utils import is_racy_stat, last_change_ns, portable_path_parts, sha256_file
 
 __all__ = [
@@ -105,7 +106,6 @@ def _image_path(cfg: Any, ref: str) -> Path | None:
     *ref* comes from the project's metadata, so it is held to the rule of
     :func:`rebrew.metadata.functions.validate_provenance_table`.
     """
-    from rebrew.source.discovery import contained_path
 
     return contained_path(cfg.root, ref) if portable_path_parts(ref) else None
 
@@ -187,7 +187,7 @@ def promote_linked_exact(
     from rebrew.compiler.overrides import batch_override_scope, resolve_compile_overrides_cached
     from rebrew.formats.binary_loader import extract_bytes_at_va, extract_raw_bytes, load_binary
     from rebrew.metadata.functions import is_status_parked, update_statuses_batch
-    from rebrew.source.discovery import contained_path, source_roots
+    from rebrew.source.discovery import source_roots
     from rebrew.verify.hash import comparison_inputs
 
     by_va = {int(e.va): e for e in entries}

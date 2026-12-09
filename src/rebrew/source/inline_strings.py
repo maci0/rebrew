@@ -47,7 +47,7 @@ lazy from pathlib import Path
 import typer
 
 from rebrew.cli import EXPECTED_DIGEST_HELP, TargetOption, console, json_print, require_config
-lazy from rebrew.c_syntax.parser import parse_c_source
+lazy from rebrew.c_syntax.parser import msvc_asm_spans, parse_c_source
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.data.layout import (
     data_section_info,
@@ -67,6 +67,7 @@ lazy from rebrew.utils import (
     join_source_lines,
     read_source_text,
     replace_lone_surrogates,
+    resolved_path,
     split_source_lines,
     try_parse_int,
 )
@@ -152,7 +153,7 @@ def _mask_keep_regions(text: str) -> bytearray:
     to protect comments, string/char literals, and MSVC ``__asm``/``_asm``
     blocks, plus ``extern`` declaration lines.
     """
-    from rebrew.c_syntax.parser import msvc_asm_spans, protected_spans
+    from rebrew.c_syntax.parser import protected_spans
 
     raw = text.encode("utf-8", errors="surrogateescape")
     # Map byte offsets from tree-sitter back to str character offsets when
@@ -217,7 +218,7 @@ def _string_at_bounded(orig: bytes, va: int, data_base: int, size: int | None) -
     return orig[off:end]
 
 
-@dataclass
+@dataclass(slots=True)
 class GLiteralResult:
     """Outcome of :func:`inline_g_literal_uses` for one file."""
 
@@ -534,7 +535,7 @@ _DECLARING_PARENTS = frozenset(
 )
 
 
-@dataclass
+@dataclass(slots=True)
 class _OtherEntry:
     """One cached other-source text, its lazy parse, and stat key."""
 
@@ -543,7 +544,7 @@ class _OtherEntry:
     stat_key: tuple[int, int, int] | None = None
 
 
-@dataclass
+@dataclass(slots=True)
 class _ParsedSource:
     """One source's UTF-8 bytes, non-code spans, and identifier nodes by name."""
 
@@ -560,7 +561,7 @@ class _ParsedSource:
     _counts_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
 
-@dataclass
+@dataclass(slots=True)
 class NamedInline:
     """The outcome of :func:`inline_named_strings` for one file."""
 
@@ -1015,17 +1016,12 @@ def inline_raw_addresses(
     import msgspec
 
     from rebrew.c_syntax.operand_rewrite import raw_string_sites, rewrite_raw_strings
-    from rebrew.c_syntax.parser import (
-        iter_c_nodes,
-        mask_msvc_syntax,
-        msvc_asm_spans,
-        node_text,
-    )
+    from rebrew.c_syntax.parser import iter_c_nodes, mask_msvc_syntax, node_text
     from rebrew.config import load_config
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
     from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
     from rebrew.source.discovery import iter_sources_and_headers
-    from rebrew.utils import detect_source_encoding, parse_c_integer_literal, resolved_path
+    from rebrew.utils import detect_source_encoding, parse_c_integer_literal
     from rebrew.workspace import read_config, targets_table
 
     root = cfg.root.resolve()
@@ -1287,7 +1283,6 @@ def main(
         # same file name in another directory of the target or shared tree.
         # resolved_path memoizes on lstat identity; Path.resolve() re-walks
         # every component per file.
-        from rebrew.utils import resolved_path
 
         wanted = {resolved_path(p) for p in files}
         # Resolve each scanned file once: re-resolving in the filter and again

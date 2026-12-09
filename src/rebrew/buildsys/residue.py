@@ -13,6 +13,7 @@ from __future__ import annotations
 
 lazy import bisect
 lazy import contextlib
+lazy import json
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -264,7 +265,6 @@ def _load_baseline(path: Path) -> tuple[int | None, dict[str, int], str | None]:
     ``text_differing``, a ``functions`` that is not an array, or a row without
     a string ``name`` and an integer ``bytes``.
     """
-    import json
 
     try:
         old = json.loads(read_json_text(path))
@@ -347,7 +347,6 @@ def main(
     target: str | None = TargetOption,
 ) -> None:
     """Measure input and postlink byte differences against the reference image."""
-    import json
 
     cfg = require_config(target=target, json_mode=json_output)
     built_path = Path(built) if built else Path(cfg.root) / "build" / cfg.target_name

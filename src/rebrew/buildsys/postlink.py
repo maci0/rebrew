@@ -56,6 +56,7 @@ if TYPE_CHECKING:
     import lief
 
 import typer
+lazy import lief
 
 from rebrew.buildsys.layout_meta import (
     ImportMeta,
@@ -115,7 +116,6 @@ _U32_MAX = 0xFFFFFFFF
 
 def _pe(raw: bytes) -> lief.PE.Binary:
     """Parse *raw* with LIEF, raising a clear error for non-PE input."""
-    import lief
 
     binary = lief.PE.parse(io.BytesIO(raw))
     if binary is None:
@@ -298,8 +298,6 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
         raise ValueError(
             f"import sets differ — refusing to copy bookkeeping (entries={_entry_diff})"
         )
-
-    import lief
 
     def data_dir(pe: lief.PE.Binary, kind: lief.PE.DataDirectory.TYPES) -> tuple[int, int]:
         for d in pe.data_directories:

@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, replace
 lazy import hashlib
 lazy import json
 lazy import os
+lazy from contextlib import nullcontext
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -545,7 +546,6 @@ def audit_contracts(
     use_image_headers: bool = False,
 ) -> dict[str, Any]:
     """Audit contracts, optionally resolving SDK includes from admitted compiler images."""
-    from contextlib import nullcontext
 
     from rebrew.compiler.image_headers import ImageHeaders
 
@@ -906,7 +906,6 @@ def reconcile_contract(
     link_check: Path | None = None,
 ) -> dict[str, Any]:
     """Reconcile a reviewed contract with optional image-bound SDK include resolution."""
-    from contextlib import nullcontext
 
     from rebrew.compiler.image_headers import ImageHeaders
 

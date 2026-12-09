@@ -49,7 +49,7 @@ lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import extract_raw_bytes, load_binary
 lazy from rebrew.metadata.bindings import derive_c_symbol, read_source_bindings
 lazy from rebrew.source.discovery import contained_path, iter_sources, source_roots
-lazy from rebrew.utils import try_parse_int
+lazy from rebrew.utils import resolved_path, try_parse_int
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -455,11 +455,11 @@ class _PartitionScorer:
             )
             if resolved is None:
                 path = Path(ann.filepath)
-                if not path.is_absolute() or not path.resolve().is_relative_to(
-                    Path(self._cfg.root).resolve()
-                ):
+                if not path.is_absolute():
                     continue
-                path = path.resolve()
+                path = resolved_path(path)
+                if not path.is_relative_to(resolved_path(Path(self._cfg.root))):
+                    continue
             else:
                 path = resolved
             key = str(path)

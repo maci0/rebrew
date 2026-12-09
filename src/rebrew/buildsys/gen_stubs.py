@@ -48,7 +48,12 @@ lazy from collections.abc import Iterable, Iterator
 
 import typer
 
-lazy from rebrew.c_syntax.parser import CALLING_CONVENTION  # noqa: F401 - preserve the existing module export
+lazy from rebrew.c_syntax.parser import (
+    CALLING_CONVENTION,  # noqa: F401 - preserve the existing module export
+    array_type_shape,
+    find_extern_variables,
+    mask_msvc_syntax,
+)
 lazy from rebrew.c_syntax.types import array_declarator_brackets, unwrap_declarator
 lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_print
 lazy from rebrew.source.discovery import files_with_ext
@@ -187,7 +192,7 @@ def _parse_param_list_nodes(
 
     Returns ``None`` when the parameter list cannot be parsed cleanly.
     """
-    from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source
+    from rebrew.c_syntax.parser import node_text, parse_c_source
 
     inner = _param_inner(params_str)
     if not inner:
@@ -377,7 +382,6 @@ def _array_size_text(brackets: str) -> str:
     """
     if not brackets:
         return "1"
-    from rebrew.c_syntax.parser import array_type_shape
 
     _base, dimensions = array_type_shape(f"char _{brackets}")
     if not dimensions:
@@ -588,7 +592,7 @@ def parse_extern_decl(decl: str) -> dict[str, typing.Any] | None:
     from a ``.c`` in the reviewed tree, and ``generate_stubs`` pastes it into
     a file the build compiles.
     """
-    from rebrew.c_syntax.parser import mask_msvc_syntax, parse_c_source
+    from rebrew.c_syntax.parser import parse_c_source
 
     stripped = decl.strip()
     if not stripped:
@@ -735,7 +739,7 @@ def collect_extern_info(src_dir: Path) -> dict[str, dict[str, typing.Any]]:
     function bodies are locals, not link symbols, and are skipped (unless
     explicitly ``extern``).
     """
-    from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source
+    from rebrew.c_syntax.parser import node_text, parse_c_source
 
     externs: dict[str, dict[str, typing.Any]] = {}
     deferred: dict[str, dict[str, typing.Any]] = {}
@@ -767,7 +771,7 @@ def collect_extern_info(src_dir: Path) -> dict[str, dict[str, typing.Any]]:
 
 def _called_identifiers_in_source(text: str) -> set[str]:
     """Identifiers directly invoked via ``call_expression`` in *text*."""
-    from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source
+    from rebrew.c_syntax.parser import node_text, parse_c_source
 
     tree, data = parse_c_source(mask_msvc_syntax(text))
     called: set[str] = set()
@@ -847,7 +851,7 @@ def collect_written_symbols(
     store reached only through ``&symbol`` or a buffer passed to a callee
     cannot be seen here.
     """
-    from rebrew.c_syntax.parser import mask_msvc_syntax, parse_c_source
+    from rebrew.c_syntax.parser import parse_c_source
 
     info_by_name = extern_info or {}
     written: set[str] = set()
@@ -981,7 +985,7 @@ def collect_source_facts(
     :func:`collect_conditional_callable_aliases`, and :func:`collect_written_symbols`
     separately, but walks and parses each ``.c`` file only once.
     """
-    from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source
+    from rebrew.c_syntax.parser import node_text, parse_c_source
 
     externs: dict[str, dict[str, typing.Any]] = {}
     deferred: dict[str, dict[str, typing.Any]] = {}
@@ -1575,7 +1579,7 @@ def generate_stubs(
 
 def _defined_symbols(text: str) -> set[str]:
     """Names this stub TU defines (functions and file-scope data definitions)."""
-    from rebrew.c_syntax.parser import find_c_function_definitions, find_extern_variables
+    from rebrew.c_syntax.parser import find_c_function_definitions
 
     funcs = {name for name, _line in find_c_function_definitions(text)}
     data_vars = {
@@ -1590,7 +1594,6 @@ def _defined_symbols(text: str) -> set[str]:
 
 def _data_definition_texts(text: str) -> dict[str, str]:
     """Map each file-scope data definition name in *text* to its declaration text."""
-    from rebrew.c_syntax.parser import find_extern_variables
 
     return {
         v.name: v.declaration
@@ -1765,7 +1768,6 @@ def build_data_definition(row: dict[str, typing.Any]) -> str:
     if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
         raise ValueError(f"{name}: missing or invalid size {size!r}")
     type_text = " ".join(type_text.split())
-    from rebrew.c_syntax.parser import array_type_shape
 
     base, dims = array_type_shape(type_text)
     if "[" in type_text and not dims:

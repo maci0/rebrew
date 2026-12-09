@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass, field
 lazy import hashlib
 lazy import json
+lazy import logging
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 lazy from typing import Any
@@ -34,6 +35,7 @@ from rebrew.cli import (
     refusal_kind,
     require_config,
 )
+lazy from rebrew.c_syntax.parser import parse_c_source, prototype_type_key
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.anchors import add_address_anchor, parse_address_anchors
 lazy from rebrew.metadata.bindings import (
@@ -122,7 +124,7 @@ def _extern_key(decl: str) -> str:
 
 def _extract_extern_name(decl: str) -> str | None:
     """The symbol name from an extern declaration via tree-sitter-c."""
-    from rebrew.c_syntax.parser import find_declarator_identifier, mask_msvc_syntax, parse_c_source
+    from rebrew.c_syntax.parser import find_declarator_identifier, mask_msvc_syntax
 
     text = decl.strip()
     if not text:
@@ -158,7 +160,7 @@ def _extern_specificity(decl: str) -> int:
     return score
 
 
-@dataclass
+@dataclass(slots=True)
 class ExternReport:
     """Outcome of :func:`_resolve_externs`: kept decls plus dropped/conflicting evidence."""
 
@@ -442,7 +444,7 @@ def _norm_c(text: str) -> str:
     return "\n".join(lines[start:end])
 
 
-@dataclass
+@dataclass(slots=True)
 class _Piece:
     """One definition copied into the merged file."""
 
@@ -455,7 +457,7 @@ class _Piece:
     providers: set[str] = field(default_factory=set)
 
 
-@dataclass
+@dataclass(slots=True)
 class _InputLayout:
     """Preamble and definitions from one migrated input, in source order."""
 
@@ -1007,7 +1009,6 @@ def _collect_file_scope_prototypes(text: str) -> list[str]:
     :func:`_resolve_externs` instead, since a prototype type key is None
     for them.
     """
-    from rebrew.c_syntax.parser import parse_c_source, prototype_type_key
     from rebrew.utils import strip_body
 
     try:
@@ -1017,8 +1018,6 @@ def _collect_file_scope_prototypes(text: str) -> list[str]:
         # would blank __cdecl and the report would not match the source.
         tree, _source = parse_c_source(text)
     except Exception as exc:
-        import logging
-
         logging.getLogger(__name__).warning(
             "merge: prototype conflict scan skipped — merged source did not parse: %s",
             exc,
@@ -1043,7 +1042,7 @@ def _prototype_conflicts(text: str) -> dict[str, list[str]]:
     conflicts.  Declarations are reported verbatim, in merged order, so the
     caller can name them without rewriting the output.
     """
-    from rebrew.c_syntax.parser import prototype_name_span, prototype_type_key
+    from rebrew.c_syntax.parser import prototype_name_span
 
     by_name: dict[str, list[tuple[str, str]]] = {}
     for decl in _collect_file_scope_prototypes(text):
@@ -1121,7 +1120,6 @@ def _rollback_output(output_path: Path, previous: bytes | None) -> str:
     previous bytes are back; anything else is the reason they are not,
     which the caller puts in the failure it reports.
     """
-    import logging
 
     try:
         if previous is None:
@@ -1266,7 +1264,6 @@ def _delete_inputs(
     ``Deleted original input files`` while the input still exists would
     leave duplicate definitions the next scan discovers.
     """
-    import logging
 
     failures: list[str] = []
     for file_path in input_files:

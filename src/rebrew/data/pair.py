@@ -17,6 +17,7 @@ The ``rebrew data pair`` Typer command lives in :mod:`rebrew.data.pair_cli`.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+lazy import bisect
 lazy from typing import Any
 
 lazy from rebrew.utils import try_parse_int
@@ -134,7 +135,6 @@ def pair_data_operands(
 def _containing(
     rows: dict[int, dict[str, Any]], starts: list[int], va: int
 ) -> tuple[int, dict[str, Any]] | None:
-    import bisect
 
     i = bisect.bisect_right(starts, va) - 1
     if i < 0:
@@ -173,7 +173,6 @@ def _overlaps_rows(
     spanning row can sit behind disjoint nearer rows). Rows starting
     after *start*: the first one's start inside the extent suffices.
     """
-    import bisect
 
     at = bisect.bisect_right(starts, start) - 1
     if at >= 0 and prefix_max[at] > start:

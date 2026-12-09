@@ -111,6 +111,7 @@ if TYPE_CHECKING:
 
 
 lazy from rebrew.cli import console
+lazy from rebrew.naming import sanitize_name
 
 log = logging.getLogger(__name__)
 
@@ -1203,7 +1204,7 @@ def _plan_annotations(
 
     Returns ``(annotations, conflicts, unresolvable, skipped, notes)``.
     """
-    from rebrew.naming import make_filename, sanitize_name
+    from rebrew.naming import make_filename
 
     planned: list[SourceBinding] = []
     conflicts: list[str] = []
@@ -1406,7 +1407,6 @@ def _plan_library_annotations(
     reported as skipped.
     """
     from rebrew.library.identify import infer_module
-    from rebrew.naming import sanitize_name
 
     planned: list[SourceBinding] = []
     for row in symbols.undefined:
@@ -1753,7 +1753,6 @@ def _write_data(cfg: Any, plan: ImportPlan, planned: list[SourceBinding]) -> lis
 def _write_libraries(cfg: Any, plan: ImportPlan, planned: list[SourceBinding]) -> list[str]:
     """Record LIBRARY rows through ``rebrew.library.identify.write_candidates``."""
     from rebrew.library.identify import LibCandidate, write_candidates
-    from rebrew.naming import sanitize_name
 
     candidates = [
         LibCandidate(

@@ -33,11 +33,20 @@ lazy from collections.abc import Iterable, Iterator, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy from rebrew.c_syntax.parser import (
+    abstract_pointer_array_dimensions,
+    array_type_shape,
+    is_pointer_to_array,
+    mask_msvc_syntax,
+    node_text,
+    parse_c_source,
+)
 lazy from rebrew.c_syntax.types import array_declarator_brackets, unwrap_declarator
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.metadata.data import iter_data_symbols, load_data_document
 lazy from rebrew.source.discovery import files_with_ext
+lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import atomic_write_text as atomic_write_text
 lazy from rebrew.utils import (
     fold_ident,
@@ -280,7 +289,6 @@ def obj_section_symbols(obj: Path, *sections: str) -> tuple[dict[str, int], dict
     Only the requested sections are inventoried. Each symbol is the C name:
     ``__g_foo`` stays ``_g_foo`` and ``hook@@12`` is ``hook``.
     """
-    from rebrew.source.rename_ops import c_name_from_symbol
 
     secname, sizes, rows = _obj_table(obj)
     buckets: dict[str, set[str]] = {s: set() for s in sections}
@@ -299,7 +307,6 @@ def obj_data_symbol_offsets(obj: Path) -> tuple[int, dict[str, int]]:
 
     The key is the C name. ``__g_foo`` becomes ``_g_foo`` and ``hook@@12`` becomes ``hook``.
     """
-    from rebrew.source.rename_ops import c_name_from_symbol
 
     secname, sizes, rows = _obj_table(obj)
     dsize = sizes.get(".data", 0)
@@ -320,7 +327,6 @@ def obj_text_symbol_offsets(obj: Path) -> tuple[int, dict[str, int]]:
     Same shape as :func:`obj_data_symbol_offsets`, for the ``.text`` side;
     the primitive ``rebrew build check-text-placement`` walks per TU in link order.
     """
-    from rebrew.source.rename_ops import c_name_from_symbol
 
     secname, sizes, rows = _obj_table(obj)
     syms: dict[str, int] = {}
@@ -544,7 +550,6 @@ def reference_counts(files: list[Path]) -> list[tuple[Path, dict[str, int]]]:
     Counting ``tree-sitter-c`` ``identifier`` nodes once answers every later
     owner query while ignoring comments and string literals.
     """
-    from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source
 
     indexed = _IndexedReferences()
     for f, text in _read_sources_or_fail(files):
@@ -646,7 +651,6 @@ def _line_indent_start(text: str, char_start: int) -> int:
 
 def _iter_file_scope_decls(text: str) -> Iterator[tuple[Any, bytes]]:
     """Yield ``(declaration_node, raw_bytes)`` for every file-scope declaration in *text*."""
-    from rebrew.c_syntax.parser import mask_msvc_syntax, parse_c_source
 
     masked = mask_msvc_syntax(text)
     tree, _masked_bytes = parse_c_source(masked)
@@ -676,7 +680,7 @@ def _analyze_var_declarator(declarator: Any, raw: bytes) -> tuple[str, bool, str
       the identifier when the declarator wraps a pointer around an array
       (e.g. ``*``, ``** const``, ``__cdecl *``).
     """
-    from rebrew.c_syntax.parser import declares_function, node_text
+    from rebrew.c_syntax.parser import declares_function
 
     if declarator.type == "init_declarator":
         declarator = declarator.child_by_field_name("declarator")
@@ -730,7 +734,6 @@ def _analyze_var_declarator(declarator: Any, raw: bytes) -> tuple[str, bool, str
 
 
 def _decl_has_extern(decl_node: Any, raw: bytes) -> bool:
-    from rebrew.c_syntax.parser import node_text
 
     return any(
         c.type == "storage_class_specifier" and node_text(c, raw) == "extern"
@@ -770,7 +773,6 @@ def _find_matching_decl_span(
 
 def _declared_base_types_map(text: str) -> dict[str, set[str]]:
     """Every file-scope name in *text* mapped to its declared base C types."""
-    from rebrew.c_syntax.parser import node_text
 
     found: dict[str, set[str]] = {}
     for decl_node, raw in _iter_file_scope_decls(text):
@@ -1088,7 +1090,6 @@ _STUB_DEF_RE = re.compile(
 
 def _parse_stub_globals(stub_file: Path) -> dict[str, tuple[str, int | None, str]]:
     """Base type, element count, and retained multidimensional suffix of each stub."""
-    from rebrew.c_syntax.parser import array_type_shape
 
     out: dict[str, tuple[str, int | None, str]] = {}
     text, _ = read_source_text(stub_file)
@@ -1269,11 +1270,6 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
     Zero is an unspecified size. Type inference uses the existing x86_32
     model; other architectures need explicit SIZE.
     """
-    from rebrew.c_syntax.parser import (
-        abstract_pointer_array_dimensions,
-        array_type_shape,
-        is_pointer_to_array,
-    )
     from rebrew.metadata.functions import as_metadata_int
 
     try:
@@ -1338,11 +1334,6 @@ def estimate_type_size(type_str: str) -> int:
     Memoized per spelling: a project repeats a few hundred type strings across
     thousands of globals, and each parse folds array bounds through tree-sitter.
     """
-    from rebrew.c_syntax.parser import (
-        abstract_pointer_array_dimensions,
-        array_type_shape,
-        is_pointer_to_array,
-    )
 
     text = type_str.rstrip().rstrip(";").strip()
     # ``T (*)[N]`` and ``T (**)[N]`` are one pointer. The bracket names the
@@ -1750,7 +1741,6 @@ def _definition_to_extern(span: str) -> str:
     (``init_declarator``), keeping complex declarators such as
     ``int (*table[2])[3] = {0};`` intact.
     """
-    from rebrew.c_syntax.parser import mask_msvc_syntax, parse_c_source
 
     body = span.strip()
     if not body:
@@ -1786,7 +1776,6 @@ def _declared_element_count(suffix: str) -> int | None:
     """
     if not suffix:
         return None
-    from rebrew.c_syntax.parser import array_type_shape
 
     _base, dimensions = array_type_shape(f"char _{suffix}")
     if not dimensions:

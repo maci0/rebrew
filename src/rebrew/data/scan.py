@@ -67,7 +67,7 @@ def _target_pointer_size(info: Any) -> int:
     return arch_pointer_size(arch) if arch else _DEFAULT_PTR_SIZE
 
 
-@dataclass
+@dataclass(slots=True)
 class GlobalEntry:
     """A single discovered global variable."""
 
@@ -132,7 +132,7 @@ class GlobalEntry:
         return d
 
 
-@dataclass
+@dataclass(slots=True)
 class ScanResult:
     """Aggregated global scan results."""
 
@@ -168,7 +168,7 @@ class ScanResult:
         }
 
 
-@dataclass
+@dataclass(slots=True)
 class DispatchEntry:
     """A single entry in a dispatch table."""
 
@@ -177,7 +177,7 @@ class DispatchEntry:
     status: str = ""  # EXACT / RELOC / NEAR_MATCHING / STUB / UNKNOWN / ""
 
 
-@dataclass
+@dataclass(slots=True)
 class DispatchTable:
     """A dispatch table (run of function pointers) in a data section."""
 
@@ -1663,7 +1663,7 @@ def find_dispatch_tables(
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class BssEntry:
     """A known global in the .bss section."""
 
@@ -1682,7 +1682,7 @@ class BssEntry:
         }
 
 
-@dataclass
+@dataclass(slots=True)
 class BssGap:
     """A gap between known BSS globals: likely an undeclared variable."""
 
@@ -1700,7 +1700,7 @@ class BssGap:
         }
 
 
-@dataclass
+@dataclass(slots=True)
 class BssReport:
     """BSS layout verification report."""
 
