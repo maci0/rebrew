@@ -29,6 +29,7 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 lazy import os
 lazy import re
+lazy import shlex
 lazy import stat
 lazy import subprocess
 lazy import sys
@@ -508,7 +509,7 @@ def _rewrite_response_files(
 
 
 def _borland_args(
-    spec: ToolchainSpec, mode: str, args: list[str], directory: Path | None
+    spec: ToolchainSpec, mode: str, args: list[str], directory: Path | None, root: Path
 ) -> list[str]:
     """BCC32 or TLINK32 arguments with host paths in Wine form.
 
@@ -516,7 +517,8 @@ def _borland_args(
     INCLUDE and LIB directories are passed explicitly. TLINK32 takes
     ``objects, exe, map, libraries, def, resources``; CMake's flat list is
     sorted into those fields and written as a response file, one field per
-    line with ``+`` continuing the object list.
+    line with ``+`` continuing the object list. A ``@file`` argument (Ninja's
+    object list for a long link) is expanded into that flat list first.
     """
     assert spec.tool_root is not None  # _resolve_spec validated it
     install = PurePosixPath(spec.tool_root).parent
@@ -535,10 +537,17 @@ def _borland_args(
             else:
                 out.append(_to_w(arg) if _is_host_path(arg) else arg)
         return out
+    flat: list[str] = []
+    for arg in args:
+        if arg.startswith("@"):
+            source = _response_source(arg[1:], root)
+            flat += shlex.split(source.read_text(encoding="utf-8", errors="surrogateescape"))
+        else:
+            flat.append(arg)
     flags: list[str] = []
     fields: dict[str, list[str]] = {".obj": [], ".lib": [], ".def": [], ".res": []}
     target = ""
-    for arg in args:
+    for arg in flat:
         if arg.upper().startswith("/OUT:"):
             target = _to_w(str(cwd / arg[len("/OUT:") :]))
             continue
@@ -591,7 +600,7 @@ def _container_args(
     spec: ToolchainSpec, mode: str, args: list[str], directory: Path | None, root: Path
 ) -> list[str]:
     if spec.family == "borland":
-        return _borland_args(spec, mode, args, directory)
+        return _borland_args(spec, mode, args, directory, root)
     if directory is None:  # no @file argument to restage
         return _rewrite_args(mode, args)
     return _rewrite_args(mode, _rewrite_response_files(mode, args, directory, root=root))

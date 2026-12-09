@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** Borland CMake links accept the `@file` object list Ninja passes for long links. Before, the driver refused it as an unrecognized TLINK32 argument. The file must be a regular file inside the project, like other response files.
 - **Changed:** the experimental unshare backend runs image-backed 32-bit Borland Wine profiles (such as `borland-5.0`) as well as MSVC ones. Before, it refused them.
 - **Fixed:** `rebrew build cmake-sources` names the source file when an `ADDRESS` anchor in it fails to parse. Before, it reported only `line N: ...`.
 - **Fixed:** `rebrew build driver` no longer creates a `rebrew-rsp-*` directory in the project root for every tool run. A staging directory is made only when the run writes a response file (an `@file` argument or a Borland link), under `.rebrew/rsp-*`, and removed afterwards. Directories left by interrupted runs of earlier versions can be deleted.
