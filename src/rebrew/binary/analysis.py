@@ -31,6 +31,7 @@ from typing import Any, Protocol
 lazy from array import array
 lazy from bisect import bisect_left, bisect_right
 lazy from collections.abc import Iterator
+lazy from operator import attrgetter
 
 lazy import capstone
 
@@ -1451,6 +1452,74 @@ def _utf16_run(min_len: int) -> re.Pattern[bytes]:
 _PASCAL_MAX_LEN = 255
 
 
+#: Threshold above which NumPy vectorized string scanning beats Python regex.
+_NUMPY_STRING_SCAN_MIN_BYTES = 16 * 1024
+
+
+def _scan_ascii_and_utf16_numpy(
+    raw: bytes, va: int, section: str, min_len: int, out: list[StringEntry]
+) -> None:
+    """Append ASCII and UTF-16LE runs from *raw* using shared NumPy masks."""
+    import numpy as np
+
+    n = len(raw)
+    if n < min_len:
+        return
+    arr = np.frombuffer(raw, dtype=np.uint8)
+    # Single latin1 decode in C lets both ASCII and UTF-16LE slice directly
+    # without per-match bytes.decode() overhead (bytes 0x20-0x7E are identical).
+    text_all = raw.decode("latin1")
+    entry_cls = StringEntry
+    out_extend = out.extend
+
+    # Shared printable mask padded with False sentinels at both ends.
+    padded = np.empty(n + 2, dtype=np.bool_)
+    padded[0] = False
+    padded[-1] = False
+    printable = padded[1:-1]
+    np.bitwise_and(arr >= 0x20, arr <= 0x7E, out=printable)
+
+    starts = np.flatnonzero(padded[1:] & ~padded[:-1])
+    ends = np.flatnonzero(~padded[1:] & padded[:-1])
+    keep = (ends - starts) >= min_len
+    if keep.any():
+        out_extend(
+            entry_cls(va=va + s, size=e - s, text=text_all[s:e], kind="ascii", section=section)
+            for s, e in zip(starts[keep].tolist(), ends[keep].tolist(), strict=True)
+        )
+
+    if n < min_len * 2:
+        return
+    is_zero = arr == 0
+    for parity in (0, 1):
+        pairs = (n - parity) // 2
+        if pairs < min_len:
+            continue
+        end_byte = parity + pairs * 2
+        u_padded = np.empty(pairs + 2, dtype=np.bool_)
+        u_padded[0] = False
+        u_padded[-1] = False
+        np.bitwise_and(
+            printable[parity:end_byte:2],
+            is_zero[parity + 1 : end_byte : 2],
+            out=u_padded[1:-1],
+        )
+        u_starts = np.flatnonzero(u_padded[1:] & ~u_padded[:-1])
+        u_ends = np.flatnonzero(~u_padded[1:] & u_padded[:-1])
+        u_keep = (u_ends - u_starts) >= min_len
+        if u_keep.any():
+            out_extend(
+                entry_cls(
+                    va=va + parity + s * 2,
+                    size=(e - s) * 2,
+                    text=text_all[parity + s * 2 : parity + e * 2 : 2],
+                    kind="utf16",
+                    section=section,
+                )
+                for s, e in zip(u_starts[u_keep].tolist(), u_ends[u_keep].tolist(), strict=True)
+            )
+
+
 def iter_strings(
     info: BinaryInfo,
     min_len: int = 4,
@@ -1480,11 +1549,14 @@ def iter_strings(
             continue
         va, size = rng
         raw = extract_bytes(info, va, size)
-        strings.extend(_scan_ascii(raw, va, name, min_len))
-        strings.extend(_scan_utf16(raw, va, name, min_len))
+        if len(raw) >= _NUMPY_STRING_SCAN_MIN_BYTES:
+            _scan_ascii_and_utf16_numpy(raw, va, name, min_len, strings)
+        else:
+            strings.extend(_scan_ascii(raw, va, name, min_len))
+            strings.extend(_scan_utf16(raw, va, name, min_len))
         if info.format == "ne":
             strings.extend(_scan_pascal(raw, va, name, min_len))
-    strings.sort(key=lambda s: s.va)
+    strings.sort(key=attrgetter("va"))
     return strings
 
 
@@ -1518,7 +1590,7 @@ def _scan_pascal(raw: bytes, va: int, section: str, min_len: int) -> list[String
                 i += 1 + ln
                 continue
             i += 1
-    out.sort(key=lambda entry: entry.va)
+    out.sort(key=attrgetter("va"))
     return out
 
 
