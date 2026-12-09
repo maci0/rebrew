@@ -55,9 +55,6 @@ lazy from rebrew.utils import (
     load_tomllib,
     toml_safe,
 )
-lazy from rebrew.utils import (
-    clip_span as clip_span,
-)
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 if TYPE_CHECKING:

@@ -24,6 +24,7 @@
 - **Added:** `rebrew.metadata.bindings.library_basename_key` and `library_rows_by_basename`, the one NFC-normalized, casefolded basename key the report, call graph and naming use to find a header's LIBRARY rows. (D-engines16-603)
 - **Fixed:** the confined coverage snapshot check accepts a `compile_commands.json` that starts with a UTF-8 BOM, as the coverage reader does; since 6.120.0 it refused the file as "invalid compile commands", and ops answered `COVERAGE_INPUT_UNVERIFIED` for coverage it could compute. (D-engines16-604)
 - **Fixed:** after an address-anchor scan, function definitions that share a source line come back in source order; since 6.134.0 the scan seeded the definitions memo in an order that changed with `PYTHONHASHSEED`. (D-engines16-605)
+- **Breaking:** `rebrew.coverage.toml.clip_span` is gone; the module stopped using it in 6.128.0 and kept the import only as a re-export. Import `clip_span` from `rebrew.utils`. (D-engines16-606)
 
 ## [6.134.0] - 2026-12-09
 
