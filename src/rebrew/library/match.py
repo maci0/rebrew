@@ -629,10 +629,18 @@ def vendored_objects(
 #: The image's tree is DOS-era (``LIBCMT.LIB``) while a project spells the
 #: name as it likes (``LIBCMT.lib``), and Linux paths are case-sensitive.
 _FIND_STOCK_LIB = (
-    'found=$(find "$1" -maxdepth 1 -type f -iname "$2")\n'
+    'lib_dir="$1"\n'
+    'if [ ! -d "$lib_dir" ]; then\n'
+    '  lib_dir=$(find "$(dirname "$1")" -mindepth 1 -maxdepth 1 -type d -iname "$(basename "$1")")\n'
+    '  case "$lib_dir" in\n'
+    '    "") echo "no directory named $(basename "$1") (any case) in $(dirname "$1")" >&2; exit 1 ;;\n'
+    '    *"\n"*) echo "several library directories match $1: $lib_dir" >&2; exit 1 ;;\n'
+    "  esac\n"
+    "fi\n"
+    'found=$(find "$lib_dir" -maxdepth 1 -type f -iname "$2")\n'
     'case "$found" in\n'
-    '  "") echo "no file named $2 (any case) in $1" >&2; exit 1 ;;\n'
-    '  *"\n"*) echo "several files named $2 (any case) in $1: $found" >&2; exit 1 ;;\n'
+    '  "") echo "no file named $2 (any case) in $lib_dir" >&2; exit 1 ;;\n'
+    '  *"\n"*) echo "several files named $2 (any case) in $lib_dir: $found" >&2; exit 1 ;;\n'
     "esac\n"
 )
 #: Characters ``find -iname`` would read as a pattern rather than a name.
@@ -647,7 +655,10 @@ def stock_lib_dir(profile: str, name: str) -> tuple[str, str]:
     ``image_msvc_env`` already uses).  Nothing here hardcodes an image or a
     path, so a service pack that moves its tree cannot leave a check pointing
     at a directory that does not exist.  The archive is looked up in that
-    directory ignoring letter case (``_FIND_STOCK_LIB``), so *name* must be a
+    directory ignoring letter case (``_FIND_STOCK_LIB``). If the derived
+    directory is absent, its sibling spelling is resolved the same way, so
+    Borland's uppercase ``LIB`` works on a case-sensitive image. Ambiguous
+    directory spellings are refused. *name* must be a
     plain file name.
     """
     from rebrew.compiler.toolchain import ToolchainError, get_toolchain

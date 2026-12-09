@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- **Fixed:** `rebrew init` and `--refresh-agents` generate Borland-compatible C89 and OMF/target-ABI guidance for Borland profiles instead of inheriting GCC's C99/Linux/ELF instructions from their POSIX-style command-line flags.
+
+- **Fixed:** stock-library extraction and stock-byte verification resolve a missing derived `Lib` directory against its case-insensitive sibling spelling, allowing Borland images that use `LIB`. Ambiguous directory spellings are refused; archive-name and image-hash validation remain unchanged.
+
 - **Fixed:** `rebrew build driver` no longer creates a `rebrew-rsp-*` directory in the project root for every tool run. A staging directory is made only when the run writes a response file (an `@file` argument or a Borland link), under `.rebrew/rsp-*`, and removed afterwards. Directories left by interrupted runs of earlier versions can be deleted.
 - **Fixed:** Borland TLINK32 `/m` maps are read for raw-link placement. Before, a TLINK32 map beside the raw link parsed as empty, so `verify --text` reported every function missing. Its section-relative rows take their addresses from the linked image; `build link-providers` and `build check-tu-data` refuse a TLINK32 map, which names no objects. `parse_link_map` gains an `image` keyword.
 - **Breaking:** `rebrew.app.builtins.DOMAIN_COMPONENTS` carries the new `build symbol-stubs` summary, which now names TLINK32. Code comparing that summary text must update.

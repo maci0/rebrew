@@ -904,6 +904,28 @@ class TestInitRerun:
         agents = (tmp_path / "AGENTS.md").read_text()
         assert "ELF" in agents
 
+    @pytest.mark.parametrize("profile", ["borland-5.0", "borland-5.6"])
+    def test_borland_uses_its_c_dialect_and_object_format(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        main(
+            target_name="corsairs",
+            binary_name="corsairs.exe",
+            compiler_profile=profile,
+            install_wibo=False,
+            json_output=False,
+            write_completion_scripts=False,
+        )
+        agents = (tmp_path / "AGENTS.md").read_text()
+        assert "- **Language**: C89." in agents
+        assert "Borland OMF objects" in agents
+        assert "Borland flag dialect" in agents
+        assert "pinned Borland toolchain image" in agents
+        assert "C99" not in agents
+        assert "ELF format" not in agents
+        assert "no leading underscore on Linux" not in agents
+
 
 # ---------------------------------------------------------------------------
 # Compiler-family mismatch warnings
