@@ -24,6 +24,7 @@
 - **Fixed:** a dashboard poll that lands while `rebrew coverage serve` (or an ops refresh) rebuilds project coverage after a `rebrew-project.toml` change waits for the rebuilt view. A change after 6.118.0 moved the 250 ms fast path out of the project lock, so such a poll failed an assertion (500 `internal_error`), or under `python -O` answered no view.
 - **Fixed:** `rebrew coverage serve` prints its INFO lines again ("client disconnected", the refusal lines) under the CLI's default WARNING level. A change after 6.118.0 stopped raising the dashboard logger to INFO, so those records were dropped.
 - **Breaking:** `attach_server_log_handler` (`rebrew.telemetry`) loses its `set_level_info` parameter: both servers now always log at INFO.
+- **Fixed:** a coverage export (`rebrew coverage export`, the live dashboard) writes a function or global whose `files`, `owners`, `referenced_in` or `declared_in` is one string (hand-edited catalog data) as that string again. A change after 6.118.0 decoded such a string as JSON, so `a.c` aborted the export with a decode error and `123` became a number.
 
 ## [6.142.0] - 2026-12-09
 

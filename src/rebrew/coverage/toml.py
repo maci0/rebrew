@@ -162,10 +162,10 @@ _GLOBAL_COLUMNS: tuple[str, ...] = (
     "backing",
 )
 
-#: Fields the positional normalizers JSON-encode; decoded to TOML values on write.
-_JSON_COLUMNS: frozenset[str] = frozenset(
-    {"functions", "files", "detected_by", "size_by_tool", "owners", "referenced_in", "declared_in"}
-)
+#: Columns a positional normalizer encodes as JSON text (``normalize_cell_row``
+#: writes a cell's ``functions`` list). Decoded to native TOML values before
+#: writing; function and global rows hold native values already.
+_JSON_COLUMNS: frozenset[str] = frozenset({"functions"})
 
 #: Verification fields in the order returned by import_verify_rows.
 _VERIFY_RESULTS_COLUMNS: tuple[str, ...] = (

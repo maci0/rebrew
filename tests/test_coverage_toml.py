@@ -1652,6 +1652,23 @@ def test_lone_surrogate_in_a_list_cell_still_renders() -> None:
     assert any(fn.get("files") == ["src/caf\ufffd.c"] for fn in doc["functions"])
 
 
+@pytest.mark.parametrize("files", ["a.c", "123", '["x.c"]'])
+def test_a_string_list_cell_renders_as_written(files: str) -> None:
+    """A hand-edited ``files`` that is one string stays that string.
+
+    It is not JSON text: decoding it raised on ``a.c`` and turned ``123``
+    into a number.
+    """
+    from rebrew.coverage.toml import render_coverage_toml
+
+    data = copy.deepcopy(SAMPLE_DATA)
+    fns = data["functions"]
+    key = next(iter(fns))
+    fns[key] = {**fns[key], "files": files}
+    doc = tomllib.loads(render_coverage_toml(TARGET, data, previous={}))
+    assert any(fn.get("files") == files for fn in doc["functions"])
+
+
 def test_text_outside_the_bmp_and_del_round_trip(
     write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
 ) -> None:
