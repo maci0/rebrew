@@ -261,6 +261,27 @@ class TestLibMatch:
         result = CliRunner().invoke(app, ["--lib", str(lib), "--json"])
         assert cli_payload(result)["count"] == int(len(tail) == 12 and tail[-1] == 0x90)
 
+    def test_native_padding_bytes_are_compared(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A real ``int3`` ending the native extent is code, not padding to drop.
+
+        The library body differs only in that last byte (``nop``), so it is
+        not the same function.
+        """
+        from rebrew.library.match import app
+
+        pe, lib, va = _write_project(tmp_path)
+        native = CODE[:39] + b"\xcc"
+        pe.write_bytes(make_pe(native))
+        lib.write_bytes(
+            make_lib_archive([("body.obj", make_coff_obj(CODE[:39] + b"\x90", func_symbol="_b"))])
+        )
+        _mock_cfg(tmp_path, pe, monkeypatch)
+        result = CliRunner().invoke(app, ["--lib", str(lib), "--json"])
+        assert result.exit_code == 0, result.output
+        assert cli_payload(result)["count"] == 0
+
     @pytest.mark.parametrize("single", [False, True])
     def test_matching_prefix_is_not_a_complete_native_match(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, single: bool

@@ -187,6 +187,39 @@ class TestObjdiffProject:
         assert target.exists()
         assert struct.unpack_from("<H", target.read_bytes(), 0)[0] == 0x014C
 
+    def test_target_object_keeps_trailing_padding_bytes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The synthesized target holds every byte of the extent, ``int3`` tail included.
+
+        objdiff compares it with the compiled object, which ends in the same
+        bytes, so a trimmed target shows a diff on a matching function.
+        """
+        from bin_util import make_pe
+
+        cfg = self._cfg(tmp_path)
+        code = b"\x55\x8b\xec\x5d\xc3\xcc\xcc"
+        cfg.target_binary.write_bytes(make_pe(code))
+        write_source(
+            cfg.reversed_dir / "a.c",
+            "/* ADDRESS: T 0x401000 */\nint a(void){return 0;}\n",
+            encoding="utf-8",
+            metadata_fields={"T.0x401000": {"kind": "FUNCTION", "size": len(code)}},
+        )
+        monkeypatch.setattr(
+            objdiff_project, "require_config", lambda target=None, json_mode=False: cfg
+        )
+        out = tmp_path / "objdiff.json"
+        r = runner.invoke(
+            objdiff_project.app,
+            ["--output", str(out), "--target-dir", str(tmp_path / "target")],
+        )
+        assert r.exit_code == 0, r.output
+        (unit,) = json.loads(out.read_text(encoding="utf-8"))["units"]
+        obj = Path(unit["target_path"]).read_bytes()
+        size, offset = struct.unpack_from("<II", obj, 20 + 16)
+        assert obj[offset : offset + size] == code
+
     def test_extract_failure_skips_function_with_warning(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

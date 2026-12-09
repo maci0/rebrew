@@ -373,7 +373,7 @@ def _synthesize_target_objects(cfg: Any, out_dir: Path) -> list[dict[str, Any]]:
                 if use_cached_bin:
                     if bin_info is None:
                         raise bin_load_error or RuntimeError("target binary unavailable")
-                    raw = extract_bytes_at_va(bin_info, va, size) or b""
+                    raw = extract_bytes_at_va(bin_info, va, size, trim_padding=False) or b""
                 else:
                     raw = extract_raw_bytes(cfg.target_binary, va, size)
             except Exception as exc:

@@ -516,7 +516,7 @@ def _findings(
                 )
                 continue
             if binary_info is not None:
-                extracted = extract_bytes_at_va(binary_info, va, size)
+                extracted = extract_bytes_at_va(binary_info, va, size, trim_padding=False)
                 if extracted is None:
                     raise ValueError(f"VA 0x{va:08x} ({size} bytes) not found in binary")
                 data = extracted
