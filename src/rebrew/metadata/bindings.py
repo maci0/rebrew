@@ -1414,8 +1414,9 @@ def iter_source_bindings(
                 metadata_root = metadata_dir.resolve()
                 metadata_root_str = str(metadata_root)
                 metadata_ready = True
-            if metadata_root is not None and src.is_absolute() and ".." not in src.parts:
-                child = posix_child(str(src), metadata_root_str)
+            src_str = os.fspath(src)
+            if metadata_root is not None and src.is_absolute() and "/../" not in f"{src_str}/":
+                child = posix_child(src_str, metadata_root_str)
                 if child is not None:
                     store_rel = child or "."
                 else:

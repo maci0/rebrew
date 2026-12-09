@@ -2323,8 +2323,12 @@ def _variable_tree(source: str) -> tuple[Any, bytes]:
         if "__declspec" not in source:
             cached_masked = recall_source_value("msvc_mask_memo", source)
             if cached_masked is not None:
-                raw = source.encode("utf-8", errors="surrogateescape")
-                tree, _ = parse_c_source(cached_masked)
+                tree, parsed_bytes = parse_c_source(cached_masked)
+                raw = (
+                    parsed_bytes
+                    if cached_masked is source
+                    else source.encode("utf-8", errors="surrogateescape")
+                )
                 parsed = (tree, raw)
                 _store_variable_tree(source, parsed)
                 return parsed

@@ -492,6 +492,9 @@ def retired_leftover(
     ) == set(definitions)
 
 
+_BLANK_KEEP_LF = bytes(10 if b == 10 else 32 for b in range(256))
+
+
 def check_E023_naked_asm(
     result: LintResult,
     lines: list[str],
@@ -524,9 +527,7 @@ def check_E023_naked_asm(
         raw_source = bytearray(source.encode("utf-8", errors="surrogateescape"))
         for name, start, end in function_definition_spans(source):
             if name in documented:
-                raw_source[start:end] = bytes(
-                    10 if byte == 10 else 32 for byte in raw_source[start:end]
-                )
+                raw_source[start:end] = raw_source[start:end].translate(_BLANK_KEEP_LF)
         code_lines = strip_all(
             raw_source.decode("utf-8", errors="surrogateescape").split("\n"),
             strip_line=strip_line,
@@ -623,11 +624,9 @@ def check_W020_asm_dump(
         return
     from rebrew.source.rename_ops import c_name_from_symbol
 
+    target_key = preset_module_key(target_module_name) if target_module_name else ""
     selected_rows = [
-        row
-        for module, _, row in rows
-        if not target_module_name
-        or preset_module_key(module) == preset_module_key(target_module_name)
+        row for module, _, row in rows if not target_key or preset_module_key(module) == target_key
     ]
     function_headers = [
         keys for keys, _ in headers if keys.get("KIND") in {"FUNCTION", "LIBRARY", "STUB"}
