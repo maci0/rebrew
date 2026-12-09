@@ -28,6 +28,7 @@ lazy import sys
 lazy from typing import cast
 
 lazy from click.core import Command
+lazy from click.testing import CliRunner
 lazy from typer._click.core import Command as TyperBaseCommand
 lazy from typer._click.core import Context as TyperContext
 lazy from typer.core import TyperGroup
@@ -55,6 +56,8 @@ _FLAG_RE = re.compile(r"(--[a-z][a-z0-9-]+)")
 
 # Strip terminal styling from help-probe diagnostics.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_SUBCMD_RE = re.compile(r"[a-z][a-z0-9-]*")
+_TABLE_INVOCATION_RE = re.compile(r"`(rebrew [^`]+)`")
 
 # Universal Typer flags. --json and --target are validated per route (a blanket
 # exemption hid commands lacking them).
@@ -120,7 +123,7 @@ def _parse_command(line: str) -> tuple[str, list[str]] | None:
     if len(tokens) < 2 or _is_placeholder(tokens[1]):
         return None
     subcommand = tokens[1].strip("\"'")
-    if not re.fullmatch(r"[a-z][a-z0-9-]*", subcommand):
+    if not _SUBCMD_RE.fullmatch(subcommand):
         return None
 
     import typer
@@ -163,7 +166,7 @@ def _extract_commands(skill_md: Path) -> list[tuple[str, list[str]]]:
             continue
         cells = row.strip().strip("|").split("|")
         command_cell = cells[0].strip()
-        invocation = re.fullmatch(r"`(rebrew [^`]+)`", command_cell)
+        invocation = _TABLE_INVOCATION_RE.fullmatch(command_cell)
         if invocation is None:
             continue
         descriptions = "|".join(cells[1:])
@@ -187,6 +190,11 @@ def _extract_commands(skill_md: Path) -> list[tuple[str, list[str]]]:
 # ---------------------------------------------------------------------------
 
 
+@cache
+def _cli_runner() -> CliRunner:
+    return CliRunner()
+
+
 def _run_help(subcommand: str) -> tuple[bool, str]:
     """Render ``rebrew <subcommand> --help`` and return (ok, output).
 
@@ -194,12 +202,10 @@ def _run_help(subcommand: str) -> tuple[bool, str]:
     from truncating flag names. *subcommand* may be a route like
     ``cfg target add``.
     """
-    from click.testing import CliRunner
-
-    result = CliRunner().invoke(
+    result = _cli_runner().invoke(
         cast("Command", _command_tree()),
         [*subcommand.split(), "--help"],
-        env={"COLUMNS": "200"},
+        env={"COLUMNS": "200", "NO_COLOR": "1"},
     )
     output = _ANSI_RE.sub("", result.output or "")
     return result.exit_code == 0, output
@@ -247,11 +253,12 @@ def validate(*, quiet: bool = False, docs: bool = False) -> bool:
             if not md_path.is_file():
                 continue
             for subcommand, flags in _extract_commands(md_path):
-                key = (subcommand, tuple(sorted(flags)))
+                sorted_flags = tuple(sorted(flags))
+                key = (subcommand, sorted_flags)
                 if key in seen:
                     continue
                 seen.add(key)
-                combos.append((skill_name, subcommand, tuple(sorted(flags))))
+                combos.append((skill_name, subcommand, sorted_flags))
 
     if docs:
         for path in _current_docs():

@@ -58,6 +58,10 @@ from pathlib import Path
 # --- Makefile recipe extraction ---
 
 _PLAIN_VAR_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_RECIPE_PREFIX_RE = re.compile(r"^[@\-+]+")
+_WRAPPED_SH_RE = re.compile(r"^\s*(?:sh|bash)\s+-c\s+'(.*)'\s+--\s*$", flags=re.S)
+_BARE_SH_RE = re.compile(r"^\s*(?:sh|bash)\b")
+_GHA_EXPR_RE = re.compile(r"\$\{\{.*?\}\}", flags=re.S)
 
 
 def _is_target_header(line: str) -> bool:
@@ -100,7 +104,7 @@ def extract_makefile_groups(text: str) -> list[tuple[str, str]]:
         for raw in body:
             piece = raw
             if not buf:
-                piece = re.sub(r"^[@\-+]+", "", piece)
+                piece = _RECIPE_PREFIX_RE.sub("", piece)
             buf.append(piece)
             if not piece.rstrip().endswith("\\"):
                 groups.append((target, "\n".join(buf)))
@@ -217,10 +221,10 @@ def extract_yaml_run_blocks(text: str, path: Path) -> list[tuple[str, str, str]]
         if not isinstance(script, str):
             raise ValueError(f"{path}: step {idx} {key}: is not text")
         if is_entries:
-            wrapped = re.match(r"^\s*(?:sh|bash)\s+-c\s+'(.*)'\s+--\s*$", script, flags=re.S)
+            wrapped = _WRAPPED_SH_RE.match(script)
             if wrapped is not None:
                 body, shell_name = wrapped.group(1), "bash"
-            elif re.match(r"^\s*(?:sh|bash)\b", script):
+            elif _BARE_SH_RE.match(script):
                 body, shell_name = script, "bash"
             else:
                 body, shell_name = script, "other"
@@ -230,7 +234,7 @@ def extract_yaml_run_blocks(text: str, path: Path) -> list[tuple[str, str, str]]
             body = script
         label = step.get(label_key, f"step {idx}")
         label_text = label if isinstance(label, str) else f"step {idx}"
-        reduced = re.sub(r"\$\{\{.*?\}\}", "x", body, flags=re.S)
+        reduced = _GHA_EXPR_RE.sub("x", body)
         blocks.append((f"{path.name}: {label_text}", shell_name, reduced))
     return blocks
 
@@ -261,6 +265,15 @@ def _syntax_ok(parser: str, script: str, tmpdir: Path) -> str | None:
     return (result.stderr or result.stdout).strip() or f"{parser} -n exited {result.returncode}"
 
 
+def _batch_syntax_ok(parser: str, scripts: list[str], tmpdir: Path) -> bool:
+    """Fast-path: parse all *scripts* in one ``parser -n`` call; True only when all parse."""
+    chunks = [f"(\n:\n{s if s.endswith('\n') else s + '\n'})\n" for s in scripts]
+    probe = tmpdir / "batch.sh"
+    probe.write_text("".join(chunks), encoding="utf-8")
+    result = subprocess.run([parser, "-n", str(probe)], capture_output=True, text=True, check=False)
+    return result.returncode == 0
+
+
 def check_files(paths: list[Path], root: Path) -> list[str]:
     """Check *paths* (relative to *root*); return error lines ([] = pass).
 
@@ -269,39 +282,45 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
     error naming the file.
     """
     errors: list[str] = []
-    for rel in paths:
-        full = root / rel
-        try:
-            text = full.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            errors.append(f"{rel}: unreadable ({exc}); refusing to pass an unchecked file")
-            continue
-        if rel.name == "Makefile":
-            groups = [
-                (f"{rel}: {target}", "sh", reduce_make_expressions(body))
-                for target, body in extract_makefile_groups(text)
-            ]
-        elif rel.suffix == ".sh":
-            # Whole file is one shell body (tools/*.sh gate scripts).
-            groups = [(f"{rel}: {rel.name}", "bash", text)]
-        elif rel.suffix in {".yml", ".yaml"}:
+    parser_cache: dict[str, str | None] = {}
+    with tempfile.TemporaryDirectory(prefix="rebrew-shell-syntax-") as tmp:
+        tmpdir = Path(tmp)
+        for rel in paths:
+            full = root / rel
             try:
-                groups = extract_yaml_run_blocks(text, rel)
-            except Exception as exc:  # yaml YAMLError + shape errors: fail closed
-                errors.append(f"{rel}: cannot read run blocks ({exc}); refusing to pass unchecked")
+                text = full.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                errors.append(f"{rel}: unreadable ({exc}); refusing to pass an unchecked file")
                 continue
-        else:
-            errors.append(
-                f"{rel}: not a checked gate file (Makefile, tools/*.sh or workflow/action YAML)"
-            )
-            continue
-        if not groups:
-            errors.append(f"{rel}: no shell bodies extracted; selector drift refuses to pass")
-            continue
-        with tempfile.TemporaryDirectory(prefix="rebrew-shell-syntax-") as tmp:
-            tmpdir = Path(tmp)
+            if rel.name == "Makefile":
+                groups = [
+                    (f"{rel}: {target}", "sh", reduce_make_expressions(body))
+                    for target, body in extract_makefile_groups(text)
+                ]
+            elif rel.suffix == ".sh":
+                # Whole file is one shell body (tools/*.sh gate scripts).
+                groups = [(f"{rel}: {rel.name}", "bash", text)]
+            elif rel.suffix in {".yml", ".yaml"}:
+                try:
+                    groups = extract_yaml_run_blocks(text, rel)
+                except Exception as exc:  # yaml YAMLError + shape errors: fail closed
+                    errors.append(
+                        f"{rel}: cannot read run blocks ({exc}); refusing to pass unchecked"
+                    )
+                    continue
+            else:
+                errors.append(
+                    f"{rel}: not a checked gate file (Makefile, tools/*.sh or workflow/action YAML)"
+                )
+                continue
+            if not groups:
+                errors.append(f"{rel}: no shell bodies extracted; selector drift refuses to pass")
+                continue
+            by_parser: dict[str, list[tuple[str, str]]] = {}
             for label, shell_name, script in groups:
-                parser = _parser_for(shell_name)
+                if shell_name not in parser_cache:
+                    parser_cache[shell_name] = _parser_for(shell_name)
+                parser = parser_cache[shell_name]
                 if parser == "":
                     # stderr: pre-commit hides a passing hook's stdout, so a
                     # stdout skip reads as a silent pass in `make check`.
@@ -317,9 +336,14 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
                         "(SKIPPED-shell-syntax: install sh/bash to run this gate)"
                     )
                     continue
-                problem = _syntax_ok(parser, script, tmpdir)
-                if problem is not None:
-                    errors.append(f"{label}: shell syntax error:\n{problem}")
+                by_parser.setdefault(parser, []).append((label, script))
+            for parser, items in by_parser.items():
+                if len(items) > 1 and _batch_syntax_ok(parser, [s for _, s in items], tmpdir):
+                    continue
+                for label, script in items:
+                    problem = _syntax_ok(parser, script, tmpdir)
+                    if problem is not None:
+                        errors.append(f"{label}: shell syntax error:\n{problem}")
     return errors
 
 

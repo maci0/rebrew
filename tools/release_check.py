@@ -247,8 +247,9 @@ def main() -> int:
     if dirty:
         problems.append("working tree not clean (commit first)")
 
-    problems += _problems(version, _changelog())
-    problems += _bump_problems(version, last, _changelog())
+    changelog = _changelog()
+    problems += _problems(version, changelog)
+    problems += _bump_problems(version, last, changelog)
     problems += _resembl_problems()
 
     if problems:

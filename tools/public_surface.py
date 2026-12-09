@@ -267,6 +267,39 @@ class _SubstituteConstants(ast.NodeTransformer):
         return node
 
     @override
+    def visit_Module(self, node: ast.Module) -> ast.Module:
+        body: list[ast.stmt] = []
+        for stmt in node.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                body.append(self.visit(stmt) if _public(stmt.name) else stmt)
+            elif isinstance(stmt, ast.TypeAlias):
+                body.append(
+                    self.visit(stmt)
+                    if isinstance(stmt.name, ast.Name) and _public(stmt.name.id)
+                    else stmt
+                )
+            elif isinstance(stmt, ast.Assign):
+                if isinstance(stmt.value, _Literal) and any(
+                    isinstance(t, ast.Name) and _public(t.id) for t in stmt.targets
+                ):
+                    body.append(self.visit_Assign(stmt))
+                else:
+                    body.append(stmt)
+            elif isinstance(stmt, ast.AnnAssign):
+                if (
+                    isinstance(stmt.value, _Literal)
+                    and isinstance(stmt.target, ast.Name)
+                    and _public(stmt.target.id)
+                ):
+                    body.append(self.visit_AnnAssign(stmt))
+                else:
+                    body.append(stmt)
+            else:
+                body.append(stmt)
+        node.body = body
+        return node
+
+    @override
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.FunctionDef:
         visited = self._visit_signature(node)
         if not isinstance(visited, ast.FunctionDef):
@@ -291,16 +324,26 @@ class _SubstituteConstants(ast.NodeTransformer):
         node.bases = bases
         body: list[ast.stmt] = []
         for stmt in node.body:
-            if not isinstance(
-                stmt,
-                (ast.FunctionDef, ast.AsyncFunctionDef, ast.Assign, ast.AnnAssign, ast.ClassDef),
-            ):
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                body.append(self.visit(stmt) if _public(stmt.name) else stmt)
+            elif isinstance(stmt, ast.Assign):
+                if isinstance(stmt.value, _Literal) and any(
+                    isinstance(t, ast.Name) and _public(t.id) for t in stmt.targets
+                ):
+                    body.append(self.visit_Assign(stmt))
+                else:
+                    body.append(stmt)
+            elif isinstance(stmt, ast.AnnAssign):
+                if (
+                    isinstance(stmt.value, _Literal)
+                    and isinstance(stmt.target, ast.Name)
+                    and _public(stmt.target.id)
+                ):
+                    body.append(self.visit_AnnAssign(stmt))
+                else:
+                    body.append(stmt)
+            else:
                 body.append(stmt)
-                continue
-            visited_stmt = self.visit(stmt)
-            if not isinstance(visited_stmt, ast.stmt):
-                raise TypeError("statement substitution must keep the statement")
-            body.append(visited_stmt)
         node.body = body
         return node
 
@@ -437,10 +480,17 @@ def _literal_constants(
     for name, value in _literal_bindings(body).items():
         if not _public(name):
             continue
-        node = ast.fix_missing_locations(
-            _DropRedundantKeywords(defaults).visit(copy.deepcopy(value))
-        )
-        out[name] = (_render_expr(node),)
+        if (
+            defaults
+            and not isinstance(value, ast.Constant)
+            and any(isinstance(n, ast.Call) for n in ast.walk(value))
+        ):
+            node = ast.fix_missing_locations(
+                _DropRedundantKeywords(defaults).visit(copy.deepcopy(value))
+            )
+            out[name] = (_render_expr(node),)
+        else:
+            out[name] = (_render_expr(value),)
     return out
 
 

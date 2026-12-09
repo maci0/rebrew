@@ -46,10 +46,18 @@ def _module_level_imports(stmts: list[ast.stmt]) -> list[ast.Import | ast.Import
 
 
 def _get_imports(filepath: str | Path, package_prefix: str, *, module_name: str = "") -> list[str]:
+    path = filepath if isinstance(filepath, Path) else Path(filepath)
     try:
-        tree = ast.parse(Path(filepath).read_bytes(), filename=str(filepath))
+        raw = path.read_bytes()
     except Exception:
         return []
+    if b"import" not in raw:
+        return []
+    try:
+        tree = ast.parse(raw, filename=str(path))
+    except Exception:
+        return []
+    is_init = path.name == "__init__.py"
     imports: list[str] = []
     for node in _module_level_imports(tree.body):
         if isinstance(node, ast.Import):
@@ -65,7 +73,7 @@ def _get_imports(filepath: str | Path, package_prefix: str, *, module_name: str 
                 parts = module_name.split(".")
                 # __init__ modules are the package itself; a plain module's
                 # package drops its last segment.
-                pkg_parts = parts if Path(filepath).name == "__init__.py" else parts[:-1]
+                pkg_parts = parts if is_init else parts[:-1]
                 up = node.level - 1
                 if up > len(pkg_parts):
                     continue
@@ -89,7 +97,7 @@ def detect_cycles(root: str) -> list[list[str]]:
     package_root = str(Path(root).parent)
     edges: dict[str, list[str]] = defaultdict(list)
     for dirpath, dirs, files in os.walk(root):
-        dirs.sort()
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
         for file in sorted(files):
             if not file.endswith(".py"):
                 continue
