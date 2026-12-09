@@ -532,6 +532,8 @@ def _fold(text: str) -> str:
     """
     if not text:
         return ""
+    if text.isascii():
+        return text.lower()
     return unicodedata.normalize("NFC", text).casefold()
 
 
@@ -904,22 +906,51 @@ class Dashboard:
         rows: Sequence[Function] = snapshot.code_functions if snapshot is not None else ()
         if snapshot is not None and (status or module is not None or q):
             wanted_status = canonical_status(status) if status else None
-            needle = _fold(q) if q else ""
-            wanted_va = _va_query(q) if q else None
-            folds = _folded_functions(snapshot) if q else ()
-            filtered: list[Function] = []
-            for index, fn in enumerate(rows):
-                if wanted_status is not None and fn.status != wanted_status:
-                    continue
-                if module is not None and preset_module_key(fn.module) != module:
-                    continue
-                if q and not _folded_match(
-                    needle, wanted_va, fn.va, folds[index][0], folds[index][1]
-                ):
-                    continue
-                filtered.append(fn)
-            rows = filtered
-        page = rows[offset : offset + limit]
+            end_offset = offset + limit
+            page_rows: list[Function] = []
+            page_append = page_rows.append
+            total = 0
+            mod_cache: dict[str, bool] | None = {} if module is not None else None
+            mod_cache_get = mod_cache.get if mod_cache is not None else None
+            if q:
+                needle = _fold(q)
+                wanted_va = _va_query(q)
+                folds = _folded_functions(snapshot)
+                for fn, (f_name, f_sym) in zip(rows, folds, strict=True):
+                    if wanted_status is not None and fn.status != wanted_status:
+                        continue
+                    if mod_cache is not None and mod_cache_get is not None:
+                        m = fn.module
+                        hit = mod_cache_get(m)
+                        if hit is None:
+                            hit = preset_module_key(m) == module
+                            mod_cache[m] = hit
+                        if not hit:
+                            continue
+                    if not (fn.va == wanted_va or needle in f_name or needle in f_sym):
+                        continue
+                    if offset <= total < end_offset:
+                        page_append(fn)
+                    total += 1
+            else:
+                for fn in rows:
+                    if wanted_status is not None and fn.status != wanted_status:
+                        continue
+                    if mod_cache is not None and mod_cache_get is not None:
+                        m = fn.module
+                        hit = mod_cache_get(m)
+                        if hit is None:
+                            hit = preset_module_key(m) == module
+                            mod_cache[m] = hit
+                        if not hit:
+                            continue
+                    if offset <= total < end_offset:
+                        page_append(fn)
+                    total += 1
+            page: Sequence[Function] = page_rows
+        else:
+            total = len(rows)
+            page = rows[offset : offset + limit]
         return _table_envelope(
             target,
             "functions",
@@ -936,7 +967,7 @@ class Dashboard:
                 ]
                 for fn in page
             ],
-            total=len(rows),
+            total=total,
             limit=limit,
             offset=offset,
         )
@@ -978,24 +1009,53 @@ class Dashboard:
         snapshot = self.snapshots().get(target)
         rows: Sequence[Global] = snapshot.ordered_globals if snapshot is not None else ()
         if snapshot is not None and (module is not None or q):
-            needle = _fold(q) if q else ""
-            wanted_va = _va_query(q) if q else None
-            folds = _folded_globals(snapshot) if q else ()
-            filtered: list[Global] = []
-            for index, item in enumerate(rows):
-                if module is not None and preset_module_key(item.module) != module:
-                    continue
-                if q and not _folded_match(needle, wanted_va, item.va, folds[index]):
-                    continue
-                filtered.append(item)
-            rows = filtered
-        page = rows[offset : offset + limit]
+            end_offset = offset + limit
+            page_rows: list[Global] = []
+            page_append = page_rows.append
+            total = 0
+            mod_cache: dict[str, bool] | None = {} if module is not None else None
+            mod_cache_get = mod_cache.get if mod_cache is not None else None
+            if q:
+                needle = _fold(q)
+                wanted_va = _va_query(q)
+                folds = _folded_globals(snapshot)
+                for item, f_name in zip(rows, folds, strict=True):
+                    if mod_cache is not None and mod_cache_get is not None:
+                        m = item.module
+                        hit = mod_cache_get(m)
+                        if hit is None:
+                            hit = preset_module_key(m) == module
+                            mod_cache[m] = hit
+                        if not hit:
+                            continue
+                    if not (item.va == wanted_va or needle in f_name):
+                        continue
+                    if offset <= total < end_offset:
+                        page_append(item)
+                    total += 1
+            else:
+                for item in rows:
+                    if mod_cache is not None and mod_cache_get is not None:
+                        m = item.module
+                        hit = mod_cache_get(m)
+                        if hit is None:
+                            hit = preset_module_key(m) == module
+                            mod_cache[m] = hit
+                        if not hit:
+                            continue
+                    if offset <= total < end_offset:
+                        page_append(item)
+                    total += 1
+            page: Sequence[Global] = page_rows
+        else:
+            total = len(rows)
+            page = rows[offset : offset + limit]
         return _table_envelope(
             target,
             "globals",
             _GLOBAL_COLS,
             [[f"0x{item.va:08x}", item.name, item.decl, item.size, item.module] for item in page],
-            total=len(rows),
+            total=total,
             limit=limit,
             offset=offset,
         )
