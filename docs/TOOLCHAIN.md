@@ -1433,7 +1433,9 @@ until then.
 `rebrew build cmake-toolchain --toolchain borland-5.0` writes Borland rules:
 `rebrew build driver cl` runs `BCC32.EXE` and `rebrew build driver link` runs
 `TLINK32.EXE`, each with the image's own `INCLUDE` and `LIB` directories (the
-image's `TLINK32.CFG` names a `D:\BC5` install). The driver sorts the link
+image's `TLINK32.CFG` names a `D:\BC5` install). A compile also searches the
+source's own directory, as `rebrew test` does: BCC32 resolves quoted includes
+from the current directory, which under CMake is the build directory. The driver sorts the link
 arguments into TLINK32's `objects, exe, map, libraries, def, resources` fields
 and writes them as a response file. The map file lands beside the image.
 Archives (`TLIB`) are not bridged; `rebrew build driver lib` refuses the profile.

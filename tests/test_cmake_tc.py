@@ -1171,14 +1171,16 @@ def test_borland_compile_runs_bcc32_with_wine_paths(
 
     monkeypatch.setattr("rebrew.buildsys.cmake_tc.run_process_group", fake_run)
     source = proj / "src" / "a.c"
-    args = [f"-I{proj}/src", "-DX=1", "-c", "-oCMakeFiles/t.dir/src/a.c.obj", str(source)]
+    args = [f"-I{proj}/include", "-DX=1", "-c", "-oCMakeFiles/t.dir/src/a.c.obj", str(source)]
     assert _docker_run(TOOLCHAINS["borland-5.0"], "cl", args) == 0
     (cmd,) = calls
     tail = cmd[cmd.index("--entrypoint") + 4 :]
     assert tail == [
         "/opt/bcc50/BIN/BCC32.EXE",
         r"-IZ:\opt\bcc50\INCLUDE",
+        # BCC32 resolves quoted includes from the cwd; rebrew test adds the source dir.
         "-I" + _to_w(f"{proj}/src"),
+        "-I" + _to_w(f"{proj}/include"),
         "-DX=1",
         "-c",
         "-o" + _to_w(f"{proj}/build/CMakeFiles/t.dir/src/a.c.obj"),

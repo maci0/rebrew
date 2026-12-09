@@ -521,6 +521,10 @@ def _borland_args(spec: ToolchainSpec, mode: str, args: list[str], directory: Pa
     cwd = Path.cwd()
     if mode == "cl":
         out = [f"-I{_to_w(str(install / 'INCLUDE'))}"]
+        # BCC32 resolves quoted includes from the cwd (CMake's build dir), not
+        # the source's directory; rebrew test passes that directory next.
+        sources = [a for a in args if PurePosixPath(a).suffix.lower() in (".c", ".cpp")]
+        out += [f"-I{_to_w(str((cwd / s).parent))}" for s in sources[-1:]]
         for arg in args:
             if arg.startswith("-o") and len(arg) > 2:
                 out.append("-o" + _to_w(str(cwd / arg[2:])))

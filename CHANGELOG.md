@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** the Borland CMake driver adds the source file's directory to the include path, as `rebrew test` does, so `#include "header.h"` beside the source resolves in a CMake build and both compile with the same search order.
 - **Fixed:** `rebrew orphans list`/`prune` counts a source `DATA` anchor as a claim on its data row, so an anchored but unregistered global is no longer listed (and pruned) as an orphan. A function in the inventory no longer shields a data row at the same VA; exported VAs still do.
 - **Added:** `rebrew build cmake-toolchain --toolchain borland-5.0` generates Borland rules, and `rebrew build driver cl|link` runs `BCC32.EXE` and `TLINK32.EXE` (writing TLINK32's field-ordered response file), so a Borland C++ 5.0 project builds and raw-links through CMake. Archives are not bridged. See [TOOLCHAIN.md](docs/TOOLCHAIN.md#borland-c-50-cmake-builds).
 - **Fixed:** OMF objects (Borland, Turbo C, MSVC 1.52) mask the table address in an indexed operand such as `mov eax, [eax*4 + table]`. Relocation slots were inferred from the disassembly only, which cannot tell a base-less indexed displacement from a constant, so every function reading a global array came out `NEAR_MATCHING`. The reader now takes the slots from FIXUPP/FIXUPP32 records too; `rebrew.formats.omf16.Omf16Module` gains a `fixups` field.
