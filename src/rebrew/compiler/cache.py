@@ -2197,16 +2197,9 @@ def _closure_carries_time_macros(
         return True
     # Forced includes (/FI, -include) are not part of the source closure;
     # scan their closure the same way when any are present.
-    directives: list[str] = []
-    flags = iter(cflags)
-    for flag in flags:
-        prefix = next((p for p in FORCE_INCLUDE_PREFIXES if flag.startswith(p)), None)
-        if prefix is None or flag.startswith("-include-pch"):
-            continue
-        name = flag[len(prefix) :].removeprefix("=") or next(flags, "")
-        if not name or any(ch in name for ch in '"\n\r'):
-            return True
-        directives.append(f'#include "{name}"')
+    directives = _forced_include_directives(cflags)
+    if directives is None:
+        return True
     if not directives:
         return False
     return _resolved_carries_time_macros("\n".join(directives), source_dir, inc_tuple)
@@ -2217,6 +2210,40 @@ def _closure_carries_time_macros(
 #: ``--include`` / ``-imacros``, Watcom ``-fi=``.  Case-sensitive: MSVC
 #: ``/Fi`` names the preprocessor output file instead.
 FORCE_INCLUDE_PREFIXES = ("/FI", "-FI", "-include", "--include", "-imacros", "-fi=")
+
+
+def _forced_include_directives(cflags: list[str]) -> list[str] | None:
+    """Return ``#include`` lines for forced-include flags, or ``None`` if unsafe."""
+    directives: list[str] = []
+    flags = iter(cflags)
+    for flag in flags:
+        prefix = next((p for p in FORCE_INCLUDE_PREFIXES if flag.startswith(p)), None)
+        # clang -include-pch names a PCH, which the key does not track (nor /Yu).
+        if prefix is None or flag.startswith("-include-pch"):
+            continue
+        name = flag[len(prefix) :].removeprefix("=") or next(flags, "")
+        if not name or any(ch in name for ch in '"\n\r'):
+            return None
+        directives.append(f'#include "{name}"')
+    return directives
+
+
+def _hash_header_entries(
+    paths: tuple[str, ...],
+    stats: tuple[tuple[int, int, int, int, str], ...],
+    source_dir: str | None,
+    include_dirs: list[str],
+) -> str:
+    """SHA-256 over anchor index, relative path, and content digest for *paths*."""
+    digests = {path: stat[-1] for path, stat in zip(paths, stats, strict=True)}
+    h = hashlib.sha256()
+    for anchor_idx, rel, content_digest in _header_key_entries(
+        paths, source_dir, include_dirs, digests=digests
+    ):
+        h.update(
+            f"{anchor_idx}\0{rel}\0{content_digest}\0".encode("utf-8", errors="surrogateescape")
+        )
+    return h.hexdigest()
 
 
 # ``(header paths, source dir, include dirs, dir lstats, header stats)`` ->
@@ -2314,15 +2341,7 @@ def _header_dependency_hash_with_closure(
     # Reuse the digests just read for the identity: re-reading each header in
     # _header_key_entries hashed the same bytes twice on every cache miss.
     # The trailing-stat guard below still confirms nothing moved.
-    digests = {p: stat[-1] for p, stat in zip(paths, stats, strict=True)}
-    h = hashlib.sha256()
-    for anchor_idx, rel, content_digest in _header_key_entries(
-        paths, source_dir, include_dirs, digests=digests
-    ):
-        h.update(
-            f"{anchor_idx}\0{rel}\0{content_digest}\0".encode("utf-8", errors="surrogateescape")
-        )
-    digest = h.hexdigest()
+    digest = _hash_header_entries(paths, stats, source_dir, include_dirs)
     # A stat that moved while the digest was built belongs to the new file.
     # Storing it under the old identity would replay the new digest after a
     # restore of the old bytes. Skipped when the stats came from a closure
@@ -2339,17 +2358,9 @@ def forced_include_fingerprint(
     source_content: str, cflags: list[str], source_dir: str | None, include_dirs: list[str]
 ) -> str | None:
     """Pin forced headers and their closure, or return a one-use fingerprint."""
-    flags = iter(cflags)
-    directives: list[str] = []
-    for flag in flags:
-        prefix = next((p for p in FORCE_INCLUDE_PREFIXES if flag.startswith(p)), None)
-        # clang -include-pch names a PCH, which the key does not track (nor /Yu).
-        if prefix is None or flag.startswith("-include-pch"):
-            continue
-        name = flag[len(prefix) :].removeprefix("=") or next(flags, "")
-        if not name or any(ch in name for ch in '"\n\r'):
-            return os.urandom(32).hex()
-        directives.append(f'#include "{name}"')
+    directives = _forced_include_directives(cflags)
+    if directives is None:
+        return os.urandom(32).hex()
     if not directives:
         return None
 
@@ -2368,13 +2379,7 @@ def forced_include_fingerprint(
     # That closure is unknown to the literal scanner and cannot be cached.
     if any(kind == "nonliteral" for kind, _ in include_specs(source_content)):
         return os.urandom(32).hex()
-    digests = {path: observed[-1] for path, observed in zip(paths, stats, strict=True)}
-    digest = hashlib.sha256()
-    for anchor, path, content_hash in _header_key_entries(
-        paths, source_dir, include_dirs, digests=digests
-    ):
-        digest.update(f"{anchor}\0{path}\0{content_hash}\0".encode(errors="surrogateescape"))
-    return digest.hexdigest()
+    return _hash_header_entries(paths, stats, source_dir, include_dirs)
 
 
 def compile_cache_key(

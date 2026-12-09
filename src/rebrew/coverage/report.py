@@ -922,17 +922,14 @@ def _target_binary(cfg: ProjectConfig) -> Path | None:
 
 def _ne_summary(cfg: ProjectConfig) -> dict[str, Any] | None:
     """16-bit NE summary for the report index (None for non-NE targets)."""
-    bin_path = getattr(cfg, "target_binary", None)
-    if not bin_path:
-        return None
-    bin_p = Path(bin_path)
-    if not bin_p.exists() or not bin_p.is_file():
+    bin_p = _target_binary(cfg)
+    if bin_p is None:
         return None
     try:
         from rebrew.data.scan import find_dispatch_tables
         from rebrew.formats.binary_loader import load_binary, section_dict
 
-        info = load_binary(bin_path)
+        info = load_binary(bin_p)
         if info.format != "ne":
             return None
         funcs = enumerate_ne_functions(info)

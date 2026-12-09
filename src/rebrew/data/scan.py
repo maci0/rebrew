@@ -17,7 +17,7 @@ lazy import unicodedata
 lazy import warnings
 lazy from bisect import bisect_right
 lazy from collections import defaultdict
-lazy from collections.abc import Sequence
+lazy from collections.abc import Callable, Sequence
 lazy from itertools import combinations
 lazy from pathlib import Path
 lazy from types import SimpleNamespace
@@ -478,31 +478,52 @@ def _store_stamp(metadata_dir: Path) -> list[list[object]]:
     return stamp
 
 
-def _begin_name_cover(metadata_dir: Path) -> dict[str, Any]:
-    """Load the cover for *metadata_dir* when the store fingerprint matches."""
-    key = _path_key(metadata_dir)
+def _begin_json_cache(
+    metadata_dir: Path,
+    *,
+    key: str,
+    cache_store: dict[str, dict[str, Any]],
+    cache_max: int,
+    cache_lock: threading.Lock,
+    filename: str,
+    label: str,
+    version: int,
+    parse_entry: Callable[[object], Any],
+    identity: str | None = None,
+) -> dict[str, Any]:
+    """Load a versioned JSON scan cache when the store fingerprint still matches."""
     stamp = _store_stamp(metadata_dir)
-    with _NAME_COVER_CACHE_LOCK:
-        cached = _NAME_COVER_CACHE.get(key)
-    if cached is not None and cached["stamp"] == stamp:
+
+    def _matches(rec: dict[str, Any] | None) -> bool:
+        if rec is None or rec.get("stamp") != stamp:
+            return False
+        if identity is None:
+            return True
+        return rec.get("identity") == identity and rec.get("version") == version
+
+    with cache_lock:
+        cached = cache_store.get(key)
+    if _matches(cached):
+        assert cached is not None
         return cached
-    files: dict[str, list[int]] = {}
-    cache_path = metadata_dir / ".rebrew" / "name-map-cover.json"
+    files: dict[str, Any] = {}
+    cache_path = metadata_dir / ".rebrew" / filename
     try:
         payload = msgspec.json.decode(cache_path.read_bytes())
     except (OSError, ValueError, TypeError) as exc:
         if cache_path.exists():
-            log.warning("Ignoring unreadable name-map cover cache %s: %s", cache_path, exc)
+            log.warning("Ignoring unreadable %s %s: %s", label, cache_path, exc)
         payload = None
     stored_files = payload.get("files") if isinstance(payload, dict) else None
-    stamp_matches = (
+    if (
         isinstance(payload, dict)
-        and payload.get("version") == _NAME_COVER_VERSION
+        and payload.get("version") == version
         and payload.get("stamp") == stamp
-    )
-    if stamp_matches and isinstance(stored_files, dict):
+        and (identity is None or payload.get("identity") == identity)
+        and isinstance(stored_files, dict)
+    ):
         for path_key, raw in stored_files.items():
-            parsed = _stamp_list(raw)
+            parsed = parse_entry(raw)
             if isinstance(path_key, str) and parsed is not None:
                 files[path_key] = parsed
     # One lock per record: concurrent scans of one metadata root share this
@@ -512,21 +533,40 @@ def _begin_name_cover(metadata_dir: Path) -> dict[str, Any]:
     # same cache file, and publishing its own record would replace the map a
     # peer is already filling, so both scans would flush a different partial
     # map.
-    record = {
+    record: dict[str, Any] = {
         "dir": metadata_dir,
         "stamp": stamp,
         "files": files,
         "dirty": False,
         "lock": threading.Lock(),
     }
-    with _NAME_COVER_CACHE_LOCK:
-        existing = _NAME_COVER_CACHE.get(key)
-        if existing is not None and existing["stamp"] == stamp:
+    if identity is not None:
+        record["identity"] = identity
+        record["version"] = version
+    with cache_lock:
+        existing = cache_store.get(key)
+        if _matches(existing):
+            assert existing is not None
             return existing
-        if len(_NAME_COVER_CACHE) >= _NAME_COVER_CACHE_MAX:
-            _NAME_COVER_CACHE.pop(next(iter(_NAME_COVER_CACHE)), None)
-        _NAME_COVER_CACHE[key] = record
+        if len(cache_store) >= cache_max:
+            cache_store.pop(next(iter(cache_store)), None)
+        cache_store[key] = record
     return record
+
+
+def _begin_name_cover(metadata_dir: Path) -> dict[str, Any]:
+    """Load the cover for *metadata_dir* when the store fingerprint matches."""
+    return _begin_json_cache(
+        metadata_dir,
+        key=_path_key(metadata_dir),
+        cache_store=_NAME_COVER_CACHE,
+        cache_max=_NAME_COVER_CACHE_MAX,
+        cache_lock=_NAME_COVER_CACHE_LOCK,
+        filename="name-map-cover.json",
+        label="name-map cover cache",
+        version=_NAME_COVER_VERSION,
+        parse_entry=_stamp_list,
+    )
 
 
 def _name_cover_hit(cover: dict[str, Any], cfile: Path) -> bool:
@@ -646,61 +686,18 @@ def _role_file_record(raw: object) -> dict[str, Any] | None:
 def _begin_role_cache(metadata_dir: Path, cfg: ProjectConfig | None) -> dict[str, Any]:
     """Load role facts when the store fingerprint and target identity still match."""
     identity = _role_identity(cfg)
-    key = _path_key(metadata_dir) + "\n" + identity
-    stamp = _store_stamp(metadata_dir)
-    with _ROLE_FACT_CACHE_LOCK:
-        cached = _ROLE_FACT_CACHE.get(key)
-    if (
-        cached is not None
-        and cached["stamp"] == stamp
-        and cached["identity"] == identity
-        and cached["version"] == _ROLE_FACT_VERSION
-    ):
-        return cached
-    files: dict[str, dict[str, Any]] = {}
-    cache_path = metadata_dir / ".rebrew" / "data-scan-roles.json"
-    try:
-        payload = msgspec.json.decode(cache_path.read_bytes())
-    except (OSError, ValueError, TypeError) as exc:
-        if cache_path.exists():
-            log.warning("Ignoring unreadable data-scan role cache %s: %s", cache_path, exc)
-        payload = None
-    stored_files = payload.get("files") if isinstance(payload, dict) else None
-    if (
-        isinstance(payload, dict)
-        and payload.get("version") == _ROLE_FACT_VERSION
-        and payload.get("stamp") == stamp
-        and payload.get("identity") == identity
-        and isinstance(stored_files, dict)
-    ):
-        for path_key, raw in stored_files.items():
-            parsed = _role_file_record(raw)
-            if isinstance(path_key, str) and parsed is not None:
-                files[path_key] = parsed
-    record: dict[str, Any] = {
-        "dir": metadata_dir,
-        "stamp": stamp,
-        "identity": identity,
-        "version": _ROLE_FACT_VERSION,
-        "files": files,
-        "dirty": False,
-        "lock": threading.Lock(),
-    }
-    # Same re-check as the name cover: share the record a racing scan already
-    # published instead of replacing the map it is filling.
-    with _ROLE_FACT_CACHE_LOCK:
-        existing = _ROLE_FACT_CACHE.get(key)
-        if (
-            existing is not None
-            and existing["stamp"] == stamp
-            and existing["identity"] == identity
-            and existing["version"] == _ROLE_FACT_VERSION
-        ):
-            return existing
-        if len(_ROLE_FACT_CACHE) >= _ROLE_FACT_CACHE_MAX:
-            _ROLE_FACT_CACHE.pop(next(iter(_ROLE_FACT_CACHE)), None)
-        _ROLE_FACT_CACHE[key] = record
-    return record
+    return _begin_json_cache(
+        metadata_dir,
+        key=_path_key(metadata_dir) + "\n" + identity,
+        cache_store=_ROLE_FACT_CACHE,
+        cache_max=_ROLE_FACT_CACHE_MAX,
+        cache_lock=_ROLE_FACT_CACHE_LOCK,
+        filename="data-scan-roles.json",
+        label="data-scan role cache",
+        version=_ROLE_FACT_VERSION,
+        parse_entry=_role_file_record,
+        identity=identity,
+    )
 
 
 def _role_cache_facts(cache: dict[str, Any], cfile: Path) -> dict[str, Any] | None:

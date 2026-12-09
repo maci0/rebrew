@@ -799,6 +799,17 @@ _DISPLAY_ROWS_MAX = 15
 _ORPHAN_REPORT_LIMIT = 10
 
 
+def _require_built_path(cfg: ProjectConfig, built: Path | None, *, json_output: bool) -> Path:
+    """Resolve *built* (defaulting to ``build/<target>``) or exit if missing."""
+    built_path = built or (cfg.root / "build" / cfg.target_name)
+    if not built_path.exists():
+        error_exit(
+            f"{built_path} not found — build the project first (or pass --built <path>)",
+            json_mode=json_output,
+        )
+    return built_path
+
+
 @app.callback(invoke_without_command=True)
 def main(
     file: str | None = typer.Argument(
@@ -1244,12 +1255,7 @@ def main(
             verify_data_bytes,
         )
 
-        built_path = built or (cfg.root / "build" / cfg.target_name)
-        if not built_path.exists():
-            error_exit(
-                f"{built_path} not found — build the project first (or pass --built <path>)",
-                json_mode=json_output,
-            )
+        built_path = _require_built_path(cfg, built, json_output=json_output)
         metadata_path = cfg.metadata_dir / "rebrew-data.toml"
         if not metadata_store(metadata_path).exists():
             error_exit(f"data metadata not found: {metadata_path}", json_mode=json_output)
@@ -1446,13 +1452,8 @@ def main(
     if text:
         from rebrew.text_audit import audit_text, collect_actual_vas, map_function_vas
 
-        built_path = built or (cfg.root / "build" / cfg.target_name)
+        built_path = _require_built_path(cfg, built, json_output=json_output)
         text_built = built_path
-        if not built_path.exists():
-            error_exit(
-                f"{built_path} not found — build the project first (or pass --built <path>)",
-                json_mode=json_output,
-            )
         expected = expected_text_functions(cfg)
         # Linked-EXACT placement: the link map names the symbol the linker put
         # at each address, so prefer it over the object walk, which assumes
@@ -1510,12 +1511,7 @@ def main(
             snapshot_binary,
         )
 
-        built_path = built or (cfg.root / "build" / cfg.target_name)
-        if not built_path.exists():
-            error_exit(
-                f"{built_path} not found — build the project first (or pass --built <path>)",
-                json_mode=json_output,
-            )
+        built_path = _require_built_path(cfg, built, json_output=json_output)
         whole_report = compare_snapshots(
             snapshot_binary(cfg.target_binary), snapshot_binary(built_path)
         )

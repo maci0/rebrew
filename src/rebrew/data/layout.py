@@ -734,29 +734,34 @@ def _decl_has_extern(decl_node: Any, raw: bytes) -> bool:
     )
 
 
+def _iter_file_scope_vars(
+    text: str, *, single: bool = False, init: bool | None = None
+) -> Iterator[tuple[Any, Any, tuple[str, bool, str, str], bytes]]:
+    """Yield ``(decl_node, child, analyzed, raw)`` for file-scope variable declarators."""
+    for decl_node, raw in _iter_file_scope_decls(text):
+        declarators = decl_node.children_by_field_name("declarator")
+        if single and len(declarators) != 1:
+            continue
+        for child in declarators:
+            if init is not None and (child.type == "init_declarator") != init:
+                continue
+            analyzed = _analyze_var_declarator(child, raw)
+            if analyzed is not None:
+                yield decl_node, child, analyzed, raw
+
+
 def _find_matching_decl_span(
     text: str, name: str, *, is_array: bool, extern: bool
 ) -> tuple[int, int] | None:
     """Find ``(start_char, end_char)`` of a file-scope non-initialized decl of *name*."""
     if name not in text:
         return None
-    for decl_node, raw in _iter_file_scope_decls(text):
-        if _decl_has_extern(decl_node, raw) != extern:
+    for decl_node, _child, (var_name, is_ptr_to_arr, own_brackets, _), raw in _iter_file_scope_vars(
+        text, single=True, init=False
+    ):
+        if var_name != name or _decl_has_extern(decl_node, raw) != extern:
             continue
-        declarators = decl_node.children_by_field_name("declarator")
-        if len(declarators) != 1:
-            continue
-        child = declarators[0]
-        if child.type == "init_declarator":
-            continue
-        analyzed = _analyze_var_declarator(child, raw)
-        if analyzed is None:
-            continue
-        var_name, is_ptr_to_arr, own_brackets, _ptr_prefix = analyzed
-        if var_name != name:
-            continue
-        has_brackets = bool(own_brackets) or is_ptr_to_arr
-        if has_brackets != is_array:
+        if (bool(own_brackets) or is_ptr_to_arr) != is_array:
             continue
         start = _line_indent_start(text, _byte_to_char(text, raw, int(decl_node.start_byte)))
         end = _byte_to_char(text, raw, int(decl_node.end_byte))
@@ -768,28 +773,24 @@ def _declared_base_types_map(text: str) -> dict[str, set[str]]:
     """Every file-scope name in *text* mapped to its declared base C types."""
 
     found: dict[str, set[str]] = {}
-    for decl_node, raw in _iter_file_scope_decls(text):
-        for child in decl_node.children_by_field_name("declarator"):
-            analyzed = _analyze_var_declarator(child, raw)
-            if analyzed is None:
-                continue
-            type_parts = [
-                node_text(c, raw)
-                for c in decl_node.named_children
-                if c.type
-                in (
-                    "type_qualifier",
-                    "primitive_type",
-                    "sized_type_specifier",
-                    "type_identifier",
-                    "struct_specifier",
-                    "enum_specifier",
-                    "union_specifier",
-                )
-            ]
-            base = _WS_RE.sub(" ", " ".join(type_parts)).strip()
-            if base:
-                found.setdefault(analyzed[0], set()).add(base)
+    for decl_node, _child, analyzed, raw in _iter_file_scope_vars(text):
+        type_parts = [
+            node_text(c, raw)
+            for c in decl_node.named_children
+            if c.type
+            in (
+                "type_qualifier",
+                "primitive_type",
+                "sized_type_specifier",
+                "type_identifier",
+                "struct_specifier",
+                "enum_specifier",
+                "union_specifier",
+            )
+        ]
+        base = _WS_RE.sub(" ", " ".join(type_parts)).strip()
+        if base:
+            found.setdefault(analyzed[0], set()).add(base)
     return found
 
 
@@ -1403,24 +1404,16 @@ def typed_array_literal(ctype: str, data: bytes, byte_order: str = "<") -> tuple
     if is_ptr and elemsize == 4:
         vals_u = struct.unpack_from(f"{byte_order}{count}I", data)
         elems = ["0" if v == 0 else f"(void*) 0x{v:08x}" for v in vals_u]
-    elif base == "float" and elemsize == 4:
-        vals_f = struct.unpack_from(f"{byte_order}{count}f", data)
-        if not all(map(math.isfinite, vals_f)):
-            bad = next(i for i, v in enumerate(vals_f) if not math.isfinite(v))
+    elif (base == "float" and elemsize == 4) or (base == "double" and elemsize == 8):
+        fmt = "f" if base == "float" else "d"
+        vals_fp = struct.unpack_from(f"{byte_order}{count}{fmt}", data)
+        if not all(map(math.isfinite, vals_fp)):
+            bad = next(i for i, v in enumerate(vals_fp) if not math.isfinite(v))
             raise ValueError(
-                f"{ctype} element at byte {bad * 4} has no C89 literal"
+                f"{ctype} element at byte {bad * elemsize} has no C89 literal"
                 " (non-finite float/double bytes)"
             )
-        elems = [f"{v!r}f" for v in vals_f]
-    elif base == "double" and elemsize == 8:
-        vals_d = struct.unpack_from(f"{byte_order}{count}d", data)
-        if not all(map(math.isfinite, vals_d)):
-            bad = next(i for i, v in enumerate(vals_d) if not math.isfinite(v))
-            raise ValueError(
-                f"{ctype} element at byte {bad * 8} has no C89 literal"
-                " (non-finite float/double bytes)"
-            )
-        elems = [repr(v) for v in vals_d]
+        elems = [f"{v!r}f" for v in vals_fp] if base == "float" else [repr(v) for v in vals_fp]
     elif not is_ptr and base not in ("float", "double") and elemsize == 2:
         elems = [str(v) for v in struct.unpack_from(f"{byte_order}{count}H", data)]
     elif not is_ptr and base not in ("float", "double") and elemsize == 4:
@@ -1633,15 +1626,7 @@ def _obj_to_source(obj: Path, root: Path, src_dir: Path) -> Path | None:
 
 def _defined_globals_in_text(text: str) -> list[str]:
     """Names of initialized file-scope variable definitions in *text*."""
-    found: list[str] = []
-    for decl_node, raw in _iter_file_scope_decls(text):
-        for child in decl_node.children_by_field_name("declarator"):
-            if child.type != "init_declarator":
-                continue
-            analyzed = _analyze_var_declarator(child, raw)
-            if analyzed is not None:
-                found.append(analyzed[0])
-    return found
+    return [analyzed[0] for _, _, analyzed, _ in _iter_file_scope_vars(text, init=True)]
 
 
 def _find_definition(text: str, name: str) -> tuple[int, int, str, str] | None:
@@ -1659,17 +1644,9 @@ def _definitions_in_text(text: str) -> dict[str, tuple[int, int, str, str]]:
     the first definition of a name wins.
     """
     found: dict[str, tuple[int, int, str, str]] = {}
-    for decl_node, raw in _iter_file_scope_decls(text):
-        declarators = decl_node.children_by_field_name("declarator")
-        if len(declarators) != 1:
-            continue
-        child = declarators[0]
-        if child.type != "init_declarator":
-            continue
-        analyzed = _analyze_var_declarator(child, raw)
-        if analyzed is None:
-            continue
-        var_name, _is_ptr_to_arr, own_brackets, _ptr_prefix = analyzed
+    for decl_node, child, (var_name, _, own_brackets, _), raw in _iter_file_scope_vars(
+        text, single=True, init=True
+    ):
         if var_name in found:
             continue
         decl_inner = child.child_by_field_name("declarator")
@@ -1715,14 +1692,9 @@ def _decl_infos_in_text(text: str) -> dict[str, tuple[str, int | None]]:
     first declaration of a name wins, matching ``_decl_info``.
     """
     found: dict[str, tuple[str, int | None]] = {}
-    for decl_node, raw in _iter_file_scope_decls(text):
-        for child in decl_node.children_by_field_name("declarator"):
-            analyzed = _analyze_var_declarator(child, raw)
-            if analyzed is None:
-                continue
-            var_name = analyzed[0]
-            if var_name in found:
-                continue
+    for decl_node, child, analyzed, raw in _iter_file_scope_vars(text):
+        var_name = analyzed[0]
+        if var_name not in found:
             found[var_name] = _decl_type_and_count(decl_node, child, analyzed, raw)
     return found
 
@@ -1788,11 +1760,8 @@ def _decl_info(text: str, name: str) -> tuple[str, int | None] | None:
     """(type, array size or None) of *name*'s existing declaration, or None."""
     if name not in text:
         return None
-    for decl_node, raw in _iter_file_scope_decls(text):
-        for child in decl_node.children_by_field_name("declarator"):
-            analyzed = _analyze_var_declarator(child, raw)
-            if analyzed is None or analyzed[0] != name:
-                continue
+    for decl_node, child, analyzed, raw in _iter_file_scope_vars(text):
+        if analyzed[0] == name:
             return _decl_type_and_count(decl_node, child, analyzed, raw)
     return None
 
@@ -2055,14 +2024,9 @@ def _find_dlead_pad(text: str) -> tuple[int, int, str, int, str] | None:
     """
     if "_dlead_" not in text:
         return None
-    for decl_node, raw in _iter_file_scope_decls(text):
-        declarators = decl_node.children_by_field_name("declarator")
-        if len(declarators) != 1:
-            continue
-        analyzed = _analyze_var_declarator(declarators[0], raw)
-        if analyzed is None:
-            continue
-        pad_name, is_ptr_to_arr, own_brackets, _ptr_prefix = analyzed
+    for decl_node, _child, (pad_name, is_ptr_to_arr, own_brackets, _), raw in _iter_file_scope_vars(
+        text, single=True
+    ):
         if not pad_name.startswith("_dlead_") or is_ptr_to_arr or not own_brackets:
             continue
         count = _declared_element_count(own_brackets)

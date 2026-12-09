@@ -180,6 +180,20 @@ _BOOTSTRAP_WIRE_BUDGET_BYTES = 1024
 _PAGING_DIGIT_LIMIT = 64
 _ACTIVE_CONNECTIONS = 0
 
+
+def _static_asset_blobs() -> dict[
+    int, tuple[Callable[[], bytes], Callable[[], bytes], Callable[[], bytes], bytes]
+]:
+    """Map static asset identity to its precompressed accessors and raw bytes."""
+    return {
+        id(INDEX_HTML): (index_html_zstd, index_html_br, index_html_gzip, INDEX_HTML_BYTES),
+        id(APP_JS_WIRE): (app_js_zstd, app_js_br, app_js_gzip, APP_JS_BYTES),
+        id(VIEWS_JS_WIRE): (views_js_zstd, views_js_br, views_js_gzip, VIEWS_JS_BYTES),
+        id(FAVICON_SVG): (favicon_zstd, favicon_br, favicon_gzip, FAVICON_SVG_BYTES),
+        id(SOCIAL_SVG): (social_zstd, social_br, social_gzip, SOCIAL_SVG_BYTES),
+    }
+
+
 #: Correlation id per request, carried by the access line, 5xx line, and escaped
 #: traceback so a failure pivots to its request despite interleaving threads.
 #: Atomic because ``itertools.count``'s ``next`` is a plain read-modify-write
@@ -1919,45 +1933,14 @@ class _Handler(BaseHTTPRequestHandler):
             # Shell and static clients are immutable per process: serve the
             # lazily cached zstd/br/gzip blobs.
             accept = self.headers.get("Accept-Encoding", "")
-            if body is INDEX_HTML:
+            if (static_spec := _static_asset_blobs().get(id(body))) is not None:
+                zstd_blob, br_blob, gzip_blob, raw_bytes = static_spec
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=index_html_zstd,
-                    br_blob=index_html_br,
-                    gzip_blob=index_html_gzip,
-                    raw=INDEX_HTML_BYTES,
-                )
-            elif body is APP_JS_WIRE:
-                body_bytes, encoding = _precompressed_static(
-                    accept,
-                    zstd_blob=app_js_zstd,
-                    br_blob=app_js_br,
-                    gzip_blob=app_js_gzip,
-                    raw=APP_JS_BYTES,
-                )
-            elif body is VIEWS_JS_WIRE:
-                body_bytes, encoding = _precompressed_static(
-                    accept,
-                    zstd_blob=views_js_zstd,
-                    br_blob=views_js_br,
-                    gzip_blob=views_js_gzip,
-                    raw=VIEWS_JS_BYTES,
-                )
-            elif body is FAVICON_SVG:
-                body_bytes, encoding = _precompressed_static(
-                    accept,
-                    zstd_blob=favicon_zstd,
-                    br_blob=favicon_br,
-                    gzip_blob=favicon_gzip,
-                    raw=FAVICON_SVG_BYTES,
-                )
-            elif body is SOCIAL_SVG:
-                body_bytes, encoding = _precompressed_static(
-                    accept,
-                    zstd_blob=social_zstd,
-                    br_blob=social_br,
-                    gzip_blob=social_gzip,
-                    raw=SOCIAL_SVG_BYTES,
+                    zstd_blob=zstd_blob,
+                    br_blob=br_blob,
+                    gzip_blob=gzip_blob,
+                    raw=raw_bytes,
                 )
             else:
                 body_bytes, encoding = _maybe_compress(
@@ -2758,24 +2741,10 @@ def main(
     # zstd/br/gzip, ~22 ms lazy routes) so the first visitor does not pay
     # brotli (~40 ms) before paint, nor the first lazy tab (~15 ms br).
     # Favicon and share card too (immutable, fetched once).
-    for warm in (
-        index_html_zstd,
-        index_html_br,
-        index_html_gzip,
-        app_js_zstd,
-        app_js_br,
-        app_js_gzip,
-        views_js_zstd,
-        views_js_br,
-        views_js_gzip,
-        favicon_zstd,
-        favicon_br,
-        favicon_gzip,
-        social_zstd,
-        social_br,
-        social_gzip,
-    ):
-        warm()
+    for zstd_blob, br_blob, gzip_blob, _ in _static_asset_blobs().values():
+        zstd_blob()
+        br_blob()
+        gzip_blob()
     _Handler.dashboard = Dashboard(
         source,
         snapshots=snapshots is not None,

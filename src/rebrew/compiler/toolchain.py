@@ -293,26 +293,8 @@ def toolchain_from_toml(name: str, table: dict[str, Any], source: str) -> Toolch
     bits_raw = table.get("bits")
     try:
         flags_style = flags_style_from_str(table.get("flags_style"))
-    except ValueError as exc:
-        raise RegistryError(
-            f"bad toolchain {name!r} in {source}: {exc}",
-            group="rebrew.toolchains",
-            name=name,
-            origin=source,
-        ) from None
-    raw_arg_style = table.get("arg_style")
-    arg_style = None
-    if raw_arg_style is not None:
-        try:
-            arg_style = arg_style_from_str(raw_arg_style)
-        except ValueError as exc:
-            raise RegistryError(
-                f"bad toolchain {name!r} in {source}: {exc}",
-                group="rebrew.toolchains",
-                name=name,
-                origin=source,
-            ) from None
-    try:
+        raw_arg_style = table.get("arg_style")
+        arg_style = arg_style_from_str(raw_arg_style) if raw_arg_style is not None else None
         runtime = toolchain_runtime_from_str(table.get("runtime"))
     except ValueError as exc:
         raise RegistryError(

@@ -1011,23 +1011,19 @@ def set_data(
     target: str | None = TargetOption,
 ) -> None:
     """Atomically set one or more non-verdict metadata fields."""
-    if (
-        sum(
-            bool(value)
-            for value in [
-                set_storage_kind,
-                set_backing,
-                set_link_symbol,
-                set_type,
-                set_name,
-                set_size,
-                set_section,
-                set_file,
-                set_kind,
-                set_note,
-            ]
+    if not any(
+        (
+            set_storage_kind,
+            set_backing,
+            set_link_symbol,
+            set_type,
+            set_name,
+            set_size,
+            set_section,
+            set_file,
+            set_kind,
+            set_note,
         )
-        == 0
     ):
         error_exit("Choose at least one data field to set", json_mode=json_output, kind="usage")
     execute_data(
