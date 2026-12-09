@@ -253,6 +253,30 @@ def _msvc_win32_specs(
     }
 
 
+def _posix(
+    name: str,
+    image: str,
+    description: str,
+    *,
+    binary: str = "cc",
+    runtime: Any = "native",
+    bits: int = 32,
+    **extra: Any,
+) -> ToolchainSpec:
+    return ToolchainSpec(
+        name=name,
+        image=image,
+        binary=binary,
+        image_entrypoint=f"/usr/local/bin/{binary}",
+        runtime=runtime,
+        flags_style="posix",
+        obj_ext=".o",
+        bits=bits,
+        description=description,
+        **extra,
+    )
+
+
 #: Packaged toolchain registry, the base discovered toolchains merge onto.
 #: Public :data:`TOOLCHAINS` adds entry-point providers and the project TOML
 #: overlay; keep packaged specs distinct from user components.
@@ -277,27 +301,14 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=32,
     ),
-    "cc65-2.19-c64": ToolchainSpec(
-        name="cc65-2.19-c64",
-        image="rebrew/cc65:2.19-c64",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
+    "cc65-2.19-c64": _posix(
+        "cc65-2.19-c64",
+        "rebrew/cc65:2.19-c64",
+        "cc65-2.19-c64; compile-only, matching unsupported",
         bits=8,
-        description="cc65-2.19-c64; compile-only, matching unsupported",
     ),
-    "devkita64-16.1.0-1": ToolchainSpec(
-        name="devkita64-16.1.0-1",
-        image="rebrew/devkita64:16.1.0-1-elf",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=64,
-        description="devkitA64 GCC 16.1.0-1",
+    "devkita64-16.1.0-1": _posix(
+        "devkita64-16.1.0-1", "rebrew/devkita64:16.1.0-1-elf", "devkitA64 GCC 16.1.0-1", bits=64
     ),
     **_specs(
         (
@@ -311,27 +322,17 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=32,
     ),
-    "gbdk-4.5.0-sm83": ToolchainSpec(
-        name="gbdk-4.5.0-sm83",
-        image="rebrew/gbdk:4.5.0-sm83-gb",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
+    "gbdk-4.5.0-sm83": _posix(
+        "gbdk-4.5.0-sm83",
+        "rebrew/gbdk:4.5.0-sm83-gb",
+        "gbdk-4.5.0-sm83; compile-only, matching unsupported",
         bits=8,
-        description="gbdk-4.5.0-sm83; compile-only, matching unsupported",
     ),
-    "ia16-gcc-6.3.0-20260612": ToolchainSpec(
-        name="ia16-gcc-6.3.0-20260612",
-        image="rebrew/ia16:6.3.0-20260612-msdos",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
+    "ia16-gcc-6.3.0-20260612": _posix(
+        "ia16-gcc-6.3.0-20260612",
+        "rebrew/ia16:6.3.0-20260612-msdos",
+        "IA-16 GCC 6.3.0 (20260612)",
         bits=16,
-        description="IA-16 GCC 6.3.0 (20260612)",
     ),
     **_specs(
         (
@@ -353,16 +354,8 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=8,
     ),
-    "mintelf-gcc-15.2.0": ToolchainSpec(
-        name="mintelf-gcc-15.2.0",
-        image="rebrew/mintelf:15.2.0-atari",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="MiNT ELF GCC 15.2.0",
+    "mintelf-gcc-15.2.0": _posix(
+        "mintelf-gcc-15.2.0", "rebrew/mintelf:15.2.0-atari", "MiNT ELF GCC 15.2.0"
     ),
     **_specs(
         (
@@ -379,16 +372,10 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         bits=16,
         arg_style="dos",
     ),
-    "retro68-16.0.0-0cbd3cb-m68k": ToolchainSpec(
-        name="retro68-16.0.0-0cbd3cb-m68k",
-        image="rebrew/retro68:16.0.0-0cbd3cb-m68k-macos",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="Retro68 m68k GCC 16.0.0",
+    "retro68-16.0.0-0cbd3cb-m68k": _posix(
+        "retro68-16.0.0-0cbd3cb-m68k",
+        "rebrew/retro68:16.0.0-0cbd3cb-m68k-macos",
+        "Retro68 m68k GCC 16.0.0",
     ),
     **_specs(
         (
@@ -444,76 +431,38 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         description="Open Watcom 2.0 (win32, native) 2026-10-01",
         arg_style="watcom",
     ),
-    "z88dk-2.4-sccz80": ToolchainSpec(
-        name="z88dk-2.4-sccz80",
-        image="rebrew/z88dk:2.4-sccz80-z80",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
+    "z88dk-2.4-sccz80": _posix(
+        "z88dk-2.4-sccz80",
+        "rebrew/z88dk:2.4-sccz80-z80",
+        "z88dk-2.4-sccz80; compile-only, matching unsupported",
         bits=8,
-        description="z88dk-2.4-sccz80; compile-only, matching unsupported",
     ),
-    "agbcc": ToolchainSpec(
-        name="agbcc",
-        image="rebrew/agbcc:gba",
-        binary="agbcc",
-        image_entrypoint="/usr/local/bin/agbcc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="agbcc (GBA)",
-        arg_style="pipeline",
+    "agbcc": _posix(
+        "agbcc", "rebrew/agbcc:gba", "agbcc (GBA)", binary="agbcc", arg_style="pipeline"
     ),
-    "agbcc-arm-gba": ToolchainSpec(
-        name="agbcc-arm-gba",
-        image="rebrew/agbcc:arm-gba",
+    "agbcc-arm-gba": _posix(
+        "agbcc-arm-gba",
+        "rebrew/agbcc:arm-gba",
+        "agbcc (ARM mode, GBA)",
         binary="agbcc_arm",
-        image_entrypoint="/usr/local/bin/agbcc_arm",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="agbcc (ARM mode, GBA)",
         arg_style="pipeline",
     ),
-    "agbcc-fe8j": ToolchainSpec(
-        name="agbcc-fe8j",
-        image="rebrew/agbcc:fe8j-gba",
+    "agbcc-fe8j": _posix(
+        "agbcc-fe8j",
+        "rebrew/agbcc:fe8j-gba",
+        "agbcc FE8J (GBA)",
         binary="agbcc",
-        image_entrypoint="/usr/local/bin/agbcc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="agbcc FE8J (GBA)",
         arg_style="pipeline",
     ),
-    "agbcc-old-gba": ToolchainSpec(
-        name="agbcc-old-gba",
-        image="rebrew/agbcc:old-gba",
+    "agbcc-old-gba": _posix(
+        "agbcc-old-gba",
+        "rebrew/agbcc:old-gba",
+        "agbcc (old front end, GBA)",
         binary="old_agbcc",
-        image_entrypoint="/usr/local/bin/old_agbcc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="agbcc (old front end, GBA)",
         arg_style="pipeline",
     ),
-    "agbccpp": ToolchainSpec(
-        name="agbccpp",
-        image="rebrew/agbccpp:gba",
-        binary="agbccpp",
-        image_entrypoint="/usr/local/bin/agbccpp",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="agbccpp (GBA)",
-        arg_style="pipeline",
+    "agbccpp": _posix(
+        "agbccpp", "rebrew/agbccpp:gba", "agbccpp (GBA)", binary="agbccpp", arg_style="pipeline"
     ),
     **_specs(
         (
@@ -539,16 +488,10 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=32,
     ),
-    "bootlin-m68k-glibc-2026.08-1": ToolchainSpec(
-        name="bootlin-m68k-glibc-2026.08-1",
-        image="rebrew/bootlin:m68k-glibc-2026.08-1-linux",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="bootlin-m68k-glibc-2026.08-1",
+    "bootlin-m68k-glibc-2026.08-1": _posix(
+        "bootlin-m68k-glibc-2026.08-1",
+        "rebrew/bootlin:m68k-glibc-2026.08-1-linux",
+        "bootlin-m68k-glibc-2026.08-1",
     ),
     "borland-1.0": ToolchainSpec(
         name="borland-1.0",
@@ -664,17 +607,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         bits=64,  # AArch64 ELF64 objects (Switch)
         description="Clang 9.0.0 (Switch)",
     ),
-    "djgpp-12.2.0": ToolchainSpec(
-        name="djgpp-12.2.0",
-        image="rebrew/djgpp:12.2.0-msdos",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="djgpp-12.2.0",
-    ),
+    "djgpp-12.2.0": _posix("djgpp-12.2.0", "rebrew/djgpp:12.2.0-msdos", "djgpp-12.2.0"),
     "ee-gcc-2.9-990721": ToolchainSpec(
         name="ee-gcc-2.9-990721",
         image="rebrew/ee-gcc:2.9-990721-ps2",
@@ -735,27 +668,15 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=32,
     ),
-    "ee-gcc-2.96": ToolchainSpec(
-        name="ee-gcc-2.96",
-        image="rebrew/ee-gcc:2.96-ps2",
-        binary="ee-gcc",
-        image_entrypoint="/usr/local/bin/ee-gcc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="EE-GCC 2.96 (PS2)",
+    "ee-gcc-2.96": _posix(
+        "ee-gcc-2.96", "rebrew/ee-gcc:2.96-ps2", "EE-GCC 2.96 (PS2)", binary="ee-gcc"
     ),
-    "ee-gcc-3.2-030210-beta2": ToolchainSpec(
-        name="ee-gcc-3.2-030210-beta2",
-        image="rebrew/ee-gcc:3.2-030210-beta2-ps2",
+    "ee-gcc-3.2-030210-beta2": _posix(
+        "ee-gcc-3.2-030210-beta2",
+        "rebrew/ee-gcc:3.2-030210-beta2-ps2",
+        "EE-GCC 3.2-030210-beta2 (PS2)",
         binary="ee-gcc",
-        image_entrypoint="/usr/local/bin/ee-gcc",
         runtime="wine",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="EE-GCC 3.2-030210-beta2 (PS2)",
     ),
     **_specs(
         (
@@ -815,17 +736,8 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         bits=32,
         arg_style="pipeline",
     ),
-    "gcc-2.7.2-snew": ToolchainSpec(
-        name="gcc-2.7.2-snew",
-        image="rebrew/gcc:2.7.2-snew-n64",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="GCC 2.7.2 SNEW (N64)",
-        arg_style="pipeline",
+    "gcc-2.7.2-snew": _posix(
+        "gcc-2.7.2-snew", "rebrew/gcc:2.7.2-snew-n64", "GCC 2.7.2 SNEW (N64)", arg_style="pipeline"
     ),
     **_specs(
         (
@@ -874,28 +786,17 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=32,
     ),
-    "gcc-3.1-1041": ToolchainSpec(
-        name="gcc-3.1-1041",
-        image="rebrew/gcc:3.1-1041-macos",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="Apple GCC 3.1, build 1041 (macOS)",
+    "gcc-3.1-1041": _posix(
+        "gcc-3.1-1041",
+        "rebrew/gcc:3.1-1041-macos",
+        "Apple GCC 3.1, build 1041 (macOS)",
         arg_style="pipeline",
     ),
-    "gcc-3.2-rh8": ToolchainSpec(
-        name="gcc-3.2-rh8",
-        image="rebrew/gcc:3.2-rh8-linux-i386",
+    "gcc-3.2-rh8": _posix(
+        "gcc-3.2-rh8",
+        "rebrew/gcc:3.2-rh8-linux-i386",
+        "GCC 3.2 (Red Hat 8, i386 Linux)",
         binary="gcc",
-        image_entrypoint="/usr/local/bin/gcc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="GCC 3.2 (Red Hat 8, i386 Linux)",
     ),
     **_specs(
         (
@@ -928,27 +829,19 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=32,
     ),
-    "ghs-5.3.22": ToolchainSpec(
-        name="ghs-5.3.22",
-        image="rebrew/ghs:5.3.22-wiiu",
+    "ghs-5.3.22": _posix(
+        "ghs-5.3.22",
+        "rebrew/ghs:5.3.22-wiiu",
+        "Green Hills 5.3.22 (Wii U)",
         binary="cxppc",
-        image_entrypoint="/usr/local/bin/cxppc",
         runtime="wine",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="Green Hills 5.3.22 (Wii U)",
     ),
-    "icc-5.0.1-010525z": ToolchainSpec(
-        name="icc-5.0.1-010525z",
-        image="rebrew/icc:5.0.1-010525z-win32",
+    "icc-5.0.1-010525z": _posix(
+        "icc-5.0.1-010525z",
+        "rebrew/icc:5.0.1-010525z-win32",
+        "Intel C++ 5.0.1 (win32)",
         binary="icl",
-        image_entrypoint="/usr/local/bin/icl",
         runtime="wibo",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="Intel C++ 5.0.1 (win32)",
     ),
     **_specs(
         (
@@ -975,27 +868,15 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=32,
     ),
-    "iop-gcc-2.8.1": ToolchainSpec(
-        name="iop-gcc-2.8.1",
-        image="rebrew/iop-gcc:2.8.1-ps2",
-        binary="iop-gcc",
-        image_entrypoint="/usr/local/bin/iop-gcc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="IOP-GCC 2.8.1 (PS2)",
+    "iop-gcc-2.8.1": _posix(
+        "iop-gcc-2.8.1", "rebrew/iop-gcc:2.8.1-ps2", "IOP-GCC 2.8.1 (PS2)", binary="iop-gcc"
     ),
-    "iop-gcc-2.95.2-102": ToolchainSpec(
-        name="iop-gcc-2.95.2-102",
-        image="rebrew/iop-gcc:2.95.2-102-ps2",
+    "iop-gcc-2.95.2-102": _posix(
+        "iop-gcc-2.95.2-102",
+        "rebrew/iop-gcc:2.95.2-102-ps2",
+        "IOP-GCC 2.95.2-102 (PS2)",
         binary="iop-gcc",
-        image_entrypoint="/usr/local/bin/iop-gcc",
         runtime="wine",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="IOP-GCC 2.95.2-102 (PS2)",
     ),
     **_specs(
         (
@@ -1197,38 +1078,26 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=32,
     ),
-    "mwcps2-2.4-001213": ToolchainSpec(
-        name="mwcps2-2.4-001213",
-        image="rebrew/mwcps2:2.4-001213-ps2",
+    "mwcps2-2.4-001213": _posix(
+        "mwcps2-2.4-001213",
+        "rebrew/mwcps2:2.4-001213-ps2",
+        "MWCPS2 2.4-001213 (PS2)",
         binary="mwccps2",
-        image_entrypoint="/usr/local/bin/mwccps2",
         runtime="wibo",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="MWCPS2 2.4-001213 (PS2)",
     ),
-    "mwcps2-3.0-011126": ToolchainSpec(
-        name="mwcps2-3.0-011126",
-        image="rebrew/mwcps2:3.0-011126-ps2",
+    "mwcps2-3.0-011126": _posix(
+        "mwcps2-3.0-011126",
+        "rebrew/mwcps2:3.0-011126-ps2",
+        "MWCPS2 3.0-011126 (PS2)",
         binary="mwcps2",
-        image_entrypoint="/usr/local/bin/mwcps2",
         runtime="wibo",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="MWCPS2 3.0-011126 (PS2)",
     ),
-    "mwcps2-3.0.1-020123": ToolchainSpec(
-        name="mwcps2-3.0.1-020123",
-        image="rebrew/mwcps2:3.0.1-020123-ps2",
+    "mwcps2-3.0.1-020123": _posix(
+        "mwcps2-3.0.1-020123",
+        "rebrew/mwcps2:3.0.1-020123-ps2",
+        "MWCPS2 3.0.1-020123 (PS2)",
         binary="mwccps2",
-        image_entrypoint="/usr/local/bin/mwccps2",
         runtime="wibo",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="MWCPS2 3.0.1-020123 (PS2)",
     ),
     **_specs(
         (
@@ -1305,16 +1174,12 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=32,
     ),
-    "mwcps2-3.0.3": ToolchainSpec(
-        name="mwcps2-3.0.3",
-        image="rebrew/mwcps2:3.0.3-ps2",
+    "mwcps2-3.0.3": _posix(
+        "mwcps2-3.0.3",
+        "rebrew/mwcps2:3.0.3-ps2",
+        "MWCPS2 3.0.3 (PS2)",
         binary="mwccps2",
-        image_entrypoint="/usr/local/bin/mwccps2",
         runtime="wine",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="MWCPS2 3.0.3 (PS2)",
     ),
     **_specs(
         (
@@ -1391,16 +1256,12 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=32,
     ),
-    "pspsnc-1.2.7503.0": ToolchainSpec(
-        name="pspsnc-1.2.7503.0",
-        image="rebrew/pspsnc:1.2.7503.0-psp",
+    "pspsnc-1.2.7503.0": _posix(
+        "pspsnc-1.2.7503.0",
+        "rebrew/pspsnc:1.2.7503.0-psp",
+        "PSPSNC 1.2.7503.0 (PSP)",
         binary="pspsnc",
-        image_entrypoint="/usr/local/bin/pspsnc",
         runtime="wine",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="PSPSNC 1.2.7503.0 (PSP)",
     ),
     **_specs(
         (
@@ -1432,51 +1293,21 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         bits=32,
         arg_style="pipeline",
     ),
-    "psyq-4.5": ToolchainSpec(
-        name="psyq-4.5",
-        image="rebrew/psyq:4.5-ps1",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="PSY-Q 4.5 (PS1)",
+    "psyq-4.5": _posix("psyq-4.5", "rebrew/psyq:4.5-ps1", "PSY-Q 4.5 (PS1)"),
+    "psyq-4.6": _posix(
+        "psyq-4.6", "rebrew/psyq:4.6-ps1", "PSY-Q 4.6 (PS1)", runtime="wine", arg_style="pipeline"
     ),
-    "psyq-4.6": ToolchainSpec(
-        name="psyq-4.6",
-        image="rebrew/psyq:4.6-ps1",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="wine",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="PSY-Q 4.6 (PS1)",
-        arg_style="pipeline",
-    ),
-    "saturn-cygnus-2.7-96Q3": ToolchainSpec(
-        name="saturn-cygnus-2.7-96Q3",
-        image="rebrew/saturn:cygnus-2.7-96Q3-saturn",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
+    "saturn-cygnus-2.7-96Q3": _posix(
+        "saturn-cygnus-2.7-96Q3",
+        "rebrew/saturn:cygnus-2.7-96Q3-saturn",
+        "Saturn Cygnus 2.7-96Q3 (dosemu2)",
         runtime="dosemu2",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="Saturn Cygnus 2.7-96Q3 (dosemu2)",
         arg_style="pipeline",
     ),
-    "saturn-cygnus-2.7-96Q3-native64": ToolchainSpec(
-        name="saturn-cygnus-2.7-96Q3-native64",
-        image="rebrew/saturn:cygnus-2.7-96Q3-native64-saturn",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="Saturn Cygnus 2.7-96Q3 (native64)",
+    "saturn-cygnus-2.7-96Q3-native64": _posix(
+        "saturn-cygnus-2.7-96Q3-native64",
+        "rebrew/saturn:cygnus-2.7-96Q3-native64-saturn",
+        "Saturn Cygnus 2.7-96Q3 (native64)",
         arg_style="pipeline",
     ),
     **_specs(
@@ -1765,61 +1596,38 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         bits=32,
         arg_style="pipeline",
     ),
-    "gcc-16.2.0": ToolchainSpec(
-        name="gcc-16.2.0",
-        image="rebrew/gcc:16.2.0-linux-x64",
+    "gcc-16.2.0": _posix(
+        "gcc-16.2.0",
+        "rebrew/gcc:16.2.0-linux-x64",
+        "GCC 16.2.0 (ELF/x86_64, C only, built from source) toolchain image",
         binary="gcc",
-        image_entrypoint="/usr/local/bin/gcc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
         bits=64,
-        description="GCC 16.2.0 (ELF/x86_64, C only, built from source) toolchain image",
     ),
-    "clang-23.1.4": ToolchainSpec(
-        name="clang-23.1.4",
-        image="rebrew/clang:23.1.4-linux-x64",
+    "clang-23.1.4": _posix(
+        "clang-23.1.4",
+        "rebrew/clang:23.1.4-linux-x64",
+        "Clang 23.1.4 (ELF/x86_64, native, LLVM release build) toolchain image",
         binary="clang",
-        image_entrypoint="/usr/local/bin/clang",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
         bits=64,
-        description="Clang 23.1.4 (ELF/x86_64, native, LLVM release build) toolchain image",
     ),
-    "mwcc-4.1-51213p1": ToolchainSpec(
-        name="mwcc-4.1-51213p1",
-        image="rebrew/mwcc:4.1-51213p1-gc",
+    "mwcc-4.1-51213p1": _posix(
+        "mwcc-4.1-51213p1",
+        "rebrew/mwcc:4.1-51213p1-gc",
+        "MWCC 4.1-51213p1 (CodeWarrior GameCube, PE/x86_32) toolchain image",
         binary="mwcceppc",
-        image_entrypoint="/usr/local/bin/mwcceppc",
         runtime="wine",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="MWCC 4.1-51213p1 (CodeWarrior GameCube, PE/x86_32) toolchain image",
     ),
-    "saturn-cygnus-2.7-96Q3-native": ToolchainSpec(
-        name="saturn-cygnus-2.7-96Q3-native",
-        image="rebrew/saturn:cygnus-2.7-96Q3-native-saturn",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
-        runtime="native",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="Cygnus 2.7-96Q3 (SH-2, Sega Saturn, native Linux i386 reproduction) toolchain image",
+    "saturn-cygnus-2.7-96Q3-native": _posix(
+        "saturn-cygnus-2.7-96Q3-native",
+        "rebrew/saturn:cygnus-2.7-96Q3-native-saturn",
+        "Cygnus 2.7-96Q3 (SH-2, Sega Saturn, native Linux i386 reproduction) toolchain image",
         arg_style="pipeline",
     ),
-    "shc-5.0r32-sh2": ToolchainSpec(
-        name="shc-5.0r32-sh2",
-        image="rebrew/shc:5.0r32-saturn",
-        binary="cc",
-        image_entrypoint="/usr/local/bin/cc",
+    "shc-5.0r32-sh2": _posix(
+        "shc-5.0r32-sh2",
+        "rebrew/shc:5.0r32-saturn",
+        "SHC 5.0r32 (SH-2, Sega Saturn, PE compiler and ROF-to-ELF pipeline) toolchain image",
         runtime="wibo",
-        flags_style="posix",
-        obj_ext=".o",
-        bits=32,
-        description="SHC 5.0r32 (SH-2, Sega Saturn, PE compiler and ROF-to-ELF pipeline) toolchain image",
         arg_style="pipeline",
     ),
     "msvc-4.0": ToolchainSpec(
@@ -1830,9 +1638,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         flags_style="msvc",
         obj_ext=".obj",
         tool_root="/opt/msvc4.0/BIN",
-        host_path=vendored_path("msvc/4.0-win32")
-        if vendored_path("msvc/4.0-win32").exists()
-        else None,
+        host_path=_vendored("msvc/4.0-win32"),
         description="MSVC 4.0 (32-bit PE, C89) — docker image (wine inside)",
     ),
     "msvc-4.2": ToolchainSpec(
@@ -1843,9 +1649,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         flags_style="msvc",
         obj_ext=".obj",
         tool_root="/opt/msvc4.2/bin",
-        host_path=vendored_path("msvc/4.2-win32")
-        if vendored_path("msvc/4.2-win32").exists()
-        else None,
+        host_path=_vendored("msvc/4.2-win32"),
         description="MSVC 4.2 (32-bit PE, C89) — docker image (wine inside)",
     ),
     "msvc-5.0": ToolchainSpec(
@@ -1856,9 +1660,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         flags_style="msvc",
         obj_ext=".obj",
         tool_root="/opt/msvc5.0/bin",
-        host_path=vendored_path("msvc/5.0-win32")
-        if vendored_path("msvc/5.0-win32").exists()
-        else None,
+        host_path=_vendored("msvc/5.0-win32"),
         description="MSVC 5.0 (32-bit PE, C89) — docker image (wine inside)",
     ),
     "msvc-6.0": ToolchainSpec(
@@ -1869,9 +1671,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         flags_style="msvc",
         obj_ext=".obj",
         tool_root="/opt/msvc6.0/VC98/Bin",
-        host_path=vendored_path("msvc/6.0-win32")
-        if vendored_path("msvc/6.0-win32").exists()
-        else None,
+        host_path=_vendored("msvc/6.0-win32"),
         description="MSVC 6.0 (32-bit PE, C89) — docker image (wine inside)",
     ),
     "delphi-1.0": ToolchainSpec(
@@ -1882,9 +1682,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         bits=16,  # 16-bit target (arch-alignment check)
         flags_style="msvc",
         obj_ext=".exe",  # DCC emits a linked NE, not an object
-        host_path=vendored_path("delphi/1.0-win16")
-        if vendored_path("delphi/1.0-win16").exists()
-        else None,
+        host_path=_vendored("delphi/1.0-win16"),
         description="Borland Delphi 1.0 (16-bit NE) — DOSBox",
     ),
     "mingw-16.2.0": ToolchainSpec(
@@ -1967,9 +1765,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         flags_style="posix",
         arg_style="watcom",
         obj_ext=".o",  # wcc386 emits OMF (8086 relocatable) — see OMF note
-        host_path=vendored_path("watcom/2.0-win32")
-        if vendored_path("watcom/2.0-win32").exists()
-        else None,
+        host_path=_vendored("watcom/2.0-win32"),
         host_bin="binl",
         description="Open Watcom 2.0 (x86 32-bit) — docker image (native Linux wcc386)",
     ),
@@ -1982,9 +1778,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         flags_style="msvc",
         arg_style="dos",
         obj_ext=".obj",  # 16-bit OMF — see docs/OMF_NOTES.md
-        host_path=vendored_path("msvc/1.52-win16")
-        if vendored_path("msvc/1.52-win16").exists()
-        else None,
+        host_path=_vendored("msvc/1.52-win16"),
         description="MSVC 1.52 (16-bit, Windows 3.x, DOSBox)",
     ),
     **_msvc_win32_specs(
@@ -2167,9 +1961,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         flags_style="msvc",
         obj_ext=".obj",
         tool_root="/opt/msvc9.0-sp1/VC/bin",
-        host_path=vendored_path("msvc/9.0-sp1-win32")
-        if vendored_path("msvc/9.0-sp1-win32").exists()
-        else None,
+        host_path=_vendored("msvc/9.0-sp1-win32"),
         host_bin="bin",
         description="MSVC 9.0 SP1 (32-bit PE, C89, 15.00.30729) — docker image (wine inside)",
         # The manifest row's `withdrawn`, which tests/test_toolchain.py holds it to.
@@ -2217,9 +2009,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         flags_style="msvc",
         arg_style="dos",
         obj_ext=".obj",  # 16-bit OMF — parses via rebrew.formats.omf16
-        host_path=vendored_path("msvc/1.5-win16")
-        if vendored_path("msvc/1.5-win16").exists()
-        else None,
+        host_path=_vendored("msvc/1.5-win16"),
         host_bin="BIN",
         description="MSVC 1.5 (16-bit, Windows 3.x, DOSBox)",
     ),
@@ -2232,9 +2022,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         flags_style="msvc",
         arg_style="dos",
         obj_ext=".obj",  # 16-bit OMF — parses via rebrew.formats.omf16
-        host_path=vendored_path("msvc/1.0-win16")
-        if vendored_path("msvc/1.0-win16").exists()
-        else None,
+        host_path=_vendored("msvc/1.0-win16"),
         host_bin="BIN",
         description="MSVC 1.0 (16-bit, Windows 3.x, DOSBox)",
     ),
@@ -2247,9 +2035,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         flags_style="posix",
         arg_style="dos",
         obj_ext=".obj",  # Borland 16-bit OMF — parses via rebrew.formats.omf16
-        host_path=vendored_path("borland/2.0-win16")
-        if vendored_path("borland/2.0-win16").exists()
-        else None,
+        host_path=_vendored("borland/2.0-win16"),
         host_bin="BIN",
         description="Turbo C 2.0 (16-bit DOS, DOSBox)",
     ),
@@ -2262,9 +2048,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         flags_style="posix",
         arg_style="dos",
         obj_ext=".obj",  # Borland 16-bit OMF — parses via rebrew.formats.omf16
-        host_path=vendored_path("borland/3.1-win16")
-        if vendored_path("borland/3.1-win16").exists()
-        else None,
+        host_path=_vendored("borland/3.1-win16"),
         host_bin="BIN",
         description="Turbo C++ 3.1 (16-bit DOS, DOSBox)",
     ),
@@ -2277,9 +2061,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         arg_style="borland",
         obj_ext=".obj",
         tool_root="/opt/bcc55/Bin",
-        host_path=vendored_path("borland/5.5-win32")
-        if vendored_path("borland/5.5-win32").exists()
-        else None,
+        host_path=_vendored("borland/5.5-win32"),
         description="Borland C++ 5.5 (32-bit PE, C89) — docker image (wine inside) (free command-line tools)",
     ),
     "watcom-2.0-win16": ToolchainSpec(
