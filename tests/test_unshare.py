@@ -1499,6 +1499,37 @@ class TestSessionPoolReleaseRace:
             assert evicted not in pool._idle
             assert evicted not in pool._busy
 
+    def test_interrupt_while_stopping_a_refused_worker_propagates(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """close() lands while a worker is built; a Ctrl-C during the refused
+        worker's stop is not replaced by the shutdown error."""
+        import time
+
+        pool = unshare._SessionPool(1)
+        stops: list[str] = []
+        worker = unshare._SessionWorker.__new__(unshare._SessionWorker)
+        worker.key = object()  # type: ignore[assignment]
+
+        def _stop() -> None:
+            stops.append("stop")
+            raise KeyboardInterrupt
+
+        worker.stop = _stop  # type: ignore[method-assign]
+
+        def _construct(_key: object) -> unshare._SessionWorker:
+            with pool._changed:
+                pool._closed = True
+            return worker
+
+        monkeypatch.setattr(unshare, "_SessionWorker", _construct)
+        with pytest.raises(KeyboardInterrupt):
+            pool.acquire(object(), time.monotonic() + 5)  # type: ignore[arg-type]
+        assert stops == ["stop"]
+        with pool._changed:
+            assert worker not in pool._busy
+            assert pool._starting == 0
+
     def test_close_during_start_stops_the_started_worker(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -1328,7 +1328,8 @@ class _SessionPool:
                         self._busy.add(started)
                 self._changed.notify_all()
         if refused is not None:
-            with contextlib.suppress(BaseException):
+            # Exception, not BaseException: a Ctrl-C or exit during the stop propagates.
+            with contextlib.suppress(Exception):
                 refused.stop()
             raise UnshareError("warm sessions are shutting down")
         return started
