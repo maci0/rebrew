@@ -57,6 +57,7 @@
 - **Fixed:** `rebrew toolchain vendor` keeps its cross-process install lock under the user cache (`rebrew/vendor-locks/<family>/<version>-<arch>.lock`) instead of a `<version>-<arch>.vendor.lock` file beside the host tree in the recompile-toolchains checkout, which that repository does not ignore, so every vendored toolchain left an untracked file a `git add -A` picked up. Existing `*.vendor.lock` files there are no longer used and can be deleted. Pinned in `tests/test_toolchain.py::TestVendorRetryAfterPartialFailure::test_vendor_retries_after_empty_source`. (D-engines15-011)
 - **Fixed:** `CONTRIBUTING.md` says a missing `unshare` or a denied user namespace fails `make test` and `make coverage` through `ensure-unshare-build`, as the recipe does, instead of saying the probe warns. (D-engines15-017)
 - **Fixed:** the `gen-fixtures`, `gen-dispatch-schema`, `gen-skills` and `gen-flags` targets (and their `-check` forms) lose a `@set -eu;` recipe line of its own: without `.ONESHELL` it ran in a separate shell and bound none of the lines after it. (D-engines15-018)
+- **Fixed:** `make ensure-rust` no longer advises pointing `RUSTUP_HOME`/`CARGO_HOME` at an installed toolchain when rustup cannot reach its home: `make setup` syncs with both unset (`tools/ci_uv_sync.sh`), so that advice passed the probe and failed the sync. It now says to install the pin under the default `~/.rustup`, and `CONTRIBUTING.md` says the sync runs with both unset. (D-engines15-012)
 
 ## [6.142.0] - 2026-12-09
 

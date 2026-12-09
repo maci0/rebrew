@@ -565,7 +565,7 @@ ensure-rust:
 	if ! rustc_out=$$(rustc --version 2>&1); then \
 	  echo "ERROR: rustc on PATH does not run ('$$rustc_out'). 'make setup' needs a working Rust toolchain to build python-flirt from source."; \
 	  case "$$rustc_out" in *rustup*|*".rustup"*|*"RUSTUP_HOME"*|*"could not create home directory"*) \
-	    echo "rustup cannot reach its home directory; check RUSTUP_HOME/CARGO_HOME (and HOME writability), or point them at the installed toolchain (e.g. RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo) and re-run." ;; \
+	    echo "rustup cannot reach its home directory; check HOME writability. 'make setup' builds python-flirt with RUSTUP_HOME and CARGO_HOME unset, so install the pinned toolchain under the default ~/.rustup (rustup toolchain install $(RUST_VERSION)) or put a Rust without rustup on PATH." ;; \
 	  esac; \
 	  echo "Install Rust $(RUST_VERSION) + maturin $(MATURIN_VERSION), then re-run: e.g. rustup toolchain install $(RUST_VERSION) / pacman -S rust"; \
 	  exit 1; \

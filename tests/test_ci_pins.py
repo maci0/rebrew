@@ -3897,6 +3897,13 @@ class TestCiPins:
         assert "rustup --version" in recipe
         assert "RUSTUP_VERSION=$(RUSTUP_VERSION)" in recipe
         assert "rustup on PATH does not run" in recipe
+        # The sync drops RUSTUP_HOME/CARGO_HOME (tools/ci_uv_sync.sh), so
+        # advice to point them at a toolchain passes here and fails the sync.
+        assert "unset RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME" in (
+            ROOT / "tools" / "ci_uv_sync.sh"
+        ).read_text(encoding="utf-8")
+        assert "RUSTUP_HOME=" not in recipe and "CARGO_HOME=" not in recipe
+        assert "with RUSTUP_HOME and CARGO_HOME unset" in recipe
 
     def test_makefile_test_one_runs_without_nasm(self) -> None:
         """Single-file loop must not hard-fail on nasm; the nasm tests skip on their own."""
