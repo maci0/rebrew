@@ -30,7 +30,7 @@ _MAX_EXPORT_ENTRIES = 65536
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class _Section:
     name: str
     va: int
@@ -40,7 +40,7 @@ class _Section:
     characteristics: int
 
 
-@dataclass
+@dataclass(slots=True)
 class PeImport:
     """One PE import: the DLL plus a name, or an ordinal when unnamed."""
 

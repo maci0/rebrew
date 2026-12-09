@@ -21,7 +21,7 @@ yield an empty result, and unresolvable entries are shown as raw VAs.
 
 from __future__ import annotations
 
-import logging
+lazy import logging
 lazy from collections.abc import Callable
 lazy from typing import Any, Literal
 

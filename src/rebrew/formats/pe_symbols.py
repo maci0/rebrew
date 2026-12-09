@@ -99,7 +99,7 @@ _LABEL_SAFE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PeImport:
     """One imported slot.
 
@@ -114,7 +114,7 @@ class PeImport:
     va: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PeExport:
     """One exported symbol.
 
@@ -128,7 +128,7 @@ class PeExport:
     forwarder: str | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PeDirectories:
     """Everything the PE data directories of one image state.
 
@@ -147,7 +147,7 @@ class PeDirectories:
     notes: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PeSymbol:
     """One symbol named from a PE data directory.
 
@@ -167,7 +167,7 @@ class PeSymbol:
     detail: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PeSymbolTable:
     """The symbols one image yields plus the notes explaining what was skipped."""
 

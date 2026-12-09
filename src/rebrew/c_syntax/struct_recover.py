@@ -405,14 +405,14 @@ def _type_name_from_var(var: str) -> str:
     return var[m.end() :] if m else var
 
 
-@dataclass
+@dataclass(slots=True)
 class StructEvidence:
     """Offset → (width, count) evidence for one named base type."""
 
     offsets: dict[int, dict[int, int]] = field(default_factory=dict)  # off → {width: count}
 
 
-@dataclass
+@dataclass(slots=True)
 class ParseResult:
     """Evidence parsed from one decompilation.
 

@@ -156,7 +156,7 @@ def main(
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class _SpliceFn:
     symbol: str
     va: int

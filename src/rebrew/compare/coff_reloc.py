@@ -11,11 +11,11 @@ import threading
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, TypeGuard, cast
 lazy import hashlib
 lazy import os
 lazy import struct
 lazy from pathlib import Path
+lazy from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
 from rebrew.errors import RebrewError
 lazy from rebrew.source.discovery import iter_sources
@@ -159,7 +159,7 @@ def _rel32_pc_bias(reloc_table: str) -> int:
     return 0 if reloc_table == "elf-i386" else 4
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CoffRelocRecord:
     """One relocation entry with its format's type preserved."""
 

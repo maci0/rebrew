@@ -6,7 +6,7 @@ paired across two targets).
 
 from __future__ import annotations
 
-from typing import Any
+lazy from typing import Any
 
 
 def rewrite_casts(

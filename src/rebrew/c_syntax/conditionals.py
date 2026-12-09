@@ -15,7 +15,7 @@ _BRACE = re.compile(rb"[{}]")
 _MASK = bytes(byte if byte in (10, 13) else 32 for byte in range(256))
 
 
-@dataclass
+@dataclass(slots=True)
 class _Frame:
     start: int
     depth: int
@@ -27,7 +27,7 @@ class _Frame:
     consistent: bool = True
 
 
-@dataclass
+@dataclass(slots=True)
 class ConditionalFragment:
     """A conditional region whose branches end at the same brace depth.
 

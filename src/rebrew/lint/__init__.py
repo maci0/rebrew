@@ -6,13 +6,15 @@ native function boundaries (W028), redundant compiler flags (W029), data extents
 and ownership. Fixes update dedicated metadata through its locked writers.
 """
 
-from collections import Counter
-from pathlib import Path
+from __future__ import annotations
+
 lazy import bisect
 lazy import contextlib
 lazy import logging
 lazy import threading
 lazy import unicodedata
+lazy from collections import Counter
+lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
@@ -28,34 +30,25 @@ from rebrew.cli import (
     json_print,
     option_default,
 )
-from rebrew.lint.metadata_rules import (
-    LintResult as LintResult,
+lazy from rebrew.config import ProjectConfig, load_config
+lazy from rebrew.lint.cflags import (
+    RedundantFunctionCflags,
+    RedundantPreset,
+    drop_redundant_presets,
 )
-from rebrew.lint.metadata_rules import (
-    MissingSection as MissingSection,
-)
-from rebrew.lint.metadata_rules import (
-    check_E001_kind as check_E001_kind,
-)
-from rebrew.lint.metadata_rules import (
-    check_E002_va as check_E002_va,
-)
-from rebrew.lint.metadata_rules import (
-    check_E013_duplicate_va as check_E013_duplicate_va,
-)
-from rebrew.lint.metadata_rules import (
+lazy from rebrew.lint.cflags import check_redundant_cflags as check_redundant_cflags
+lazy from rebrew.lint.metadata_rules import LintResult as LintResult
+lazy from rebrew.lint.metadata_rules import MissingSection as MissingSection
+lazy from rebrew.lint.metadata_rules import check_E001_kind as check_E001_kind
+lazy from rebrew.lint.metadata_rules import check_E002_va as check_E002_va
+lazy from rebrew.lint.metadata_rules import check_E013_duplicate_va as check_E013_duplicate_va
+lazy from rebrew.lint.metadata_rules import (
     check_E015_kind_consistency as check_E015_kind_consistency,
 )
-from rebrew.lint.metadata_rules import (
-    check_W005_blocker as check_W005_blocker,
-)
-from rebrew.lint.metadata_rules import (
-    check_W015_va_case as check_W015_va_case,
-)
-from rebrew.lint.metadata_rules import (
-    check_W018_cflags as check_W018_cflags,
-)
-from rebrew.lint.metadata_rules import (
+lazy from rebrew.lint.metadata_rules import check_W005_blocker as check_W005_blocker
+lazy from rebrew.lint.metadata_rules import check_W015_va_case as check_W015_va_case
+lazy from rebrew.lint.metadata_rules import check_W018_cflags as check_W018_cflags
+lazy from rebrew.lint.metadata_rules import (
     check_W031_metadata_store,
     check_W031_source_provenance,
     check_W031_type_metadata,
@@ -65,31 +58,12 @@ from rebrew.lint.metadata_rules import (
     check_W036_stray_metadata_store,
     check_W038_data_row_overlap,
 )
-from rebrew.lint.source_rules import (
-    build_function_index as build_function_index,
-)
-from rebrew.lint.source_rules import (
-    lint_file as lint_file_core,
-)
-from rebrew.lint.source_rules import (
-    retired_leftover as retired_leftover,
-)
-from rebrew.lint.source_rules import (
-    source_headers,
-)
-from rebrew.lint.source_rules import (
-    strip_c_comments_strings as strip_c_comments_strings,
-)
-from rebrew.metadata.bindings import SourceBinding as SourceBinding
-lazy from rebrew.config import ProjectConfig, load_config
-lazy from rebrew.lint.cflags import (
-    RedundantFunctionCflags,
-    RedundantPreset,
-    drop_redundant_presets,
-)
-lazy from rebrew.lint.cflags import (
-    check_redundant_cflags as check_redundant_cflags,
-)
+lazy from rebrew.lint.source_rules import build_function_index as build_function_index
+lazy from rebrew.lint.source_rules import lint_file as lint_file_core
+lazy from rebrew.lint.source_rules import retired_leftover as retired_leftover
+lazy from rebrew.lint.source_rules import source_headers
+lazy from rebrew.lint.source_rules import strip_c_comments_strings as strip_c_comments_strings
+lazy from rebrew.metadata.bindings import SourceBinding as SourceBinding
 lazy from rebrew.metadata.data import load_data_metadata
 lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.source.discovery import fold_suffix, iter_sources, source_exts

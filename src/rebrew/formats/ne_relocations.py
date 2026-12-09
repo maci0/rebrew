@@ -15,7 +15,7 @@ lazy import struct
 lazy import zlib
 lazy from collections.abc import Iterator
 
-from rebrew.formats.ne_loader import (
+lazy from rebrew.formats.ne_loader import (
     NeHeader,
     NeParseError,
     NeSegment,
@@ -58,7 +58,7 @@ _NON_IDENTIFIER = re.compile(r"\W")
 _NAME_MIN_DIGITS = 4
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class NeFixup:
     """One fixed-up location of a segment after its chains are followed."""
 
@@ -74,7 +74,7 @@ class NeFixup:
         return _SOURCE_WIDTH.get(self.source, _DEFAULT_WIDTH)
 
 
-@dataclass
+@dataclass(slots=True)
 class NeSlice:
     """A segment's bytes with its relocations applied, plus what to call each stub.
 
@@ -313,7 +313,7 @@ class _Loader(_Builder):
         self._put_fixup(location, fixup, width, selector, offset)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class NeLoadedSegment:
     """One segment's file bytes, its bytes as loaded (see :class:`_Loader`), and its fixups."""
 

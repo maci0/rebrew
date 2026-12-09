@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
 lazy from collections.abc import Callable
+lazy from typing import Any
 
 lazy from rebrew.config import target_module
 lazy from rebrew.metadata.data import load_data_metadata
@@ -21,7 +21,7 @@ def global_ranges(cfg: Any) -> dict[int, tuple[str, int]]:
     }
 
 
-@dataclass
+@dataclass(slots=True)
 class WriteObservations:
     """Collect modeled write destinations on both sides, including incomplete runs."""
 

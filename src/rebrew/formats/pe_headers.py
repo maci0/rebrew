@@ -93,7 +93,7 @@ def pe_lfanew(data: bytes | bytearray) -> int | None:
     return e_lfanew
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PeSection:
     """One 40-byte section-table entry."""
 
@@ -106,7 +106,7 @@ class PeSection:
     characteristics: int  # +36
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PeLayout:
     """PE header geometry plus the section table.
 

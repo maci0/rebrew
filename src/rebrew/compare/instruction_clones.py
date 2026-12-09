@@ -91,7 +91,7 @@ _IMMEDIATE_RE = re.compile(r"\b(?:0x[0-9a-fA-F]+|\d+)\b")
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class NormalizedInsn:
     """One instruction in both its readable and its comparison form.
 
@@ -108,7 +108,7 @@ class NormalizedInsn:
     key: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MatchRun:
     """A maximal common run of normalized instructions.
 
@@ -125,7 +125,7 @@ class MatchRun:
     instructions: list[str] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FunctionUnit:
     """A function's normalized instruction stream.
 
@@ -142,7 +142,7 @@ class FunctionUnit:
     instructions: list[NormalizedInsn]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DuplicateCluster:
     """Functions whose normalized instruction sequence is identical.
 

@@ -12,11 +12,11 @@ holding relocation fields names their symbols.
 
 from __future__ import annotations
 
-import bisect
 import functools
 import re
-from typing import Any
+lazy import bisect
 lazy from collections.abc import Iterable, Mapping
+lazy from typing import Any
 
 lazy from rebrew.binary.analysis import Insn
 lazy from rebrew.binary.cfg_ged import ImageReader

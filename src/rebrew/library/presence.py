@@ -14,8 +14,8 @@ selected this member: identical bodies and masked wrappers can overlap.
 
 from __future__ import annotations
 
-from fractions import Fraction
-from operator import eq as _eq
+lazy from fractions import Fraction
+lazy from operator import eq as _eq
 lazy from pathlib import Path
 lazy from typing import Any
 

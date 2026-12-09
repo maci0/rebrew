@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any
 lazy from collections import Counter
+lazy from typing import Any
 
 lazy from rebrew.c_syntax.parser import (
     find_declarator_identifier,

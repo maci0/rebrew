@@ -49,7 +49,6 @@ import typer
 lazy from rich.markup import escape
 lazy from rich.text import Text
 
-from rebrew import __version__
 from rebrew.cli import (
     EXIT_ERROR,
     EXIT_MISMATCH,
@@ -60,6 +59,7 @@ from rebrew.cli import (
     parse_va,
     require_config,
 )
+lazy from rebrew import __version__
 lazy from rebrew.binary.analysis import CapstoneUnavailable, direct_call_target, direct_jump_target
 lazy from rebrew.binary.cfg_ged import ImageReader
 lazy from rebrew.catalog import load_function_structure

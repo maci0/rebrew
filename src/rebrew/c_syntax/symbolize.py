@@ -25,7 +25,7 @@ lazy from rebrew.utils import fold_ident, try_parse_int
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DataRow:
     """A named data row the link defines: reference VA, extent, and its C name."""
 
@@ -110,7 +110,7 @@ def object_names(source: Path) -> set[str]:
     return {fold_ident(f"{source.name}.obj"), fold_ident(f"{source.stem}.obj")}
 
 
-@dataclass
+@dataclass(slots=True)
 class SiteReport:
     """What the reference relocates in a file's functions and the build does not."""
 

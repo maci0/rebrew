@@ -23,7 +23,7 @@ lazy from collections.abc import Iterator
 _VTOR_PREFIX = b"\x2b\x49"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class VtordispFunction:
     """One detected vtordisp thunk.
 

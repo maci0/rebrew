@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
 lazy import io
 lazy import struct
+lazy from typing import TYPE_CHECKING
 
-from rebrew.formats.binary_loader import decode_binary_name
+lazy from rebrew.formats.binary_loader import decode_binary_name
 
 if TYPE_CHECKING:
     import lief

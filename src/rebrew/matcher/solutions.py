@@ -113,7 +113,7 @@ def _normalise_ts(value: str) -> str:
     return moment.astimezone(UTC).isoformat()
 
 
-@dataclass
+@dataclass(slots=True)
 class SolutionEntry:
     """Fingerprint of a GA-solved function."""
 

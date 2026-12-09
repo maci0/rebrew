@@ -25,7 +25,7 @@ console output, so ``rebrew.compare.near_analysis`` and the command both import 
 
 from __future__ import annotations
 
-import logging
+lazy import logging
 lazy from typing import Any
 
 lazy import capstone  # module-level: analyze_frame is a hot path (near-diag calls it per pair)

@@ -12,8 +12,8 @@ data region is a constant. Complements :mod:`rebrew.source.inline_strings`
 
 from __future__ import annotations
 
-import bisect
 from dataclasses import dataclass
+lazy import bisect
 lazy import struct
 lazy from collections.abc import Callable, Iterator, Sequence
 
@@ -51,7 +51,7 @@ FLOAT_OPCODES = frozenset([*SINGLE_PRECISION_OPCODES, *DOUBLE_PRECISION_OPCODES]
 _DISP32_MASK = 0xFFFFFFFF
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FloatInstruction:
     """One float instruction referencing an absolute address."""
 
@@ -61,7 +61,7 @@ class FloatInstruction:
     disp_offset: int = 2  # byte offset of that disp32 within the instruction
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FloatConstant:
     """A constant float value discovered via a code reference."""
 

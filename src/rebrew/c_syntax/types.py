@@ -58,7 +58,7 @@ def _align_up(offset: int, align: int) -> int:
     return offset if remainder == 0 else offset + (align - remainder)
 
 
-@dataclass
+@dataclass(slots=True)
 class StructDef:
     """One parsed struct: ordered ``(name, type, offset)`` fields + size."""
 

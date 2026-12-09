@@ -29,7 +29,7 @@ lazy from rebrew.formats.ne_relocations import (
 )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class NeFixup:
     """One declared fixup record; source chains are not expanded into code references."""
 

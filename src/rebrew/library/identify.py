@@ -127,7 +127,7 @@ _CRT_PREFIXES = (
 _KIND_RANK = {"crt": 3, "flirt": 2, "import": 1}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class LibCandidate:
     """One identified library function."""
 

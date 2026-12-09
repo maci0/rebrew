@@ -42,7 +42,7 @@ __all__ = [
 ]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DriftWindow:
     """A span whose byte drift is known from a single branch pair.
 
@@ -73,7 +73,7 @@ class DriftWindow:
         return self.hi - self.lo
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DerivedRegion:
     """Drift attributed to the part of a window an inner window does not cover.
 

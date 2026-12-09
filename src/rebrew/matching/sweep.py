@@ -7,45 +7,50 @@ single-function and batch flag/toolchain sweeps.
 from __future__ import annotations
 
 import logging
-import math
-import shlex
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+lazy import math
+lazy import shlex
+lazy import time
 lazy from collections.abc import Callable
 
-import typer
+lazy import typer
 
-from rebrew.cli import EXIT_MISMATCH, error_exit, json_print, parse_va
-from rebrew.compare.coff_reloc import build_iat_region, smart_reloc_compare
-from rebrew.compiler.compile import resolve_compiler_env
-from rebrew.config import ProjectConfig, target_module
-from rebrew.formats.binary_loader import capstone_target_config, extract_raw_bytes
-from rebrew.matcher import compiler as compile_seam
-from rebrew.matcher import (
+lazy from rebrew.cli import EXIT_MISMATCH, error_exit, json_print, parse_va
+lazy from rebrew.compare.coff_reloc import build_iat_region, smart_reloc_compare
+lazy from rebrew.compiler.compile import resolve_compiler_env
+lazy from rebrew.config import ProjectConfig, target_module
+lazy from rebrew.formats.binary_loader import capstone_target_config, extract_raw_bytes
+lazy from rebrew.matcher import compiler as compile_seam
+lazy from rebrew.matcher import (
     flag_sweep,
     score_candidate,
     structural_similarity,
 )
-from rebrew.matcher.core import EXACT_SCORE_THRESHOLD
-from rebrew.metadata.bindings import (
+lazy from rebrew.matcher.core import EXACT_SCORE_THRESHOLD
+lazy from rebrew.matching.batch import (
+    StubInfo,
+)
+lazy from rebrew.metadata.bindings import (
     SourceBinding,
     find_source_binding_by_symbol,
     min_valid_va_for,
     read_function_fields,
     read_source_bindings,
 )
-from rebrew.utils import floor_pct, floor_places, read_compile_source, safe_shlex_split
-lazy from rebrew.matching.batch import (
-    StubInfo,
+lazy from rebrew.utils import (
+    TerminalTable,
+    floor_pct,
+    floor_places,
+    read_compile_source,
+    safe_shlex_split,
 )
-lazy from rebrew.utils import TerminalTable
 
 if TYPE_CHECKING:
     from rebrew.compiler.cache import CacheBackend
-from rebrew.cli import console
-from rebrew.workspace.config import config_path
+lazy from rebrew.cli import console
+lazy from rebrew.workspace.config import config_path
 
 log = logging.getLogger(__name__)
 
@@ -92,7 +97,7 @@ def compile_cflags(cflags: str, base_cf: str, posix_style: bool = False) -> str:
 #: (everything else keeps the default 1.0).
 
 
-@dataclass
+@dataclass(slots=True)
 class BuildParams:
     """Resolved build parameters shared across all modes."""
 

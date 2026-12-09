@@ -36,7 +36,7 @@ class VendorError(RebrewError, ValueError):
     """A vendored tree does not match its manifest."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Manifest:
     """Pinned inputs and the complete file inventory for one generated tree."""
 

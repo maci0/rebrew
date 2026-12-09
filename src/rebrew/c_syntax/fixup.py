@@ -32,7 +32,7 @@ lazy from rebrew.c_syntax.pseudo_c import sanitize_tokens
 lazy from rebrew.utils import atomic_write_text, read_source_text, untrusted_text
 
 
-@dataclass
+@dataclass(slots=True)
 class FixupResult:
     """Outcome of a fixup pass."""
 

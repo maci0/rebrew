@@ -4,8 +4,8 @@ import re
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
-from rebrew.formats.binary_loader import decode_binary_name
-from rebrew.utils import fold_ident
+lazy from rebrew.formats.binary_loader import decode_binary_name
+lazy from rebrew.utils import fold_ident
 
 _LONG_NAME_END = re.compile(b"\0|/\n")
 _AR_SIZE_RE = re.compile(rb"[0-9]+\Z")

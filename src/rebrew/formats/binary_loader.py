@@ -20,22 +20,21 @@ Usage:
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import logging
 import os
 import threading
-import types
 from collections import OrderedDict
 from contextvars import ContextVar
-from dataclasses import replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, overload
+lazy import contextlib
 lazy import hashlib
 lazy import importlib.metadata
 lazy import io
+lazy import types
 lazy from contextvars import Token
-lazy from dataclasses import asdict
+lazy from dataclasses import asdict, replace
+lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
 from rebrew.formats.binary_model import (
@@ -45,8 +44,13 @@ from rebrew.formats.binary_model import (
     SectionInfo,
     section_at_va,
 )
-from rebrew.utils import detect_source_encoding, is_racy_stat
-lazy from rebrew.utils import atomic_write_bytes, sha256_file, xdg_cache_home
+lazy from rebrew.utils import (
+    atomic_write_bytes,
+    detect_source_encoding,
+    is_racy_stat,
+    sha256_file,
+    xdg_cache_home,
+)
 
 if TYPE_CHECKING:
     import lief

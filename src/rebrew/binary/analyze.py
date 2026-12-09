@@ -18,10 +18,10 @@ section is null and ``unread`` names it.
 
 from __future__ import annotations
 
-import heapq
 import logging
-import math
-import struct
+lazy import heapq
+lazy import math
+lazy import struct
 lazy from collections import Counter
 lazy from collections.abc import Callable
 lazy from pathlib import Path

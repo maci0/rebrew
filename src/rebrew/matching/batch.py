@@ -40,7 +40,7 @@ log = logging.getLogger(__name__)
 _MIN_STUB_SIZE_FLOOR = 10
 
 
-@dataclass
+@dataclass(slots=True)
 class StubInfo:
     """Parsed binding fields for a STUB or near-miss NEAR_MATCHING function."""
 

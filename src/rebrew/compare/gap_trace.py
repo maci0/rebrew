@@ -14,7 +14,7 @@ project's configured toolchain and format handlers.
 
 from __future__ import annotations
 
-import logging
+lazy import logging
 lazy from collections.abc import Collection
 lazy from pathlib import Path
 lazy from typing import Any

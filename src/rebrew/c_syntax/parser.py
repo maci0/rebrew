@@ -2138,7 +2138,7 @@ def find_extern_function_names(source: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class ExternVar:
     """A parsed extern variable declaration."""
 
@@ -3572,7 +3572,7 @@ def replace_function_prototype(source: str, name: str, prototype: str) -> str:
     raise ValueError(f"no function definition for {name!r}")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PointerCastLiteral:
     """An integer constant cast straight to a pointer inside a function body: ``(T *) 0x1000``.
 

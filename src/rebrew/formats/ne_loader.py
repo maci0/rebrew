@@ -44,7 +44,7 @@ SEG_ITERATED = 0x0008
 SEG_DATA = 0x0001
 
 
-@dataclass
+@dataclass(slots=True)
 class NeHeader:
     """Parsed NE header fields."""
 
@@ -67,7 +67,7 @@ class NeHeader:
         return 1 << self.alignment_shift
 
 
-@dataclass
+@dataclass(slots=True)
 class NeSegment:
     """One entry from the NE segment table."""
 
@@ -204,7 +204,7 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class NeFunction:
     """A function discovered by :func:`enumerate_ne_functions`."""
 
@@ -438,7 +438,7 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
     return deduped
 
 
-@dataclass
+@dataclass(slots=True)
 class NeImport:
     """A single Win16 import: by name or by ordinal."""
 
@@ -450,7 +450,7 @@ class NeImport:
         return self.name if self.name is not None else f"ordinal {self.ordinal}"
 
 
-@dataclass
+@dataclass(slots=True)
 class NeImportModule:
     """One imported DLL (module) and its imports."""
 
@@ -467,7 +467,7 @@ def u16(data: bytes, off: int) -> int:
     return int(struct.unpack_from("<H", data, off)[0])
 
 
-@dataclass
+@dataclass(slots=True)
 class NeExport:
     """A named export from the resident name table."""
 

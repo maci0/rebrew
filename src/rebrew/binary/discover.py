@@ -130,7 +130,7 @@ Discoverer = Callable[[Path], list[tuple[int, int, str]]]
 logger = logging.getLogger(__name__)
 
 
-@dataclass
+@dataclass(slots=True)
 class Discovery:
     """A merged function-discovery result."""
 

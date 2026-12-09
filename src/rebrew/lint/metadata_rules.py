@@ -97,7 +97,7 @@ METADATA_TO_FOUND: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class LintResult:
     """Accumulated lint errors and warnings for a single source file.
 
@@ -167,7 +167,7 @@ class LintResult:
         }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MissingSection:
     """A DATA/GLOBAL binding whose VA resolves to a known binary section (W016)."""
 

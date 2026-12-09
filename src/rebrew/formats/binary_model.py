@@ -18,11 +18,11 @@ Usage:
 from __future__ import annotations
 
 import threading
-import unicodedata
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
 lazy import os
+lazy import unicodedata
 lazy from pathlib import Path
+lazy from typing import TYPE_CHECKING
 
 from rebrew.utils import BYTES_PER_MIB
 
@@ -50,7 +50,7 @@ def _stat_identity(stat: os.stat_result) -> tuple[int, int, int, int]:
 CODE_SECTION_NAMES = frozenset({".text", "text", "__text", "code"})
 
 
-@dataclass
+@dataclass(slots=True)
 class SectionInfo:
     """Metadata for a single section in a binary."""
 
@@ -75,7 +75,7 @@ class SectionInfo:
         return self.is_code
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DataDirectory:
     """One PE optional-header data directory the image declares.
 
@@ -88,7 +88,7 @@ class DataDirectory:
     size: int
 
 
-@dataclass
+@dataclass(slots=True)
 class BinaryInfo:
     """Format-agnostic representation of a parsed binary."""
 

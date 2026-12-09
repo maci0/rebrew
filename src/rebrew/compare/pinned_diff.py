@@ -21,7 +21,7 @@ lazy import itertools
 lazy from collections.abc import Iterable, Sequence
 
 
-@dataclass
+@dataclass(slots=True)
 class DiffOpcode:
     """A difflib opcode with index ranges into both inputs."""
 

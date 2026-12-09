@@ -72,7 +72,7 @@ lazy from rebrew.utils import (
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class FieldLayout:
     """Offsets of a declared struct, for matching + rewriting.
 
@@ -403,7 +403,7 @@ def _is_primitive_base(base: str) -> bool:
     return last in TYPE_WIDTHS or last in PSEUDO_TYPES
 
 
-@dataclass
+@dataclass(slots=True)
 class NamingResult:
     """Rewritten code plus what the pass applied."""
 

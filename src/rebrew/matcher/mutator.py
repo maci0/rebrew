@@ -11,10 +11,10 @@ source unchanged if all attempts fail, paired with ``"none"`` when tracking.
 """
 
 import logging
-import math
 import threading
 from functools import lru_cache
 from typing import Literal, overload
+lazy import math
 lazy import random
 lazy from collections.abc import Callable
 

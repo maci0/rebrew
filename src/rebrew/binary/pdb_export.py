@@ -182,7 +182,7 @@ class PdbExportError(RebrewError, RuntimeError):
     """The PDB cannot be built from these inputs (message names the cause)."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DebugIdentity:
     """What the target's CodeView record says its PDB must carry.
 
@@ -253,7 +253,7 @@ def read_debug_identity(pe: Any, image: bytes) -> DebugIdentity:
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class TypeTable:
     """TPI records for the data types, deduplicated; indices start at 0x1000."""
 
@@ -363,7 +363,7 @@ class TypeTable:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DataSymbol:
     """One data label: absolute VA, name, C type spelling, byte size."""
 
@@ -447,7 +447,7 @@ def merge_data(
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Section:
     """One PE section header, as the PDB's section-header stream stores it."""
 
@@ -464,7 +464,7 @@ class Section:
         return self.virtual_address <= rva < self.virtual_address + extent
 
 
-@dataclass
+@dataclass(slots=True)
 class PdbPlan:
     """The JSON document for ``yaml2pdb`` plus what went into it."""
 

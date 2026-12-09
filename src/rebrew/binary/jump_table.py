@@ -7,8 +7,8 @@ before it.  Works on capstone instructions; reads no bytes.
 
 from __future__ import annotations
 
-import logging
 import re
+lazy import logging
 lazy from typing import Any
 
 lazy from rebrew.utils import parse_int_literal

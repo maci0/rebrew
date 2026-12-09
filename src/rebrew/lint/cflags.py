@@ -36,7 +36,7 @@ def codegen_cflags_key(cflags: str) -> frozenset[str]:
     return frozenset(t for t in cflags_key(cflags) if not t.startswith(("/D", "-D")))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RedundantPreset:
     """A ``compiler.cflags_presets.<MODULE>`` entry that only repeats project cflags."""
 
@@ -49,7 +49,7 @@ class RedundantPreset:
         return f"cflags_presets.{self.module} = '{self.cflags}' (= project cflags)"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RedundantFunctionCflags:
     """A per-function ``cflags`` entry that only repeats the inherited ladder."""
 

@@ -13,11 +13,10 @@ The ``msvcrt-static`` preset uses ``msvc-6.0`` with ``/O2 /Gd /MT``.
 
 from __future__ import annotations
 
-from typing import Annotated
 lazy import re
 lazy import unicodedata
 lazy from pathlib import Path
-lazy from typing import Any
+lazy from typing import Annotated, Any
 
 import typer
 

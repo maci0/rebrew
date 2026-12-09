@@ -83,14 +83,14 @@ worker does not report a sibling stub's spend.
 
 from __future__ import annotations
 
-import contextlib
-import math
 import re
 import threading
 from dataclasses import dataclass
+lazy import contextlib
 lazy import ipaddress
 lazy import json
 lazy import logging
+lazy import math
 lazy import os
 lazy import time
 lazy from collections.abc import Callable, Iterator, Sequence
@@ -310,7 +310,7 @@ def sanitize_log_value(value: Any, *, max_len: int = 256, secrets: Sequence[str]
     return text
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SeedUsage:
     """Usage for one potentially billed request or the calling thread's accumulated requests.
 

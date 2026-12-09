@@ -25,11 +25,11 @@ from __future__ import annotations
 
 import re
 import threading
-from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Protocol
 lazy from array import array
+lazy from bisect import bisect_left, bisect_right
 lazy from collections.abc import Iterator
 
 lazy import capstone
@@ -122,7 +122,7 @@ _REGISTER_RE = re.compile(
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class Xref:
     """A reference from one address to another inside the binary.
 
@@ -178,7 +178,7 @@ def is_xref_kind(kind: str) -> bool:
     return kind in XREF_KINDS or _MEM_XREF_KIND.fullmatch(kind) is not None
 
 
-@dataclass
+@dataclass(slots=True)
 class Insn:
     """A decoded instruction, kept in a format-agnostic shape."""
 
@@ -194,7 +194,7 @@ def instruction_text(insn: Insn) -> str:
     return f"{insn.mnemonic} {insn.op_str}".strip()
 
 
-@dataclass
+@dataclass(slots=True)
 class StringEntry:
     """A printable string run in a data section."""
 

@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import logging
 import re
-import threading
 from dataclasses import dataclass
 from typing import override
+lazy import threading
 lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
@@ -41,7 +41,7 @@ lazy from rebrew.utils import TerminalTable, fold_ident, preset_module_key
 log = logging.getLogger(__name__)
 
 
-@dataclass
+@dataclass(slots=True)
 class CrtSourceEntry:
     """A function found in a reference source file.
 
@@ -74,7 +74,7 @@ class CrtSourceEntry:
         self.module_upper = preset_module_key(self.module)
 
 
-@dataclass
+@dataclass(slots=True)
 class CrtMatch:
     """A match between a binary function and a reference source.
 

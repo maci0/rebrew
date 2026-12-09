@@ -72,7 +72,7 @@ app = typer.Typer(
 logger = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _CatalogFunction:
     """A catalog-only function, shaped like the annotation the export reads.
 

@@ -7,10 +7,10 @@ Defines Score, StructuralSimilarity, BuildResult, and GACheckpoint
 
 from __future__ import annotations
 
-import math
-import sys
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+lazy import math
+lazy import sys
 
 if TYPE_CHECKING:
     from rebrew.compare.coff_reloc import CoffRelocRecord
@@ -30,7 +30,7 @@ WEIGHT_RELOC = 500.0  # per reloc-normalized byte difference
 WEIGHT_MNEMONIC = 200.0  # per mnemonic-level difference (0-100 scale)
 
 
-@dataclass
+@dataclass(slots=True)
 class Score:
     """Multi-metric fitness score for a compiled candidate.
 
@@ -76,7 +76,7 @@ class Score:
         return total
 
 
-@dataclass
+@dataclass(slots=True)
 class StructuralSimilarity:
     """Breakdown of structural vs flag-fixable differences.
 
@@ -95,7 +95,7 @@ class StructuralSimilarity:
     flag_sensitive: bool
 
 
-@dataclass
+@dataclass(slots=True)
 class BuildResult:
     """Result of compiling and scoring a single candidate source."""
 
@@ -111,7 +111,7 @@ class BuildResult:
     typed_relocs: list[CoffRelocRecord] | None = None
 
 
-@dataclass
+@dataclass(slots=True)
 class GACheckpoint:
     """Serializable GA state for resuming an interrupted run.
 

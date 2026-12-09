@@ -10,9 +10,8 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import TYPE_CHECKING
 lazy from collections.abc import Callable
-lazy from typing import Any, Never, cast, override
+lazy from typing import TYPE_CHECKING, Any, Never, cast, override
 
 _WIN32_SIMPROCS: dict[str, type] | None = None  # lazily populated
 _SIMPROCS_LOCK = threading.Lock()

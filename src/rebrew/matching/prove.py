@@ -27,12 +27,12 @@ message directing users to ``uv tool install --reinstall 'rebrew[prove] @ git+ht
 
 from __future__ import annotations
 
-import functools
 import logging
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast, override
 lazy import contextlib
+lazy import functools
 lazy import struct
 lazy import time
 lazy import warnings
@@ -413,7 +413,7 @@ def _extract_func_declarator(declarator: Any) -> tuple[Any | None, bool]:
     return func_decl, is_pointer_return
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Scalar:
     width: int
     signed: bool = False
@@ -430,7 +430,7 @@ class _Scalar:
         return getattr(types, name)(signed=self.signed)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Signature:
     cc: str
     args: list[_Scalar]
@@ -2023,7 +2023,7 @@ def _promote_already_matched(
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class _ProveInputs:
     """Prepared inputs shared by the single-file CLI path and batch mode."""
 

@@ -20,10 +20,10 @@ capped at ``MAX_CFG_BLOCKS_PER_FUNCTION`` (consumed by ``rebrew binary asm show
 
 from __future__ import annotations
 
-import math
 import re
 from dataclasses import dataclass
 from typing import NamedTuple
+lazy import math
 lazy from collections.abc import Callable, Mapping
 lazy from typing import Any
 
@@ -378,7 +378,7 @@ def _flows_into(insn: Any, nxt: Any) -> bool:
     return bool(insn.address + insn.size == nxt.address)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TableEntry:
     """One jump-table entry whose bytes lie inside the decoded code.
 
@@ -394,7 +394,7 @@ class TableEntry:
     first: bool
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TableLayout:
     """One function's code split into instructions and jump-table data.
 

@@ -6,8 +6,8 @@ lazy from pathlib import Path
 
 import typer
 
-from rebrew.c_syntax.symbolize import symbolize_code, symbolize_file
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
+lazy from rebrew.c_syntax.symbolize import symbolize_code, symbolize_file
 
 app = typer.Typer(
     help="Rewrite raw (T *) 0xVA casts to the data symbols the reference relocates.",

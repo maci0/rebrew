@@ -45,14 +45,14 @@ functions take precedence and exit 2.
 
 from __future__ import annotations
 
-from itertools import compress, count
-from operator import ne
 from pathlib import Path, PurePosixPath
 lazy import json
 lazy import logging
 lazy import re
 lazy import subprocess
 lazy import uuid
+lazy from itertools import compress, count
+lazy from operator import ne
 lazy from typing import Any
 
 import typer

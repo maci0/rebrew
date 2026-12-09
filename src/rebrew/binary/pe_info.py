@@ -33,8 +33,8 @@ Usage:
 
 from __future__ import annotations
 
-import logging
 lazy import datetime as dt
+lazy import logging
 lazy import math
 lazy from pathlib import Path
 lazy from typing import Any

@@ -82,7 +82,7 @@ class NotLzexeError(RebrewError, ValueError):
     """Raised when a file is not an LZEXE-packed MZ executable."""
 
 
-@dataclass
+@dataclass(slots=True)
 class LzexeResult:
     """Result of unpacking an LZEXE-packed executable.
 

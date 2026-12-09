@@ -30,7 +30,7 @@ _MSVC_VERSION_HINTS = {
 }
 
 
-@dataclass
+@dataclass(slots=True)
 class PdbInfo:
     """Parsed PDB facts."""
 

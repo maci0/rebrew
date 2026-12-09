@@ -27,13 +27,13 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache, partial
-from typing import TYPE_CHECKING, Any, Literal
 lazy import contextlib
 lazy import os
 lazy import signal
 lazy import tempfile
 lazy import threading
 lazy from pathlib import Path
+lazy from typing import TYPE_CHECKING, Any, Literal
 
 import typer
 

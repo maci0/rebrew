@@ -9,154 +9,63 @@ GA mutator or compiler stack.  Flag tables stay at package root
 from __future__ import annotations
 
 import threading
-from importlib import import_module
 from typing import TYPE_CHECKING, Any
+lazy from importlib import import_module
 
-from rebrew.flag_data import (
-    COMMON_MSVC_FLAGS as COMMON_MSVC_FLAGS,
-)
-from rebrew.flag_data import (
-    MSVC6_FLAGS as MSVC6_FLAGS,
-)
-from rebrew.flag_data import (
-    MSVC_SWEEP_TIERS as MSVC_SWEEP_TIERS,
-)
-from rebrew.flags import Checkbox as Checkbox
-from rebrew.flags import Flags as Flags
-from rebrew.flags import FlagSet as FlagSet
+lazy from rebrew.flag_data import COMMON_MSVC_FLAGS, MSVC6_FLAGS, MSVC_SWEEP_TIERS
+lazy from rebrew.flags import Checkbox, Flags, FlagSet
 
 if TYPE_CHECKING:
     # Mirror _LAZY_EXPORTS so type-checking ``from rebrew.matcher import build_candidate`` sees
     # the real signature instead of __getattr__’s ``Any``. tests/test_sdk_surface.py guards
     # drift. No import-time execution.
-    from .ast_engine import (
-        parse_c_ast as parse_c_ast,
-    )
+    from .ast_engine import parse_c_ast
     from .compiler import (
-        build_candidate as build_candidate,
+        build_candidate,
+        build_candidate_obj_only,
+        flag_sweep,
+        generate_flag_combinations,
     )
-    from .compiler import (
-        build_candidate_obj_only as build_candidate_obj_only,
-    )
-    from .compiler import (
-        flag_sweep as flag_sweep,
-    )
-    from .compiler import (
-        generate_flag_combinations as generate_flag_combinations,
-    )
-    from .core import (
-        BuildResult as BuildResult,
-    )
-    from .core import (
-        GACheckpoint as GACheckpoint,
-    )
-    from .core import (
-        Score as Score,
-    )
-    from .core import (
-        StructuralSimilarity as StructuralSimilarity,
-    )
-    from .mutations.runtime import (
-        MUTATION_ATTEMPTS as MUTATION_ATTEMPTS,
-    )
-    from .mutations.runtime import (
-        get_target_range as get_target_range,
-    )
-    from .mutations.runtime import (
-        set_target_range as set_target_range,
-    )
+    from .core import BuildResult, GACheckpoint, Score, StructuralSimilarity
+    from .mutations.runtime import MUTATION_ATTEMPTS, get_target_range, set_target_range
     from .mutator import (
-        ALL_MUTATIONS as ALL_MUTATIONS,
-    )
-    from .mutator import (
-        MutationLog as MutationLog,
-    )
-    from .mutator import (
-        compute_population_diversity as compute_population_diversity,
-    )
-    from .mutator import (
-        crossover as crossover,
-    )
-    from .mutator import (
-        mutate_chain as mutate_chain,
-    )
-    from .mutator import (
-        mutate_code as mutate_code,
-    )
-    from .mutator import (
-        quick_validate as quick_validate,
-    )
-    from .mutator import (
-        refresh_mutations as refresh_mutations,
-    )
-    from .mutator import (
-        split_preamble_body as split_preamble_body,
+        ALL_MUTATIONS,
+        MutationLog,
+        compute_population_diversity,
+        crossover,
+        mutate_chain,
+        mutate_code,
+        quick_validate,
+        refresh_mutations,
+        split_preamble_body,
     )
     from .parsers import (
-        extract_function_from_binary as extract_function_from_binary,
-    )
-    from .parsers import (
-        list_obj_symbols as list_obj_symbols,
-    )
-    from .parsers import (
-        parse_obj_relocs_full as parse_obj_relocs_full,
-    )
-    from .parsers import (
-        parse_obj_symbol_and_relocs as parse_obj_symbol_and_relocs,
-    )
-    from .parsers import (
-        parse_obj_symbol_bytes as parse_obj_symbol_bytes,
+        extract_function_from_binary,
+        list_obj_symbols,
+        parse_obj_relocs_full,
+        parse_obj_symbol_and_relocs,
+        parse_obj_symbol_bytes,
     )
     from .scoring import (
-        code_similarity as code_similarity,
-    )
-    from .scoring import (
-        diff_functions as diff_functions,
-    )
-    from .scoring import (
-        precompute_target as precompute_target,
-    )
-    from .scoring import (
-        score_candidate as score_candidate,
-    )
-    from .scoring import (
-        structural_similarity as structural_similarity,
+        code_similarity,
+        diff_functions,
+        precompute_target,
+        score_candidate,
+        structural_similarity,
     )
     from .solutions import (
-        SolutionEntry as SolutionEntry,
-    )
-    from .solutions import (
-        backup_ga_runs as backup_ga_runs,
-    )
-    from .solutions import (
-        find_similar as find_similar,
-    )
-    from .solutions import (
-        iter_ga_runs as iter_ga_runs,
-    )
-    from .solutions import (
-        load_ga_runs as load_ga_runs,
-    )
-    from .solutions import (
-        load_solutions as load_solutions,
-    )
-    from .solutions import (
-        load_solutions_file as load_solutions_file,
-    )
-    from .solutions import (
-        record_ga_run as record_ga_run,
-    )
-    from .solutions import (
-        restore_ga_runs as restore_ga_runs,
-    )
-    from .solutions import (
-        save_solution as save_solution,
-    )
-    from .solutions import (
-        save_solutions as save_solutions,
-    )
-    from .solutions import (
-        utc_now_iso as utc_now_iso,
+        SolutionEntry,
+        backup_ga_runs,
+        find_similar,
+        iter_ga_runs,
+        load_ga_runs,
+        load_solutions,
+        load_solutions_file,
+        record_ga_run,
+        restore_ga_runs,
+        save_solution,
+        save_solutions,
+        utc_now_iso,
     )
 
 # (submodule, attribute): resolved on first attribute access.

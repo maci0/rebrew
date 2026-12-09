@@ -28,10 +28,10 @@ infers relocation slots from decoded operands. The parser skips OMF fixup record
 
 from __future__ import annotations
 
-import logging
 import re
 import threading
 from dataclasses import dataclass, field
+lazy import logging
 lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
@@ -45,7 +45,7 @@ class Omf16Error(RebrewError, RuntimeError):
     """The object is not a decodable 16-bit MSVC OMF."""
 
 
-@dataclass
+@dataclass(slots=True)
 class Omf16Module:
     """Decoded 16-bit OMF: concatenated code + public symbol offsets."""
 

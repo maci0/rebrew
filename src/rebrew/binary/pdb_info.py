@@ -23,18 +23,18 @@ Usage:
 from __future__ import annotations
 
 import logging
-from pathlib import Path
+lazy from pathlib import Path
 
 import typer
 lazy import tomlkit
 
-from rebrew.formats.pdb import (
+lazy from rebrew.cli import console, error_exit, json_print, untrusted_ident
+lazy from rebrew.formats.pdb import (
     PdbInfo,
 )
-from rebrew.formats.pdb import (
+lazy from rebrew.formats.pdb import (
     extract_pdb_info as _extract_pdb_info,
 )
-lazy from rebrew.cli import console, error_exit, json_print, untrusted_ident
 lazy from rebrew.utils import run_process_group
 
 log = logging.getLogger(__name__)
