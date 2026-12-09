@@ -117,6 +117,27 @@ CountOption = typer.Option(
     rich_help_panel="Search",
 )
 JsonOption = typer.Option(False, "--json", help="Output results as JSON")
+_GenerationsOption = typer.Option(
+    100, "--generations", "-g", help="Number of GA generations", rich_help_panel="GA Tuning", min=0
+)
+_PopSizeOption = typer.Option(
+    64,
+    "--pop-size",
+    "-p",
+    help="Population size per generation",
+    rich_help_panel="GA Tuning",
+    min=0,
+)
+_SeedOption = typer.Option(
+    None, "--seed", help="RNG seed for reproducible GA runs", rich_help_panel="GA Tuning"
+)
+_CollectPairsOption = typer.Option(
+    None,
+    "--collect-pairs",
+    help="Append source/binary training pairs to a JSONL file (keep it under .rebrew/ so metadata backup carries it)",
+    rich_help_panel="Output options",
+    metavar="<path>",
+)
 
 app = typer.Typer(
     help="Search source mutations, compiler flags, and toolchains for byte matches.",
@@ -585,9 +606,7 @@ def run(
     ldflags: str | None = typer.Option(None, help="Linker flags", rich_help_panel="Build inputs"),
     jobs: int | None = JobsOption,
     ignore_lint: bool = IgnoreLintOption,
-    seed: int | None = typer.Option(
-        None, "--seed", help="RNG seed for reproducible GA runs", rich_help_panel="GA Tuning"
-    ),
+    seed: int | None = _SeedOption,
     extra_seed: list[str] | None = typer.Option(
         None,
         "--seed-file",
@@ -610,22 +629,8 @@ def run(
         rich_help_panel="GA Tuning",
         metavar="FOCUS",
     ),
-    generations: int = typer.Option(
-        100,
-        "--generations",
-        "-g",
-        help="Number of GA generations",
-        rich_help_panel="GA Tuning",
-        min=0,
-    ),
-    pop_size: int = typer.Option(
-        64,
-        "--pop-size",
-        "-p",
-        help="Population size per generation",
-        rich_help_panel="GA Tuning",
-        min=0,
-    ),
+    generations: int = _GenerationsOption,
+    pop_size: int = _PopSizeOption,
     llm_seed: bool = typer.Option(
         False,
         "--seed-llm",
@@ -640,13 +645,7 @@ def run(
         ),
         rich_help_panel="Seeding",
     ),
-    collect_pairs: str | None = typer.Option(
-        None,
-        "--collect-pairs",
-        help="Append source/binary training pairs to a JSONL file (keep it under .rebrew/ so metadata backup carries it)",
-        rich_help_panel="Output options",
-        metavar="<path>",
-    ),
+    collect_pairs: str | None = _CollectPairsOption,
     watch: bool = typer.Option(False, "--watch", help=WATCH_FILE_HELP),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     count: bool = CountOption,
@@ -698,12 +697,8 @@ def batch(
     algorithm: Literal["ga", "flags", "flags-then-ga"] = typer.Option(
         "ga", "--algorithm", help="Search: ga, flags, flags-then-ga", metavar="ALGORITHM"
     ),
-    tier: Literal["quick", "targeted", "normal", "thorough", "full"] = typer.Option(
-        "targeted", "--tier", help=TIER_HELP, rich_help_panel="Search", metavar="TIER"
-    ),
-    seed: int | None = typer.Option(
-        None, "--seed", help="RNG seed for reproducible GA runs", rich_help_panel="GA Tuning"
-    ),
+    tier: Literal["quick", "targeted", "normal", "thorough", "full"] = TierOption,
+    seed: int | None = _SeedOption,
     mutation_focus: Literal["register", "equivalent", "structural"] | None = typer.Option(
         None,
         "--mutation-focus",
@@ -713,22 +708,8 @@ def batch(
         rich_help_panel="GA Tuning",
         metavar="FOCUS",
     ),
-    generations: int = typer.Option(
-        100,
-        "--generations",
-        "-g",
-        help="Number of GA generations",
-        rich_help_panel="GA Tuning",
-        min=0,
-    ),
-    pop_size: int = typer.Option(
-        64,
-        "--pop-size",
-        "-p",
-        help="Population size per generation",
-        rich_help_panel="GA Tuning",
-        min=0,
-    ),
+    generations: int = _GenerationsOption,
+    pop_size: int = _PopSizeOption,
     jobs: int | None = typer.Option(
         None, "--jobs", "-j", help=JOBS_HELP, rich_help_panel="GA Tuning", min=0
     ),
@@ -818,15 +799,9 @@ def batch(
         help="Seed GA population from similar solved functions",
         rich_help_panel="Seeding",
     ),
-    collect_pairs: str | None = typer.Option(
-        None,
-        "--collect-pairs",
-        help="Append source/binary training pairs to a JSONL file (keep it under .rebrew/ so metadata backup carries it)",
-        rich_help_panel="Output options",
-        metavar="<path>",
-    ),
+    collect_pairs: str | None = _CollectPairsOption,
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
-    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    json_output: bool = JsonOption,
     target: str | None = TargetOption,
     all_targets: bool = AllTargetsOption,
 ) -> None:
@@ -984,7 +959,7 @@ def toolchains(
     ),
 )
 def history(
-    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    json_output: bool = JsonOption,
     target: str | None = TargetOption,
 ) -> None:
     """Show recorded GA run history without compiling."""
