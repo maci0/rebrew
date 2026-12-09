@@ -351,3 +351,18 @@ def test_shared_helper_outside_metadata_root(tmp_path: Path) -> None:
     assert cfg.metadata_dir == source.parent
     own, foreign = collect_target_sources(cfg, "SERVER")
     assert helper in own and helper not in foreign
+
+
+def test_malformed_anchor_names_its_file(tmp_path: Path) -> None:
+    """An anchor parse error says which file holds it."""
+    cfg = _project(
+        tmp_path,
+        {
+            "src/server_dll/bad.c": (
+                "/* ADDRESS: SERVER 0x401000 */\ntypedef int T;\nextern T g;\n"
+                "int __cdecl fcn_00401000(void) { return g; }\n"
+            ),
+        },
+    )
+    with pytest.raises(ValueError, match=r"src/server_dll/bad\.c: line 1: address must precede"):
+        collect_target_sources(cfg, "SERVER")
