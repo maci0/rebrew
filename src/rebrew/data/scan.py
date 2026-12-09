@@ -12,6 +12,8 @@ import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
+lazy import os
+lazy import stat as stat_mod
 lazy import struct
 lazy import unicodedata
 lazy import warnings
@@ -20,7 +22,6 @@ lazy from collections import defaultdict
 lazy from collections.abc import Callable, Sequence
 lazy from itertools import combinations
 lazy from pathlib import Path
-lazy from types import SimpleNamespace
 
 lazy import msgspec
 
@@ -353,15 +354,18 @@ def _bind_stored_data_rows(
 
 def _usable_scan_fact(facts: object) -> bool:
     """True when *facts* is a per-file parse record this scan can apply."""
-    if not isinstance(facts, dict) or not isinstance(facts.get("apply"), bool):
+    if type(facts) is not dict:
         return False
-    if not facts["apply"]:
-        return "fname" not in facts or isinstance(facts.get("fname"), str)
+    apply_flag = facts.get("apply")
+    if type(apply_flag) is not bool:
+        return False
+    if not apply_flag:
+        return "fname" not in facts or type(facts.get("fname")) is str
     return (
-        isinstance(facts.get("fname"), str)
-        and isinstance(facts.get("header"), bool)
-        and isinstance(facts.get("bindings"), list)
-        and isinstance(facts.get("externs"), list)
+        type(facts.get("fname")) is str
+        and type(facts.get("header")) is bool
+        and type(facts.get("bindings")) is list
+        and type(facts.get("externs")) is list
     )
 
 
@@ -432,6 +436,34 @@ def _path_key(path: Path) -> str:
         return replace_lone_surrogates(str(path.resolve()))
     except OSError:
         return replace_lone_surrogates(str(path))
+
+
+def _fast_path_key_and_stamp(path: Path, dir_cache: dict[str, str]) -> tuple[str, list[int] | None]:
+    """Resolve *path* key and stat stamp in one ``lstat`` for regular files."""
+    try:
+        lst = path.lstat()
+    except OSError:
+        return _path_key(path), None
+    if stat_mod.S_ISLNK(lst.st_mode):
+        return _path_key(path), _source_stamp(path)
+    stamp = [lst.st_mtime_ns, lst.st_size, lst.st_ino, lst.st_ctime_ns]
+    if os.name == "posix":
+        raw = os.fspath(path)
+        parent_raw, sep, name_raw = raw.rpartition("/")
+        if sep:
+            parent_key = parent_raw or "/"
+            parent_str = dir_cache.get(parent_key)
+            if parent_str is None:
+                parent_path = Path(parent_key)
+                try:
+                    parent_str = replace_lone_surrogates(os.fspath(parent_path.resolve()))
+                except OSError:
+                    parent_str = replace_lone_surrogates(parent_key)
+                dir_cache[parent_key] = parent_str
+            name = replace_lone_surrogates(name_raw)
+            key = f"/{name}" if parent_str == "/" else f"{parent_str}/{name}"
+            return key, stamp
+    return _path_key(path), stamp
 
 
 def _source_stamp(path: Path) -> list[int] | None:
@@ -666,15 +698,13 @@ def _usable_role_facts(facts: object) -> bool:
     if not facts["apply"]:
         return True
     roles = facts.get("roles")
-    if not isinstance(roles, list) or len(roles) != 3:
+    if type(roles) is not list or len(roles) != 3:
         return False
-    return all(
-        isinstance(part, list) and all(isinstance(name, str) for name in part) for part in roles
-    )
+    return all(type(part) is list and all(type(name) is str for name in part) for part in roles)
 
 
 def _role_file_record(raw: object) -> dict[str, Any] | None:
-    if not isinstance(raw, dict):
+    if type(raw) is not dict:
         return None
     stamp = _stamp_list(raw.get("stamp"))
     facts = raw.get("facts")
@@ -700,16 +730,24 @@ def _begin_role_cache(metadata_dir: Path, cfg: ProjectConfig | None) -> dict[str
     )
 
 
-def _role_cache_facts(cache: dict[str, Any], cfile: Path) -> dict[str, Any] | None:
-    stamp = _source_stamp(cfile)
+def _role_cache_facts(
+    cache: dict[str, Any],
+    cfile: Path,
+    *,
+    path_key: str | None = None,
+    stamp: list[int] | None = None,
+) -> dict[str, Any] | None:
+    if stamp is None:
+        stamp = _source_stamp(cfile)
     if stamp is None or is_racy_stat(stamp[0]):
         return None
+    key = path_key if path_key is not None else _path_key(cfile)
     with cache["lock"]:
-        record = cache["files"].get(_path_key(cfile))
-        if not isinstance(record, dict) or record.get("stamp") != stamp:
+        record = cache["files"].get(key)
+        if type(record) is not dict or record.get("stamp") != stamp:
             return None
         facts = record.get("facts")
-        return facts if isinstance(facts, dict) else None
+        return facts if type(facts) is dict else None
 
 
 def _restore_roles(
@@ -720,14 +758,19 @@ def _restore_roles(
         return True
     roles = facts.get("roles")
     fname = facts.get("fname")
-    if not isinstance(fname, str) or not isinstance(roles, list) or len(roles) != 3:
+    if type(fname) is not str or type(roles) is not list or len(roles) != 3:
         return False
     file_roles[fname] = (set(roles[0]), set(roles[1]), set(roles[2]))
     return True
 
 
 def _role_cache_remember(
-    cache: dict[str, Any], cfile: Path, facts: dict[str, Any], stamp: list[int] | None
+    cache: dict[str, Any],
+    cfile: Path,
+    facts: dict[str, Any],
+    stamp: list[int] | None,
+    *,
+    path_key: str | None = None,
 ) -> None:
     if (
         stamp is None
@@ -736,7 +779,7 @@ def _role_cache_remember(
         or not _usable_role_facts(facts)
     ):
         return
-    key = _path_key(cfile)
+    key = path_key if path_key is not None else _path_key(cfile)
     with cache["lock"]:
         current = cache["files"].get(key)
         if (
@@ -934,6 +977,23 @@ def _collect_scan_file_facts(
     return facts
 
 
+@dataclass(slots=True)
+class _CachedBinding:
+    is_data: bool
+    name: str
+    module: str
+    va: int
+    line: int
+
+
+@dataclass(slots=True)
+class _CachedExtern:
+    name: str
+    type_str: str
+    is_definition: bool
+    declaration: str
+
+
 def _apply_scan_file_facts(
     facts: dict[str, Any],
     *,
@@ -948,43 +1008,73 @@ def _apply_scan_file_facts(
     header_files: set[str],
 ) -> None:
     """Apply one file's cached parse facts to the running global inventory."""
+    raw_bindings = facts["bindings"]
+    raw_externs = facts["externs"]
+    if not raw_bindings and not raw_externs:
+        return
     fname = str(facts["fname"])
+    if not raw_bindings:
+        # Fast path: no data bindings in this file, so skip building
+        # intermediate _CachedExtern objects and annotated_names sets.
+        seen_externs: dict[str, str] = {}
+        for row in raw_externs:
+            if type(row) is dict:
+                ev_name = row.get("name")
+                ev_type = row.get("type")
+                seen_externs[ev_name if type(ev_name) is str else str(ev_name or "")] = (
+                    ev_type if type(ev_type) is str else str(ev_type or "")
+                )
+        by_key_get = by_key.get
+        by_name_get = by_name.get
+        for ev_name, ev_type in seen_externs.items():
+            key = (ev_name, None)
+            entry = by_key_get(key)
+            if entry is None:
+                entry = by_name_get(ev_name)
+            if entry is None:
+                entry = GlobalEntry(name=ev_name, type_str=ev_type)
+                remember(entry, key)
+            entry.declare(fname)
+            if ev_type:
+                type_by_name[ev_name][ev_type].append(fname)
+        return
     is_header = bool(facts["header"])
     bindings = [
-        SimpleNamespace(
-            is_data=bool(row.get("data")),
-            name=str(row.get("name") or ""),
-            module=str(row.get("module") or ""),
-            va=int(address),
-            line=int(row.get("line") or 0),
+        _CachedBinding(
+            bool(row.get("data")),
+            str(row.get("name") or ""),
+            str(row.get("module") or ""),
+            int(address),
+            int(row.get("line") or 0),
         )
-        for row in facts["bindings"]
-        if isinstance(row, dict) and (address := row.get("va")) is not None
+        for row in raw_bindings
+        if type(row) is dict and (address := row.get("va")) is not None
     ]
     extern_vars = {
-        str(row.get("name") or ""): SimpleNamespace(
-            name=str(row.get("name") or ""),
-            type_str=str(row.get("type") or ""),
-            is_definition=bool(row.get("definition")),
-            declaration=str(row.get("declaration") or ""),
+        (ev_name := str(row.get("name") or "")): _CachedExtern(
+            ev_name,
+            str(row.get("type") or ""),
+            bool(row.get("definition")),
+            str(row.get("declaration") or ""),
         )
-        for row in facts["externs"]
-        if isinstance(row, dict)
+        for row in raw_externs
+        if type(row) is dict
     }
     annotated_names: set[str] = set()
-    _bind_stored_data_rows(
-        cfg=cfg,
-        bindings=bindings,
-        data_entries=data_entries,
-        fname=fname,
-        is_header=is_header,
-        extern_vars=extern_vars,
-        annotated_names=annotated_names,
-        by_key=by_key,
-        remember=remember,
-        type_by_name=type_by_name,
-        mark=mark,
-    )
+    if bindings:
+        _bind_stored_data_rows(
+            cfg=cfg,
+            bindings=bindings,
+            data_entries=data_entries,
+            fname=fname,
+            is_header=is_header,
+            extern_vars=extern_vars,
+            annotated_names=annotated_names,
+            by_key=by_key,
+            remember=remember,
+            type_by_name=type_by_name,
+            mark=mark,
+        )
     for ev_name, ev in extern_vars.items():
         if ev_name in annotated_names:
             # The binding already named it. Keep that spelling when it
@@ -1108,15 +1198,25 @@ def scan_globals(
     function_entries = (
         load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir else {}
     )
-    from rebrew.metadata.binding_history import historical_source_files
+    inactive_sources: set[Path] | None = None
 
-    project_root = getattr(cfg, "root", None) or walk_up_to_root(metadata_dir) or metadata_dir
-    inactive_sources: set[Path] = set()
-    for row in function_entries.values():
-        # An empty history cannot name a retired file. Skip the validate-and-copy.
-        if not row.get("binding_history"):
-            continue
-        inactive_sources.update(historical_source_files(row, metadata_dir, project_root))
+    def _get_inactive_sources() -> set[Path]:
+        nonlocal inactive_sources
+        if inactive_sources is None:
+            from rebrew.metadata.binding_history import historical_source_files
+
+            project_root = (
+                getattr(cfg, "root", None) or walk_up_to_root(metadata_dir) or metadata_dir
+            )
+            sources: set[Path] = set()
+            for row in function_entries.values():
+                # An empty history cannot name a retired file. Skip the validate-and-copy.
+                if not row.get("binding_history"):
+                    continue
+                sources.update(historical_source_files(row, metadata_dir, project_root))
+            inactive_sources = sources
+        return inactive_sources
+
     # The reloc name map passes record_roles False and reuses declaration
     # facts. Role scans keep their own stamped cache, which stores the roles.
     use_facts = not record_roles
@@ -1129,6 +1229,7 @@ def scan_globals(
     # fingerprint, target, and source stamp replays those facts and does not
     # parse the file again. The reloc map keeps its own name cover.
     role_cache = _begin_role_cache(metadata_dir, cfg) if record_roles else None
+    dir_cache: dict[str, str] = {}
     for cfile in iter_sources_and_headers(src_dir, cfg, scanned=scanned):
         # A cover hit has no names to add. Callers that keep per-file facts
         # still take the collect path; verify preparation does not.
@@ -1139,14 +1240,22 @@ def scan_globals(
             and _name_cover_hit(name_cover, cfile)
         ):
             continue
-        fact_key = _path_key(cfile)
-        facts = _role_cache_facts(role_cache, cfile) if role_cache is not None else None
-        if facts is not None and not _restore_roles(facts, file_roles):
-            facts = None
+        fact_key, file_stamp = _fast_path_key_and_stamp(cfile, dir_cache)
+        from_role_cache = False
+        facts = (
+            _role_cache_facts(role_cache, cfile, path_key=fact_key, stamp=file_stamp)
+            if role_cache is not None
+            else None
+        )
+        if facts is not None:
+            if _restore_roles(facts, file_roles):
+                from_role_cache = True
+            else:
+                facts = None
         if facts is None:
             facts = cached_facts.get(fact_key) if cached_facts is not None else None
-        if not _usable_scan_fact(facts):
-            role_stamp = _source_stamp(cfile) if role_cache is not None else None
+        if not from_role_cache and not _usable_scan_fact(facts):
+            role_stamp = file_stamp if role_cache is not None else None
             facts = _collect_scan_file_facts(
                 cfile,
                 src_dir,
@@ -1155,14 +1264,14 @@ def scan_globals(
                 function_entries=function_entries,
                 data_entries=data_entries,
                 data_index=data_index,
-                inactive_sources=inactive_sources,
+                inactive_sources=_get_inactive_sources(),
                 record_roles=record_roles,
                 file_roles=file_roles,
                 declarations=declarations,
                 name_cover=name_cover,
             )
             if role_cache is not None and facts is not None:
-                _role_cache_remember(role_cache, cfile, facts, role_stamp)
+                _role_cache_remember(role_cache, cfile, facts, role_stamp, path_key=fact_key)
         if facts is None:
             continue
         if recorded_facts is not None:
