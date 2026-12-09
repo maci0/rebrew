@@ -2134,6 +2134,7 @@ def _resolved_carries_time_macros(
     ``scan_include_closure(..., contents=...)`` read only when a digest has
     not yet been seen in this process (e.g. warmed from disk).
     """
+    rescan = False
     if pre_resolved is not None:
         fallback, observed = pre_resolved
     else:
@@ -2142,40 +2143,21 @@ def _resolved_carries_time_macros(
                 text, source_dir, include_dirs
             )
         except ValueError:
-            observed = None
-            fallback = False
-            goto_fallback = True
-        else:
-            goto_fallback = False
-        if goto_fallback:
-            for msvc_parents in (False, True):
-                contents: dict[str, bytes] = {}
-                _scan_paths, scan_fallback, _stats, consistent = scan_include_closure(
-                    text,
-                    source_dir,
-                    include_dirs,
-                    contents=contents,
-                    msvc_include_parents=msvc_parents,
-                )
-                if scan_fallback or not consistent:
+            fallback, observed, rescan = False, None, True
+    if not rescan:
+        if fallback or observed is None:
+            return True
+        with _HEADER_TIME_MACRO_LOCK:
+            for obs in observed:
+                cached = _HEADER_TIME_MACRO_CACHE.get(obs[4])
+                if cached is True:
                     return True
-                if any(_TIME_VARYING_RE.search(data) for data in contents.values()):
-                    return True
+                if cached is None:
+                    rescan = True
+        if not rescan:
             return False
-    if fallback or observed is None:
-        return True
-    missing = False
-    with _HEADER_TIME_MACRO_LOCK:
-        for obs in observed:
-            cached = _HEADER_TIME_MACRO_CACHE.get(obs[4])
-            if cached is True:
-                return True
-            if cached is None:
-                missing = True
-    if not missing:
-        return False
     for msvc_parents in (False, True):
-        contents = {}
+        contents: dict[str, bytes] = {}
         _scan_paths, scan_fallback, _stats, consistent = scan_include_closure(
             text,
             source_dir,

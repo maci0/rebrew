@@ -1912,6 +1912,26 @@ def _run_test_impl(
         # CompareResult.status is the one classification point, so
         # SIZE_MISMATCH / COMPILE_ERROR survive unchanged.
         new_status = cmp.status
+        verification_meta = (
+            {**measured_inputs, "status": new_status, "writer": "test"} if measured_inputs else None
+        )
+
+        def _patch_cache() -> None:
+            # Pass the real byte delta when available: for SIZE_MISMATCH the
+            # recomputed total - match_count is 0 (obj_bytes truncated to target).
+            _patch_verify_cache(
+                cfg,
+                va_int_for_promote,
+                new_status,
+                match_count,
+                total,
+                delta=cmp.delta,
+                match_percent=cmp.match_percent,
+                context_hash=cmp.context_hash,
+                measured_inputs=measured_inputs,
+                size=size_val,
+            )
+
         if not force_status and not should_promote_status(old_status, new_status):
             if is_status_parked(old_status) and not json_output:
                 console.print(f"[dim]STATUS → skipped ({untrusted_ident(old_status)})[/dim]")
@@ -1921,7 +1941,7 @@ def _run_test_impl(
             # although there is no status transition to hang the patch on
             # (the batch path patches every result for this reason).
             if not dry_run and new_status == old_status and compile_context is None:
-                if measured_inputs:
+                if verification_meta is not None:
                     update_source_status(
                         cfg.metadata_dir,
                         new_status,
@@ -1929,24 +1949,13 @@ def _run_test_impl(
                         va_int_for_promote,
                         clear_blockers=False,
                         updated_by="test",
-                        verification={**measured_inputs, "status": new_status, "writer": "test"},
+                        verification=verification_meta,
                     )
                 # A context-scoped run writes nothing to the shared verify
                 # cache: the entry cannot record the digest it was earned
                 # under, so a later context-free run would read a verdict it
                 # never compiled (same rule as `rebrew verify --context`).
-                _patch_verify_cache(
-                    cfg,
-                    va_int_for_promote,
-                    new_status,
-                    match_count,
-                    total,
-                    delta=cmp.delta,
-                    match_percent=cmp.match_percent,
-                    context_hash=cmp.context_hash,
-                    measured_inputs=measured_inputs,
-                    size=size_val,
-                )
+                _patch_cache()
         elif dry_run:
             # --dry-run must not write: preview the STATUS change (the compile
             # itself already ran — it is read-only). Matches verify --dry-run.
@@ -1965,9 +1974,7 @@ def _run_test_impl(
                 clear_blockers=clear,
                 force=force_status,
                 updated_by="test",
-                verification={**measured_inputs, "status": new_status, "writer": "test"}
-                if measured_inputs
-                else None,
+                verification=verification_meta,
             )
             if not written:
                 # The two holders of a verdict move together: the cached
@@ -1983,22 +1990,7 @@ def _run_test_impl(
                     va_int_for_promote,
                 )
             elif compile_context is None:
-                _patch_verify_cache(
-                    cfg,
-                    va_int_for_promote,
-                    new_status,
-                    match_count,
-                    total,
-                    # Pass the real byte delta when available: for SIZE_MISMATCH
-                    # the recomputed total - match_count is 0 (obj_bytes is
-                    # truncated to the target length), which todo would read as
-                    # a "0B diff — try flag sweep" quick-win.
-                    delta=cmp.delta,
-                    match_percent=cmp.match_percent,
-                    context_hash=cmp.context_hash,
-                    measured_inputs=measured_inputs,
-                    size=size_val,
-                )
+                _patch_cache()
             if written and not json_output:
                 console.print(f"[dim]STATUS → {untrusted_ident(new_status)}[/dim]")
     return result_dict
@@ -2236,21 +2228,29 @@ def _test_multi(
                     )
                 continue
 
-            target_bytes = extract_raw_bytes(cfg.target_binary, ann.va, ann.size)
-            if not target_bytes:
+            def _record_extract_error(
+                err_sym: str, err_ann: Any, err_json: str, err_msg: str
+            ) -> None:
+                nonlocal any_extract_error
                 any_extract_error = True
                 if json_output:
                     results_list.append(
                         {
-                            "symbol": sym,
-                            "va": f"0x{ann.va:08x}",
-                            "size": ann.size,
+                            "symbol": err_sym,
+                            "va": f"0x{err_ann.va:08x}",
+                            "size": err_ann.size,
                             "status": "EXTRACT_ERROR",
-                            "error": "Cannot extract target bytes",
+                            "error": err_json,
                         }
                     )
                 else:
-                    console.print(f"[red]EXTRACT_ERROR[/red] {sym} — cannot extract target bytes")
+                    console.print(f"[red]EXTRACT_ERROR[/red] {err_msg}")
+
+            target_bytes = extract_raw_bytes(cfg.target_binary, ann.va, ann.size)
+            if not target_bytes:
+                _record_extract_error(
+                    sym, ann, "Cannot extract target bytes", f"{sym} — cannot extract target bytes"
+                )
                 continue
             try:
                 obj_path = objs[_effective_overrides(ann)]
@@ -2262,21 +2262,12 @@ def _test_multi(
                     # EXTRACT_ERROR (not "ERROR"/MISSING) so verify-cache,
                     # reports, and the exit-code contract treat all three
                     # post-compile extraction failures identically.
-                    any_extract_error = True
-                    if json_output:
-                        results_list.append(
-                            {
-                                "symbol": sym,
-                                "va": f"0x{ann.va:08x}",
-                                "size": ann.size,
-                                "status": "EXTRACT_ERROR",
-                                "error": "Symbol not found in .obj",
-                            }
-                        )
-                    else:
-                        console.print(
-                            f"[red]EXTRACT_ERROR[/red] {untrusted_ident(sym)} — not found in .obj"
-                        )
+                    _record_extract_error(
+                        sym,
+                        ann,
+                        "Symbol not found in .obj",
+                        f"{untrusted_ident(sym)} — not found in .obj",
+                    )
                     continue
 
                 if any(rec.format == "elf-xtensa" for rec in full_relocs):
@@ -2316,21 +2307,12 @@ def _test_multi(
                 # label EXTRACT_ERROR (as compile_and_compare does). Any
                 # exception aborts only this symbol (logged below); the
                 # remaining annotations continue.
-                any_extract_error = True
-                if json_output:
-                    results_list.append(
-                        {
-                            "symbol": sym,
-                            "va": f"0x{ann.va:08x}",
-                            "size": ann.size,
-                            "status": "EXTRACT_ERROR",
-                            "error": truncate_text(str(exc), 200),
-                        }
-                    )
-                else:
-                    console.print(
-                        f"[red]EXTRACT_ERROR[/red] {untrusted_ident(sym)} — {untrusted_ident(exc)}"
-                    )
+                _record_extract_error(
+                    sym,
+                    ann,
+                    truncate_text(str(exc), 200),
+                    f"{untrusted_ident(sym)} — {untrusted_ident(exc)}",
+                )
                 continue
             # A matching prefix makes the row eligible for SIZE repair. Confirm
             # the compiled size from the tail or extent before recording it.
@@ -2533,6 +2515,18 @@ def _test_multi(
 
             # Auto-promote: update STATUS in metadata (mirrors single-function path)
             if not no_promote:
+                cache_kwargs = {
+                    "delta": cmp.delta,
+                    "match_percent": cmp.match_percent,
+                    "context_hash": cmp.context_hash,
+                    "measured_inputs": measured_inputs,
+                    "size": ann.size,
+                }
+                verification_meta = (
+                    {**measured_inputs, "status": new_status, "writer": "test"}
+                    if measured_inputs
+                    else None
+                )
                 if not should_promote_status(old_status, new_status):
                     if is_status_parked(old_status) and not json_output:
                         console.print(
@@ -2543,7 +2537,7 @@ def _test_multi(
                     # and byte delta (same rule as the single-file path).
                     if not dry_run and new_status == old_status and context is None:
                         status_index: int | None = None
-                        if measured_inputs:
+                        if verification_meta is not None:
                             status_index = len(status_updates)
                             status_updates.append(
                                 {
@@ -2552,24 +2546,14 @@ def _test_multi(
                                     "new_status": new_status,
                                     "clear_blockers": False,
                                     "updated_by": "test",
-                                    "verification": {
-                                        **measured_inputs,
-                                        "status": new_status,
-                                        "writer": "test",
-                                    },
+                                    "verification": verification_meta,
                                 }
                             )
                         status_cache_patches.append(
                             (
                                 status_index,
                                 (ann.va, new_status, match_count, total),
-                                {
-                                    "delta": cmp.delta,
-                                    "match_percent": cmp.match_percent,
-                                    "context_hash": cmp.context_hash,
-                                    "measured_inputs": measured_inputs,
-                                    "size": ann.size,
-                                },
+                                cache_kwargs,
                                 False,
                             )
                         )
@@ -2590,13 +2574,7 @@ def _test_multi(
                             "new_status": new_status,
                             "clear_blockers": clear,
                             "updated_by": "test",
-                            "verification": {
-                                **measured_inputs,
-                                "status": new_status,
-                                "writer": "test",
-                            }
-                            if measured_inputs
-                            else None,
+                            "verification": verification_meta,
                         }
                     )
                     status_promotions.append((status_index, new_status, ann.module, ann.va))
@@ -2607,18 +2585,7 @@ def _test_multi(
                             (
                                 status_index,
                                 (ann.va, new_status, match_count, total),
-                                {
-                                    # The real byte delta, as the single-file path
-                                    # passes: recomputing total - match_count yields 0
-                                    # for a SIZE_MISMATCH (obj truncated to the
-                                    # target), which todo then reads as a "0B diff —
-                                    # try flag sweep" quick-win.
-                                    "delta": cmp.delta,
-                                    "match_percent": cmp.match_percent,
-                                    "context_hash": cmp.context_hash,
-                                    "measured_inputs": measured_inputs,
-                                    "size": ann.size,
-                                },
+                                cache_kwargs,
                                 True,
                             )
                         )

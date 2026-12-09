@@ -1455,52 +1455,29 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
                 message=f"Metadata database not found: {database}",
                 fix="Create it with `rebrew metadata migrate sqlite`.",
             )
-        try:
-            extras = _extras_count()
-        except _BackupConfigUnreadable as exc:
-            return CheckResult(
-                name="Backup readiness",
-                status=WARN,
-                message=f"Project config unreadable; backup coverage cannot be verified: {exc.__cause__}",
-                fix="Fix rebrew-project.toml, then re-run doctor.",
-            )
         binsync_note, binary_note, fix_suffix, has_fix = _backup_notes(
             cfg, root, skipped_binaries, skipped_sync, "SQLite"
         )
-        fix_parts = [fix_suffix]
-        if skipped_note:
-            fix_parts.insert(
-                0,
-                "Back up the skipped reference(s) separately, or make their paths "
-                "project-relative so the bundle carries them.",
+        store_label = "SQLite database"
+    else:
+        # The target binary is not regenerable from anything rebrew holds:
+        # an operator who loses it loses the reference the whole project
+        # verifies against.  Warn when it is not backed up alongside the
+        # stores so the gap is visible before the tree is lost.
+        binsync_note, binary_note, fix_suffix, has_fix = _backup_notes(
+            cfg, root, skipped_binaries, skipped_sync, "TOML"
+        )
+        trees = toml_store_trees(root)
+        if not trees:
+            return CheckResult(
+                name="Backup readiness",
+                status=WARN,
+                message=f"No managed TOML stores under {root}"
+                + binary_note
+                + (f" {skipped_note}" if skipped_note else ""),
+                fix="Create them with `rebrew intake` or restore an existing backup.",
             )
-        return CheckResult(
-            name="Backup readiness",
-            status=WARN if (skipped_note or has_fix or receipt_stale) else OK,
-            message=f"SQLite database + {extras} .rebrew/ extra(s) back up with "
-            f"`rebrew metadata backup --dir <off-tree>`{binsync_note}"
-            + binary_note
-            + receipt_note
-            + (f" {skipped_note}" if skipped_note else ""),
-            fix=" ".join(p for p in fix_parts if p),
-        )
-    # The target binary is not regenerable from anything rebrew holds:
-    # an operator who loses it loses the reference the whole project
-    # verifies against.  Warn when it is not backed up alongside the
-    # stores so the gap is visible before the tree is lost.
-    binsync_note, binary_note, fix_suffix, has_fix = _backup_notes(
-        cfg, root, skipped_binaries, skipped_sync, "TOML"
-    )
-    trees = toml_store_trees(root)
-    if not trees:
-        return CheckResult(
-            name="Backup readiness",
-            status=WARN,
-            message=f"No managed TOML stores under {root}"
-            + binary_note
-            + (f" {skipped_note}" if skipped_note else ""),
-            fix="Create them with `rebrew intake` or restore an existing backup.",
-        )
+        store_label = f"{len(trees)} TOML store tree(s)"
     try:
         extras = _extras_count()
     except _BackupConfigUnreadable as exc:
@@ -1520,7 +1497,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
     return CheckResult(
         name="Backup readiness",
         status=WARN if (skipped_note or has_fix or receipt_stale) else OK,
-        message=f"{len(trees)} TOML store tree(s) + {extras} .rebrew/ extra(s) back up with "
+        message=f"{store_label} + {extras} .rebrew/ extra(s) back up with "
         f"`rebrew metadata backup --dir <off-tree>`{binsync_note}"
         + binary_note
         + receipt_note

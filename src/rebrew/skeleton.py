@@ -1234,6 +1234,25 @@ def _run_append_mode(
     except ValueError as exc:
         error_exit(str(exc), json_mode=json_output)
     existing = next((entry for entry in existing_in_file if entry.va == va_int), None)
+
+    def _emit_already_present(sym_name: str) -> None:
+        rel_path_val = rel_display_path(append_path, root)
+        console.print(
+            f"[bold]PRESENT[/] in {untrusted_ident(rel_path_val)} "
+            f"(VA [cyan]0x{va_int:08x}[/]); nothing was written"
+        )
+        if json_output:
+            json_print(
+                {
+                    "action": "already_present",
+                    "dry_run": False,
+                    "file": str(rel_path_val),
+                    "va": f"0x{va_int:08x}",
+                    "size": size,
+                    "symbol": "_" + sanitize_name(sym_name),
+                }
+            )
+
     if existing is not None and not force:
         # A retry of an append that already landed (response lost, job
         # restarted) must converge, not fail: if the definition the caller
@@ -1258,22 +1277,7 @@ def _run_append_mode(
             if source_newline(_retry_text) == "\r\n":
                 _retry_block = _ANY_NEWLINE_RE.sub("\r\n", _retry_block)
             if _retry_block.strip() and _retry_block.strip() in _retry_text:
-                rel_path_val = rel_display_path(append_path, root)
-                console.print(
-                    f"[bold]PRESENT[/] in {untrusted_ident(rel_path_val)} "
-                    f"(VA [cyan]0x{va_int:08x}[/]); nothing was written"
-                )
-                if json_output:
-                    json_print(
-                        {
-                            "action": "already_present",
-                            "dry_run": False,
-                            "file": str(rel_path_val),
-                            "va": f"0x{va_int:08x}",
-                            "size": size,
-                            "symbol": "_" + sanitize_name(existing.name),
-                        }
-                    )
+                _emit_already_present(existing.name)
                 return
         error_exit(
             f"VA 0x{va_int:08x} already in {append_path.name} — re-run with --force to replace its definition (nothing was written)",
@@ -1320,22 +1324,7 @@ def _run_append_mode(
         block = _ANY_NEWLINE_RE.sub(eol, block)
     # A forced retry must not create another definition of the same symbol.
     if block.strip() and block.strip() in existing_text:
-        rel_path_val = rel_display_path(append_path, root)
-        console.print(
-            f"[bold]PRESENT[/] in {untrusted_ident(rel_path_val)} "
-            f"(VA [cyan]0x{va_int:08x}[/]); nothing was written"
-        )
-        if json_output:
-            json_print(
-                {
-                    "action": "already_present",
-                    "dry_run": False,
-                    "file": str(rel_path_val),
-                    "va": f"0x{va_int:08x}",
-                    "size": size,
-                    "symbol": "_" + sanitize_name(generated_name),
-                }
-            )
+        _emit_already_present(generated_name)
         return
     if existing_text.endswith(eol * 2):
         separator = ""

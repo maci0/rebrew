@@ -1194,20 +1194,27 @@ def _accepts_feature(base_url: str, feature: str, client: HttpClient) -> bool:
         event.set()
 
 
-def _read_supported_features(url: str, client: HttpClient) -> frozenset[str]:
-    """One read of :data:`_FEATURES_PATH`, for :func:`_accepts_feature`."""
+def _fetch_discovery_json(
+    url: str,
+    client: HttpClient,
+    path: str,
+    *,
+    span_name: str,
+    max_bytes: int,
+) -> tuple[bool, Any]:
+    """GET a discovery JSON endpoint; returns ``(found, parsed_json)`` (``(False, None)`` on 404)."""
     try:
         # A client span, without a sent traceparent: the reply's headers
         # go to the caller as data, and the span joins the caller's trace
         # through context so a failing discovery probe is pivotable.
-        with telemetry.span("recompile.features", kind=telemetry.KIND_CLIENT) as sent:
+        with telemetry.span(span_name, kind=telemetry.KIND_CLIENT) as sent:
             sent.set("http.request.method", "GET")
-            sent.set("http.route", _FEATURES_PATH)
+            sent.set("http.route", path)
             reply = _read_capped(
                 client,
                 "GET",
-                f"{url}{_FEATURES_PATH}",
-                _MAX_FEATURES_BYTES,
+                f"{url}{path}",
+                max_bytes,
                 timeout=_DISCOVERY_TIMEOUT_SECONDS,
             )
             sent.set("http.response.status_code", reply.status_code)
@@ -1218,23 +1225,36 @@ def _read_supported_features(url: str, client: HttpClient) -> frozenset[str]:
             f"recompile service at {url} unreachable: {exc}", kind="network", retryable=True
         ) from exc
     if reply.status_code == 404:
-        return frozenset()
+        return False, None
     if reply.status_code != 200:
         raise RecompileError(
-            f"recompile service returned HTTP {reply.status_code} for {_FEATURES_PATH}",
+            f"recompile service returned HTTP {reply.status_code} for {path}",
             kind="http",
             status_code=reply.status_code,
             retryable=reply.status_code in RETRYABLE_HTTP_STATUS,
         )
     if reply.body is None:
-        raise RecompileError(f"recompile {_FEATURES_PATH} reply is too large", kind="protocol")
+        raise RecompileError(f"recompile {path} reply is too large", kind="protocol")
     try:
-        body = reply.parsed_json()
+        return True, reply.parsed_json()
     except Exception as exc:
         raise RecompileError(
-            f"recompile service returned non-JSON for {_FEATURES_PATH}: {exc}",
+            f"recompile service returned non-JSON for {path}: {exc}",
             kind="protocol",
         ) from exc
+
+
+def _read_supported_features(url: str, client: HttpClient) -> frozenset[str]:
+    """One read of :data:`_FEATURES_PATH`, for :func:`_accepts_feature`."""
+    found, body = _fetch_discovery_json(
+        url,
+        client,
+        _FEATURES_PATH,
+        span_name="recompile.features",
+        max_bytes=_MAX_FEATURES_BYTES,
+    )
+    if not found:
+        return frozenset()
     features = body.get("features") if isinstance(body, dict) else None
     if not isinstance(features, list):
         raise RecompileError(f"recompile {_FEATURES_PATH} has no feature list", kind="protocol")
@@ -1296,43 +1316,14 @@ def _remember_compilers(url: str, answer: frozenset[str] | None) -> None:
 
 def _read_installed_compilers(url: str, client: HttpClient) -> frozenset[str] | None:
     """One read of :data:`_COMPILERS_PATH`, for :func:`installed_compilers`."""
-    try:
-        with telemetry.span("recompile.compilers", kind=telemetry.KIND_CLIENT) as sent:
-            sent.set("http.request.method", "GET")
-            sent.set("http.route", _COMPILERS_PATH)
-            reply = _read_capped(
-                client,
-                "GET",
-                f"{url}{_COMPILERS_PATH}",
-                _MAX_COMPILERS_BYTES,
-                timeout=_DISCOVERY_TIMEOUT_SECONDS,
-            )
-            sent.set("http.response.status_code", reply.status_code)
-            if reply.status_code >= 500:
-                sent.fail(f"status {reply.status_code}")
-    except Exception as exc:
-        raise RecompileError(
-            f"recompile service at {url} unreachable: {exc}", kind="network", retryable=True
-        ) from exc
-    if reply.status_code == 404:
-        rows: Any = []
-    elif reply.status_code != 200:
-        raise RecompileError(
-            f"recompile service returned HTTP {reply.status_code} for {_COMPILERS_PATH}",
-            kind="http",
-            status_code=reply.status_code,
-            retryable=reply.status_code in RETRYABLE_HTTP_STATUS,
-        )
-    elif reply.body is None:
-        raise RecompileError(f"recompile {_COMPILERS_PATH} reply is too large", kind="protocol")
-    else:
-        try:
-            rows = reply.parsed_json()
-        except Exception as exc:
-            raise RecompileError(
-                f"recompile service returned non-JSON for {_COMPILERS_PATH}: {exc}",
-                kind="protocol",
-            ) from exc
+    found, payload = _fetch_discovery_json(
+        url,
+        client,
+        _COMPILERS_PATH,
+        span_name="recompile.compilers",
+        max_bytes=_MAX_COMPILERS_BYTES,
+    )
+    rows: Any = payload if found else []
     if not isinstance(rows, list) or not all(
         isinstance(row, dict) and isinstance(row.get("id"), str) for row in rows
     ):

@@ -423,73 +423,47 @@ def classify_compare_result(
             full_obj_bytes=full_obj_bytes,
         )
 
+    def _fail(
+        status: CompareStatus,
+        message: str,
+        *,
+        obj: bytes | None = None,
+        reloc_list: list[int] | None = None,
+        err: RebrewError | None = error,
+    ) -> CompareResult:
+        return CompareResult(
+            matched=False,
+            status=status,
+            match_percent=0.0,
+            delta=0,
+            obj_bytes=obj,
+            reloc_offsets=reloc_list,
+            message=message,
+            match_count=0,
+            error=err,
+        )
+
     if _result_unavailable(error):
         from rebrew.compiler.toolchain import CompilerNotOffered
 
         why = "" if isinstance(error, CompilerNotOffered) else " (service unavailable)"
-        return CompareResult(
-            matched=False,
-            status="NOT_RUN",
-            match_percent=0.0,
-            delta=0,
-            obj_bytes=None,
-            reloc_offsets=None,
-            message=f"not run{why}: {error}",
-            match_count=0,
-            error=error,
-        )
+        return _fail("NOT_RUN", f"not run{why}: {error}")
 
     from rebrew.compiler.toolchain import ToolchainError
 
     if isinstance(error, ToolchainError):
-        return CompareResult(
-            matched=False,
-            status="NOT_RUN",
-            match_percent=0.0,
-            delta=0,
-            obj_bytes=None,
-            reloc_offsets=None,
-            message=f"not run (toolchain): {error}",
-            match_count=0,
-            error=error,
-        )
-
+        return _fail("NOT_RUN", f"not run (toolchain): {error}")
     if "EXTRACT_ERROR" in msg:
-        return CompareResult(
-            matched=False,
-            status="EXTRACT_ERROR",
-            match_percent=0.0,
-            delta=0,
-            obj_bytes=None,
-            reloc_offsets=None,
-            message=msg,
-            match_count=0,
-            error=error,
-        )
-
+        return _fail("EXTRACT_ERROR", msg)
     if "COMPILE_ERROR" in msg or obj_bytes is None:
-        return CompareResult(
-            matched=False,
-            status="COMPILE_ERROR",
-            match_percent=0.0,
-            delta=0,
-            obj_bytes=None,
-            reloc_offsets=None,
-            message=msg,
-            match_count=0,
-            error=error,
-        )
-
+        return _fail("COMPILE_ERROR", msg)
     if "MISSING" in msg:
-        return CompareResult(
-            matched=False,
-            status="MISSING_SIZE" if "SIZE" in msg else "MISSING_FILE",
-            match_percent=0.0,
-            delta=0,
-            obj_bytes=obj_bytes,
-            reloc_offsets=relocs,
-            message=msg,
-            match_count=0,
+        return _fail(
+            "MISSING_SIZE" if "SIZE" in msg else "MISSING_FILE",
+            msg,
+            obj=obj_bytes,
+            reloc_list=relocs,
+            err=None,
         )
 
     match_percent = 0.0

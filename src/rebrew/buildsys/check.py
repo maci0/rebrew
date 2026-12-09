@@ -568,18 +568,49 @@ def _source_exists(src: str, root: Path) -> bool:
     return (path if path.is_absolute() else root / path).exists()
 
 
-def _check_ninja_objects(build_dir: Path, checked: int) -> dict[str, Any] | None:
-    """Run ``ninja -n`` to verify object/header freshness without executing recipes."""
-    if shutil.which("ninja") is None:
-        return {
-            "status": "not-configured",
-            "checked": checked,
-            "drift": [],
-            "message": "object freshness requires Ninja on PATH",
-        }
+def _check_result(
+    status: str, checked: int, message: str, drift: list[dict[str, str]] | None = None
+) -> dict[str, Any]:
+    return {
+        "status": status,
+        "checked": checked,
+        "drift": [] if drift is None else drift,
+        "message": message,
+    }
+
+
+def _drift_result(checked: int, drift: list[dict[str, str]], where: str) -> dict[str, Any]:
+    first = ", ".join(f"{Path(d['obj'].replace(chr(92), '/')).name}:{d['flag']}" for d in drift[:4])
+    return _check_result(
+        "drift", checked, f"{len(drift)} unrecorded flag token(s) {where} (first: {first})", drift
+    )
+
+
+def _stale_objects_result(build_dir: Path, checked: int) -> dict[str, Any]:
+    return _check_result(
+        "drift",
+        checked,
+        "native objects need rebuilding (including header dependencies)",
+        [{"obj": str(build_dir), "flag": "STALE OBJECTS"}],
+    )
+
+
+def _run_freshness_probe(
+    cmd: list[str],
+    build_dir: Path,
+    checked: int,
+    *,
+    tool: str,
+    tool_label: str,
+    timeout_desc: str,
+) -> subprocess.CompletedProcess[str] | dict[str, Any]:
+    if shutil.which(tool) is None:
+        return _check_result(
+            "not-configured", checked, f"object freshness requires {tool_label} on PATH"
+        )
     try:
-        result = run_process_group(
-            ["ninja", "-n"],
+        return run_process_group(
+            cmd,
             cwd=build_dir,
             capture_output=True,
             text=True,
@@ -588,36 +619,37 @@ def _check_ninja_objects(build_dir: Path, checked: int) -> dict[str, Any] | None
             timeout=MAKE_QUERY_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
-        return {
-            "status": "not-configured",
-            "checked": checked,
-            "drift": [],
-            "message": (
-                f"object freshness check timed out after {MAKE_QUERY_TIMEOUT_S:g}s "
-                f"(ninja -n in {build_dir})"
-            ),
-        }
+        return _check_result(
+            "not-configured",
+            checked,
+            f"object freshness check timed out after {MAKE_QUERY_TIMEOUT_S:g}s ({timeout_desc})",
+        )
     except OSError as exc:
-        return {
-            "status": "not-configured",
-            "checked": checked,
-            "drift": [],
-            "message": f"could not run ninja for the object freshness check: {exc}",
-        }
+        return _check_result(
+            "not-configured",
+            checked,
+            f"could not run {tool} for the object freshness check: {exc}",
+        )
+
+
+def _check_ninja_objects(build_dir: Path, checked: int) -> dict[str, Any] | None:
+    """Run ``ninja -n`` to verify object/header freshness without executing recipes."""
+    result = _run_freshness_probe(
+        ["ninja", "-n"],
+        build_dir,
+        checked,
+        tool="ninja",
+        tool_label="Ninja",
+        timeout_desc=f"ninja -n in {build_dir}",
+    )
+    if isinstance(result, dict):
+        return result
     if result.returncode != 0:
-        return {
-            "status": "not-configured",
-            "checked": checked,
-            "drift": [],
-            "message": f"object freshness check failed: {result.stderr.strip()}",
-        }
+        return _check_result(
+            "not-configured", checked, f"object freshness check failed: {result.stderr.strip()}"
+        )
     if "ninja: no work to do." not in result.stdout:
-        return {
-            "status": "drift",
-            "checked": checked,
-            "drift": [{"obj": str(build_dir), "flag": "STALE OBJECTS"}],
-            "message": "native objects need rebuilding (including header dependencies)",
-        }
+        return _stale_objects_result(build_dir, checked)
     return None
 
 
@@ -736,12 +768,11 @@ def _check_file_api(
     sources_map: dict[str, set[str]] = api["sources"]
     order: list[str] = api["order"]
     if not order:
-        return {
-            "status": "not-configured",
-            "checked": 0,
-            "drift": [],
-            "message": f"CMake File API codemodel in {build_dir} lists no compiled sources",
-        }
+        return _check_result(
+            "not-configured",
+            0,
+            f"CMake File API codemodel in {build_dir} lists no compiled sources",
+        )
 
     absent = [s for s in order if not _source_exists(s, root)]
     if absent:
@@ -772,25 +803,14 @@ def _check_file_api(
         checked = len(order)
 
     if drift:
-        first = ", ".join(
-            f"{Path(d['obj'].replace(chr(92), '/')).name}:{d['flag']}" for d in drift[:4]
-        )
-        return {
-            "status": "drift",
-            "checked": checked,
-            "drift": drift,
-            "message": f"{len(drift)} unrecorded flag token(s) against CMake File API (first: {first})",
-        }
+        return _drift_result(checked, drift, "against CMake File API")
     if objects and build_ninja.is_file():
         stale = _check_ninja_objects(build_dir, checked)
         if stale is not None:
             return stale
-    return {
-        "status": "ok",
-        "checked": checked,
-        "drift": [],
-        "message": f"CMake File API agrees with build tree ({checked} object(s) checked)",
-    }
+    return _check_result(
+        "ok", checked, f"CMake File API agrees with build tree ({checked} object(s) checked)"
+    )
 
 
 def _check_compile_commands(
@@ -802,12 +822,11 @@ def _check_compile_commands(
 ) -> dict[str, Any]:
     """Validate a build tree using ``compile_commands.json`` (and ``build.ninja`` if present)."""
     if not entries:
-        return {
-            "status": "not-configured",
-            "checked": 0,
-            "drift": [],
-            "message": f"{build_dir / 'compile_commands.json'} contains no compile entries",
-        }
+        return _check_result(
+            "not-configured",
+            0,
+            f"{build_dir / 'compile_commands.json'} contains no compile entries",
+        )
     root = project_root if project_root is not None else build_dir.parent
 
     def _resolves(entry: dict[str, Any]) -> bool:
@@ -829,32 +848,23 @@ def _check_compile_commands(
         by_file = {e["file"]: set(e["tokens"]) for e in entries}
         checked, drift = _ninja_flag_drift(build_ninja, by_file, root)
         if drift:
-            first = ", ".join(
-                f"{Path(d['obj'].replace(chr(92), '/')).name}:{d['flag']}" for d in drift[:4]
-            )
-            return {
-                "status": "drift",
-                "checked": checked,
-                "drift": drift,
-                "message": f"{len(drift)} unrecorded flag token(s) in build.ninja (first: {first})",
-            }
+            return _drift_result(checked, drift, "in build.ninja")
         if objects:
             stale = _check_ninja_objects(build_dir, checked)
             if stale is not None:
                 return stale
-        return {
-            "status": "ok",
-            "checked": checked or len(entries),
-            "drift": [],
-            "message": f"build.ninja agrees with compile_commands.json ({checked or len(entries)} object(s) checked)",
-        }
+        count = checked or len(entries)
+        return _check_result(
+            "ok",
+            count,
+            f"build.ninja agrees with compile_commands.json ({count} object(s) checked)",
+        )
 
-    return {
-        "status": "ok",
-        "checked": len(entries),
-        "drift": [],
-        "message": f"compile_commands.json sources verified ({len(entries)} object(s) checked)",
-    }
+    return _check_result(
+        "ok",
+        len(entries),
+        f"compile_commands.json sources verified ({len(entries)} object(s) checked)",
+    )
 
 
 def _makefile_objects_stale(
@@ -907,75 +917,40 @@ def _makefile_objects_stale(
 
     expansion = _probe_expansion(build_text, build_make)
     if expansion is not None:
-        return {
-            "status": "not-configured",
-            "checked": checked,
-            "drift": [],
-            "message": (
+        return _check_result(
+            "not-configured",
+            checked,
+            (
                 f"object freshness probe refused: {expansion} -- "
                 f"{build_make} is not trusted to run on the host; re-run the configure step"
             ),
-        }
-    if shutil.which("make") is None:
-        return {
-            "status": "not-configured",
-            "checked": checked,
-            "drift": [],
-            "message": "object freshness requires Make on PATH",
-        }
+        )
     # Make owns the dependency graph, including headers; source-only mtime
     # checks miss stale objects after a shared header changes. The preflight
     # above refuses known forms that execute even in query mode.
-    # make echoes build.make paths in the host encoding; decode losslessly so a
-    # non-UTF-8 byte under LC_ALL=C cannot raise UnicodeDecodeError.  Bounded
-    # and group-killed: make -q can recurse into a hung sub-make or stall on a
-    # wedged mount, and a probe that did not finish must not read as clean.
-    try:
-        result = run_process_group(
-            [
-                "make",
-                "-q",
-                "-f",
-                str(build_make.resolve()),
-                "--",
-                *dict.fromkeys(obj for obj, _ in compile_lines),
-            ],
-            cwd=build_dir,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="surrogateescape",
-            timeout=MAKE_QUERY_TIMEOUT_S,
-        )
-    except subprocess.TimeoutExpired:
-        return {
-            "status": "not-configured",
-            "checked": checked,
-            "drift": [],
-            "message": (
-                f"object freshness check timed out after {MAKE_QUERY_TIMEOUT_S:g}s "
-                f"(make -q over {len(compile_lines)} target(s) in {build_make})"
-            ),
-        }
-    except OSError as exc:
-        # make left PATH or lost its exec bit after the which() above.
-        return {
-            "status": "not-configured",
-            "checked": checked,
-            "drift": [],
-            "message": f"could not run make for the object freshness check: {exc}",
-        }
+    result = _run_freshness_probe(
+        [
+            "make",
+            "-q",
+            "-f",
+            str(build_make.resolve()),
+            "--",
+            *dict.fromkeys(obj for obj, _ in compile_lines),
+        ],
+        build_dir,
+        checked,
+        tool="make",
+        tool_label="Make",
+        timeout_desc=f"make -q over {len(compile_lines)} target(s) in {build_make}",
+    )
+    if isinstance(result, dict):
+        return result
+    if result.returncode == 1:
+        return _stale_objects_result(build_dir, checked)
     if result.returncode:
-        return {
-            "status": "drift" if result.returncode == 1 else "not-configured",
-            "checked": checked,
-            "drift": [{"obj": str(build_dir), "flag": "STALE OBJECTS"}]
-            if result.returncode == 1
-            else [],
-            "message": "native objects need rebuilding (including header dependencies)"
-            if result.returncode == 1
-            else f"object freshness check failed: {result.stderr.strip()}",
-        }
+        return _check_result(
+            "not-configured", checked, f"object freshness check failed: {result.stderr.strip()}"
+        )
     return None
 
 
@@ -1010,15 +985,14 @@ def check(
         cc = parse_compile_commands(build_dir)
         if cc is not None:
             return _check_compile_commands(build_dir, cc, project_root, objects=objects)
-        return {
-            "status": "not-configured",
-            "checked": 0,
-            "drift": [],
-            "message": (
+        return _check_result(
+            "not-configured",
+            0,
+            (
                 f"no {build_dir / 'CMakeFiles'}/<target>.dir holds build.make and flags.make "
                 f"-- {build_dir} is not configured"
             ),
-        }
+        )
 
     root = project_root if project_root is not None else build_dir.parent
     compiler_args = _compiler_args(build_dir)
@@ -1028,12 +1002,9 @@ def check(
     for bm_dir in target_dirs:
         build_make, flags_make = bm_dir / "build.make", bm_dir / "flags.make"
         if not build_make.is_file():
-            return {
-                "status": "not-configured",
-                "checked": 0,
-                "drift": [],
-                "message": f"{build_make} does not exist -- {build_dir} is not configured",
-            }
+            return _check_result(
+                "not-configured", 0, f"{build_make} does not exist -- {build_dir} is not configured"
+            )
         # CMake writes UTF-8; never decode with the platform default (cp1252 on
         # Windows, etc.): a non-ASCII path in build.make would mojibake or raise.
         build_text = build_make.read_text(encoding="utf-8", errors="replace")
@@ -1073,26 +1044,17 @@ def check(
         # here is the silent pass this command exists to prevent.
         first = ", ".join(sorted(set(all_lines))[:4])
         where = target_dirs[0] / "flags.make" if len(target_dirs) == 1 else build_dir / "CMakeFiles"
-        return {
-            "status": "not-configured",
-            "checked": 0,
-            "drift": [],
-            "message": (
+        return _check_result(
+            "not-configured",
+            0,
+            (
                 f"no object in build.make has a Custom flags comment in "
                 f"{where} (first: {first}) -- re-run the configure step"
             ),
-        }
+        )
 
     if drift:
-        first = ", ".join(
-            f"{Path(d['obj'].replace(chr(92), '/')).name}:{d['flag']}" for d in drift[:4]
-        )
-        return {
-            "status": "drift",
-            "checked": checked,
-            "drift": drift,
-            "message": (f"{len(drift)} unrecorded flag token(s) in build.make (first: {first})"),
-        }
+        return _drift_result(checked, drift, "in build.make")
     if objects:
         for build_make, build_text, compile_lines in targets:
             if compile_lines:
@@ -1101,12 +1063,9 @@ def check(
                 )
                 if stale is not None:
                     return stale
-    return {
-        "status": "ok",
-        "checked": checked,
-        "drift": [],
-        "message": f"build.make agrees with flags.make ({checked} object(s) checked)",
-    }
+    return _check_result(
+        "ok", checked, f"build.make agrees with flags.make ({checked} object(s) checked)"
+    )
 
 
 #: Keep RST design notes out of help: Rich displays their double backticks and emphasis markers

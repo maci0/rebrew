@@ -185,42 +185,24 @@ def write_elf_object(
     ei_class = 2 if is_64 else 1
     ei_data = 2 if endian == "big" else 1
     e_ident = b"\x7fELF" + bytes((ei_class, ei_data, 1, 0)) + b"\x00" * 8
-    if is_64:
-        ehdr = struct.pack(
-            f"{endian_prefix}16sHHIQQQIHHHHHH",
-            e_ident,
-            1,  # e_type: ET_REL
-            machine,
-            1,  # e_version
-            0,  # e_entry
-            0,  # e_phoff
-            shoff,
-            0,  # e_flags
-            ehdr_size,
-            0,  # e_phentsize
-            0,  # e_phnum
-            shdr_size,
-            5,  # e_shnum
-            4,  # e_shstrndx
-        )
-    else:
-        ehdr = struct.pack(
-            f"{endian_prefix}16sHHIIIIIHHHHHH",
-            e_ident,
-            1,  # e_type: ET_REL
-            machine,
-            1,  # e_version
-            0,  # e_entry
-            0,  # e_phoff
-            shoff,
-            0,  # e_flags
-            ehdr_size,
-            0,  # e_phentsize
-            0,  # e_phnum
-            shdr_size,
-            5,  # e_shnum
-            4,  # e_shstrndx
-        )
+    ehdr_fmt = f"{endian_prefix}16sHHIQQQIHHHHHH" if is_64 else f"{endian_prefix}16sHHIIIIIHHHHHH"
+    ehdr = struct.pack(
+        ehdr_fmt,
+        e_ident,
+        1,  # e_type: ET_REL
+        machine,
+        1,  # e_version
+        0,  # e_entry
+        0,  # e_phoff
+        shoff,
+        0,  # e_flags
+        ehdr_size,
+        0,  # e_phentsize
+        0,  # e_phnum
+        shdr_size,
+        5,  # e_shnum
+        4,  # e_shstrndx
+    )
 
     def _shdr(
         name: int,

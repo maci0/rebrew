@@ -137,6 +137,18 @@ def _generate_bss_fix(
 
     # Generated declarations (offset -> size) kept across reruns; a
     # user-created bss_padding.c (different header) is left alone.
+    def _emit_fix_bss_noop(msg: str) -> None:
+        json_print(
+            {
+                "action": "fix_bss",
+                "file": out_file.name,
+                "dry_run": dry_run,
+                "existing_arrays": 0,
+                "new_arrays": 0,
+                "message": msg,
+            }
+        )
+
     existing_decls: dict[int, int] = {}
     if out_file.exists():
         # newline="": a CRLF file must compare as drift from the LF text.
@@ -149,40 +161,21 @@ def _generate_bss_fix(
                 "Remove it or move it aside to regenerate the padding."
             )
             if json_output:
-                json_print(
-                    {
-                        "action": "fix_bss",
-                        "file": out_file.name,
-                        "dry_run": dry_run,
-                        "existing_arrays": 0,
-                        "new_arrays": 0,
-                        "message": message,
-                    }
-                )
-                return
-            console.print(f"[yellow]{message}[/yellow]")
+                _emit_fix_bss_noop(message)
+            else:
+                console.print(f"[yellow]{message}[/yellow]")
             return
         for m in _GAP_DECL_RE.finditer(text):
             existing_decls[int(m.group(1), 16)] = int(m.group(2))
 
     if not report.gaps and not existing_decls:
         if json_output:
-            json_print(
-                {
-                    "action": "fix_bss",
-                    "file": out_file.name,
-                    "dry_run": dry_run,
-                    "existing_arrays": 0,
-                    "new_arrays": 0,
-                    "message": (
-                        "No BSS gaps detected. Layout is perfect!"
-                        if report.known_entries
-                        else "No annotated BSS globals — nothing to verify."
-                    ),
-                }
+            _emit_fix_bss_noop(
+                "No BSS gaps detected. Layout is perfect!"
+                if report.known_entries
+                else "No annotated BSS globals — nothing to verify."
             )
-            return
-        if report.known_entries:
+        elif report.known_entries:
             console.print("No BSS gaps detected. Layout is perfect!")
         else:
             console.print(

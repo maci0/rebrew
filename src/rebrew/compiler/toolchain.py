@@ -1193,14 +1193,27 @@ def image_present(tag: str, use_cache: bool = True, *, runtime: str | None = Non
                 return True
     if not docker_available(selected_runtime):
         return False
+    r = _inspect_image(selected_runtime, tag)
+    present = r.returncode == 0
+    with _DOCKER_MEMO_LOCK:
+        if present:
+            import time
+
+            if len(_image_presence) >= _IMAGE_PRESENCE_MAX and key not in _image_presence:
+                oldest = next(iter(_image_presence))
+                _image_presence.pop(oldest, None)
+            _image_presence[key] = time.monotonic()
+        else:
+            # Drop a stale positive if the image vanished under us.
+            _image_presence.pop(key, None)
+    return present
+
+
+def _inspect_image(runtime: str, tag: str, *extra: str) -> subprocess.CompletedProcess[str]:
+    """Run ``<runtime> image inspect [*extra] <tag>`` and wrap failures in ToolchainError."""
     try:
-        r = run_process_group(
-            [
-                selected_runtime,
-                "image",
-                "inspect",
-                tag,
-            ],
+        return run_process_group(
+            [runtime, "image", "inspect", *extra, tag],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -1217,19 +1230,6 @@ def image_present(tag: str, use_cache: bool = True, *, runtime: str | None = Non
             kind="docker",
             retryable=True,
         ) from exc
-    present = r.returncode == 0
-    with _DOCKER_MEMO_LOCK:
-        if present:
-            import time
-
-            if len(_image_presence) >= _IMAGE_PRESENCE_MAX and key not in _image_presence:
-                oldest = next(iter(_image_presence))
-                _image_presence.pop(oldest, None)
-            _image_presence[key] = time.monotonic()
-        else:
-            # Drop a stale positive if the image vanished under us.
-            _image_presence.pop(key, None)
-    return present
 
 
 def _image_id(tag: str) -> str | None:
@@ -1238,21 +1238,7 @@ def _image_id(tag: str) -> str | None:
     primitive calls it around image changes where freshness matters."""
     if not docker_available():
         return None
-    try:
-        r: subprocess.CompletedProcess[str] = run_process_group(
-            [container_runtime(), "image", "inspect", "--format", "{{.Id}}", tag],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ToolchainError(
-            f"docker image inspect {tag} failed: {exc}",
-            kind="docker",
-            retryable=True,
-        ) from exc
+    r = _inspect_image(container_runtime(), tag, "--format", "{{.Id}}")
     if r.returncode != 0 or not r.stdout.strip():
         return None
     return r.stdout.strip()
