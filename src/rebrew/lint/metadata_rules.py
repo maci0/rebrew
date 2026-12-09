@@ -543,13 +543,20 @@ def check_W031_metadata_store(
         r"(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|$)", re.IGNORECASE
     )
 
+    _safe_file_seen: set[str] = set()
+
     def _is_safe_ident_file(v: str) -> bool:
-        return (
+        if v in _safe_file_seen:
+            return True
+        if (
             len(v) <= 240
             and ".." not in v
             and _safe_ident_file_match(v) is not None
             and _win_reserved_re.search(v) is None
-        )
+        ):
+            _safe_file_seen.add(v)
+            return True
+        return False
 
     _history_event_keys = frozenset({"old_status", "new_status", "changed_at", "updated_by"})
     _history_statuses = frozenset(KNOWN_STATUSES) | {"UNKNOWN", ""}
@@ -958,23 +965,28 @@ def check_W034_identity_paths(
         win_reserved_re = re.compile(
             r"(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|$)", re.IGNORECASE
         )
+        seen_valid_files: set[str] = set()
         problems: list[str] = []
         for key, entry in doc.items():
-            if not isinstance(entry, dict):
+            if type(entry) is not dict and not isinstance(entry, dict):
                 continue
             raw_file = entry.get("file")
             if not raw_file:
                 continue
             value = raw_file if type(raw_file) is str else str(raw_file)
+            if value in seen_valid_files:
+                continue
             if (
                 len(value) <= 240
                 and ".." not in value
                 and safe_file_match(value) is not None
                 and win_reserved_re.search(value) is None
             ):
+                seen_valid_files.add(value)
                 continue
             try:
                 validate_identity_file(value)
+                seen_valid_files.add(value)
             except ValueError as exc:
                 problems.append(f"{key}: {exc}")
         if not problems:

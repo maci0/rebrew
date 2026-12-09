@@ -617,17 +617,36 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             return None
         if len(body) > ADDRESS_COMMENT_BODY_MAX_CHARS:
             return None
-        match = pattern.fullmatch(body)
-        if match is None:
-            return None
-        module, address = match["module"], match["va"]
+        parts = body.split()
         if (
-            not module
-            or any(c.isspace() for c in module)
-            or not address
-            or _VA_RE.fullmatch(address) is None
+            len(parts) == 3
+            and parts[0] == "ADDRESS:"
+            and parts[1].isascii()
+            and parts[2].startswith("0x")
+            and len(parts[2]) > 2
+            and parts[2][2:].isalnum()
         ):
-            return None
+            try:
+                va_val = int(parts[2], 16)
+            except ValueError:
+                return None
+            module = parts[1]
+        else:
+            match = pattern.fullmatch(body)
+            if match is None:
+                return None
+            raw_module, address = match["module"], match["va"]
+            if (
+                not raw_module
+                or any(c.isspace() for c in raw_module)
+                or not address
+                or _VA_RE.fullmatch(address) is None
+            ):
+                return None
+            module = (
+                raw_module if raw_module.isascii() else unicodedata.normalize("NFC", raw_module)
+            )
+            va_val = int(address, 16)
         # Check the immediately preceding line for a backslash line continuation
         # (a multiline string literal cannot reach this line without one).
         if line_start >= 2 and (
@@ -646,9 +665,7 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             return None
         line_num += source.count("\n", line_cursor, line_start)
         line_cursor = line_start
-        anchors_raw.append(
-            (unicodedata.normalize("NFC", module), int(address, 16), line_num, line_end)
-        )
+        anchors_raw.append((module, va_val, line_num, line_end))
         pos = source.find("ADDRESS:", line_end)
 
     if not anchors_raw:

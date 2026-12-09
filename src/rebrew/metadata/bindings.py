@@ -1160,7 +1160,7 @@ def _function_annotations_from_metadata(
                     rows.append(row)
                     seen.add((row[0], row[1]))
 
-    rel = rel_display_path(filepath, base_dir)
+    rel = filepath.name if base_dir is None else rel_display_path(filepath, base_dir)
     results: list[SourceBinding] = []
     prototypes: _DefinitionPrototypes | None = None
     # The target spelling is fixed for this file; folding it once keeps a
@@ -1973,11 +1973,17 @@ def source_bindings(
     data_rows: dict[tuple[str, int], list[SourceBinding]] = {}
     for row in rows:
         row_is_data = row.kind in DATA_KINDS
-        indexed[(preset_module_key(row.module), row.va, row_is_data)] = row
+        rmod = row.module
+        rmod_key = rmod if rmod.isascii() and rmod.isupper() else preset_module_key(rmod)
+        indexed[(rmod_key, row.va, row_is_data)] = row
         if row_is_data:
-            data_rows.setdefault((row.module, row.va), []).append(row)
+            data_rows.setdefault((rmod, row.va), []).append(row)
     functions: dict[tuple[str, int], dict[str, Any]] | None = function_entries
-    target = preset_module_key(target_name) if target_name else ""
+    target = (
+        target_name
+        if target_name and target_name.isascii() and target_name.isupper()
+        else (preset_module_key(target_name) if target_name else "")
+    )
     # Resolved lazily and once per source: a store row only needs the project
     # root when it carries binding history, while the walk costs a stat per
     # ancestor.  Resolving it per anchor made a 1000-anchor file pay 1000 walks.
@@ -1991,7 +1997,8 @@ def source_bindings(
     skipped: set[tuple[str, int, bool]] = set()
     history_funcs: tuple[Any, Any] | None = None
     for anchor in anchors:
-        mod_key = preset_module_key(anchor.module)
+        amod = anchor.module
+        mod_key = amod if amod.isascii() and amod.isupper() else preset_module_key(amod)
         if target and mod_key != target:
             continue
         is_data = anchor.kind == "DATA"

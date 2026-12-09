@@ -69,6 +69,9 @@ lazy from rebrew.utils import (
     split_source_lines,
     try_parse_int,
 )
+lazy from rebrew.utils import (
+    posix_child as _posix_child,
+)
 lazy from rebrew.workspace.names import is_placeholder_name
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
@@ -1566,7 +1569,8 @@ def lint_file(
             line, "E024", f"{key} belongs in metadata; source accepts ADDRESS anchors only"
         )
 
-    relative = rel_display_path(resolved_file, resolved_dir)
+    _rel_child = _posix_child(str(resolved_file), str(resolved_dir))
+    relative = _rel_child if _rel_child else rel_display_path(resolved_file, resolved_dir)
     if preloaded_source_files is not None:
         supported = relative in preloaded_source_files
     else:
