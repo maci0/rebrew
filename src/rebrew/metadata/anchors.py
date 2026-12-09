@@ -283,6 +283,7 @@ def parse_address_anchors(
             _ANCHOR_CACHE.move_to_end(key)
             return list(_ANCHOR_CACHE[key])
     result = _parse_address_anchors(source, syntax)
+    _refuse_same_module_stack(result)
     if len(source) <= _ANCHOR_CACHE_MAX_CHARS:
         with _ANCHOR_LOCK:
             if key not in _ANCHOR_CACHE:
@@ -295,6 +296,20 @@ def parse_address_anchors(
                     evicted, _ = _ANCHOR_CACHE.popitem(last=False)
                     _ANCHOR_CACHE_CHARS -= len(evicted[0])
     return list(result)
+
+
+def _refuse_same_module_stack(anchors: list[AddressAnchor]) -> None:
+    """Stacked anchors name one declaration in several targets; two for one module
+    would place one declaration at two addresses."""
+    seen: dict[tuple[str, int], AddressAnchor] = {}
+    for anchor in anchors:
+        first = seen.setdefault((anchor.module, anchor.definition_line), anchor)
+        if first is not anchor:
+            raise ValueError(
+                f"line {first.line}: {anchor.module} anchors 0x{first.va:x} (line {first.line}) "
+                f"and 0x{anchor.va:x} (line {anchor.line}) both bind {anchor.name!r} at line "
+                f"{anchor.definition_line}; put each address directly above its own declaration"
+            )
 
 
 def _scan_anchor_comments(

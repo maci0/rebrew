@@ -79,6 +79,22 @@ class TestAddressAnchors:
         with pytest.raises(ValueError, match="line 1:"):
             parse_address_anchors(source)
 
+    def test_refuses_two_same_module_anchors_on_one_declaration(self) -> None:
+        """A function anchor stacked over a variable's anchor bound both VAs to
+        the variable; one declaration cannot sit at two addresses in a target."""
+        source = (
+            "/* ADDRESS: CORSAIRS 0x00408785 */\n\n"
+            "/* ADDRESS: CORSAIRS 0x004d1a3a */\n"
+            "static unsigned int DAT_004d1a3a = 0;\n\n"
+            "unsigned int fcn_00408785(void) { return DAT_004d1a3a; }\n"
+        )
+        with pytest.raises(
+            ValueError,
+            match=r"line 1: CORSAIRS anchors 0x408785 \(line 1\) and 0x4d1a3a \(line 3\) "
+            r"both bind 'DAT_004d1a3a' at line 4",
+        ):
+            parse_address_anchors(source)
+
     def test_strings_and_disabled_comment_text_are_not_anchors(self) -> None:
         assert parse_address_anchors('char *s = "// ADDRESS: S 0x1000";\n') == []
         assert parse_address_anchors("/* disabled\n// ADDRESS: S 0x1000\n*/\nint x;") == []
