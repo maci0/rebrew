@@ -352,7 +352,11 @@ def _target_view(
             raise ProjectCoverageError(
                 f"{cfg.target_name}: target binary missing: {cfg.target_binary}"
             )
-        before = _inputs(cfg, scans if attempt == 0 else None)
+        # The poll's memoized metadata file list is only good for the first
+        # read; the retry and every after-build read list the stores afresh,
+        # or a store created during the build goes unseen until publication.
+        with contextlib.nullcontext() if attempt == 0 else _meta_inputs_scope():
+            before = _inputs(cfg, scans if attempt == 0 else None)
         # Parse once; the catalog build would otherwise re-parse for text_size and the grid.
         bin_info = load_binary(cfg.target_binary)
         data = build_catalog_data(cfg, progress=False, trusted=trusted, bin_info=bin_info)["data"]
@@ -378,7 +382,8 @@ def _target_view(
         snapshot = snapshot_from_document(
             cfg.root / "rebrew-project.toml", document, cfg.target_name
         )
-        after = _inputs(cfg)
+        with _meta_inputs_scope():
+            after = _inputs(cfg)
         if before == after:
             baseline = {
                 "version": document["version"],

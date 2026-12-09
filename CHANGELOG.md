@@ -25,6 +25,7 @@
 - **Fixed:** `rebrew coverage serve` prints its INFO lines again ("client disconnected", the refusal lines) under the CLI's default WARNING level. A change after 6.118.0 stopped raising the dashboard logger to INFO, so those records were dropped.
 - **Breaking:** `attach_server_log_handler` (`rebrew.telemetry`) loses its `set_level_info` parameter: both servers now always log at INFO.
 - **Fixed:** a coverage export (`rebrew coverage export`, the live dashboard) writes a function or global whose `files`, `owners`, `referenced_in` or `declared_in` is one string (hand-edited catalog data) as that string again. A change after 6.118.0 decoded such a string as JSON, so `a.c` aborted the export with a decode error and `123` became a number.
+- **Fixed:** live project coverage (`rebrew coverage serve`) retries a target silently when a metadata store is created while it is being read, as 6.118.0 did. A change after 6.118.0 checked the inputs after the build against the metadata file list taken when the poll started, missed the new store, and then failed the target for that poll ("inputs changed while project coverage was being read").
 
 ## [6.142.0] - 2026-12-09
 

@@ -682,6 +682,27 @@ class TestProjectCoherence:
         assert "inputs changed" in view.failures["good"]
         assert view.snapshots["zother"].functions[0].status == "NEAR_MATCHING"
 
+    def test_store_created_during_a_build_is_retried_not_failed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A metadata store that appears mid-build retries the target in the same poll."""
+        _project(tmp_path)
+        original = coverage_project.build_catalog_data
+        created = False
+
+        def _create_store(cfg: Any, **kwargs: Any) -> dict[str, Any]:
+            nonlocal created
+            if not created:
+                created = True
+                (tmp_path / "rebrew-data.toml").write_text("format = 2\n")
+            return original(cfg, **kwargs)
+
+        monkeypatch.setattr(coverage_project, "build_catalog_data", _create_store)
+        view = load_project_coverage(tmp_path)
+        assert created
+        assert dict(view.failures) == {}
+        assert set(view.snapshots) == {"good"}
+
     def test_final_validation_error_is_target_scoped(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
