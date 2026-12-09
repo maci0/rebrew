@@ -1090,6 +1090,23 @@ class TestRenameCli:
         assert data["new_name"] == "new_fn"
         assert data["files_updated"] >= 1
 
+    def test_identity_whose_definition_already_has_another_name_is_refused(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """The row says old_fn, the file defines new_fn: no edit can land, so say how to rebind."""
+        f = tmp_path / "src" / "SERVER" / "old_fn.c"
+        f.parent.mkdir(parents=True)
+        text = "/* ADDRESS: SERVER 0x1000 */\nint new_fn(void) { return 0; }\n"
+        write_source(
+            f, text, encoding="utf-8", metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}}
+        )
+        result = self._invoke(tmp_path, monkeypatch, "--json", "old_fn", "new_fn")
+        assert result.exit_code != 0, result.output
+        message = json.loads(result.output.strip().splitlines()[-1])["error"]["message"]
+        assert "defines new_fn" in message
+        assert "rebrew source binding rebind 0x00001000" in message
+        assert f.read_text(encoding="utf-8") == text
+
     def test_typo_old_name_onto_an_existing_function_is_not_found(
         self, tmp_path: Path, monkeypatch: Any
     ) -> None:

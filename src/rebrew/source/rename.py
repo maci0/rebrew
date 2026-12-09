@@ -607,6 +607,18 @@ def _plan_function(
     actual_old = rename_source_name(old_name, old_sym)
     if actual_old == new_name and filepath.is_file() and new_file is None:
         return _already_named_plan(selected, actual_old, filepath, new_name)
+    defined = _anchored_name(filepath, selected)
+    if defined and defined != actual_old:
+        # The definition already carries another name, so no source edit can land
+        # and the row would keep the stale name: rebinding records the definition.
+        error_exit(
+            f"{rel_display_path(filepath, cfg.root)} defines {defined} at "
+            f"{selected.module}.0x{selected.va:08x}, not {actual_old}; to record that "
+            f"definition run: rebrew source binding rebind 0x{selected.va:08x} "
+            f"{rel_display_path(filepath, cfg.root)} --name {defined} --reason ... --dry-run",
+            json_mode=json_output,
+            kind="usage",
+        )
     if not filepath.is_file() and filepath.stem in (actual_old, old_name):
         # The definition file moved with the landed rename; the stem
         # now carries the new name.
@@ -646,6 +658,21 @@ def _plan_function(
         "va": f"0x{selected.va:08x}",
         "new_symbol": redecorated_symbol(old_sym or actual_old, new_name, underscore=True),
     }
+
+
+def _anchored_name(filepath: Path, selected: Selection) -> str:
+    """Name of the declaration *filepath* anchors at *selected*, or ``""`` when none is."""
+    from rebrew.config.address_comments import address_comments_for_file
+    from rebrew.metadata.anchors import parse_address_anchors
+
+    try:
+        text, _ = read_source_text(filepath)
+        anchors = parse_address_anchors(text, syntax=address_comments_for_file(filepath))
+    except OSError, UnicodeDecodeError, ValueError:
+        return ""  # an unreadable or malformed file is reported by the plan itself
+    return next(
+        (a.name for a in anchors if a.va == selected.va and a.module == selected.module), ""
+    )
 
 
 def _already_named_plan(
