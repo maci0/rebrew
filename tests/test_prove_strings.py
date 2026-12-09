@@ -80,6 +80,44 @@ class TestStringImports:
         assert message.startswith("INCONCLUSIVE")
         assert "lstrcpyA writes through a pointer argument" in message
 
+    def test_wm_gettext_through_send_message_is_inconclusive(self, tmp_path: Path) -> None:
+        """``SendMessageA(0, WM_GETTEXT, 16, 0)`` fills its lParam buffer, which a
+        return-only model never writes: no proof, not PROVEN (D-engines10-045)."""
+        from bin_util import make_import_call_pe
+
+        from rebrew.matching.prove import prove_equivalence
+
+        def body(slot: int, unused: int) -> str:
+            # SendMessageA(0, WM_GETTEXT, 16, 0), drop the four arguments, return 0.
+            return "6a006a106a0d6a00ff15" + slot.to_bytes(4, "little").hex() + "83c41031c0c3"
+
+        binary, slot, _ = make_import_call_pe(tmp_path, body, names=("SendMessageA", "LocalAlloc"))
+        code = bytes.fromhex(body(slot, 0))
+        proven, message = prove_equivalence(code, code, None, "int f(void)", binary_path=binary)
+        assert not proven
+        assert message.startswith("INCONCLUSIVE")
+        assert "SendMessageA writes through a pointer argument" in message
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "SendMessageA",
+            "SendMessageW",
+            "SendDlgItemMessageA",
+            "SendDlgItemMessageW",
+            "DefWindowProcA",
+            "DefWindowProcW",
+            "CallWindowProcA",
+            "CallWindowProcW",
+        ],
+    )
+    def test_message_calls_refuse_the_buffer_they_may_fill(  # type: ignore[misc]
+        self, state: Any, name: str
+    ) -> None:
+        """A message can write through lParam (WM_GETTEXT) or run a window procedure."""
+        with pytest.raises(angr.errors.SimProcedureError, match="writes through a pointer"):
+            _run(state, name)
+
     def test_wide_length_counts_utf16_units(self, state: Any) -> None:
         state.memory.store(0x1000, "a\u0100\0".encode("utf-16le"))
         assert state.solver.eval_one(_run(state, "_wcslen", claripy.BVV(0x1000, 32))) == 2

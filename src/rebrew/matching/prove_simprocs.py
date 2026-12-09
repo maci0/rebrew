@@ -407,14 +407,6 @@ def _build_win32_simprocs() -> dict[str, type]:
     ):
         procs[name] = ReturnSymbolicBool
     for name in (
-        "SendMessageA",
-        "SendMessageW",
-        "SendDlgItemMessageA",
-        "SendDlgItemMessageW",
-        "DefWindowProcA",
-        "DefWindowProcW",
-        "CallWindowProcA",
-        "CallWindowProcW",
         "GetDlgItem",
         "SetDlgItemTextA",
         "SetDlgItemTextW",
@@ -495,6 +487,15 @@ def _build_win32_simprocs() -> dict[str, type]:
         "GetDlgItemInt",
         "GetDlgItemTextA",
         "GetDlgItemTextW",
+        # A message can fill lParam (WM_GETTEXT) or run a window procedure.
+        "SendMessageA",
+        "SendMessageW",
+        "SendDlgItemMessageA",
+        "SendDlgItemMessageW",
+        "DefWindowProcA",
+        "DefWindowProcW",
+        "CallWindowProcA",
+        "CallWindowProcW",
         "GetCursorPos",
         "ScreenToClient",
         "GetSaveFileNameA",
