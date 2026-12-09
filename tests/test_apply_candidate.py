@@ -1063,6 +1063,28 @@ def test_a_flag_search_states_its_compiles_before_it_runs(
     assert not seen
 
 
+@pytest.mark.parametrize("compare_toolchains", [False, True], ids=["flags", "toolchains"])
+def test_a_flag_search_on_a_locally_compiling_worker_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compare_toolchains: bool
+) -> None:
+    """A flag search compiles the retained snapshot, so it takes the gate every retained compile
+    takes (D-engines10-214)."""
+    from rebrew import ops
+
+    def forbidden(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("a flag search compiled on a worker without the recompile service")
+
+    monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
+    monkeypatch.setattr(ops, "run_rebrew", forbidden)
+    config, entries = _stage(tmp_path)
+    status, raw = dispatch(
+        config, "rebrew.flag_search", _flag_search(entries, compare_toolchains=compare_toolchains)
+    )
+    refusal = json.loads(raw)
+    assert status != 200, refusal
+    assert "private recompile service" in refusal["detail"]
+
+
 #: The function inventory a retained target snapshot must carry.
 INVENTORY = ("src/function_structure.json", b'{"functions": []}')
 

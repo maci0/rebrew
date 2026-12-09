@@ -47,7 +47,7 @@ def test_flag_search_snapshot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     )
     worker = ops.WorkerConfig(filestore=tmp_path, workspace=tmp_path)
     monkeypatch.setattr("rebrew.config.load_config", lambda *_, **__: SimpleNamespace())
-    monkeypatch.setattr(ops, "remote_header_refusal", lambda *_: None)
+    monkeypatch.setattr(ops, "retained_compile_refusal", lambda *_: None)
 
     seen: list[tuple[list[str], int, bool]] = []
 

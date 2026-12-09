@@ -7978,9 +7978,9 @@ Op details the contract leaves open:
 - A retained snapshot compiles only through the operator's recompile service
   (`REBREW_RECOMPILE_URL`, which the snapshot's `[compiler] recompile_url` must
   equal) with include directories inside the snapshot, and only with an offered
-  compiler: `verify_function`, `apply_candidate`, `verify_target`, `build` and
-  the retained variant search (`retained_source_operation` `variants`) refuse
-  otherwise before compiling.
+  compiler: `verify_function`, `apply_candidate`, `verify_target`, `build`,
+  `flag_search` (`count_only` too) and the retained variant search
+  (`retained_source_operation` `variants`) refuse otherwise before compiling.
 - While the compile backend is the remote recompile service
   (`REBREW_RECOMPILE_URL` or `[compiler] recompile_url`), `verify_function`,
   `verify_target`, `build` and the retained variant search ship the project

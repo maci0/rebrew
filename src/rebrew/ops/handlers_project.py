@@ -895,7 +895,9 @@ def flag_search(config: WorkerConfig, req: FlagSearchRequest) -> dict[str, Any]:
         if sha256_file(source) != req.source_sha256:
             raise invalid_request("source does not match its retained digest")
         cfg = project_config(root, req.rebrew_target)
-        remote_header_refusal(cfg, [source])
+        # A sweep compiles the snapshot: the gate every retained compile takes.
+        refuse_compiler_not_offered(cfg)
+        retained_compile_refusal(cfg, [source])
         arguments = [
             "match",
             "toolchains" if req.compare_toolchains else "flags",
