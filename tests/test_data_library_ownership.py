@@ -310,6 +310,25 @@ def test_backing_owners_resolve_chains_without_inventing_cycle_owners(tmp_path: 
     assert not scan.globals["cycle_b"].generated_owners
 
 
+def test_backing_owners_resolve_a_chain_deeper_than_the_recursion_limit(tmp_path: Path) -> None:
+    """Each link of the chain was one recursive call, so a deep chain raised RecursionError."""
+    import sys
+
+    depth = sys.getrecursionlimit() + 10
+    # The deepest alias comes first, so resolving it walks the whole chain at once.
+    globals_map = {
+        f"g{i}": GlobalEntry(f"g{i}", backing=f"g{i - 1}", storage_kind="alias")
+        for i in range(depth, 0, -1)
+    }
+    globals_map["g0"] = GlobalEntry("g0", defined_in=["root.c"])
+    scan = ScanResult(globals=globals_map)
+    enrich_library_owners(scan, _cfg(tmp_path))
+    assert scan.globals["g1"].generated_owners == ["root.c (via g0)"]
+    [deepest] = scan.globals[f"g{depth}"].generated_owners
+    assert deepest.startswith("root.c (via g0) (via g1)")
+    assert deepest.endswith(f"(via g{depth - 1})")
+
+
 def test_explicit_native_label_does_not_depend_on_reference_va(tmp_path: Path) -> None:
     link_map = tmp_path / "game.map"
     link_map.write_text(" 0003:00000000 __iob 20003000 CRT:file.obj\n")

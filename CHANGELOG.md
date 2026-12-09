@@ -65,6 +65,7 @@
 - **Fixed:** text the DOSBox-path removal left stale: `docs/THREAT_MODEL.md` no longer lists the `msvc16-` and `tc16-` sweep prefixes, `pyproject.toml` drops the ruff waivers for the deleted `tests/test_msvc16.py` and `tests/test_tc16.py` (a new `tests/test_ci_pins.py` case refuses a waiver for a missing file), and the `warn-toolchains` and CI skip notices name `tests/test_borland31_roundtrip.py` instead. Comments no longer say `RecompileError.from_dict` replays are clamped or that gcc and clang read `BUILD_PATH_PREFIX_MAP`. (D-engines15-328)
 - **Fixed:** the PostgreSQL metadata schema check, the v4 path-CHECK upgrade, the missing revision and schema_version CHECKs and the index rebuild are tested without a server again: `tests/test_metadata_pgsql.py` `TestPgsqlSchemaCatalog` runs them against a fake catalog that deparses CHECKs unlike their source text. Since 6.119.0 only the server tests covered them, and they skip without `REBREW_TEST_PGSQL_DSN`, which no CI job sets. (D-engines15-306)
 - **Fixed:** `rebrew data layout fix-ownership` sizes an unowned global to its recorded SIZE. A 16-byte `char` row holding `"hi"` was emitted as `char g_name[3]` (its first NUL), so every later global of the unit moved; a recorded SIZE that overlaps the next symbol leaves the global unemitted. (D-engines10-1808)
+- **Fixed:** `rebrew.data.ownership.resolve_backing_owners` walks a backing chain with its own stack. A chain deeper than the interpreter recursion limit (about 1000 aliases) raised `RecursionError`. (D-engines15-332)
 
 ## [6.142.0] - 2026-12-09
 

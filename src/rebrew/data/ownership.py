@@ -567,9 +567,9 @@ def resolve_backing_owners(scan: ScanResult) -> None:
     """Propagate owners through explicit backing relationships, leaving cycles unknown."""
     # Aliases inherit the backing object's owner without claiming another
     # definition. Resolve chains in O(N) via memoized DFS and leave cycles unresolved.
+    # The walk keeps its own stack: a chain has no depth limit.
     globals_map = scan.globals
     resolved: set[str] = set()
-    visiting: set[str] = set()
     cycle_nodes: list[str] = []
 
     def _backing_owners(backing: GlobalEntry) -> list[str]:
@@ -580,26 +580,29 @@ def resolve_backing_owners(scan: ScanResult) -> None:
         ]
 
     def _resolve(name: str) -> None:
-        if name in resolved:
-            return
-        entry = globals_map[name]
-        if not entry.backing or entry.generated_owners:
-            resolved.add(name)
-            return
-        backing_name = entry.backing
-        backing = globals_map.get(backing_name)
-        if backing is None or backing is entry:
-            resolved.add(name)
-            return
-        if backing_name in visiting:
-            cycle_nodes.append(name)
-            return
-        visiting.add(name)
-        _resolve(backing_name)
-        visiting.discard(name)
-        if owners := _backing_owners(backing):
-            entry.generated_owners.extend(f"{owner} (via {backing_name})" for owner in owners)
-        resolved.add(name)
+        # Names waiting for their backing's owners, outermost first.
+        path: list[str] = []
+        visiting: set[str] = set()
+        while name not in resolved:
+            entry = globals_map[name]
+            if not entry.backing or entry.generated_owners:
+                resolved.add(name)
+                break
+            backing = globals_map.get(entry.backing)
+            if backing is None or backing is entry:
+                resolved.add(name)
+                break
+            if entry.backing in visiting:
+                cycle_nodes.append(name)
+                break
+            visiting.add(name)
+            path.append(name)
+            name = entry.backing
+        for pending in reversed(path):
+            entry = globals_map[pending]
+            if owners := _backing_owners(globals_map[entry.backing]):
+                entry.generated_owners.extend(f"{owner} (via {entry.backing})" for owner in owners)
+            resolved.add(pending)
 
     for name in globals_map:
         _resolve(name)
