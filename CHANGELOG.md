@@ -49,6 +49,8 @@
 - **Fixed:** a function under `#elifdef` or `#elifndef` is found again: since 6.119.0 the C definition and signature walks (`find_c_function_definitions`, `function_signatures`) skipped those blocks, so an `ADDRESS:` comment on such a function raised "address must precede exactly one declaration" and batch reads skipped the file. (D-engines16-1602, D-engines15-311, D-engines15-806)
 - **Fixed:** `rebrew ops call` stops its child command when the SIGTERM that cancels the call arrives while the child is starting. The exit raised inside `Popen`, or before the handler that stops the child, left the child running after the worker exited. `rebrew.utils.run_process_group` had the same window. (D-engines16-1603)
 - **Added:** `rebrew.utils.exit_for_signal` and `rebrew.utils.holding_signal_exit`: a signal handler's `SystemExit` waits, on the main thread, until the code starting a child command holds its `Popen`.
+- **Fixed:** four more file-scope walks read `#elifdef` and `#elifndef` branches. `rebrew data layout fill` and `own` (`insert_definition`) appended a second definition instead of replacing an `extern` there; `rebrew build symbol-stubs` missed a prototype there; a pointer-returning K&R definition there was not found; `rebrew source split` saw the branch as one unclassified span. (D-engines16-1602)
+- **Added:** `rebrew.c_syntax.parser.PREPROC_BRANCH_TYPES` and `FILE_SCOPE_CONTAINERS`, the node types those walks and the C definition walk share.
 
 ## [6.134.0] - 2026-12-09
 

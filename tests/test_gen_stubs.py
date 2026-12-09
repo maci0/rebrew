@@ -161,6 +161,17 @@ class TestCollectExterns:
         assert infos["_crt_locked_call4a"]["is_func"] is True
         assert infos["_crt_locked_call4a"]["params"] == "(void*, int, int, void*)"
 
+    @pytest.mark.parametrize("directive", ["#elifdef", "#elifndef"])
+    def test_collects_bare_prototype_under_elifdef(self, tmp_path: Path, directive: str) -> None:
+        """Both file-scope walks stopped at ``#elifdef``, so its prototype was no link symbol."""
+        p = _write_src(
+            tmp_path,
+            f"#ifdef A\nint other;\n{directive} B\n"
+            "int __cdecl lookup(void*, int);\n#endif\n",
+        )
+        assert collect_extern_info(p.parent)["lookup"]["params"] == "(void*, int)"
+        assert gen_stubs.collect_source_facts(p.parent)[0]["lookup"]["params"] == "(void*, int)"
+
     @pytest.mark.parametrize("storage", ["", "extern "])
     def test_pointer_return_type_survives_declaration_scan(
         self, tmp_path: Path, storage: str

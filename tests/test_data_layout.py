@@ -133,6 +133,19 @@ def test_insert_definition(tmp_path: Path) -> None:
     assert "unsigned char g_a[8] = {0x01,0x02,0x03,0x04};" in text
 
 
+@pytest.mark.parametrize("directive", ["#elifdef", "#elifndef"])
+def test_insert_definition_replaces_an_extern_under_elifdef(tmp_path: Path, directive: str) -> None:
+    """The file-scope walk skipped ``#elifdef`` branches, so the extern stayed and a
+    second declaration was appended."""
+    f = tmp_path / "mod.c"
+    f.write_text(f"#ifdef A\nint other;\n{directive} B\nextern int g_a[1];\n#endif\n")
+    assert insert_definition(f, "g_a", "unsigned char", 8, "{0x01}", dry_run=False)
+    text = f.read_text(encoding="utf-8")
+    assert "extern" not in text
+    assert text.count("g_a") == 1
+    assert "unsigned char g_a[8] = {0x01};" in text.split("#endif")[0]
+
+
 def test_dry_run_absent_name_reads_file_without_compiling_patterns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

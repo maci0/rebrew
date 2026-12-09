@@ -6,6 +6,7 @@ lazy from collections.abc import Generator
 lazy from typing import Any
 
 lazy from rebrew.c_syntax.parser import (
+    PREPROC_BRANCH_TYPES,
     declares_function,
     find_function_name_in_node,
     node_text,
@@ -34,7 +35,6 @@ _PREAMBLE_TYPES = frozenset(
         "union_specifier",
     }
 )
-_COND_TYPES = frozenset({"preproc_if", "preproc_ifdef", "preproc_elif", "preproc_else"})
 
 
 @dataclass(slots=True)
@@ -211,7 +211,7 @@ def _span_step(
             else SourceSpan("function", node.start_byte, node.end_byte, inside_pp=inside_pp)
         )
         return
-    if node.type in _COND_TYPES:
+    if node.type in PREPROC_BRANCH_TYPES:
         if _contains_code(node, raw):
             # The directive's condition (``#if A > 1``) or macro name (``#ifdef A``) is no
             # top-level construct of its own.

@@ -183,6 +183,16 @@ class TestFindFunctionDefinitions:
         src = "#ifdef LIBRARY\nchar *fetch(file) char *file; { return file; }\n#endif\n"
         assert find_c_function_definitions(src) == [("fetch", 2)]
 
+    @pytest.mark.parametrize("directive", ["#elifdef", "#elifndef"])
+    def test_pointer_kr_definition_inside_elifdef(self, directive: str) -> None:
+        """The K&R mask did not descend into ``preproc_elifdef``, so ``fetch`` stayed a
+        declaration followed by a top-level block."""
+        src = (
+            f"#ifdef A\nint a;\n{directive} LIBRARY\n"
+            "char *fetch(file) char *file; { return file; }\n#endif\n"
+        )
+        assert find_c_function_definitions(src) == [("fetch", 4)]
+
     def test_multiple_functions(self) -> None:
         src = "int a(void) { return 1; }\n\nint b(void) { return 2; }\n"
         defs = find_c_function_definitions(src)

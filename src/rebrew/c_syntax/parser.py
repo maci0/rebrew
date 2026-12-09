@@ -3271,9 +3271,14 @@ def mask_msvc_syntax(source: str) -> str:
     return masked
 
 
-_KR_BLOCK_PARENTS = frozenset(
-    {"translation_unit", "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}
+#: tree-sitter's preprocessor conditional branch nodes (``preproc_elifdef`` is ``#elifdef``
+#: and ``#elifndef``).
+PREPROC_BRANCH_TYPES: frozenset[str] = frozenset(
+    {"preproc_if", "preproc_ifdef", "preproc_elif", "preproc_elifdef", "preproc_else"}
 )
+
+#: Nodes whose named children are at file scope when the node is.
+FILE_SCOPE_CONTAINERS: frozenset[str] = PREPROC_BRANCH_TYPES | {"translation_unit"}
 
 
 def _mask_old_style_bytes(tree: Any, data: bytes) -> bytes | None:
@@ -3284,9 +3289,9 @@ def _mask_old_style_bytes(tree: Any, data: bytes) -> bytes | None:
     pending = [tree.root_node]
     while pending:
         node = pending.pop()
-        if node.type in _KR_BLOCK_PARENTS:
+        if node.type in FILE_SCOPE_CONTAINERS:
             pending.extend(node.named_children)
-        elif node.type == "compound_statement" and node.parent.type in _KR_BLOCK_PARENTS:
+        elif node.type == "compound_statement" and node.parent.type in FILE_SCOPE_CONTAINERS:
             end = _pointer_kr_parameters_end(node, data)
             if end is not None:
                 spans.append((end, int(node.start_byte)))
@@ -3479,19 +3484,11 @@ def prototype_type_key(prototype: str) -> str | None:
     return None
 
 
-_FN_CONTAINER_TYPES: frozenset[str] = frozenset(
-    {
-        "translation_unit",
-        "preproc_if",
-        "preproc_ifdef",
-        "preproc_elif",
-        "preproc_elifdef",
-        "preproc_else",
-        "linkage_specification",
-        "declaration_list",
-        "ERROR",
-    }
-)
+_FN_CONTAINER_TYPES: frozenset[str] = FILE_SCOPE_CONTAINERS | {
+    "linkage_specification",
+    "declaration_list",
+    "ERROR",
+}
 
 
 def function_signatures(source: str, *, line: int | None = None) -> dict[str, str]:

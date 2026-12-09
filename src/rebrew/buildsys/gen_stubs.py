@@ -50,6 +50,8 @@ import typer
 
 lazy from rebrew.c_syntax.parser import (
     CALLING_CONVENTION,  # noqa: F401 - preserve the existing module export
+    FILE_SCOPE_CONTAINERS,
+    PREPROC_BRANCH_TYPES,
     array_type_shape,
     find_extern_variables,
     mask_msvc_syntax,
@@ -685,11 +687,6 @@ def _stripped_sources(src_dir: Path) -> Iterator[tuple[Path, str]]:
         yield src_file, stripped
 
 
-_FILE_SCOPE_CONTAINERS = frozenset(
-    {"translation_unit", "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}
-)
-
-
 def _record_declaration(
     node: typing.Any,
     raw: bytes,
@@ -747,7 +744,7 @@ def collect_extern_info(src_dir: Path) -> dict[str, dict[str, typing.Any]]:
                 continue
             if kind == "type_definition":
                 continue
-            child_scope = at_file_scope and kind in _FILE_SCOPE_CONTAINERS
+            child_scope = at_file_scope and kind in FILE_SCOPE_CONTAINERS
             if not child_scope and raw.find(b"extern", node.start_byte, node.end_byte) < 0:
                 continue
             for child in reversed(node.named_children):
@@ -938,12 +935,7 @@ def collect_conditional_callable_aliases(src_dir: Path) -> set[str]:
         pending = [(tree.root_node, False)]
         while pending:
             node, conditional = pending.pop()
-            conditional = conditional or node.type in {
-                "preproc_if",
-                "preproc_ifdef",
-                "preproc_elif",
-                "preproc_else",
-            }
+            conditional = conditional or node.type in PREPROC_BRANCH_TYPES
             if conditional and node.type == "preproc_def":
                 name = node.child_by_field_name("name")
                 value = node.child_by_field_name("value")
@@ -981,7 +973,6 @@ def collect_source_facts(
     called: set[str] = set()
     aliases: set[str] = set()
     raw_writes: set[tuple[str, bool]] = set()
-    cond_kinds = frozenset({"preproc_if", "preproc_ifdef", "preproc_elif", "preproc_else"})
 
     for _src_file, text in _stripped_sources(src_dir):
         masked = mask_msvc_syntax(text)
@@ -1026,8 +1017,8 @@ def collect_source_facts(
             elif kind == "type_definition":
                 check_decls = False
 
-            child_scope = at_file_scope and kind in _FILE_SCOPE_CONTAINERS
-            child_cond = conditional or kind in cond_kinds
+            child_scope = at_file_scope and kind in FILE_SCOPE_CONTAINERS
+            child_cond = conditional or kind in PREPROC_BRANCH_TYPES
             child_check_decls = check_decls and (
                 child_scope or raw.find(b"extern", node.start_byte, node.end_byte) >= 0
             )

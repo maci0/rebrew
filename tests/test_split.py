@@ -21,6 +21,22 @@ def test_source_layout_preserves_closing_brace_after_inline_asm() -> None:
     assert raw[functions[0].start : functions[0].end].endswith(b"}")
 
 
+@pytest.mark.parametrize("directive", ["#elifdef", "#elifndef"])
+def test_source_layout_reads_an_elifdef_branch(directive: str) -> None:
+    """An ``#elifdef`` branch was one ``unclassified`` span, so its function was lost."""
+    from rebrew.source.layout import source_layout
+
+    _raw, spans = source_layout(
+        f"#ifdef A\nint a(void) {{ return 0; }}\n{directive} B\n"
+        "int b(void) { return 1; }\n#endif\n"
+    )
+    assert [(s.name, s.inside_pp) for s in spans if s.kind == "function"] == [
+        ("a", True),
+        ("b", True),
+    ]
+    assert "unclassified" not in {s.kind for s in spans}
+
+
 runner = CliRunner()
 
 

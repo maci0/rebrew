@@ -34,6 +34,7 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 lazy from rebrew.c_syntax.parser import (
+    FILE_SCOPE_CONTAINERS,
     abstract_pointer_array_dimensions,
     array_type_shape,
     is_pointer_to_array,
@@ -624,11 +625,6 @@ def hex_list(data: bytes) -> str:
     return "{\n" + "\n".join(out) + "\n}"
 
 
-_FILE_SCOPE_CONTAINERS = frozenset(
-    {"translation_unit", "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}
-)
-
-
 def _byte_to_char(text: str, raw: bytes, byte_offset: int) -> int:
     """Convert a UTF-8/surrogateescape byte offset in *raw* to a character index in *text*."""
     if len(raw) == len(text):
@@ -657,7 +653,7 @@ def _iter_file_scope_decls(text: str) -> Iterator[tuple[Any, bytes]]:
         if kind == "declaration" and not node.has_error:
             yield node, raw
             continue
-        if kind in _FILE_SCOPE_CONTAINERS:
+        if kind in FILE_SCOPE_CONTAINERS:
             stack.extend(reversed(node.named_children))
 
 
