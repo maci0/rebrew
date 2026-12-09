@@ -1876,23 +1876,29 @@ class _Handler(BaseHTTPRequestHandler):
         route_started = time.perf_counter()
         etag = ""  # read only on the 304 and 200 paths, which compute it first
         try:
-            # One pinned view spans ETag and query (loaded once, reused by
-            # ``handle`` and nested ``_snapshot_scope``s), so they cannot disagree.
-            with self.dashboard._snapshot_scope():
-                # A live project whose inputs went unreadable fails here, so the
-                # tag shares the route's 500 database_error mapping below.
-                etag = self.dashboard.response_etag(self.path)
-                # The target probe reads the coverage documents, so it shares the
-                # 500 guard below.
-                if (
-                    method in ("GET", "HEAD")
-                    and parsed.path in _ROUTES
-                    and _if_none_match(self.headers.get("If-None-Match", ""), etag)
-                    and self.dashboard.has_representation(parsed.path, query)
-                ):
-                    status, content_type, body = HTTPStatus.NOT_MODIFIED, "", ""
-                else:
-                    status, content_type, body = self.dashboard.handle(method, self.path, query)
+            if parsed.path not in _KNOWN_ROUTES:
+                # 404 without loading coverage, so unreadable live inputs cannot make it a 500.
+                status, content_type, body = self.dashboard.handle(method, self.path, query)
+            else:
+                # One pinned view spans ETag and query (loaded once, reused by
+                # ``handle`` and nested ``_snapshot_scope``s), so they cannot disagree.
+                with self.dashboard._snapshot_scope():
+                    # A live project whose inputs went unreadable fails here, so the
+                    # tag shares the route's 500 database_error mapping below.
+                    etag = self.dashboard.response_etag(self.path)
+                    # The target probe reads the coverage documents, so it shares the
+                    # 500 guard below.
+                    if (
+                        method in ("GET", "HEAD")
+                        and parsed.path in _ROUTES
+                        and _if_none_match(self.headers.get("If-None-Match", ""), etag)
+                        and self.dashboard.has_representation(parsed.path, query)
+                    ):
+                        status, content_type, body = HTTPStatus.NOT_MODIFIED, "", ""
+                    else:
+                        status, content_type, body = self.dashboard.handle(
+                            method, self.path, query
+                        )
         except CoverageTomlError as exc:
             # Empty or unreadable source: 500 database_error (unreadable targets
             # may be skipped). Details stay in the local log, not host paths to LAN.

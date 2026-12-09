@@ -4331,6 +4331,7 @@ class TestHostValidation:
         """A live server whose ``rebrew-project.toml`` went away answers, not resets.
 
         The ETag reads the project before the route, so it fails into the same ``database_error`` the route would.
+        An unknown path needs no coverage and stays a 404.
         """
         import http.client
 
@@ -4348,12 +4349,16 @@ class TestHostValidation:
         )
         serve.start()
         try:
-            for path in ("/api/health", "/api/targets"):
+            for path, status, code in (
+                ("/api/health", 500, "database_error"),
+                ("/api/targets", 500, "database_error"),
+                ("/nope", 404, "not_found"),
+            ):
                 conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
                 conn.request("GET", path, headers={"Host": f"127.0.0.1:{server.server_port}"})
                 response = conn.getresponse()
-                assert (path, response.status) == (path, 500)
-                assert json.loads(response.read())["code"] == "database_error"
+                assert (path, response.status) == (path, status)
+                assert json.loads(response.read())["code"] == code
                 conn.close()
         finally:
             server.shutdown()

@@ -26,6 +26,7 @@
 - **Fixed:** after an address-anchor scan, function definitions that share a source line come back in source order; since 6.134.0 the scan seeded the definitions memo in an order that changed with `PYTHONHASHSEED`. (D-engines16-605)
 - **Breaking:** `rebrew.coverage.toml.clip_span` is gone; the module stopped using it in 6.128.0 and kept the import only as a re-export. Import `clip_span` from `rebrew.utils`. (D-engines16-606)
 - **Fixed:** `rebrew diagnose gap` aligns identical code that reads or writes a relocated global. The reference kept the linked absolute address while the object's relocated bytes were blanked, so `mov eax, [0x12345678]` keyed differently on the two sides and every relocated global access broke the alignment the gap events come from. The reference is now masked at the object's relocation offsets. (D-engines16-1501)
+- **Fixed:** `rebrew coverage serve` answers an unknown path 404 `not_found` when a live project's coverage inputs have become unreadable; it loaded coverage before routing and answered 500 `database_error`. (D-engines16-1502)
 
 ## [6.134.0] - 2026-12-09
 
