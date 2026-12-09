@@ -539,6 +539,15 @@ class TestTargetBytes:
         cfg = SimpleNamespace(target_binary=tmp_path / "gone.exe")
         assert ci.target_bytes_by_va(cfg, {}) == {}
 
+    def test_a_size_over_the_read_cap_skips_only_that_va(self, tmp_path: Path) -> None:
+        from rebrew.formats.binary_model import MAX_BINARY_SIZE
+
+        binary = tmp_path / "t.exe"
+        binary.write_bytes(make_pe(b"\x55\x8b\xec\x5d\xc3"))
+        cfg = SimpleNamespace(target_binary=binary)
+        got = ci.target_bytes_by_va(cfg, {0x401000: 5, 0x401001: MAX_BINARY_SIZE + 1})
+        assert got == {0x401000: b"\x55\x8b\xec\x5d\xc3"}
+
 
 class TestImportMechanics:
     def _cfg(

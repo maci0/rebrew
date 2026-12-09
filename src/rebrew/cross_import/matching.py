@@ -216,7 +216,10 @@ def target_bytes_by_va(cfg: ProjectConfig, vas: dict[int, int]) -> dict[int, byt
         return out
     info = load_binary(cfg.target_binary)
     for va, size in vas.items():
-        raw = extract_bytes_at_va(info, va, size, trim_padding=False)
+        try:
+            raw = extract_bytes_at_va(info, va, size, trim_padding=False)
+        except ValueError:
+            continue
         if raw is not None:
             out[va] = raw
     return out
